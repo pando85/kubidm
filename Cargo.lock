@@ -514,7 +514,7 @@ dependencies = [
  "lru 0.18.5",
  "percent-encoding",
  "regex-lite",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tracing",
  "url",
 ]
@@ -613,7 +613,7 @@ dependencies = [
  "http",
  "p256 0.14.0",
  "percent-encoding",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "subtle",
  "time",
  "tracing",
@@ -648,7 +648,7 @@ dependencies = [
  "md-5",
  "pin-project-lite",
  "sha1 0.11.0",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "tracing",
 ]
 
@@ -1805,7 +1805,7 @@ dependencies = [
  "sec1 0.8.1",
  "serde",
  "sha1 0.11.0",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "signature 3.0.0",
  "spki 0.8.1",
  "subtle",
@@ -4417,7 +4417,7 @@ dependencies = [
  "base64 0.23.1",
  "gix",
  "serde",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "toml",
 ]
 
@@ -4458,7 +4458,7 @@ dependencies = [
  "rand 0.10.4",
  "serde",
  "sha-crypt",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sketching",
  "tracing",
 ]
@@ -4608,7 +4608,7 @@ dependencies = [
  "serde_json",
  "serde_urlencoded",
  "serde_with",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sketching",
  "sshkey-attest",
  "sshkeys",
@@ -4669,7 +4669,7 @@ dependencies = [
  "serde_cbor_2",
  "serde_json",
  "serde_with",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sketching",
  "smolset",
  "sshkey-attest",
@@ -5640,7 +5640,7 @@ dependencies = [
  "elliptic-curve 0.14.3",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5654,7 +5654,7 @@ dependencies = [
  "fiat-crypto",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5668,7 +5668,7 @@ dependencies = [
  "elliptic-curve 0.14.3",
  "primefield",
  "primeorder 0.14.0",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -5933,7 +5933,7 @@ dependencies = [
  "pbkdf2",
  "rand_core 0.10.1",
  "scrypt",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "spki 0.8.1",
 ]
 
@@ -6625,7 +6625,7 @@ dependencies = [
  "pkcs1",
  "pkcs8 0.11.0",
  "rand_core 0.10.1",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "signature 3.0.0",
  "spki 0.8.1",
  "zeroize",
@@ -6909,7 +6909,7 @@ dependencies = [
  "cfg-if",
  "pbkdf2",
  "salsa20",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -7232,9 +7232,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.1"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47d7069beb7d6ac7b9acd1039986e73443f24234f41074da099d6f994ac9ad19"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -7496,7 +7496,7 @@ dependencies = [
  "base64ct",
  "der 0.8.3",
  "digest 0.11.3",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -9143,7 +9143,7 @@ dependencies = [
  "password-hash",
  "pbkdf2",
  "salsa20",
- "sha2 0.11.1",
+ "sha2 0.11.3",
 ]
 
 [[package]]
