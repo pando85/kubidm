@@ -505,7 +505,7 @@ fn approval_effective_state(
 
 /// The approvers among `decisions` whose approvals no longer count at `now`: their
 /// account was deleted, or is expired or not yet valid.
-fn approval_inactive_approvers<'a, T: QueryServerTransaction<'a>>(
+fn approval_inactive_approvers<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     decisions: &[StoredApprovalDecision],
     now: OffsetDateTime,
@@ -537,7 +537,7 @@ fn approval_inactive_approvers<'a, T: QueryServerTransaction<'a>>(
 /// Load an approval request together with the policy it refers to, as of `now`. A missing
 /// policy, target, requester or snapshot is not an error (the request is then invalid, see
 /// `approval_effective_state`), a malformed request, snapshot or decision record is.
-fn approval_request_resolve<'a, T: QueryServerTransaction<'a>>(
+fn approval_request_resolve<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     entry: &Entry<EntrySealed, EntryCommitted>,
     now: OffsetDateTime,
@@ -550,7 +550,7 @@ fn approval_request_resolve<'a, T: QueryServerTransaction<'a>>(
 }
 
 /// `approval_request_resolve`, with the decisions on the request already loaded.
-fn approval_request_resolve_with<'a, T: QueryServerTransaction<'a>>(
+fn approval_request_resolve_with<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     entry: &Entry<EntrySealed, EntryCommitted>,
     decisions: Vec<StoredApprovalDecision>,
@@ -609,7 +609,7 @@ fn approval_request_resolve_with<'a, T: QueryServerTransaction<'a>>(
 /// Resolve every entry. Each result is the resolved request, or the uuid of a malformed
 /// request with the error.
 #[allow(clippy::type_complexity)]
-fn approval_request_resolve_each<'a, T: QueryServerTransaction<'a>>(
+fn approval_request_resolve_each<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     entries: &[Arc<EntrySealedCommitted>],
     now: OffsetDateTime,
@@ -631,7 +631,7 @@ fn approval_request_resolve_each<'a, T: QueryServerTransaction<'a>>(
 }
 
 /// Resolve every entry, logging and skipping the ones that are malformed.
-fn approval_request_resolve_all<'a, T: QueryServerTransaction<'a>>(
+fn approval_request_resolve_all<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     entries: &[Arc<EntrySealedCommitted>],
     now: OffsetDateTime,
@@ -651,7 +651,7 @@ fn approval_request_resolve_all<'a, T: QueryServerTransaction<'a>>(
 /// The decisions on each of `request_uuids`, in decision order. A request with a malformed
 /// decision record maps to an error. Records whose request is gone are not found here.
 #[allow(clippy::type_complexity)]
-fn approval_decision_records<'a, T: QueryServerTransaction<'a>>(
+fn approval_decision_records<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     request_uuids: &[Uuid],
 ) -> Result<BTreeMap<Uuid, Result<Vec<StoredApprovalDecision>, OperationError>>, OperationError> {
@@ -2214,7 +2214,7 @@ impl QueryServerWriteTransaction<'_> {
 /// a policy also blocks executing requests filed under it (the gate,
 /// [QueryServerWriteTransaction::approval_request_check_and_consume], can not read it) until
 /// it is disabled or deleted.
-pub(crate) fn approval_enabled_policies<'a, T: QueryServerTransaction<'a>>(
+pub(crate) fn approval_enabled_policies<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     operation_type: &ApprovalOperationType,
 ) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
@@ -2334,7 +2334,7 @@ fn approval_group_membership_stored(
 
 /// Kubidm: the nested members (direct and indirect) of `member` when it is a group, `None`
 /// otherwise.
-fn approval_member_contents<'a, T: QueryServerTransaction<'a>>(
+fn approval_member_contents<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     member: &EntrySealedCommitted,
 ) -> Result<Option<BTreeSet<Uuid>>, OperationError> {
@@ -2351,7 +2351,7 @@ fn approval_member_contents<'a, T: QueryServerTransaction<'a>>(
 /// Kubidm: describe the member of a `group_membership_high_privilege` request for the
 /// approval admins reading it: its name, classes and, for a group, its number of direct
 /// members. `None` for other operation types or when the member no longer exists.
-fn approval_operation_member<'a, T: QueryServerTransaction<'a>>(
+fn approval_operation_member<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     request: &ApprovalRequest,
 ) -> Option<ApprovalOperationMember> {

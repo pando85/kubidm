@@ -10,7 +10,7 @@ use kubidmd_lib::maintenance::{
 use kubidmd_lib::prelude::duration_from_epoch_now;
 use kubidmd_lib::prelude::IdmServer;
 use kubidmd_lib::repl::proto::{ConsumerState, ReplIncrementalContext};
-use kubidmd_lib::server::QueryServerTransaction;
+use kubidmd_lib::server::QueryServerTransactionPublic;
 use kubidmd_lib::status::{tracker_now, ReplicationStartup, ReplicationStateTracker};
 use rustls::{
     client::ClientConfig,

@@ -1455,6 +1455,76 @@ mod tests {
         );
     }
 
+    /// Patch 3 rewrites the message-management ACP on existing 1.12 databases without
+    /// requiring a domain-level upgrade, and the rewrite must retain Kubidm built-ins.
+    #[qs_test(domain_level=DOMAIN_LEVEL_1_12)]
+    async fn test_migrations_patch_level_3_at_dl_1_12(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let message_create_uuid = |txn: &mut QueryServerWriteTransaction<'_>| {
+            txn.internal_search_uuid(UUID_IDM_ACP_MESSAGE_MANAGE)
+                .expect("message management ACP missing")
+                .attribute_equality(
+                    Attribute::AcpCreateAttr,
+                    &PartialValue::new_iutf8(Attribute::Uuid.as_str()),
+                )
+        };
+        let approval_admins_high_privilege = |txn: &mut QueryServerWriteTransaction<'_>| {
+            txn.internal_search_uuid(UUID_IDM_HIGH_PRIVILEGE)
+                .expect("idm_high_privilege missing")
+                .attribute_equality(
+                    Attribute::Member,
+                    &PartialValue::Refer(UUID_IDM_APPROVAL_ADMINS),
+                )
+        };
+
+        let mut txn = server.write(ct).await.unwrap();
+        assert!(message_create_uuid(&mut txn));
+        assert!(approval_admins_high_privilege(&mut txn));
+
+        // Simulate the old database on startup: patch 2 lacked the UUID create grant.
+        txn.set_phase_bootstrap();
+        txn.internal_modify_uuid(
+            UUID_DOMAIN_INFO,
+            &ModifyList::new_purge_and_set(Attribute::PatchLevel, Value::Uint32(PATCH_LEVEL_2)),
+        )
+        .expect("set patch level 2");
+        txn.internal_modify_uuid(
+            UUID_IDM_ACP_MESSAGE_MANAGE,
+            &ModifyList::new_remove(
+                Attribute::AcpCreateAttr,
+                PartialValue::new_iutf8(Attribute::Uuid.as_str()),
+            ),
+        )
+        .expect("remove UUID create grant");
+        txn.internal_modify_uuid(
+            UUID_IDM_HIGH_PRIVILEGE,
+            &ModifyList::new_remove(
+                Attribute::Member,
+                PartialValue::Refer(UUID_IDM_APPROVAL_ADMINS),
+            ),
+        )
+        .expect("remove fork high privilege membership");
+        assert!(!message_create_uuid(&mut txn));
+        assert!(!approval_admins_high_privilege(&mut txn));
+        txn.commit().expect("commit patch level 2 state");
+
+        server
+            .initialise_helper(ct, DOMAIN_LEVEL_1_12)
+            .await
+            .expect("apply patch level 3 at DL 1.12");
+
+        let mut txn = server.write(ct).await.unwrap();
+        assert_eq!(txn.get_domain_version(), DOMAIN_LEVEL_1_12);
+        assert!(txn.get_domain_patch_level() >= PATCH_LEVEL_3);
+        assert!(message_create_uuid(&mut txn));
+        assert!(approval_admins_high_privilege(&mut txn));
+        assert!(txn
+            .get_accesscontrols()
+            .get_create()
+            .iter()
+            .any(|acp| acp.acp.uuid() == UUID_IDM_ACP_MESSAGE_MANAGE));
+    }
+
     /// Kubidm guard: the fork-only builtin entries (delegated roles, approval admins, the
     /// high privilege membership) are not part of the upstream phase 6 lists, so every
     /// domain level migration has to chain `kubidm_builtin_entries`. After a bootstrap at

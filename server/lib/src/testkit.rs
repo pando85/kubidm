@@ -6,6 +6,12 @@ use crate::{
     schema::Schema,
 };
 
+// Test-only access to the internal (sealed) transaction operations for downstream test
+// fixtures (e.g. the server/core pip tests). Not part of the public API: the `test`
+// feature is only enabled by dev-dependencies.
+#[cfg(feature = "test")]
+pub use crate::server::sealed::QueryServerTransactionPrivate;
+
 pub struct TestConfiguration {
     pub domain_level: DomainVersion,
     // This is literally here to make clippy happy, just leave it alone!
