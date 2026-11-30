@@ -18,6 +18,8 @@
       - libudev-dev
       - libssl-dev
       - libsystemd-dev
+      # .github/workflows/clippy.yml (tss-esapi-sys, TPM support in kanidm-hsm-crypto)
+      - libtss2-dev
       # .cargo/config.toml linker (clang + lld), bundled rusqlite and aws-lc-sys (cmake)
       - pkg-config
       - clang
