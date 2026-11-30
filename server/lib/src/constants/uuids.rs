@@ -426,6 +426,10 @@ pub const UUID_SCHEMA_CLASS_ACCOUNT_SIGNUP_REQUEST: Uuid =
 // UUID_SCHEMA_ATTR_OAUTH2_ISSUER, so it is relocated to the fork's custom range.
 pub const UUID_SCHEMA_CLASS_KEY_OBJECT_JWE_A256GCM: Uuid =
     uuid!("00000000-0000-0000-0000-ffff00000305");
+// NOTE (kubidm): upstream uses ffff00000230 for this, but in kubidm that is
+// UUID_SCHEMA_ATTR_OAUTH2_JWKS_URI, so it is relocated to the fork's custom range.
+pub const UUID_SCHEMA_ATTR_OAUTH2_RFC9068_TOKENS: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff00000307");
 
 // Time-bounded access (fork custom - use reserved range ffff000003xx)
 pub const UUID_SCHEMA_ATTR_MEMBER_VALID_FROM: Uuid = uuid!("00000000-0000-0000-0000-ffff00000300");

@@ -4,11 +4,10 @@
 use self::{
     access::{
         profiles::{
-            AccessControlCreate, AccessControlDelete, AccessControlModify, AccessControlProfile,
-            AccessControlSearch,
+            AccessControlCreate, AccessControlDelete, AccessControlModify, AccessControlSearch,
         },
         AccessControls, AccessControlsReadTransaction, AccessControlsTransaction,
-        AccessControlsWriteTransaction, SkippedAcps,
+        AccessControlsWriteTransaction,
     },
     keys::{
         KeyObject, KeyProvider, KeyProviders, KeyProvidersReadTransaction, KeyProvidersTransaction,
@@ -32,7 +31,6 @@ use crate::{
         Schema, SchemaAttribute, SchemaClass, SchemaReadTransaction, SchemaTransaction,
         SchemaWriteTransaction,
     },
-    status::{DatabaseCheck, ReplicationStateTracker},
     value::{CredentialType, EXTRACT_VAL_DN},
     valueset::*,
 };
@@ -42,7 +40,7 @@ use concread::{
 };
 use crypto_glue::{hmac_s256::HmacSha256Key, s256::Sha256Output};
 use hashbrown::{HashMap, HashSet};
-use kubidm_proto::{
+use kanidm_proto::{
     internal::{DomainInfo as ProtoDomainInfo, ImageValue, UiHint},
     scim_v1::{
         server::{ScimListResponse, ScimOAuth2ClaimMap, ScimOAuth2ScopeMap, ScimReference},
@@ -60,13 +58,9 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use tracing::trace;
 
 pub(crate) mod access;
-pub mod approval;
 pub mod assert;
-pub mod authorization;
 pub mod batch_modify;
 pub mod create;
-// Kubidm: template driven delegated administration.
-pub mod delegation;
 pub mod delete;
 pub mod identity;
 pub(crate) mod keys;
@@ -74,8 +68,6 @@ pub(crate) mod migrations;
 pub mod modify;
 pub(crate) mod recycle;
 pub mod scim;
-// Kubidm: administration of time-bounded group memberships.
-pub mod time_bounded;
 pub(crate) mod utils;
 
 const RESOLVE_FILTER_CACHE_MAX: usize = 256;
@@ -198,8 +190,6 @@ pub struct QueryServer {
     dyngroup_cache: Arc<CowCell<DynGroupCache>>,
     cid_max: Arc<CowCell<Cid>>,
     key_providers: Arc<KeyProviders>,
-    // Kubidm: the health and readiness tracker, fed by commits and verifications.
-    health: ReplicationStateTracker,
 }
 
 pub struct QueryServerReadTransaction<'a> {
@@ -218,7 +208,6 @@ pub struct QueryServerReadTransaction<'a> {
     // cid_max: CowCellReadTxn<Cid>,
     trim_cid: Cid,
     txn_name_to_uuid: BTreeMap<String, Uuid>,
-    pub(crate) health: &'a ReplicationStateTracker,
 }
 
 unsafe impl Sync for QueryServerReadTransaction<'_> {}
@@ -260,11 +249,6 @@ pub struct QueryServerWriteTransaction<'a> {
 
     // Store the list of changed uuids for other invalidation needs?
     pub(super) changed_uuid: HashSet<Uuid>,
-    // Kubidm: this transaction applies replicated changes (incremental or refresh).
-    pub(crate) replication_apply: bool,
-    // Kubidm: while the access controls are reloaded, the entries excluded from every
-    // delegated target, computed once for the reload (see `access::profiles`).
-    pub(crate) delegation_excluded: Option<BTreeSet<Uuid>>,
     _db_ticket: SemaphorePermit<'a>,
     _write_ticket: SemaphorePermit<'a>,
     resolve_filter_cache_clear: bool,
@@ -282,33 +266,11 @@ pub struct QueryServerWriteTransaction<'a> {
     >,
     dyngroup_cache: CowCellWriteTxn<'a, DynGroupCache>,
     txn_name_to_uuid: BTreeMap<String, Uuid>,
-    health: &'a ReplicationStateTracker,
 }
 
 impl QueryServerWriteTransaction<'_> {
     pub(crate) fn trim_cid(&self) -> &Cid {
         &self.trim_cid
-    }
-}
-
-/// Kubidm: OAuth2 client providers are loaded from both `OAuth2Client` and
-/// `OAuth2Federation` entries, so a change to either kind must reload them.
-pub(crate) fn is_oauth2_client_provider<VALID, STATE>(e: &Entry<VALID, STATE>) -> bool {
-    e.attribute_equality(Attribute::Class, &EntryClass::OAuth2Client.into())
-        || e.attribute_equality(Attribute::Class, &EntryClass::OAuth2Federation.into())
-}
-
-/// Extract the referenced uuids from a reference valueset. Both the single value
-/// (`ReferenceUuid`) and multi value (`ReferenceUuidN`) syntaxes are supported, so that
-/// they can be resolved for presentation in the same way. Returns `None` if the valueset
-/// is not a reference type.
-fn valueset_reference_uuids(value: &ValueSet) -> Option<Vec<Uuid>> {
-    match value.syntax() {
-        SyntaxType::ReferenceUuidN => value
-            .as_refer_set()
-            .map(|r_set| r_set.iter().copied().collect()),
-        SyntaxType::ReferenceUuid => value.to_refer_single().map(|uuid| vec![uuid]),
-        _ => None,
     }
 }
 
@@ -321,7 +283,7 @@ fn valueset_reference_uuids(value: &ValueSet) -> Option<Vec<Uuid>> {
 ///
 /// [`QueryServerReadTransaction`]: struct.QueryServerReadTransaction.html
 /// [`QueryServerWriteTransaction`]: struct.QueryServerWriteTransaction.html
-pub trait QueryServerTransaction<'a> {
+pub trait QueryServerTransactionPublic<'a> {
     type BackendTransactionType: BackendTransaction;
     fn get_be_txn(&mut self) -> &mut Self::BackendTransactionType;
 
@@ -514,7 +476,7 @@ pub trait QueryServerTransaction<'a> {
         // There are some contexts where we will be passed an rdn or dn. We need
         // to remove these elements if they exist.
         //
-        // Why is it okay to ignore the attr and dn here? In Kubidm spn and name are
+        // Why is it okay to ignore the attr and dn here? In Kani spn and name are
         // always unique and absolutes, so even if the dn/rdn are not expected, there
         // is only a single correct answer that *can* match these values. This also
         // hugely simplifies the process of matching when we have app based searches
@@ -570,37 +532,6 @@ pub trait QueryServerTransaction<'a> {
         self.get_be_txn()
             .uuid2rdn(uuid)
             .map(|v| v.unwrap_or_else(|| format!("uuid={}", uuid.as_hyphenated())))
-    }
-
-    /// From internal, generate an "exists" event and dispatch
-    #[instrument(level = "debug", skip_all)]
-    fn internal_exists(&mut self, filter: &Filter<FilterInvalid>) -> Result<bool, OperationError> {
-        // Check the filter
-        let f_valid = filter
-            .validate(self.get_schema())
-            .map_err(OperationError::SchemaViolation)?;
-        // Build an exists event
-        let ee = ExistsEvent::new_internal(f_valid);
-        // Submit it
-        self.exists(&ee)
-    }
-
-    #[instrument(level = "debug", skip_all)]
-    fn internal_exists_uuid(&mut self, uuid: Uuid) -> Result<bool, OperationError> {
-        let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
-        self.internal_exists(&filter)
-    }
-
-    #[instrument(level = "debug", skip_all)]
-    fn internal_search(
-        &mut self,
-        filter: Filter<FilterInvalid>,
-    ) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
-        let f_valid = filter
-            .validate(self.get_schema())
-            .map_err(OperationError::SchemaViolation)?;
-        let se = SearchEvent::new_internal(f_valid);
-        self.search(&se)
     }
 
     #[instrument(level = "debug", skip_all)]
@@ -684,67 +615,6 @@ pub trait QueryServerTransaction<'a> {
         self.impersonate_search_ext_valid(f_valid, f_intent_valid, event)
     }
 
-    /// Get a single entry by its UUID. This is used heavily for internal
-    /// server operations, especially in login and ACP checks.
-    #[instrument(level = "debug", skip_all)]
-    fn internal_search_uuid(
-        &mut self,
-        uuid: Uuid,
-    ) -> Result<Arc<EntrySealedCommitted>, OperationError> {
-        let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
-        let f_valid = filter.validate(self.get_schema()).map_err(|e| {
-            error!(?e, "Filter Validate - SchemaViolation");
-            OperationError::SchemaViolation(e)
-        })?;
-        let se = SearchEvent::new_internal(f_valid);
-
-        let mut vs = self.search(&se)?;
-        match vs.pop() {
-            Some(entry) if vs.is_empty() => Ok(entry),
-            _ => Err(OperationError::NoMatchingEntries),
-        }
-    }
-
-    /// Get a single entry by its UUID, even if the entry in question
-    /// is in a masked state (recycled, tombstoned).
-    #[instrument(level = "debug", skip_all)]
-    fn internal_search_all_uuid(
-        &mut self,
-        uuid: Uuid,
-    ) -> Result<Arc<EntrySealedCommitted>, OperationError> {
-        let filter = filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
-        let f_valid = filter.validate(self.get_schema()).map_err(|e| {
-            error!(?e, "Filter Validate - SchemaViolation");
-            OperationError::SchemaViolation(e)
-        })?;
-        let se = SearchEvent::new_internal(f_valid);
-
-        let mut vs = self.search(&se)?;
-        match vs.pop() {
-            Some(entry) if vs.is_empty() => Ok(entry),
-            _ => Err(OperationError::NoMatchingEntries),
-        }
-    }
-
-    /// Get all conflict entries that originated from a source uuid.
-    #[instrument(level = "debug", skip_all)]
-    fn internal_search_conflict_uuid(
-        &mut self,
-        uuid: Uuid,
-    ) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
-        let filter = filter_all!(f_and(vec![
-            f_eq(Attribute::SourceUuid, PartialValue::Uuid(uuid)),
-            f_eq(Attribute::Class, EntryClass::Conflict.into())
-        ]));
-        let f_valid = filter.validate(self.get_schema()).map_err(|e| {
-            error!(?e, "Filter Validate - SchemaViolation");
-            OperationError::SchemaViolation(e)
-        })?;
-        let se = SearchEvent::new_internal(f_valid);
-
-        self.search(&se)
-    }
-
     #[instrument(level = "debug", skip_all)]
     fn impersonate_search_ext_uuid(
         &mut self,
@@ -769,45 +639,191 @@ pub trait QueryServerTransaction<'a> {
     }
 
     #[instrument(level = "debug", skip_all)]
-    fn impersonate_search_uuid(
-        &mut self,
-        uuid: Uuid,
-        event: &Identity,
-    ) -> Result<Arc<EntrySealedCommitted>, OperationError> {
-        let filter_intent = filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
-        let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
+    fn consumer_get_state(&mut self) -> Result<ReplRuvRange, OperationError> {
+        // Get the current state of "where we are up to"
+        //
+        // There are two approaches we can use here. We can either store a cookie
+        // related to the supplier we are fetching from, or we can use our RUV state.
+        //
+        // Initially I'm using RUV state, because it lets us select exactly what has
+        // changed, where the cookie approach is more coarse grained. The cookie also
+        // requires some more knowledge about what supplier we are communicating too
+        // where the RUV approach doesn't since the supplier calcs the diff.
+        //
+        // We need the RUV as a state of
+        //
+        // [ s_uuid, cid_min, cid_max ]
+        // [ s_uuid, cid_min, cid_max ]
+        // [ s_uuid, cid_min, cid_max ]
+        // ...
+        //
+        // This way the remote can diff against it's knowledge and work out:
+        //
+        // [ s_uuid, from_cid, to_cid ]
+        // [ s_uuid, from_cid, to_cid ]
+        //
+        // ...
 
-        let mut vs = self.impersonate_search(filter, filter_intent, event)?;
-        match vs.pop() {
-            Some(entry) if vs.is_empty() => Ok(entry),
-            _ => Err(OperationError::NoMatchingEntries),
+        let domain_uuid = self.get_domain_uuid();
+
+        // Which then the supplier will use to actually retrieve the set of entries.
+        // and the needed attributes we need.
+        let ruv_snapshot = self.get_be_txn().get_ruv();
+
+        // What's the current set of ranges?
+        ruv_snapshot
+            .current_ruv_range()
+            .map(|ranges| ReplRuvRange::V1 {
+                domain_uuid,
+                ranges,
+            })
+    }
+}
+
+pub trait QueryServerTransaction<'a>:
+    sealed::QueryServerTransactionPrivate<'a> + QueryServerTransactionPublic<'a>
+{
+}
+
+pub(crate) mod sealed {
+    use super::*;
+
+    pub trait QueryServerTransactionPrivate<'a>: QueryServerTransactionPublic<'a> {
+        /// From internal, generate an "exists" event and dispatch
+        #[instrument(level = "debug", skip_all)]
+        fn internal_exists(
+            &mut self,
+            filter: &Filter<FilterInvalid>,
+        ) -> Result<bool, OperationError> {
+            // Check the filter
+            let f_valid = filter
+                .validate(self.get_schema())
+                .map_err(OperationError::SchemaViolation)?;
+            // Build an exists event
+            let ee = ExistsEvent::new_internal(f_valid);
+            // Submit it
+            self.exists(&ee)
         }
-    }
 
-    /// Given an entries UUID, return an impersonation session for that account. This
-    /// should be used with care, as it allows you to perform actions internally on
-    /// behalf of a another user, without checking the permissions of the original
-    /// user.
-    fn impersonate_uuid_as_readwrite_identity(
-        &mut self,
-        uuid: Uuid,
-    ) -> Result<Identity, OperationError> {
-        self.internal_search_uuid(uuid)
-            .map(Identity::from_impersonate_entry_readwrite)
-    }
+        #[instrument(level = "debug", skip_all)]
+        fn internal_exists_uuid(&mut self, uuid: Uuid) -> Result<bool, OperationError> {
+            let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
+            self.internal_exists(&filter)
+        }
 
-    /// Do a schema aware conversion from a String:String to String:Value for modification
-    /// present.
-    fn clone_value(&mut self, attr: &Attribute, value: &str) -> Result<Value, OperationError> {
-        let schema = self.get_schema();
+        #[instrument(level = "debug", skip_all)]
+        fn internal_search(
+            &mut self,
+            filter: Filter<FilterInvalid>,
+        ) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
+            let f_valid = filter
+                .validate(self.get_schema())
+                .map_err(OperationError::SchemaViolation)?;
+            let se = SearchEvent::new_internal(f_valid);
+            self.search(&se)
+        }
 
-        // Should this actually be a fn of Value - no - I think that introduces issues with the
-        // monomorphisation of the trait for transactions, so we should have this here.
+        #[instrument(level = "debug", skip_all)]
+        fn impersonate_search_uuid(
+            &mut self,
+            uuid: Uuid,
+            event: &Identity,
+        ) -> Result<Arc<EntrySealedCommitted>, OperationError> {
+            let filter_intent = filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
+            let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
 
-        // Lookup the attr
-        match schema.get_attributes().get(attr) {
-            Some(schema_a) => {
-                match schema_a.syntax {
+            let mut vs = self.impersonate_search(filter, filter_intent, event)?;
+            match vs.pop() {
+                Some(entry) if vs.is_empty() => Ok(entry),
+                _ => Err(OperationError::NoMatchingEntries),
+            }
+        }
+
+        /// Get a single entry by its UUID. This is used heavily for internal
+        /// server operations, especially in login and ACP checks.
+        #[instrument(level = "debug", skip_all)]
+        fn internal_search_uuid(
+            &mut self,
+            uuid: Uuid,
+        ) -> Result<Arc<EntrySealedCommitted>, OperationError> {
+            let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
+            let f_valid = filter.validate(self.get_schema()).map_err(|e| {
+                error!(?e, "Filter Validate - SchemaViolation");
+                OperationError::SchemaViolation(e)
+            })?;
+            let se = SearchEvent::new_internal(f_valid);
+
+            let mut vs = self.search(&se)?;
+            match vs.pop() {
+                Some(entry) if vs.is_empty() => Ok(entry),
+                _ => Err(OperationError::NoMatchingEntries),
+            }
+        }
+
+        /// Get a single entry by its UUID, even if the entry in question
+        /// is in a masked state (recycled, tombstoned).
+        #[instrument(level = "debug", skip_all)]
+        fn internal_search_all_uuid(
+            &mut self,
+            uuid: Uuid,
+        ) -> Result<Arc<EntrySealedCommitted>, OperationError> {
+            let filter = filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
+            let f_valid = filter.validate(self.get_schema()).map_err(|e| {
+                error!(?e, "Filter Validate - SchemaViolation");
+                OperationError::SchemaViolation(e)
+            })?;
+            let se = SearchEvent::new_internal(f_valid);
+
+            let mut vs = self.search(&se)?;
+            match vs.pop() {
+                Some(entry) if vs.is_empty() => Ok(entry),
+                _ => Err(OperationError::NoMatchingEntries),
+            }
+        }
+
+        /// Get all conflict entries that originated from a source uuid.
+        #[instrument(level = "debug", skip_all)]
+        fn internal_search_conflict_uuid(
+            &mut self,
+            uuid: Uuid,
+        ) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
+            let filter = filter_all!(f_and(vec![
+                f_eq(Attribute::SourceUuid, PartialValue::Uuid(uuid)),
+                f_eq(Attribute::Class, EntryClass::Conflict.into())
+            ]));
+            let f_valid = filter.validate(self.get_schema()).map_err(|e| {
+                error!(?e, "Filter Validate - SchemaViolation");
+                OperationError::SchemaViolation(e)
+            })?;
+            let se = SearchEvent::new_internal(f_valid);
+
+            self.search(&se)
+        }
+
+        /// Given an entries UUID, return an impersonation session for that account. This
+        /// should be used with care, as it allows you to perform actions internally on
+        /// behalf of a another user, without checking the permissions of the original
+        /// user.
+        fn impersonate_uuid_as_readwrite_identity(
+            &mut self,
+            uuid: Uuid,
+        ) -> Result<Identity, OperationError> {
+            self.internal_search_uuid(uuid)
+                .map(Identity::from_impersonate_entry_readwrite)
+        }
+
+        /// Do a schema aware conversion from a String:String to String:Value for modification
+        /// present.
+        fn clone_value(&mut self, attr: &Attribute, value: &str) -> Result<Value, OperationError> {
+            let schema = self.get_schema();
+
+            // Should this actually be a fn of Value - no - I think that introduces issues with the
+            // monomorphisation of the trait for transactions, so we should have this here.
+
+            // Lookup the attr
+            match schema.get_attributes().get(attr) {
+                Some(schema_a) => {
+                    match schema_a.syntax {
                     SyntaxType::Utf8String => Ok(Value::new_utf8(value.to_string())),
                     SyntaxType::Utf8StringInsensitiveN => Ok(Value::new_iutf8n(value)),
                     SyntaxType::Utf8StringInsensitive => Ok(Value::new_iutf8(value)),
@@ -901,346 +917,363 @@ pub trait QueryServerTransaction<'a> {
                     SyntaxType::Sha256 => Err(OperationError::InvalidAttribute("SHA256 values can not be supplied through modification".to_string())),
                     SyntaxType::Message => Err(OperationError::InvalidAttribute("Message values can not be supplied through modification".to_string())),
                     SyntaxType::UuidN => Err(OperationError::InvalidAttribute("Uuid-Set values can not be supplied through modification".to_string())),
-                    SyntaxType::TimeBoundedMember => Err(OperationError::InvalidAttribute("TimeBoundedMember values can not be supplied through modification".to_string())),
+                }
+                }
+                None => {
+                    // No attribute of this name exists - fail fast, there is no point to
+                    // proceed, as nothing can be satisfied.
+                    Err(OperationError::InvalidAttributeName(attr.to_string()))
                 }
             }
-            None => {
-                // No attribute of this name exists - fail fast, there is no point to
-                // proceed, as nothing can be satisfied.
-                Err(OperationError::InvalidAttributeName(attr.to_string()))
-            }
         }
-    }
 
-    fn clone_partialvalue(
-        &mut self,
-        attr: &Attribute,
-        value: &str,
-    ) -> Result<PartialValue, OperationError> {
-        let schema = self.get_schema();
+        fn clone_partialvalue(
+            &mut self,
+            attr: &Attribute,
+            value: &str,
+        ) -> Result<PartialValue, OperationError> {
+            let schema = self.get_schema();
 
-        // Lookup the attr
-        match schema.get_attributes().get(attr) {
-            Some(schema_a) => {
-                match schema_a.syntax {
-                    SyntaxType::Utf8String | SyntaxType::TotpSecret => {
-                        Ok(PartialValue::new_utf8(value.to_string()))
-                    }
-                    SyntaxType::Utf8StringInsensitive
-                    | SyntaxType::Utf8StringInsensitiveN
-                    | SyntaxType::JwsKeyEs256
-                    | SyntaxType::JwsKeyRs256 => Ok(PartialValue::new_iutf8(value)),
-                    SyntaxType::Utf8StringInameN | SyntaxType::Utf8StringIname => {
-                        Ok(PartialValue::new_iname(value))
-                    }
-                    SyntaxType::Boolean => PartialValue::new_bools(value).ok_or_else(|| {
-                        OperationError::InvalidAttribute("Invalid boolean syntax".to_string())
-                    }),
-                    SyntaxType::SyntaxId => PartialValue::new_syntaxs(value).ok_or_else(|| {
-                        OperationError::InvalidAttribute("Invalid Syntax syntax".to_string())
-                    }),
-                    SyntaxType::IndexId => PartialValue::new_indexes(value).ok_or_else(|| {
-                        OperationError::InvalidAttribute("Invalid Index syntax".to_string())
-                    }),
-                    SyntaxType::CredentialType => CredentialType::try_from(value)
-                        .map(PartialValue::CredentialType)
-                        .map_err(|()| {
-                            OperationError::InvalidAttribute(
-                                "Invalid credentialtype syntax".to_string(),
-                            )
+            // Lookup the attr
+            match schema.get_attributes().get(attr) {
+                Some(schema_a) => {
+                    match schema_a.syntax {
+                        SyntaxType::Utf8String | SyntaxType::TotpSecret => {
+                            Ok(PartialValue::new_utf8(value.to_string()))
+                        }
+                        SyntaxType::Utf8StringInsensitive
+                        | SyntaxType::Utf8StringInsensitiveN
+                        | SyntaxType::JwsKeyEs256
+                        | SyntaxType::JwsKeyRs256 => Ok(PartialValue::new_iutf8(value)),
+                        SyntaxType::Utf8StringInameN | SyntaxType::Utf8StringIname => {
+                            Ok(PartialValue::new_iname(value))
+                        }
+                        SyntaxType::Boolean => PartialValue::new_bools(value).ok_or_else(|| {
+                            OperationError::InvalidAttribute("Invalid boolean syntax".to_string())
                         }),
-                    SyntaxType::Uuid | SyntaxType::UuidN => {
-                        let un = self.name_to_uuid(value).unwrap_or(UUID_DOES_NOT_EXIST);
-                        Ok(PartialValue::Uuid(un))
-                    }
-                    // ⚠️   Any types here need to also be added to update_attributes in
-                    // schema.rs for reference type / cache awareness during referential
-                    // integrity processing. Exceptions are self-contained value types!
-                    SyntaxType::ReferenceUuid
-                    | SyntaxType::ReferenceUuidN
-                    | SyntaxType::OauthScopeMap
-                    | SyntaxType::Session
-                    | SyntaxType::ApiToken
-                    | SyntaxType::Oauth2Session
-                    | SyntaxType::ApplicationPassword => {
-                        let un = self.name_to_uuid(value).unwrap_or(UUID_DOES_NOT_EXIST);
-                        Ok(PartialValue::Refer(un))
-                    }
-                    SyntaxType::OauthClaimMap => self
-                        .name_to_uuid(value)
-                        .map(PartialValue::Refer)
-                        .or_else(|_| Ok(PartialValue::new_iutf8(value))),
+                        SyntaxType::SyntaxId => PartialValue::new_syntaxs(value).ok_or_else(|| {
+                            OperationError::InvalidAttribute("Invalid Syntax syntax".to_string())
+                        }),
+                        SyntaxType::IndexId => PartialValue::new_indexes(value).ok_or_else(|| {
+                            OperationError::InvalidAttribute("Invalid Index syntax".to_string())
+                        }),
+                        SyntaxType::CredentialType => CredentialType::try_from(value)
+                            .map(PartialValue::CredentialType)
+                            .map_err(|()| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid credentialtype syntax".to_string(),
+                                )
+                            }),
+                        SyntaxType::Uuid | SyntaxType::UuidN => {
+                            let un = self.name_to_uuid(value).unwrap_or(UUID_DOES_NOT_EXIST);
+                            Ok(PartialValue::Uuid(un))
+                        }
+                        // ⚠️   Any types here need to also be added to update_attributes in
+                        // schema.rs for reference type / cache awareness during referential
+                        // integrity processing. Exceptions are self-contained value types!
+                        SyntaxType::ReferenceUuid
+                        | SyntaxType::ReferenceUuidN
+                        | SyntaxType::OauthScopeMap
+                        | SyntaxType::Session
+                        | SyntaxType::ApiToken
+                        | SyntaxType::Oauth2Session
+                        | SyntaxType::ApplicationPassword => {
+                            let un = self.name_to_uuid(value).unwrap_or(UUID_DOES_NOT_EXIST);
+                            Ok(PartialValue::Refer(un))
+                        }
+                        SyntaxType::OauthClaimMap => self
+                            .name_to_uuid(value)
+                            .map(PartialValue::Refer)
+                            .or_else(|_| Ok(PartialValue::new_iutf8(value))),
 
-                    SyntaxType::JsonFilter => {
-                        PartialValue::new_json_filter_s(value).ok_or_else(|| {
-                            OperationError::InvalidAttribute("Invalid Filter syntax".to_string())
-                        })
-                    }
-                    SyntaxType::Credential => Ok(PartialValue::new_credential_tag(value)),
-                    SyntaxType::SecretUtf8String => Ok(PartialValue::new_secret_str()),
-                    SyntaxType::SshKey => Ok(PartialValue::new_sshkey_tag_s(value)),
-                    SyntaxType::SecurityPrincipalName => {
-                        PartialValue::new_spn_s(value).ok_or_else(|| {
-                            OperationError::InvalidAttribute("Invalid spn syntax".to_string())
-                        })
-                    }
-                    SyntaxType::Uint32 => PartialValue::new_uint32_str(value).ok_or_else(|| {
-                        OperationError::InvalidAttribute("Invalid uint32 syntax".to_string())
-                    }),
-                    SyntaxType::Uint64 => PartialValue::new_uint64_str(value).ok_or_else(|| {
-                        OperationError::InvalidAttribute("Invalid uint64 syntax".to_string())
-                    }),
-                    SyntaxType::Int64 => PartialValue::new_int64_str(value).ok_or_else(|| {
-                        OperationError::InvalidAttribute("Invalid int64 syntax".to_string())
-                    }),
-                    SyntaxType::Cid => PartialValue::new_cid_s(value).ok_or_else(|| {
-                        OperationError::InvalidAttribute("Invalid cid syntax".to_string())
-                    }),
-                    SyntaxType::NsUniqueId => Ok(PartialValue::new_nsuniqueid_s(value)),
-                    SyntaxType::DateTime => PartialValue::new_datetime_s(value).ok_or_else(|| {
-                        OperationError::InvalidAttribute(
-                            "Invalid DateTime (rfc3339) syntax".to_string(),
-                        )
-                    }),
-                    SyntaxType::EmailAddress => Ok(PartialValue::new_email_address_s(value)),
-                    SyntaxType::UrlN | SyntaxType::Url => PartialValue::new_url_s(value)
-                        .ok_or_else(|| {
-                            OperationError::InvalidAttribute(
-                                "Invalid Url (whatwg/url) syntax".to_string(),
-                            )
+                        SyntaxType::JsonFilter => PartialValue::new_json_filter_s(value)
+                            .ok_or_else(|| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid Filter syntax".to_string(),
+                                )
+                            }),
+                        SyntaxType::Credential => Ok(PartialValue::new_credential_tag(value)),
+                        SyntaxType::SecretUtf8String => Ok(PartialValue::new_secret_str()),
+                        SyntaxType::SshKey => Ok(PartialValue::new_sshkey_tag_s(value)),
+                        SyntaxType::SecurityPrincipalName => PartialValue::new_spn_s(value)
+                            .ok_or_else(|| {
+                                OperationError::InvalidAttribute("Invalid spn syntax".to_string())
+                            }),
+                        SyntaxType::Uint32 => {
+                            PartialValue::new_uint32_str(value).ok_or_else(|| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid uint32 syntax".to_string(),
+                                )
+                            })
+                        }
+                        SyntaxType::Uint64 => {
+                            PartialValue::new_uint64_str(value).ok_or_else(|| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid uint64 syntax".to_string(),
+                                )
+                            })
+                        }
+                        SyntaxType::Int64 => PartialValue::new_int64_str(value).ok_or_else(|| {
+                            OperationError::InvalidAttribute("Invalid int64 syntax".to_string())
                         }),
-                    SyntaxType::OauthScope => Ok(PartialValue::new_oauthscope(value)),
-                    SyntaxType::PrivateBinary => Ok(PartialValue::PrivateBinary),
-                    SyntaxType::IntentToken => PartialValue::new_intenttoken_s(value.to_string())
-                        .ok_or_else(|| {
-                            OperationError::InvalidAttribute(
-                                "Invalid Intent Token ID (uuid) syntax".to_string(),
-                            )
+                        SyntaxType::Cid => PartialValue::new_cid_s(value).ok_or_else(|| {
+                            OperationError::InvalidAttribute("Invalid cid syntax".to_string())
                         }),
-                    SyntaxType::Passkey => PartialValue::new_passkey_s(value).ok_or_else(|| {
-                        OperationError::InvalidAttribute("Invalid Passkey UUID syntax".to_string())
-                    }),
-                    SyntaxType::AttestedPasskey => PartialValue::new_attested_passkey_s(value)
-                        .ok_or_else(|| {
-                            OperationError::InvalidAttribute(
-                                "Invalid AttestedPasskey UUID syntax".to_string(),
-                            )
-                        }),
-                    SyntaxType::UiHint => UiHint::from_str(value)
-                        .map(PartialValue::UiHint)
-                        .map_err(|()| {
-                            OperationError::InvalidAttribute("Invalid uihint syntax".to_string())
-                        }),
-                    SyntaxType::AuditLogString => Ok(PartialValue::new_utf8s(value)),
-                    SyntaxType::EcKeyPrivate => Ok(PartialValue::SecretValue),
-                    SyntaxType::Image => Ok(PartialValue::new_utf8s(value)),
-                    SyntaxType::WebauthnAttestationCaList => Err(OperationError::InvalidAttribute(
-                        "Invalid - unable to query attestation CA list".to_string(),
-                    )),
-                    SyntaxType::HexString | SyntaxType::KeyInternal | SyntaxType::Certificate => {
-                        PartialValue::new_hex_string_s(value).ok_or_else(|| {
-                            OperationError::InvalidAttribute(
-                                "Invalid syntax, expected hex string".to_string(),
-                            )
-                        })
-                    }
-                    SyntaxType::Sha256 => {
-                        let mut sha256bytes = Sha256Output::default();
-                        if hex::decode_to_slice(value, &mut sha256bytes).is_ok() {
-                            Ok(PartialValue::Sha256(sha256bytes))
-                        } else {
+                        SyntaxType::NsUniqueId => Ok(PartialValue::new_nsuniqueid_s(value)),
+                        SyntaxType::DateTime => {
+                            PartialValue::new_datetime_s(value).ok_or_else(|| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid DateTime (rfc3339) syntax".to_string(),
+                                )
+                            })
+                        }
+                        SyntaxType::EmailAddress => Ok(PartialValue::new_email_address_s(value)),
+                        SyntaxType::UrlN | SyntaxType::Url => PartialValue::new_url_s(value)
+                            .ok_or_else(|| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid Url (whatwg/url) syntax".to_string(),
+                                )
+                            }),
+                        SyntaxType::OauthScope => Ok(PartialValue::new_oauthscope(value)),
+                        SyntaxType::PrivateBinary => Ok(PartialValue::PrivateBinary),
+                        SyntaxType::IntentToken => {
+                            PartialValue::new_intenttoken_s(value.to_string()).ok_or_else(|| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid Intent Token ID (uuid) syntax".to_string(),
+                                )
+                            })
+                        }
+                        SyntaxType::Passkey => {
+                            PartialValue::new_passkey_s(value).ok_or_else(|| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid Passkey UUID syntax".to_string(),
+                                )
+                            })
+                        }
+                        SyntaxType::AttestedPasskey => PartialValue::new_attested_passkey_s(value)
+                            .ok_or_else(|| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid AttestedPasskey UUID syntax".to_string(),
+                                )
+                            }),
+                        SyntaxType::UiHint => UiHint::from_str(value)
+                            .map(PartialValue::UiHint)
+                            .map_err(|()| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid uihint syntax".to_string(),
+                                )
+                            }),
+                        SyntaxType::AuditLogString => Ok(PartialValue::new_utf8s(value)),
+                        SyntaxType::EcKeyPrivate => Ok(PartialValue::SecretValue),
+                        SyntaxType::Image => Ok(PartialValue::new_utf8s(value)),
+                        SyntaxType::WebauthnAttestationCaList => {
                             Err(OperationError::InvalidAttribute(
-                                "Invalid syntax, expected sha256 hex string containing 64 characters".to_string(),
+                                "Invalid - unable to query attestation CA list".to_string(),
                             ))
                         }
+                        SyntaxType::HexString
+                        | SyntaxType::KeyInternal
+                        | SyntaxType::Certificate => PartialValue::new_hex_string_s(value)
+                            .ok_or_else(|| {
+                                OperationError::InvalidAttribute(
+                                    "Invalid syntax, expected hex string".to_string(),
+                                )
+                            }),
+                        SyntaxType::Sha256 => {
+                            let mut sha256bytes = Sha256Output::default();
+                            if hex::decode_to_slice(value, &mut sha256bytes).is_ok() {
+                                Ok(PartialValue::Sha256(sha256bytes))
+                            } else {
+                                Err(OperationError::InvalidAttribute(
+                                "Invalid syntax, expected sha256 hex string containing 64 characters".to_string(),
+                            ))
+                            }
+                        }
+                        SyntaxType::Json => Err(OperationError::InvalidAttribute(
+                            "Json values can not be validated by this interface".to_string(),
+                        )),
+                        SyntaxType::Message => Err(OperationError::InvalidAttribute(
+                            "Message values can not be validated by this interface".to_string(),
+                        )),
                     }
-                    SyntaxType::Json => Err(OperationError::InvalidAttribute(
-                        "Json values can not be validated by this interface".to_string(),
-                    )),
-                    SyntaxType::Message => Err(OperationError::InvalidAttribute(
-                        "Message values can not be validated by this interface".to_string(),
-                    )),
-                    SyntaxType::TimeBoundedMember => Err(OperationError::InvalidAttribute(
-                        "TimeBoundedMember values can not be validated by this interface"
-                            .to_string(),
-                    )),
+                }
+                None => {
+                    // No attribute of this name exists - fail fast, there is no point to
+                    // proceed, as nothing can be satisfied.
+                    Err(OperationError::InvalidAttributeName(attr.to_string()))
                 }
             }
-            None => {
-                // No attribute of this name exists - fail fast, there is no point to
-                // proceed, as nothing can be satisfied.
-                Err(OperationError::InvalidAttributeName(attr.to_string()))
-            }
         }
-    }
 
-    fn resolve_scim_interim(
-        &mut self,
-        scim_value_intermediate: ScimValueIntermediate,
-    ) -> Result<Option<ScimValueKubidm>, OperationError> {
-        match scim_value_intermediate {
-            ScimValueIntermediate::Reference(uuid) => {
-                let scim_reference = self
-                    .uuid_to_spn(uuid)
-                    .and_then(|maybe_value| maybe_value.ok_or(OperationError::InvalidValueState))
-                    .map(|value| ScimReference {
-                        uuid,
-                        value: value.to_proto_string_clone(),
-                    })?;
-                Ok(Some(ScimValueKubidm::EntryReference(scim_reference)))
-            }
+        fn resolve_scim_interim(
+            &mut self,
+            scim_value_intermediate: ScimValueIntermediate,
+        ) -> Result<Option<ScimValueKanidm>, OperationError> {
+            match scim_value_intermediate {
+                ScimValueIntermediate::Reference(uuid) => {
+                    let scim_reference = self
+                        .uuid_to_spn(uuid)
+                        .and_then(|maybe_value| {
+                            maybe_value.ok_or(OperationError::InvalidValueState)
+                        })
+                        .map(|value| ScimReference {
+                            uuid,
+                            value: value.to_proto_string_clone(),
+                        })?;
+                    Ok(Some(ScimValueKanidm::EntryReference(scim_reference)))
+                }
 
-            ScimValueIntermediate::References(uuids) => {
-                let scim_references = uuids
-                    .into_iter()
-                    .map(|uuid| {
-                        self.uuid_to_spn(uuid)
-                            .and_then(|maybe_value| {
-                                maybe_value.ok_or(OperationError::InvalidValueState)
-                            })
-                            .map(|value| ScimReference {
-                                uuid,
-                                value: value.to_proto_string_clone(),
-                            })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(Some(ScimValueKubidm::EntryReferences(scim_references)))
-            }
-            ScimValueIntermediate::Oauth2ClaimMap(unresolved_maps) => {
-                let scim_claim_maps = unresolved_maps
-                    .into_iter()
-                    .map(
-                        |UnresolvedScimValueOauth2ClaimMap {
-                             group_uuid,
-                             claim,
-                             join_char,
-                             values,
-                         }| {
+                ScimValueIntermediate::References(uuids) => {
+                    let scim_references = uuids
+                        .into_iter()
+                        .map(|uuid| {
+                            self.uuid_to_spn(uuid)
+                                .and_then(|maybe_value| {
+                                    maybe_value.ok_or(OperationError::InvalidValueState)
+                                })
+                                .map(|value| ScimReference {
+                                    uuid,
+                                    value: value.to_proto_string_clone(),
+                                })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(Some(ScimValueKanidm::EntryReferences(scim_references)))
+                }
+                ScimValueIntermediate::Oauth2ClaimMap(unresolved_maps) => {
+                    let scim_claim_maps = unresolved_maps
+                        .into_iter()
+                        .map(
+                            |UnresolvedScimValueOauth2ClaimMap {
+                                 group_uuid,
+                                 claim,
+                                 join_char,
+                                 values,
+                             }| {
+                                self.uuid_to_spn(group_uuid)
+                                    .and_then(|maybe_value| {
+                                        maybe_value.ok_or(OperationError::InvalidValueState)
+                                    })
+                                    .map(|value| ScimOAuth2ClaimMap {
+                                        group: value.to_proto_string_clone(),
+                                        group_uuid,
+                                        claim,
+                                        join_char,
+                                        values,
+                                    })
+                            },
+                        )
+                        .collect::<Result<Vec<_>, _>>()?;
+
+                    Ok(Some(ScimValueKanidm::OAuth2ClaimMap(scim_claim_maps)))
+                }
+
+                ScimValueIntermediate::Oauth2ScopeMap(unresolved_maps) => {
+                    let scim_claim_maps = unresolved_maps
+                        .into_iter()
+                        .map(|UnresolvedScimValueOauth2ScopeMap { group_uuid, scopes }| {
                             self.uuid_to_spn(group_uuid)
                                 .and_then(|maybe_value| {
                                     maybe_value.ok_or(OperationError::InvalidValueState)
                                 })
-                                .map(|value| ScimOAuth2ClaimMap {
+                                .map(|value| ScimOAuth2ScopeMap {
                                     group: value.to_proto_string_clone(),
                                     group_uuid,
-                                    claim,
-                                    join_char,
-                                    values,
+                                    scopes,
                                 })
-                        },
-                    )
-                    .collect::<Result<Vec<_>, _>>()?;
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
 
-                Ok(Some(ScimValueKubidm::OAuth2ClaimMap(scim_claim_maps)))
-            }
-
-            ScimValueIntermediate::Oauth2ScopeMap(unresolved_maps) => {
-                let scim_claim_maps = unresolved_maps
-                    .into_iter()
-                    .map(|UnresolvedScimValueOauth2ScopeMap { group_uuid, scopes }| {
-                        self.uuid_to_spn(group_uuid)
-                            .and_then(|maybe_value| {
-                                maybe_value.ok_or(OperationError::InvalidValueState)
-                            })
-                            .map(|value| ScimOAuth2ScopeMap {
-                                group: value.to_proto_string_clone(),
-                                group_uuid,
-                                scopes,
-                            })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-
-                Ok(Some(ScimValueKubidm::OAuth2ScopeMap(scim_claim_maps)))
+                    Ok(Some(ScimValueKanidm::OAuth2ScopeMap(scim_claim_maps)))
+                }
             }
         }
-    }
 
-    fn resolve_scim_json_get(
-        &mut self,
-        attr: &Attribute,
-        value: &JsonValue,
-    ) -> Result<PartialValue, OperationError> {
-        let schema = self.get_schema();
-        // Lookup the attr
-        let Some(schema_a) = schema.get_attributes().get(attr) else {
-            // No attribute of this name exists - fail fast, there is no point to
-            // proceed, as nothing can be satisfied.
-            return Err(OperationError::InvalidAttributeName(attr.to_string()));
-        };
+        fn resolve_scim_json_get(
+            &mut self,
+            attr: &Attribute,
+            value: &JsonValue,
+        ) -> Result<PartialValue, OperationError> {
+            let schema = self.get_schema();
+            // Lookup the attr
+            let Some(schema_a) = schema.get_attributes().get(attr) else {
+                // No attribute of this name exists - fail fast, there is no point to
+                // proceed, as nothing can be satisfied.
+                return Err(OperationError::InvalidAttributeName(attr.to_string()));
+            };
 
-        debug!(schema_syntax = ?schema_a.syntax, ?value);
+            debug!(schema_syntax = ?schema_a.syntax, ?value);
 
-        match schema_a.syntax {
-            SyntaxType::Utf8String => {
-                let JsonValue::String(value) = value else {
-                    return Err(OperationError::InvalidAttribute(attr.to_string()));
-                };
-                Ok(PartialValue::Utf8(value.to_string()))
-            }
-            SyntaxType::Utf8StringInsensitive | SyntaxType::Utf8StringInsensitiveN => {
-                let JsonValue::String(value) = value else {
-                    return Err(OperationError::InvalidAttribute(attr.to_string()));
-                };
-                Ok(PartialValue::new_iutf8(value))
-            }
-            SyntaxType::Utf8StringIname | SyntaxType::Utf8StringInameN => {
-                let JsonValue::String(value) = value else {
-                    return Err(OperationError::InvalidAttribute(attr.to_string()));
-                };
-                Ok(PartialValue::new_iname(value))
-            }
-            SyntaxType::Uuid | SyntaxType::UuidN => {
-                let JsonValue::String(value) = value else {
-                    return Err(OperationError::InvalidAttribute(attr.to_string()));
-                };
+            match schema_a.syntax {
+                SyntaxType::Utf8String => {
+                    let JsonValue::String(value) = value else {
+                        return Err(OperationError::InvalidAttribute(attr.to_string()));
+                    };
+                    Ok(PartialValue::Utf8(value.to_string()))
+                }
+                SyntaxType::Utf8StringInsensitive | SyntaxType::Utf8StringInsensitiveN => {
+                    let JsonValue::String(value) = value else {
+                        return Err(OperationError::InvalidAttribute(attr.to_string()));
+                    };
+                    Ok(PartialValue::new_iutf8(value))
+                }
+                SyntaxType::Utf8StringIname | SyntaxType::Utf8StringInameN => {
+                    let JsonValue::String(value) = value else {
+                        return Err(OperationError::InvalidAttribute(attr.to_string()));
+                    };
+                    Ok(PartialValue::new_iname(value))
+                }
+                SyntaxType::Uuid | SyntaxType::UuidN => {
+                    let JsonValue::String(value) = value else {
+                        return Err(OperationError::InvalidAttribute(attr.to_string()));
+                    };
 
-                let un = self.name_to_uuid(value).unwrap_or(UUID_DOES_NOT_EXIST);
-                Ok(PartialValue::Uuid(un))
-            }
-            SyntaxType::Boolean => {
-                let JsonValue::Bool(value) = value else {
-                    return Err(OperationError::InvalidAttribute(attr.to_string()));
-                };
-                Ok(PartialValue::Bool(*value))
-            }
-            SyntaxType::SyntaxId => {
-                let JsonValue::String(value) = value else {
-                    return Err(OperationError::InvalidAttribute(attr.to_string()));
-                };
-                let Ok(value) = SyntaxType::try_from(value.as_str()) else {
-                    return Err(OperationError::InvalidAttribute(attr.to_string()));
-                };
-                Ok(PartialValue::Syntax(value))
-            }
-            SyntaxType::ReferenceUuid
-            | SyntaxType::ReferenceUuidN
-            | SyntaxType::OauthScopeMap
-            | SyntaxType::Session
-            | SyntaxType::ApiToken
-            | SyntaxType::Oauth2Session
-            | SyntaxType::ApplicationPassword => {
-                let JsonValue::String(value) = value else {
-                    return Err(OperationError::InvalidAttribute(attr.to_string()));
-                };
+                    let un = self.name_to_uuid(value).unwrap_or(UUID_DOES_NOT_EXIST);
+                    Ok(PartialValue::Uuid(un))
+                }
+                SyntaxType::Boolean => {
+                    let JsonValue::Bool(value) = value else {
+                        return Err(OperationError::InvalidAttribute(attr.to_string()));
+                    };
+                    Ok(PartialValue::Bool(*value))
+                }
+                SyntaxType::SyntaxId => {
+                    let JsonValue::String(value) = value else {
+                        return Err(OperationError::InvalidAttribute(attr.to_string()));
+                    };
+                    let Ok(value) = SyntaxType::try_from(value.as_str()) else {
+                        return Err(OperationError::InvalidAttribute(attr.to_string()));
+                    };
+                    Ok(PartialValue::Syntax(value))
+                }
+                SyntaxType::ReferenceUuid
+                | SyntaxType::ReferenceUuidN
+                | SyntaxType::OauthScopeMap
+                | SyntaxType::Session
+                | SyntaxType::ApiToken
+                | SyntaxType::Oauth2Session
+                | SyntaxType::ApplicationPassword => {
+                    let JsonValue::String(value) = value else {
+                        return Err(OperationError::InvalidAttribute(attr.to_string()));
+                    };
 
-                let un = self.name_to_uuid(value).unwrap_or(UUID_DOES_NOT_EXIST);
-                Ok(PartialValue::Refer(un))
-            }
+                    let un = self.name_to_uuid(value).unwrap_or(UUID_DOES_NOT_EXIST);
+                    Ok(PartialValue::Refer(un))
+                }
 
-            syntax => {
-                debug!(?attr, ?syntax, "resolve_scim_json_get not implemented");
-                Err(OperationError::InvalidAttribute(attr.to_string()))
+                syntax => {
+                    debug!(?attr, ?syntax, "resolve_scim_json_get not implemented");
+                    Err(OperationError::InvalidAttribute(attr.to_string()))
+                }
             }
         }
-    }
 
-    fn resolve_valueset_intermediate(
-        &mut self,
-        vs_inter: ValueSetIntermediate,
-    ) -> Result<ValueSet, OperationError> {
-        match vs_inter {
-            ValueSetIntermediate::Reference(reference) => {
-                let resolved = match reference {
+        fn resolve_valueset_intermediate(
+            &mut self,
+            vs_inter: ValueSetIntermediate,
+        ) -> Result<ValueSet, OperationError> {
+            match vs_inter {
+                ValueSetIntermediate::Reference(reference) => {
+                    let resolved = match reference {
                             UnresolvedReferenceState::Uuid(uuid) => uuid,
                             UnresolvedReferenceState::Value(value) => {
                                 self.name_to_uuid(value.as_str()).unwrap_or_else(|_| {
@@ -1268,12 +1301,12 @@ pub trait QueryServerTransaction<'a> {
                             }
                         };
 
-                let vs = ValueSetRefer::new(resolved);
-                Ok(vs)
-            }
+                    let vs = ValueSetRefer::new(resolved);
+                    Ok(vs)
+                }
 
-            ValueSetIntermediate::References { unresolved } => {
-                let resolved = unresolved.into_iter()
+                ValueSetIntermediate::References { unresolved } => {
+                    let resolved = unresolved.into_iter()
                     .map(|value| {
 
                         match value {
@@ -1306,272 +1339,223 @@ pub trait QueryServerTransaction<'a> {
                     })
                     .collect();
 
-                let vs = ValueSetReferN::from_set(resolved);
-                Ok(vs)
-            }
+                    let vs = ValueSetReferN::from_set(resolved);
+                    Ok(vs)
+                }
 
-            ValueSetIntermediate::Oauth2ClaimMap {
-                mut resolved,
-                unresolved,
-            } => {
-                resolved.extend(unresolved.into_iter().map(
-                    |UnresolvedValueSetOauth2ClaimMap {
-                         group_name,
-                         claim,
-                         join_char,
-                         claim_values,
-                     }| {
-                        let group_uuid =
-                            self.name_to_uuid(group_name.as_str()).unwrap_or_else(|_| {
-                                warn!(
+                ValueSetIntermediate::Oauth2ClaimMap {
+                    mut resolved,
+                    unresolved,
+                } => {
+                    resolved.extend(unresolved.into_iter().map(
+                        |UnresolvedValueSetOauth2ClaimMap {
+                             group_name,
+                             claim,
+                             join_char,
+                             claim_values,
+                         }| {
+                            let group_uuid =
+                                self.name_to_uuid(group_name.as_str()).unwrap_or_else(|_| {
+                                    warn!(
                             ?group_name,
                             "Value can not be resolved to a uuid - assuming it does not exist."
                         );
-                                UUID_DOES_NOT_EXIST
-                            });
+                                    UUID_DOES_NOT_EXIST
+                                });
 
-                        ResolvedValueSetOauth2ClaimMap {
-                            group_uuid,
-                            claim,
-                            join_char,
-                            claim_values,
-                        }
-                    },
-                ));
+                            ResolvedValueSetOauth2ClaimMap {
+                                group_uuid,
+                                claim,
+                                join_char,
+                                claim_values,
+                            }
+                        },
+                    ));
 
-                let vs = ValueSetOauthClaimMap::from_set(resolved);
-                Ok(vs)
-            }
+                    let vs = ValueSetOauthClaimMap::from_set(resolved);
+                    Ok(vs)
+                }
 
-            ValueSetIntermediate::Oauth2ScopeMap {
-                mut resolved,
-                unresolved,
-            } => {
-                resolved.extend(unresolved.into_iter().map(
-                    |UnresolvedValueSetOauth2ScopeMap { group_name, scopes }| {
-                        let group_uuid =
-                            self.name_to_uuid(group_name.as_str()).unwrap_or_else(|_| {
-                                warn!(
+                ValueSetIntermediate::Oauth2ScopeMap {
+                    mut resolved,
+                    unresolved,
+                } => {
+                    resolved.extend(unresolved.into_iter().map(
+                        |UnresolvedValueSetOauth2ScopeMap { group_name, scopes }| {
+                            let group_uuid =
+                                self.name_to_uuid(group_name.as_str()).unwrap_or_else(|_| {
+                                    warn!(
                             ?group_name,
                             "Value can not be resolved to a uuid - assuming it does not exist."
                         );
-                                UUID_DOES_NOT_EXIST
-                            });
+                                    UUID_DOES_NOT_EXIST
+                                });
 
-                        ResolvedValueSetOauth2ScopeMap { group_uuid, scopes }
-                    },
-                ));
+                            ResolvedValueSetOauth2ScopeMap { group_uuid, scopes }
+                        },
+                    ));
 
-                let vs = ValueSetOauthScopeMap::from_set(resolved);
-                Ok(vs)
-            }
-        }
-    }
-
-    // In the opposite direction, we can resolve values for presentation
-    fn resolve_valueset(&mut self, value: &ValueSet) -> Result<Vec<String>, OperationError> {
-        if let Some(r_set) = valueset_reference_uuids(value) {
-            let v: Result<Vec<_>, _> = r_set
-                .into_iter()
-                .map(|ur| {
-                    let nv = self.uuid_to_spn(ur)?;
-                    match nv {
-                        Some(v) => Ok(v.to_proto_string_clone()),
-                        None => Ok(uuid_to_proto_string(ur)),
-                    }
-                })
-                .collect();
-            v
-        } else if let Some(r_map) = value.as_oauthscopemap() {
-            let v: Result<Vec<_>, _> = r_map
-                .iter()
-                .map(|(u, m)| {
-                    let nv = self.uuid_to_spn(*u)?;
-                    let u = match nv {
-                        Some(v) => v.to_proto_string_clone(),
-                        None => uuid_to_proto_string(*u),
-                    };
-                    Ok(format!("{u}: {m:?}"))
-                })
-                .collect();
-            v
-        } else if let Some(r_map) = value.as_oauthclaim_map() {
-            let mut v = Vec::with_capacity(0);
-            for (claim_name, mapping) in r_map.iter() {
-                for (group_ref, claims) in mapping.values() {
-                    let join_char = mapping.join().to_str();
-
-                    let nv = self.uuid_to_spn(*group_ref)?;
-                    let resolved_id = match nv {
-                        Some(v) => v.to_proto_string_clone(),
-                        None => uuid_to_proto_string(*group_ref),
-                    };
-
-                    let joined = str_concat!(claims, ",");
-
-                    v.push(format!("{claim_name}:{resolved_id}:{join_char}:{joined:?}"))
+                    let vs = ValueSetOauthScopeMap::from_set(resolved);
+                    Ok(vs)
                 }
             }
-            Ok(v)
-        } else {
-            let v: Vec<_> = value.to_proto_string_clone_iter().collect();
-            Ok(v)
         }
-    }
 
-    fn resolve_valueset_ldap(
-        &mut self,
-        value: &ValueSet,
-        basedn: &str,
-    ) -> Result<Vec<Vec<u8>>, OperationError> {
-        if let Some(r_set) = valueset_reference_uuids(value) {
-            let v: Result<Vec<_>, _> = r_set
-                .into_iter()
-                .map(|ur| {
-                    let rdn = self.uuid_to_rdn(ur)?;
-                    Ok(format!("{rdn},{basedn}").into_bytes())
+        // In the opposite direction, we can resolve values for presentation
+        fn resolve_valueset(&mut self, value: &ValueSet) -> Result<Vec<String>, OperationError> {
+            if let Some(r_set) = value.as_refer_set() {
+                let v: Result<Vec<_>, _> = r_set
+                    .iter()
+                    .copied()
+                    .map(|ur| {
+                        let nv = self.uuid_to_spn(ur)?;
+                        match nv {
+                            Some(v) => Ok(v.to_proto_string_clone()),
+                            None => Ok(uuid_to_proto_string(ur)),
+                        }
+                    })
+                    .collect();
+                v
+            } else if let Some(r_map) = value.as_oauthscopemap() {
+                let v: Result<Vec<_>, _> = r_map
+                    .iter()
+                    .map(|(u, m)| {
+                        let nv = self.uuid_to_spn(*u)?;
+                        let u = match nv {
+                            Some(v) => v.to_proto_string_clone(),
+                            None => uuid_to_proto_string(*u),
+                        };
+                        Ok(format!("{u}: {m:?}"))
+                    })
+                    .collect();
+                v
+            } else if let Some(r_map) = value.as_oauthclaim_map() {
+                let mut v = Vec::with_capacity(0);
+                for (claim_name, mapping) in r_map.iter() {
+                    for (group_ref, claims) in mapping.values() {
+                        let join_char = mapping.join().to_str();
+
+                        let nv = self.uuid_to_spn(*group_ref)?;
+                        let resolved_id = match nv {
+                            Some(v) => v.to_proto_string_clone(),
+                            None => uuid_to_proto_string(*group_ref),
+                        };
+
+                        let joined = str_concat!(claims, ",");
+
+                        v.push(format!("{claim_name}:{resolved_id}:{join_char}:{joined:?}"))
+                    }
+                }
+                Ok(v)
+            } else {
+                let v: Vec<_> = value.to_proto_string_clone_iter().collect();
+                Ok(v)
+            }
+        }
+
+        fn resolve_valueset_ldap(
+            &mut self,
+            value: &ValueSet,
+            basedn: &str,
+        ) -> Result<Vec<Vec<u8>>, OperationError> {
+            if let Some(r_set) = value.as_refer_set() {
+                let v: Result<Vec<_>, _> = r_set
+                    .iter()
+                    .copied()
+                    .map(|ur| {
+                        let rdn = self.uuid_to_rdn(ur)?;
+                        Ok(format!("{rdn},{basedn}").into_bytes())
+                    })
+                    .collect();
+                v
+            // We have to special case ssh keys here as the proto form isn't valid for
+            // sss_ssh_authorized_keys to consume.
+            } else if let Some(key_iter) = value.as_sshpubkey_string_iter() {
+                let v: Vec<_> = key_iter.map(|s| s.into_bytes()).collect();
+                Ok(v)
+            } else {
+                let v: Vec<_> = value
+                    .to_proto_string_clone_iter()
+                    .map(|s| s.into_bytes())
+                    .collect();
+                Ok(v)
+            }
+        }
+
+        fn get_db_domain(&mut self) -> Result<Arc<EntrySealedCommitted>, OperationError> {
+            self.internal_search_uuid(UUID_DOMAIN_INFO)
+        }
+
+        fn get_domain_key_object_handle(&self) -> Result<Arc<KeyObject>, OperationError> {
+            self.get_key_providers()
+                .get_key_object_handle(UUID_DOMAIN_INFO)
+                .ok_or(OperationError::KP0031KeyObjectNotFound)
+        }
+
+        fn get_domain_ldap_allow_unix_pw_bind(&mut self) -> Result<bool, OperationError> {
+            self.internal_search_uuid(UUID_DOMAIN_INFO).map(|entry| {
+                entry
+                    .get_ava_single_bool(Attribute::LdapAllowUnixPwBind)
+                    .unwrap_or(true)
+            })
+        }
+
+        /// Get the password badlist from the system config. You should not call this directly
+        /// as this value is cached in the system_config() value.
+        fn get_sc_password_badlist(&mut self) -> Result<HashSet<String>, OperationError> {
+            self.internal_search_uuid(UUID_SYSTEM_CONFIG)
+                .map(|e| match e.get_ava_iter_iutf8(Attribute::BadlistPassword) {
+                    Some(vs_str_iter) => vs_str_iter.map(str::to_string).collect::<HashSet<_>>(),
+                    None => HashSet::default(),
                 })
-                .collect();
-            v
-        // We have to special case ssh keys here as the proto form isn't valid for
-        // sss_ssh_authorized_keys to consume.
-        } else if let Some(key_iter) = value.as_sshpubkey_string_iter() {
-            let v: Vec<_> = key_iter.map(|s| s.into_bytes()).collect();
-            Ok(v)
-        } else {
-            let v: Vec<_> = value
-                .to_proto_string_clone_iter()
-                .map(|s| s.into_bytes())
-                .collect();
-            Ok(v)
+                .map_err(|e| {
+                    error!(
+                        ?e,
+                        "Failed to retrieve password badlist from system configuration"
+                    );
+                    e
+                })
         }
-    }
 
-    fn get_db_domain(&mut self) -> Result<Arc<EntrySealedCommitted>, OperationError> {
-        self.internal_search_uuid(UUID_DOMAIN_INFO)
-    }
+        /// Get the denied name set from the system config. You should not call this directly
+        /// as this value is cached in the system_config() value.
+        fn get_sc_denied_names(&mut self) -> Result<HashSet<String>, OperationError> {
+            self.internal_search_uuid(UUID_SYSTEM_CONFIG)
+                .map(|e| match e.get_ava_iter_iname(Attribute::DeniedName) {
+                    Some(vs_str_iter) => vs_str_iter.map(str::to_string).collect::<HashSet<_>>(),
+                    None => HashSet::default(),
+                })
+                .map_err(|e| {
+                    error!(
+                        ?e,
+                        "Failed to retrieve denied names from system configuration"
+                    );
+                    e
+                })
+        }
 
-    fn get_domain_key_object_handle(&self) -> Result<Arc<KeyObject>, OperationError> {
-        self.get_key_providers()
-            .get_key_object_handle(UUID_DOMAIN_INFO)
-            .ok_or(OperationError::KP0031KeyObjectNotFound)
-    }
+        fn get_oauth2rs_set(&mut self) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
+            self.internal_search(filter!(f_eq(
+                Attribute::Class,
+                EntryClass::OAuth2ResourceServer.into(),
+            )))
+        }
 
-    fn get_domain_es256_private_key(&mut self) -> Result<Vec<u8>, OperationError> {
-        self.internal_search_uuid(UUID_DOMAIN_INFO)
-            .and_then(|e| {
-                e.get_ava_single_private_binary(Attribute::Es256PrivateKeyDer)
-                    .map(|s| s.to_vec())
-                    .ok_or(OperationError::InvalidEntryState)
-            })
-            .map_err(|e| {
-                admin_error!(?e, "Error getting domain es256 key");
-                e
-            })
-    }
-
-    fn get_domain_ldap_allow_unix_pw_bind(&mut self) -> Result<bool, OperationError> {
-        self.internal_search_uuid(UUID_DOMAIN_INFO).map(|entry| {
-            entry
-                .get_ava_single_bool(Attribute::LdapAllowUnixPwBind)
-                .unwrap_or(true)
-        })
-    }
-
-    /// Get the password badlist from the system config. You should not call this directly
-    /// as this value is cached in the system_config() value.
-    fn get_sc_password_badlist(&mut self) -> Result<HashSet<String>, OperationError> {
-        self.internal_search_uuid(UUID_SYSTEM_CONFIG)
-            .map(|e| match e.get_ava_iter_iutf8(Attribute::BadlistPassword) {
-                Some(vs_str_iter) => vs_str_iter.map(str::to_string).collect::<HashSet<_>>(),
-                None => HashSet::default(),
-            })
-            .map_err(|e| {
-                error!(
-                    ?e,
-                    "Failed to retrieve password badlist from system configuration"
-                );
-                e
-            })
-    }
-
-    /// Get the denied name set from the system config. You should not call this directly
-    /// as this value is cached in the system_config() value.
-    fn get_sc_denied_names(&mut self) -> Result<HashSet<String>, OperationError> {
-        self.internal_search_uuid(UUID_SYSTEM_CONFIG)
-            .map(|e| match e.get_ava_iter_iname(Attribute::DeniedName) {
-                Some(vs_str_iter) => vs_str_iter.map(str::to_string).collect::<HashSet<_>>(),
-                None => HashSet::default(),
-            })
-            .map_err(|e| {
-                error!(
-                    ?e,
-                    "Failed to retrieve denied names from system configuration"
-                );
-                e
-            })
-    }
-
-    fn get_oauth2rs_set(&mut self) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
-        self.internal_search(filter!(f_eq(
-            Attribute::Class,
-            EntryClass::OAuth2ResourceServer.into(),
-        )))
-    }
-
-    fn get_applications_set(&mut self) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
-        self.internal_search(filter!(f_eq(
-            Attribute::Class,
-            EntryClass::Application.into(),
-        )))
-    }
-
-    #[instrument(level = "debug", skip_all)]
-    fn consumer_get_state(&mut self) -> Result<ReplRuvRange, OperationError> {
-        // Get the current state of "where we are up to"
-        //
-        // There are two approaches we can use here. We can either store a cookie
-        // related to the supplier we are fetching from, or we can use our RUV state.
-        //
-        // Initially I'm using RUV state, because it lets us select exactly what has
-        // changed, where the cookie approach is more coarse grained. The cookie also
-        // requires some more knowledge about what supplier we are communicating too
-        // where the RUV approach doesn't since the supplier calcs the diff.
-        //
-        // We need the RUV as a state of
-        //
-        // [ s_uuid, cid_min, cid_max ]
-        // [ s_uuid, cid_min, cid_max ]
-        // [ s_uuid, cid_min, cid_max ]
-        // ...
-        //
-        // This way the remote can diff against it's knowledge and work out:
-        //
-        // [ s_uuid, from_cid, to_cid ]
-        // [ s_uuid, from_cid, to_cid ]
-        //
-        // ...
-
-        let domain_uuid = self.get_domain_uuid();
-
-        // Which then the supplier will use to actually retrieve the set of entries.
-        // and the needed attributes we need.
-        let ruv_snapshot = self.get_be_txn().get_ruv();
-
-        // What's the current set of ranges?
-        ruv_snapshot
-            .current_ruv_range()
-            .map(|ranges| ReplRuvRange::V1 {
-                domain_uuid,
-                ranges,
-            })
+        fn get_applications_set(
+            &mut self,
+        ) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
+            self.internal_search(filter!(f_eq(
+                Attribute::Class,
+                EntryClass::Application.into(),
+            )))
+        }
     }
 }
 
 // Actually conduct a search request
 // This is the core of the server, as it processes the entire event
 // applies all parts required in order and more.
-impl<'a> QueryServerTransaction<'a> for QueryServerReadTransaction<'a> {
+impl<'a> QueryServerTransactionPublic<'a> for QueryServerReadTransaction<'a> {
     type AccessControlsTransactionType = AccessControlsReadTransaction<'a>;
     type BackendTransactionType = BackendReadTransaction<'a>;
     type SchemaTransactionType = SchemaReadTransaction;
@@ -1665,6 +1649,10 @@ impl<'a> QueryServerTransaction<'a> for QueryServerReadTransaction<'a> {
     }
 }
 
+impl<'a> sealed::QueryServerTransactionPrivate<'a> for QueryServerReadTransaction<'a> {}
+
+impl<'a> QueryServerTransaction<'a> for QueryServerReadTransaction<'a> {}
+
 impl QueryServerReadTransaction<'_> {
     pub(crate) fn trim_cid(&self) -> &Cid {
         &self.trim_cid
@@ -1750,7 +1738,7 @@ impl QueryServerReadTransaction<'_> {
         class: EntryClass,
         query: ScimEntryGetQuery,
         ident: Identity,
-    ) -> Result<ScimEntryKubidm, OperationError> {
+    ) -> Result<ScimEntryKanidm, OperationError> {
         let filter_intent = filter!(f_and!([
             f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)),
             f_eq(Attribute::Class, class.into())
@@ -1776,7 +1764,7 @@ impl QueryServerReadTransaction<'_> {
 
         let mut vs = self.search_ext(&se)?;
         match vs.pop() {
-            Some(entry) if vs.is_empty() => entry.to_scim_kubidm(self),
+            Some(entry) if vs.is_empty() => entry.to_scim_kanidm(self),
             _ => {
                 if vs.is_empty() {
                     Err(OperationError::NoMatchingEntries)
@@ -1888,7 +1876,7 @@ impl QueryServerReadTransaction<'_> {
 
         let resources = paginated_result_set
             .into_iter()
-            .map(|entry| entry.to_scim_kubidm(self))
+            .map(|entry| entry.to_scim_kanidm(self))
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(ScimListResponse {
@@ -1921,7 +1909,7 @@ impl QueryServerReadTransaction<'_> {
     }
 }
 
-impl<'a> QueryServerTransaction<'a> for QueryServerWriteTransaction<'a> {
+impl<'a> QueryServerTransactionPublic<'a> for QueryServerWriteTransaction<'a> {
     type AccessControlsTransactionType = AccessControlsWriteTransaction<'a>;
     type BackendTransactionType = BackendWriteTransaction<'a>;
     type SchemaTransactionType = SchemaWriteTransaction<'a>;
@@ -2024,6 +2012,10 @@ impl<'a> QueryServerTransaction<'a> for QueryServerWriteTransaction<'a> {
     }
 }
 
+impl<'a> sealed::QueryServerTransactionPrivate<'a> for QueryServerWriteTransaction<'a> {}
+
+impl<'a> QueryServerTransaction<'a> for QueryServerWriteTransaction<'a> {}
+
 impl QueryServer {
     pub fn new(
         be: Backend,
@@ -2057,7 +2049,7 @@ impl QueryServer {
             // here because the database is not started, so we cannot pull it from there.
             d_display: domain_name,
             // Automatically derive our current taint mode based on the PRERELEASE setting.
-            d_devel_taint: option_env!("KUBIDM_PRE_RELEASE").is_some(),
+            d_devel_taint: option_env!("KANIDM_PRE_RELEASE").is_some(),
             d_ldap_allow_unix_pw_bind: false,
             d_allow_easter_eggs: false,
             d_allow_account_recovery: false,
@@ -2107,43 +2099,7 @@ impl QueryServer {
             dyngroup_cache,
             cid_max,
             key_providers,
-            health: ReplicationStateTracker::new(),
         })
-    }
-
-    /// Kubidm: the health and readiness tracker of this server. Write commits and online
-    /// verifications record the database health in it, the replication tasks the
-    /// replication state.
-    pub fn health(&self) -> &ReplicationStateTracker {
-        &self.health
-    }
-
-    /// Kubidm: whether the database shows that this server has synced from a replication
-    /// supplier before. This is decided without a separate marker, from two facts that the
-    /// sync itself writes in the same transaction:
-    ///
-    /// * The domain info entry was created by another server. A fresh server creates its
-    ///   own domain; a refresh replaces the whole content, domain entry and its creation
-    ///   change included, with the supplier's, and gives this server a new server uuid.
-    ///   The creation change of an entry is never trimmed, so this survives restarts,
-    ///   changelog trimming and backups. A server that is not in the supplier's domain can
-    ///   only sync through a refresh, so for a fresh replica this is the complete answer.
-    /// * The replication update vector records changes that originated on another server:
-    ///   an incremental was applied. This covers the server that created the domain, but
-    ///   is lost when every peer has been gone longer than the changelog.
-    pub async fn replication_has_synced(&self) -> Result<bool, OperationError> {
-        let s_uuid = self.cid_max.read().s_uuid;
-        let mut read_txn = self.read().await?;
-        let domain_creator = read_txn
-            .internal_search_uuid(UUID_DOMAIN_INFO)?
-            .get_changestate()
-            .at()
-            .s_uuid;
-        if domain_creator != s_uuid {
-            return Ok(true);
-        }
-        let ReplRuvRange::V1 { ranges, .. } = read_txn.consumer_get_state()?;
-        Ok(ranges.keys().any(|server| *server != s_uuid))
     }
 
     pub fn try_quiesce(&self) {
@@ -2222,23 +2178,18 @@ impl QueryServer {
 
         let be_txn = self.be.read()?;
 
-        // Read transactions have no caller supplied time. Access control time restrictions
-        // are evaluated at the time the transaction was opened.
-        let curtime = duration_from_epoch_now();
-
         Ok(QueryServerReadTransaction {
             be_txn,
             schema,
             d_info: self.d_info.read(),
             system_config: self.system_config.read(),
-            accesscontrols: self.accesscontrols.read(curtime),
+            accesscontrols: self.accesscontrols.read(),
             key_providers: self.key_providers.read(),
             _db_ticket: db_ticket,
             _read_ticket: read_ticket,
             resolve_filter_cache: self.resolve_filter_cache.read(),
             trim_cid,
             txn_name_to_uuid: Default::default(),
-            health: &self.health,
         })
     }
 
@@ -2298,21 +2249,10 @@ impl QueryServer {
         &self,
         curtime: Duration,
     ) -> Result<QueryServerWriteTransaction<'_>, OperationError> {
-        if !crate::maintenance::maintenance_write_allowed() {
-            return Err(OperationError::InvalidState);
-        }
-
         let (write_ticket, db_ticket) = self
             .write_acquire_ticket()
             .await
             .ok_or(OperationError::DatabaseLockAcquisitionTimeout)?;
-
-        // Drain may have started while this writer was queued. Re-check only
-        // after owning the single-writer permit so no pre-drain waiter can slip
-        // through when a maintenance fence is released.
-        if !crate::maintenance::maintenance_write_allowed() {
-            return Err(OperationError::InvalidState);
-        }
 
         // Point of no return - we now have a DB thread AND the write ticket, we MUST complete
         // as soon as possible! The following locks and elements below are SYNCHRONOUS but
@@ -2347,11 +2287,9 @@ impl QueryServer {
             trim_cid,
             be_txn,
             schema: schema_write,
-            accesscontrols: self.accesscontrols.write(curtime),
+            accesscontrols: self.accesscontrols.write(),
             changed_flags: ChangeFlag::empty(),
             changed_uuid: HashSet::new(),
-            replication_apply: false,
-            delegation_excluded: None,
             _db_ticket: db_ticket,
             _write_ticket: write_ticket,
             resolve_filter_cache: self.resolve_filter_cache.read(),
@@ -2360,7 +2298,6 @@ impl QueryServer {
             dyngroup_cache: self.dyngroup_cache.write(),
             key_providers: self.key_providers.write(),
             txn_name_to_uuid: Default::default(),
-            health: &self.health,
         })
     }
 
@@ -2378,20 +2315,10 @@ impl QueryServer {
         // IMPORTANT: While we take a write txn, this does no writes to the
         // actual db, it's only so we can write to the in memory schema
         // structures.
-        //
-        // The domain version must be loaded from the database *before* the
-        // schema is reloaded. A server that was only constructed with
-        // `QueryServer::new` and never initialised still has its in-memory
-        // domain level at DOMAIN_LEVEL_0, which would make the schema reload
-        // take the legacy on-disk schema path and fail on a current database.
-        // Reloading the domain information first mirrors what a real boot does
-        // in `initialise_helper` and, while the server phase is still
-        // `Bootstrap`, only reads the stored level without running migrations.
         if self
             .write(current_time)
             .await
             .and_then(|mut txn| {
-                txn.force_domain_reload();
                 txn.force_schema_reload();
                 txn.commit()
             })
@@ -2405,32 +2332,6 @@ impl QueryServer {
             Err(_) => vec![Err(ConsistencyError::Unknown)],
         }
     }
-}
-
-/// Kubidm: the profiles (uuid to name) of an access control reload that are newly
-/// skipped: skipped in `current` as a kind they were not skipped as in `previous`.
-pub(crate) fn acp_newly_skipped<'a>(
-    previous: &SkippedAcps,
-    current: &'a SkippedAcps,
-) -> BTreeMap<Uuid, &'a str> {
-    current
-        .iter()
-        .filter(|(key, _)| !previous.contains_key(key))
-        .map(|((uuid, _), name)| (*uuid, name.as_str()))
-        .collect()
-}
-
-/// Kubidm: describe skipped profiles (uuid to name) for a report: whether any of them is
-/// a built-in profile (in the system uuid range), and each as "name (uuid)".
-pub(crate) fn acp_skipped_report(profiles: &BTreeMap<Uuid, &str>) -> (bool, Vec<String>) {
-    let builtin = profiles
-        .keys()
-        .any(|uuid| *uuid < DYNAMIC_RANGE_MINIMUM_UUID);
-    let profiles = profiles
-        .iter()
-        .map(|(uuid, name)| format!("{name} ({uuid})"))
-        .collect();
-    (builtin, profiles)
 }
 
 impl<'a> QueryServerWriteTransaction<'a> {
@@ -2611,16 +2512,6 @@ impl<'a> QueryServerWriteTransaction<'a> {
 
     #[instrument(level = "debug", skip_all)]
     fn reload_accesscontrols(&mut self) -> Result<(), OperationError> {
-        // Kubidm: the entries excluded from every delegated target are derived once for
-        // the reload, rather than once per delegated profile parsed.
-        let excluded = crate::server::access::profiles::delegation_excluded_principals(self)?;
-        self.delegation_excluded = Some(excluded);
-        let result = self.reload_accesscontrols_inner();
-        self.delegation_excluded = None;
-        result
-    }
-
-    fn reload_accesscontrols_inner(&mut self) -> Result<(), OperationError> {
         // supply entries to the writable access controls to reload from.
         // This has to be done in FOUR passes - one for each type!
         //
@@ -2657,174 +2548,10 @@ impl<'a> QueryServerWriteTransaction<'a> {
         self.accesscontrols
             .update_sync_agreements(sync_agreement_map);
 
-        // Kubidm: the profiles of each kind that are loaded now, before this reload. Such a
-        // profile was valid, so a change in this transaction that leaves it invalid is
-        // rejected, even when the profile entry itself did not change (see
-        // [Self::acp_reload_rejects_invalid]). Captured per kind, as a profile of several
-        // kinds may be valid as one and invalid as another.
-        fn loaded<T>(acps: &[T], acp: impl Fn(&T) -> &AccessControlProfile) -> BTreeSet<Uuid> {
-            acps.iter().map(|a| acp(a).uuid()).collect()
-        }
-        let loaded_search = loaded(self.accesscontrols.get_search(), |a| &a.acp);
-        let loaded_create = loaded(self.accesscontrols.get_create(), |a| &a.acp);
-        let loaded_modify = loaded(self.accesscontrols.get_modify(), |a| &a.acp);
-        let loaded_delete = loaded(self.accesscontrols.get_delete(), |a| &a.acp);
-        let mut skipped = SkippedAcps::new();
-
         // Update search
-        let search_acps = self.reload_acp_kind(
-            EntryClass::AccessControlSearch,
-            AccessControlSearch::try_from,
-            &loaded_search,
-            &mut skipped,
-        )?;
-        self.accesscontrols
-            .update_search(search_acps)
-            .map_err(|e| {
-                admin_error!(err = ?e, "Failed to update search accesscontrols");
-                e
-            })?;
-
-        // Update create
-        let create_acps = self.reload_acp_kind(
-            EntryClass::AccessControlCreate,
-            AccessControlCreate::try_from,
-            &loaded_create,
-            &mut skipped,
-        )?;
-        self.accesscontrols
-            .update_create(create_acps)
-            .map_err(|e| {
-                admin_error!(err = ?e, "Failed to update create accesscontrols");
-                e
-            })?;
-
-        // Update modify
-        let modify_acps = self.reload_acp_kind(
-            EntryClass::AccessControlModify,
-            AccessControlModify::try_from,
-            &loaded_modify,
-            &mut skipped,
-        )?;
-        self.accesscontrols
-            .update_modify(modify_acps)
-            .map_err(|e| {
-                admin_error!("Failed to update modify accesscontrols {:?}", e);
-                e
-            })?;
-
-        // Update delete
-        let delete_acps = self.reload_acp_kind(
-            EntryClass::AccessControlDelete,
-            AccessControlDelete::try_from,
-            &loaded_delete,
-            &mut skipped,
-        )?;
-        self.accesscontrols
-            .update_delete(delete_acps)
-            .map_err(|e| {
-                admin_error!("Failed to update delete accesscontrols {:?}", e);
-                e
-            })?;
-
-        // Kubidm: summarise the profiles that this reload newly skipped once the server is
-        // running (say, made invalid by replication), so that each is reported once. Start
-        // up reports every skipped profile once, at its end (see `initialise_helper`). A
-        // newly skipped built-in profile is an error: the server is missing access it
-        // ships with, until the profile is fixed.
-        if *self.phase >= ServerPhase::Running {
-            let newly_skipped = acp_newly_skipped(self.accesscontrols.get_skipped(), &skipped);
-            let (builtin, profiles) = acp_skipped_report(&newly_skipped);
-            if builtin {
-                error!(
-                    count = profiles.len(),
-                    ?profiles,
-                    "Some access control profiles, including built-in ones, became invalid and are skipped, they grant nothing until they are fixed or disabled"
-                );
-            } else if !profiles.is_empty() {
-                warn!(
-                    count = profiles.len(),
-                    ?profiles,
-                    "Some access control profiles became invalid and are skipped, they grant nothing until they are fixed or disabled"
-                );
-            }
-        }
-        self.accesscontrols.update_skipped(skipped);
-        Ok(())
-    }
-
-    /// Kubidm: is an access control profile that fails to parse an error (rejecting the
-    /// change that made it invalid), rather than skipped?
-    ///
-    /// Never while applying replicated changes: the content was already accepted by the
-    /// supplier, and failing here would block replication. Otherwise, it is an error only
-    /// for a profile created or modified in this transaction (including changes made by
-    /// referential integrity, such as deleting a delegated scope group), or one that was
-    /// loaded before this reload (`loaded`), so a change that breaks a valid profile
-    /// indirectly (say, a schema change) is rejected too. This applies:
-    ///
-    /// - once the server is `Running`, to every profile;
-    /// - before that (start up and migrations), to a built-in profile (in the system uuid
-    ///   range) only, unless an earlier reload already skipped it as invalid as this
-    ///   `kind` (skipped profiles are recorded per kind, like `loaded`). The
-    ///   migrations rewrite every built-in profile in the start up transaction
-    ///   (`internal_migrate_or_create` modifies the stored entry, which marks it changed,
-    ///   even when nothing differs), and a built-in that was valid before is loaded, so a
-    ///   shipped definition or parser change that breaks a built-in fails bootstrap and
-    ///   upgrades loudly rather than silently granting nothing.
-    ///
-    /// Any other invalid profile is skipped and reported, including a stored built-in that
-    /// is invalid before start up rewrites it (say, made invalid by replicated content):
-    /// pre-release builds re-run the migrations of the current level on every start, and
-    /// a node that can not start has no in-band recovery. While running, a profile that is
-    /// neither changed nor loaded is skipped so that it never blocks unrelated writes. A
-    /// replication refresh marks every entry as changed, and runs as replication.
-    fn acp_reload_rejects_invalid(
-        &self,
-        uuid: Uuid,
-        kind: EntryClass,
-        loaded: &BTreeSet<Uuid>,
-    ) -> bool {
-        if self.replication_apply {
-            return false;
-        }
-        if !(self.is_changed_uuid(&uuid) || loaded.contains(&uuid)) {
-            return false;
-        }
-        if *self.phase >= ServerPhase::Running {
-            return true;
-        }
-        // The skipped profiles of the previous reload, as this reload records its own only
-        // once it is done.
-        uuid < DYNAMIC_RANGE_MINIMUM_UUID
-            && !self
-                .accesscontrols
-                .get_skipped()
-                .contains_key(&(uuid, kind.into()))
-    }
-
-    /// Kubidm: search and parse the enabled access control profiles of one kind.
-    ///
-    /// Parsing fails closed per profile: access control profiles only ever grant, so a
-    /// profile that is skipped grants nothing. An invalid profile fails the reload when
-    /// [Self::acp_reload_rejects_invalid], so the offending change is rejected with the
-    /// parser's error, which gives the reason but not the profile: the caller may not be
-    /// allowed to read it. The log names the profile, so that an administrator can tell
-    /// which profile blocks the change (for example the delete of a group that a
-    /// delegated profile is scoped to). Any other invalid profile is logged, added to
-    /// `skipped` and left out, so a stored profile that the current parser rejects never
-    /// blocks unrelated writes, start up or replication. `loaded` are the profiles of this
-    /// kind that were loaded before this reload.
-    fn reload_acp_kind<T>(
-        &mut self,
-        kind: EntryClass,
-        parse: impl Fn(&mut Self, &EntrySealedCommitted) -> Result<T, OperationError>,
-        loaded: &BTreeSet<Uuid>,
-        skipped: &mut SkippedAcps,
-    ) -> Result<Vec<T>, OperationError> {
         let filt = filter!(f_and!([
             f_eq(Attribute::Class, EntryClass::AccessControlProfile.into()),
-            f_eq(Attribute::Class, kind.into()),
+            f_eq(Attribute::Class, EntryClass::AccessControlSearch.into()),
             f_andnot(f_eq(Attribute::AcpEnable, PV_FALSE.clone())),
         ]));
 
@@ -2835,43 +2562,104 @@ impl<'a> QueryServerWriteTransaction<'a> {
             );
             e
         })?;
+        let search_acps: Result<Vec<_>, _> = res
+            .iter()
+            .map(|e| AccessControlSearch::try_from(self, e))
+            .collect();
 
-        let mut acps = Vec::with_capacity(res.len());
-        for entry in res.iter() {
-            let uuid = entry.get_uuid();
-            match parse(self, entry.as_ref()) {
-                Ok(acp) => acps.push(acp),
-                Err(err) => {
-                    let name = entry
-                        .get_ava_single_iname(Attribute::Name)
-                        .map(str::to_string)
-                        .unwrap_or_else(|| entry.get_display_id());
-                    if self.acp_reload_rejects_invalid(uuid, kind, loaded) {
-                        error!(
-                            ?err,
-                            %uuid,
-                            %name,
-                            %kind,
-                            "Rejecting a change that leaves this access control profile invalid"
-                        );
-                        // The parser's errors carry the reason only, never the profile
-                        // name or uuid. Any other error (say, from the backend) is passed
-                        // on unchanged too.
-                        return Err(err);
-                    }
-                    error!(
-                        ?err,
-                        %uuid,
-                        %name,
-                        %kind,
-                        "Skipping invalid access control profile, it grants nothing until it is fixed or disabled"
-                    );
-                    skipped.insert((uuid, kind.into()), name);
-                }
-            }
-        }
+        let search_acps = search_acps.map_err(|e| {
+            admin_error!(err = ?e, "Unable to parse search accesscontrols");
+            e
+        })?;
 
-        Ok(acps)
+        self.accesscontrols
+            .update_search(search_acps)
+            .map_err(|e| {
+                admin_error!(err = ?e, "Failed to update search accesscontrols");
+                e
+            })?;
+        // Update create
+        let filt = filter!(f_and!([
+            f_eq(Attribute::Class, EntryClass::AccessControlProfile.into()),
+            f_eq(Attribute::Class, EntryClass::AccessControlCreate.into()),
+            f_andnot(f_eq(Attribute::AcpEnable, PV_FALSE.clone())),
+        ]));
+
+        let res = self.internal_search(filt).map_err(|e| {
+            admin_error!(
+                err = ?e,
+                "reload accesscontrols internal search failed"
+            );
+            e
+        })?;
+        let create_acps: Result<Vec<_>, _> = res
+            .iter()
+            .map(|e| AccessControlCreate::try_from(self, e))
+            .collect();
+
+        let create_acps = create_acps.map_err(|e| {
+            admin_error!(err = ?e, "Unable to parse create accesscontrols");
+            e
+        })?;
+
+        self.accesscontrols
+            .update_create(create_acps)
+            .map_err(|e| {
+                admin_error!(err = ?e, "Failed to update create accesscontrols");
+                e
+            })?;
+        // Update modify
+        let filt = filter!(f_and!([
+            f_eq(Attribute::Class, EntryClass::AccessControlProfile.into()),
+            f_eq(Attribute::Class, EntryClass::AccessControlModify.into()),
+            f_andnot(f_eq(Attribute::AcpEnable, PV_FALSE.clone())),
+        ]));
+
+        let res = self.internal_search(filt).map_err(|e| {
+            admin_error!("reload accesscontrols internal search failed {:?}", e);
+            e
+        })?;
+        let modify_acps: Result<Vec<_>, _> = res
+            .iter()
+            .map(|e| AccessControlModify::try_from(self, e))
+            .collect();
+
+        let modify_acps = modify_acps.map_err(|e| {
+            admin_error!("Unable to parse modify accesscontrols {:?}", e);
+            e
+        })?;
+
+        self.accesscontrols
+            .update_modify(modify_acps)
+            .map_err(|e| {
+                admin_error!("Failed to update modify accesscontrols {:?}", e);
+                e
+            })?;
+        // Update delete
+        let filt = filter!(f_and!([
+            f_eq(Attribute::Class, EntryClass::AccessControlProfile.into()),
+            f_eq(Attribute::Class, EntryClass::AccessControlDelete.into()),
+            f_andnot(f_eq(Attribute::AcpEnable, PV_FALSE.clone())),
+        ]));
+
+        let res = self.internal_search(filt).map_err(|e| {
+            admin_error!("reload accesscontrols internal search failed {:?}", e);
+            e
+        })?;
+        let delete_acps: Result<Vec<_>, _> = res
+            .iter()
+            .map(|e| AccessControlDelete::try_from(self, e))
+            .collect();
+
+        let delete_acps = delete_acps.map_err(|e| {
+            admin_error!("Unable to parse delete accesscontrols {:?}", e);
+            e
+        })?;
+
+        self.accesscontrols.update_delete(delete_acps).map_err(|e| {
+            admin_error!("Failed to update delete accesscontrols {:?}", e);
+            e
+        })
     }
 
     #[instrument(level = "debug", skip_all)]
@@ -2942,7 +2730,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
         // If we have moved from stable to dev, this triggers the taint. If we
         // are moving from dev to stable, the db will be true triggering the
         // taint flag. If we are stable to stable this will be false.
-        let current_devel_flag = option_env!("KUBIDM_PRE_RELEASE").is_some();
+        let current_devel_flag = option_env!("KANIDM_PRE_RELEASE").is_some();
         let domain_info_devel_taint = current_devel_flag
             || domain_info
                 .get_ava_single_bool(Attribute::DomainDevelopmentTaint)
@@ -2951,7 +2739,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
         let domain_allow_easter_eggs = domain_info
             .get_ava_single_bool(Attribute::DomainAllowEasterEggs)
             // This defaults to false for release versions, and true in development
-            .unwrap_or(option_env!("KUBIDM_PRE_RELEASE").is_some());
+            .unwrap_or(option_env!("KANIDM_PRE_RELEASE").is_some());
 
         let domain_allow_account_recovery = domain_info
             .get_ava_single_bool(Attribute::DomainAllowAccountRecovery)
@@ -2999,7 +2787,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             let valid_levels: Vec<_> =
                 (DOMAIN_MIN_REMIGRATION_LEVEL..DOMAIN_PREVIOUS_TGT_LEVEL).collect();
             error!("UNABLE TO PROCEED. You have requested an initial migration level which is lower than supported.");
-            error!("For more see: https://kubidm.github.io/kubidm/stable/support.html#upgrade-policy and https://kubidm.github.io/kubidm/stable/server_updates.html");
+            error!("For more see: https://kanidm.github.io/kanidm/stable/support.html#upgrade-policy and https://kanidm.github.io/kanidm/stable/server_updates.html");
             error!(domain_previous_version = ?previous_version, domain_target_version = ?domain_info_version);
             error!(domain_previous_patch_level = ?previous_patch_level, domain_target_patch_level = ?domain_info_patch_level);
             error!(?valid_levels);
@@ -3018,6 +2806,14 @@ impl<'a> QueryServerWriteTransaction<'a> {
             self.migrate_domain_patch_level_2()?;
         }
         */
+
+        if previous_patch_level < PATCH_LEVEL_3
+            && domain_info_patch_level >= PATCH_LEVEL_3
+            && domain_info_version == DOMAIN_LEVEL_1_12
+        {
+            // Re-run the server migrations to apply the fix for access controls
+            self.migrate_domain_1_11_to_1_12()?;
+        }
 
         // This is to catch during development if we incorrectly move MIN_REMIGRATION but
         // without actually updating these values correctly.
@@ -3086,7 +2882,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
         let display_name = domain_entry
             .get_ava_single_utf8(Attribute::DomainDisplayName)
             .map(str::to_string)
-            .unwrap_or_else(|| format!("Kubidm {domain_name}"));
+            .unwrap_or_else(|| format!("Kanidm {domain_name}"));
 
         let domain_ldap_allow_unix_pw_bind = domain_entry
             .get_ava_single_bool(Attribute::LdapAllowUnixPwBind)
@@ -3113,7 +2909,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
                 mut_d_info.d_name,
             );
             admin_warn!(
-                    "If you think this is an error, see https://kubidm.github.io/kubidm/master/domain_rename.html"
+                    "If you think this is an error, see https://kanidm.github.io/kanidm/master/domain_rename.html"
                 );
             mut_d_info.d_name = domain_name;
         }
@@ -3253,7 +3049,8 @@ impl<'a> QueryServerWriteTransaction<'a> {
     }
 
     fn force_domain_reload(&mut self) {
-        self.changed_flags.insert(ChangeFlag::DOMAIN);
+        self.changed_flags
+            .insert(ChangeFlag::DOMAIN | ChangeFlag::SYSTEM_CONFIG);
     }
 
     pub(crate) fn upgrade_reindex(&mut self, v: i64) -> Result<(), OperationError> {
@@ -3278,20 +3075,6 @@ impl<'a> QueryServerWriteTransaction<'a> {
     #[inline]
     pub(crate) fn get_changed_oauth2_client(&self) -> bool {
         self.changed_flags.contains(ChangeFlag::OAUTH2_CLIENT)
-    }
-
-    /// Was the entry with this uuid created, modified or deleted in this transaction?
-    #[inline]
-    pub(crate) fn is_changed_uuid(&self, uuid: &Uuid) -> bool {
-        self.changed_uuid.contains(uuid)
-    }
-
-    /// Kubidm: does this transaction apply replicated changes (incremental or refresh)?
-    /// Validation of the replicated content is the supplier's job, so post commit
-    /// reloads must skip invalid content rather than fail and block replication.
-    #[inline]
-    pub(crate) fn is_replication_apply(&self) -> bool {
-        self.replication_apply
     }
 
     /// Indicate that we are about to re-bootstrap this server. You should ONLY
@@ -3422,13 +3205,10 @@ impl<'a> QueryServerWriteTransaction<'a> {
             trim_cid: _,
             changed_flags,
             changed_uuid: _,
-            replication_apply: _,
-            delegation_excluded: _,
             resolve_filter_cache: _,
             resolve_filter_cache_clear,
             mut resolve_filter_cache_write,
             txn_name_to_uuid: _,
-            health,
         } = self;
         debug_assert!(!committed);
 
@@ -3439,11 +3219,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
 
         // Write the cid to the db. If this fails, we can't assume replication
         // will be stable, so return if it fails.
-        be_txn.set_db_ts_max(cid.ts).inspect_err(|_| {
-            health.mark_database_failure(DatabaseCheck::Commit);
-        })?;
-        // The WAL archive records this transaction's changes under its CID.
-        be_txn.set_wal_cid(&cid);
+        be_txn.set_db_ts_max(cid.ts)?;
         cid.commit();
 
         // We don't care if this passes/fails, committing this is fine.
@@ -3463,16 +3239,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             .map(|_| dyngroup_cache.commit())
             .and_then(|_| key_providers.commit())
             .and_then(|_| accesscontrols.commit())
-            .and_then(|_| {
-                // Kubidm: only the backend commit itself decides the database health. The
-                // logical validations above reject a change, they do not break the database.
-                let committed = be_txn.commit();
-                match committed {
-                    Ok(()) => health.mark_database_healthy(DatabaseCheck::Commit),
-                    Err(_) => health.mark_database_failure(DatabaseCheck::Commit),
-                }
-                committed
-            })
+            .and_then(|_| be_txn.commit())
     }
 
     pub(crate) fn get_txn_cid(&self) -> &Cid {
@@ -3483,7 +3250,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
 #[cfg(test)]
 mod tests {
     use crate::prelude::*;
-    use kubidm_proto::scim_v1::{
+    use kanidm_proto::scim_v1::{
         server::{ScimListResponse, ScimReference},
         JsonValue, ScimEntryGetQuery, ScimFilter,
     };
@@ -3851,13 +3618,13 @@ mod tests {
 
         // Convert entry into scim
         let reduced = entry.as_ref().clone().into_reduced();
-        let scim_entry = reduced.to_scim_kubidm(&mut read_txn).unwrap();
+        let scim_entry = reduced.to_scim_kanidm(&mut read_txn).unwrap();
 
         // Assert scim entry attributes are as expected
         assert_eq!(scim_entry.header.id, UUID_IDM_PEOPLE_SELF_NAME_WRITE);
         let name_scim = scim_entry.attrs.get(&Attribute::Name).unwrap();
         match name_scim {
-            ScimValueKubidm::String(name) => {
+            ScimValueKanidm::String(name) => {
                 assert_eq!(name.clone(), "idm_people_self_name_write")
             }
             _ => {
@@ -3868,7 +3635,7 @@ mod tests {
         // such as returning a new struct type for `members` attributes or `managed_by`
         let entry_managed_by_scim = scim_entry.attrs.get(&Attribute::EntryManagedBy).unwrap();
         match entry_managed_by_scim {
-            ScimValueKubidm::EntryReference(managed_by) => {
+            ScimValueKanidm::EntryReference(managed_by) => {
                 assert_eq!(
                     managed_by.clone(),
                     ScimReference {
@@ -3884,7 +3651,7 @@ mod tests {
 
         let members_scim = scim_entry.attrs.get(&Attribute::Member).unwrap();
         match members_scim {
-            ScimValueKubidm::EntryReferences(members) => {
+            ScimValueKanidm::EntryReferences(members) => {
                 assert_eq!(
                     members.first().unwrap().clone(),
                     ScimReference {
@@ -4038,17 +3805,17 @@ mod tests {
         assert_eq!(base.items_per_page, None);
         assert_eq!(base.start_index, None);
 
-        let Some(ScimValueKubidm::String(testgroup_name_0)) =
+        let Some(ScimValueKanidm::String(testgroup_name_0)) =
             base.resources[0].attrs.get(&Attribute::Name)
         else {
             panic!("Invalid data in attribute.");
         };
-        let Some(ScimValueKubidm::String(testgroup_name_1)) =
+        let Some(ScimValueKanidm::String(testgroup_name_1)) =
             base.resources[1].attrs.get(&Attribute::Name)
         else {
             panic!("Invalid data in attribute.");
         };
-        let Some(ScimValueKubidm::String(testgroup_name_2)) =
+        let Some(ScimValueKanidm::String(testgroup_name_2)) =
             base.resources[2].attrs.get(&Attribute::Name)
         else {
             panic!("Invalid data in attribute.");
@@ -4077,7 +3844,7 @@ mod tests {
         assert_eq!(base.items_per_page, NonZeroU64::new(1));
         assert_eq!(base.start_index, NonZeroU64::new(1));
 
-        let Some(ScimValueKubidm::String(testgroup_name_0)) =
+        let Some(ScimValueKanidm::String(testgroup_name_0)) =
             base.resources[0].attrs.get(&Attribute::Name)
         else {
             panic!("Invalid data in attribute.");
@@ -4105,12 +3872,12 @@ mod tests {
         assert_eq!(base.items_per_page, NonZeroU64::new(2));
         assert_eq!(base.start_index, NonZeroU64::new(2));
 
-        let Some(ScimValueKubidm::String(testgroup_name_0)) =
+        let Some(ScimValueKanidm::String(testgroup_name_0)) =
             base.resources[0].attrs.get(&Attribute::Name)
         else {
             panic!("Invalid data in attribute.");
         };
-        let Some(ScimValueKubidm::String(testgroup_name_1)) =
+        let Some(ScimValueKanidm::String(testgroup_name_1)) =
             base.resources[1].attrs.get(&Attribute::Name)
         else {
             panic!("Invalid data in attribute.");
