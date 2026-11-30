@@ -20,6 +20,10 @@
       - libsystemd-dev
       # .github/workflows/clippy.yml (tss-esapi-sys, TPM support in kanidm-hsm-crypto)
       - libtss2-dev
+      # .github/workflows/clippy.yml (selinux-sys, unix integration)
+      - libselinux1-dev
+      # .github/workflows/clippy.yml (rlm_kanidm, RADIUS module)
+      - libtalloc-dev
       # .cargo/config.toml linker (clang + lld), bundled rusqlite and aws-lc-sys (cmake)
       - pkg-config
       - clang
