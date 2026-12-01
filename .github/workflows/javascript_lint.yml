@@ -66,12 +66,22 @@ jobs:
           fi
       - name: Install server dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libpam0g-dev \
-            libudev-dev \
-            libssl-dev \
-            libsystemd-dev
+          # Retry logic for transient network failures during apt install
+          for i in 1 2 3; do
+            echo "Attempt $i of 3..."
+            if sudo apt-get update && sudo apt-get install -y \
+              libpam0g-dev \
+              libudev-dev \
+              libssl-dev \
+              libsystemd-dev; then
+              echo "Installation successful on attempt $i"
+              exit 0
+            fi
+            echo "Attempt $i failed, waiting before retry..."
+            sleep 10
+          done
+          echo "All attempts failed"
+          exit 1
       - uses: pnpm/action-setup@v6
         with:
           version: 12
@@ -80,7 +90,19 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install Playwright browsers
         working-directory: server/core
-        run: pnpm exec playwright install --with-deps chromium firefox webkit
+        run: |
+          # Retry logic for transient network failures during apt install
+          for i in 1 2 3; do
+            echo "Attempt $i of 3..."
+            if pnpm exec playwright install --with-deps chromium firefox webkit; then
+              echo "Installation successful on attempt $i"
+              exit 0
+            fi
+            echo "Attempt $i failed, waiting before retry..."
+            sleep 10
+          done
+          echo "All attempts failed"
+          exit 1
       - name: Start debug UI Lab server
         run: |
           ./scripts/run_insecure_dev_server.sh \
