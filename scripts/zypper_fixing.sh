@@ -20,6 +20,8 @@ fi
 zypper mr -k repo-oss
 zypper mr -k repo-non-oss
 zypper mr -k repo-update
+# clean cached metadata to avoid stale references to files that mirrors may have rotated out
+zypper clean --all
 # force the refresh because zypper is too silly to work out it needs to do it itself
 # retry several times because openSUSE mirrors can be transiently out of sync
 MAX_RETRIES=5
@@ -33,6 +35,8 @@ for i in $(seq 1 $MAX_RETRIES); do
     fi
     DELAY=$((i * 15))
     echo "zypper ref failed (attempt $i/$MAX_RETRIES), retrying in ${DELAY}s..."
+    # clean cache again before retry in case stale metadata is the cause
+    zypper clean --all
     sleep "$DELAY"
 done
 # show which mirror is failing if an error occurs (otherwise zypper shows the wrong mirror url)
