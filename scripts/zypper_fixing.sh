@@ -21,6 +21,27 @@ zypper mr -k repo-oss
 zypper mr -k repo-non-oss
 zypper mr -k repo-update
 # force the refresh because zypper is too silly to work out it needs to do it itself
-zypper ref --force
+# retry a few times because openSUSE mirrors can be transiently out of sync
+for i in 1 2 3; do
+    if zypper ref --force; then
+        break
+    fi
+    if [ "$i" -eq 3 ]; then
+        echo "zypper ref failed after 3 attempts"
+        exit 1
+    fi
+    echo "zypper ref failed (attempt $i), retrying in 10s..."
+    sleep 10
+done
 # show which mirror is failing if an error occurs (otherwise zypper shows the wrong mirror url)
-zypper -v dup -y
+for i in 1 2 3; do
+    if zypper -v dup -y; then
+        break
+    fi
+    if [ "$i" -eq 3 ]; then
+        echo "zypper dup failed after 3 attempts"
+        exit 1
+    fi
+    echo "zypper dup failed (attempt $i), retrying in 10s..."
+    sleep 10
+done
