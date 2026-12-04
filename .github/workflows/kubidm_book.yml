@@ -60,6 +60,7 @@ jobs:
   fanout:
     uses: './.github/workflows/kubidm_individual_book.yml'
     needs: pre_deploy
+    if: needs.pre_deploy.outputs.latest != ''
     # yamllint disable-line rule:line-length
     strategy:
       fail-fast: false
