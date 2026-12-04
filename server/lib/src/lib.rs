@@ -58,6 +58,8 @@ pub mod testkit;
 
 #[allow(unused_imports)]
 pub mod prelude {
+    // Internal search and value resolution are available only inside this crate.
+    pub(crate) use crate::server::sealed::QueryServerTransactionPrivate;
     pub(crate) use crate::{
         be::Limits,
         constants::uuids::*,
@@ -98,7 +100,7 @@ pub mod prelude {
                 AccessScope, IdentType, IdentUser, Identity, IdentityId, InternalRole, Source,
             },
             QueryServer, QueryServerReadTransaction, QueryServerTransaction,
-            QueryServerWriteTransaction,
+            QueryServerTransactionPublic, QueryServerWriteTransaction,
         },
         time::duration_from_epoch_now,
         value::{ApiTokenScope, IndexType, PartialValue, SessionScope, SyntaxType, Value},

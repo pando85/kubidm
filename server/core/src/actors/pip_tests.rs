@@ -20,7 +20,7 @@ use kubidmd_lib::idm::pip::prefetch::PipPrefetcher;
 use kubidmd_lib::idm::server::IdmServerTransaction;
 use kubidmd_lib::idm::serviceaccount::GenerateApiTokenEvent;
 use kubidmd_lib::prelude::*;
-use kubidmd_lib::testkit::{setup_idm_test, TestConfiguration};
+use kubidmd_lib::testkit::{setup_idm_test, QueryServerTransactionPrivate, TestConfiguration};
 use ldap3_proto::proto::{
     LdapBindCred, LdapBindRequest, LdapDerefAliases, LdapFilter, LdapMsg, LdapOp,
     LdapSearchRequest, LdapSearchScope,
@@ -255,6 +255,7 @@ impl Fixture {
             Source::Https(LOCALHOST),
             None,
             Some(self.token.clone()),
+            None,
             None,
         );
         actor

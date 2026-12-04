@@ -1433,12 +1433,6 @@ mod tests {
         assert!(r.verify(password).unwrap_or(false));
     }
 
-    /*
-     * wbrown - 20221104 - I tried to programmatically enable the legacy provider, but
-     * it consistently "did nothing at all", meaning we have to rely on users to enable
-     * this for this test.
-     */
-
     #[test]
     fn test_password_from_ipa_nt_hash() {
         sketching::test_init();

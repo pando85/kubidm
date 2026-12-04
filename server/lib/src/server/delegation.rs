@@ -334,7 +334,7 @@ fn delegation_is_dyngroup(entry: &EntrySealedCommitted) -> bool {
 }
 
 /// The group `group` and the groups nested (directly or not) in it.
-fn delegation_group_and_nested<'a, T: QueryServerTransaction<'a>>(
+fn delegation_group_and_nested<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     group: &Arc<EntrySealedCommitted>,
 ) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
@@ -350,7 +350,7 @@ fn delegation_group_and_nested<'a, T: QueryServerTransaction<'a>>(
 /// privilege (or no longer exists). Such a manager changes the members of the group (see
 /// `idm_acp_group_entry_manager`), so it could pull anyone into a delegation's scope or
 /// receivers.
-fn delegation_unsafe_entry_managers<'a, T: QueryServerTransaction<'a>>(
+fn delegation_unsafe_entry_managers<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     groups: &[Arc<EntrySealedCommitted>],
 ) -> Result<Vec<(Uuid, Uuid)>, OperationError> {
@@ -378,7 +378,7 @@ fn delegation_unsafe_entry_managers<'a, T: QueryServerTransaction<'a>>(
 
 /// The drift of the groups of the delegation `entry`: entry managers and dynamic groups
 /// that granting it now would refuse.
-fn delegation_group_drift<'a, T: QueryServerTransaction<'a>>(
+fn delegation_group_drift<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     entry: &EntrySealedCommitted,
 ) -> Result<Vec<String>, OperationError> {
@@ -548,7 +548,7 @@ fn delegation_normalise_filter(
     })
 }
 
-fn delegation_group<'a, T: QueryServerTransaction<'a>>(
+fn delegation_group<'a, T: QueryServerTransactionPublic<'a>>(
     qs: &mut T,
     uuid: Uuid,
 ) -> Result<DelegationGroup, OperationError> {
@@ -657,7 +657,7 @@ fn delegation_drift(
     drift
 }
 
-fn delegation_from_entry<'a, T: QueryServerTransaction<'a>>(
+fn delegation_from_entry<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     entry: &EntrySealedCommitted,
 ) -> Result<DelegationGrant, OperationError> {
@@ -707,7 +707,7 @@ fn delegation_from_entry<'a, T: QueryServerTransaction<'a>>(
     })
 }
 
-fn delegation_list<'a, T: QueryServerTransaction<'a>>(
+fn delegation_list<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
 ) -> Result<Vec<DelegationGrant>, OperationError> {
@@ -722,7 +722,7 @@ fn delegation_list<'a, T: QueryServerTransaction<'a>>(
     Ok(grants)
 }
 
-fn delegation_get<'a, T: QueryServerTransaction<'a>>(
+fn delegation_get<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
     id: &str,

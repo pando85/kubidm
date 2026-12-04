@@ -72,7 +72,7 @@ pub(crate) struct MemberRights {
 /// attribute through the access control engine. Also used by
 /// `approval_request_execute`, which adds a member as the internal identity on behalf of
 /// the requester.
-pub(crate) fn group_member_rights<'a, T: QueryServerTransaction<'a>>(
+pub(crate) fn group_member_rights<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
     group: Uuid,
@@ -141,7 +141,7 @@ fn grant_state(
     }
 }
 
-fn list_time_bounded_members<'a, T: QueryServerTransaction<'a>>(
+fn list_time_bounded_members<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
     group: Uuid,

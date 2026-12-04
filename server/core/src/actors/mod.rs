@@ -54,6 +54,7 @@ impl QueryServerWriteV1 {
 }
 
 pub mod internal;
+pub mod models;
 #[cfg(test)]
 mod pip_tests;
 pub mod read_action;
