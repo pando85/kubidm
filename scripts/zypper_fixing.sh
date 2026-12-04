@@ -20,6 +20,8 @@ fi
 zypper mr -k repo-oss
 zypper mr -k repo-non-oss
 zypper mr -k repo-update
+# clean cached metadata to avoid stale references to files that mirrors may have rotated out
+zypper clean --all
 # force the refresh because zypper is too silly to work out it needs to do it itself.
 #
 # download.opensuse.org answers with a redirect to a single mirror, and a mirror that lags behind
@@ -59,14 +61,16 @@ fi
 rm -rf /tmp/repos.d.orig
 
 # show which mirror is failing if an error occurs (otherwise zypper shows the wrong mirror url)
-for i in 1 2 3; do
+MAX_RETRIES=5
+for i in $(seq 1 $MAX_RETRIES); do
     if zypper -v dup -y; then
         break
     fi
-    if [ "$i" -eq 3 ]; then
-        echo "zypper dup failed after 3 attempts" >&2
+    if [ "$i" -eq "$MAX_RETRIES" ]; then
+        echo "zypper dup failed after $MAX_RETRIES attempts" >&2
         exit 1
     fi
-    echo "zypper dup failed (attempt $i), retrying in 10s..."
-    sleep 10
+    DELAY=$((i * 15))
+    echo "zypper dup failed (attempt $i/$MAX_RETRIES), retrying in ${DELAY}s..."
+    sleep "$DELAY"
 done
