@@ -308,6 +308,7 @@ impl From<JwsCompact> for ClientAuthInfo {
             bearer_token_jwe: None,
             basic_authz: None,
             pre_validated_token: Default::default(),
+            pip_attributes: None,
         }
     }
 }
