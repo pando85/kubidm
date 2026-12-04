@@ -2500,7 +2500,7 @@ impl<'a> BackendWriteTransaction<'a> {
     /// entries, are archived under the transaction that made them visible locally.
     pub fn set_wal_cid(&mut self, cid: &Cid) {
         if self.wal.is_some() {
-            self.wal_cid = Some(cid.clone());
+            self.wal_cid = Some(*cid);
         }
     }
 
@@ -2511,7 +2511,7 @@ impl<'a> BackendWriteTransaction<'a> {
             return;
         }
         if let Some(cid) = cid {
-            self.wal_cid = Some(cid.clone());
+            self.wal_cid = Some(*cid);
         }
         let entry_uuid = e.get_uuid();
         let entry_data = match serde_json::to_vec(&e.to_dbentry()) {
@@ -2552,7 +2552,7 @@ impl<'a> BackendWriteTransaction<'a> {
             return;
         }
         if let Some(cid) = cid {
-            self.wal_cid = Some(cid.clone());
+            self.wal_cid = Some(*cid);
         }
         self.wal_pending.insert(
             e.get_id(),
