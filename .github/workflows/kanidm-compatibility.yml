@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        source: [merged, v1.12.2]
+        source: [merged, merged-stable, v1.12.2]
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -70,7 +70,7 @@ jobs:
         env:
           SOURCE: ${{ matrix.source }}
         run: |
-          if [ "$SOURCE" = merged ]; then
+          if [[ "$SOURCE" == merged* ]]; then
             git fetch --no-tags https://github.com/kanidm/kanidm.git master
             rev="$(git merge-base HEAD FETCH_HEAD)"
           else
@@ -85,6 +85,22 @@ jobs:
           mkdir -p "$RUNNER_TEMP/source-bin"
           cp "$RUNNER_TEMP/upstream-target/debug/kanidm" "$RUNNER_TEMP/upstream-target/debug/kanidmd" "$RUNNER_TEMP/source-bin/"
           rm -rf "$RUNNER_TEMP/upstream-target"
+      # A dev binary forces a remigration even when the DB taint flag is false.
+      # Exercise the actual release initialization branch too, without changing
+      # the production migration code or committing generated version changes.
+      - name: Prepare release-shaped fork build
+        if: matrix.source == 'merged-stable'
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import tomllib
+          manifest = pathlib.Path("Cargo.toml")
+          original = tomllib.loads(manifest.read_text())["workspace"]["package"]["version"]
+          if original.endswith("-dev"):
+              stable = original.removesuffix("-dev")
+              for path in (manifest, pathlib.Path("Cargo.lock")):
+                  path.write_text(path.read_text().replace(original, stable))
+          PY
       - name: Build fork binaries
         run: cargo build --locked --bin kubidm --bin kubidmd
       - name: Build credential continuity probe

@@ -172,12 +172,7 @@ stop
 # series, restore with its original binary first, then upgrade the resulting database.
 echo "Migrating restored upstream backup"
 config restored
-if [ "$source_kind" = merged ]; then
-    # Exercise same-level conversion without dev taint. Only the test fixture
-    # marker is altered; the real upstream backup is retained separately.
-    jq -e '[.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025")] | length == 1' "$work/upstream.json" >/dev/null
-    jq '(.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .domain_development_taint.BO) = [false]' \
-        "$work/upstream.json" > "$work/untainted.json"
+if [[ "$source_kind" == merged* ]]; then
     "$fork_daemon" database restore "$work/upstream.json"
 else
     "$upstream_daemon" database restore "$work/upstream.json"
@@ -185,7 +180,12 @@ fi
 start "$fork_daemon"
 check_fixture restored
 stop
-if [ "$source_kind" = merged ]; then
+if [ "$source_kind" = merged-stable ]; then
+    # The release-shaped binary is required: dev builds force a remigration
+    # regardless of the database flag. Only the fixture marker is altered.
+    jq -e '[.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025")] | length == 1' "$work/upstream.json" >/dev/null
+    jq '(.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .domain_development_taint.BO) = [false]' \
+        "$work/upstream.json" > "$work/untainted.json"
     echo "Testing same-domain bootstrap without development taint"
     config untainted
     "$fork_daemon" database restore "$work/untainted.json"

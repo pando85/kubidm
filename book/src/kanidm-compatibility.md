@@ -87,8 +87,9 @@ The workflow builds the actual merged upstream revision and the pinned previous
 stable release v1.12.2, creates a fixture with upstream tools, and exercises copied
 storage and restored backups, password authentication, UUIDs, group memberships,
 OAuth client secret and JWKS, and restart and restore. In addition to the unmodified same-level backup, a separate
-fixture clears the upstream development taint marker to exercise conversion without
-upstream remigration. A persistent virtual authenticator registers a passkey on the
+release-shaped build clears the upstream development taint marker on a copy of the
+fixture to exercise conversion without upstream remigration. A dev build would
+force remigration despite a cleared marker, so it is not sufficient coverage. A persistent virtual authenticator registers a passkey on the
 source server and signs fresh challenges on each converted instance. The probe also
 validates the original user session and OAuth access/refresh tokens. A mismatched
 backup series must be rejected and the existing destination must remain functional.
