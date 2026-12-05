@@ -3438,7 +3438,7 @@ mod tests {
 
             // The first new entry after a restore must not overwrite ID 1.
             let created = be
-                .create(&CID_TWO, vec![e3.clone().into_sealed_new()])
+                .create(&CID_ZERO, vec![e3.clone().into_sealed_new()])
                 .unwrap();
             assert_eq!(created[0].get_id(), 3);
             assert!(entry_exists!(be, e1));
