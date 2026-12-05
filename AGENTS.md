@@ -202,4 +202,4 @@ make prep
 
 ## Kanidm compatibility (mandatory for upstream syncs)
 
-Follow [the storage compatibility contract](docs/kanidm-compatibility.md). Preserve upstream UUIDs, domain/patch levels and serialized storage formats. Allocate fork UUIDs only through the project registry. Never resolve a collision by renumbering upstream. Run the UUID parity guard against the actual merged upstream revision and the upstream-generated database compatibility matrix before merging a sync. Treat missing validation as a release blocker.
+Follow [the storage compatibility contract](book/src/kanidm-compatibility.md). Preserve upstream UUIDs, domain/patch levels and serialized storage formats. Allocate fork UUIDs only through the project registry. Never resolve a collision by renumbering upstream. Run the UUID parity guard against the actual merged upstream revision and the upstream-generated database compatibility matrix before merging a sync. Treat missing validation as a release blocker.

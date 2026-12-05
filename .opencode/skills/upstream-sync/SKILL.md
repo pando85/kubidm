@@ -97,7 +97,7 @@ When unsure, check what the fork's HEAD uses: `git grep -n '<name>' HEAD -- '*.r
 
 - **UUID and SyntaxType ownership**: upstream values are canonical and must never be
   renumbered. Allocate new fork-only UUIDs through `scripts/kubidm-uuid-registry.json` in
-  the namespaces described in [the compatibility contract](../../../docs/kanidm-compatibility.md).
+  the namespaces described in [the compatibility contract](../../../book/src/kanidm-compatibility.md).
   Fork-only persisted SyntaxType values start at 32768; TimeBoundedMember is 32768.
   Preserve the existing fork registry after the pre-deployment reset. If an upstream value
   collides, stop and escalate: a fork migration may be required, never relocate upstream.

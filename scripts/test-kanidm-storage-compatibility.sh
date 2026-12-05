@@ -17,6 +17,7 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'echo "Compatibility test failed at line $LINENO" >&2; if [ -f "$work/server.log" ]; then tail -n 80 "$work/server.log" >&2; fi' ERR
 umask 077
 
 config() {
@@ -34,6 +35,8 @@ domain = "localhost"
 origin = "https://localhost:8443"
 
 [online_backup]
+schedule = "@daily"
+compression = "nocompression"
 enabled = false
 EOF
     export KANIDM_CONFIG="$work/server.toml"
@@ -116,6 +119,7 @@ check_fixture() {
         jq -e '.attrs.uuid[0] | startswith("00000000-0000-0000-0000-00004b55")' >/dev/null
 }
 
+echo "Creating original upstream fixture ($source_kind)"
 start "$upstream_daemon"
 password="$("$upstream_daemon" scripting recover-account idm_admin 2>&1 |
     jq -Rr 'fromjson? | .output // empty')"
@@ -132,6 +136,7 @@ stop
 test -s "$work/upstream.json"
 mkdir "$work/copied"
 cp -a "$work/upstream/." "$work/copied/"
+echo "Migrating copied upstream database"
 config copied
 start "$fork_daemon"
 check_fixture copied
@@ -142,6 +147,7 @@ stop
 
 # A matching-series backup must be directly restorable by the fork. For a previous
 # series, restore with its original binary first, then upgrade the resulting database.
+echo "Migrating restored upstream backup"
 config restored
 if [ "$source_kind" = merged ]; then
     "$fork_daemon" database restore "$work/upstream.json"
@@ -153,6 +159,7 @@ check_fixture restored
 stop
 "$fork_daemon" database backup "$work/fork.json" --compression nocompression
 "$fork_daemon" database verify-backup "$work/fork.json" --level full
+echo "Restoring converted database"
 config roundtrip
 "$fork_daemon" database restore "$work/fork.json"
 start "$fork_daemon"

@@ -3,7 +3,7 @@
 use uuid::{uuid, Uuid};
 
 // Upstream identifiers must retain their canonical values. Kubidm-only identifiers
-// are allocated in the project namespaces documented in docs/kanidm-compatibility.md.
+// are allocated in the project namespaces documented in book/src/kanidm-compatibility.md.
 // Built in group and account ranges.
 pub const STR_UUID_ADMIN: &str = "00000000-0000-0000-0000-000000000000";
 pub const UUID_ADMIN: Uuid = uuid!("00000000-0000-0000-0000-000000000000");

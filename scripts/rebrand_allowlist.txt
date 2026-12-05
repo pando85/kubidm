@@ -67,9 +67,10 @@ kanidm[-_]hsm[-_]crypto
 
 # Storage compatibility checks deliberately name and execute the original upstream.
 ^\.github/workflows/kanidm-compatibility\.yml$	Kanidm|KANIDM_BUILD_PROFILE|kanidm-uuids\.rs|kanidm-value\.rs|check-kanidm-uuids\.py|test-kanidm-storage-compatibility\.sh|kanidmd?
-^AGENTS\.md$	Kanidm compatibility|docs/kanidm-compatibility\.md
-^docs/kanidm-compatibility\.md$	Kanidm
+^AGENTS\.md$	Kanidm compatibility|book/src/kanidm-compatibility\.md
+^book/src/kanidm-compatibility\.md$	Kanidm
 ^scripts/check-kanidm-uuids\.py$	Kanidm
 ^scripts/test-check-kanidm-uuids\.py$	check-kanidm-uuids\.py
-^server/lib/src/constants/uuids\.rs$	docs/kanidm-compatibility\.md
+^server/lib/src/constants/uuids\.rs$	book/src/kanidm-compatibility\.md
 ^scripts/test-kanidm-storage-compatibility\.sh$	KANIDM_(CONFIG|URL|CA_PATH)
+^book/src/SUMMARY\.md$	Kanidm storage compatibility|kanidm-compatibility\.md
