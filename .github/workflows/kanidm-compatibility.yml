@@ -1,0 +1,28 @@
+---
+name: Kanidm storage compatibility
+"on":
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uuid-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Resolve actual merged Kanidm revision
+        run: |
+          git fetch --no-tags https://github.com/kanidm/kanidm.git master
+          upstream="$(git merge-base HEAD FETCH_HEAD)"
+          git show "$upstream:server/lib/src/constants/uuids.rs" > "$RUNNER_TEMP/kanidm-uuids.rs"
+          echo "Comparing with Kanidm $upstream"
+      - name: Check canonical UUIDs, namespace and registry
+        run: python3 scripts/check-kanidm-uuids.py "$RUNNER_TEMP/kanidm-uuids.rs"
+      - name: Test guard failure modes
+        run: python3 -m unittest discover -s scripts -p 'test-check-kanidm-uuids.py'
