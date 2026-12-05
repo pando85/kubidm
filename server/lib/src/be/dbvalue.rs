@@ -914,7 +914,8 @@ pub enum DbValueSetV2 {
     Message(OutboundMessage),
     #[serde(rename = "S256")]
     Sha256(BTreeSet<Sha256Output>),
-    #[serde(rename = "TB")]
+    // Fork-only storage tags use an explicit namespace; upstream tags are canonical.
+    #[serde(rename = "KUBIDM_TB")]
     TimeBoundedMember(Vec<DbValueTimeBoundedMemberV1>),
 }
 

@@ -95,17 +95,13 @@ When unsure, check what the fork's HEAD uses: `git grep -n '<name>' HEAD -- '*.r
 
 ## Policy Decisions (already made, keep applying them)
 
-- **UUID collisions**: upstream allocates new UUIDs in ranges the fork already uses. In
-  `server/lib/src/constants/uuids.rs`, keep the fork value for anything the fork already shipped,
-  and relocate upstream's NEW constant into the fork's custom range with a comment. Known:
-  `UUID_ACCOUNT_SIGNUP_FEATURE` stays `...000000000063` (upstream `...0059` is the fork's
-  `UUID_IDM_APPROVAL_ADMINS`); `UUID_SCHEMA_CLASS_KEY_OBJECT_JWE_A256GCM` lives at `ffff00000305`
-  (upstream `ffff00000229` is the fork's `UUID_SCHEMA_ATTR_OAUTH2_ISSUER`). Upstream's next numbers
-  (`ffff00000230+`) are already taken; expect this every sync. Always finish with a duplicate check
-  (script below).
-- **SyntaxType numbering**: same idea as UUIDs. The fork's `SyntaxType::TimeBoundedMember = 47`, so
-  upstream's `UuidN`..`UrlN` (upstream 47..51) live at 48..52 in `server/lib/src/value.rs`. New
-  upstream syntaxes go after the fork's highest number.
+- **UUID and SyntaxType ownership**: upstream values are canonical and must never be
+  renumbered. Allocate new fork-only UUIDs through `scripts/kubidm-uuid-registry.json` in
+  the namespaces described in [the compatibility contract](../../../book/src/kanidm-compatibility.md).
+  Fork-only persisted SyntaxType values start at 32768; TimeBoundedMember is 32768.
+  Preserve the existing fork registry after the pre-deployment reset. If an upstream value
+  collides, stop and escalate: a fork migration may be required, never relocate upstream.
+  Run the UUID and SyntaxType parity check against the actual merged upstream commit.
 - **Fork schema extras**: fork-only attributes/classes that must exist at DL >= 1.11 (delegation,
   step-up re-auth, ACP time restriction, fork `AccessControlProfile`) live in
   `kubidm_schema_attributes()` / `kubidm_schema_classes()` in `schema.rs`, chained last in
@@ -403,6 +399,10 @@ cargo clippy --workspace --all-targets --keep-going            # stricter pass: 
 cargo check --locked --workspace --all-targets                 # --locked as CI: also proves the lock is in sync
 cargo test -p kubidmd_lib -- kubidm_                           # fork guard tests (schema extras, builtin entries, ...)
 grep -oE 'uuid!\("[0-9a-f-]+"\)' server/lib/src/constants/uuids.rs | sort | uniq -d   # UUID duplicates: must print nothing
+UPSTREAM_SHA="$(git merge-base HEAD upstream/master)"
+git show "$UPSTREAM_SHA:server/lib/src/constants/uuids.rs" > /tmp/upstream-uuids.rs
+git show "$UPSTREAM_SHA:server/lib/src/value.rs" > /tmp/upstream-value.rs
+python3 scripts/check-kanidm-uuids.py /tmp/upstream-uuids.rs --upstream-value /tmp/upstream-value.rs
 scripts/check_rebrand.sh
 scripts/check_forbidden_patterns.sh
 ```
@@ -511,7 +511,8 @@ merge commit.
 - [ ] References to paths upstream deleted removed from workflows, Makefile, dependabot, Dockerfiles
 - [ ] Fork-specific code preserved (see list above); fork tests updated only where upstream
       intentionally changed semantics
-- [ ] No duplicate UUIDs; new upstream UUIDs that collide were relocated
+- [ ] UUID and SyntaxType parity passed against the actual merged upstream commit; no upstream identifier was relocated
+- [ ] Upstream-generated database compatibility CI passed for merged upstream and the previous supported stable release
 - [ ] External crate names, RADIUS/NSS internals, service names and upstream URLs still say `kanidm`
 - [ ] Auto-merged AND newly added upstream files rebranded (the added-files grep was read) (`scripts/check_rebrand.sh` and
       `scripts/check_forbidden_patterns.sh` pass); SECURITY.md AI section not adopted

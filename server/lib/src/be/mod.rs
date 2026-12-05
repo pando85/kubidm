@@ -189,6 +189,45 @@ impl BackupStructuralReport {
     }
 }
 
+// Validate the real domain entry before replacing a target database. Backups
+// of standalone backend test data can omit it, but a present domain must have
+// a valid, supported version. Do not boot a schema from an unsupported level.
+fn validate_backup_domain_level(entries: &[DbEntry]) -> Result<(), OperationError> {
+    let Some(domain) = entries
+        .iter()
+        .find(|entry| entry.stored_uuid() == Some(UUID_DOMAIN_INFO))
+    else {
+        return Ok(());
+    };
+
+    let dbentry::DbEntryVers::V3 { attrs, .. } = &domain.ent;
+    let level = match attrs.get(&Attribute::Version) {
+        Some(dbvalue::DbValueSetV2::Uint32(levels)) => match levels.as_slice() {
+            [level] => *level,
+            _ => return Err(OperationError::InvalidEntryState),
+        },
+        _ => return Err(OperationError::InvalidEntryState),
+    };
+
+    if level > DOMAIN_TGT_LEVEL {
+        error!(
+            level,
+            target = DOMAIN_TGT_LEVEL,
+            "UNABLE TO PROCEED. You are attempting a downgrade which is NOT SUPPORTED."
+        );
+        Err(OperationError::MG0010DowngradeNotAllowed)
+    } else if level < DOMAIN_MIGRATION_FROM_MIN {
+        error!(
+            level,
+            minimum = DOMAIN_MIGRATION_FROM_MIN,
+            "UNABLE TO PROCEED. You are attempting a skip update which is NOT SUPPORTED."
+        );
+        Err(OperationError::MG0008SkipUpgradeAttempted)
+    } else {
+        Ok(())
+    }
+}
+
 /// Parse a backup artifact and check its format, entry count and server version
 /// without touching any database. An artifact that does not parse is reported as invalid,
 /// with the parser's message (line and column) as its error.
@@ -273,7 +312,13 @@ where
     // Mirror the checks that `restore` applies, so that a structurally valid backup
     // is at least one that `restore` will accept.
     match version.as_deref() {
-        Some(env!("KUBIDM_PKG_SERIES")) => {}
+        Some(env!("KUBIDM_PKG_SERIES")) => {
+            if let DbBackup::V5 { entries, .. } = &dbbak {
+                if let Err(err) = validate_backup_domain_level(entries) {
+                    errors.push(format!("Unsupported backup domain level: {err:?}"));
+                }
+            }
+        }
         Some(version) => errors.push(format!(
             "Backup was written by server version {} and can not be restored on version {}",
             version,
@@ -2190,93 +2235,42 @@ impl<'a> BackendWriteTransaction<'a> {
             OperationError::SerdeJsonError
         })?;
 
+        // Reject unsupported backup series and domain levels before deleting data
+        // or changing database identity. Restore commits before boot/reindex.
+        let DbBackup::V5 {
+            version,
+            db_s_uuid,
+            db_d_uuid,
+            db_ts_max,
+            keyhandles,
+            repl_meta,
+            entries: dbentries,
+        } = dbbak
+        else {
+            error!("The provided backup data is from an older server version and is unable to be restored.");
+            return Err(OperationError::DB0002MismatchedRestoreVersion);
+        };
+
+        if version != env!("KUBIDM_PKG_SERIES") {
+            error!("The provided backup data is from server version {} and is unable to be restored on this instance ({})", version, env!("KUBIDM_PKG_SERIES"));
+            return Err(OperationError::DB0001MismatchedRestoreVersion);
+        }
+        validate_backup_domain_level(&dbentries)?;
+
         self.danger_delete_all_db_content().inspect_err(|err| {
             error!(?err, "delete_all_db_content failed");
         })?;
 
         let idlayer = self.get_idlayer();
-
-        let (dbentries, repl_meta, maybe_version) = match dbbak {
-            DbBackup::V1(dbentries) => (dbentries, None, None),
-            DbBackup::V2 {
-                db_s_uuid,
-                db_d_uuid,
-                db_ts_max,
-                entries,
-            } => {
-                // Do stuff.
-                idlayer.write_db_s_uuid(db_s_uuid)?;
-                idlayer.write_db_d_uuid(db_d_uuid)?;
-                idlayer.set_db_ts_max(db_ts_max)?;
-                (entries, None, None)
-            }
-            DbBackup::V3 {
-                db_s_uuid,
-                db_d_uuid,
-                db_ts_max,
-                keyhandles,
-                entries,
-            } => {
-                // Do stuff.
-                idlayer.write_db_s_uuid(db_s_uuid)?;
-                idlayer.write_db_d_uuid(db_d_uuid)?;
-                idlayer.set_db_ts_max(db_ts_max)?;
-                idlayer.set_key_handles(keyhandles)?;
-                (entries, None, None)
-            }
-            DbBackup::V4 {
-                db_s_uuid,
-                db_d_uuid,
-                db_ts_max,
-                keyhandles,
-                repl_meta,
-                entries,
-            } => {
-                // Do stuff.
-                idlayer.write_db_s_uuid(db_s_uuid)?;
-                idlayer.write_db_d_uuid(db_d_uuid)?;
-                idlayer.set_db_ts_max(db_ts_max)?;
-                idlayer.set_key_handles(keyhandles)?;
-                (entries, Some(repl_meta), None)
-            }
-            DbBackup::V5 {
-                version,
-                db_s_uuid,
-                db_d_uuid,
-                db_ts_max,
-                keyhandles,
-                repl_meta,
-                entries,
-            } => {
-                // Do stuff.
-                idlayer.write_db_s_uuid(db_s_uuid)?;
-                idlayer.write_db_d_uuid(db_d_uuid)?;
-                idlayer.set_db_ts_max(db_ts_max)?;
-                idlayer.set_key_handles(keyhandles)?;
-                (entries, Some(repl_meta), Some(version))
-            }
-        };
-
-        if let Some(version) = maybe_version {
-            if version != env!("KUBIDM_PKG_SERIES") {
-                error!("The provided backup data is from server version {} and is unable to be restored on this instance ({})", version, env!("KUBIDM_PKG_SERIES"));
-                return Err(OperationError::DB0001MismatchedRestoreVersion);
-            }
-        } else {
-            error!("The provided backup data is from an older server version and is unable to be restored.");
-            return Err(OperationError::DB0002MismatchedRestoreVersion);
-        };
+        idlayer.write_db_s_uuid(db_s_uuid)?;
+        idlayer.write_db_d_uuid(db_d_uuid)?;
+        idlayer.set_db_ts_max(db_ts_max)?;
+        idlayer.set_key_handles(keyhandles)?;
 
         // Rebuild the RUV from the backup.
-        match repl_meta {
-            Some(DbReplMeta::V1 { ruv: db_ruv }) => {
-                self.get_ruv()
-                    .restore(db_ruv.into_iter().map(|db_cid| db_cid.into()))?;
-            }
-            None => {
-                warn!("Unable to restore replication metadata, this server may need a refresh.");
-            }
-        }
+        let DbReplMeta::V1 { ruv: db_ruv } = repl_meta;
+        self.get_ruv()
+            .restore(db_ruv.into_iter().map(|db_cid| db_cid.into()))?;
 
         info!("Restoring {} entries ...", dbentries.len());
 
@@ -2633,8 +2627,8 @@ impl<'a> BackendWriteTransaction<'a> {
             report.applied += 1;
         }
 
-        // The cached maximum id is not refreshed by a raw restore in the same transaction,
-        // so take the highest id actually in use as well.
+        // Allocate above both the cached high-water mark and IDs in the base
+        // backup. Raw writes keep the allocator's high-water mark up to date.
         let id_max_cached = self.get_idlayer().get_id2entry_max_id()?;
         let mut id_max = id_max_in_use.max(id_max_cached);
         let mut writes: Vec<IdRawEntry> = Vec::new();
@@ -2686,9 +2680,7 @@ impl<'a> BackendWriteTransaction<'a> {
         if !deletes.is_empty() {
             idlayer.delete_identry(deletes.into_iter())?;
         }
-        if id_max > id_max_cached {
-            idlayer.set_id2entry_max_id(id_max);
-        }
+        // Raw writes already advance the allocator's high-water mark.
 
         // Keep CID generation monotonic on the recovered server.
         if let Some(last_cid) = &report.last_cid {
@@ -2937,8 +2929,8 @@ impl Backend {
 mod tests {
     use super::{
         super::entry::{Entry, EntryInit, EntryNew},
-        Backend, BackendConfig, BackendTransaction, BackendWriteTransaction, DbBackup, DbEntry,
-        IdList, IdxKey, Limits, OperationError,
+        validate_backup_domain_level, Backend, BackendConfig, BackendTransaction,
+        BackendWriteTransaction, DbBackup, DbEntry, IdList, IdxKey, Limits, OperationError,
     };
     use crate::{
         be::{
@@ -3381,6 +3373,77 @@ mod tests {
             be.restore(&mut buf, BackupCompression::Gzip)
                 .expect("Restore failed!");
 
+            assert!(be.verify().is_empty());
+        });
+    }
+
+    #[test]
+    fn test_backup_domain_level_bounds() {
+        let domain = |level| {
+            let mut entry = Entry::new();
+            entry.add_ava(Attribute::Uuid, Value::Uuid(UUID_DOMAIN_INFO));
+            entry.add_ava(Attribute::Version, Value::Uint32(level));
+            entry.into_sealed_committed().to_dbentry()
+        };
+        assert_eq!(
+            validate_backup_domain_level(&[domain(DOMAIN_TGT_LEVEL + 1)]),
+            Err(OperationError::MG0010DowngradeNotAllowed)
+        );
+        assert_eq!(
+            validate_backup_domain_level(&[domain(DOMAIN_MIGRATION_FROM_MIN - 1)]),
+            Err(OperationError::MG0008SkipUpgradeAttempted)
+        );
+        assert!(validate_backup_domain_level(&[domain(DOMAIN_TGT_LEVEL)]).is_ok());
+        assert!(validate_backup_domain_level(&[domain(DOMAIN_MIGRATION_FROM_MIN)]).is_ok());
+    }
+
+    #[test]
+    fn test_be_restore_into_empty_backend_then_create_preserves_entries() {
+        let e1 = wal_test_entry("restored_one", "db237e8a-0079-4b8c-8a56-593b22aa44d1");
+        let e2 = wal_test_entry("restored_two", "4b6228ab-1dbe-42a4-a9f5-f6368222438e");
+        let e3 = wal_test_entry("after_restore", "7b23c99d-c06b-4a9a-a958-3afa56383e1d");
+
+        sketching::test_init();
+        let source = Backend::new(BackendConfig::new_test("main"), wal_test_idxmeta(), false)
+            .expect("Failed to setup source backend");
+        {
+            let mut be = source.write().unwrap();
+            be.reset_db_s_uuid().unwrap();
+            be.reset_db_d_uuid().unwrap();
+            be.set_db_ts_max(CID_ZERO.ts).unwrap();
+            be.create(
+                &CID_ZERO,
+                vec![e1.clone().into_sealed_new(), e2.clone().into_sealed_new()],
+            )
+            .unwrap();
+            be.commit().unwrap();
+        }
+
+        // Backup reads persisted entries, so commit the source transaction first.
+        let mut backup = std::io::Cursor::new(Vec::new());
+        {
+            let mut be = source.write().unwrap();
+            be.backup(&mut backup, BackupCompression::NoCompression)
+                .unwrap();
+            be.commit().unwrap();
+        }
+
+        backup.set_position(0);
+        run_test!(|be: &mut BackendWriteTransaction| {
+            assert_eq!(be.get_idlayer().get_id2entry_max_id().unwrap(), 0);
+            be.restore(&mut backup, BackupCompression::NoCompression)
+                .unwrap();
+            assert_eq!(be.get_idlayer().get_id2entry_max_id().unwrap(), 2);
+            be.reindex(false).unwrap();
+
+            // The first new entry after a restore must not overwrite ID 1.
+            let created = be
+                .create(&CID_ZERO, vec![e3.clone().into_sealed_new()])
+                .unwrap();
+            assert_eq!(created[0].get_id(), 3);
+            assert!(entry_exists!(be, e1));
+            assert!(entry_exists!(be, e2));
+            assert!(entry_exists!(be, e3));
             assert!(be.verify().is_empty());
         });
     }
