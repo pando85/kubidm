@@ -64,3 +64,12 @@ kanidm[-_]hsm[-_]crypto
 
 # --- Upstream submodule --------------------------------------------------------
 ^\.gitmodules$	kanidm_ppa_automation
+
+# Storage compatibility checks deliberately name and execute the original upstream.
+^\.github/workflows/kanidm-compatibility\.yml$	Kanidm|KANIDM_BUILD_PROFILE|kanidm-uuids\.rs|kanidm-value\.rs|check-kanidm-uuids\.py|test-kanidm-storage-compatibility\.sh|kanidmd?
+^AGENTS\.md$	Kanidm compatibility|docs/kanidm-compatibility\.md
+^docs/kanidm-compatibility\.md$	Kanidm
+^scripts/check-kanidm-uuids\.py$	Kanidm
+^scripts/test-check-kanidm-uuids\.py$	check-kanidm-uuids\.py
+^server/lib/src/constants/uuids\.rs$	docs/kanidm-compatibility\.md
+^scripts/test-kanidm-storage-compatibility\.sh$	KANIDM_(CONFIG|URL|CA_PATH)

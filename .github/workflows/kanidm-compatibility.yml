@@ -21,8 +21,68 @@ jobs:
           git fetch --no-tags https://github.com/kanidm/kanidm.git master
           upstream="$(git merge-base HEAD FETCH_HEAD)"
           git show "$upstream:server/lib/src/constants/uuids.rs" > "$RUNNER_TEMP/kanidm-uuids.rs"
+          git show "$upstream:server/lib/src/value.rs" > "$RUNNER_TEMP/kanidm-value.rs"
           echo "Comparing with Kanidm $upstream"
-      - name: Check canonical UUIDs, namespace and registry
-        run: python3 scripts/check-kanidm-uuids.py "$RUNNER_TEMP/kanidm-uuids.rs"
+      - name: Check canonical UUIDs, syntax IDs, namespace and registry
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          args=()
+          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:scripts/kubidm-uuid-registry.json" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/kubidm-uuid-registry.json" > "$RUNNER_TEMP/previous-registry.json"
+            args+=(--previous-registry "$RUNNER_TEMP/previous-registry.json")
+          fi
+          python3 scripts/check-kanidm-uuids.py "$RUNNER_TEMP/kanidm-uuids.rs" --upstream-value "$RUNNER_TEMP/kanidm-value.rs" "${args[@]}"
       - name: Test guard failure modes
-        run: python3 -m unittest discover -s scripts -p 'test-check-kanidm-uuids.py'
+        run: python3 scripts/test-check-kanidm-uuids.py
+  database-migration:
+    needs: uuid-parity
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [merged, v1.12.2]
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_TERM_COLOR: always
+      KANIDM_BUILD_PROFILE: developer
+      KUBIDM_BUILD_PROFILE: developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpam0g-dev libudev-dev libssl-dev libsystemd-dev jq
+      - name: Build original upstream binaries
+        env:
+          SOURCE: ${{ matrix.source }}
+        run: |
+          if [ "$SOURCE" = merged ]; then
+            git fetch --no-tags https://github.com/kanidm/kanidm.git master
+            rev="$(git merge-base HEAD FETCH_HEAD)"
+          else
+            git fetch --no-tags https://github.com/kanidm/kanidm.git "refs/tags/$SOURCE"
+            rev="$(git rev-parse FETCH_HEAD^{commit})"
+          fi
+          git worktree add --detach "$RUNNER_TEMP/upstream" "$rev"
+          (
+            cd "$RUNNER_TEMP/upstream"
+            CARGO_TARGET_DIR="$RUNNER_TEMP/upstream-target" cargo build --locked --bin kanidm --bin kanidmd
+          )
+          mkdir -p "$RUNNER_TEMP/source-bin"
+          cp "$RUNNER_TEMP/upstream-target/debug/kanidm" "$RUNNER_TEMP/upstream-target/debug/kanidmd" "$RUNNER_TEMP/source-bin/"
+          rm -rf "$RUNNER_TEMP/upstream-target"
+      - name: Build fork binaries
+        run: cargo build --locked --bin kubidm --bin kubidmd
+      - name: Migrate actual upstream database and backup
+        env:
+          SOURCE: ${{ matrix.source }}
+        run: |
+          bash scripts/test-kanidm-storage-compatibility.sh \
+            "$RUNNER_TEMP/source-bin/kanidmd" "$RUNNER_TEMP/source-bin/kanidm" \
+            "$PWD/target/debug/kubidmd" "$PWD/target/debug/kubidm" "$SOURCE"

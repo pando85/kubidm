@@ -30,6 +30,13 @@ class GuardTests(unittest.TestCase):
     def test_changed_fork(self):
         self.assertTrue(guard.check(self.up, self.up | {"UUID_SCHEMA_EXTRA": "00000000-0000-0000-0000-ffff4b550002"}, self.extra))
 
+    def test_syntax(self):
+        upstream = {"UuidN": 47}
+        fork = {"UuidN": 47, "TimeBoundedMember": 32768}
+        self.assertEqual(guard.check_syntax(upstream, fork), [])
+        self.assertTrue(guard.check_syntax(upstream, {"UuidN": 48, "TimeBoundedMember": 47}))
+        self.assertTrue(guard.check_syntax(upstream, {"UuidN": 47, "TimeBoundedMember": 32769}))
+
     def test_duplicate(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "uuids.rs"
