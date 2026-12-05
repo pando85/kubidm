@@ -213,7 +213,11 @@ if [ "$source_kind" = merged-stable ]; then
             echo "Unexpected acceptance of $direction domain level $invalid_level" >&2
             exit 1
         fi
-        grep -Eiq "$expected_error" "$work/$direction.log"
+        if ! grep -Eiq "$expected_error" "$work/$direction.log"; then
+            echo "Unexpected rejection reason for $direction domain level $invalid_level" >&2
+            cat "$work/$direction.log" >&2
+            exit 1
+        fi
         echo "Rejected $direction domain level $invalid_level as expected"
     done
     config untainted
