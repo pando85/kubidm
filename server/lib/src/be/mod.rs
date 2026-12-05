@@ -202,7 +202,10 @@ fn validate_backup_domain_level(entries: &[DbEntry]) -> Result<(), OperationErro
 
     let dbentry::DbEntryVers::V3 { attrs, .. } = &domain.ent;
     let level = match attrs.get(&Attribute::Version) {
-        Some(dbvalue::DbValueSetV2::Uint32(levels)) if levels.len() == 1 => levels[0],
+        Some(dbvalue::DbValueSetV2::Uint32(levels)) => match levels.as_slice() {
+            [level] => *level,
+            _ => return Err(OperationError::InvalidEntryState),
+        },
         _ => return Err(OperationError::InvalidEntryState),
     };
 
@@ -2926,8 +2929,8 @@ impl Backend {
 mod tests {
     use super::{
         super::entry::{Entry, EntryInit, EntryNew},
-        Backend, BackendConfig, BackendTransaction, BackendWriteTransaction, DbBackup, DbEntry,
-        IdList, IdxKey, Limits, OperationError,
+        validate_backup_domain_level, Backend, BackendConfig, BackendTransaction,
+        BackendWriteTransaction, DbBackup, DbEntry, IdList, IdxKey, Limits, OperationError,
     };
     use crate::{
         be::{
@@ -3391,9 +3394,7 @@ mod tests {
             Err(OperationError::MG0008SkipUpgradeAttempted)
         );
         assert!(validate_backup_domain_level(&[domain(DOMAIN_TGT_LEVEL)]).is_ok());
-        assert!(
-            validate_backup_domain_level(&[domain(DOMAIN_MIGRATION_FROM_MIN)]).is_ok()
-        );
+        assert!(validate_backup_domain_level(&[domain(DOMAIN_MIGRATION_FROM_MIN)]).is_ok());
     }
 
     #[test]
