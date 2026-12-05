@@ -7,12 +7,18 @@ upstream_cli="$2"
 fork_daemon="$3"
 fork_cli="$4"
 source_kind="$5"
+credential_probe="$6"
 work="$(mktemp -d)"
 pid=""
+probe_pid=""
 cleanup() {
     if [ -n "$pid" ]; then
         kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
+    fi
+    if [ -n "$probe_pid" ]; then
+        kill "$probe_pid" 2>/dev/null || true
+        wait "$probe_pid" 2>/dev/null || true
     fi
     rm -rf "$work"
 }
@@ -116,7 +122,8 @@ check_fixture() {
         fi
     done
     "$fork_cli" group get idm_approval_admins -D idm_admin@localhost -o json |
-        jq -e '.attrs.uuid[0] | startswith("00000000-0000-0000-0000-00004b55")' >/dev/null
+        jq -e '.attrs.uuid[0] == "00000000-0000-0000-0000-00004b550036"' >/dev/null
+    probe_command "$variant"
 }
 
 echo "Creating original upstream fixture ($source_kind)"
@@ -130,10 +137,25 @@ fresh_login "$upstream_cli"
 "$upstream_cli" group add-members compat-group compat-person -D idm_admin@localhost
 "$upstream_cli" system oauth2 create compat-oauth "Compatibility OAuth" "https://localhost:10443" -D idm_admin@localhost
 "$upstream_cli" system oauth2 update-scope-map compat-oauth compat-group openid -D idm_admin@localhost
+export COMPAT_CA="$ca" COMPAT_PASSWORD="$password"
+coproc CREDENTIALS { "$credential_probe"; }
+probe_pid="$CREDENTIALS_PID"
+exec {probe_in}>&"${CREDENTIALS[1]}"
+exec {probe_out}<&"${CREDENTIALS[0]}"
+probe_command() {
+    local reply
+    printf "%s\n" "$1" >&"$probe_in"
+    read -r -t 90 -u "$probe_out" reply
+    test "$reply" = ok
+}
+read -r -t 90 -u "$probe_out" reply
+test "$reply" = ok
+unset COMPAT_PASSWORD
 snapshot "$upstream_cli" "$work/expected"
 stop
 "$upstream_daemon" database backup "$work/upstream.json" --compression nocompression
 test -s "$work/upstream.json"
+sha256sum "$work/upstream.json" > "$work/source.sha256"
 mkdir "$work/copied"
 cp -a "$work/upstream/." "$work/copied/"
 echo "Migrating copied upstream database"
@@ -150,7 +172,12 @@ stop
 echo "Migrating restored upstream backup"
 config restored
 if [ "$source_kind" = merged ]; then
-    "$fork_daemon" database restore "$work/upstream.json"
+    # Exercise same-level conversion without dev taint. Only the test fixture
+    # marker is altered; the real upstream backup is retained separately.
+    jq -e '[.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025")] | length == 1' "$work/upstream.json" >/dev/null
+    jq '(.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .domain_development_taint.BO) = [false]' \
+        "$work/upstream.json" > "$work/untainted.json"
+    "$fork_daemon" database restore "$work/untainted.json"
 else
     "$upstream_daemon" database restore "$work/upstream.json"
 fi
@@ -165,4 +192,21 @@ config roundtrip
 start "$fork_daemon"
 check_fixture roundtrip
 stop
+
+# A structurally valid but incompatible backup must fail without replacing the
+# existing target. Do not let a successful rejection mask a later data loss.
+jq -e 'has("version")' "$work/fork.json" >/dev/null
+jq '.version = "999.0"' "$work/fork.json" > "$work/incompatible.json"
+if "$fork_daemon" database restore "$work/incompatible.json" >"$work/rejected.log" 2>&1; then
+    echo "Unexpected acceptance of incompatible backup" >&2
+    exit 1
+fi
+grep -Eiq "unable to be restored|MismatchedRestoreVersion|version.*can not" "$work/rejected.log"
+start "$fork_daemon"
+check_fixture rejected
+stop
+sha256sum -c "$work/source.sha256"
+printf "exit\n" >&"$probe_in"
+wait "$probe_pid"
+probe_pid=""
 echo "Upstream-generated database migration and backup round trip: OK"

@@ -79,10 +79,13 @@ jobs:
           rm -rf "$RUNNER_TEMP/upstream-target"
       - name: Build fork binaries
         run: cargo build --locked --bin kubidm --bin kubidmd
+      - name: Build credential continuity probe
+        run: cargo build --locked -p kubidmd_testkit --example storage_compatibility_credentials
       - name: Migrate actual upstream database and backup
         env:
           SOURCE: ${{ matrix.source }}
         run: |
           bash scripts/test-kanidm-storage-compatibility.sh \
             "$RUNNER_TEMP/source-bin/kanidmd" "$RUNNER_TEMP/source-bin/kanidm" \
-            "$PWD/target/debug/kubidmd" "$PWD/target/debug/kubidm" "$SOURCE"
+            "$PWD/target/debug/kubidmd" "$PWD/target/debug/kubidm" "$SOURCE" \
+            "$PWD/target/debug/examples/storage_compatibility_credentials"

@@ -75,6 +75,12 @@ fixtures:
 The workflow builds the actual merged upstream revision and the pinned previous
 stable release v1.12.2, creates a fixture with upstream tools, and exercises copied
 storage and restored backups, password authentication, UUIDs, group memberships,
-OAuth client secret and JWKS, and restart and restore. Update the previous-release
-pin when the supported domain level advances. Full WebAuthn and historical migration
-coverage still requires additional tests. Do not claim compatibility until CI passes.
+OAuth client secret and JWKS, and restart and restore. The same-level backup
+fixture clears the upstream development taint marker to exercise conversion without
+upstream remigration. A persistent virtual authenticator registers a passkey on the
+source server and signs fresh challenges on each converted instance. The probe also
+validates the original user session and OAuth access/refresh tokens. A mismatched
+backup series must be rejected and the existing destination must remain functional.
+Update the previous-release pin when the supported domain level advances. Historical
+migration coverage beyond this matrix requires additional tests. Do not claim
+compatibility until CI passes.
