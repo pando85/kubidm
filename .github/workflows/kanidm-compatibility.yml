@@ -22,6 +22,10 @@ jobs:
           upstream="$(git merge-base HEAD FETCH_HEAD)"
           git show "$upstream:server/lib/src/constants/uuids.rs" > "$RUNNER_TEMP/kanidm-uuids.rs"
           git show "$upstream:server/lib/src/value.rs" > "$RUNNER_TEMP/kanidm-value.rs"
+          mkdir -p "$RUNNER_TEMP/upstream-storage"
+          for file in dbentry.rs dbvalue.rs; do
+            git show "$upstream:server/lib/src/be/$file" > "$RUNNER_TEMP/upstream-storage/$file"
+          done
           echo "Comparing with Kanidm $upstream"
       - name: Check canonical UUIDs, syntax IDs, namespace and registry
         env:
@@ -33,8 +37,12 @@ jobs:
             args+=(--previous-registry "$RUNNER_TEMP/previous-registry.json")
           fi
           python3 scripts/check-kanidm-uuids.py "$RUNNER_TEMP/kanidm-uuids.rs" --upstream-value "$RUNNER_TEMP/kanidm-value.rs" "${args[@]}"
+      - name: Check persisted type declarations
+        run: python3 scripts/check-storage-contract.py "$RUNNER_TEMP/upstream-storage"
       - name: Test guard failure modes
-        run: python3 scripts/test-check-kanidm-uuids.py
+        run: |
+          python3 scripts/test-check-kanidm-uuids.py
+          python3 scripts/test-check-storage-contract.py
   database-migration:
     needs: uuid-parity
     runs-on: ubuntu-latest
@@ -89,3 +97,15 @@ jobs:
             "$RUNNER_TEMP/source-bin/kanidmd" "$RUNNER_TEMP/source-bin/kanidm" \
             "$PWD/target/debug/kubidmd" "$PWD/target/debug/kubidm" "$SOURCE" \
             "$PWD/target/debug/examples/storage_compatibility_credentials"
+  compatibility-required:
+    if: always()
+    needs: [uuid-parity, database-migration]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless all compatibility jobs passed
+        env:
+          STATIC_RESULT: ${{ needs.uuid-parity.result }}
+          MIGRATION_RESULT: ${{ needs.database-migration.result }}
+        run: |
+          test "$STATIC_RESULT" = success
+          test "$MIGRATION_RESULT" = success

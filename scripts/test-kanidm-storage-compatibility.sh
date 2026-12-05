@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Use actual upstream binaries to create data; never point them at a converted DB.
-set -euo pipefail
+set -Eeuo pipefail
 
 upstream_daemon="$1"
 upstream_cli="$2"
@@ -138,7 +138,7 @@ fresh_login "$upstream_cli"
 "$upstream_cli" system oauth2 create compat-oauth "Compatibility OAuth" "https://localhost:10443" -D idm_admin@localhost
 "$upstream_cli" system oauth2 update-scope-map compat-oauth compat-group openid -D idm_admin@localhost
 export COMPAT_CA="$ca" COMPAT_PASSWORD="$password"
-coproc CREDENTIALS { "$credential_probe"; }
+coproc CREDENTIALS { KUBIDM_DEV_YOLO=1 "$credential_probe"; }
 probe_pid="$CREDENTIALS_PID"
 exec {probe_in}>&"${CREDENTIALS[1]}"
 exec {probe_out}<&"${CREDENTIALS[0]}"
@@ -147,6 +147,7 @@ probe_command() {
     printf "%s\n" "$1" >&"$probe_in"
     read -r -t 90 -u "$probe_out" reply
     test "$reply" = ok
+    echo "Credential continuity passed: $1"
 }
 read -r -t 90 -u "$probe_out" reply
 test "$reply" = ok
@@ -177,13 +178,21 @@ if [ "$source_kind" = merged ]; then
     jq -e '[.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025")] | length == 1' "$work/upstream.json" >/dev/null
     jq '(.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .domain_development_taint.BO) = [false]' \
         "$work/upstream.json" > "$work/untainted.json"
-    "$fork_daemon" database restore "$work/untainted.json"
+    "$fork_daemon" database restore "$work/upstream.json"
 else
     "$upstream_daemon" database restore "$work/upstream.json"
 fi
 start "$fork_daemon"
 check_fixture restored
 stop
+if [ "$source_kind" = merged ]; then
+    echo "Testing same-domain bootstrap without development taint"
+    config untainted
+    "$fork_daemon" database restore "$work/untainted.json"
+    start "$fork_daemon"
+    check_fixture untainted
+    stop
+fi
 "$fork_daemon" database backup "$work/fork.json" --compression nocompression
 "$fork_daemon" database verify-backup "$work/fork.json" --level full
 echo "Restoring converted database"

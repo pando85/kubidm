@@ -36,7 +36,10 @@ fn client(ca: &str) -> KubidmClient {
 }
 
 async fn passkey_login(client: &KubidmClient, authenticator: &mut SoftPasskey) {
-    let challenge = client.auth_passkey_begin(USER).await.expect("begin passkey login");
+    let challenge = client
+        .auth_passkey_begin(USER)
+        .await
+        .expect("begin passkey login");
     let response = authenticator
         .do_authentication(client.get_origin().clone(), challenge)
         .expect("sign passkey challenge");
@@ -84,7 +87,12 @@ async fn issue(
         .expect("permit consent");
     assert_eq!(response.status(), StatusCode::FOUND);
     let redirect = Url::parse(
-        response.headers().get("Location").expect("redirect").to_str().expect("location"),
+        response
+            .headers()
+            .get("Location")
+            .expect("redirect")
+            .to_str()
+            .expect("location"),
     )
     .expect("parse redirect");
     let code = redirect
@@ -244,10 +252,13 @@ async fn main() {
         }
         let target = client(&ca);
         target.set_token(original_uat.clone()).await;
-        target.auth_valid().await.expect("upstream login session survives migration");
+        target
+            .auth_valid()
+            .await
+            .expect("upstream login session survives migration");
         passkey_login(&target, &mut authenticator).await;
         let prior = match command.as_str() {
-            "copied" | "restored" => &original,
+            "copied" | "restored" | "untainted" => &original,
             "restarted" | "roundtrip" | "rejected" => current.as_ref().expect("prior tokens"),
             _ => panic!("unknown compatibility test command"),
         };

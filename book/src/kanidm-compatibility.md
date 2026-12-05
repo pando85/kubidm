@@ -24,7 +24,7 @@ An upstream collision is a release blocker, not permission to renumber upstream.
 The CI compares against the actual merged upstream commit and fails on duplicate,
 missing, reassigned or unregistered constants. Preserve the upstream merge parent.
 Do not bypass the guard by changing upstream constants, the comparator or the
-registry. Require the UUID parity check in branch protection.
+registry. Require the aggregate `compatibility-required` check in branch protection.
 
 ## Persisted syntax IDs
 
@@ -32,6 +32,12 @@ Upstream SyntaxType discriminants are canonical. Restore UuidN through UrlN
 to 47 through 51. Fork-only syntax IDs use the high half of u16 (32768 and
 above); TimeBoundedMember is 32768. CI checks the numeric IDs alongside UUIDs.
 Do not renumber upstream persisted enums to accommodate extensions.
+
+The serialized declarations in `dbentry.rs` and `dbvalue.rs` must match the
+merged upstream source, except explicitly registered extension variants. The
+fork-only time-bounded membership wire tag is `KUBIDM_TB`. The guard compares
+field names, types, order and serde annotations, and requires explicit review
+when either distribution changes the persisted contract.
 
 ## Database migration
 
@@ -75,7 +81,7 @@ fixtures:
 The workflow builds the actual merged upstream revision and the pinned previous
 stable release v1.12.2, creates a fixture with upstream tools, and exercises copied
 storage and restored backups, password authentication, UUIDs, group memberships,
-OAuth client secret and JWKS, and restart and restore. The same-level backup
+OAuth client secret and JWKS, and restart and restore. In addition to the unmodified same-level backup, a separate
 fixture clears the upstream development taint marker to exercise conversion without
 upstream remigration. A persistent virtual authenticator registers a passkey on the
 source server and signs fresh challenges on each converted instance. The probe also
