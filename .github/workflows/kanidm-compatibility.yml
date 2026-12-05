@@ -27,6 +27,7 @@ jobs:
             git show "$upstream:server/lib/src/be/$file" > "$RUNNER_TEMP/upstream-storage/$file"
           done
           git show "$upstream:proto/src/internal/mod.rs" > "$RUNNER_TEMP/upstream-proto.rs"
+          echo "UPSTREAM_REVISION=$upstream" >> "$GITHUB_ENV"
           echo "Comparing with Kanidm $upstream"
       - name: Check canonical UUIDs, syntax IDs, namespace and registry
         env:
@@ -37,7 +38,7 @@ jobs:
             git show "$BASE_SHA:scripts/kubidm-uuid-registry.json" > "$RUNNER_TEMP/previous-registry.json"
             args+=(--previous-registry "$RUNNER_TEMP/previous-registry.json")
           fi
-          python3 scripts/check-kanidm-uuids.py "$RUNNER_TEMP/kanidm-uuids.rs" --upstream-value "$RUNNER_TEMP/kanidm-value.rs" "${args[@]}"
+          python3 scripts/check-kanidm-uuids.py "$RUNNER_TEMP/kanidm-uuids.rs" --upstream-value "$RUNNER_TEMP/kanidm-value.rs" --upstream-revision "$UPSTREAM_REVISION" "${args[@]}"
       - name: Check persisted type declarations
         run: python3 scripts/check-storage-contract.py "$RUNNER_TEMP/upstream-storage" --upstream-value "$RUNNER_TEMP/kanidm-value.rs" --upstream-proto "$RUNNER_TEMP/upstream-proto.rs"
       - name: Test guard failure modes

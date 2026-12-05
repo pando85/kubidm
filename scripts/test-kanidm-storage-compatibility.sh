@@ -194,6 +194,30 @@ if [ "$source_kind" = merged-stable ]; then
     start "$fork_daemon"
     check_fixture untainted
     stop
+
+    # Exercise production (not cfg(test)) skip/downgrade checks with the
+    # exact upstream fixture. Restore reindexes by booting the query server,
+    # so these failures must be reported by the restore command itself.
+    domain_level="$(jq -er '.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .version.UI[0]' "$work/untainted.json")"
+    for direction in future skip; do
+        if [ "$direction" = future ]; then
+            invalid_level=$((domain_level + 1))
+            expected_error='MG0010DowngradeNotAllowed|downgrade which is NOT SUPPORTED'
+        else
+            invalid_level=$((domain_level - 2))
+            expected_error='MG0008SkipUpgradeAttempted|skip update which is NOT SUPPORTED'
+        fi
+        jq --argjson level "$invalid_level" '(.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .version.UI) = [$level]' \
+            "$work/untainted.json" > "$work/$direction.json"
+        config "negative-$direction"
+        if "$fork_daemon" database restore "$work/$direction.json" >"$work/$direction.log" 2>&1; then
+            echo "Unexpected acceptance of $direction domain level $invalid_level" >&2
+            exit 1
+        fi
+        grep -Eiq "$expected_error" "$work/$direction.log"
+        echo "Rejected $direction domain level $invalid_level as expected"
+    done
+    config untainted
 fi
 "$fork_daemon" database backup "$work/fork.json" --compression nocompression
 "$fork_daemon" database verify-backup "$work/fork.json" --level full

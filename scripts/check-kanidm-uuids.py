@@ -4,6 +4,8 @@ import argparse
 import json
 import re
 import sys
+import subprocess
+from collections import Counter
 import uuid
 from pathlib import Path
 
@@ -73,6 +75,41 @@ def check_syntax(upstream, fork):
         errors.append("registered TimeBoundedMember SyntaxType changed or missing")
     return errors
 
+def literal_occurrences(revision, values):
+    """Audit the tracked tree, including docs/fixtures, not a search index."""
+    if not values:
+        return Counter()
+    command = [
+        "git", "grep", "-n", "-I", "-i", "-F", "-f", "-", revision, "--", ".",
+        ":(exclude)server/lib/src/constants/uuids.rs",
+        ":(exclude)scripts/kubidm-uuid-registry.json",
+        ":(exclude)scripts/kubidm-retired-uuids.json",
+    ]
+    completed = subprocess.run(
+        command, input="\n".join(sorted(values)) + "\n",
+        text=True, capture_output=True, check=False,
+    )
+    if completed.returncode not in (0, 1):
+        raise RuntimeError(completed.stderr)
+    matches = Counter()
+    for line in completed.stdout.splitlines():
+        # git grep <rev> prefixes revision:path:line:content. Do not compare
+        # line numbers; an upstream merge can shift an otherwise identical line.
+        _, path, _, content = line.split(":", 3)
+        matches[(path, content)] += 1
+    return matches
+
+
+def check_literals(upstream_revision, retired, registry):
+    values = set(retired.values()) | set(registry.values())
+    inherited = literal_occurrences(upstream_revision, values)
+    actual = literal_occurrences("HEAD", values)
+    return [
+        f"{path}: forbidden hard-coded or retired UUID (use the named constant): {line}"
+        for path, line in actual - inherited
+    ]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("upstream", type=Path)
@@ -81,6 +118,8 @@ def main():
     parser.add_argument("--upstream-value", type=Path, required=True)
     parser.add_argument("--fork-value", type=Path, default=Path("server/lib/src/value.rs"))
     parser.add_argument("--previous-registry", type=Path)
+    parser.add_argument("--upstream-revision")
+    parser.add_argument("--retired", type=Path, default=Path("scripts/kubidm-retired-uuids.json"))
     args = parser.parse_args()
     registry = json.loads(args.registry.read_text())
     errors = check(parse(args.upstream), parse(args.fork), registry)
@@ -89,6 +128,9 @@ def main():
         previous = json.loads(args.previous_registry.read_text())
         errors.extend(f"historical fork UUID changed or removed: {name}"
                       for name, value in previous.items() if registry.get(name) != value)
+    if args.upstream_revision:
+        retired = json.loads(args.retired.read_text())
+        errors.extend(check_literals(args.upstream_revision, retired, registry))
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

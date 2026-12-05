@@ -3,6 +3,8 @@ import importlib.util
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from collections import Counter
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("guard", Path(__file__).with_name("check-kanidm-uuids.py"))
 guard = importlib.util.module_from_spec(spec)
@@ -24,7 +26,7 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(guard.check(self.up, self.fork, {}))
 
     def test_namespace(self):
-        extra = {"UUID_SCHEMA_EXTRA": "00000000-0000-0000-0000-ffff00000300"}
+        extra = {"UUID_SCHEMA_EXTRA": "00000000-0000-0000-0000-ffff0000dead"}
         self.assertTrue(guard.check(self.up, self.up | extra, extra))
 
     def test_changed_fork(self):
@@ -36,6 +38,15 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guard.check_syntax(upstream, fork), [])
         self.assertTrue(guard.check_syntax(upstream, {"UuidN": 48, "TimeBoundedMember": 47}))
         self.assertTrue(guard.check_syntax(upstream, {"UuidN": 47, "TimeBoundedMember": 32769}))
+
+    def test_literal_audit(self):
+        old = {"UUID_OLD": "old"}
+        inherited = Counter({("source.rs", "legitimate upstream old"): 1})
+        actual = inherited + Counter({("fixture.json", "old"): 1})
+        with patch.object(guard, "literal_occurrences", side_effect=[inherited, actual]):
+            errors = guard.check_literals("upstream", old, {})
+        self.assertEqual(len(errors), 1)
+        self.assertIn("fixture.json", errors[0])
 
     def test_duplicate(self):
         with TemporaryDirectory() as directory:

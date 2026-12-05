@@ -24,7 +24,10 @@ An upstream collision is a release blocker, not permission to renumber upstream.
 The CI compares against the actual merged upstream commit and fails on duplicate,
 missing, reassigned or unregistered constants. Preserve the upstream merge parent.
 Do not bypass the guard by changing upstream constants, the comparator or the
-registry. Require the aggregate `compatibility-required` check in branch protection.
+registry. The historical reset registry records every retired literal; CI scans
+all tracked text files for retired IDs and hard-coded fork IDs, allowing only
+unchanged upstream occurrences outside the canonical registry and constants file.
+Require the aggregate `compatibility-required` check in branch protection.
 
 ## Persisted syntax IDs
 
@@ -95,6 +98,18 @@ force remigration despite a cleared marker, so it is not sufficient coverage. A 
 source server and signs fresh challenges on each converted instance. The probe also
 validates the original user session and OAuth access/refresh tokens. A mismatched
 backup series must be rejected and the existing destination must remain functional.
-Update the previous-release pin when the supported domain level advances. Historical
-migration coverage beyond this matrix requires additional tests. Do not claim
+Update the previous-release pin when the supported domain level advances.
+
+### Historical upgrade path
+
+For the 1.13 series, use the following supported sequence (each arrow is one
+upstream-supported series upgrade, with offline backup before each step):
+
+- 1.11.x → upstream 1.12.2 → Kubidm 1.13.x.
+- 1.10.x → upstream 1.11.2 → upstream 1.12.2 → Kubidm 1.13.x.
+- For older versions, consult the upstream upgrade policy and retain the original
+  images and backups. Never infer that a direct skip is supported.
+
+The automated matrix currently exercises the 1.12.2-to-1.13 transition; earlier
+hops are upstream's documented policy, not independently tested by Kubidm. Do not claim
 compatibility until CI passes.
