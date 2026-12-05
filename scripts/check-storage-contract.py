@@ -23,7 +23,11 @@ def declarations(source):
         # Ignore formatting and ordinary line comments, but retain serde attributes,
         # type parameters, variant order, field names and field types.
         body = re.sub(r"^\s*//[^\n]*\n", "", match.group(), flags=re.M)
-        result[name] = re.sub(r"\s+", "", body)
+        result[name] = re.sub(
+            r'"(?:\\.|[^"\\])*"|\s+',
+            lambda match: match.group() if match.group().startswith('"') else "",
+            body,
+        )
     if not result:
         raise ValueError("no persisted declarations recognized")
     return result
@@ -54,14 +58,25 @@ def main():
     parser.add_argument(
         "--fork", type=Path, default=Path("server/lib/src/be")
     )
+    parser.add_argument("--upstream-value", type=Path, required=True)
+    parser.add_argument("--upstream-proto", type=Path, required=True)
     args = parser.parse_args()
     errors = []
-    for file in ("dbentry.rs", "dbvalue.rs"):
+    for file in ("dbentry.rs", "dbvalue.rs", "dbrepl.rs", "keystorage.rs"):
         errors.extend(compare(
             declarations((args.upstream / file).read_text()),
             declarations((args.fork / file).read_text()),
             file,
         ))
+    for up, local, names in (
+        (args.upstream_value, Path("server/lib/src/value.rs"), ("IndexType", "CredentialType")),
+        (args.upstream_proto, Path("proto/src/internal/mod.rs"), ("UiHint",)),
+    ):
+        canonical = declarations(up.read_text())
+        actual = declarations(local.read_text())
+        for name in names:
+            if name not in canonical or canonical[name] != actual.get(name):
+                errors.append(f"{local}: persisted numeric enum differs: {name}")
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1

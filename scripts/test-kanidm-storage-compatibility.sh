@@ -121,8 +121,10 @@ check_fixture() {
             return 1
         fi
     done
+    local approval_uuid
+    approval_uuid="$(jq -er .UUID_IDM_APPROVAL_ADMINS scripts/kubidm-uuid-registry.json)"
     "$fork_cli" group get idm_approval_admins -D idm_admin@localhost -o json |
-        jq -e '.attrs.uuid[0] == "00000000-0000-0000-0000-00004b550036"' >/dev/null
+        jq -e --arg uuid "$approval_uuid" '.attrs.uuid[0] == $uuid' >/dev/null
     probe_command "$variant"
 }
 

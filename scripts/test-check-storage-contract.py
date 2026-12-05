@@ -24,6 +24,13 @@ class StorageTests(unittest.TestCase):
             {"DbEntry": "pubstructDbEntry{pubent:DbEntryVers,}"},
         )
 
+    def test_wire_tag_whitespace_is_not_ignored(self):
+        old = 'pub enum DbEntryVers {\n    #[serde(rename = "AB")]\n    A,\n}\n'
+        new = old.replace('"AB"', '"A B"')
+        self.assertTrue(
+            guard.compare(guard.declarations(old), guard.declarations(new), "dbentry.rs")
+        )
+
     def test_outer_serde_attribute(self):
         old = '#[serde(untagged)]\npub enum DbBackup {\n    V1(Vec<u8>),\n}\n'
         new = 'pub enum DbBackup {\n    V1(Vec<u8>),\n}\n'

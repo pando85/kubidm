@@ -33,10 +33,12 @@ to 47 through 51. Fork-only syntax IDs use the high half of u16 (32768 and
 above); TimeBoundedMember is 32768. CI checks the numeric IDs alongside UUIDs.
 Do not renumber upstream persisted enums to accommodate extensions.
 
-The serialized declarations in `dbentry.rs` and `dbvalue.rs` must match the
+The serialized declarations in `dbentry.rs`, `dbvalue.rs`, `dbrepl.rs` and
+`keystorage.rs` must match the
 merged upstream source, except explicitly registered extension variants. The
 fork-only time-bounded membership wire tag is `KUBIDM_TB`. The guard compares
-field names, types, order and serde annotations, and requires explicit review
+field names, types, order and serde annotations, plus the numeric enums
+`IndexType`, `CredentialType` and `UiHint`, and requires explicit review
 when either distribution changes the persisted contract.
 
 ## Database migration
