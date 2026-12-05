@@ -13,7 +13,7 @@ spec.loader.exec_module(guard)
 class GuardTests(unittest.TestCase):
     def setUp(self):
         self.up = {"UUID_UP": "00000000-0000-0000-0000-000000000001"}
-        self.extra = {"UUID_SCHEMA_EXTRA": "00000000-0000-0000-0000-ffff4b550001"}
+        self.extra = {"UUID_SCHEMA_EXTRA": "00000000-0000-0000-0000-ffff4b55fffe"}
         self.fork = self.up | self.extra
 
     def test_valid(self):
@@ -30,7 +30,7 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(guard.check(self.up, self.up | extra, extra))
 
     def test_changed_fork(self):
-        self.assertTrue(guard.check(self.up, self.up | {"UUID_SCHEMA_EXTRA": "00000000-0000-0000-0000-ffff4b550002"}, self.extra))
+        self.assertTrue(guard.check(self.up, self.up | {"UUID_SCHEMA_EXTRA": "00000000-0000-0000-0000-ffff4b55fffd"}, self.extra))
 
     def test_syntax(self):
         upstream = {"UuidN": 47}
