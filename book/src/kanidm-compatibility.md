@@ -41,6 +41,11 @@ when either distribution changes the persisted contract.
 
 ## Database migration
 
+Raw restore and WAL replay must advance the backend ID allocator past all
+restored entries before any migration can create new objects. The regression
+suite restores into an empty backend, creates an entry without reopening the
+backend, and verifies that none of the restored entries were overwritten.
+
 - Keep Kanidm domain and patch levels, DB value variants and on-disk semantics.
 - Do not widen supported skip upgrades or bypass backup version checks.
 - For older Kanidm databases, first follow official Kanidm intermediate upgrades

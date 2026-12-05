@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 DECL = re.compile(
-    r"^(?:pub(?:\(crate\))?\s+)?(?:enum|struct)\s+(\w+)[^\n]*\{\n[\s\S]*?^\}",
+    r"^(?:(?:#\[[^\]]*\][ \t]*\n)|(?://[^\n]*\n))*"
+    r"(?:pub(?:\(crate\))?\s+)?(?:enum|struct)\s+(\w+)[^\n]*\{\n[\s\S]*?^\}",
     re.M,
 )
 FORK_TYPE = "DbValueTimeBoundedMemberV1"

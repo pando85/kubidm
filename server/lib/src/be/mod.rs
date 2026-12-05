@@ -2633,8 +2633,8 @@ impl<'a> BackendWriteTransaction<'a> {
             report.applied += 1;
         }
 
-        // The cached maximum id is not refreshed by a raw restore in the same transaction,
-        // so take the highest id actually in use as well.
+        // Allocate above both the cached high-water mark and IDs in the base
+        // backup. Raw writes keep the allocator's high-water mark up to date.
         let id_max_cached = self.get_idlayer().get_id2entry_max_id()?;
         let mut id_max = id_max_in_use.max(id_max_cached);
         let mut writes: Vec<IdRawEntry> = Vec::new();
@@ -2686,9 +2686,7 @@ impl<'a> BackendWriteTransaction<'a> {
         if !deletes.is_empty() {
             idlayer.delete_identry(deletes.into_iter())?;
         }
-        if id_max > id_max_cached {
-            idlayer.set_id2entry_max_id(id_max);
-        }
+        // Raw writes already advance the allocator's high-water mark.
 
         // Keep CID generation monotonic on the recovered server.
         if let Some(last_cid) = &report.last_cid {
@@ -3381,6 +3379,47 @@ mod tests {
             be.restore(&mut buf, BackupCompression::Gzip)
                 .expect("Restore failed!");
 
+            assert!(be.verify().is_empty());
+        });
+    }
+
+    #[test]
+    fn test_be_restore_into_empty_backend_then_create_preserves_entries() {
+        let e1 = wal_test_entry("restored_one", "db237e8a-0079-4b8c-8a56-593b22aa44d1");
+        let e2 = wal_test_entry("restored_two", "4b6228ab-1dbe-42a4-a9f5-f6368222438e");
+        let e3 = wal_test_entry("after_restore", "7b23c99d-c06b-4a9a-a958-3afa56383e1d");
+
+        let mut backup = run_test!(|be: &mut BackendWriteTransaction| {
+            be.reset_db_s_uuid().unwrap();
+            be.reset_db_d_uuid().unwrap();
+            be.set_db_ts_max(CID_ZERO.ts).unwrap();
+            be.create(
+                &CID_ZERO,
+                vec![e1.clone().into_sealed_new(), e2.clone().into_sealed_new()],
+            )
+            .unwrap();
+            let mut backup = std::io::Cursor::new(Vec::new());
+            be.backup(&mut backup, BackupCompression::NoCompression)
+                .unwrap();
+            backup
+        });
+
+        backup.set_position(0);
+        run_test!(|be: &mut BackendWriteTransaction| {
+            assert_eq!(be.get_idlayer().get_id2entry_max_id().unwrap(), 0);
+            be.restore(&mut backup, BackupCompression::NoCompression)
+                .unwrap();
+            assert_eq!(be.get_idlayer().get_id2entry_max_id().unwrap(), 2);
+            be.reindex(false).unwrap();
+
+            // The first new entry after a restore must not overwrite ID 1.
+            let created = be
+                .create(&CID_TWO, vec![e3.clone().into_sealed_new()])
+                .unwrap();
+            assert_eq!(created[0].get_id(), 3);
+            assert!(entry_exists!(be, e1));
+            assert!(entry_exists!(be, e2));
+            assert!(entry_exists!(be, e3));
             assert!(be.verify().is_empty());
         });
     }

@@ -24,6 +24,13 @@ class StorageTests(unittest.TestCase):
             {"DbEntry": "pubstructDbEntry{pubent:DbEntryVers,}"},
         )
 
+    def test_outer_serde_attribute(self):
+        old = '#[serde(untagged)]\npub enum DbBackup {\n    V1(Vec<u8>),\n}\n'
+        new = 'pub enum DbBackup {\n    V1(Vec<u8>),\n}\n'
+        self.assertTrue(
+            guard.compare(guard.declarations(old), guard.declarations(new), "dbentry.rs")
+        )
+
     def test_fork_variant(self):
         body = 'pubenumDbValueSetV2{#[serde(rename="UU")]Uuid(Vec<Uuid>),}'
         fork = {
