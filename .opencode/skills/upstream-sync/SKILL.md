@@ -399,6 +399,7 @@ cargo clippy --workspace --all-targets --keep-going            # stricter pass: 
 cargo check --locked --workspace --all-targets                 # --locked as CI: also proves the lock is in sync
 cargo test -p kubidmd_lib -- kubidm_                           # fork guard tests (schema extras, builtin entries, ...)
 grep -oE 'uuid!\("[0-9a-f-]+"\)' server/lib/src/constants/uuids.rs | sort | uniq -d   # UUID duplicates: must print nothing
+UPSTREAM_SHA="$(git merge-base HEAD upstream/master)"
 git show "$UPSTREAM_SHA:server/lib/src/constants/uuids.rs" > /tmp/upstream-uuids.rs
 git show "$UPSTREAM_SHA:server/lib/src/value.rs" > /tmp/upstream-value.rs
 python3 scripts/check-kanidm-uuids.py /tmp/upstream-uuids.rs --upstream-value /tmp/upstream-value.rs
