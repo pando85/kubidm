@@ -82,27 +82,19 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/upstream" "$rev"
           (
             cd "$RUNNER_TEMP/upstream"
+            if [ "$SOURCE" = merged-stable ]; then
+              python3 "$GITHUB_WORKSPACE/scripts/compat-release-shape.py"
+            fi
             CARGO_TARGET_DIR="$RUNNER_TEMP/upstream-target" cargo build --locked --bin kanidm --bin kanidmd
           )
           mkdir -p "$RUNNER_TEMP/source-bin"
           cp "$RUNNER_TEMP/upstream-target/debug/kanidm" "$RUNNER_TEMP/upstream-target/debug/kanidmd" "$RUNNER_TEMP/source-bin/"
           rm -rf "$RUNNER_TEMP/upstream-target"
-      # A dev binary forces a remigration even when the DB taint flag is false.
-      # Exercise the actual release initialization branch too, without changing
-      # the production migration code or committing generated version changes.
+      # Build both sides without the dev suffix to exercise the real release
+      # initialization path. Never hand-edit replication metadata in a fixture.
       - name: Prepare release-shaped fork build
         if: matrix.source == 'merged-stable'
-        run: |
-          python3 - <<'PY'
-          import pathlib
-          import tomllib
-          manifest = pathlib.Path("Cargo.toml")
-          original = tomllib.loads(manifest.read_text())["workspace"]["package"]["version"]
-          if original.endswith("-dev"):
-              stable = original.removesuffix("-dev")
-              for path in (manifest, pathlib.Path("Cargo.lock")):
-                  path.write_text(path.read_text().replace(original, stable))
-          PY
+        run: python3 scripts/compat-release-shape.py
       - name: Build fork binaries
         run: cargo build --locked --bin kubidm --bin kubidmd
       - name: Build credential continuity probe

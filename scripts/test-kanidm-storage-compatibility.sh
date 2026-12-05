@@ -183,14 +183,13 @@ start "$fork_daemon"
 check_fixture restored
 stop
 if [ "$source_kind" = merged-stable ]; then
-    # The release-shaped binary is required: dev builds force a remigration
-    # regardless of the database flag. Only the fixture marker is altered.
-    jq -e '[.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025")] | length == 1' "$work/upstream.json" >/dev/null
-    jq '(.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .domain_development_taint.BO) = [false]' \
-        "$work/upstream.json" > "$work/untainted.json"
+    # Both binaries were built with release version metadata. Assert the real
+    # upstream fixture is untainted; never change attributes independently of
+    # their replication change state.
+    jq -e '[.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | (.domain_development_taint.BO // [false])] == [[false]]' "$work/upstream.json" >/dev/null
     echo "Testing same-domain bootstrap without development taint"
     config untainted
-    "$fork_daemon" database restore "$work/untainted.json"
+    "$fork_daemon" database restore "$work/upstream.json"
     start "$fork_daemon"
     check_fixture untainted
     stop
@@ -198,7 +197,7 @@ if [ "$source_kind" = merged-stable ]; then
     # Exercise production (not cfg(test)) skip/downgrade checks with the
     # exact upstream fixture. Restore reindexes by booting the query server,
     # so these failures must be reported by the restore command itself.
-    domain_level="$(jq -er '.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .version.UI[0]' "$work/untainted.json")"
+    domain_level="$(jq -er '.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .version.UI[0]' "$work/upstream.json")"
     for direction in future skip; do
         if [ "$direction" = future ]; then
             invalid_level=$((domain_level + 1))
@@ -208,7 +207,7 @@ if [ "$source_kind" = merged-stable ]; then
             expected_error='MG0008SkipUpgradeAttempted|skip update which is NOT SUPPORTED'
         fi
         jq --argjson level "$invalid_level" '(.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .version.UI) = [$level]' \
-            "$work/untainted.json" > "$work/$direction.json"
+            "$work/upstream.json" > "$work/$direction.json"
         config "negative-$direction"
         if "$fork_daemon" database restore "$work/$direction.json" >"$work/$direction.log" 2>&1; then
             echo "Unexpected acceptance of $direction domain level $invalid_level" >&2
