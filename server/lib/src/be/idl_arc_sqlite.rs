@@ -782,6 +782,13 @@ impl IdlArcSqliteWriteTransaction<'_> {
                 // Update allids since we cleared them and need to reset it in the cache.
                 std::mem::swap(self.allids.deref_mut(), &mut ids);
             })
+            .and_then(|()| self.db.get_id2entry_max_id())
+            .map(|mid| {
+                // Raw restore and replay can insert IDs beyond the allocator's
+                // cached high-water mark. Never reuse an occupied ID when a
+                // migration creates entries before the backend is reopened.
+                *self.maxid = (*self.maxid).max(mid);
+            })
     }
 
     pub fn delete_identry<I>(&mut self, mut idl: I) -> Result<(), OperationError>

@@ -342,15 +342,15 @@ pub enum SyntaxType {
     Sha256 = 44,
     Int64 = 45,
     Uint64 = 46,
-    TimeBoundedMember = 47,
+    UuidN = 47,
+    Utf8StringInsensitiveN = 48,
+    ReferenceUuidN = 49,
+    Utf8StringInameN = 50,
+    UrlN = 51,
 
-    // Upstream's multi-value variants are relocated after the fork's shipped
-    // TimeBoundedMember (47), since SyntaxType is persisted as a u16.
-    UuidN = 48,
-    Utf8StringInsensitiveN = 49,
-    ReferenceUuidN = 50,
-    Utf8StringInameN = 51,
-    UrlN = 52,
+    // Kubidm-only persisted syntax IDs start in the high half of u16.
+    // Never renumber upstream variants to make room for fork extensions.
+    TimeBoundedMember = 32768,
 }
 
 impl TryFrom<&str> for SyntaxType {

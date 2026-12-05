@@ -16,6 +16,7 @@
   - [Server Configuration](server_configuration.md)
   - [Security Hardening](security_hardening.md)
   - [Server Updates](server_updates.md)
+  - [Kanidm storage compatibility](kanidm-compatibility.md)
 
 - [Client Tools](client_tools.md)
   - [Installing Client Tools](installing_client_tools.md)

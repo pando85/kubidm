@@ -55,6 +55,20 @@ impl QueryServer {
 
         debug!(?db_domain_version, "Before setting internal domain info");
 
+        // Check the persisted version before loading a schema or applying any
+        // migration. Future/unsupported databases may not have a usable schema.
+        if db_domain_version > domain_target_level {
+            error!("UNABLE TO PROCEED. You are attempting a downgrade which is NOT SUPPORTED.");
+            return Err(OperationError::MG0010DowngradeNotAllowed);
+        }
+        if db_domain_version != DOMAIN_LEVEL_0
+            && db_domain_version < domain_target_level
+            && db_domain_version < DOMAIN_MIGRATION_FROM_MIN
+        {
+            error!("UNABLE TO PROCEED. You are attempting a skip update which is NOT SUPPORTED.");
+            return Err(OperationError::MG0008SkipUpgradeAttempted);
+        }
+
         if db_domain_version == DOMAIN_LEVEL_0 {
             // This is here to catch when we increase domain levels but didn't create the migration
             // hooks. If this fails it probably means you need to add another migration hook
@@ -228,6 +242,34 @@ impl QueryServer {
         // to preserve ordering of the operations - if we reloaded after a remigrate then
         // we would have skipped the patch level fix which needs to have occurred *first*.
         if reload_required {
+            write_txn.reload()?;
+        }
+
+        // Kubidm: an existing upstream database at the target domain level may never
+        // have run the fork's migration batches. Do not require a domain-level bump or
+        // development taint to install our extensions. The approval admins entry is
+        // created in the same transaction as the remaining extension built-ins.
+        if write_txn.get_domain_version() == DOMAIN_TGT_LEVEL
+            && !write_txn.internal_exists_uuid(UUID_IDM_APPROVAL_ADMINS)?
+        {
+            write_txn.internal_migrate_or_create_batch(
+                "initialise Kubidm built-in entries on existing domain",
+                migration_data::dl14::kubidm_builtin_entries()?,
+            )?;
+            write_txn.kubidm_migrate_builtin_acp_batch(
+                "initialise Kubidm built-in access controls on existing domain",
+                migration_data::dl14::kubidm_builtin_access_control_profiles(),
+            )?;
+            // Apply the one upstream ACP that Kubidm extends, without rewriting all
+            // upstream built-ins or user-defined profiles.
+            let acps = migration_data::dl_1_13::phase_7_builtin_access_control_profiles()
+                .into_iter()
+                .filter(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1))
+                .collect();
+            write_txn.kubidm_migrate_builtin_acp_batch(
+                "initialise Kubidm ACP management extension",
+                acps,
+            )?;
             write_txn.reload()?;
         }
 
