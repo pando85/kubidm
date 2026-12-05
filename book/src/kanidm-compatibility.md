@@ -53,6 +53,9 @@ backend, and verifies that none of the restored entries were overwritten.
 
 - Keep Kanidm domain and patch levels, DB value variants and on-disk semantics.
 - Do not widen supported skip upgrades or bypass backup version checks.
+  Restore must reject unsupported backup series and domain levels before
+  deleting existing entries or changing the destination identity. Direct
+  database startup rejects unsupported domain levels before schema reload.
 - For older Kanidm databases, first follow official Kanidm intermediate upgrades
   and retain a backup at each stage. Restore a backup with its matching series
   before moving the database to a compatible Kubidm release.

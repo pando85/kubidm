@@ -195,8 +195,8 @@ if [ "$source_kind" = merged-stable ]; then
     stop
 
     # Exercise production (not cfg(test)) skip/downgrade checks with the
-    # exact upstream fixture. Restore reindexes by booting the query server,
-    # so these failures must be reported by the restore command itself.
+    # exact upstream fixture. An incompatible domain must be rejected before
+    # replacing the already working destination database.
     domain_level="$(jq -er '.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .version.UI[0]' "$work/upstream.json")"
     for direction in future skip; do
         if [ "$direction" = future ]; then
@@ -208,7 +208,7 @@ if [ "$source_kind" = merged-stable ]; then
         fi
         jq --argjson level "$invalid_level" '(.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .version.UI) = [$level]' \
             "$work/upstream.json" > "$work/$direction.json"
-        config "negative-$direction"
+        config untainted
         if "$fork_daemon" database restore "$work/$direction.json" >"$work/$direction.log" 2>&1; then
             echo "Unexpected acceptance of $direction domain level $invalid_level" >&2
             exit 1
@@ -219,6 +219,9 @@ if [ "$source_kind" = merged-stable ]; then
             exit 1
         fi
         echo "Rejected $direction domain level $invalid_level as expected"
+        start "$fork_daemon"
+        check_fixture rejected
+        stop
     done
     config untainted
 fi

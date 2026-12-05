@@ -55,6 +55,20 @@ impl QueryServer {
 
         debug!(?db_domain_version, "Before setting internal domain info");
 
+        // Check the persisted version before loading a schema or applying any
+        // migration. Future/unsupported databases may not have a usable schema.
+        if db_domain_version > domain_target_level {
+            error!("UNABLE TO PROCEED. You are attempting a downgrade which is NOT SUPPORTED.");
+            return Err(OperationError::MG0010DowngradeNotAllowed);
+        }
+        if db_domain_version != DOMAIN_LEVEL_0
+            && db_domain_version < domain_target_level
+            && db_domain_version < DOMAIN_MIGRATION_FROM_MIN
+        {
+            error!("UNABLE TO PROCEED. You are attempting a skip update which is NOT SUPPORTED.");
+            return Err(OperationError::MG0008SkipUpgradeAttempted);
+        }
+
         if db_domain_version == DOMAIN_LEVEL_0 {
             // This is here to catch when we increase domain levels but didn't create the migration
             // hooks. If this fails it probably means you need to add another migration hook
