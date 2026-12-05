@@ -3389,7 +3389,11 @@ mod tests {
         let e2 = wal_test_entry("restored_two", "4b6228ab-1dbe-42a4-a9f5-f6368222438e");
         let e3 = wal_test_entry("after_restore", "7b23c99d-c06b-4a9a-a958-3afa56383e1d");
 
-        let mut backup = run_test!(|be: &mut BackendWriteTransaction| {
+        sketching::test_init();
+        let source = Backend::new(BackendConfig::new_test("main"), wal_test_idxmeta(), false)
+            .expect("Failed to setup source backend");
+        {
+            let mut be = source.write().unwrap();
             be.reset_db_s_uuid().unwrap();
             be.reset_db_d_uuid().unwrap();
             be.set_db_ts_max(CID_ZERO.ts).unwrap();
@@ -3398,11 +3402,17 @@ mod tests {
                 vec![e1.clone().into_sealed_new(), e2.clone().into_sealed_new()],
             )
             .unwrap();
-            let mut backup = std::io::Cursor::new(Vec::new());
+            be.commit().unwrap();
+        }
+
+        // Backup reads persisted entries, so commit the source transaction first.
+        let mut backup = std::io::Cursor::new(Vec::new());
+        {
+            let mut be = source.write().unwrap();
             be.backup(&mut backup, BackupCompression::NoCompression)
                 .unwrap();
-            backup
-        });
+            be.commit().unwrap();
+        }
 
         backup.set_position(0);
         run_test!(|be: &mut BackendWriteTransaction| {
