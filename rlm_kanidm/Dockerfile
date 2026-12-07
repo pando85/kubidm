@@ -7,16 +7,18 @@ RUN --mount=type=cache,id=zypp,target=/var/cache/zypp,sharing=locked /zypper_fix
 # ======================
 FROM repos AS builder
 
-RUN \
-    --mount=type=cache,id=zypp,target=/var/cache/zypp,sharing=locked \
-    zypper install -y \
-    libopenssl-devel \
-    clang \
-    make \
-    cargo \
-    pkgconf-pkg-config \
-    libtalloc-devel \
-    freeradius-server-devel
+RUN --mount=type=cache,id=zypp,target=/var/cache/zypp,sharing=locked \
+    for i in 1 2 3; do \
+        zypper install -y \
+        libopenssl-devel \
+        clang \
+        make \
+        cargo \
+        pkgconf-pkg-config \
+        libtalloc-devel \
+        freeradius-server-devel && break || \
+        [ $$i -lt 3 ] && sleep 10; \
+    done
 
 RUN mkdir -p /src/kubidm
 COPY . /src/kubidm/
@@ -53,13 +55,15 @@ ARG RADIUS_USER=radiusd
 EXPOSE 1812 1813
 ENV KUBIDM_CONFIG_FILE="/data/radius.toml"
 
-RUN \
-    --mount=type=cache,id=zypp,target=/var/cache/zypp,sharing=locked \
-    zypper install -y --no-recommends \
-    freeradius-client \
-    freeradius-server \
-    freeradius-server-utils \
-    openssl
+RUN --mount=type=cache,id=zypp,target=/var/cache/zypp,sharing=locked \
+    for i in 1 2 3; do \
+        zypper install -y --no-recommends \
+        freeradius-client \
+        freeradius-server \
+        freeradius-server-utils \
+        openssl && break || \
+        [ $$i -lt 3 ] && sleep 10; \
+    done
 
 ADD  rlm_kanidm/container/mods-available/ /etc/raddb/mods-available/
 COPY rlm_kanidm/container/sites-available/ /etc/raddb/sites-available/
