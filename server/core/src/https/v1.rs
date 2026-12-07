@@ -2197,7 +2197,7 @@ pub struct PersonIdSessionGetQuery {
         ("include_inactive" = Option<bool>, Query, description = "Include expired sessions"),
     ),
     responses(
-        (status=200, body=Vec<OAuth2Session>, content_type=APPLICATION_JSON),
+        (status=200, description = "Ok", body=Vec<OAuth2Session>, content_type=APPLICATION_JSON),
         ApiResponseWithout200,
     ),
     security(("token_jwt" = [])),
