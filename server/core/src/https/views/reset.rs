@@ -1301,15 +1301,16 @@ fn get_cu_partial(cu_status: CUStatus) -> CredResetPartialView {
 
     let sshkeyss: BTreeMap<String, SshKey> = sshkeys
         .iter()
-        .map(|(k, v)| {
-            (
+        .filter_map(|(k, v)| {
+            let key_type = KeyType::from_name(v.key_type.name).ok()?;
+            Some((
                 k.clone(),
                 SshKey {
-                    key_type: v.clone().key_type,
+                    key_type,
                     key: v.fingerprint().hash,
                     comment: v.comment.clone(),
                 },
-            )
+            ))
         })
         .collect();
 
