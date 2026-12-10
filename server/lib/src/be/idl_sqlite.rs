@@ -165,7 +165,7 @@ pub(crate) trait IdlSqliteTransaction {
 
                 let mut results: Vec<IdRawEntry> = vec![];
 
-                let rows = stmt.query_map(named_params! {":idli": &id_list}, |row| {
+                let rows = stmt.query_map(named_params! {":idli": id_list}, |row| {
                     Ok(IdSqliteEntry {
                         id: row.get(0)?,
                         data: row.get(1)?,
