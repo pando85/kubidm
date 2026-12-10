@@ -145,7 +145,7 @@ pub(crate) trait IdlSqliteTransaction {
                     .get_conn()?
                     .prepare(&format!(
                         "SELECT id, data FROM {}.id2entry
-                         WHERE id IN rarray(:idli)",
+                         WHERE id IN rarray(?1)",
                         self.get_db_name()
                     ))
                     .map_err(sqlite_error)?;
@@ -165,7 +165,10 @@ pub(crate) trait IdlSqliteTransaction {
 
                 let mut results: Vec<IdRawEntry> = vec![];
 
-                let rows = stmt.query_map(named_params! {":idli": id_list}, |row| {
+                // The rusqlite `rarray` pointer must be bound by value: since 0.44.0
+                // `Array::to_sql` returns `Err(PointerMustBePassedByValue)`, so helpers
+                // that take the parameter by reference (e.g. `named_params!`) can't be used.
+                let rows = stmt.query_map([id_list], |row| {
                     Ok(IdSqliteEntry {
                         id: row.get(0)?,
                         data: row.get(1)?,
