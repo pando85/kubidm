@@ -47,7 +47,7 @@ jobs:
           python3 scripts/test-check-storage-contract.py
   database-migration:
     needs: uuid-parity
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
