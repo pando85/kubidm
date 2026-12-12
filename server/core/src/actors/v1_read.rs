@@ -8,8 +8,8 @@ use kubidm_proto::{
     },
     oauth2::OidcWebfingerResponse,
     v1::{
-        AuthIssueSession, Entry as ProtoEntry, UatStatus, UnixGroupToken, UnixUserToken,
-        WhoamiResponse,
+        AuthIssueSession, Entry as ProtoEntry, OAuth2Session, UatStatus, UnixGroupToken,
+        UnixUserToken, WhoamiResponse,
     },
 };
 use kubidmd_lib::{
@@ -17,7 +17,7 @@ use kubidmd_lib::{
     event::{SearchEvent, SearchResult, WhoamiResult},
     filter::{Filter, FilterInvalid},
     idm::{
-        account::ListUserAuthTokenEvent,
+        account::{ListUserAuthTokenEvent, ListUserOAuth2SessionsEvent},
         authentication::{AuthStep, ReauthRequest},
         credupdatesession::CredentialUpdateSessionToken,
         event::{
@@ -929,6 +929,45 @@ impl QueryServerReadV1 {
                     ct,
                 ),
         }
+    }
+
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub async fn handle_user_oauth2_session_retrieval(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        user_id: String,
+        include_inactive: bool,
+    ) -> Result<Vec<OAuth2Session>, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .map_err(|e| {
+                error!("Invalid identity: {:?}", e);
+                e
+            })?;
+
+        let target = idms_prox_read.qs_read.name_to_uuid(&user_id).map_err(|e| {
+            error!("No user found with the provided ID: {:?}", e);
+            e
+        })?;
+
+        idms_prox_read
+            .account_list_user_oauth2_sessions(&ListUserOAuth2SessionsEvent {
+                ident: ident.clone(),
+                target,
+                active_only: !include_inactive,
+                ct,
+            })
+            .map_err(|e| {
+                error!("Failed to retrieve user oauth2 sessions {:?}", e);
+                e
+            })
     }
 
     #[instrument(

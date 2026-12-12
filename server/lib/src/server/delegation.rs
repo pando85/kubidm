@@ -199,6 +199,7 @@ impl DelegationTemplate {
                     Attribute::PassKeys,
                     Attribute::AttestedPasskeys,
                     Attribute::AccountSoftlockExpire,
+                    Attribute::OAuth2Session,
                 ],
                 // idm_acp_people_credential_reset.
                 modify_attrs: vec![
@@ -225,6 +226,7 @@ impl DelegationTemplate {
                     Attribute::MemberOf,
                     Attribute::AccountExpire,
                     Attribute::AccountValidFrom,
+                    Attribute::OAuth2Session,
                 ],
                 // idm_acp_people_pii_manage, without the name (renaming changes how the
                 // person logs in) or the mail (account recovery and verified OAuth2 mail
