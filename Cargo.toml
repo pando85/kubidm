@@ -328,6 +328,6 @@ webauthn-rs = { version = "0.6.1-dev", features = ["preview-features"] }
 webauthn-rs-core = "0.6.1-dev"
 webauthn-rs-proto = "0.6.1-dev"
 whoami = "^2.1.1"
-walkdir = "2"
+walkdir = "3"
 yescrypt = "0.1.0-rc.5"
 zxcvbn = "3.1.1"
