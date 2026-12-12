@@ -1029,9 +1029,9 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "base64urlsafedata"
-version = "0.6.2"
+version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20256713f6095648a04ee96499a0ea13995e9101deab6cf9ac6c24df8dcb82e3"
+checksum = "d7e34d8fcfedbfd22aedad8b3af334ce6904da256d00bb9df2595737493337f6"
 dependencies = [
  "base64 0.21.7",
  "pastey",
@@ -1083,7 +1083,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.4",
  "shlex 2.0.1",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
