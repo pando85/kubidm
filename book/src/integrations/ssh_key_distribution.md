@@ -63,7 +63,8 @@ To configure servers to accept these keys, you must change their `/etc/ssh/sshd_
 ```text
 PubkeyAuthentication yes
 UsePAM yes
-AuthorizedKeysCommand /usr/sbin/kubidm_ssh_authorizedkeys %u
+# NOTE! this is %U for uidNumber rather than %u for username!
+AuthorizedKeysCommand /usr/sbin/kubidm_ssh_authorizedkeys %U
 AuthorizedKeysCommandUser nobody
 ```
 
@@ -80,8 +81,6 @@ salt or ansible.
 PermitRootLogin no
 PasswordAuthentication no
 PermitEmptyPasswords no
-GSSAPIAuthentication no
-KerberosAuthentication no
 ```
 
 > [!WARNING]
@@ -93,7 +92,8 @@ KerberosAuthentication no
 
 ### Direct Communication Configuration
 
-In this mode, the authorised keys commands will contact Kubidm directly.
+In this mode, the authorised keys commands will contact Kubidm directly. This intended for applications that use ssh
+keys for authentication.
 
 > [!NOTE]
 >
@@ -101,7 +101,7 @@ In this mode, the authorised keys commands will contact Kubidm directly.
 > prevent you accessing your systems. You should only use this version if you have a requirement for it.
 
 The `kubidm_ssh_authorizedkeys_direct` command is part of the kubidm-clients package, so should be installed on the
-servers.
+systems.
 
 To configure the tool, you should edit /etc/kubidm/config, as documented in [clients](../client_tools.md)
 
@@ -113,12 +113,20 @@ kubidm_ssh_authorizedkeys_direct -D anonymous <account name>
 
 If the account has SSH public keys you should see them listed, one per line.
 
+> [!WARNING]
+>
+> This direct communication method means that Kubidm accounts MAY have name conflicts with local system accounts. If you
+> use the direct method of communication it may allow Kubidm accounts to login as local users. We advise that for system
+> authentication you use `kubidm_ssh_authorizedkeys`. To mitigate this we use `%U` which resolves accounts via their
+> uid/gid but this may not always be a perfect defence.
+
 To configure servers to accept these keys, you must change their /etc/ssh/sshd\_config to contain the lines:
 
 ```text
 PubkeyAuthentication yes
 UsePAM yes
-AuthorizedKeysCommand /usr/bin/kubidm_ssh_authorizedkeys_direct -D anonymous %u
+# NOTE! this is %U for uidNumber rather than %u for username!
+AuthorizedKeysCommand /usr/bin/kubidm_ssh_authorizedkeys_direct -D anonymous %U
 AuthorizedKeysCommandUser nobody
 ```
 
