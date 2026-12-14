@@ -7,16 +7,22 @@
   dependencyDashboard: {
     enabled: true,
   },
+  automerge: false,
+  automergeType: 'pr',
+  // Let Renovate check CI and refresh stale branches before merging.
+  platformAutomerge: false,
+  ignoreTests: false,
   lockFileMaintenance: {
     enabled: false,
   },
   cargo: {
+    // Bulk refreshes can update transitive or sensitive crates outside package rules.
     lockFileMaintenance: {
       enabled: true,
       schedule: [
         'before 4am on sunday',
       ],
-      automerge: true,
+      automerge: false,
     },
   },
   'pre-commit': {
@@ -70,46 +76,33 @@
       enabled: false,
     },
     {
-      matchUpdateTypes: [
-        'patch',
-      ],
-      matchCurrentVersion: '!/^0/',
-      automerge: true,
-      automergeType: 'pr',
-      ignoreTests: false,
-      platformAutomerge: true,
-      matchPackageNames: [
-        '/.*/',
-      ],
-    },
-    {
-      matchUpdateTypes: [
-        'minor',
-      ],
-      matchCurrentVersion: '!/^0/',
-      automerge: true,
-      automergeType: 'pr',
-      ignoreTests: false,
-      platformAutomerge: true,
-      matchPackageNames: [
-        '/.*/',
-      ],
-    },
-    {
-      description: 'Automerge stable Cargo patch/minor updates only after CI and 14 days',
-      matchManagers: [
-        'cargo',
-      ],
-      matchCurrentVersion: '!/^0/',
-      matchUpdateTypes: [
-        'patch',
-        'minor',
-      ],
+      description: 'Automerge stable crates.io patch and minor updates after CI and 14 days',
+      matchManagers: ['cargo'],
+      matchDatasources: ['crate'],
+      matchCurrentVersion: '/^[1-9]\\d*\\.\\d+\\.\\d+$/',
+      matchUpdateTypes: ['patch', 'minor'],
       minimumReleaseAge: '14 days',
       automerge: true,
-      automergeType: 'pr',
-      platformAutomerge: false,
-      ignoreTests: false,
+    },
+    {
+      description: 'Automerge 0.x patches only for these low-risk crates after CI and 14 days',
+      matchManagers: ['cargo'],
+      matchDatasources: ['crate'],
+      matchPackageNames: ['chrono', 'dialoguer'],
+      matchCurrentVersion: '/^0\\.[1-9]\\d*\\.\\d+$/',
+      matchUpdateTypes: ['patch'],
+      minimumReleaseAge: '14 days',
+      automerge: true,
+    },
+    {
+      description: 'Automerge stable npm development dependency patches after CI and 14 days',
+      matchManagers: ['npm'],
+      matchDatasources: ['npm'],
+      matchDepTypes: ['devDependencies'],
+      matchCurrentVersion: '/^[1-9]\\d*\\.\\d+\\.\\d+$/',
+      matchUpdateTypes: ['patch'],
+      minimumReleaseAge: '14 days',
+      automerge: true,
     },
     {
       matchPackageNames: [
@@ -139,10 +132,6 @@
       matchPackageNames: [
         'renovatebot/pre-commit-hooks',
       ],
-      automerge: true,
-      automergeType: 'pr',
-      ignoreTests: false,
-      platformAutomerge: true,
       schedule: [
         'after 4am and before 10am on the first day of the month',
       ],
@@ -158,24 +147,20 @@
       ],
     },
     {
-      description: 'Manually review all pre-1.0 Cargo dependency updates',
-      matchManagers: [
-        'cargo',
-      ],
-      matchCurrentVersion: '/^0\\./',
-      automerge: false,
-    },
-    {
-      description: 'Manually review authentication and cryptography updates',
+      description: 'Manually review authentication, cryptography and storage updates',
       matchManagers: [
         'cargo',
       ],
       matchPackageNames: [
         'argon2',
-        'rustls',
+        '/^rustls(?:-|$)/',
         'tokio-rustls',
         'kanidm-hsm-crypto',
         'compact_jwt',
+        '/^(?:getrandom|rand)(?:_|$)/',
+        'rusqlite',
+        'libsqlite3-sys',
+        'base64urlsafedata',
         'sha-crypt',
         'yescrypt',
         '/^webauthn-/',
@@ -191,29 +176,16 @@
       automerge: false,
     },
     {
-      description: 'Automerge Cargo lockfile maintenance',
-      matchUpdateTypes: [
-        'lockFileMaintenance',
-      ],
-      automerge: true,
-      automergeType: 'pr',
-      platformAutomerge: true,
+      description: 'Manually review dependencies in vendored patches',
+      matchFileNames: ['patches/**'],
+      automerge: false,
     },
     {
-      description: 'Do not refresh the vendored AWS runtime lockfile',
-      matchManagers: [
-        'cargo',
-      ],
-      matchFileNames: [
-        'patches/aws-runtime-1.7.2/Cargo.lock',
-        'patches/aws-runtime-1.7.2/Cargo.toml',
-      ],
-      matchUpdateTypes: [
-        'lockFileMaintenance',
-      ],
-      lockFileMaintenance: {
-        enabled: false,
-      },
+      description: 'Do not refresh vendored Cargo lockfiles',
+      matchManagers: ['cargo'],
+      matchFileNames: ['patches/**'],
+      matchUpdateTypes: ['lockFileMaintenance'],
+      enabled: false,
     },
   ],
 }
