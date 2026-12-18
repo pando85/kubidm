@@ -151,6 +151,11 @@ test/kubidmd:
 		$(CONTAINER_BUILD_ARGS) .
 	@$(CONTAINER_TOOL) run --rm $(CONTAINER_IMAGE_BASE)/server:$(CONTAINER_IMAGE_VERSION)-builder cargo test
 
+.PHONY: test/kanidm-image-swap
+test/kanidm-image-swap: ## Swap upstream Kanidm 1.12 containers for Kubidm images and verify the drop-in contract
+test/kanidm-image-swap:
+	./scripts/test-kanidm-image-swap.sh
+
 .PHONY: test/radius/e2e
 test/radius/e2e: ## Run end-to-end RADIUS integration tests
 test/radius/e2e:
