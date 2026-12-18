@@ -34,7 +34,8 @@ use kubidm_proto::{
     constants::{
         uri::V1_AUTH_VALID, ATTR_DOMAIN_DISPLAY_NAME, ATTR_DOMAIN_LDAP_BASEDN, ATTR_DOMAIN_SSID,
         ATTR_ENTRY_MANAGED_BY, ATTR_KEY_ACTION_REVOKE, ATTR_LDAP_ALLOW_UNIX_PW_BIND,
-        ATTR_LDAP_MAX_QUERYABLE_ATTRS, ATTR_NAME, CLIENT_TOKEN_CACHE, KOPID, KSESSIONID, KVERSION,
+        ATTR_LDAP_MAX_QUERYABLE_ATTRS, ATTR_NAME, CLIENT_TOKEN_CACHE, KOPID, KOPID_LEGACY,
+        KSESSIONID, KSESSIONID_LEGACY, KVERSION, KVERSION_LEGACY,
     },
     internal::*,
     v1::*,
@@ -684,6 +685,7 @@ impl KubidmClient {
         let ver: &str = response
             .headers()
             .get(KVERSION)
+            .or_else(|| response.headers().get(KVERSION_LEGACY))
             .and_then(|hv| hv.to_str().ok())
             .unwrap_or("");
 
@@ -730,6 +732,7 @@ impl KubidmClient {
         let opid = response
             .headers()
             .get(KOPID)
+            .or_else(|| response.headers().get(KOPID_LEGACY))
             .and_then(|hv| hv.to_str().ok())
             .unwrap_or("missing_kopid")
             .to_string();
@@ -787,7 +790,10 @@ impl KubidmClient {
         let response = {
             let sguard = self.auth_session_id.read().await;
             if let Some(sessionid) = &(*sguard) {
-                response.header(KSESSIONID, sessionid)
+                // Send the legacy header too so that upstream Kanidm servers understand it.
+                response
+                    .header(KSESSIONID, sessionid)
+                    .header(KSESSIONID_LEGACY, sessionid)
             } else {
                 response
             }
@@ -837,6 +843,7 @@ impl KubidmClient {
                 debug!("Auth SessionID cookie not present, falling back to header.");
                 *sguard = headers
                     .get(KSESSIONID)
+                    .or_else(|| headers.get(KSESSIONID_LEGACY))
                     .and_then(|hv| hv.to_str().ok().map(str::to_string));
             }
         }

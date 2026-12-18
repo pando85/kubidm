@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     RequestExt,
 };
-use kubidm_proto::constants::{KOPID, KVERSION, X_FORWARDED_FOR};
+use kubidm_proto::constants::{KOPID, KOPID_LEGACY, KVERSION, KVERSION_LEGACY, X_FORWARDED_FOR};
 use std::net::IpAddr;
 use uuid::Uuid;
 
@@ -22,11 +22,14 @@ pub(crate) mod security_headers;
 const KUBIDM_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Injects a header into the response with "X-KUBIDM-VERSION" matching the version of the package.
+///
+/// The legacy "X-KANIDM-VERSION" header is emitted as well so that upstream Kanidm
+/// clients keep working against Kubidm (drop-in compatibility).
 pub async fn version_middleware(request: Request<Body>, next: Next) -> Response {
     let mut response = next.run(request).await;
-    response
-        .headers_mut()
-        .insert(KVERSION, HeaderValue::from_static(KUBIDM_VERSION));
+    let headers = response.headers_mut();
+    headers.insert(KVERSION, HeaderValue::from_static(KUBIDM_VERSION));
+    headers.insert(KVERSION_LEGACY, HeaderValue::from_static(KUBIDM_VERSION));
     response
 }
 
@@ -84,8 +87,13 @@ pub async fn kopid_middleware(
 
     // This conversion *should never* fail. If it does, rather than panic, we warn and
     // just don't put the id in the response.
+    // The legacy header name is emitted too, for upstream Kanidm clients.
     let _ = HeaderValue::from_str(&eventid.as_hyphenated().to_string())
-        .map(|hv| response.headers_mut().insert(KOPID, hv))
+        .map(|hv| {
+            let headers = response.headers_mut();
+            headers.insert(KOPID_LEGACY, hv.clone());
+            headers.insert(KOPID, hv)
+        })
         .map_err(|err| {
             warn!(?err, "An invalid operation id was encountered");
         });
