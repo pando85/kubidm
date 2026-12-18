@@ -98,7 +98,7 @@ jobs:
           upstream=https://github.com/kanidm/kanidm.git
           # build <ref> <output dir>
           build() {
-            local ref="$1" out="$2" rev
+            local ref="$1" out="$2" rev src
             if [[ "$ref" == merged* ]]; then
               git fetch --no-tags "$upstream" master
               rev="$(git merge-base HEAD FETCH_HEAD)"
@@ -114,9 +114,12 @@ jobs:
             fi
             echo "Building Kanidm $ref ($rev) into $out"
             echo "$ref $rev" >> "$RUNNER_TEMP/upstream-revisions.txt"
-            git worktree add --detach "$RUNNER_TEMP/upstream" "$rev"
+            # Keep one worktree per build: developer-profile binaries serve the
+            # web UI assets from their source tree, so it must outlive the build.
+            src="$out-src"
+            git worktree add --detach "$src" "$rev"
             (
-              cd "$RUNNER_TEMP/upstream"
+              cd "$src"
               if [ "$ref" = merged-stable ]; then
                 python3 "$GITHUB_WORKSPACE/scripts/compat-release-shape.py"
               fi
@@ -129,7 +132,6 @@ jobs:
             mkdir -p "$out"
             cp "$RUNNER_TEMP/upstream-target/debug/kanidm" "$RUNNER_TEMP/upstream-target/debug/kanidmd" "$out/"
             rm -rf "$RUNNER_TEMP/upstream-target"
-            git worktree remove --force "$RUNNER_TEMP/upstream"
           }
           build "$SOURCE" "$RUNNER_TEMP/source-bin"
           if [ -n "$INTERMEDIATE" ]; then
