@@ -52,16 +52,30 @@ impl ScimSyncRequest {
     }
 }
 
-pub const SCIM_SCHEMA_SYNC_1: &str = "urn:ietf:params:scim:schemas:kubidm:sync:1:";
-pub const SCIM_SCHEMA_SYNC_ACCOUNT: &str = "urn:ietf:params:scim:schemas:kubidm:sync:1:account";
-pub const SCIM_SCHEMA_SYNC_GROUP: &str = "urn:ietf:params:scim:schemas:kubidm:sync:1:group";
-pub const SCIM_SCHEMA_SYNC_PERSON: &str = "urn:ietf:params:scim:schemas:kubidm:sync:1:person";
+/// SCIM sync schema URN prefix. This is a wire protocol identifier shared with
+/// upstream Kanidm sync tools (kanidm-ipa-sync / kanidm-ldap-sync) and must keep
+/// its upstream value. See [`scim_sync_class_name`] for the accepted aliases.
+pub const SCIM_SCHEMA_SYNC_1: &str = "urn:ietf:params:scim:schemas:kanidm:sync:1:";
+/// Kubidm-branded alias of [`SCIM_SCHEMA_SYNC_1`]. Only accepted on input, for
+/// sync tools released while Kubidm emitted this prefix. Never emitted.
+pub const SCIM_SCHEMA_SYNC_1_KUBIDM_ALIAS: &str = "urn:ietf:params:scim:schemas:kubidm:sync:1:";
+pub const SCIM_SCHEMA_SYNC_ACCOUNT: &str = "urn:ietf:params:scim:schemas:kanidm:sync:1:account";
+pub const SCIM_SCHEMA_SYNC_GROUP: &str = "urn:ietf:params:scim:schemas:kanidm:sync:1:group";
+pub const SCIM_SCHEMA_SYNC_PERSON: &str = "urn:ietf:params:scim:schemas:kanidm:sync:1:person";
 pub const SCIM_SCHEMA_SYNC_OAUTH2_ACCOUNT: &str =
-    "urn:ietf:params:scim:schemas:kubidm:sync:1:oauth2_account";
+    "urn:ietf:params:scim:schemas:kanidm:sync:1:oauth2_account";
 pub const SCIM_SCHEMA_SYNC_POSIXACCOUNT: &str =
-    "urn:ietf:params:scim:schemas:kubidm:sync:1:posixaccount";
+    "urn:ietf:params:scim:schemas:kanidm:sync:1:posixaccount";
 pub const SCIM_SCHEMA_SYNC_POSIXGROUP: &str =
-    "urn:ietf:params:scim:schemas:kubidm:sync:1:posixgroup";
+    "urn:ietf:params:scim:schemas:kanidm:sync:1:posixgroup";
+
+/// Returns the sync class name of a SCIM sync schema URN, accepting both the
+/// canonical (upstream Kanidm) prefix and the Kubidm-branded alias.
+pub fn scim_sync_class_name(schema: &str) -> Option<&str> {
+    schema
+        .strip_prefix(SCIM_SCHEMA_SYNC_1)
+        .or_else(|| schema.strip_prefix(SCIM_SCHEMA_SYNC_1_KUBIDM_ALIAS))
+}
 
 pub const SCIM_ALGO: &str = "algo";
 pub const SCIM_DIGITS: &str = "digits";
@@ -888,7 +902,8 @@ mod tests {
 
     #[test]
     fn schema_uri_constants_have_expected_prefix() {
-        let prefix = "urn:ietf:params:scim:schemas:kubidm:sync:1:";
+        // Must match upstream Kanidm sync tools.
+        let prefix = "urn:ietf:params:scim:schemas:kanidm:sync:1:";
         assert!(SCIM_SCHEMA_SYNC_1.starts_with("urn:"));
         assert!(SCIM_SCHEMA_SYNC_ACCOUNT.starts_with(prefix));
         assert!(SCIM_SCHEMA_SYNC_GROUP.starts_with(prefix));
@@ -896,6 +911,22 @@ mod tests {
         assert!(SCIM_SCHEMA_SYNC_OAUTH2_ACCOUNT.starts_with(prefix));
         assert!(SCIM_SCHEMA_SYNC_POSIXACCOUNT.starts_with(prefix));
         assert!(SCIM_SCHEMA_SYNC_POSIXGROUP.starts_with(prefix));
+    }
+
+    #[test]
+    fn scim_sync_class_name_accepts_upstream_and_kubidm_prefix() {
+        assert_eq!(
+            scim_sync_class_name("urn:ietf:params:scim:schemas:kanidm:sync:1:person"),
+            Some("person")
+        );
+        assert_eq!(
+            scim_sync_class_name("urn:ietf:params:scim:schemas:kubidm:sync:1:posixgroup"),
+            Some("posixgroup")
+        );
+        assert_eq!(
+            scim_sync_class_name("urn:ietf:params:scim:schemas:core:2.0:User"),
+            None
+        );
     }
 
     #[test]

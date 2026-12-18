@@ -15,6 +15,7 @@ mod https_middleware;
 mod identity_verification_tests;
 mod integration;
 mod ip_addr_extractors;
+mod kanidm_compat;
 mod ldap_basic;
 mod oauth2_federation_test;
 mod oauth2_test;
