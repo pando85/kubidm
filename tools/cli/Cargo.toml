@@ -49,6 +49,7 @@ libc = { workspace = true }
 kubidm_client = { workspace = true }
 kubidm_lib_file_permissions = { workspace = true }
 kubidm_proto = { workspace = true }
+kubidm_legacy_env = { workspace = true }
 qrcode = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

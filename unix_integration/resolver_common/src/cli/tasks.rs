@@ -657,6 +657,7 @@ pub async fn main<F: SparkleFlavour>(_flavour: F) -> ExitCode {
             )
         })
         .on(async {
+            kubidm_legacy_env::log_legacy_env_usage(tracing::Level::INFO);
             if ceuid != 0 || cegid != 0 {
                 error!("Refusing to run - this process *MUST* operate as root.");
                 return ExitCode::FAILURE;

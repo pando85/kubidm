@@ -44,6 +44,11 @@ impl OrcaOpt {
 }
 
 fn main() -> ExitCode {
+    // SAFETY: first thing in main, the process is still single threaded.
+    unsafe {
+        kubidm_legacy_env::adopt_legacy_env();
+    }
+
     let opt = OrcaOpt::parse();
 
     if opt.debug() {
@@ -54,6 +59,7 @@ fn main() -> ExitCode {
     }
 
     tracing_subscriber::fmt::init();
+    kubidm_legacy_env::log_legacy_env_usage(tracing::Level::DEBUG);
 
     info!("Orca - the Kubidm Load Testing Utility.");
     debug!("cli -> {:?}", opt);

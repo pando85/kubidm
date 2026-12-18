@@ -52,6 +52,7 @@ test = false
 doctest = false
 
 [dependencies]
+kubidm_legacy_env = { workspace = true }
 sparkle_resolver_common = { workspace = true }
 tokio = { workspace = true, features = [
     "rt",
