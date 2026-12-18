@@ -4,6 +4,13 @@ name: Container - Kubidm Tools
 "on":
   pull_request:
   push:
+    branches:
+      - master
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -15,6 +22,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/reusable_container_build.yml
     with:
       container_name: kubidm-tools
