@@ -607,6 +607,7 @@ async fn setup_db(db_path: &str) -> Result<Db, ()> {
 }
 
 async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) -> ExitCode {
+    kubidm_legacy_env::log_legacy_env_usage(tracing::Level::INFO);
     let cuid = get_current_uid();
     let ceuid = get_effective_uid();
     let cgid = get_current_gid();

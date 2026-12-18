@@ -75,10 +75,25 @@ pub(crate) fn build_configured_client(opt: &SshAuthorizedOpt) -> Result<KubidmCl
 //
 // usage: AuthorizedKeysCommand /usr/sbin/kubidm_ssh_authorizedkeys %u -H URL -D anonymous -C /etc/kubidm/ca.pem
 //
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), ()> {
+fn main() -> Result<(), ()> {
+    // SAFETY: first thing in main, before the runtime exists the process is single threaded.
+    unsafe {
+        kubidm_legacy_env::adopt_legacy_env();
+    }
+
     let opt: SshAuthorizedOpt = SshAuthorizedOpt::parse();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| eprintln!("Failed to initialise tokio runtime - {e:?}"))?;
+
+    rt.block_on(run(opt))
+}
+
+async fn run(opt: SshAuthorizedOpt) -> Result<(), ()> {
     let client = build_configured_client(&opt)?;
+    kubidm_legacy_env::log_legacy_env_usage(tracing::Level::DEBUG);
 
     let r = if opt.username == "anonymous" {
         client.auth_anonymous().await

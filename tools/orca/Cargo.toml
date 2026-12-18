@@ -17,6 +17,7 @@ test = false
 doctest = false
 
 [dependencies]
+kubidm_legacy_env = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true }

@@ -904,6 +904,11 @@ fn config_security_checks(cfg_path: &Path) -> bool {
 }
 
 fn main() {
+    // SAFETY: first thing in main, the process is still single threaded.
+    unsafe {
+        kubidm_legacy_env::adopt_legacy_env();
+    }
+
     let opt = Opt::parse();
 
     let fmt_layer = fmt::layer().with_writer(std::io::stderr);
@@ -927,6 +932,8 @@ fn main() {
         .with(filter_layer)
         .with(fmt_layer)
         .init();
+
+    kubidm_legacy_env::log_legacy_env_usage(tracing::Level::INFO);
 
     // Startup sanity checks.
     // TODO: put this in the junk drawer

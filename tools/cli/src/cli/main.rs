@@ -52,6 +52,11 @@ async fn signal_handler(opt: KubidmClientParser) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // SAFETY: first thing in main, the process is still single threaded.
+    unsafe {
+        kubidm_legacy_env::adopt_legacy_env();
+    }
+
     let opt = KubidmClientParser::parse();
 
     let fmt_layer = fmt::layer().with_writer(std::io::stderr);
@@ -78,6 +83,8 @@ fn main() -> ExitCode {
         .with(filter_layer)
         .with(fmt_layer)
         .init();
+
+    kubidm_legacy_env::log_legacy_env_usage(tracing::Level::DEBUG);
 
     let par_count = thread::available_parallelism()
         .expect("Failed to determine available parallelism")

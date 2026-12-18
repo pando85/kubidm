@@ -19,6 +19,7 @@ pub async fn main<F: SparkleFlavour>(_flavour: F) -> ExitCode {
     }
 
     sketching::tracing_subscriber::fmt::init();
+    kubidm_legacy_env::log_legacy_env_usage(tracing::Level::DEBUG);
 
     if opt.account_id.is_none() {
         error!("No account specified, quitting!");
