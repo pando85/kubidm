@@ -75,12 +75,18 @@ if TYPE_CHECKING:
     from kubidm_openapi_client.models.scim_list_response import ScimListResponse as OpenApiScimListResponse
 
 K_AUTH_SESSION_ID = "x-kubidm-auth-session-id"
+# upstream Kanidm header name, accepted on responses when the kubidm one is absent
+K_AUTH_SESSION_ID_LEGACY = "x-kanidm-auth-session-id"
+K_OPID = "x-kubidm-opid"
+K_OPID_LEGACY = "x-kanidm-opid"
 
 XDG_CACHE_HOME = (
     Path(os.getenv("LOCALAPPDATA", "~/AppData/Local")) / "cache" if platform.system() == "Windows" else Path(os.getenv("XDG_CACHE_HOME", "~/.cache"))
 )
 
 TOKEN_PATH = XDG_CACHE_HOME / "kubidm_tokens"
+# upstream Kanidm token cache, read when TOKEN_PATH doesn't exist
+LEGACY_TOKEN_PATH = XDG_CACHE_HOME / "kanidm_tokens"
 
 
 class KubidmClient:
@@ -285,6 +291,17 @@ class KubidmClient:
     def _header_value(headers: Dict[str, Any], header_name: str) -> Optional[str]:
         return next((str(value) for key, value in headers.items() if key.lower() == header_name.lower()), None)
 
+    @classmethod
+    def _session_id_header(cls, headers: Dict[str, Any]) -> Optional[str]:
+        """auth session ID from the response headers, preferring the kubidm header over the legacy Kanidm one"""
+        return cls._header_value(headers, K_AUTH_SESSION_ID) or cls._header_value(headers, K_AUTH_SESSION_ID_LEGACY)
+
+    @staticmethod
+    def _set_session_id_headers(headers: Dict[str, Any], sessionid: str) -> None:
+        """make the session ID readable under both the kubidm and the legacy Kanidm header names"""
+        headers.setdefault(K_AUTH_SESSION_ID, sessionid)
+        headers.setdefault(K_AUTH_SESSION_ID_LEGACY, sessionid)
+
     async def auth_init(self, username: str, update_internal_auth_token: bool = False) -> AuthInitResponse:
         """init step, starts the auth session, sets the class-local session ID"""
         self.logger.debug("auth_init called")
@@ -304,10 +321,10 @@ class KubidmClient:
             raise AuthInitFailed(raw_content)
 
         response_headers: Dict[str, Any] = dict(response.headers or {})
-        header_sessionid = next((value for key, value in response_headers.items() if key.lower() == K_AUTH_SESSION_ID), None)
+        header_sessionid = self._session_id_header(response_headers)
         payload_sessionid = str(response.data.sessionid)
         sessionid = header_sessionid or payload_sessionid
-        response_headers.setdefault(K_AUTH_SESSION_ID, sessionid)
+        self._set_session_id_headers(response_headers, sessionid)
 
         self._set_auth_token(sessionid)
 
@@ -350,12 +367,12 @@ class KubidmClient:
             raise AuthBeginFailed(response.content)
 
         response_headers: Dict[str, Any] = dict(response.headers or {})
-        header_sessionid = next((value for key, value in response_headers.items() if key.lower() == K_AUTH_SESSION_ID), None)
+        header_sessionid = self._session_id_header(response_headers)
         data = dict(response.data or {})
         payload_sessionid = data.get("sessionid")
         resolved_sessionid = header_sessionid or payload_sessionid or ""
         if resolved_sessionid:
-            response_headers.setdefault(K_AUTH_SESSION_ID, resolved_sessionid)
+            self._set_session_id_headers(response_headers, resolved_sessionid)
 
         if update_internal_auth_token and resolved_sessionid:
             self._set_auth_token(resolved_sessionid)
@@ -453,7 +470,7 @@ class KubidmClient:
             raise AuthCredFailed("Failed password authentication!")
 
         response_headers: Dict[str, Any] = dict(response.headers or {})
-        header_sessionid = next((value for key, value in response_headers.items() if key.lower() == K_AUTH_SESSION_ID), None)
+        header_sessionid = self._session_id_header(response_headers)
         data = dict(response.data or {})
         payload_sessionid = data.get("sessionid")
         data["sessionid"] = header_sessionid or (str(payload_sessionid) if payload_sessionid is not None else None)
@@ -522,7 +539,7 @@ class KubidmClient:
         """does the call to the radius token endpoint"""
         response = await self._openapi_call_to_client_response(AccountApi(self.openapi_client).account_id_radius_token_get_with_http_info(username))
         if response.status_code == 404:
-            opid = self._header_value(response.headers, "x-kubidm-opid") or ""
+            opid = self._header_value(response.headers, K_OPID) or self._header_value(response.headers, K_OPID_LEGACY) or ""
             raise NoMatchingEntries(f"No user found: '{username}' {opid}")
         return response
 
@@ -1017,3 +1034,7 @@ class KubidmClient:
         return await self._openapi_call_to_client_response(
             Oauth2Api(self.openapi_client).oauth2_id_sup_scopemap_delete_with_http_info(rs_name=id, group=group)
         )
+
+
+# upstream Kanidm (pykanidm) name, kept so code written against pykanidm works unchanged
+KanidmClient = KubidmClient

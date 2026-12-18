@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 from functools import lru_cache
 import importlib
-import os
 import shutil
 import ssl
 import tempfile
@@ -16,13 +15,17 @@ from pathlib import Path
 from typing import Any, Sequence
 from urllib.request import urlopen
 
+from .compat import write_legacy_shim
+from .utils import getenv_compat
 
 DEFAULT_SPEC_URL = "https://localhost:8443/docs/v1/openapi.json"
 DEFAULT_PACKAGE = "kubidm_openapi_client"
+# upstream Kanidm package name, kept as an alias package of DEFAULT_PACKAGE (regenerated alongside it, see kubidm.compat)
+LEGACY_PACKAGE = "kanidm_openapi_client"
 DEFAULT_GENERATOR_IMAGE = "openapitools/openapi-generator-cli"
 DEFAULT_LIBRARY = "asyncio"
 DEFAULT_OUTPUT = Path(__file__).resolve().parents[1] / DEFAULT_PACKAGE
-DEFAULT_CA_PATH_ENV = os.getenv("KUBIDM_CA_PATH")
+DEFAULT_CA_PATH_ENV = getenv_compat("KUBIDM_CA_PATH")
 MODEL_TO_JSON_OLD_SNIPPET = """    def to_json(self) -> str:
         \"\"\"Returns the JSON representation of the model using alias\"\"\"
         # TODO: pydantic v2: use .model_dump_json(by_alias=True, exclude_unset=True) instead
@@ -205,6 +208,8 @@ def generate_openapi_client(
         shutil.copytree(generated_pkg, output_dir)
         _patch_generated_to_json_model_dump_json(output_dir)
         _write_notice(output_dir, spec_source=spec_source)
+        if package_name == DEFAULT_PACKAGE:
+            write_legacy_shim(output_dir, output_dir.parent / LEGACY_PACKAGE, package_name=package_name, legacy_name=LEGACY_PACKAGE)
 
     return output_dir
 
@@ -213,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Generate the OpenAPI client package for pykubidm.")
     parser.add_argument(
         "--spec-url",
-        default=os.getenv("KUBIDM_OPENAPI_SPEC_URL", DEFAULT_SPEC_URL),
+        default=getenv_compat("KUBIDM_OPENAPI_SPEC_URL", DEFAULT_SPEC_URL),
         help=f"OpenAPI spec URL (default: {DEFAULT_SPEC_URL})",
     )
     parser.add_argument(
@@ -230,7 +235,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--ca-file",
         type=Path,
         default=Path(DEFAULT_CA_PATH_ENV) if DEFAULT_CA_PATH_ENV is not None else None,
-        help="CA file path for TLS verification (default: KUBIDM_CA_PATH if set).",
+        help="CA file path for TLS verification (default: KUBIDM_CA_PATH or KANIDM_CA_PATH if set).",
     )
     parser.add_argument(
         "--output",
@@ -245,12 +250,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--generator-image",
-        default=os.getenv("KUBIDM_OPENAPI_GENERATOR_IMAGE", DEFAULT_GENERATOR_IMAGE),
+        default=getenv_compat("KUBIDM_OPENAPI_GENERATOR_IMAGE", DEFAULT_GENERATOR_IMAGE),
         help=f"OpenAPI generator Docker image (default: {DEFAULT_GENERATOR_IMAGE}).",
     )
     parser.add_argument(
         "--library",
-        default=os.getenv("KUBIDM_OPENAPI_LIBRARY", DEFAULT_LIBRARY),
+        default=getenv_compat("KUBIDM_OPENAPI_LIBRARY", DEFAULT_LIBRARY),
         help=f"OpenAPI generator library (default: {DEFAULT_LIBRARY}).",
     )
     return parser
