@@ -26,8 +26,8 @@ docker pull ghcr.io/pando85/kubidm-tools:latest
 ## Development Version
 
 If you are interested in running the latest code from development, you can do this by changing the docker tag to
-`ghcr.io/pando85/kubidmd:devel` instead. Many people run the development version, and it is extremely reliable, but occasional
-rough patches may occur. If you report issues, we will make every effort to help resolve them.
+`ghcr.io/pando85/kubidmd:devel` instead. Many people run the development version, and it is extremely reliable, but
+occasional rough patches may occur. If you report issues, we will make every effort to help resolve them.
 
 ## System Requirements
 

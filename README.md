@@ -16,6 +16,9 @@
 >
 > If you are using this fork, please report bugs, request features, and seek support through this repository and its associated community channels. As our implementation and priorities differ from upstream, fork-specific issues are best handled here rather than in the upstream Kanidm project. We aim to respond to feedback as quickly as possible and to keep our release cycle fast so fixes and improvements can reach users sooner.
 >
+> **Already running Kanidm 1.12?** Change the container image to `ghcr.io/pando85/kubidmd` and keep your data,
+> configuration and clients. See [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
+>
 > **Special thanks to** [@firstyear](https://github.com/firstyear) and [@yaleman](https://github.com/yaleman) for creating and maintaining Kanidm.
 
 <img src="artwork/brand/horizontal.svg" alt="Kubidm" width="420">
@@ -81,6 +84,8 @@ Kubidm supports:
 If you want to read more about what Kubidm can do, you should read our documentation.
 
 - [Kubidm book](https://pando85.github.io/kubidm/master/)
+- [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html): change the container
+  image, keep your data, configuration and clients.
 
 We also have a set of [support guidelines](https://github.com/pando85/kubidm/blob/master/book/src/support.md) for what
 the project team will support.

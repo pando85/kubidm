@@ -16,8 +16,8 @@ transmission.
 
 ## Install Kubidm Mail Sender
 
-`kubidm-mail-sender` is part of the `ghcr.io/pando85/kubidm-tools` container. Alternately it should be provided by the `kubidm-server`
-package if you are using a distribution source.
+`kubidm-mail-sender` is part of the `ghcr.io/pando85/kubidm-tools` container. Alternately it should be provided by the
+`kubidm-server` package if you are using a distribution source.
 
 ## Mail Sender Service Account
 
