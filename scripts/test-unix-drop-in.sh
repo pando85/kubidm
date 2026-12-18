@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Smoke test: Kubidm's unix integration packages are a drop-in replacement for
+# upstream Kanidm's on a Debian host.
+#
+# Builds the Debian packages with cargo-deb, then in a clean Debian container:
+#   - prepares the state an upstream Kanidm host has (/etc/kanidm/{unixd,config}
+#     from upstream's v1.12.4 examples, `kanidm` in nsswitch.conf),
+#   - installs libnss-kubidm, libpam-kubidm and kubidm-unixd,
+#   - checks the upstream config is used (not shadowed by a new /etc/kubidm),
+#     the upstream binary, PAM and NSS names resolve, and glibc binds the
+#     `_nss_kanidm_*` symbols for `passwd: kanidm`.
+#
+# It does not run systemd or a Kubidm server, so unit aliases, offline cache
+# reuse and real logins are not covered here (see the unit tests).
+#
+# Usage: scripts/test-unix-drop-in.sh [--no-build] [image]
+#   --no-build  reuse target/release artifacts (built with
+#               KUBIDM_BUILD_PROFILE=release_debian)
+#   image       container image, default debian:bookworm
+# Requires: cargo-deb, docker (or CONTAINER_ENGINE=podman).
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+build=1
+if [ "${1:-}" = "--no-build" ]; then
+    build=0
+    shift
+fi
+image="${1:-debian:bookworm}"
+engine="${CONTAINER_ENGINE:-docker}"
+fixtures=unix_integration/common/fixtures/kanidm-v1.12.4
+out=target/debian-drop-in
+
+if [ "$build" = 1 ]; then
+    KUBIDM_BUILD_PROFILE=release_debian cargo build --release \
+        -p nss_kubidm -p pam_kubidm -p kubidm_unix_int
+fi
+
+rm -rf "$out"
+mkdir -p "$out"
+mkdir -p target/debian
+# cargo-deb insists on the changelog that the packaging repo normally generates.
+[ -f target/debian/changelog ] || cat > target/debian/changelog <<'EOF'
+kubidm (0.0.0-1) unstable; urgency=medium
+
+  * Local drop-in test build.
+
+ -- Kubidm <noreply@example.com>  Thu, 01 Jan 1970 00:00:00 +0000
+EOF
+
+for pkg in nss_kubidm pam_kubidm kubidm_unix_int; do
+    cargo deb --no-build --multiarch=foreign -p "$pkg" -o "$out/"
+done
+
+"$engine" run --rm -i \
+    -v "$PWD/$out:/debs:ro" \
+    -v "$PWD/$fixtures:/fixtures:ro" \
+    "$image" bash -s <<'EOF'
+set -euo pipefail
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq >/dev/null
+apt-get install -y -qq libpam-runtime binutils >/dev/null
+
+# State left behind by upstream Kanidm's packages.
+mkdir -p /etc/kanidm
+cp /fixtures/unixd /etc/kanidm/unixd
+cp /fixtures/kanidm /etc/kanidm/config
+sed -i -E 's/^(passwd|group):(.*)$/\1:\2 kanidm/' /etc/nsswitch.conf
+
+# tpm-udev is not available in every release; it is only needed for TPM use.
+dpkg -i --force-depends /debs/*.deb >/dev/null
+
+[ ! -e /etc/kubidm/unixd ] || fail "/etc/kubidm/unixd was created and shadows /etc/kanidm/unixd"
+[ ! -e /etc/kubidm/config ] || fail "/etc/kubidm/config was created and shadows /etc/kanidm/config"
+
+for bin in kanidm_unixd kanidm_unixd_tasks kanidm_ssh_authorizedkeys kanidm-unix; do
+    [ -x "/usr/sbin/$bin" ] || fail "/usr/sbin/$bin missing"
+done
+
+pam_dir=$(dirname "$(dpkg -L libpam-kubidm | grep '/pam_kubidm.so$')")
+[ -e "$pam_dir/pam_kanidm.so" ] || fail "pam_kanidm.so missing"
+
+nss=$(dpkg -L libnss-kubidm | grep '/libnss_kanidm.so.2$')
+[ -e "$nss" ] || fail "libnss_kanidm.so.2 missing"
+nm -D --defined-only "$nss" | grep -q ' _nss_kanidm_getpwnam_r$' || fail "_nss_kanidm_getpwnam_r not exported"
+
+# glibc must load the module for `passwd: kanidm` and look up its symbols. No
+# daemon runs, so the lookup itself returns not found.
+lookups=$(LD_DEBUG=symbols getent passwd testaccount1 2>&1 || true)
+grep -q 'symbol=_nss_kanidm_getpwnam_r;.*libnss_kanidm\.so\.2' <<<"$lookups" \
+    || fail "glibc did not look up _nss_kanidm_getpwnam_r in libnss_kanidm.so.2"
+
+[ "$(cat /usr/lib/tmpfiles.d/kubidm-*.conf | grep -c '^L /run/kanidm-unixd ')" = 1 ] \
+    || fail "expected exactly one tmpfiles entry for /run/kanidm-unixd"
+
+# The upstream config, including its [kanidm] section, is what unixd uses.
+cfg=$(/usr/sbin/kanidm_unixd --skip-root-check --configtest 2>&1 || true)
+grep -q '/etc/kanidm/unixd' <<<"$cfg" || { echo "$cfg"; fail "unixd did not read /etc/kanidm/unixd"; }
+grep -q 'posix_group' <<<"$cfg" || { echo "$cfg"; fail "pam_allowed_login_groups from [kanidm] was lost"; }
+
+echo "OK: drop-in checks passed on $(. /etc/os-release; echo "$PRETTY_NAME")"
+EOF
