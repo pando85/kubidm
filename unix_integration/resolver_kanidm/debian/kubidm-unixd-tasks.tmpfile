@@ -1,0 +1,3 @@
+# Intentionally empty. The /run/kanidm-unixd compatibility link lives in
+# kubidm-unixd.conf; without this file cargo-deb would install that file a
+# second time as kubidm-unixd-tasks.conf.

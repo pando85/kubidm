@@ -6,14 +6,42 @@
 set -e
 
 
+# Install a default configuration file unless one already exists, either the
+# Kubidm one or the one left by upstream Kanidm (which is used when the Kubidm
+# one is absent, so it must not be shadowed).
+seed_config() {
+    name="$1"
+    default="$2"
+    if [ ! -e "/etc/kubidm/${name}" ] && [ ! -e "/etc/kanidm/${name}" ]; then
+        mkdir -p /etc/kubidm
+        cp "${default}" "/etc/kubidm/${name}"
+        chmod 644 "/etc/kubidm/${name}"
+    fi
+}
+
 case "$1" in
     configure)
-        echo "============================="
-        echo "Thanks for installing Kubidm!"
-        echo "============================="
-        echo "Please ensure you modify the configuration files at /etc/kubidm/unixd and /etc/kubidm/config"
-        echo "Full examples are in /usr/share/kubidm-unixd/"
-        echo "PAM has already been autoconfigured by the libpam-kubidm package. To configure nsswitch, please follow instructions in https://kubidm.github.io/kubidm/master/integrations/pam_and_nsswitch.html"
+        seed_config unixd /usr/share/kubidm-unixd/unixd-safe-default
+        seed_config config /usr/share/kubidm-unixd/config-safe-default
+
+        # Removing upstream Kanidm's kanidm-unixd package masks its units. Lift
+        # those masks (only the ones created by deb-systemd-helper) so the
+        # kanidm-unixd*.service aliases of our units can be installed.
+        if [ -x /usr/bin/deb-systemd-helper ]; then
+            deb-systemd-helper unmask kanidm-unixd.service >/dev/null || true
+            deb-systemd-helper unmask kanidm-unixd-tasks.service >/dev/null || true
+        fi
+
+        if [ -e /etc/kanidm/unixd ] && [ ! -e /etc/kubidm/unixd ]; then
+            echo "Using the existing upstream Kanidm configuration in /etc/kanidm/"
+        else
+            echo "============================="
+            echo "Thanks for installing Kubidm!"
+            echo "============================="
+            echo "Please ensure you modify the configuration files at /etc/kubidm/unixd and /etc/kubidm/config"
+            echo "Full examples are in /usr/share/kubidm-unixd/"
+            echo "PAM has already been autoconfigured by the libpam-kubidm package. To configure nsswitch, please follow instructions in https://kubidm.github.io/kubidm/master/integrations/pam_and_nsswitch.html"
+        fi
     ;;
 
     abort-upgrade|abort-remove|abort-deconfigure)

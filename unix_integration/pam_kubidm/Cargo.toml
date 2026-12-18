@@ -31,6 +31,10 @@ pkg-config = { workspace = true }
 name = "libpam-kubidm"
 maintainer = "James Hodgkinson <james@terminaloutcomes.com>"
 depends = ["libc6", "libpam0g"]
+# Drop-in replacement for upstream Kanidm's PAM module.
+conflicts = "libpam-kanidm"
+replaces = "libpam-kanidm"
+provides = "libpam-kanidm"
 section = "network"
 priority = "optional"
 maintainer-scripts = "debian/"
@@ -41,6 +45,9 @@ assets = [
         "usr/lib/security/pam_kubidm.so",
         "644",
     ],
+    # Existing /etc/pam.d files reference pam_kanidm.so. The module does not
+    # depend on its file name.
+    { dest = "usr/lib/security/pam_kanidm.so", link_name = "pam_kubidm.so" },
     [
         "debian/kubidm.pam",
         "usr/share/pam-configs/kubidm",

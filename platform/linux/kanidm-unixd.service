@@ -18,9 +18,11 @@ Upholds=kubidm-unixd-tasks.service
 DynamicUser=yes
 SupplementaryGroups=tss
 UMask=0027
-CacheDirectory=kubidm-unixd
+# The kanidm-unixd directories hold the offline cache and HSM pin of hosts
+# migrated from upstream Kanidm. They are only used while no Kubidm cache exists.
+CacheDirectory=kubidm-unixd kanidm-unixd
 RuntimeDirectory=kubidm-unixd
-StateDirectory=kubidm-unixd
+StateDirectory=kubidm-unixd kanidm-unixd
 
 # Raise to account for very busy unix resolvers
 LimitNOFILE=65536
@@ -62,3 +64,6 @@ MemoryDenyWriteExecute=true
 
 [Install]
 WantedBy=multi-user.target
+# The upstream Kanidm unit name, so existing `systemctl` usage and drop-ins in
+# /etc/systemd/system/kanidm-unixd.service.d/ keep working.
+Alias=kanidm-unixd.service
