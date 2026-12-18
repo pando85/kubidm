@@ -20,11 +20,11 @@ connect to Kubidm.
 The sync tool specific components are configured in its own configuration file.
 
 ```toml
-{{#rustdoc_include ../../../examples/kubidm-ipa-sync}}
+{{#rustdoc_include ../../../examples/kanidm-ipa-sync}}
 ```
 
 This example is located in
-[examples/kubidm-ipa-sync](https://github.com/pando85/kubidm/blob/master/examples/kubidm-ipa-sync).
+[examples/kanidm-ipa-sync](https://github.com/pando85/kubidm/blob/master/examples/kanidm-ipa-sync).
 
 In addition to this, you must make some configuration changes to FreeIPA to enable synchronisation.
 
