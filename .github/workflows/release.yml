@@ -1,0 +1,195 @@
+---
+name: Release
+
+# Cut a release by pushing a signed tag `vX.Y.Z` (or `vX.Y.Z-rc.N` for a prerelease) that matches
+# `[workspace.package].version` in Cargo.toml and has a section in CHANGELOG.md or
+# RELEASE_NOTES.md. Tags are only ever created by a maintainer; nothing in CI creates them
+# without human action.
+#
+# Versioning: vMAJOR.MINOR follows the upstream Kanidm series Kubidm is storage-compatible with,
+# PATCH belongs to Kubidm.
+#
+# This workflow builds the Linux release binaries and publishes the GitHub release. The container
+# images (X.Y.Z, X.Y, latest) are built, pushed, signed and attested by the "Container - *"
+# workflows, which run on the same tag.
+"on":
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify tag matches the workspace version
+        id: version
+        run: |
+          version="$(scripts/check_release_version.sh "${GITHUB_REF_NAME}")"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          if [[ "${version}" == *-* ]]; then
+            echo "prerelease=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "prerelease=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Extract release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/extract_release_notes.sh "${VERSION}" > release-notes.md
+      - name: Upload release notes
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  binaries:
+    name: Build ${{ matrix.target }} binaries
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    env:
+      # Same profile and binaries as `make release/kubidm` and `make release/kubidmd`.
+      KUBIDM_BUILD_PROFILE: release_linux
+      CARGO_TERM_COLOR: always
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-auditable
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-auditable
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            lld \
+            libcap-dev \
+            libpam0g-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libsystemd-dev \
+            libudev-dev
+      - name: Build kubidm (release/kubidm)
+        run: cargo auditable build --locked --release -p kubidm_tools --bin kubidm
+      - name: Build kubidmd (release/kubidmd)
+        run: cargo auditable build --locked --release -p daemon --bin kubidmd
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          cli="kubidm-${VERSION}-${TARGET}"
+          mkdir -p "staging/${cli}"
+          install -m 0755 target/release/kubidm "staging/${cli}/kubidm"
+          cp LICENSE.md README.md "staging/${cli}/"
+          tar -C staging -czf "dist/${cli}.tar.gz" "${cli}"
+
+          # The release_linux profile serves the web UI from /usr/share/kubidm/ui/hpkg.
+          daemon="kubidmd-${VERSION}-${TARGET}"
+          mkdir -p "staging/${daemon}"
+          install -m 0755 target/release/kubidmd "staging/${daemon}/kubidmd"
+          cp -r server/core/static "staging/${daemon}/hpkg"
+          cp LICENSE.md README.md "staging/${daemon}/"
+          tar -C staging -czf "dist/${daemon}.tar.gz" "${daemon}"
+
+          ls -l dist
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.tar.gz
+      - name: Upload binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: binaries-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: [prepare, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release notes
+        uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+      - name: Download binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: binaries-*
+          path: dist
+          merge-multiple: true
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          owner="${OWNER,,}"
+          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS)
+
+          {
+            cat release-notes.md
+            echo
+            echo "## Container images"
+            echo
+            for image in kubidmd kubidm kubidm-tools radius; do
+              echo "- \`ghcr.io/${owner}/${image}:${VERSION}\`"
+            done
+            echo
+            echo "## Verification"
+            echo
+            echo "Images are signed with cosign (keyless) and carry SBOM and provenance attestations."
+            echo "Release archives have GitHub build provenance attestations."
+            echo
+            echo '```sh'
+            echo "cosign verify ghcr.io/${owner}/kubidmd:${VERSION} \\"
+            echo "  --certificate-identity-regexp '^https://github.com/${GITHUB_REPOSITORY}/' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo "gh attestation verify oci://ghcr.io/${owner}/kubidmd:${VERSION} --repo ${GITHUB_REPOSITORY}"
+            echo "gh attestation verify kubidmd-${VERSION}-x86_64-unknown-linux-gnu.tar.gz --repo ${GITHUB_REPOSITORY}"
+            echo "sha256sum -c SHA256SUMS --ignore-missing"
+            echo '```'
+          } > notes.md
+
+          args=(--repo "${GITHUB_REPOSITORY}" --verify-tag --title "Kubidm ${VERSION}" --notes-file notes.md)
+          if [ "${PRERELEASE}" = "true" ]; then
+            args+=(--prerelease --latest=false)
+          fi
+          gh release create "${GITHUB_REF_NAME}" "${args[@]}" dist/*.tar.gz dist/SHA256SUMS

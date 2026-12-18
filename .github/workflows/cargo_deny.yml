@@ -1,0 +1,38 @@
+---
+name: Cargo deny
+
+# Supply-chain checks for the Rust dependency graph: RustSec advisories, yanked crates, licenses,
+# banned crates and allowed sources. Configured in deny.toml. Runs without path filters so the
+# check is always reported.
+"on":
+  push:
+  pull_request:
+  merge_group:
+  schedule:
+    # Catch newly published advisories for unchanged lockfiles.
+    - cron: "17 5 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Run cargo deny
+        run: cargo deny --locked check --hide-inclusion-graph
