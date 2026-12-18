@@ -1,0 +1,23 @@
+apiVersion: v2
+name: kubidm
+description: >-
+  Kubidm identity management server (LDAP, OAuth2/OIDC, RADIUS and Unix integration). Drop-in replacement for an
+  existing Kanidm deployment.
+type: application
+version: 0.1.0
+appVersion: "1.13.0-dev"
+kubeVersion: ">=1.27.0-0"
+home: https://pando85.github.io/kubidm/master/
+icon: https://raw.githubusercontent.com/pando85/kubidm/master/artwork/brand/app-icon.svg
+sources:
+  - https://github.com/pando85/kubidm
+keywords:
+  - identity
+  - idm
+  - oauth2
+  - oidc
+  - ldap
+  - kanidm
+maintainers:
+  - name: pando85
+    url: https://github.com/pando85

@@ -1,0 +1,204 @@
+# Default values for the Kubidm chart.
+#
+# Migrating from Kanidm
+# ---------------------
+# Kubidm opens an existing Kanidm 1.12.x database unchanged. To take over a Kanidm deployment:
+#
+#   1. Stop the Kanidm workload and back up its volume (see the migration guide:
+#      https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
+#   2. Set `persistence.existingClaim` to the Kanidm PVC.
+#   3. Keep the configuration you already have, either:
+#        - `config.fromPersistentVolume: true` if `server.toml` lives in the volume (`/data/server.toml`), or
+#        - `config.existingConfigMap` with the ConfigMap that holds your `server.toml`.
+#      Keep `db_path` (for example `/data/kanidm.db`), `domain`, `origin` and the TLS paths unchanged.
+#   4. If your TLS certificate lives in a Secret, set `tls.existingSecret` and point `tls_chain`/`tls_key` in your
+#      configuration at `/tls/tls.crt` and `/tls/tls.key`; certificates stored in the volume keep working as they are.
+#   5. `KANIDM_*` environment variables can be passed unchanged through `env`.
+#
+# Migration is one-way: do not start the old Kanidm workload against the same volume afterwards.
+
+image:
+  # Server image. Upstream Kanidm uses docker.io/kanidm/server.
+  repository: ghcr.io/pando85/kubidmd
+  # Defaults to the chart appVersion ("devel" while appVersion is a -dev version).
+  tag: ""
+  # Set to pin an image digest, for example "sha256:...". Takes precedence over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Kubidm runs as a single writable node per configuration. Use 0 to stop the server (for example during an offline
+# backup). Values above 1 are rejected: replicated deployments need per-node replication configuration that this chart
+# does not generate.
+replicaCount: 1
+
+# Server identity. Used only when the chart generates server.toml (no existingConfigMap and no fromPersistentVolume).
+# The domain is bound to WebAuthn credentials and OAuth2 tokens: never change it on an existing database.
+domain: idm.example.com
+# Defaults to https://<domain>.
+origin: ""
+
+config:
+  # Name of an existing ConfigMap holding the server configuration (key `server.toml`).
+  existingConfigMap: ""
+  # Use /data/server.toml from the persistent volume instead of a ConfigMap (typical for migrated Kanidm volumes).
+  fromPersistentVolume: false
+  # Settings of the generated server.toml.
+  dbPath: /data/kubidm.db
+  logLevel: info
+  # One of: other, zfs. See the server configuration documentation before changing it on an existing database.
+  dbFsType: ""
+  onlineBackup:
+    enabled: true
+    path: /data/backups/
+    schedule: "00 22 * * *"
+    versions: 7
+  # Raw TOML appended to the generated server.toml, for example a [http_client_address_info] section when running
+  # behind an ingress controller:
+  #   extra: |
+  #     [http_client_address_info]
+  #     x-forward-for = ["10.0.0.0/8"]
+  extra: ""
+
+tls:
+  # Name of a kubernetes.io/tls Secret with `tls.crt` (full chain) and `tls.key`, mounted at /tls.
+  existingSecret: ""
+  # When the chart generates server.toml and neither `existingSecret` nor `certManager` is set, it creates a self-signed
+  # certificate in the Secret <fullname>-tls (kept across upgrades). Clients will not trust it: use it for evaluation only.
+  selfSigned:
+    validityDays: 365
+  # Issue the certificate with cert-manager. The Secret is named <fullname>-tls unless `existingSecret` is set.
+  certManager:
+    enabled: false
+    issuerRef:
+      name: ""
+      kind: ClusterIssuer
+      group: cert-manager.io
+    # Defaults to [domain, <fullname>, <fullname>.<namespace>.svc].
+    dnsNames: []
+    duration: 2160h
+    renewBefore: 360h
+    privateKey:
+      algorithm: ECDSA
+      size: 256
+
+ldap:
+  # Enable the read-only LDAPS listener on port 3636.
+  enabled: false
+
+persistence:
+  enabled: true
+  # Use an existing PVC, for example the volume of a Kanidm deployment being migrated.
+  existingClaim: ""
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  annotations: {}
+  # Retain the PVC created from the volumeClaimTemplate when the StatefulSet is deleted or scaled down.
+  retentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+
+service:
+  type: ClusterIP
+  annotations: {}
+  httpsPort: 8443
+  ldapsPort: 3636
+
+ingress:
+  enabled: false
+  className: ""
+  # The backend speaks HTTPS only. The annotation below is for ingress-nginx; other controllers need their own
+  # equivalent (for example a ServersTransport in Traefik).
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+  # Defaults to `domain`.
+  host: ""
+  tls:
+    enabled: true
+    # Defaults to the server TLS secret.
+    secretName: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+# Extra environment variables. Both KUBIDM_* and legacy KANIDM_* names are accepted by the server.
+env: []
+#  - name: KANIDM_LOG_LEVEL
+#    value: debug
+envFrom: []
+
+podAnnotations: {}
+podLabels: {}
+
+# The image does not set a user. These defaults run it as an unprivileged user; fsGroup makes an existing
+# volume (for example one written by the root-running Kanidm image) writable for that user on drivers that support
+# fsGroup. If your volume driver does not support fsGroup, match the previous owner instead (runAsUser: 0 and
+# runAsNonRoot: false reproduce the upstream image default).
+podSecurityContext:
+  runAsUser: 1000
+  runAsGroup: 1000
+  runAsNonRoot: true
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+
+# Startup may run database migrations and a reindex (for example the first start after migrating from Kanidm), so the
+# startup probe allows up to 30 minutes before liveness checks begin.
+startupProbe:
+  httpGet:
+    path: /healthz
+    port: https
+    scheme: HTTPS
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 180
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: https
+    scheme: HTTPS
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: https
+    scheme: HTTPS
+  periodSeconds: 5
+  timeoutSeconds: 3
+  failureThreshold: 2
+
+terminationGracePeriodSeconds: 60
+
+extraVolumes: []
+extraVolumeMounts: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""

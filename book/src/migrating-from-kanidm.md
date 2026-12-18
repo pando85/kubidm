@@ -141,9 +141,24 @@ Kubidm server, so this step can happen later.
 ### Helm chart
 
 The [Kubidm Helm chart](https://github.com/pando85/kubidm/tree/master/charts/kubidm) can adopt an existing Kanidm
-deployment: set `persistence.existingClaim` to the Kanidm PVC and `config.existingConfigMap` (or `config.serverToml`) to
-the server configuration you already use, keeping `db_path` and the TLS paths unchanged. See the chart's `values.yaml`
-for details.
+deployment. Stop the Kanidm workload and take the backup first, then install the chart with:
+
+```yaml
+persistence:
+  existingClaim: kanidm-data # the PVC that holds kanidm.db
+config:
+  # server.toml lives in the volume at /data/server.toml ...
+  fromPersistentVolume: true
+  # ... or it comes from a ConfigMap you already have:
+  # existingConfigMap: kanidm-config
+tls:
+  existingSecret: "" # set when your certificate is in a kubernetes.io/tls Secret, mounted at /tls
+```
+
+Keep `db_path`, `domain`, `origin` and the TLS paths in your configuration unchanged. The chart runs the server as uid
+1000 with `fsGroup: 1000`, so Kubernetes grants that group access to the existing files on the volume. If your storage
+driver does not support `fsGroup`, run as root like the upstream image: set `podSecurityContext.runAsUser: 0` and
+`podSecurityContext.runAsNonRoot: false`. See the chart's `values.yaml` for every option.
 
 ## Unix clients
 

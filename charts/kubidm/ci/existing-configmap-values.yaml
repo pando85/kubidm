@@ -1,0 +1,10 @@
+config:
+  existingConfigMap: kubidm-server-toml
+tls:
+  existingSecret: kubidm-tls
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+persistence:
+  storageClass: "-"
+service:
+  type: LoadBalancer
