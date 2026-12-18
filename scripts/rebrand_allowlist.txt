@@ -100,6 +100,8 @@ kanidm[-_]hsm[-_]crypto
 Kanidm [0-9]+\.[0-9]+(\.[0-9x]+)?
 [Mm]igrat(e|es|ing|ion) from Kanidm
 migrating-from-kanidm(\.html|\.md)?
+# RADIUS Reply-Message text, matched by NAS policies and log parsers.
+Kanidm-Uuid
 (make )?test/kanidm-image-swap|test-kanidm-image-swap(\.sh)?|kanidm-image-swap(-required)?|kanidm-compatibility(\.md|\.yml)?
 examples/kanidm-(ipa|ldap)-sync
 urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*

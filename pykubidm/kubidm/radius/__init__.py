@@ -171,7 +171,8 @@ def authorize(
 
     reply = (
         ("User-Name", str(name)),
-        ("Reply-Message", f"kubidm-Uuid: {uuid}"),
+        # Upstream Kanidm text, kept for drop-in compatibility of NAS policies.
+        ("Reply-Message", f"Kanidm-Uuid: {uuid}"),
         ("Tunnel-Type", "13"),
         ("Tunnel-Medium-Type", "6"),
         ("Tunnel-Private-Group-ID", str(uservlan)),
