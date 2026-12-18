@@ -40,3 +40,10 @@ use nss_sparkle_common::{SparkleGroup, SparklePasswd};
 
 libnss::libnss_passwd_hooks!(kubidm, SparklePasswd);
 libnss::libnss_group_hooks!(kubidm, SparkleGroup);
+
+// Hosts migrated from upstream Kanidm keep `passwd: kanidm` / `group: kanidm` in
+// nsswitch.conf, which makes glibc load libnss_kanidm.so.2 and look up the
+// `_nss_kanidm_*` symbols. The packages install libnss_kanidm.so.2 as a link to
+// this library, so export the same hooks under that name too. This is permanent.
+libnss::libnss_passwd_hooks!(kanidm, SparklePasswd);
+libnss::libnss_group_hooks!(kanidm, SparkleGroup);

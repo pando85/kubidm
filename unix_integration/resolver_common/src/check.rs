@@ -1,7 +1,19 @@
 use std::{fs, path::PathBuf};
 
+/// The nsswitch service names that load our NSS module. Hosts migrated from
+/// upstream Kanidm keep `passwd: files kanidm`, which is served by the
+/// `libnss_kanidm.so.2` alias of the same module.
+fn accepted_module_names(module_name: &str) -> Vec<String> {
+    let mut names = vec![module_name.to_string()];
+    if module_name.contains("kubidm") {
+        names.push(module_name.replace("kubidm", "kanidm"));
+    }
+    names
+}
+
 /// Check for passwd and groups lines and return them if they're missing, this allows us to test parsing
 pub fn parse_nsswitch_contents_return_missing(contents: &str, module_name: &str) -> Vec<String> {
+    let module_names = accepted_module_names(module_name);
     contents
         .lines()
         .filter_map(|line| {
@@ -13,7 +25,7 @@ pub fn parse_nsswitch_contents_return_missing(contents: &str, module_name: &str)
                         tag.trim_end_matches(':'),
                         line
                     );
-                    if !line.contains(module_name) {
+                    if !module_names.iter().any(|name| line.contains(name.as_str())) {
                         warn!(
                             "nsswitch.conf {} line does not contain string '{}': {}",
                             tag.trim_end_matches(':'),
@@ -100,5 +112,23 @@ mod tests {
         "#;
         let missing = parse_nsswitch_contents_return_missing(contents, "test");
         assert!(missing.is_empty());
+    }
+
+    #[test]
+    fn parse_nsswitch_contents_legacy_module() {
+        // A host migrated from upstream Kanidm keeps its nsswitch.conf.
+        let contents = r#"
+            passwd: files kanidm
+            group: files kanidm
+        "#;
+        let missing = parse_nsswitch_contents_return_missing(contents, "kubidm");
+        assert!(missing.is_empty());
+
+        let contents = r#"
+            passwd: files kubidm
+            group: files
+        "#;
+        let missing = parse_nsswitch_contents_return_missing(contents, "kubidm");
+        assert_eq!(missing, vec!["group: files".to_string()]);
     }
 }
