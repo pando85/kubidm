@@ -12,3 +12,5 @@
 # Binary artwork only (grep -I skips it too; listed so the intent is explicit). Text
 # files under artwork/ (svg, css, md, json) ARE scanned.
 ^artwork/.*\.(png|jpe?g|gif|ico|webp|xcf|woff2?|ttf|otf|eot|pdf)$
+# Verbatim upstream Kanidm v1.12.4 configs used by the unix integration tests.
+^unix_integration/common/fixtures/kanidm-v1\.12\.4/

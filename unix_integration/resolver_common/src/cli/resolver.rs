@@ -24,6 +24,7 @@ use sketching::{
 use sparkle_unix_common::{
     constants::DEFAULT_CONFIG_PATH,
     json_codec::JsonCodec,
+    legacy,
     unix_config::{HsmType, UnixdConfig},
     unix_passwd::EtcDb,
     unix_proto::{ClientRequest, ClientResponse, TaskRequest, TaskRequestFrame, TaskResponse},
@@ -35,7 +36,7 @@ use std::{
     io::Error as IoError,
     num::NonZeroUsize,
     os::unix::fs::MetadataExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     str::FromStr,
     sync::Arc,
@@ -627,7 +628,10 @@ async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) 
         error!("Failed to pull the client config path");
         return ExitCode::FAILURE;
     };
-    let cfg_path: PathBuf = PathBuf::from(cfg_path_str);
+    // Hosts migrated from upstream Kanidm keep using /etc/kanidm/config.
+    let cfg_path: PathBuf =
+        legacy::resolve_default_path(Path::new(cfg_path_str), DEFAULT_CLIENT_CONFIG_PATH);
+    let cfg_path_str = cfg_path.display().to_string();
 
     if !cfg_path.exists() {
         // there's no point trying to start up if we can't read a usable config!
@@ -665,7 +669,9 @@ async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) 
         error!("Failed to pull the unixd config path");
         return ExitCode::FAILURE;
     };
-    let unixd_path = PathBuf::from(unixd_path_str);
+    // Hosts migrated from upstream Kanidm keep using /etc/kanidm/unixd.
+    let unixd_path = legacy::resolve_config_path(Path::new(unixd_path_str));
+    let unixd_path_str = unixd_path.display().to_string();
 
     if !unixd_path.exists() {
         // there's no point trying to start up if we can't read a usable config!
@@ -699,7 +705,9 @@ async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) 
     }
 
     let cfg = match UnixdConfig::new().read_options_from_optional_config(&unixd_path) {
-        Ok(v) => v,
+        // Continue with an existing upstream Kanidm offline cache if there is no
+        // Kubidm one yet.
+        Ok(v) => v.apply_legacy_state_paths(),
         Err(_) => {
             error!("Failed to parse {}", unixd_path_str);
             return ExitCode::FAILURE;

@@ -43,6 +43,9 @@ tracing-subscriber = { workspace = true }
 selinux = { workspace = true, optional = true }
 kubidm_utils_users = { workspace = true, optional = true }
 
+[dev-dependencies]
+tempfile = { workspace = true }
+
 [build-dependencies]
 kubidm_build_profiles = { workspace = true }
 
