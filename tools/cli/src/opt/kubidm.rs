@@ -1978,7 +1978,8 @@ pub struct KubidmClientParser {
 impl KubidmClientParser {
     fn get_token_cache_path(&self) -> String {
         match self.token_cache_path.clone() {
-            None => CLIENT_TOKEN_CACHE.to_string(),
+            // Shares the legacy Kanidm token cache when only that one exists.
+            None => kubidm_proto::compat::resolve_with_legacy_fallback(CLIENT_TOKEN_CACHE),
             Some(val) => val.clone(),
         }
     }

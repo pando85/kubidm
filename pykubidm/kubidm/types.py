@@ -201,3 +201,7 @@ class KubidmClientConfig(BaseModel):
                 value = f"{value}/"
 
         return value
+
+
+# upstream Kanidm (pykanidm) name, kept so code written against pykanidm works unchanged
+KanidmClientConfig = KubidmClientConfig

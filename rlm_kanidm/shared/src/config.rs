@@ -46,7 +46,8 @@ pub struct KubidmRadiusConfig {
     #[serde(default)]
     pub radius_ca_dir: Option<String>,
 
-    #[serde(default = "default_connect_timeout_secs")]
+    /// `connect_timeout` is the name used by the upstream Kanidm python RADIUS module.
+    #[serde(default = "default_connect_timeout_secs", alias = "connect_timeout")]
     pub connect_timeout_secs: u64,
 }
 

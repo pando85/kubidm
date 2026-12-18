@@ -1240,7 +1240,7 @@ impl IdmServerProxyWriteTransaction<'_> {
         // What classes did they request for this entry to sync?
         let requested_classes = scim_ent.schemas.iter()
             .map(|schema| {
-                schema.as_str().strip_prefix(SCIM_SCHEMA_SYNC_1)
+                scim_sync_class_name(schema.as_str())
                     .ok_or_else(|| {
                         error!(?schema, "Invalid requested schema - Not a kubidm sync schema.");
                         OperationError::InvalidEntryState
@@ -3560,9 +3560,9 @@ mod tests {
   "entries": [
     {
       "schemas": [
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:person",
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:account",
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:posixaccount"
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:person",
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:account",
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:posixaccount"
       ],
       "id": "babb8302-43a1-11ed-a50d-919b4b1a5ec0",
       "externalId": "uid=testuser,cn=users,cn=accounts,dc=dev,dc=blackhats,dc=net,dc=au",
@@ -3586,7 +3586,7 @@ mod tests {
     },
     {
       "schemas": [
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:group"
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:group"
       ],
       "id": "d547c581-5f26-11ed-a50d-919b4b1a5ec0",
       "externalId": "cn=testgroup,cn=groups,cn=accounts,dc=dev,dc=blackhats,dc=net,dc=au",
@@ -3600,7 +3600,7 @@ mod tests {
     },
     {
       "schemas": [
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:group"
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:group"
       ],
       "id": "d547c583-5f26-11ed-a50d-919b4b1a5ec0",
       "externalId": "cn=testexternal,cn=groups,cn=accounts,dc=dev,dc=blackhats,dc=net,dc=au",
@@ -3608,8 +3608,8 @@ mod tests {
     },
     {
       "schemas": [
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:group",
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:posixgroup"
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:group",
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:posixgroup"
       ],
       "id": "f90b0b81-5f26-11ed-a50d-919b4b1a5ec0",
       "externalId": "cn=testposix,cn=groups,cn=accounts,dc=dev,dc=blackhats,dc=net,dc=au",
@@ -3626,6 +3626,8 @@ mod tests {
 }
     "#;
 
+    // Deliberately uses the Kubidm-branded SCIM URN alias, which must keep being
+    // accepted alongside the upstream Kanidm URN used by the other fixtures.
     const TEST_SYNC_SCIM_IPA_2: &str = r#"
 {
   "from_state": {
@@ -3682,9 +3684,9 @@ mod tests {
   "entries": [
     {
       "schemas": [
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:person",
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:account",
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:posixaccount"
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:person",
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:account",
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:posixaccount"
       ],
       "id": "babb8302-43a1-11ed-a50d-919b4b1a5ec0",
       "externalId": "uid=testuser,cn=users,cn=accounts,dc=dev,dc=blackhats,dc=net,dc=au",
@@ -3699,7 +3701,7 @@ mod tests {
     },
     {
       "schemas": [
-        "urn:ietf:params:scim:schemas:kubidm:sync:1:group"
+        "urn:ietf:params:scim:schemas:kanidm:sync:1:group"
       ],
       "id": "d547c581-5f26-11ed-a50d-919b4b1a5ec0",
       "externalId": "cn=testgroup,cn=groups,cn=accounts,dc=dev,dc=blackhats,dc=net,dc=au",

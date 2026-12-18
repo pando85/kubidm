@@ -352,6 +352,15 @@ pub const KOPID: &str = "X-KUBIDM-OPID";
 /// HTTP Header containing the Kubidm server version
 pub const KVERSION: &str = "X-KUBIDM-VERSION";
 
+/// Legacy (upstream Kanidm) name of [`KSESSIONID`]. The server accepts it on
+/// requests and emits it on responses so that upstream Kanidm clients keep
+/// working (drop-in compatibility). Never remove.
+pub const KSESSIONID_LEGACY: &str = "X-KANIDM-AUTH-SESSION-ID";
+/// Legacy (upstream Kanidm) name of [`KOPID`]. Emitted alongside [`KOPID`].
+pub const KOPID_LEGACY: &str = "X-KANIDM-OPID";
+/// Legacy (upstream Kanidm) name of [`KVERSION`]. Emitted alongside [`KVERSION`].
+pub const KVERSION_LEGACY: &str = "X-KANIDM-VERSION";
+
 /// X-Forwarded-For header
 pub const X_FORWARDED_FOR: &str = "x-forwarded-for";
 

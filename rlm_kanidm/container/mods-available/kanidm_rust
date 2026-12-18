@@ -2,6 +2,9 @@
 # Native Rust module backed by rlm_kanidm.so
 #
 kanidm {
-	# Path to Kubidm client config TOML consumed by rlm_kanidm
-	config_path = "/data/radius.toml"
+	# Path to Kubidm client config TOML consumed by rlm_kanidm. The container
+	# entrypoint (kanidm_radiusd) exports the config file it resolved, which
+	# honours KUBIDM_RLM_CONFIG / KANIDM_RLM_CONFIG and the legacy Kanidm
+	# locations. When unset the module falls back to /data/radius.toml.
+	config_path = "$ENV{KUBIDM_RLM_CONFIG}"
 }

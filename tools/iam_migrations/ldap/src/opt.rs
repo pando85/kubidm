@@ -1,4 +1,5 @@
-use kubidm_proto::constants::DEFAULT_CLIENT_CONFIG_PATH;
+use kubidm_proto::{compat::resolve_with_legacy_fallback, constants::DEFAULT_CLIENT_CONFIG_PATH};
+/// Falls back to the legacy Kanidm path (`/etc/kanidm/...`) when this does not exist.
 pub const DEFAULT_LDAP_CONFIG_PATH: &str = "/etc/kubidm/ldap-sync";
 
 #[derive(Debug, clap::Parser, Clone)]
@@ -8,11 +9,11 @@ pub struct Opt {
     #[clap(short, long, env = "KUBIDM_DEBUG")]
     pub debug: bool,
     /// Path to the client config file.
-    #[clap(short, long, value_parser, default_value_os_t = DEFAULT_CLIENT_CONFIG_PATH.into())]
+    #[clap(short, long, value_parser, default_value_os_t = resolve_with_legacy_fallback(DEFAULT_CLIENT_CONFIG_PATH).into())]
     pub client_config: PathBuf,
 
     /// Path to the ldap-sync config file.
-    #[clap(short, long, value_parser, default_value_os_t = DEFAULT_LDAP_CONFIG_PATH.into())]
+    #[clap(short, long, value_parser, default_value_os_t = resolve_with_legacy_fallback(DEFAULT_LDAP_CONFIG_PATH).into())]
     pub ldap_sync_config: PathBuf,
 
     /// Dump the ldap protocol inputs, as well as the scim outputs. This can be used

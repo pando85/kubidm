@@ -23,7 +23,7 @@ use axum::{
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use compact_jwt::{Jwk, Jws, JwsSigner};
 use kubidm_proto::{
-    constants::uri::V1_AUTH_VALID,
+    constants::{uri::V1_AUTH_VALID, KSESSIONID_LEGACY},
     internal::{
         ApiToken, AppLink, CUIntentSend, CUIntentToken, CURequest, CUSessionToken, CUStatus,
         CreateRequest, CredentialStatus, DeleteRequest, IdentifyUserRequest, IdentifyUserResponse,
@@ -3103,6 +3103,8 @@ fn auth_session_state_management(
             Some(tok) => {
                 match HeaderValue::from_str(&tok) {
                     Ok(val) => {
+                        // Emit the legacy header too, for upstream Kanidm clients.
+                        res.headers_mut().insert(KSESSIONID_LEGACY, val.clone());
                         res.headers_mut().insert(KSESSIONID, val);
                     }
                     Err(err) => {

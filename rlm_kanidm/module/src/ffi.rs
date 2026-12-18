@@ -110,10 +110,18 @@ unsafe extern "C" fn mod_instantiate(_conf: *mut conf_part, instance_ptr: *mut c
         return -1;
     };
 
+    // An empty value happens when the module config references an unset
+    // environment variable (e.g. `$ENV{KUBIDM_RLM_CONFIG}` outside the container
+    // entrypoint), so fall back to the default path as well.
     let config_path = if !instance.config_path.is_null() {
         unsafe { CStr::from_ptr(instance.config_path) }
     } else {
         DEFAULT_CONFIG_PATH
+    };
+    let config_path = if config_path.is_empty() {
+        DEFAULT_CONFIG_PATH
+    } else {
+        config_path
     };
 
     let Ok(path) = config_path.to_str() else {
