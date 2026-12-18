@@ -46,7 +46,14 @@ RUN --mount=type=cache,id=cargo,target=/cargo \
     ls -alh /usr/src/kubidm/target/release; \
     sccache -s
 
+# Drop-in replacement for the upstream kanidm/server image: kubidmd is also installed as
+# /sbin/kanidmd, so that unchanged upstream deployments (command, args, healthchecks and
+# `docker exec ... kanidmd recover-account admin`) keep working. kubidmd does not depend on
+# the name it is invoked with.
 RUN <<EOF
+    mkdir -p /out/sbin
+    install -m 0755 /usr/src/kubidm/target/release/kubidmd /out/sbin/kubidmd
+    ln -s kubidmd /out/sbin/kanidmd
     mkdir -p /out/libs
     mkdir -p /out/libs-root
     ldd /usr/src/kubidm/target/release/kubidmd
@@ -60,7 +67,7 @@ FROM scratch
 WORKDIR /
 
 COPY --from=builder /etc/ssl/certs /etc/ssl/certs
-COPY --from=builder --chmod=0755 /usr/src/kubidm/target/release/kubidmd /sbin/
+COPY --from=builder /out/sbin/ /sbin/
 COPY --from=builder /usr/src/kubidm/server/core/static /hpkg/
 
 COPY --from=builder /out/libs-root/ /
