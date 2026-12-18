@@ -37,12 +37,13 @@ jobs:
           fetch-depth: 0
       - name: Latest branch
         run: |
+          # Release branches are named like "1.13.x"; the newest one is
+          # published as "stable". When none exists only "master" is built.
           echo "latest=$(git branch -a  \
             | awk '{print $1}' \
-            | sort -t. -k3n,3 -k4n,4 \
             | awk -F'/' '{print $NF}' \
-            | grep -E '^[[:digit:]]\.[[:digit:]]\.[[:digit:]]' \
-            | sort -t. \
+            | grep -E '^[[:digit:]]+\.[[:digit:]]+\.[[:alnum:]]+$' \
+            | sort -u -t. -k1,1n -k2,2n \
             | tail -n1)" >> $GITHUB_OUTPUT
         id: branchname
       - name: Move redirector page
@@ -85,8 +86,11 @@ jobs:
       - fanout
       - docs_master
     runs-on: ubuntu-latest
+    # "fanout" is skipped when there is no release branch yet; deploy master
+    # anyway. Published at https://pando85.github.io/kubidm/ (needs Pages
+    # enabled with the "GitHub Actions" source in the repository settings).
     # yamllint disable-line rule:line-length
-    if: ${{ github.ref == 'refs/heads/master' && github.repository == 'kubidm/kubidm' }}
+    if: ${{ !cancelled() && needs.pre_deploy.result == 'success' && needs.docs_master.result == 'success' && needs.fanout.result != 'failure' && github.ref == 'refs/heads/master' && github.repository == 'pando85/kubidm' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -106,6 +110,7 @@ jobs:
         env:
           ACTIONS_RUNNER_DEBUG: true
       - name: Download stable artifact
+        if: needs.pre_deploy.outputs.latest != ''
         uses: actions/download-artifact@v8
         with:
           name: "individual${{ needs.pre_deploy.outputs.latest }}"
@@ -121,12 +126,15 @@ jobs:
           find $(pwd) -name '*.tar.gz' -ls -exec tar zxvf "{}" \;
           echo "Carrying on..."
           mkdir -p docs
-          cd docs && cp -R "${{ needs.pre_deploy.outputs.latest}}" stable && cd ..
+          if [ -n "${LATEST}" ]; then
+            cp -R "docs/${LATEST}" docs/stable
+          fi
           ls -la docs/
           echo "Cleaning up docs archives"
           rm docs/*.tar.gz
         env:
           ACTIONS_RUNNER_DEBUG: true
+          LATEST: ${{ needs.pre_deploy.outputs.latest }}
       - name: Setup Pages
         uses: actions/configure-pages@v6
       - name: Upload pages artifacts

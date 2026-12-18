@@ -16,7 +16,7 @@ transmission.
 
 ## Install Kubidm Mail Sender
 
-`kubidm-mail-sender` is part of the `kubidm/tools` container. Alternately it should be provided by the `kubidm-server`
+`kubidm-mail-sender` is part of the `ghcr.io/pando85/kubidm-tools` container. Alternately it should be provided by the `kubidm-server`
 package if you are using a distribution source.
 
 ## Mail Sender Service Account
@@ -53,7 +53,7 @@ kubidm service-account api-token generate mail-sender "mail sender token" --read
 You should test the mail sender configuration by sending an email with:
 
 ```bash
-docker run .... kubidm/tools:latest \
+docker run .... ghcr.io/pando85/kubidm-tools:latest \
     /sbin/kubidm-mail-sender \
     -c /data/kubidm/config \
     -m /data/kubidm/mail-sender \
@@ -63,7 +63,7 @@ docker run .... kubidm/tools:latest \
 If successful, you can run `kubidm-mail-sender` with:
 
 ```bash
-docker create .... -n kubidm-mail-sender kubidm/tools:latest \
+docker create .... -n kubidm-mail-sender ghcr.io/pando85/kubidm-tools:latest \
     /sbin/kubidm-mail-sender \
     -c /data/kubidm/config \
     -m /data/kubidm/mail-sender

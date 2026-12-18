@@ -62,7 +62,7 @@ seen below.
 ```yaml
 services:
   kubidm:
-    image: kubidm/server:devel
+    image: ghcr.io/pando85/kubidmd:devel
     container_name: kubidm
     restart: unless-stopped
     networks:

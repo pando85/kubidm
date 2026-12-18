@@ -58,7 +58,7 @@ it in its error. An S3 artifact that fails this check is never uploaded.
 Automatic backups can be generated online by a `kubidmd server` instance by including the `[online_backup]` section in
 the `server.toml`. This allows you to run regular backups, defined by a cron schedule, and maintain the number of backup
 versions to keep. An example is located in
-[examples/server.toml](https://github.com/kubidm/kubidm/blob/master/examples/server.toml).
+[examples/server.toml](https://github.com/pando85/kubidm/blob/master/examples/server.toml).
 
 ### S3-Compatible Storage Backup
 
@@ -434,7 +434,7 @@ endpoint. Nothing from the old host's database or data directory is required.
 docker stop <container name>
 docker run --rm -i -t -v kubidmd:/data -v kubidmd_backups:/backup \
     -e KUBIDM_BACKUP_PASSPHRASE \
-    kubidm/server:latest /sbin/kubidmd database restore -c /data/server.toml \
+    ghcr.io/pando85/kubidmd:latest /sbin/kubidmd database restore -c /data/server.toml \
     /backup/backup-2024-01-01T22:00:00Z.json.gz.enc
 docker start <container name>
 ```
@@ -707,7 +707,7 @@ Like `restore`, `recover` must run while the server is stopped. Exactly one targ
 ```bash
 docker stop <container name>
 docker run --rm -i -t -v kubidmd:/data \
-    kubidm/server:latest /sbin/kubidmd database recover -c /data/server.toml \
+    ghcr.io/pando85/kubidmd:latest /sbin/kubidmd database recover -c /data/server.toml \
     --target-time 2024-01-15T10:30:00Z
 docker start <container name>
 ```
@@ -1114,7 +1114,7 @@ To take the backup (assuming our docker environment) you first need to stop the 
 ```bash
 docker stop <container name>
 docker run --rm -i -t -v kubidmd:/data -v kubidmd_backups:/backup \
-    kubidm/server:latest /sbin/kubidmd database backup -c /data/server.toml \
+    ghcr.io/pando85/kubidmd:latest /sbin/kubidmd database backup -c /data/server.toml \
     /backup/kubidm.backup.json.gz
 docker start <container name>
 ```
@@ -1136,7 +1136,7 @@ To restore from the backup:
 ```bash
 docker stop <container name>
 docker run --rm -i -t -v kubidmd:/data -v kubidmd_backups:/backup \
-    kubidm/server:latest /sbin/kubidmd database restore -c /data/server.toml \
+    ghcr.io/pando85/kubidmd:latest /sbin/kubidmd database restore -c /data/server.toml \
     /backup/kubidm.backup.json.gz
 docker start <container name>
 ```
@@ -1150,7 +1150,7 @@ the server is stopped:
 ```bash
 docker stop <container name>
 docker run --rm -i -t -v kubidmd:/data \
-    kubidm/server:latest /sbin/kubidmd database restore-s3 -c /data/server.toml \
+    ghcr.io/pando85/kubidmd:latest /sbin/kubidmd database restore-s3 -c /data/server.toml \
     --key backup-2024-01-01T22:00:00Z.json.gz
 docker start <container name>
 ```

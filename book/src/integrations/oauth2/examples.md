@@ -7,7 +7,7 @@
 > [!TIP]
 >
 > More examples can be found in the
-> [Show and tell category](https://github.com/kubidm/kubidm/discussions/categories/show-and-tell) of Kubidm's GitHub
+> [Show and tell category](https://github.com/pando85/kubidm/discussions/categories/show-and-tell) of Kubidm's GitHub
 > discussions.
 
 ## Apache `mod_auth_openidc`

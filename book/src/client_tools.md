@@ -13,7 +13,7 @@ ca_path = "/path/to/ca.pem"
 ```
 
 The full configuration reference is in the
-[definition of `KubidmClientConfig`](https://kubidm.github.io/kubidm/master/rustdoc/kubidm_client/struct.KubidmClientConfig.html).
+[definition of `KubidmClientConfig`](https://pando85.github.io/kubidm/master/rustdoc/kubidm_client/struct.KubidmClientConfig.html).
 
 Once configured, you can test this with:
 

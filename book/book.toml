@@ -10,8 +10,8 @@ create-missing = true
 use-default-preprocessors = true
 
 [output.html]
-edit-url-template = "https://github.com/kubidm/kubidm/edit/master/book/{path}"
-git-repository-url = "https://github.com/kubidm/kubidm"
+edit-url-template = "https://github.com/pando85/kubidm/edit/master/book/{path}"
+git-repository-url = "https://github.com/pando85/kubidm"
 additional-js = ["mermaid.min.js", "mermaid-init.js"]
 
 # # mermaid graph rendering, you need mdbook-mermaid

@@ -4,16 +4,16 @@
 
 We provide docker images for the server components. They can be found at:
 
-- <https://hub.docker.com/r/kubidm/server>
-- <https://hub.docker.com/r/kubidm/radius>
-- <https://hub.docker.com/r/kubidm/tools>
+- <https://github.com/users/pando85/packages/container/package/kubidmd>
+- <https://github.com/users/pando85/packages/container/package/radius>
+- <https://github.com/users/pando85/packages/container/package/kubidm-tools>
 
 You can fetch these by running the commands:
 
 ```bash
-docker pull kubidm/server:latest
-docker pull kubidm/radius:latest
-docker pull kubidm/tools:latest
+docker pull ghcr.io/pando85/kubidmd:latest
+docker pull ghcr.io/pando85/radius:latest
+docker pull ghcr.io/pando85/kubidm-tools:latest
 ```
 
 > [!NOTE]
@@ -26,7 +26,7 @@ docker pull kubidm/tools:latest
 ## Development Version
 
 If you are interested in running the latest code from development, you can do this by changing the docker tag to
-`kubidm/server:devel` instead. Many people run the development version, and it is extremely reliable, but occasional
+`ghcr.io/pando85/kubidmd:devel` instead. Many people run the development version, and it is extremely reliable, but occasional
 rough patches may occur. If you report issues, we will make every effort to help resolve them.
 
 ## System Requirements
