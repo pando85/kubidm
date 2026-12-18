@@ -35,15 +35,15 @@ commit); never tick a check or claim you did not run; a PR that fails any gate b
 
 Apply to the UPSTREAM side only. The fork side is already branded.
 
-| upstream                                                                                                                                                                                                   | fork                                                                                                    |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `kanidmd`                                                                                                                                                                                                  | `kubidmd`                                                                                               |
-| `kanidm` / `Kanidm` / `KANIDM`                                                                                                                                                                             | `kubidm` / `Kubidm` / `KUBIDM`                                                                          |
-| `kanidm_client`, `kanidm_proto`, `kanidmd_core`, `kanidmd_lib`, `kanidmd_lib_macros`, `kanidmd_testkit`, `kanidm_build_profiles`, `kanidm_lib_crypto`, `kanidm_lib_file_permissions`, `kanidm_utils_users` | same with `kubidm` / `kubidmd` prefix (workspace key AND package name)                                  |
-| `KanidmClient`, `KanidmClientBuilder`, `KanidmProvider`, `ProviderOrigin::Kanidm`, `KANIDM_PKG_VERSION`                                                                                                    | `KubidmClient`, `KubidmClientBuilder`, `KubidmProvider`, `ProviderOrigin::Kubidm`, `KUBIDM_PKG_VERSION` |
-| `pykanidm`, PyPI package `kanidm`                                                                                                                                                                          | `pykubidm`, package `kubidm`                                                                            |
-| orca module `kani` (`mod kani`, `kani::`)                                                                                                                                                                  | `kubidm` (`tools/orca/src/kubidm.rs`)                                                                   |
-| container images `kanidm/server` etc.                                                                                                                                                                      | `kubidm/server` etc.                                                                                    |
+| upstream                                                                                                                                                                                                   | fork                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `kanidmd`                                                                                                                                                                                                  | `kubidmd`                                                                                                |
+| `kanidm` / `Kanidm` / `KANIDM`                                                                                                                                                                             | `kubidm` / `Kubidm` / `KUBIDM`                                                                           |
+| `kanidm_client`, `kanidm_proto`, `kanidmd_core`, `kanidmd_lib`, `kanidmd_lib_macros`, `kanidmd_testkit`, `kanidm_build_profiles`, `kanidm_lib_crypto`, `kanidm_lib_file_permissions`, `kanidm_utils_users` | same with `kubidm` / `kubidmd` prefix (workspace key AND package name)                                   |
+| `KanidmClient`, `KanidmClientBuilder`, `KanidmProvider`, `ProviderOrigin::Kanidm`, `KANIDM_PKG_VERSION`                                                                                                    | `KubidmClient`, `KubidmClientBuilder`, `KubidmProvider`, `ProviderOrigin::Kubidm`, `KUBIDM_PKG_VERSION`  |
+| `pykanidm`, PyPI package `kanidm`                                                                                                                                                                          | `pykubidm`, package `kubidm`                                                                             |
+| orca module `kani` (`mod kani`, `kani::`)                                                                                                                                                                  | `kubidm` (`tools/orca/src/kubidm.rs`)                                                                    |
+| container images `kanidm/server`, `kanidm/tools`, `kanidm/radius`                                                                                                                                          | `ghcr.io/pando85/kubidmd`, `ghcr.io/pando85/kubidm-tools`, `ghcr.io/pando85/radius` (drop-in, see below) |
 
 ### Names that must stay `kanidm` (restore them after any blanket sed)
 
@@ -71,6 +71,18 @@ Apply to the UPSTREAM side only. The fork side is already branded.
   `"Kanidm"` serialisation of `ProviderOrigin`; Debian `Conflicts/Replaces/Provides` on
   `kanidm-unixd`, `libnss-kanidm`, `libpam-kanidm`, `kanidm`. They are listed in
   `scripts/rebrand_allowlist.txt` under "Drop-in replacement for upstream Kanidm unix integration".
+- **Container/client drop-in compatibility names (permanent, never rebrand or remove).** An operator
+  swaps `kanidm/server|tools|radius` images for Kubidm's and changes nothing else, so these stay:
+  `KANIDM_*` env vars (read through `libs/legacy_env`; every Rust `main` calls
+  `kubidm_legacy_env::adopt_legacy_env()` first, PAM/NSS/rlm and shared code use
+  `kubidm_legacy_env::var`/`var_os` and never `set_var`; `KUBIDM_*` always wins); `X-KANIDM-*`
+  headers; the SCIM URN `urn:ietf:params:scim:schemas:kanidm:sync:1:`; `/sbin/kanidmd` and
+  `/sbin/kanidm*` image symlinks; `/data/kanidm.db`, `/data/kanidmd.sock`, `/data/kanidm-token`
+  defaults; `KANIDM_CONFIG_FILE` in the radius image; `/etc/kanidm/config`, `~/.config/kanidm`,
+  `~/.cache/kanidm_tokens` fallbacks; the pykubidm `kanidm` alias package. Compat-only files are in
+  `scripts/rebrand_excluded_paths.txt`; the names are in `scripts/rebrand_allowlist.txt` under
+  "Kanidm drop-in compatibility (permanent names)". `kanidm-image-swap-required` and
+  `compatibility-required` must stay green after a sync.
 - URLs and git deps: `github.com/kanidm/...`, `kanidm/webauthn-rs.git`, `kanidm/ldap3.git`,
   `kanidm_ppa_automation`.
 - Things that genuinely refer to upstream: the FreeBSD port `security/kanidm`, "Kanidm ldap3 client"

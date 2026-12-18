@@ -112,5 +112,5 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 ^server/daemon/src/main\.rs$	kanidm_db|Kanidm
 ^server/testkit/tests/testkit/mod\.rs$	mod kanidm_compat
 ^rlm_kanidm/.*$	Kanidm|kanidm\.radius|kanidm_radiusd
-^(server/Dockerfile|tools/Dockerfile|rlm_kanidm/Dockerfile)$	kanidm/(server|tools|radius)
+^(server/Dockerfile|tools/Dockerfile|rlm_kanidm/Dockerfile|\.github/copilot-instructions\.md)$	kanidm/(server|tools|radius)
 ^proto/src/scim_v1/synch\.rs$	kanidm-(ipa|ldap)-sync
