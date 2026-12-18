@@ -267,6 +267,8 @@ pub const ATTR_APPROVAL_EXPIRES: &str = "approval_expires";
 pub const ATTR_APPROVAL_OPERATION_DETAILS: &str = "approval_operation_details";
 pub const ATTR_APPROVAL_QUORUM_SNAPSHOT: &str = "approval_quorum_snapshot";
 pub const ATTR_APPROVAL_RECORD_REQUEST: &str = "approval_record_request";
+/// Kubidm: the level of the fork extension migrations applied to this database.
+pub const ATTR_KUBIDM_EXTENSION_LEVEL: &str = "kubidm_extension_level";
 pub const ATTR_SSH_PUBLICKEY: &str = "ssh_publickey";
 pub const ATTR_SYNC_ALLOWED: &str = "sync_allowed";
 pub const ATTR_SYNC_CLASS: &str = "sync_class";
@@ -437,3 +439,4 @@ pub const ENTRYCLASS_KEY_OBJECT_INTERNAL: &str = "key_object_internal";
 pub const ENTRYCLASS_APPROVAL_POLICY: &str = "approval_policy";
 pub const ENTRYCLASS_APPROVAL_REQUEST: &str = "approval_request";
 pub const ENTRYCLASS_APPROVAL_DECISION_RECORD: &str = "approval_decision_record";
+pub const ENTRYCLASS_KUBIDM_EXTENSION_INFO: &str = "kubidm_extension_info";
