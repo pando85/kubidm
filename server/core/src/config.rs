@@ -1502,6 +1502,74 @@ endpoint_path = "/employees/{username}"
         assert!(invalid.pip_prefetcher().is_err());
     }
 
+    /// Every server configuration shipped by upstream Kanidm must be accepted unchanged,
+    /// with the same meaning: kubidmd is a drop-in replacement for kanidmd.
+    #[test]
+    fn upstream_kanidm_server_configs_are_accepted() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/kanidm-1.12.4");
+        let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .expect("fixture directory must exist")
+            .map(|entry| entry.expect("fixture entry").path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
+            .collect();
+        paths.sort();
+        assert!(paths.len() >= 6, "missing fixtures in {}", dir.display());
+
+        // The debian example leaves domain and origin for the operator to set, as the
+        // KANIDM_DOMAIN and KANIDM_ORIGIN environment variables (or the file) do.
+        let cli = kubidm_proto::cli::KubidmdCli {
+            log_level: None,
+            otel_grpc_endpoint: None,
+            domain: Some("idm.example.com".to_string()),
+            origin: Some(Url::parse("https://idm.example.com").expect("origin")),
+            role: None,
+            db_path: None,
+            db_fs_type: None,
+            db_arc_size: None,
+            admin_bind_path: None,
+            tls_chain: None,
+            tls_key: None,
+            tls_client_ca: None,
+            bindaddress: None,
+            ldapbindaddress: None,
+            trust_all_x_forwarded_for: None,
+            replication_origin: None,
+            replication_bindaddress: None,
+            replication_task_poll_interval: None,
+            online_backup_path: None,
+            online_backup_versions: None,
+            online_backup_schedule: None,
+        };
+
+        for path in paths {
+            let parsed = ServerConfigUntagged::new(&path)
+                .unwrap_or_else(|err| panic!("{} must parse: {err:?}", path.display()));
+            let mut builder = Configuration::build().add_opt_toml_config(Some(parsed));
+            if path.ends_with("server_daemon_debian_server.toml") {
+                builder = builder.add_cli_config(&cli);
+            }
+            let config = builder
+                .is_server_mode(true)
+                .finish()
+                .unwrap_or_else(|| panic!("{} must build", path.display()));
+
+            if path.ends_with("examples_server_container.toml") {
+                assert_eq!(config.db_path, Some(PathBuf::from("/data/kanidm.db")));
+                assert_eq!(config.address, vec!["0.0.0.0:8443".to_string()]);
+                assert_eq!(config.domain, "idm.example.com");
+                assert_eq!(config.origin.as_str(), "https://idm.example.com/");
+                let tls = config.tls_config.as_ref().expect("tls config");
+                assert_eq!(tls.chain, PathBuf::from("/data/chain.pem"));
+                assert_eq!(tls.key, PathBuf::from("/data/key.pem"));
+                let backup = config.online_backup.as_ref().expect("online backup");
+                assert_eq!(backup.path, Some(PathBuf::from("/data/kanidm/backups/")));
+                assert_eq!(backup.schedule, "00 22 * * *");
+                assert_eq!(backup.versions, 7);
+                assert!(backup.enabled);
+            }
+        }
+    }
+
     fn build_from_toml(contents: &str) -> Option<Configuration> {
         let values = toml::from_str::<ServerConfigV2>(contents).expect("config must parse");
         Configuration::build()
