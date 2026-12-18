@@ -25,6 +25,7 @@ dhat-ad-hoc = ["dep:dhat"]
 kubidm_proto = { workspace = true }
 kubidmd_core = { workspace = true }
 kubidm_lib_file_permissions = { workspace = true }
+kubidm_legacy_env = { workspace = true }
 sketching = { workspace = true }
 futures = { workspace = true }
 fs4 = { workspace = true }
@@ -48,6 +49,9 @@ whoami = { workspace = true }
 
 [target.'cfg(not(target_family = "windows"))'.dependencies]
 kubidm_utils_users = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
 
 [build-dependencies]
 clap = { workspace = true, features = ["derive"] }
