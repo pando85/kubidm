@@ -12,7 +12,6 @@ use crate::selinux_util;
 use crate::{constants::*, legacy, unix_passwd::UnixIntegrationError};
 use serde::Deserialize;
 use std::{
-    env,
     fmt::{Display, Formatter},
     fs::{read_to_string, File},
     io::{ErrorKind, Read},
@@ -373,15 +372,15 @@ impl Display for UnixdConfig {
 
 impl UnixdConfig {
     pub fn new() -> Self {
-        let cache_db_path = match env::var("KUBIDM_CACHE_DB_PATH") {
+        let cache_db_path = match kubidm_legacy_env::var("KUBIDM_CACHE_DB_PATH").ok_or(()) {
             Ok(val) => val,
             Err(_) => DEFAULT_CACHE_DB_PATH.into(),
         };
-        let db_path = match env::var("KUBIDM_DB_PATH") {
+        let db_path = match kubidm_legacy_env::var("KUBIDM_DB_PATH").ok_or(()) {
             Ok(val) => val,
             Err(_) => DEFAULT_PERSISTENT_DB_PATH.into(),
         };
-        let hsm_pin_path = match env::var("KUBIDM_HSM_PIN_PATH") {
+        let hsm_pin_path = match kubidm_legacy_env::var("KUBIDM_HSM_PIN_PATH").ok_or(()) {
             Ok(val) => val,
             Err(_) => DEFAULT_HSM_PIN_PATH.into(),
         };
@@ -589,11 +588,11 @@ impl UnixdConfig {
 
     fn apply_from_config_v2(self, config: ConfigV2) -> Result<Self, UnixIntegrationError> {
         let kubidm_config = if let Some(kconfig) = config.kubidm {
-            let service_account_token_path_env = match env::var("KUBIDM_SERVICE_ACCOUNT_TOKEN_PATH")
-            {
-                Ok(val) => val.into(),
-                Err(_) => DEFAULT_KUBIDM_SERVICE_ACCOUNT_TOKEN_PATH.into(),
-            };
+            let service_account_token_path_env =
+                match kubidm_legacy_env::var("KUBIDM_SERVICE_ACCOUNT_TOKEN_PATH").ok_or(()) {
+                    Ok(val) => val.into(),
+                    Err(_) => DEFAULT_KUBIDM_SERVICE_ACCOUNT_TOKEN_PATH.into(),
+                };
 
             let service_account_token_path: PathBuf = kconfig
                 .service_account_token_path

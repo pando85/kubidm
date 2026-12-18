@@ -110,7 +110,7 @@ jobs:
                 test -n "$ref"
               fi
               git fetch --no-tags "$upstream" "refs/tags/$ref"
-              rev="$(git rev-parse FETCH_HEAD^{commit})"
+              rev="$(git rev-parse "FETCH_HEAD^{commit}")"
             fi
             echo "Building Kanidm $ref ($rev) into $out"
             echo "$ref $rev" >> "$RUNNER_TEMP/upstream-revisions.txt"

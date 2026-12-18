@@ -7530,6 +7530,7 @@ dependencies = [
  "csv",
  "futures",
  "kubidm_build_profiles",
+ "kubidm_legacy_env",
  "kubidm_proto",
  "kubidm_utils_users",
  "selinux",

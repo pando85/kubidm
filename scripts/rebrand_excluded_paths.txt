@@ -14,3 +14,18 @@
 ^artwork/.*\.(png|jpe?g|gif|ico|webp|xcf|woff2?|ttf|otf|eot|pdf)$
 # Verbatim upstream Kanidm v1.12.4 configs used by the unix integration tests.
 ^unix_integration/common/fixtures/kanidm-v1\.12\.4/
+# Kanidm drop-in compatibility: files whose whole purpose is to name, emulate or
+# test upstream Kanidm (legacy env vars, headers, paths, images, packages).
+^libs/legacy_env/
+^proto/src/compat\.rs$
+^pykubidm/kanidm/
+^pykubidm/kanidm_openapi_client/
+^pykubidm/kubidm/compat\.py$
+^pykubidm/tests/test_kanidm_compat\.py$
+^server/testkit/tests/testkit/kanidm_compat\.rs$
+^scripts/test-kanidm-image-swap\.sh$
+^\.github/workflows/kanidm-image-swap\.yml$
+^book/src/migrating-from-kanidm\.md$
+^charts/kubidm/ci/kanidm-migration-values\.yaml$
+# Verbatim upstream Kanidm v1.12.4 server configs used by the server.toml parity tests.
+^server/core/tests/fixtures/kanidm-1\.12\.4/

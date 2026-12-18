@@ -25,6 +25,7 @@ doctest = false
 
 [dependencies]
 bytes = { workspace = true }
+kubidm_legacy_env = { workspace = true }
 csv = { workspace = true }
 futures = { workspace = true }
 kubidm_proto = { workspace = true }

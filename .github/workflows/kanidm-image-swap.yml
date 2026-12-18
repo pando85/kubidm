@@ -94,10 +94,7 @@ jobs:
           KUBIDM_TOOLS_IMAGE: kubidm/tools:devel
           KUBIDM_RADIUS_IMAGE: kubidm/radius:devel
           PULL_POLICY: missing
-          # Diagnostics only: if the drop-in start fails, keep going with the
-          # native command so the report also lists the gaps behind it.
-          SERVER_FALLBACK_CMD: /sbin/kubidmd server
-          SERVER_FALLBACK_ENV_PREFIX: KUBIDM_
+          # Strict mode: no SERVER_FALLBACK_* diagnostics, every check must pass.
           ARTIFACT_DIR: ${{ runner.temp }}/kanidm-image-swap
         run: ./scripts/test-kanidm-image-swap.sh
       - name: Upload logs
@@ -109,19 +106,57 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  unix-drop-in:
+    # Host package swap: an upstream Kanidm unix integration host (/etc/kanidm/unixd,
+    # `passwd: kanidm`, pam_kanidm.so) keeps working with the Kubidm Debian packages.
+    name: Swap upstream Kanidm unix packages for Kubidm (Debian trixie)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            lld \
+            libpam0g-dev \
+            libssl-dev \
+            libsystemd-dev \
+            libtss2-dev \
+            libudev-dev \
+            pkg-config
+      - name: Install cargo-deb
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb
+      - name: Run unix drop-in test
+        run: ./scripts/test-unix-drop-in.sh debian:trixie
+
   kanidm-image-swap-required:
     name: kanidm-image-swap-required
     if: always()
-    needs: [build, image-swap]
+    needs: [build, image-swap, unix-drop-in]
     runs-on: ubuntu-latest
     steps:
-      - name: Require a successful image swap
+      - name: Require a successful image swap and unix package swap
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           SWAP_RESULT: ${{ needs.image-swap.result }}
+          UNIX_RESULT: ${{ needs.unix-drop-in.result }}
         run: |
-          echo "build: ${BUILD_RESULT}, image-swap: ${SWAP_RESULT}"
-          if [ "${BUILD_RESULT}" != "success" ] || [ "${SWAP_RESULT}" != "success" ]; then
-            echo "::error::Kanidm -> Kubidm image swap test did not succeed"
+          echo "build: ${BUILD_RESULT}, image-swap: ${SWAP_RESULT}, unix-drop-in: ${UNIX_RESULT}"
+          # Anything but success (failure, cancelled or skipped) blocks the merge.
+          if [ "${BUILD_RESULT}" != "success" ] || [ "${SWAP_RESULT}" != "success" ] \
+            || [ "${UNIX_RESULT}" != "success" ]; then
+            echo "::error::Kanidm -> Kubidm drop-in tests did not succeed"
             exit 1
           fi

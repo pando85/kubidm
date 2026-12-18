@@ -9,5 +9,6 @@ server_config_path = "/data/server.toml"
 server_migration_path = "/data/migrations.d"
 client_config_path = "/data/config"
 resolver_config_path = "/data/unixd"
-resolver_service_account_token_path = "/data/kubidm-token"
+# Upstream Kanidm container default, kept for drop-in compatibility.
+resolver_service_account_token_path = "/data/kanidm-token"
 resolver_unix_shell_path = "/bin/false"

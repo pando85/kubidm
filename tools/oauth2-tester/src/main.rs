@@ -73,8 +73,20 @@ struct EnvConfig {
     tls_pem_chain: String,
 }
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() {
+fn main() {
+    // SAFETY: first thing in main, before the async runtime is started.
+    unsafe {
+        kubidm_legacy_env::adopt_legacy_env();
+    }
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build the tokio runtime")
+        .block_on(run());
+}
+
+async fn run() {
     let fmt_layer = fmt::layer().with_writer(std::io::stderr);
 
     let filter_layer = EnvFilter::try_from_default_env()

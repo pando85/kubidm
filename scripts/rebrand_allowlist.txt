@@ -87,3 +87,30 @@ kanidm[-_]hsm[-_]crypto
 ^server/lib/src/constants/uuids\.rs$	book/src/kanidm-compatibility\.md
 ^scripts/test-kanidm-storage-compatibility\.sh$	KANIDM_(CONFIG|URL|CA_PATH)
 ^book/src/SUMMARY\.md$	Kanidm storage compatibility|kanidm-compatibility\.md
+
+# --- Kanidm drop-in compatibility (permanent names) ---------------------------
+# A Kanidm 1.12.x deployment migrates by swapping images or packages only, so the
+# upstream names below are part of the public contract: KANIDM_* environment
+# variables, X-KANIDM-* headers, the SCIM sync URN, /etc/kanidm and ~/.config/kanidm
+# client paths, the token cache, kanidmd/kanidm binaries, upstream image names and
+# pykanidm API names. See book/src/migrating-from-kanidm.md. Phrases that name the
+# upstream project explicitly are allowed everywhere.
+[Uu]pstream ([Kk]anidm|kanidm/(server|tools|radius)|kanidmd)('s)?
+[Ll]egacy ([Uu]pstream )?Kanidm('s)?
+Kanidm [0-9]+\.[0-9]+(\.[0-9x]+)?
+[Mm]igrat(e|es|ing|ion) from Kanidm
+migrating-from-kanidm(\.html|\.md)?
+(make )?test/kanidm-image-swap|test-kanidm-image-swap(\.sh)?|kanidm-image-swap(-required)?|kanidm-compatibility(\.md|\.yml)?
+examples/kanidm-(ipa|ldap)-sync
+urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
+# Code and docs implementing or describing the contract.
+^(AGENTS\.md|CHANGELOG\.md|README\.md|SECURITY\.md|book/src/(SUMMARY|kanidm-compatibility)\.md|charts/kubidm/.*|deny\.toml|\.github/workflows/release\.yml|scripts/check_release_version\.sh|Makefile|pykubidm/README\.md)$	Kanidm('s)?
+^(AGENTS\.md|CHANGELOG\.md|charts/kubidm/.*|pykubidm/.*|rlm_kanidm/.*|server/core/src/config\.rs|libs/client/src/lib\.rs|tools/Dockerfile)$	KANIDM_[A-Z0-9_]*\*?
+^(proto/src/constants\.rs|server/core/src/https/middleware/mod\.rs|pykubidm/.*)$	[Xx]-(KANIDM|kanidm)-[A-Za-z-]+
+^(AGENTS\.md|CHANGELOG\.md|charts/kubidm/.*|pykubidm/.*|rlm_kanidm/.*|server/(Dockerfile|core/src/config\.rs|daemon/src/main\.rs)|libs/(client/src/lib\.rs|profiles/container_generic\.toml)|tools/(Dockerfile|cli/src/.*|iam_migrations/[a-z]+/src/opt\.rs|mail_sender/src/opt\.rs))$	/etc/kanidm[A-Za-z0-9_./-]*|~?/?\.config/kanidm|/data/kanidm[A-Za-z0-9_.-]*|kanidm_tokens|kanidm(d|-ipa-sync|-ldap-sync|-mail-sender)?\.?|kanidm/(server|tools|radius)
+^(pykubidm/.*)$	pykanidm|KanidmClient(Config)?|openapi_client_from_kanidm_client|kanidm_openapi_(client|codegen)|kanidm_client|kanidm\.radius
+^server/daemon/src/main\.rs$	kanidm_db|Kanidm
+^server/testkit/tests/testkit/mod\.rs$	mod kanidm_compat
+^rlm_kanidm/.*$	Kanidm|kanidm\.radius|kanidm_radiusd
+^(server/Dockerfile|tools/Dockerfile|rlm_kanidm/Dockerfile)$	kanidm/(server|tools|radius)
+^proto/src/scim_v1/synch\.rs$	kanidm-(ipa|ldap)-sync
