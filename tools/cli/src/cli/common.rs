@@ -2,6 +2,7 @@ use compact_jwt::{traits::JwsVerifiable, JwsCompact, JwsEs256Verifier, JwsVerifi
 use dialoguer::{theme::ColorfulTheme, Confirm, Select};
 use kubidm_client::{KubidmClient, KubidmClientBuilder};
 use kubidm_proto::{
+    compat::resolve_with_legacy_fallback,
     constants::{DEFAULT_CLIENT_CONFIG_PATH, DEFAULT_CLIENT_CONFIG_PATH_HOME},
     internal::{PrivilegesActive, UserAuthToken},
 };
@@ -31,16 +32,21 @@ pub(crate) enum OpType {
 
 impl KubidmClientParser {
     pub fn to_unauth_client(&self) -> KubidmClient {
-        let config_path: String = shellexpand::tilde(DEFAULT_CLIENT_CONFIG_PATH_HOME).into_owned();
+        // Legacy Kanidm config locations are used when the Kubidm ones don't exist.
+        let system_config_path = resolve_with_legacy_fallback(DEFAULT_CLIENT_CONFIG_PATH);
+        let config_path: String = shellexpand::tilde(&resolve_with_legacy_fallback(
+            DEFAULT_CLIENT_CONFIG_PATH_HOME,
+        ))
+        .into_owned();
 
         let instance_name: Option<&str> = self.instance.as_deref();
 
         let client_builder = KubidmClientBuilder::new()
-            .read_options_from_optional_instance_config(DEFAULT_CLIENT_CONFIG_PATH, instance_name)
+            .read_options_from_optional_instance_config(&system_config_path, instance_name)
             .map_err(|e| {
                 error!(
                     "Failed to parse config ({:?}) -- {:?}",
-                    DEFAULT_CLIENT_CONFIG_PATH, e
+                    system_config_path, e
                 );
                 e
             })
@@ -56,7 +62,7 @@ impl KubidmClientParser {
             });
         debug!(
             "Successfully loaded configuration, looked in {} and {} - client builder state: {:?}",
-            DEFAULT_CLIENT_CONFIG_PATH, DEFAULT_CLIENT_CONFIG_PATH_HOME, &client_builder
+            system_config_path, config_path, &client_builder
         );
 
         let client_builder = match &self.addr {

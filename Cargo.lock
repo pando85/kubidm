@@ -4564,6 +4564,7 @@ dependencies = [
  "serde_json",
  "serde_urlencoded",
  "serde_with",
+ "shellexpand",
  "sketching",
  "smartstring",
  "sshkey-attest",

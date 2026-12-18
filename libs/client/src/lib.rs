@@ -128,6 +128,10 @@ pub struct KubidmClientConfigInstance {
 /// 2. Then a per-user configuration, from [kubidm_proto::constants::DEFAULT_CLIENT_CONFIG_PATH_HOME] is loaded.
 /// 3. All of these may be overridden by setting environment variables.
 ///
+/// For each of these files the legacy Kanidm location (`/etc/kanidm/config`,
+/// `~/.config/kanidm`) is used instead when the Kubidm one does not exist, see
+/// [kubidm_proto::compat::resolve_with_legacy_fallback].
+///
 pub struct KubidmClientConfig {
     // future editors, please leave this public so others can parse the config!
     #[serde(flatten)]
@@ -571,9 +575,10 @@ impl KubidmClientBuilder {
         let origin =
             Url::parse(&uri.origin().ascii_serialization()).expect("failed to parse origin");
 
+        // Shares the legacy Kanidm token cache when only that one exists.
         let token_cache_path = match self.token_cache_path.clone() {
             Some(val) => val.to_string(),
-            None => CLIENT_TOKEN_CACHE.to_string(),
+            None => kubidm_proto::compat::resolve_with_legacy_fallback(CLIENT_TOKEN_CACHE),
         };
 
         Ok(KubidmClient {

@@ -18,14 +18,21 @@ include!("opt/ssh_authorizedkeys.rs");
 
 #[cfg(not(test))]
 fn k_client_builder() -> Result<KubidmClientBuilder, ()> {
-    use kubidm_proto::constants::{DEFAULT_CLIENT_CONFIG_PATH, DEFAULT_CLIENT_CONFIG_PATH_HOME};
+    use kubidm_proto::{
+        compat::resolve_with_legacy_fallback,
+        constants::{DEFAULT_CLIENT_CONFIG_PATH, DEFAULT_CLIENT_CONFIG_PATH_HOME},
+    };
     use tracing::debug;
 
-    let config_path: String = shellexpand::tilde(DEFAULT_CLIENT_CONFIG_PATH_HOME).into_owned();
+    let system_config_path = resolve_with_legacy_fallback(DEFAULT_CLIENT_CONFIG_PATH);
+    let config_path: String = shellexpand::tilde(&resolve_with_legacy_fallback(
+        DEFAULT_CLIENT_CONFIG_PATH_HOME,
+    ))
+    .into_owned();
 
-    debug!("Attempting to use config {}", DEFAULT_CLIENT_CONFIG_PATH);
+    debug!("Attempting to use config {}", system_config_path);
     KubidmClientBuilder::new()
-        .read_options_from_optional_config(DEFAULT_CLIENT_CONFIG_PATH)
+        .read_options_from_optional_config(&system_config_path)
         .and_then(|cb| {
             debug!("Attempting to use config {}", config_path);
             cb.read_options_from_optional_config(config_path)
