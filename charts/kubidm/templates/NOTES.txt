@@ -1,0 +1,23 @@
+Kubidm {{ include "kubidm.imageTag" . }} is deployed as StatefulSet {{ include "kubidm.fullname" . }}.
+
+{{- if include "kubidm.generateConfig" . }}
+
+Origin: {{ include "kubidm.origin" . }}
+{{- end }}
+
+{{- if include "kubidm.selfSignedTls" . }}
+
+WARNING: the server uses a generated self-signed certificate (Secret {{ include "kubidm.tlsSecretName" . }}).
+Set tls.existingSecret or tls.certManager for production.
+{{- end }}
+
+Check that the server is ready:
+
+  kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ include "kubidm.fullname" . }}
+
+Recover the admin accounts on a new deployment (both legacy `kanidmd` and `kubidmd` work):
+
+  kubectl -n {{ .Release.Namespace }} exec -it {{ include "kubidm.fullname" . }}-0 -- kubidmd recover-account admin
+  kubectl -n {{ .Release.Namespace }} exec -it {{ include "kubidm.fullname" . }}-0 -- kubidmd recover-account idm_admin
+
+Migrating from Kanidm? See https://pando85.github.io/kubidm/master/migrating-from-kanidm.html

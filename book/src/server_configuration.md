@@ -12,7 +12,7 @@ There are two methods for configuration:
 
 You can use one or both methods, but environment variables take precedence over options specified in files.The full
 options and explanations are in the
-[kubidmd_core::config::ServerConfig](https://kubidm.github.io/kubidm/master/rustdoc/kubidmd_core/config/struct.ServerConfig.html)
+[kubidmd_core::config::ServerConfig](https://pando85.github.io/kubidm/master/rustdoc/kubidmd_core/config/struct.ServerConfig.html)
 docs page for your particular build.
 
 > [!WARNING]
@@ -27,7 +27,7 @@ The following is a commented example configuration.
 ```
 
 This example is located in
-[examples/server_container.toml](https://github.com/kubidm/kubidm/blob/master/examples/server_container.toml).
+[examples/server_container.toml](https://github.com/pando85/kubidm/blob/master/examples/server_container.toml).
 
 > [!WARNING]
 >
@@ -41,7 +41,7 @@ You should test your configuration is valid before you proceed. This defaults to
 
 ```bash
 docker run --rm -i -t -v kubidmd:/data \
-    kubidm/server:latest /sbin/kubidmd configtest
+    ghcr.io/pando85/kubidmd:latest /sbin/kubidmd configtest
 ```
 
 ## Run the Server
@@ -50,7 +50,7 @@ Now we can run the server so that it can accept connections. The container defau
 `/data/server.toml`.
 
 ```bash
-docker run -p 443:8443 -v kubidmd:/data kubidm/server:latest
+docker run -p 443:8443 -v kubidmd:/data ghcr.io/pando85/kubidmd:latest
 ```
 
 ### Using the `NET_BIND_SERVICE` capability
@@ -63,7 +63,7 @@ can add this with `--cap-add` in your docker run command.
 docker run --cap-add NET_BIND_SERVICE \
   --network [host OR macvlan OR ipvlan] \
   -v kubidmd:/data \
-  kubidm/server:latest
+  ghcr.io/pando85/kubidmd:latest
 ```
 
 > [!TIP]

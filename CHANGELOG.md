@@ -1,9 +1,53 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+All notable changes to Kubidm will be documented in this file. Changes inherited from upstream Kanidm are documented in
+the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_NOTES.md); see also
+[RELEASE_NOTES.md](RELEASE_NOTES.md).
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project
-adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
+storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
+
+## [Unreleased]
+
+Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+
+### Added
+
+- Drop-in migration from Kanidm 1.12: change the container image and keep the `/data` volume, `kanidm.db`,
+  `server.toml`, `KANIDM_*` environment variables, `kanidmd` command and healthcheck, ports and user
+- Compatibility for upstream clients: `kanidm` CLI, sync tools, RADIUS, `pykanidm` (`import kanidm` shim), legacy HTTP
+  headers, the SCIM sync URN and the `/etc/kanidm` and `~/.config/kanidm` client configuration paths
+- Unix integration compatibility: `/etc/kanidm/unixd` `[kanidm]` section, `passwd: kanidm`, `pam_kanidm.so`,
+  `kanidm_ssh_authorizedkeys`, `kanidm-unixd` unit aliases and the existing offline cache
+- Required CI checks `compatibility-required` (upstream-generated database matrix) and `kanidm-image-swap-required`
+  (container image swap end to end)
+- Migration guide `book/src/migrating-from-kanidm.md`
+- Helm chart `charts/kubidm` and the `helm-lint` CI job
+- Backups: S3-compatible storage, cross-region replication, encryption with customer-managed keys, point-in-time
+  recovery from a WAL archive, backup verification and metrics
+- Temporary (time-bounded) group membership
+- Delegated administration with scope-based permissions
+- Approval workflows and an opt-in approval gate for high-privilege membership
+- OAuth2 / OpenID Connect federation with upstream identity providers
+- Policy Information Point (PIP) conditions in access decisions and a Policy Decision Point API
+- Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control
+  plane
+
+### Changed
+
+- Preserve upstream Kanidm UUIDs, syntax IDs, domain and patch levels and serialised storage formats; fork identifiers
+  are allocated from a project registry
+- Book, README and release images point to `pando85/kubidm`, `https://pando85.github.io/kubidm/` and
+  `ghcr.io/pando85/{kubidmd,kubidm-tools,radius}`
+- Release notes now cover Kubidm only and refer to upstream for Kanidm history
+
+### Removed
+
+- Support for databases created by Kubidm pre-releases before the storage namespace reset
+
+### Fixed
+
+- Regenerated Cargo.lock to resolve transient CI artifact update failures
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 
@@ -18,9 +62,3 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Migrated from Dependabot to Renovate for dependency automation
 - Updated PR template with AI disclosure checkbox
-
-## [unreleased]
-
-### Fixed
-
-- Regenerated Cargo.lock to resolve transient CI artifact update failures

@@ -1,0 +1,282 @@
+# Migrating from Kanidm
+
+Kubidm is a downstream extension of [Kanidm](https://github.com/kanidm/kanidm). A server running a supported upstream
+Kanidm release migrates to Kubidm by **changing only the container image**. The data volume, the database file, the
+configuration file, environment variables, ports, the healthcheck and the clients you already have keep working.
+
+This page is the operator guide. The guarantees behind it, and the rules developers follow to keep them, are in the
+[Kanidm storage compatibility contract](kanidm-compatibility.md).
+
+> [!WARNING]
+>
+> Migration is **one-way**. Once Kubidm has opened a Kanidm database there is no supported way back to Kanidm other than
+> restoring the backup you took before the migration. Take that backup and keep it.
+
+## Before you start
+
+### Prerequisites
+
+- **A supported source version.** Run upstream Kanidm **1.12.x** (the automated matrix tests 1.12.2) or a Kanidm 1.13.x
+  release. Kubidm `1.13.x` tracks the storage-compatible upstream 1.13 series.
+- **Older Kanidm releases upgrade with upstream first**, one upstream series at a time, with a backup before each step:
+  - 1.11.x → Kanidm 1.12.2 → Kubidm 1.13.x
+  - 1.10.x → Kanidm 1.11.2 → Kanidm 1.12.2 → Kubidm 1.13.x
+
+  Skipping a series is never supported. Kubidm refuses to start on an unsupported domain level and leaves the database
+  untouched. See the [historical upgrade path](kanidm-compatibility.md#historical-upgrade-path).
+- **A database backup** made by your current Kanidm version (see [below](#1-back-up)).
+- **A maintenance window.** The server is down from the moment you stop Kanidm until Kubidm finishes its startup
+  migration. For replicated deployments every node is in the same window (see [Replication](#replicated-deployments)).
+- **Your current run command, compose file or manifests**, so that you change only the image.
+
+### Kubidm versions and image tags
+
+Kubidm `MAJOR.MINOR` matches the upstream storage series it is compatible with (currently `1.13`). `PATCH` is Kubidm's
+own and is independent of upstream patch numbers.
+
+| Component   | Kanidm image              | Kubidm image                   |
+| ----------- | ------------------------- | ------------------------------ |
+| Server      | `docker.io/kanidm/server` | `ghcr.io/pando85/kubidmd`      |
+| Tools (CLI) | `docker.io/kanidm/tools`  | `ghcr.io/pando85/kubidm-tools` |
+| RADIUS      | `docker.io/kanidm/radius` | `ghcr.io/pando85/radius`       |
+
+Release images are tagged `X.Y.Z`, `X.Y` and `latest`; `devel` follows the `master` branch. Pin `X.Y.Z` (or at least
+`X.Y`) in production, the same way you would pin a Kanidm version.
+
+## The image swap
+
+### 1. Back up
+
+Stop the Kanidm server and make an offline backup with the **Kanidm** image you are currently running, then copy the
+whole volume as well. Keep both until you are satisfied with the migration.
+
+```bash
+docker stop kanidmd
+
+# Logical backup, made by the version that wrote the database.
+docker run --rm -i -t -v kanidmd:/data \
+    docker.io/kanidm/server:1.12.2 \
+    /sbin/kanidmd database backup -c /data/server.toml /data/kanidm-pre-kubidm.json
+
+# File level copy of the whole volume (database, keys, certificates, config).
+docker run --rm -v kanidmd:/data -v "$PWD":/backup alpine \
+    tar -C /data -czf /backup/kanidmd-volume-pre-kubidm.tar.gz .
+```
+
+Never point Kanidm and Kubidm at the same live database at the same time. If you want to rehearse, copy the volume and
+test against the copy.
+
+### 2. Change the image
+
+Docker:
+
+```bash
+docker rm kanidmd
+docker run [your existing arguments] -v kanidmd:/data \
+    ghcr.io/pando85/kubidmd:1.13
+```
+
+Docker Compose:
+
+```diff
+ services:
+   kanidmd:
+-    image: docker.io/kanidm/server:1.12.2
++    image: ghcr.io/pando85/kubidmd:1.13
+     volumes:
+       - kanidmd:/data
+```
+
+Kubernetes (Deployment or StatefulSet):
+
+```diff
+       containers:
+         - name: kanidmd
+-          image: docker.io/kanidm/server:1.12.2
++          image: ghcr.io/pando85/kubidmd:1.13
+```
+
+Everything else stays as it is: the volume and its mount at `/data`, `/data/server.toml` (including `db_path`, for
+example `/data/kanidm.db`), the TLS files, `KANIDM_*` environment variables, the container user, ports `8443` and
+`3636`, the healthcheck and any `command:` that calls `kanidmd`. If you use the [Helm chart](#helm-chart) in this
+repository, point it at your existing volume and configuration instead.
+
+On first start Kubidm performs a one-time conversion: it keeps the Kanidm domain and patch levels and serialised data,
+and adds the Kubidm-only built-in entries and access controls. Allow the same startup time you would allow for an
+upstream upgrade (the server may reindex).
+
+### 3. Verify
+
+```bash
+# The server is up and ready.
+curl -sk https://idm.example.com/status
+curl -sk https://idm.example.com/readyz
+
+# The binary is Kubidm.
+docker exec kanidmd kanidmd version
+
+# Existing credentials, sessions and data work with your existing client.
+kanidm login -D idm_admin
+kanidm person get <some-person>
+kanidm group get <some-group>
+kanidm system oauth2 list
+```
+
+Also check:
+
+- users can log in with passwords and passkeys (WebAuthn depends on the unchanged `domain` and `origin`),
+- OAuth2 clients still log in and refresh tokens,
+- LDAP binds and RADIUS still work,
+- Unix clients still resolve users (`getent passwd <user>`) and log in.
+
+For a deeper offline check, stop the server and run `kanidmd database verify -c /data/server.toml` with the Kubidm
+image.
+
+### 4. Swap the remaining images
+
+Replace `docker.io/kanidm/tools` and `docker.io/kanidm/radius` with their Kubidm counterparts in the same way. Their
+configuration files and environment variables are unchanged. Upstream tool and RADIUS images also keep working against a
+Kubidm server, so this step can happen later.
+
+### Helm chart
+
+The [Kubidm Helm chart](https://github.com/pando85/kubidm/tree/master/charts/kubidm) can adopt an existing Kanidm
+deployment. Stop the Kanidm workload and take the backup first, then install the chart with:
+
+```yaml
+persistence:
+  existingClaim: kanidm-data # the PVC that holds kanidm.db
+config:
+  # server.toml lives in the volume at /data/server.toml ...
+  fromPersistentVolume: true
+  # ... or it comes from a ConfigMap you already have:
+  # existingConfigMap: kanidm-config
+tls:
+  existingSecret: "" # set when your certificate is in a kubernetes.io/tls Secret, mounted at /tls
+```
+
+Keep `db_path`, `domain`, `origin` and the TLS paths in your configuration unchanged. The chart runs the server as uid
+1000 with `fsGroup: 1000`, so Kubernetes grants that group access to the existing files on the volume. If your storage
+driver does not support `fsGroup`, run as root like the upstream image: set `podSecurityContext.runAsUser: 0` and
+`podSecurityContext.runAsNonRoot: false`. See the chart's `values.yaml` for every option.
+
+## Unix clients
+
+Unix clients (`kanidm-unixd`, the PAM and NSS modules, the SSH authorized keys helper) can stay on upstream packages
+while the server is Kubidm. When you want to switch, install the Kubidm packages: they `Provide`, `Replace` and
+`Conflict` with the upstream ones, so the package manager swaps them in one transaction.
+
+Kept as they are:
+
+- `/etc/kanidm/unixd`, including its `[kanidm]` section, and `/etc/kanidm/config`,
+- `passwd: kanidm` / `group: kanidm` in `/etc/nsswitch.conf`,
+- `pam_kanidm.so` in your PAM stacks,
+- `AuthorizedKeysCommand /usr/sbin/kanidm_ssh_authorizedkeys ...` in `sshd_config`,
+- the `kanidm-unixd` and `kanidm-unixd-tasks` systemd units (aliases of the Kubidm units),
+- the existing offline cache, so cached users can still log in while the server is unreachable.
+
+After the swap:
+
+```bash
+systemctl status kanidm-unixd kanidm-unixd-tasks
+getent passwd <user>
+kanidm-unix status
+```
+
+## Compatibility summary
+
+### Kept
+
+| Area             | What keeps working                                                                                   |
+| ---------------- | ---------------------------------------------------------------------------------------------------- |
+| Storage          | `/data` volume, `kanidm.db`, keys, online backups, domain and patch levels, UUIDs                    |
+| Configuration    | `/data/server.toml`, `KANIDM_*` environment variables                                                |
+| Container        | `kanidmd` command, `kanidmd recover-account`, healthcheck, ports `8443`/`3636`, user id              |
+| Identities       | Passwords, passkeys, TOTP, sessions, OAuth2 client secrets, signing keys and scopes, group members   |
+| Clients          | Upstream `kanidm` CLI, sync tools, RADIUS module, `pykanidm` code via `import kanidm`                |
+| Protocol         | Legacy HTTP headers and the SCIM sync URN used by upstream clients                                   |
+| Client config    | `/etc/kanidm/config`, `~/.config/kanidm`, `~/.cache/kanidm_tokens`                                   |
+| Unix integration | `/etc/kanidm/unixd` `[kanidm]` section, `passwd: kanidm`, `pam_kanidm.so`, unit names, offline cache |
+
+### Changed
+
+| Area             | Change                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| Images           | Published on GHCR (`ghcr.io/pando85/...`), not Docker Hub                                 |
+| Names            | Native names are `kubidmd`, `kubidm`, `KUBIDM_*`, `/etc/kubidm`; legacy names are aliases |
+| Environment      | When both `KUBIDM_X` and `KANIDM_X` are set, `KUBIDM_X` wins                              |
+| Python SDK       | The package is `kubidm`; `import kanidm` is a compatibility shim                          |
+| Versioning       | `MAJOR.MINOR` follows the upstream storage series, `PATCH` is Kubidm's own                |
+| Built-in entries | Kubidm adds its own built-in groups and access controls (for example, approval admins)    |
+| Web UI           | Kubidm branding                                                                           |
+
+The legacy names are supported permanently. You do not need to rename anything.
+
+### Not supported
+
+- Rolling back to Kanidm after Kubidm has opened the database. Restore your pre-migration backup instead.
+- Replication between Kanidm and Kubidm nodes, or a mix of both in one topology.
+- Running Kanidm and Kubidm against the same database files.
+- Migrating from Kanidm releases older than 1.12 without the upstream intermediate upgrades.
+- Migrating from an upstream series newer than the Kubidm series. Kubidm refuses to start; wait for the matching Kubidm
+  release.
+- Restoring a backup from a different series than the one it was taken with.
+
+## Replicated deployments
+
+All nodes of a replicated topology migrate in the same maintenance window. Kanidm and Kubidm nodes must never replicate
+with each other.
+
+1. Stop writes and stop **all** nodes.
+2. Back up every node (step [1](#1-back-up)).
+3. Swap the image on the first node, start it and [verify](#3-verify) it.
+4. Swap the image on the remaining nodes and start them. Replication resumes between Kubidm nodes with the existing
+   replication certificates and configuration.
+5. If a node does not converge, reinitialise it from the migrated node with
+   `kanidmd refresh-replication-consumer --i-want-to-refresh-this-servers-database`, as you would in an upstream
+   deployment (see [replication administration](repl/administration.md)).
+
+## Troubleshooting
+
+**Kubidm refuses to start with a domain level or version error.** The database is from a series Kubidm does not support
+(too old, or newer than this Kubidm release). Nothing has been changed. Go back to the Kanidm image you were running,
+follow the [prerequisites](#prerequisites) and try again.
+
+**The server starts but passkeys fail.** `domain` or `origin` in `server.toml`, or the public URL in front of the
+server, changed during the migration. Restore the previous values; WebAuthn credentials are bound to them.
+
+**Permission denied on `/data`.** The container runs as a different user than before. Use the same `--user`,
+`securityContext` or volume ownership you used with Kanidm.
+
+**Healthcheck or `command:` cannot find a binary.** Custom scripts may call `/sbin/kanidmd`; the Kubidm image provides
+that path as an alias. If a script hard-codes a different path from a custom Kanidm image, update it to `/sbin/kubidmd`.
+
+**A client reports an unknown server version.** Upstream clients compare versions loosely and keep working; upgrade the
+client to the Kubidm build when convenient to silence the warning.
+
+**The startup takes a long time.** The first start may reindex the database. Make sure probes allow for it (see
+[Kubernetes health probes](integrations/kubernetes_probes.md)) so the container is not restarted mid-migration.
+
+If you are stuck, restore the backup with the Kanidm image you took it with and
+[open an issue](https://github.com/pando85/kubidm/issues/new/choose) with the server logs.
+
+## FAQ
+
+**Can I roll back to Kanidm?** Not with the migrated database. Stop Kubidm and restore the backup you took in step
+[1](#1-back-up) with the original Kanidm image. Changes made after the migration are lost.
+
+**Can I run a mixed Kanidm/Kubidm replication topology during the migration?** No. Migrate every node in the same
+maintenance window.
+
+**Do I need to upgrade my clients at the same time?** No. Upstream `kanidm`, `kanidm-unixd`, sync tools, RADIUS and
+`pykanidm` keep working against Kubidm. Swap them whenever convenient.
+
+**Do I have to rename `KANIDM_*` variables, `kanidmd` commands or `/etc/kanidm` paths?** No. They are permanently
+supported. Use the `KUBIDM_*` names for new deployments if you prefer.
+
+**Can I follow upstream Kanidm upgrades after migrating?** Yes, by upgrading Kubidm. Each Kubidm `MAJOR.MINOR` series
+tracks the corresponding upstream storage series.
+
+**How is this guaranteed?** Two required CI checks gate every change: `compatibility-required` migrates databases
+generated by unmodified upstream binaries, and `kanidm-image-swap-required` runs a real Kanidm deployment, swaps the
+image and verifies data, credentials and clients.

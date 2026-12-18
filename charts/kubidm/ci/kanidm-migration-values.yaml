@@ -1,0 +1,10 @@
+# Kanidm image swap: reuse the existing PVC and its /data/server.toml.
+persistence:
+  existingClaim: kanidm-data
+config:
+  fromPersistentVolume: true
+tls:
+  existingSecret: kanidm-tls
+env:
+  - name: TZ
+    value: UTC

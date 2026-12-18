@@ -21,11 +21,11 @@ connect to Kubidm.
 The sync tool specific components are configured in its own configuration file.
 
 ```toml
-{{#rustdoc_include ../../../examples/kubidm-ldap-sync}}
+{{#rustdoc_include ../../../examples/kanidm-ldap-sync}}
 ```
 
 This example is located in
-[examples/kubidm-ldap-sync](https://github.com/kubidm/kubidm/blob/master/examples/kubidm-ldap-sync).
+[examples/kanidm-ldap-sync](https://github.com/pando85/kubidm/blob/master/examples/kanidm-ldap-sync).
 
 In addition to this, you may be required to make some configuration changes to your LDAP server to enable
 synchronisation.

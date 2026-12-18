@@ -34,7 +34,7 @@ Third, trigger the database domain rename process.
 
 ```bash
 docker run --rm -i -t -v kubidmd:/data \
-    kubidm/server:latest /sbin/kubidmd domain rename -c /data/server.toml
+    ghcr.io/pando85/kubidmd:latest /sbin/kubidmd domain rename -c /data/server.toml
 ```
 
 Finally, you can now start your instance again.

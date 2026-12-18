@@ -62,8 +62,8 @@ docker exec -i -t <container name> \
 You may wish to preserve the previous image before updating. This is useful if an issue is encountered in upgrades.
 
 ```bash
-docker tag kubidm/server:latest kubidm/server:<DATE>
-docker tag kubidm/server:latest kubidm/server:2022-10-24
+docker tag ghcr.io/pando85/kubidmd:latest ghcr.io/pando85/kubidmd:<DATE>
+docker tag ghcr.io/pando85/kubidmd:latest ghcr.io/pando85/kubidmd:2022-10-24
 ```
 
 ### Update your Image
@@ -71,9 +71,9 @@ docker tag kubidm/server:latest kubidm/server:2022-10-24
 Pull the latest version of Kubidm.
 
 ```bash
-docker pull kubidm/server:latest
-docker pull kubidm/radius:latest
-docker pull kubidm/tools:latest
+docker pull ghcr.io/pando85/kubidmd:latest
+docker pull ghcr.io/pando85/radius:latest
+docker pull ghcr.io/pando85/kubidm-tools:latest
 ```
 
 ### Perform a backup
@@ -97,7 +97,7 @@ You can test that your configuration is correct with the new version, and the se
 
 ```bash
 docker run --rm -i -t -v kubidmd:/data \
-    kubidm/server:latest /sbin/kubidmd configtest
+    ghcr.io/pando85/kubidmd:latest /sbin/kubidmd configtest
 ```
 
 You can then follow through with the upgrade by running the create / run command with your existing volume.
@@ -105,7 +105,7 @@ You can then follow through with the upgrade by running the create / run command
 ```bash
 docker run [Your Arguments Here] -v kubidmd:/data \
     OTHER_CUSTOM_OPTIONS \
-    kubidm/server:latest
+    ghcr.io/pando85/kubidmd:latest
 ```
 
 Once you confirm the upgrade is successful you can delete the previous instance
@@ -127,7 +127,7 @@ If you deleted the previous instance, you can recreate it from your preserved ta
 ```bash
 docker run [Your Arguments Here] -v kubidmd:/data \
     OTHER_CUSTOM_OPTIONS \
-    kubidm/server:<DATE>
+    ghcr.io/pando85/kubidmd:<DATE>
 ```
 
 In rare and exceptional cases, if the server from your previous version fails to start, you will need to restore from

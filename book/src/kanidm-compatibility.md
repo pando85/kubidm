@@ -6,6 +6,8 @@ There are no deployed Kubidm databases at the time of this pre-release namespace
 reset. Discard experimental Kubidm databases and backups created before this change.
 Never apply a blind UUID replacement to a live database or a user reference.
 
+Operators migrating a Kanidm deployment should follow [Migrating from Kanidm](migrating-from-kanidm.md).
+
 ## UUID ownership
 
 All upstream UUID constants retain their exact upstream values, including

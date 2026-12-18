@@ -143,7 +143,7 @@ docker run --name radiusd \
     --interactive --tty \
     --mount "type=bind,src=$(pwd)/examples/radius.toml,target=/data/radius.toml" \
     --mount "type=bind,src=/tmp/kubidm,target=/data" \
-    kubidm/radius:latest
+    ghcr.io/pando85/radius:latest
 ```
 
 In this example we're running it from the root of the repository and loading an example config, and using the

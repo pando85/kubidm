@@ -1,0 +1,27 @@
+{{- if and .Values.tls.certManager.enabled (not .Values.tls.existingSecret) }}
+{{- $fullname := include "kubidm.fullname" . }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}
+  labels:
+    {{- include "kubidm.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "kubidm.tlsSecretName" . }}
+  duration: {{ .Values.tls.certManager.duration }}
+  renewBefore: {{ .Values.tls.certManager.renewBefore }}
+  privateKey:
+    algorithm: {{ .Values.tls.certManager.privateKey.algorithm }}
+    size: {{ .Values.tls.certManager.privateKey.size }}
+    rotationPolicy: Always
+  dnsNames:
+    {{- if .Values.tls.certManager.dnsNames }}
+    {{- toYaml .Values.tls.certManager.dnsNames | nindent 4 }}
+    {{- else }}
+    - {{ .Values.domain }}
+    - {{ $fullname }}
+    - {{ printf "%s.%s.svc" $fullname .Release.Namespace }}
+    {{- end }}
+  issuerRef:
+    {{- toYaml .Values.tls.certManager.issuerRef | nindent 4 }}
+{{- end }}

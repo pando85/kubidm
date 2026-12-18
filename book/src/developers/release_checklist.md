@@ -96,7 +96,7 @@ cargo install  --force \
 
 - [ ] docker buildx use cluster
 - [ ] `make buildx`
-- [ ] Update the readme on docker <https://hub.docker.com/repository/docker/kubidm/server>
+- [ ] Update the readme on docker <https://github.com/users/pando85/packages/container/package/kubidmd>
 
 ### Distro
 

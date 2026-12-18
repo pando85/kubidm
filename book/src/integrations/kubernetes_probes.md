@@ -373,7 +373,7 @@ spec:
     spec:
       containers:
         - name: kubidmd
-          image: ghcr.io/pando85/kubidm/server:latest
+          image: ghcr.io/pando85/kubidmd:latest
           ports:
             - containerPort: 8443
               name: https

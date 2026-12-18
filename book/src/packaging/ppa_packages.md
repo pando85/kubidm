@@ -2,11 +2,11 @@
 
 > [!NOTE]
 > These are not supported in the main repo, please raise issues in the
-> [kubidm/kubidm_ppa_automation](https://github.com/kubidm/kubidm_ppa_automation) repository, and understand that it is
+> [kubidm/kubidm_ppa_automation](https://github.com/pando85/kubidm_ppa_automation) repository, and understand that it is
 > a community-supported effort, rather than by the core Kubidm project.
 
 - The Kubidm PPA repository contains Debian & Ubuntu packages built from the
-  [main Kubidm repository](https://github.com/kubidm/kubidm).
+  [main Kubidm repository](https://github.com/pando85/kubidm).
 - Two separate components are available, `stable` for released versions and `nightly` which only provides the latest
   bleeding edge, refreshed once a day.
 - Packages are distributed for current LTS versions of Debian & Ubuntu that natively package the required dependencies;

@@ -16,6 +16,9 @@
 >
 > If you are using this fork, please report bugs, request features, and seek support through this repository and its associated community channels. As our implementation and priorities differ from upstream, fork-specific issues are best handled here rather than in the upstream Kanidm project. We aim to respond to feedback as quickly as possible and to keep our release cycle fast so fixes and improvements can reach users sooner.
 >
+> **Already running Kanidm 1.12?** Change the container image to `ghcr.io/pando85/kubidmd` and keep your data,
+> configuration and clients. See [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
+>
 > **Special thanks to** [@firstyear](https://github.com/firstyear) and [@yaleman](https://github.com/yaleman) for creating and maintaining Kanidm.
 
 <img src="artwork/brand/horizontal.svg" alt="Kubidm" width="420">
@@ -80,9 +83,11 @@ Kubidm supports:
 
 If you want to read more about what Kubidm can do, you should read our documentation.
 
-- [Kubidm book (latest stable)](https://kubidm.github.io/kubidm/stable/)
+- [Kubidm book](https://pando85.github.io/kubidm/master/)
+- [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html): change the container
+  image, keep your data, configuration and clients.
 
-We also have a set of [support guidelines](https://github.com/kubidm/kubidm/blob/master/book/src/support.md) for what
+We also have a set of [support guidelines](https://github.com/pando85/kubidm/blob/master/book/src/support.md) for what
 the project team will support.
 
 ## Code of Conduct / Ethics
@@ -91,8 +96,8 @@ All interactions with the project are covered by our [code of conduct].
 
 When we develop features, we follow our project's guidelines on [rights and ethics].
 
-[code of conduct]: https://github.com/kubidm/kubidm/blob/master/CODE_OF_CONDUCT.md
-[rights and ethics]: https://github.com/kubidm/kubidm/blob/master/book/src/developers/developer_ethics.md
+[code of conduct]: https://github.com/pando85/kubidm/blob/master/CODE_OF_CONDUCT.md
+[rights and ethics]: https://github.com/pando85/kubidm/blob/master/book/src/developers/developer_ethics.md
 
 ## Getting in Contact / Questions
 
@@ -100,7 +105,7 @@ We have a Matrix-powered [gitter community channel] where project members are al
 Alternately you can open a new [GitHub discussion].
 
 [gitter community channel]: https://app.gitter.im/#/room/#kubidm_community:gitter.im
-[github discussion]: https://github.com/kubidm/kubidm/discussions
+[github discussion]: https://github.com/pando85/kubidm/discussions
 
 ## What does Kubidm mean?
 
@@ -212,6 +217,6 @@ encourage contributions of many kinds in the project, from people of all backgro
 
 When developing the server you should refer to the latest commit documentation instead.
 
-- [Kubidm book (latest commit)](https://kubidm.github.io/kubidm/master/)
+- [Kubidm book (latest commit)](https://pando85.github.io/kubidm/master/)
 
-[guide for developers]: https://kubidm.github.io/kubidm/master/developers/index.html
+[guide for developers]: https://pando85.github.io/kubidm/master/developers/index.html
