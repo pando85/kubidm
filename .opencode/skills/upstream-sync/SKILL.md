@@ -55,12 +55,28 @@ Apply to the UPSTREAM side only. The fork side is already branded.
   `pam_kubidm.so`, exported symbols `_nss_kubidm_*`, and `passwd: kubidm` in nsswitch.conf. glibc
   derives the library and symbol names from the nsswitch name, so they must always agree. Upstream's
   `nss_kanidm`/`pam_kanidm` map to these when merging.
-- Unixd service names `kanidm-unixd`, `kanidm-unixd.service`, `kanidm-unixd-tasks.service`.
+- Unixd units, binaries, sockets and state are renamed: `kubidm-unixd.service`,
+  `kubidm-unixd-tasks.service`, `kubidm_unixd`, `/var/run/kubidm-unixd/sock`,
+  `/var/cache/kubidm-unixd`, `/var/lib/kubidm-unixd`, `/etc/kubidm/unixd`. Upstream's
+  `kanidm-unixd*` map to these when merging.
+- **Unix drop-in compatibility names (permanent, never rebrand or remove).** A host running upstream
+  Kanidm's unix integration must keep working when its packages are swapped for Kubidm's, so these
+  upstream names stay as aliases next to the Kubidm ones (Kubidm names win when both exist):
+  `_nss_kanidm_*` symbols and `libnss_kanidm.so.2` (`nss_kubidm/src/lib.rs`, `nss_kubidm/Cargo.toml`);
+  `pam_kanidm.so`; `kanidm_unixd`, `kanidm_unixd_tasks`, `kanidm_ssh_authorizedkeys`, `kanidm-unix`,
+  `kanidm` and `kanidm_ssh_authorizedkeys_direct` symlinks; `Alias=kanidm-unixd.service` /
+  `Alias=kanidm-unixd-tasks.service` and the `kanidm-unixd` Cache/StateDirectory entries in the
+  unixd units; `/run/kanidm-unixd` tmpfiles link; `/etc/kanidm/{unixd,config}` fallbacks and the
+  `[kanidm]` config section alias; `kanidm-hmac-key-v2` / `kanidm-pw-v1` cache keys and the
+  `"Kanidm"` serialisation of `ProviderOrigin`; Debian `Conflicts/Replaces/Provides` on
+  `kanidm-unixd`, `libnss-kanidm`, `libpam-kanidm`, `kanidm`. They are listed in
+  `scripts/rebrand_allowlist.txt` under "Drop-in replacement for upstream Kanidm unix integration".
 - URLs and git deps: `github.com/kanidm/...`, `kanidm/webauthn-rs.git`, `kanidm/ldap3.git`,
   `kanidm_ppa_automation`.
 - Things that genuinely refer to upstream: the FreeBSD port `security/kanidm`, "Kanidm ldap3 client"
   in examples.
-- Debian packaging under `server/daemon/debian/` and `platform/` files.
+- File names under `platform/` (contents are rebranded; see the note on functional Debian unit file
+  names below).
 
 When unsure, check what the fork's HEAD uses: `git grep -n '<name>' HEAD -- '*.rs' '*.toml'`.
 
@@ -207,7 +223,7 @@ plus upstream's import-reordering commits. Rebrand upstream's base and theirs bl
 rebrand() { sed -e 's/kanidmd/kubidmd/g' -e 's/kanidm/kubidm/g' -e 's/Kanidm/Kubidm/g' -e 's/KANIDM/KUBIDM/g' \
   -e 's/kubidm-hsm-crypto/kanidm-hsm-crypto/g' -e 's/kubidm_hsm_crypto/kanidm_hsm_crypto/g' \
   -e 's#rlm_kubidm#rlm_kanidm#g' -e 's#resolver_kubidm#resolver_kanidm#g' \
-  -e 's#github.com/kubidm/#github.com/kanidm/#g' -e 's/kubidm-unixd/kanidm-unixd/g'; }
+  -e 's#github.com/kubidm/#github.com/kanidm/#g'; }
 threeway() { f="$1"; d=$(mktemp -d); git show ":1:$f" | rebrand > $d/base; git show ":2:$f" > $d/ours;
   git show ":3:$f" | rebrand > $d/theirs; git merge-file -p -L fork -L base -L upstream $d/ours $d/base $d/theirs; }
 
@@ -355,7 +371,8 @@ crate manifests), not only to conflicted files: #511 shipped `docker_build_kanid
 `git diff --name-only --diff-filter=A origin/master | grep -v '^target/'`, and
 `git grep -n -i 'kanidm' -- <those files>`. #587 left 23 leftovers, among them `kanidmd_lib`
 imports and new upstream files such as `platform/opensuse/kanidm-*.service`: their contents are
-rebranded (and `kanidm-unixd*` service names stay, see the must-stay list). Run the guard, which scans
+rebranded (`kanidm-unixd*` becomes `kubidm-unixd*`; the upstream names only survive as the drop-in
+aliases in the must-stay list). Run the guard, which scans
 every tracked file (and untracked, non-ignored ones) against `scripts/rebrand_allowlist.txt`, and fix
 each hit or add a narrow allow-list entry:
 
@@ -383,7 +400,10 @@ audit logs live in `/tmp` (or the runner's scratch dir) and the PR body, never i
 or a documented fork decision. Unexpected files go: `git rm --cached` / delete them.
 
 Upstream file and directory names are kept on purpose (`platform/linux/kanidmd.service`,
-`examples/kanidm`); only their contents are rebranded.
+`platform/linux/kanidm-unixd.service`, `examples/kanidm`); only their contents are rebranded. The
+exception is files whose name is functional: cargo-deb picks `debian/<unit-name>.service`, so the
+Debian units are `server/daemon/debian/kubidmd.service` and
+`unix_integration/resolver_kanidm/debian/kubidm-unixd*.{service,tmpfile}`.
 
 ### Step 6: Verify
 
