@@ -84,15 +84,30 @@ pub struct ScimEntryGetQuery {
 
 #[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
 pub enum ScimSchema {
-    #[serde(rename = "urn:ietf:params:scim:schemas:kubidm:sync:1:account")]
+    #[serde(
+        rename = "urn:ietf:params:scim:schemas:kanidm:sync:1:account",
+        alias = "urn:ietf:params:scim:schemas:kubidm:sync:1:account"
+    )]
     SyncAccountV1,
-    #[serde(rename = "urn:ietf:params:scim:schemas:kubidm:sync:1:group")]
+    #[serde(
+        rename = "urn:ietf:params:scim:schemas:kanidm:sync:1:group",
+        alias = "urn:ietf:params:scim:schemas:kubidm:sync:1:group"
+    )]
     SyncV1GroupV1,
-    #[serde(rename = "urn:ietf:params:scim:schemas:kubidm:sync:1:person")]
+    #[serde(
+        rename = "urn:ietf:params:scim:schemas:kanidm:sync:1:person",
+        alias = "urn:ietf:params:scim:schemas:kubidm:sync:1:person"
+    )]
     SyncV1PersonV1,
-    #[serde(rename = "urn:ietf:params:scim:schemas:kubidm:sync:1:posixaccount")]
+    #[serde(
+        rename = "urn:ietf:params:scim:schemas:kanidm:sync:1:posixaccount",
+        alias = "urn:ietf:params:scim:schemas:kubidm:sync:1:posixaccount"
+    )]
     SyncV1PosixAccountV1,
-    #[serde(rename = "urn:ietf:params:scim:schemas:kubidm:sync:1:posixgroup")]
+    #[serde(
+        rename = "urn:ietf:params:scim:schemas:kanidm:sync:1:posixgroup",
+        alias = "urn:ietf:params:scim:schemas:kubidm:sync:1:posixgroup"
+    )]
     SyncV1PosixGroupV1,
 }
 

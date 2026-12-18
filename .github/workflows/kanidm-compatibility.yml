@@ -1,9 +1,11 @@
 ---
 name: Kanidm storage compatibility
+# No path filters: compatibility-required is a required check and must always report.
 "on":
   pull_request:
   push:
     branches: [master]
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -23,15 +25,16 @@ jobs:
           git show "$upstream:server/lib/src/constants/uuids.rs" > "$RUNNER_TEMP/kanidm-uuids.rs"
           git show "$upstream:server/lib/src/value.rs" > "$RUNNER_TEMP/kanidm-value.rs"
           mkdir -p "$RUNNER_TEMP/upstream-storage"
-          for file in dbentry.rs dbvalue.rs dbrepl.rs keystorage.rs; do
+          for file in dbentry.rs dbvalue.rs dbrepl.rs keystorage.rs idl_sqlite.rs; do
             git show "$upstream:server/lib/src/be/$file" > "$RUNNER_TEMP/upstream-storage/$file"
           done
           git show "$upstream:proto/src/internal/mod.rs" > "$RUNNER_TEMP/upstream-proto.rs"
+          git show "$upstream:server/lib/src/constants/mod.rs" > "$RUNNER_TEMP/upstream-constants.rs"
           echo "UPSTREAM_REVISION=$upstream" >> "$GITHUB_ENV"
           echo "Comparing with Kanidm $upstream"
       - name: Check canonical UUIDs, syntax IDs, namespace and registry
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           args=()
           if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:scripts/kubidm-uuid-registry.json" 2>/dev/null; then
@@ -39,20 +42,39 @@ jobs:
             args+=(--previous-registry "$RUNNER_TEMP/previous-registry.json")
           fi
           python3 scripts/check-kanidm-uuids.py "$RUNNER_TEMP/kanidm-uuids.rs" --upstream-value "$RUNNER_TEMP/kanidm-value.rs" --upstream-revision "$UPSTREAM_REVISION" "${args[@]}"
-      - name: Check persisted type declarations
-        run: python3 scripts/check-storage-contract.py "$RUNNER_TEMP/upstream-storage" --upstream-value "$RUNNER_TEMP/kanidm-value.rs" --upstream-proto "$RUNNER_TEMP/upstream-proto.rs"
+      - name: Check persisted declarations, version constants and sqlite layout
+        run: |
+          python3 scripts/check-storage-contract.py "$RUNNER_TEMP/upstream-storage" \
+            --upstream-value "$RUNNER_TEMP/kanidm-value.rs" \
+            --upstream-proto "$RUNNER_TEMP/upstream-proto.rs" \
+            --upstream-constants "$RUNNER_TEMP/upstream-constants.rs" \
+            --upstream-sqlite "$RUNNER_TEMP/upstream-storage/idl_sqlite.rs"
       - name: Test guard failure modes
         run: |
           python3 scripts/test-check-kanidm-uuids.py
           python3 scripts/test-check-storage-contract.py
+          python3 scripts/test-check-storage-backup-identity.py
   database-migration:
+    name: database-migration (${{ matrix.leg }})
     needs: uuid-parity
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
-        source: [merged, merged-stable, v1.12.2]
+        include:
+          # Actual merged upstream revision, developer and release-shaped builds.
+          - leg: merged
+            source: merged
+          - leg: merged-stable
+            source: merged-stable
+          # Previous stable series.
+          - leg: v1.12.4
+            source: v1.12.4
+          # Older series: latest 1.11.x, upgraded by upstream v1.12.4, then Kubidm.
+          - leg: v1.11-via-v1.12.4
+            source: v1.11
+            intermediate: v1.12.4
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -71,25 +93,50 @@ jobs:
       - name: Build original upstream binaries
         env:
           SOURCE: ${{ matrix.source }}
+          INTERMEDIATE: ${{ matrix.intermediate }}
         run: |
-          if [[ "$SOURCE" == merged* ]]; then
-            git fetch --no-tags https://github.com/kanidm/kanidm.git master
-            rev="$(git merge-base HEAD FETCH_HEAD)"
-          else
-            git fetch --no-tags https://github.com/kanidm/kanidm.git "refs/tags/$SOURCE"
-            rev="$(git rev-parse FETCH_HEAD^{commit})"
-          fi
-          git worktree add --detach "$RUNNER_TEMP/upstream" "$rev"
-          (
-            cd "$RUNNER_TEMP/upstream"
-            if [ "$SOURCE" = merged-stable ]; then
-              python3 "$GITHUB_WORKSPACE/scripts/compat-release-shape.py"
+          upstream=https://github.com/kanidm/kanidm.git
+          # build <ref> <output dir>
+          build() {
+            local ref="$1" out="$2" rev src
+            if [[ "$ref" == merged* ]]; then
+              git fetch --no-tags "$upstream" master
+              rev="$(git merge-base HEAD FETCH_HEAD)"
+            else
+              if [[ "$ref" =~ ^v[0-9]+\.[0-9]+$ ]]; then
+                # A series: use its latest patch release.
+                ref="$(git ls-remote --tags --refs "$upstream" "refs/tags/$ref.*" |
+                  sed 's|.*refs/tags/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+                test -n "$ref"
+              fi
+              git fetch --no-tags "$upstream" "refs/tags/$ref"
+              rev="$(git rev-parse "FETCH_HEAD^{commit}")"
             fi
-            CARGO_TARGET_DIR="$RUNNER_TEMP/upstream-target" cargo build --locked --bin kanidm --bin kanidmd
-          )
-          mkdir -p "$RUNNER_TEMP/source-bin"
-          cp "$RUNNER_TEMP/upstream-target/debug/kanidm" "$RUNNER_TEMP/upstream-target/debug/kanidmd" "$RUNNER_TEMP/source-bin/"
-          rm -rf "$RUNNER_TEMP/upstream-target"
+            echo "Building Kanidm $ref ($rev) into $out"
+            echo "$ref $rev" >> "$RUNNER_TEMP/upstream-revisions.txt"
+            # Keep one worktree per build: developer-profile binaries serve the
+            # web UI assets from their source tree, so it must outlive the build.
+            src="$out-src"
+            git worktree add --detach "$src" "$rev"
+            (
+              cd "$src"
+              if [ "$ref" = merged-stable ]; then
+                python3 "$GITHUB_WORKSPACE/scripts/compat-release-shape.py"
+              fi
+              # Released tags predate lints added to the current stable toolchain.
+              if [[ "$ref" != merged* ]]; then
+                export RUSTFLAGS="--cap-lints=warn"
+              fi
+              CARGO_TARGET_DIR="$RUNNER_TEMP/upstream-target" cargo build --locked --bin kanidm --bin kanidmd
+            )
+            mkdir -p "$out"
+            cp "$RUNNER_TEMP/upstream-target/debug/kanidm" "$RUNNER_TEMP/upstream-target/debug/kanidmd" "$out/"
+            rm -rf "$RUNNER_TEMP/upstream-target"
+          }
+          build "$SOURCE" "$RUNNER_TEMP/source-bin"
+          if [ -n "$INTERMEDIATE" ]; then
+            build "$INTERMEDIATE" "$RUNNER_TEMP/intermediate-bin"
+          fi
       # Build both sides without the dev suffix to exercise the real release
       # initialization path. Never hand-edit replication metadata in a fixture.
       - name: Prepare release-shaped fork build
@@ -102,20 +149,40 @@ jobs:
       - name: Migrate actual upstream database and backup
         env:
           SOURCE: ${{ matrix.source }}
+          INTERMEDIATE: ${{ matrix.intermediate }}
+          COMPAT_ARTIFACT_DIR: ${{ runner.temp }}/compat-artifacts
         run: |
+          args=()
+          if [ -n "$INTERMEDIATE" ]; then
+            args+=("$RUNNER_TEMP/intermediate-bin/kanidmd")
+          fi
           bash scripts/test-kanidm-storage-compatibility.sh \
             "$RUNNER_TEMP/source-bin/kanidmd" "$RUNNER_TEMP/source-bin/kanidm" \
             "$PWD/target/debug/kubidmd" "$PWD/target/debug/kubidm" "$SOURCE" \
-            "$PWD/target/debug/examples/storage_compatibility_credentials"
+            "$PWD/target/debug/examples/storage_compatibility_credentials" "${args[@]}"
+      # Throwaway CI fixture only: the databases hold test credentials and keys.
+      - name: Upload generated databases and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: storage-compatibility-${{ matrix.leg }}
+          path: |
+            ${{ runner.temp }}/compat-artifacts
+            ${{ runner.temp }}/upstream-revisions.txt
+          if-no-files-found: warn
+          retention-days: 14
   compatibility-required:
     if: always()
     needs: [uuid-parity, database-migration]
     runs-on: ubuntu-latest
     steps:
+      # A matrix result is success only if every leg succeeded; skipped,
+      # cancelled or failed legs (or a skipped job) fail this required check.
       - name: Fail unless all compatibility jobs passed
         env:
           STATIC_RESULT: ${{ needs.uuid-parity.result }}
           MIGRATION_RESULT: ${{ needs.database-migration.result }}
         run: |
+          echo "uuid-parity: $STATIC_RESULT, database-migration: $MIGRATION_RESULT"
           test "$STATIC_RESULT" = success
           test "$MIGRATION_RESULT" = success

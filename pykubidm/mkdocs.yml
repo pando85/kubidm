@@ -12,7 +12,7 @@ theme:
     - yaml
 
 repo_name: "kubidm/kubidm"
-repo_url: "https://github.com/kubidm/kubidm"
+repo_url: "https://github.com/pando85/kubidm"
 
 plugins:
   - search:

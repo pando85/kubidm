@@ -1,0 +1,16 @@
+[package]
+name = "kubidm_legacy_env"
+description = "Kubidm support for legacy KANIDM_* environment variables"
+version = { workspace = true }
+authors = { workspace = true }
+rust-version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+
+[lib]
+test = true
+doctest = false
+
+[dependencies]
+tracing = { workspace = true }

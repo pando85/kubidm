@@ -125,13 +125,13 @@ This is a "last resort" and we don't really recommend this for day to day usage.
 ```bash
 echo '{}' > ~/.cache/kubidm_tokens
 chmod 666 ~/.cache/kubidm_tokens
-docker pull kubidm/tools:latest
+docker pull ghcr.io/pando85/kubidm-tools:latest
 docker run --rm -i -t \
     --network host \
     --mount "type=bind,src=/etc/kubidm/config,target=/data/config:ro" \
     --mount "type=bind,src=$HOME/.config/kubidm,target=/root/.config/kubidm" \
     --mount "type=bind,src=$HOME/.cache/kubidm_tokens,target=/root/.cache/kubidm_tokens" \
-    kubidm/tools:latest \
+    ghcr.io/pando85/kubidm-tools:latest \
     /sbin/kubidm --help
 ```
 

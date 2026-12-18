@@ -11,7 +11,7 @@ The only thing you'll need for this is Docker, Podman, or a compatible container
 ## Get the software
 
 ```bash
-docker pull docker.io/kubidm/server:latest
+docker pull ghcr.io/pando85/kubidmd:latest
 ```
 
 ## Create your configuration
@@ -34,7 +34,7 @@ docker create --name kubidmd \
   -p '443:8443' \
   -p '636:3636' \
   -v kubidmd:/data \
-  docker.io/kubidm/server:latest
+  ghcr.io/pando85/kubidmd:latest
 ```
 
 ## Copy the configuration to the container
@@ -47,7 +47,7 @@ docker cp server.toml kubidmd:/data/server.toml
 
 ```bash
 docker run --rm -i -t -v kubidmd:/data \
-  docker.io/kubidm/server:latest \
+  ghcr.io/pando85/kubidmd:latest \
   kubidmd cert-generate
 ```
 

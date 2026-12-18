@@ -53,7 +53,9 @@ FROM repos AS final
 
 ARG RADIUS_USER=radiusd
 EXPOSE 1812 1813
-ENV KUBIDM_CONFIG_FILE="/data/radius.toml"
+# Same variable and default as the upstream kanidm/radius image, so an operator
+# override of KANIDM_CONFIG_FILE (or KUBIDM_CONFIG_FILE, which wins) still applies.
+ENV KANIDM_CONFIG_FILE="/data/radius.toml"
 
 RUN --mount=type=cache,id=zypp,target=/var/cache/zypp,sharing=locked \
     for i in 1 2 3; do \

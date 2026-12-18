@@ -191,11 +191,11 @@ To get started, you'll need to fork or branch, and we'll merge based on pull req
 Kubidm is (largely) a monorepo. This can be checked out with:
 
 ```bash
-git clone https://github.com/kubidm/kubidm.git
+git clone https://github.com/pando85/kubidm.git
 cd kubidm
 ```
 
-Other supporting projects can be found on the [project github](https://github.com/kubidm)
+Other supporting projects can be found on the [project github](https://github.com/pando85/kubidm)
 
 If you are forking, then fork in GitHub and then add your remote.
 
@@ -429,10 +429,10 @@ An example command for pulling and running the RADIUS container is below. You'll
 [authenticate with the GitHub container registry first](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry).
 
 ```bash
-docker pull ghcr.io/kubidm/radius:devel
+docker pull ghcr.io/pando85/radius:devel
 docker run --rm -it \
     -v $(pwd)/radius.toml:/data/radius.toml \
-    ghcr.io/kubidm/radius:devel
+    ghcr.io/pando85/radius:devel
 ```
 
 This assumes you have a `kubidm` client configuration file in the current working directory.

@@ -1,0 +1,66 @@
+---
+name: Push, sign and attest OCI image
+description: >-
+  Pushes an OCI layout tarball built by docker buildx to a registry with retries, signs the
+  pushed digest with cosign (keyless, GitHub OIDC) and publishes a GitHub build provenance
+  attestation for it. The calling job needs `packages: write`, `id-token: write` and
+  `attestations: write`, and must only run on trusted push events.
+
+inputs:
+  archive:
+    description: Path to the OCI layout tarball (`docker buildx build --output type=oci`).
+    required: true
+  image:
+    description: Image name without tag, for example `ghcr.io/pando85/kubidmd`.
+    required: true
+  tags:
+    description: Newline, comma or space separated list of tags (or full `image:tag` references).
+    required: true
+  github-token:
+    description: Token used to log in to GHCR and to publish the attestation.
+    required: true
+
+outputs:
+  digest:
+    description: Digest of the pushed image index.
+    value: ${{ steps.push.outputs.digest }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up ORAS
+      uses: oras-project/setup-oras@v2
+    - name: Install cosign
+      uses: sigstore/cosign-installer@v4
+    # Docker won't directly import OCI images and keep their multi-arch features, but ORAS will:
+    # https://oras.land/docs/commands/oras_copy
+    - name: Push image
+      id: push
+      shell: bash
+      env:
+        ARCHIVE: ${{ inputs.archive }}
+        IMAGE: ${{ inputs.image }}
+        TAGS: ${{ inputs.tags }}
+        REGISTRY_USERNAME: ${{ github.actor }}
+        REGISTRY_PASSWORD: ${{ inputs.github-token }}
+      run: "${GITHUB_ACTION_PATH}/push.sh"
+    - name: Sign image (cosign keyless)
+      shell: bash
+      env:
+        IMAGE_REF: ${{ inputs.image }}@${{ steps.push.outputs.digest }}
+      run: |
+        for attempt in 1 2 3 4; do
+          if cosign sign --yes "${IMAGE_REF}"; then
+            exit 0
+          fi
+          echo "::warning::cosign sign attempt ${attempt} failed, retrying"
+          sleep $((attempt * 15))
+        done
+        exit 1
+    - name: Attest build provenance
+      uses: actions/attest-build-provenance@v4
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ steps.push.outputs.digest }}
+        push-to-registry: true
+        github-token: ${{ inputs.github-token }}

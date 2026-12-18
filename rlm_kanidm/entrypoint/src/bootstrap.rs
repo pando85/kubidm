@@ -10,6 +10,18 @@ use std::{
 };
 
 const CONTAINER_CONFIG_FILE_PATH: &str = "/data/radius.toml";
+/// Search order after the explicit/container path, compatible with the upstream
+/// Kanidm python RADIUS image (`kanidm.radius.CONFIG_PATHS`).
+const USER_CONFIG_FILE_PATH: &str = ".config/radius.toml";
+const SYSTEM_CONFIG_FILE_PATHS: [&str; 3] = [
+    "/etc/kubidm/radius.toml",
+    // Upstream Kanidm locations.
+    "/etc/kanidm/radius.toml",
+    "/data/kanidm",
+];
+/// Exported to FreeRADIUS so that the rlm_kanidm module (`mods-available/kanidm_rust`)
+/// reads the same configuration file that was resolved here.
+const MODULE_CONFIG_ENV: &str = "KUBIDM_RLM_CONFIG";
 
 const CLIENTS_CONF_PATH_DEST: &str = "/etc/raddb/clients.conf";
 const CA_DIR_PATH: &str = "/etc/raddb/certs";
@@ -197,7 +209,39 @@ fn write_server_pem<I: Read, O: Write>(
     Ok(())
 }
 
-fn exec_radiusd(debug: bool) -> Result<()> {
+/// Candidate configuration files, in priority order: the explicit path (from
+/// `--config` / `KUBIDM_RLM_CONFIG` / legacy `KANIDM_RLM_CONFIG`) or
+/// `/data/radius.toml`, then `~/.config/radius.toml`, `/etc/kubidm/radius.toml`
+/// and the upstream Kanidm locations `/etc/kanidm/radius.toml` and `/data/kanidm`.
+pub fn config_path_candidates(config_override: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut candidates = vec![config_override
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(CONTAINER_CONFIG_FILE_PATH))];
+    if let Some(home) = home {
+        candidates.push(home.join(USER_CONFIG_FILE_PATH));
+    }
+    candidates.extend(SYSTEM_CONFIG_FILE_PATHS.iter().map(PathBuf::from));
+    candidates
+}
+
+/// Returns the first existing candidate, like the upstream Kanidm RADIUS image.
+pub fn resolve_config_path<F>(
+    config_override: Option<&Path>,
+    home: Option<&Path>,
+    is_file: F,
+) -> Result<PathBuf>
+where
+    F: Fn(&Path) -> bool,
+{
+    let candidates = config_path_candidates(config_override, home);
+    candidates
+        .iter()
+        .find(|candidate| is_file(candidate))
+        .cloned()
+        .ok_or_else(|| anyhow!("failed to find configuration file in {candidates:?}"))
+}
+
+fn exec_radiusd(debug: bool, config_path: &Path) -> Result<()> {
     let args = if debug {
         vec![OsString::from("-X")]
     } else {
@@ -210,15 +254,20 @@ fn exec_radiusd(debug: bool) -> Result<()> {
 
     // NOTE: Command.exec() *does not* return if it succeeds. This
     // is why there is no good path - only an error one.
-    let err = Command::new(FREERADIUS_EXEC).args(&args).exec();
+    let err = Command::new(FREERADIUS_EXEC)
+        .args(&args)
+        .env(MODULE_CONFIG_ENV, config_path)
+        .exec();
 
     Err(anyhow!("failed to exec {FREERADIUS_EXEC}: {err}",))
 }
 
 pub fn run(config_override: Option<&Path>, debug: bool) -> Result<()> {
-    let config_path = config_override.unwrap_or(CONTAINER_CONFIG_FILE_PATH.as_ref());
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let config_path = resolve_config_path(config_override, home.as_deref(), Path::is_file)?;
+    eprintln!("Using configuration file {}", config_path.display());
 
-    let config = load_radius_config(config_path)?;
+    let config = load_radius_config(&config_path)?;
     let layout = BootstrapLayout::default();
 
     let mut clients_conf_dest = fs::File::create(&layout.clients_conf_dest)?;
@@ -240,7 +289,7 @@ pub fn run(config_override: Option<&Path>, debug: bool) -> Result<()> {
     }
 
     eprintln!("Configuration set up, starting FreeRADIUS");
-    exec_radiusd(debug)
+    exec_radiusd(debug, &config_path)
 }
 
 #[cfg(test)]
@@ -269,6 +318,85 @@ mod tests {
         assert!(rendered.contains("client localhost {"));
         assert!(rendered.contains("require_message_authenticator = yes"));
         assert!(rendered.contains("proto = *"));
+    }
+
+    #[test]
+    fn config_path_defaults_to_container_path() {
+        let resolved = resolve_config_path(None, Some(Path::new("/home/radiusd")), |_| true)
+            .expect("config path");
+        assert_eq!(resolved, PathBuf::from("/data/radius.toml"));
+    }
+
+    #[test]
+    fn config_path_prefers_explicit_override() {
+        let resolved = resolve_config_path(Some(Path::new("/srv/radius.toml")), None, |_| true)
+            .expect("config path");
+        assert_eq!(resolved, PathBuf::from("/srv/radius.toml"));
+    }
+
+    #[test]
+    fn config_path_falls_back_like_upstream_kanidm() {
+        let home = Some(Path::new("/home/radiusd"));
+        for expected in [
+            "/home/radiusd/.config/radius.toml",
+            "/etc/kubidm/radius.toml",
+            "/etc/kanidm/radius.toml",
+            "/data/kanidm",
+        ] {
+            let resolved = resolve_config_path(Some(Path::new("/missing.toml")), home, |p| {
+                p == Path::new(expected)
+            })
+            .expect("config path");
+            assert_eq!(resolved, PathBuf::from(expected));
+        }
+    }
+
+    #[test]
+    fn config_path_kubidm_system_path_wins_over_kanidm() {
+        let resolved = resolve_config_path(None, None, |p| {
+            p == Path::new("/etc/kubidm/radius.toml") || p == Path::new("/etc/kanidm/radius.toml")
+        })
+        .expect("config path");
+        assert_eq!(resolved, PathBuf::from("/etc/kubidm/radius.toml"));
+    }
+
+    #[test]
+    fn config_path_errors_when_nothing_exists() {
+        assert!(resolve_config_path(None, None, |_| false).is_err());
+    }
+
+    #[test]
+    fn upstream_python_radius_config_parses() {
+        // Taken from the upstream Kanidm examples/radius.toml format.
+        let config: KubidmRadiusConfig = toml::from_str(
+            r#"
+uri = "https://idm.example.com"
+auth_token = "token"
+verify_hostnames = true
+verify_certificate = true
+verify_ca = true
+ca_path = "/data/ca.pem"
+connect_timeout = 5
+radius_required_groups = ["radius_access_allowed@idm.example.com"]
+radius_default_vlan = 1
+radius_cert_path = "/data/cert.pem"
+radius_key_path = "/data/key.pem"
+radius_ca_path = "/data/ca.pem"
+
+[[radius_groups]]
+spn = "radius_access_allowed@idm.example.com"
+vlan = 10
+
+[[radius_clients]]
+name = "localhost"
+ipaddr = "127.0.0.1"
+secret = "testing123"
+"#,
+        )
+        .expect("upstream radius config must parse");
+        assert_eq!(config.connect_timeout_secs, 5);
+        assert_eq!(config.radius_groups[0].vlan, Some(10));
+        assert_eq!(config.radius_clients[0].secret, "testing123");
     }
 
     #[test]

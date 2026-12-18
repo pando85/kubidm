@@ -254,6 +254,7 @@ pub enum Attribute {
     ApprovalOperationDetails,
     ApprovalQuorumSnapshot,
     ApprovalRecordRequest,
+    KubidmExtensionLevel,
 
     #[cfg(any(debug_assertions, test, feature = "test"))]
     NonExist,
@@ -572,6 +573,7 @@ impl Attribute {
             Attribute::ApprovalOperationDetails => ATTR_APPROVAL_OPERATION_DETAILS,
             Attribute::ApprovalQuorumSnapshot => ATTR_APPROVAL_QUORUM_SNAPSHOT,
             Attribute::ApprovalRecordRequest => ATTR_APPROVAL_RECORD_REQUEST,
+            Attribute::KubidmExtensionLevel => ATTR_KUBIDM_EXTENSION_LEVEL,
 
             #[cfg(any(debug_assertions, test, feature = "test"))]
             Attribute::NonExist => TEST_ATTR_NON_EXIST,
@@ -843,6 +845,7 @@ impl Attribute {
             ATTR_APPROVAL_OPERATION_DETAILS => Attribute::ApprovalOperationDetails,
             ATTR_APPROVAL_QUORUM_SNAPSHOT => Attribute::ApprovalQuorumSnapshot,
             ATTR_APPROVAL_RECORD_REQUEST => Attribute::ApprovalRecordRequest,
+            ATTR_KUBIDM_EXTENSION_LEVEL => Attribute::KubidmExtensionLevel,
 
             #[cfg(any(debug_assertions, test, feature = "test"))]
             TEST_ATTR_NON_EXIST => Attribute::NonExist,

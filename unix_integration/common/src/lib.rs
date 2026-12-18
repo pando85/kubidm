@@ -24,6 +24,8 @@ pub mod client_sync;
 #[cfg(target_family = "unix")]
 pub mod constants;
 #[cfg(target_family = "unix")]
+pub mod legacy;
+#[cfg(target_family = "unix")]
 pub mod unix_config;
 #[cfg(target_family = "unix")]
 pub mod unix_passwd;

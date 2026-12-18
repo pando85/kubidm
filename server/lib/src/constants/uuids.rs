@@ -510,6 +510,15 @@ pub const UUID_IDM_DELEGATED_HELPDESK: Uuid = uuid!("00000000-0000-0000-0000-000
 pub const UUID_IDM_DELEGATED_USER_ADMIN: Uuid = uuid!("00000000-0000-0000-0000-00004b550038");
 pub const UUID_IDM_DELEGATED_GROUP_ADMIN: Uuid = uuid!("00000000-0000-0000-0000-00004b550039");
 
+// Kubidm extension migration marker (see book/src/kanidm-compatibility.md). The
+// entry records the fork extension level independently of the upstream domain and
+// patch levels.
+pub const UUID_KUBIDM_EXTENSION_INFO: Uuid = uuid!("00000000-0000-0000-0000-00004b55003d");
+pub const UUID_SCHEMA_ATTR_KUBIDM_EXTENSION_LEVEL: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b55003e");
+pub const UUID_SCHEMA_CLASS_KUBIDM_EXTENSION_INFO: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b55003f");
+
 // =====
 // Incorrectly name spaced.
 pub const UUID_SCHEMA_ATTR_OAUTH2_DEVICE_FLOW_ENABLE: Uuid =

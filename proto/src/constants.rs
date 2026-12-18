@@ -267,6 +267,8 @@ pub const ATTR_APPROVAL_EXPIRES: &str = "approval_expires";
 pub const ATTR_APPROVAL_OPERATION_DETAILS: &str = "approval_operation_details";
 pub const ATTR_APPROVAL_QUORUM_SNAPSHOT: &str = "approval_quorum_snapshot";
 pub const ATTR_APPROVAL_RECORD_REQUEST: &str = "approval_record_request";
+/// Kubidm: the level of the fork extension migrations applied to this database.
+pub const ATTR_KUBIDM_EXTENSION_LEVEL: &str = "kubidm_extension_level";
 pub const ATTR_SSH_PUBLICKEY: &str = "ssh_publickey";
 pub const ATTR_SYNC_ALLOWED: &str = "sync_allowed";
 pub const ATTR_SYNC_CLASS: &str = "sync_class";
@@ -352,6 +354,15 @@ pub const KOPID: &str = "X-KUBIDM-OPID";
 /// HTTP Header containing the Kubidm server version
 pub const KVERSION: &str = "X-KUBIDM-VERSION";
 
+/// Legacy (upstream Kanidm) name of [`KSESSIONID`]. The server accepts it on
+/// requests and emits it on responses so that upstream Kanidm clients keep
+/// working (drop-in compatibility). Never remove.
+pub const KSESSIONID_LEGACY: &str = "X-KANIDM-AUTH-SESSION-ID";
+/// Legacy (upstream Kanidm) name of [`KOPID`]. Emitted alongside [`KOPID`].
+pub const KOPID_LEGACY: &str = "X-KANIDM-OPID";
+/// Legacy (upstream Kanidm) name of [`KVERSION`]. Emitted alongside [`KVERSION`].
+pub const KVERSION_LEGACY: &str = "X-KANIDM-VERSION";
+
 /// X-Forwarded-For header
 pub const X_FORWARDED_FOR: &str = "x-forwarded-for";
 
@@ -428,3 +439,4 @@ pub const ENTRYCLASS_KEY_OBJECT_INTERNAL: &str = "key_object_internal";
 pub const ENTRYCLASS_APPROVAL_POLICY: &str = "approval_policy";
 pub const ENTRYCLASS_APPROVAL_REQUEST: &str = "approval_request";
 pub const ENTRYCLASS_APPROVAL_DECISION_RECORD: &str = "approval_decision_record";
+pub const ENTRYCLASS_KUBIDM_EXTENSION_INFO: &str = "kubidm_extension_info";

@@ -1,10 +1,14 @@
 # Don't set the cpu_flags to autodetect for this platform
 # cpu_flags = "none"
-server_admin_bind_path = "/data/kubidmd.sock"
+# Upstream Kanidm container defaults are kept on purpose: the image is a drop-in
+# replacement for kanidm/server, so tooling that shares the /data volume with an
+# upstream image (or expects its admin socket) finds it at the same path.
+server_admin_bind_path = "/data/kanidmd.sock"
 server_ui_pkg_path = "/hpkg"
 server_config_path = "/data/server.toml"
 server_migration_path = "/data/migrations.d"
 client_config_path = "/data/config"
 resolver_config_path = "/data/unixd"
-resolver_service_account_token_path = "/data/kubidm-token"
+# Upstream Kanidm container default, kept for drop-in compatibility.
+resolver_service_account_token_path = "/data/kanidm-token"
 resolver_unix_shell_path = "/bin/false"

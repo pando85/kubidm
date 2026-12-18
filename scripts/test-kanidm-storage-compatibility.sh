@@ -8,6 +8,11 @@ fork_daemon="$3"
 fork_cli="$4"
 source_kind="$5"
 credential_probe="$6"
+# Optional: a newer upstream daemon that first upgrades the source database, for
+# migration paths that upstream only supports through an intermediate release.
+intermediate_daemon="${7:-}"
+# Optional: keep the generated databases, backups and logs (test credentials only).
+artifact_dir="${COMPAT_ARTIFACT_DIR:-}"
 work="$(mktemp -d)"
 pid=""
 probe_pid=""
@@ -20,6 +25,11 @@ cleanup() {
         kill "$probe_pid" 2>/dev/null || true
         wait "$probe_pid" 2>/dev/null || true
     fi
+    if [ -n "$artifact_dir" ]; then
+        mkdir -p "$artifact_dir"
+        (cd "$work" && find . -maxdepth 2 \( -name '*.json' -o -name '*.log' -o -name '*.db' \) \
+            -not -path './home.*' -exec cp --parents -t "$artifact_dir" {} +) || true
+    fi
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -27,13 +37,13 @@ trap 'echo "Compatibility test failed at line $LINENO" >&2; if [ -f "$work/serve
 umask 077
 
 config() {
-    local variant="$1"
-    mkdir -p "$work/$variant"
+    db_variant="$1"
+    mkdir -p "$work/$db_variant"
     cat > "$work/server.toml" <<EOF
 version = "2"
 bindaddress = "127.0.0.1:8443"
 db_fs_type = "zfs"
-db_path = "$work/$variant/idm.db"
+db_path = "$work/$db_variant/idm.db"
 tls_chain = "$work/chain.pem"
 tls_key = "$work/key.pem"
 adminbindpath = "$work/admin.sock"
@@ -61,11 +71,12 @@ export KUBIDM_CA_PATH="$ca"
 
 start() {
     local daemon="$1"
-    "$daemon" server > "$work/server.log" 2>&1 &
+    echo "=== $(basename "$daemon") server: $db_variant" >> "$work/server.log"
+    "$daemon" server >> "$work/server.log" 2>&1 &
     pid=$!
     for _ in $(seq 1 60); do
         if ! kill -0 "$pid" 2>/dev/null; then
-            cat "$work/server.log" >&2
+            tail -n 200 "$work/server.log" >&2
             return 1
         fi
         if curl --cacert "$ca" -fsS "$KANIDM_URL/status" >/dev/null 2>&1; then
@@ -73,7 +84,7 @@ start() {
         fi
         sleep 1
     done
-    cat "$work/server.log" >&2
+    tail -n 200 "$work/server.log" >&2
     return 1
 }
 stop() {
@@ -82,7 +93,7 @@ stop() {
     wait "$pid" || status=$?
     pid=""
     if [ "$status" -ne 0 ] && [ "$status" -ne 143 ]; then
-        cat "$work/server.log" >&2
+        tail -n 200 "$work/server.log" >&2
         return "$status"
     fi
 }
@@ -127,6 +138,45 @@ check_fixture() {
         jq -e --arg uuid "$approval_uuid" '.attrs.uuid[0] == $uuid' >/dev/null
     probe_command "$variant"
 }
+# Upgrade the current variant with the intermediate upstream release, if any.
+intermediate_upgrade() {
+    if [ -n "$intermediate_daemon" ]; then
+        echo "Upgrading with intermediate upstream release"
+        start "$intermediate_daemon"
+        stop
+    fi
+}
+reject_invalid_levels() {
+    # Exercise production (not cfg(test)) skip/downgrade checks. An incompatible
+    # domain must be rejected before replacing the already working destination.
+    local base="$1" domain_level invalid_level expected_error
+    domain_level="$(jq -er --arg uuid "$domain_uuid" '.entries[].ent.V3.attrs | select(.uuid.US == $uuid) | .version.UI[0]' "$base")"
+    for direction in future skip; do
+        if [ "$direction" = future ]; then
+            invalid_level=$((domain_level + 1))
+            expected_error='MG0010DowngradeNotAllowed|downgrade which is NOT SUPPORTED'
+        else
+            invalid_level=$((domain_level - 2))
+            expected_error='MG0008SkipUpgradeAttempted|skip update which is NOT SUPPORTED'
+        fi
+        jq --arg uuid "$domain_uuid" --argjson level "$invalid_level" '(.entries[].ent.V3.attrs | select(.uuid.US == $uuid) | .version.UI) = [$level]' \
+            "$base" > "$work/$direction.json"
+        if "$fork_daemon" database restore "$work/$direction.json" >"$work/$direction.log" 2>&1; then
+            echo "Unexpected acceptance of $direction domain level $invalid_level" >&2
+            exit 1
+        fi
+        if ! grep -Eiq "$expected_error" "$work/$direction.log"; then
+            echo "Unexpected rejection reason for $direction domain level $invalid_level" >&2
+            cat "$work/$direction.log" >&2
+            exit 1
+        fi
+        echo "Rejected $direction domain level $invalid_level as expected"
+        start "$fork_daemon"
+        check_fixture rejected
+        stop
+    done
+}
+domain_uuid="$(grep -oP 'pub const UUID_DOMAIN_INFO: Uuid = uuid!\("\K[0-9a-f-]+' server/lib/src/constants/uuids.rs)"
 
 echo "Creating original upstream fixture ($source_kind)"
 start "$upstream_daemon"
@@ -161,11 +211,25 @@ test -s "$work/upstream.json"
 sha256sum "$work/upstream.json" > "$work/source.sha256"
 mkdir "$work/copied"
 cp -a "$work/upstream/." "$work/copied/"
-echo "Migrating copied upstream database"
 config copied
+intermediate_upgrade
+# The newest upstream state the fork starts from: identity is compared to it.
+baseline="$work/upstream.json"
+if [ -n "$intermediate_daemon" ]; then
+    "$intermediate_daemon" database backup "$work/intermediate.json" --compression nocompression
+    baseline="$work/intermediate.json"
+fi
+echo "Migrating copied upstream database"
 start "$fork_daemon"
 check_fixture copied
 stop
+"$fork_daemon" database backup "$work/converted.json" --compression nocompression
+# A restart alone (no client activity, which updates sessions) must not change data.
+start "$fork_daemon"
+stop
+"$fork_daemon" database backup "$work/restarted.json" --compression nocompression
+python3 scripts/check-storage-backup-identity.py --upstream "$baseline" \
+    --fork "$work/converted.json" --restarted "$work/restarted.json"
 start "$fork_daemon"
 check_fixture restarted
 stop
@@ -178,6 +242,7 @@ if [[ "$source_kind" == merged* ]]; then
     "$fork_daemon" database restore "$work/upstream.json"
 else
     "$upstream_daemon" database restore "$work/upstream.json"
+    intermediate_upgrade
 fi
 start "$fork_daemon"
 check_fixture restored
@@ -186,44 +251,13 @@ if [ "$source_kind" = merged-stable ]; then
     # Both binaries were built with release version metadata. Assert the real
     # upstream fixture is untainted; never change attributes independently of
     # their replication change state.
-    jq -e '[.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | (.domain_development_taint.BO // [false])] == [[false]]' "$work/upstream.json" >/dev/null
+    jq -e --arg uuid "$domain_uuid" '[.entries[].ent.V3.attrs | select(.uuid.US == $uuid) | (.domain_development_taint.BO // [false])] == [[false]]' "$work/upstream.json" >/dev/null
     echo "Testing same-domain bootstrap without development taint"
     config untainted
     "$fork_daemon" database restore "$work/upstream.json"
     start "$fork_daemon"
     check_fixture untainted
     stop
-
-    # Exercise production (not cfg(test)) skip/downgrade checks with the
-    # exact upstream fixture. An incompatible domain must be rejected before
-    # replacing the already working destination database.
-    domain_level="$(jq -er '.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .version.UI[0]' "$work/upstream.json")"
-    for direction in future skip; do
-        if [ "$direction" = future ]; then
-            invalid_level=$((domain_level + 1))
-            expected_error='MG0010DowngradeNotAllowed|downgrade which is NOT SUPPORTED'
-        else
-            invalid_level=$((domain_level - 2))
-            expected_error='MG0008SkipUpgradeAttempted|skip update which is NOT SUPPORTED'
-        fi
-        jq --argjson level "$invalid_level" '(.entries[].ent.V3.attrs | select(.uuid.US == "00000000-0000-0000-0000-ffffff000025") | .version.UI) = [$level]' \
-            "$work/upstream.json" > "$work/$direction.json"
-        config untainted
-        if "$fork_daemon" database restore "$work/$direction.json" >"$work/$direction.log" 2>&1; then
-            echo "Unexpected acceptance of $direction domain level $invalid_level" >&2
-            exit 1
-        fi
-        if ! grep -Eiq "$expected_error" "$work/$direction.log"; then
-            echo "Unexpected rejection reason for $direction domain level $invalid_level" >&2
-            cat "$work/$direction.log" >&2
-            exit 1
-        fi
-        echo "Rejected $direction domain level $invalid_level as expected"
-        start "$fork_daemon"
-        check_fixture rejected
-        stop
-    done
-    config untainted
 fi
 "$fork_daemon" database backup "$work/fork.json" --compression nocompression
 "$fork_daemon" database verify-backup "$work/fork.json" --level full
@@ -233,6 +267,12 @@ config roundtrip
 start "$fork_daemon"
 check_fixture roundtrip
 stop
+# Matching-series legs use the exact upstream fixture; older legs the converted one.
+if [[ "$source_kind" == merged* ]]; then
+    reject_invalid_levels "$work/upstream.json"
+else
+    reject_invalid_levels "$work/fork.json"
+fi
 
 # A structurally valid but incompatible backup must fail without replacing the
 # existing target. Do not let a successful rejection mask a later data loss.

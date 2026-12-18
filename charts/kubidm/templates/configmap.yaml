@@ -1,0 +1,36 @@
+{{- include "kubidm.validate" . }}
+{{- if include "kubidm.generateConfig" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kubidm.configMapName" . }}
+  labels:
+    {{- include "kubidm.labels" . | nindent 4 }}
+data:
+  server.toml: |
+    version = "2"
+    bindaddress = "0.0.0.0:{{ .Values.service.httpsPort }}"
+    {{- if .Values.ldap.enabled }}
+    ldapbindaddress = "0.0.0.0:{{ .Values.service.ldapsPort }}"
+    {{- end }}
+    db_path = {{ .Values.config.dbPath | quote }}
+    {{- with .Values.config.dbFsType }}
+    db_fs_type = {{ . | quote }}
+    {{- end }}
+    tls_chain = "/tls/tls.crt"
+    tls_key = "/tls/tls.key"
+    log_level = {{ .Values.config.logLevel | quote }}
+    domain = {{ required "domain is required" .Values.domain | quote }}
+    origin = {{ include "kubidm.origin" . | quote }}
+    {{- if .Values.config.onlineBackup.enabled }}
+
+    [online_backup]
+    path = {{ .Values.config.onlineBackup.path | quote }}
+    schedule = {{ .Values.config.onlineBackup.schedule | quote }}
+    versions = {{ int .Values.config.onlineBackup.versions }}
+    {{- end }}
+    {{- with .Values.config.extra }}
+    {{ "" }}
+    {{- . | trim | nindent 4 }}
+    {{- end }}
+{{- end }}

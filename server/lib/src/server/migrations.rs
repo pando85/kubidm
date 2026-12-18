@@ -69,6 +69,22 @@ impl QueryServer {
             return Err(OperationError::MG0008SkipUpgradeAttempted);
         }
 
+        // Kubidm: likewise refuse a database written by a newer Kubidm extension level
+        // before any migration runs. The level is independent of the domain level.
+        let db_extension_level = write_txn.kubidm_extension_level()?;
+        debug!(
+            ?db_extension_level,
+            "Kubidm extension level before migrations"
+        );
+        if db_extension_level > KUBIDM_EXTENSION_TGT_LEVEL {
+            error!(
+                db_extension_level,
+                target_extension_level = KUBIDM_EXTENSION_TGT_LEVEL,
+                "UNABLE TO PROCEED. The database was migrated by a newer Kubidm release, a downgrade is NOT SUPPORTED."
+            );
+            return Err(OperationError::MG0010DowngradeNotAllowed);
+        }
+
         if db_domain_version == DOMAIN_LEVEL_0 {
             // This is here to catch when we increase domain levels but didn't create the migration
             // hooks. If this fails it probably means you need to add another migration hook
@@ -245,32 +261,16 @@ impl QueryServer {
             write_txn.reload()?;
         }
 
-        // Kubidm: an existing upstream database at the target domain level may never
-        // have run the fork's migration batches. Do not require a domain-level bump or
-        // development taint to install our extensions. The approval admins entry is
-        // created in the same transaction as the remaining extension built-ins.
-        if write_txn.get_domain_version() == DOMAIN_TGT_LEVEL
-            && !write_txn.internal_exists_uuid(UUID_IDM_APPROVAL_ADMINS)?
-        {
-            write_txn.internal_migrate_or_create_batch(
-                "initialise Kubidm built-in entries on existing domain",
-                migration_data::dl14::kubidm_builtin_entries()?,
-            )?;
-            write_txn.kubidm_migrate_builtin_acp_batch(
-                "initialise Kubidm built-in access controls on existing domain",
-                migration_data::dl14::kubidm_builtin_access_control_profiles(),
-            )?;
-            // Apply the one upstream ACP that Kubidm extends, without rewriting all
-            // upstream built-ins or user-defined profiles.
-            let acps = migration_data::dl_1_13::phase_7_builtin_access_control_profiles()
-                .into_iter()
-                .filter(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1))
-                .collect();
-            write_txn.kubidm_migrate_builtin_acp_batch(
-                "initialise Kubidm ACP management extension",
-                acps,
-            )?;
-            write_txn.reload()?;
+        // Kubidm: apply the fork's persistent extensions. They are versioned by their own
+        // marker, never by the upstream domain or patch level: a database converted from
+        // upstream at the target domain level runs no domain migration, but must still
+        // receive them, and later extension levels must reach databases that already
+        // have earlier ones. Only tests bootstrap below the target domain level, whose
+        // schema and built-ins the extension levels rely on.
+        if write_txn.get_domain_version() == DOMAIN_TGT_LEVEL {
+            write_txn.kubidm_apply_extension_migrations(db_extension_level)?;
+        } else {
+            debug!("Skipping Kubidm extension migrations below the target domain level");
         }
 
         // Now set the db/domain devel taint flag to match our current release status
@@ -339,6 +339,129 @@ impl QueryServer {
 }
 
 impl QueryServerWriteTransaction<'_> {
+    /// Kubidm: the extension level stored in the database, [KUBIDM_EXTENSION_LEVEL_0] if
+    /// the marker entry does not exist.
+    pub(crate) fn kubidm_extension_level(
+        &mut self,
+    ) -> Result<KubidmExtensionLevel, OperationError> {
+        match self.internal_search_uuid(UUID_KUBIDM_EXTENSION_INFO) {
+            Ok(entry) => match entry.get_ava_single_uint32(Attribute::KubidmExtensionLevel) {
+                Some(level) => Ok(level),
+                None => {
+                    // Schema requires the level, so this can only be damage. Re-running
+                    // every (idempotent) level is the safe repair.
+                    warn!("Kubidm extension marker has no level, treating it as level 0");
+                    Ok(KUBIDM_EXTENSION_LEVEL_0)
+                }
+            },
+            Err(OperationError::NoMatchingEntries) => Ok(KUBIDM_EXTENSION_LEVEL_0),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Kubidm: run, in order, every extension migration above `from_level` up to
+    /// [KUBIDM_EXTENSION_TGT_LEVEL], then record the target level in the marker entry.
+    /// Must run once the domain is at [DOMAIN_TGT_LEVEL], since the levels rely on its
+    /// schema and built-ins. Each level is idempotent: a fresh database, or one that was
+    /// converted before the marker existed, already has some or all of what it adds.
+    #[instrument(level = "info", skip(self))]
+    pub(crate) fn kubidm_apply_extension_migrations(
+        &mut self,
+        from_level: KubidmExtensionLevel,
+    ) -> Result<(), OperationError> {
+        if from_level > KUBIDM_EXTENSION_TGT_LEVEL {
+            error!(
+                from_level,
+                "Refusing to downgrade the Kubidm extension level"
+            );
+            return Err(OperationError::MG0010DowngradeNotAllowed);
+        }
+        if from_level == KUBIDM_EXTENSION_TGT_LEVEL {
+            return Ok(());
+        }
+        if self.get_domain_version() != DOMAIN_TGT_LEVEL {
+            error!(
+                domain_level = self.get_domain_version(),
+                "Kubidm extension migrations require the target domain level"
+            );
+            return Err(OperationError::MG0009InvalidTargetLevelForBootstrap);
+        }
+
+        for level in (from_level + 1)..=KUBIDM_EXTENSION_TGT_LEVEL {
+            match level {
+                KUBIDM_EXTENSION_LEVEL_1 => self.kubidm_migrate_extension_level_1()?,
+                _ => {
+                    error!(
+                        level,
+                        "No migration is defined for this Kubidm extension level"
+                    );
+                    debug_assert!(false);
+                    return Err(OperationError::MG0009InvalidTargetLevelForBootstrap);
+                }
+            }
+            self.kubidm_set_extension_level(level)?;
+            warn!("Kubidm extension level has been raised to {}", level);
+        }
+        self.reload()
+    }
+
+    /// Record `level` in the extension marker entry, creating it if needed.
+    fn kubidm_set_extension_level(
+        &mut self,
+        level: KubidmExtensionLevel,
+    ) -> Result<(), OperationError> {
+        if self.internal_exists_uuid(UUID_KUBIDM_EXTENSION_INFO)? {
+            self.internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(level),
+                ),
+            )
+        } else {
+            self.internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::System.to_value()),
+                (Attribute::Class, EntryClass::KubidmExtensionInfo.to_value()),
+                (Attribute::Uuid, Value::Uuid(UUID_KUBIDM_EXTENSION_INFO)),
+                (
+                    Attribute::Description,
+                    Value::new_utf8s("Kubidm extension migration level.")
+                ),
+                (Attribute::KubidmExtensionLevel, Value::new_uint32(level))
+            )])
+        }
+    }
+
+    /// Kubidm extension level 1: the initial fork built-ins. Domain migrations to 1.11,
+    /// 1.12 and 1.13 install the same set, so this is a no-op for databases that ran one
+    /// of them, and installs it on a database converted from upstream at the target
+    /// domain level.
+    fn kubidm_migrate_extension_level_1(&mut self) -> Result<(), OperationError> {
+        self.internal_migrate_or_create_batch(
+            "kubidm extension level 1 - built-in entries",
+            migration_data::dl14::kubidm_builtin_entries()?,
+        )?;
+        self.kubidm_migrate_builtin_acp_batch(
+            "kubidm extension level 1 - built-in access controls",
+            migration_data::dl14::kubidm_builtin_access_control_profiles(),
+        )?;
+        // Apply the one upstream ACP that Kubidm extends, without rewriting all upstream
+        // built-ins or user-defined profiles. Use the definition of the target domain
+        // level: an upstream sync that raises the target must switch this to the new
+        // level's migration data.
+        const { assert!(DOMAIN_TGT_LEVEL == DOMAIN_LEVEL_1_13) };
+        let acps = migration_data::dl_1_13::phase_7_builtin_access_control_profiles()
+            .into_iter()
+            .filter(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1))
+            .collect();
+        self.kubidm_migrate_builtin_acp_batch(
+            "kubidm extension level 1 - access control management extension",
+            acps,
+        )?;
+        self.reload()
+    }
+
     /// Apply a domain migration `to_level`. Errors if `to_level` is not greater than or equal to
     /// the active level.
     #[instrument(level = "debug", skip(self))]
@@ -2573,5 +2696,270 @@ mod tests {
         // post migration verification.
 
         write_txn.commit().expect("Unable to commit");
+    }
+
+    // ===== Kubidm extension migration marker =====
+
+    /// Restart the server: return to the bootstrap phase, as a fresh process would be,
+    /// and run start up.
+    async fn kubidm_restart(server: &QueryServer, ct: Duration) -> Result<(), OperationError> {
+        let mut write_txn = server.write(ct).await?;
+        write_txn.set_phase_bootstrap();
+        write_txn.commit()?;
+        server.initialise_helper(ct, DOMAIN_TGT_LEVEL).await
+    }
+
+    /// Remove `uuids` permanently (delete, purge the recycle bin, then reap the
+    /// tombstones), as if the database never had them. Returns a time after the purge.
+    async fn kubidm_purge_entries(server: &QueryServer, ct: Duration, uuids: &[Uuid]) -> Duration {
+        let mut write_txn = server.write(ct).await.unwrap();
+        for uuid in uuids {
+            write_txn
+                .internal_delete_uuid(*uuid)
+                .unwrap_or_else(|err| panic!("failed to delete {uuid}: {err:?}"));
+        }
+        write_txn.commit().expect("Unable to commit");
+
+        let ct = ct + Duration::from_secs(RECYCLEBIN_MAX_AGE + 1);
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .purge_recycled()
+            .expect("failed to purge recycled");
+        write_txn.commit().expect("Unable to commit");
+
+        let ct = ct + Duration::from_secs(CHANGELOG_MAX_AGE + 1);
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .purge_tombstones()
+            .expect("failed to purge tombstones");
+        for uuid in uuids {
+            assert!(
+                write_txn
+                    .internal_search(filter_all!(f_eq(
+                        Attribute::Uuid,
+                        PartialValue::Uuid(*uuid)
+                    )))
+                    .expect("search failed")
+                    .is_empty(),
+                "{uuid} still present after purge"
+            );
+        }
+        write_txn.commit().expect("Unable to commit");
+        ct + Duration::from_secs(1)
+    }
+
+    /// Every fork entry the extension levels own (not the upstream entries they extend).
+    fn kubidm_owned_builtin_uuids() -> Vec<Uuid> {
+        crate::migration_data::dl14::kubidm_builtin_entries()
+            .expect("failed to build the kubidm builtin entries")
+            .into_iter()
+            .chain(crate::migration_data::dl14::kubidm_builtin_access_control_profiles())
+            .filter_map(|entry| entry.get_uuid())
+            .filter(|uuid| *uuid != UUID_IDM_HIGH_PRIVILEGE)
+            .collect()
+    }
+
+    fn kubidm_acp_manage_extended(write_txn: &mut QueryServerWriteTransaction<'_>) -> bool {
+        write_txn
+            .internal_search_uuid(UUID_IDM_ACP_ACP_MANAGE_V1)
+            .expect("idm_acp_acp_manage missing")
+            .attribute_equality(
+                Attribute::AcpSearchAttr,
+                &PartialValue::new_iutf8(Attribute::AcpReceiverPipCondition.as_str()),
+            )
+    }
+
+    /// Assert the complete extension state: the marker at the target level and every
+    /// fork built-in present, loaded and wired in.
+    fn kubidm_assert_extensions_complete(write_txn: &mut QueryServerWriteTransaction<'_>) {
+        assert_eq!(
+            write_txn.kubidm_extension_level(),
+            Ok(KUBIDM_EXTENSION_TGT_LEVEL)
+        );
+        let marker = write_txn
+            .internal_search_uuid(UUID_KUBIDM_EXTENSION_INFO)
+            .expect("extension marker missing");
+        assert!(
+            marker.attribute_equality(Attribute::Class, &EntryClass::KubidmExtensionInfo.into())
+        );
+        for uuid in kubidm_owned_builtin_uuids() {
+            assert!(
+                write_txn.internal_exists_uuid(uuid).expect("search failed"),
+                "kubidm builtin {uuid} missing"
+            );
+        }
+        assert!(write_txn
+            .internal_search_uuid(UUID_IDM_HIGH_PRIVILEGE)
+            .expect("idm_high_privilege missing")
+            .attribute_equality(
+                Attribute::Member,
+                &PartialValue::Refer(UUID_IDM_APPROVAL_ADMINS)
+            ));
+        assert!(kubidm_acp_manage_extended(write_txn));
+        crate::server::access::assert_builtin_acps_all_loaded(write_txn);
+    }
+
+    /// A fresh database is bootstrapped with the marker at the target level, and a
+    /// restart with a current marker runs no extension migration (the marker is not
+    /// rewritten; pre-release builds still re-run the domain migrations).
+    #[qs_test]
+    async fn test_kubidm_extension_marker_fresh_database(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        let changed = |write_txn: &mut QueryServerWriteTransaction<'_>| {
+            write_txn
+                .internal_search_uuid(UUID_KUBIDM_EXTENSION_INFO)
+                .expect("marker missing")
+                .get_last_changed()
+        };
+        let before = changed(&mut write_txn);
+        drop(write_txn);
+
+        for offset in [1, 2] {
+            kubidm_restart(server, ct + Duration::from_secs(offset))
+                .await
+                .expect("restart failed");
+        }
+
+        let mut write_txn = server.write(ct + Duration::from_secs(3)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        assert_eq!(changed(&mut write_txn), before);
+    }
+
+    /// A database converted from upstream at the target domain level has neither the
+    /// marker nor any fork built-in, and runs no domain migration. Start up installs the
+    /// whole extension set and records the level.
+    #[qs_test]
+    async fn test_kubidm_extension_marker_upstream_database(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut uuids = kubidm_owned_builtin_uuids();
+        uuids.push(UUID_KUBIDM_EXTENSION_INFO);
+        let ct = kubidm_purge_entries(server, ct, &uuids).await;
+
+        // Revert the fork's extension of the upstream ACP management profile.
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .internal_modify_uuid(
+                UUID_IDM_ACP_ACP_MANAGE_V1,
+                &ModifyList::new_remove(
+                    Attribute::AcpSearchAttr,
+                    PartialValue::new_iutf8(Attribute::AcpReceiverPipCondition.as_str()),
+                ),
+            )
+            .expect("failed to revert the acp manage extension");
+        assert!(!kubidm_acp_manage_extended(&mut write_txn));
+        assert_eq!(
+            write_txn.kubidm_extension_level(),
+            Ok(KUBIDM_EXTENSION_LEVEL_0)
+        );
+        // Referential integrity removed the membership with the group.
+        assert!(!write_txn
+            .internal_search_uuid(UUID_IDM_HIGH_PRIVILEGE)
+            .expect("idm_high_privilege missing")
+            .attribute_equality(
+                Attribute::Member,
+                &PartialValue::Refer(UUID_IDM_APPROVAL_ADMINS)
+            ));
+        assert_eq!(write_txn.get_domain_version(), DOMAIN_TGT_LEVEL);
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("conversion failed");
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        drop(write_txn);
+
+        // And it is stable across a further restart.
+        kubidm_restart(server, ct + Duration::from_secs(3))
+            .await
+            .expect("restart failed");
+        let mut write_txn = server.write(ct + Duration::from_secs(4)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+    }
+
+    /// A database converted before the marker existed has the fork built-ins but no
+    /// marker. Start up records the level without losing local changes to them.
+    #[qs_test]
+    async fn test_kubidm_extension_marker_pre_marker_database(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let ct = kubidm_purge_entries(server, ct, &[UUID_KUBIDM_EXTENSION_INFO]).await;
+
+        let member = Uuid::new_v4();
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Account.to_value()),
+                (Attribute::Class, EntryClass::Person.to_value()),
+                (Attribute::Name, Value::new_iname("approval_admin")),
+                (Attribute::Uuid, Value::Uuid(member)),
+                (Attribute::DisplayName, Value::new_utf8s("Approval Admin"))
+            )])
+            .expect("failed to create person");
+        write_txn
+            .internal_modify_uuid(
+                UUID_IDM_APPROVAL_ADMINS,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(member)),
+            )
+            .expect("failed to add member");
+        assert_eq!(
+            write_txn.kubidm_extension_level(),
+            Ok(KUBIDM_EXTENSION_LEVEL_0)
+        );
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        assert!(write_txn
+            .internal_search_uuid(UUID_IDM_APPROVAL_ADMINS)
+            .expect("idm_approval_admins missing")
+            .attribute_equality(Attribute::Member, &PartialValue::Refer(member)));
+    }
+
+    /// A marker from a newer Kubidm release fails start up closed, before any migration
+    /// and without changing the database.
+    #[qs_test]
+    async fn test_kubidm_extension_marker_future_level_rejected(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let future = KUBIDM_EXTENSION_TGT_LEVEL + 1;
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(future),
+                ),
+            )
+            .expect("failed to raise the marker");
+        let before = write_txn
+            .internal_search_uuid(UUID_KUBIDM_EXTENSION_INFO)
+            .expect("marker missing")
+            .get_last_changed();
+        write_txn.commit().expect("Unable to commit");
+
+        assert_eq!(
+            kubidm_restart(server, ct + Duration::from_secs(1)).await,
+            Err(OperationError::MG0010DowngradeNotAllowed)
+        );
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        assert_eq!(write_txn.kubidm_extension_level(), Ok(future));
+        assert_eq!(
+            write_txn
+                .internal_search_uuid(UUID_KUBIDM_EXTENSION_INFO)
+                .expect("marker missing")
+                .get_last_changed(),
+            before
+        );
+        assert_eq!(
+            write_txn.kubidm_apply_extension_migrations(future),
+            Err(OperationError::MG0010DowngradeNotAllowed)
+        );
     }
 }

@@ -7,7 +7,7 @@ Optimized high-signal guidance for this Rust monorepo (Identity management serve
 - Purpose: Simple, secure, fast identity management platform (LDAP, OAuth2/OIDC, RADIUS, Unix PAM/NSS).
 - Stack: Rust stable, Cargo workspace, Python (pykubidm), JavaScript (Web UI), Docker multi-arch, mdBook docs.
 - Components: `server/daemon`, `server/core`, `server/lib`, `libs/client`, `tools/cli`, `unix_integration/`, `pykubidm/`.
-- Registry: `ghcr.io/pando85/kubidm/server`, `ghcr.io/pando85/kubidm/tools`, `ghcr.io/pando85/kubidm/radius`.
+- Registry: `ghcr.io/pando85/kubidmd` (server), `ghcr.io/pando85/kubidm-tools` (tools) and `ghcr.io/pando85/radius`; drop-in replacements for `kanidm/server`, `kanidm/tools` and `kanidm/radius`.
 
 ## Engineering Contract
 

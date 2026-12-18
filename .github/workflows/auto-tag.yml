@@ -1,19 +1,38 @@
 ---
 name: Auto tag
 
+# Creates the signed release tag after a maintainer merges a release commit to master. A tag is
+# only created when all of these hold, so merging ordinary changes never tags anything:
+# - the newest CHANGELOG.md section is a release version (vX.Y.Z or vX.Y.Z-pre), and
+# - it equals [workspace.package].version in Cargo.toml (so "-dev" versions never tag), and
+# - the tag does not exist yet.
+# Pushing the tag (with the PAT, so other workflows trigger) starts the Release and Container
+# workflows.
 'on':
   push:
     branches:
       - master
+    paths:
+      - CHANGELOG.md
+      - Cargo.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 jobs:
   tag:
     runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/master'
     steps:
       - name: Checkout repository
+        uses: actions/checkout@v7
         with:
           token: ${{ secrets.PAT }}
-        uses: actions/checkout@v7
 
       - name: Get last changelog version
         id: changelog_reader
@@ -21,29 +40,37 @@ jobs:
         with:
           path: ./CHANGELOG.md
 
-      - name: Check if tag exists
+      - name: Decide whether to tag
+        env:
+          CHANGELOG_VERSION: ${{ steps.changelog_reader.outputs.version }}
         run: |
-          tag=${{ steps.changelog_reader.outputs.version }}
-          if git ls-remote --tags origin | grep -q "refs/tags/$tag"; then
-            echo "Tag already exists"
-            echo "TAG_EXISTS=true" >> $GITHUB_ENV
+          tag="v${CHANGELOG_VERSION#v}"
+          echo "TAG=${tag}" >> "${GITHUB_ENV}"
+          if ! scripts/check_release_version.sh "${tag}"; then
+            echo "Changelog version ${tag} is not the releasable workspace version, not tagging"
+            echo "CREATE_TAG=false" >> "${GITHUB_ENV}"
+          elif git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null; then
+            echo "Tag ${tag} already exists"
+            echo "CREATE_TAG=false" >> "${GITHUB_ENV}"
           else
-            echo "Tag does not exist"
-            echo "TAG_EXISTS=false" >> $GITHUB_ENV
+            echo "Will create tag ${tag}"
+            echo "CREATE_TAG=true" >> "${GITHUB_ENV}"
           fi
 
       - name: Import GPG key
-        if: env.TAG_EXISTS == 'false'
+        if: env.CREATE_TAG == 'true'
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
           echo "$GPG_PRIVATE_KEY" | gpg --batch --import
 
       - name: Create new tag
-        if: env.TAG_EXISTS == 'false'
+        if: env.CREATE_TAG == 'true'
+        env:
+          OWNER: ${{ github.repository_owner }}
         run: |
-          tag=${{ steps.changelog_reader.outputs.version }}
-          git config --global user.name "${{ github.repository_owner }}"
-          git config --global user.email "${{ github.repository_owner }}@users.noreply.github.com"
-          git tag -s "$tag" -m "$tag" --local-user $(gpg --list-keys --with-colons | grep '^pub' | cut -d':' -f5)
-          git push origin "$tag"
+          git config --global user.name "${OWNER}"
+          git config --global user.email "${OWNER}@users.noreply.github.com"
+          key="$(gpg --list-keys --with-colons | grep '^pub' | cut -d':' -f5)"
+          git tag -s "${TAG}" -m "${TAG}" --local-user "${key}"
+          git push origin "${TAG}"

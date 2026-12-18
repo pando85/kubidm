@@ -18,14 +18,21 @@ include!("opt/ssh_authorizedkeys.rs");
 
 #[cfg(not(test))]
 fn k_client_builder() -> Result<KubidmClientBuilder, ()> {
-    use kubidm_proto::constants::{DEFAULT_CLIENT_CONFIG_PATH, DEFAULT_CLIENT_CONFIG_PATH_HOME};
+    use kubidm_proto::{
+        compat::resolve_with_legacy_fallback,
+        constants::{DEFAULT_CLIENT_CONFIG_PATH, DEFAULT_CLIENT_CONFIG_PATH_HOME},
+    };
     use tracing::debug;
 
-    let config_path: String = shellexpand::tilde(DEFAULT_CLIENT_CONFIG_PATH_HOME).into_owned();
+    let system_config_path = resolve_with_legacy_fallback(DEFAULT_CLIENT_CONFIG_PATH);
+    let config_path: String = shellexpand::tilde(&resolve_with_legacy_fallback(
+        DEFAULT_CLIENT_CONFIG_PATH_HOME,
+    ))
+    .into_owned();
 
-    debug!("Attempting to use config {}", DEFAULT_CLIENT_CONFIG_PATH);
+    debug!("Attempting to use config {}", system_config_path);
     KubidmClientBuilder::new()
-        .read_options_from_optional_config(DEFAULT_CLIENT_CONFIG_PATH)
+        .read_options_from_optional_config(&system_config_path)
         .and_then(|cb| {
             debug!("Attempting to use config {}", config_path);
             cb.read_options_from_optional_config(config_path)
@@ -75,10 +82,25 @@ pub(crate) fn build_configured_client(opt: &SshAuthorizedOpt) -> Result<KubidmCl
 //
 // usage: AuthorizedKeysCommand /usr/sbin/kubidm_ssh_authorizedkeys %u -H URL -D anonymous -C /etc/kubidm/ca.pem
 //
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), ()> {
+fn main() -> Result<(), ()> {
+    // SAFETY: first thing in main, before the runtime exists the process is single threaded.
+    unsafe {
+        kubidm_legacy_env::adopt_legacy_env();
+    }
+
     let opt: SshAuthorizedOpt = SshAuthorizedOpt::parse();
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| eprintln!("Failed to initialise tokio runtime - {e:?}"))?;
+
+    rt.block_on(run(opt))
+}
+
+async fn run(opt: SshAuthorizedOpt) -> Result<(), ()> {
     let client = build_configured_client(&opt)?;
+    kubidm_legacy_env::log_legacy_env_usage(tracing::Level::DEBUG);
 
     let r = if opt.username == "anonymous" {
         client.auth_anonymous().await

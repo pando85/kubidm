@@ -60,5 +60,5 @@ docker run \
     -p 443:8443 \
     -v kubidmd:/data \
     --mount type=bind,src=./your/override.css,dst=/hpkg/override.css \
-    kubidm/server:latest
+    ghcr.io/pando85/kubidmd:latest
 ```

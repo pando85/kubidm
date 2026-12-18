@@ -4,11 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Kubidm is a simple, secure, and fast identity management platform. It provides an LDAP-compatible directory service, OAuth2/OIDC authentication, RADIUS integration, and Unix integration for PAM/NSS.
+Kubidm is a simple, secure, and fast identity management platform. It provides an LDAP-compatible directory service,
+OAuth2/OIDC authentication, RADIUS integration, and Unix integration for PAM/NSS.
 
-**Tech Stack**: Rust (stable channel), Cargo workspace, Python (pykubidm), JavaScript (Web UI), Docker multi-arch builds, mdBook documentation.
+**Tech Stack**: Rust (stable channel), Cargo workspace, Python (pykubidm), JavaScript (Web UI), Docker multi-arch
+builds, mdBook documentation.
 
 **Components**:
+
 - `server/daemon` - Main Kubidm server (kubidmd)
 - `server/core` - Web UI and HTTP API
 - `server/lib` - Core library
@@ -20,6 +23,7 @@ Kubidm is a simple, secure, and fast identity management platform. It provides a
 - `unix_integration/` - PAM/NSS modules
 - `pykubidm/` - Python SDK
 - `rlm_python/` - RADIUS module
+- `charts/kubidm/` - Helm chart for the server
 
 ## Essential Commands
 
@@ -41,6 +45,9 @@ make build/kubidmd
 # Build multi-arch Docker images and push
 make buildx/kubidmd
 
+# Kanidm drop-in check: start the Kubidm image on a Kanidm 1.12 data volume
+make test/kanidm-image-swap
+
 # Spell check
 make codespell
 
@@ -49,6 +56,13 @@ make doc/format
 
 # Fix markdown formatting
 make doc/format/fix
+```
+
+### Helm chart
+
+```bash
+# Lint and render the chart with every CI value set (what the helm-lint job runs)
+for f in charts/kubidm/ci/*-values.yaml; do helm lint --strict charts/kubidm -f "$f"; done
 ```
 
 ### Python (pykubidm)
@@ -104,6 +118,7 @@ make prep
 ### Workspace Structure
 
 **Libraries** (`libs/`):
+
 - `client` - Kubidm client SDK for connecting to servers
 - `crypto` - Cryptographic operations (password hashing, encryption)
 - `proto` - SCIM and internal protocol definitions
@@ -114,6 +129,7 @@ make prep
 - `profiles` - Build profile configuration
 
 **Server** (`server/`):
+
 - `daemon` - Main server binary (kubidmd)
 - `core` - HTTP API, Web UI, OAuth2 endpoints
 - `lib` - Core server logic (authentication, identity management)
@@ -122,6 +138,7 @@ make prep
 - `testkit-macros` - Test macros
 
 **Tools** (`tools/`):
+
 - `cli` - Kubidm CLI (kubidm command)
 - `orca` - Load testing tool
 - `iam_migrations/ldap` - LDAP migration tool
@@ -130,12 +147,14 @@ make prep
 - `mail_sender` - Email notification sender
 
 **Unix Integration** (`unix_integration/`):
+
 - `resolver` - Unix resolver daemon
 - `pam_kubidm` - PAM module
 - `nss_kubidm` - NSS module
 - `common` - Shared Unix integration code
 
 **Python** (`pykubidm/`):
+
 - Kubidm Python SDK with async support
 - Uses uv for dependency management
 - Strict mypy type checking
@@ -161,7 +180,7 @@ make prep
 ### Docker Builds
 
 - Multi-arch: amd64, arm64
-- Registry: ghcr.io/pando85/kubidm/*
+- Registry: `ghcr.io/pando85` (see [Container Registry](#container-registry))
 - Build profile: `container_generic`
 - Use `CONTAINER_IMAGE_ARCH` for cross-compilation
 
@@ -169,7 +188,7 @@ make prep
 
 1. Update version in Cargo.toml
 2. Run `make prep` to check outdated/audit
-3. Update RELEASE_NOTES.md
+3. Update RELEASE_NOTES.md and CHANGELOG.md (Kubidm changes only; upstream history stays upstream)
 4. Build release binaries
 5. Build and push Docker images with version tags
 
@@ -178,7 +197,14 @@ make prep
 - **Linting**: clippy, rustfmt, codespell, ESLint, Prettier, ruff, mypy
 - **Testing**: Rust tests, Python tests, Windows builds
 - **Docker**: Multi-arch builds on PRs and pushes
-- **Docs**: mdBook deployed to GitHub Pages
+- **Helm**: `helm-lint` job in `.github/workflows/helm.yml` (lint, template, kubeconform)
+- **Docs**: mdBook deployed to GitHub Pages at https://pando85.github.io/kubidm/ (book under `/master/`)
+
+Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python_tests`, `cargo-deny`, `helm-lint`,
+`Build kubidmd Docker image`, `Build kubidm Docker image`, `Build radius Docker image`, `compatibility-required`
+(storage/UUID parity and upstream-generated database matrix, `kanidm-compatibility.yml`) and
+`kanidm-image-swap-required` (`kanidm-image-swap.yml`: Kanidm 1.12 containers swapped for the Kubidm images, plus the
+Debian unix package drop-in test `scripts/test-unix-drop-in.sh`).
 
 ## Common Pitfalls
 
@@ -197,9 +223,20 @@ make prep
 
 ## Container Registry
 
-- Images: `ghcr.io/pando85/kubidm/server`, `ghcr.io/pando85/kubidm/tools`, `ghcr.io/pando85/kubidm/radius`
-- Tags: `devel` (latest development), version-specific for releases
+- Images: `ghcr.io/pando85/kubidmd` (server), `ghcr.io/pando85/kubidm-tools` (tools), `ghcr.io/pando85/radius` (RADIUS).
+  They replace `docker.io/kanidm/server`, `kanidm/tools` and `kanidm/radius`.
+- Tags: `devel` (latest master), and for releases `X.Y.Z`, `X.Y` and `latest`. `MAJOR.MINOR` tracks the upstream Kanidm
+  storage series; `PATCH` is Kubidm's own.
 
 ## Kanidm compatibility (mandatory for upstream syncs)
 
-Follow [the storage compatibility contract](book/src/kanidm-compatibility.md). Preserve upstream UUIDs, domain/patch levels and serialized storage formats. Allocate fork UUIDs only through the project registry. Never resolve a collision by renumbering upstream. Run the UUID parity guard against the actual merged upstream revision and the upstream-generated database compatibility matrix before merging a sync. Treat missing validation as a release blocker.
+Follow [the storage compatibility contract](book/src/kanidm-compatibility.md). Preserve upstream UUIDs, domain/patch
+levels and serialized storage formats. Allocate fork UUIDs only through the project registry. Never resolve a collision
+by renumbering upstream. Run the UUID parity guard against the actual merged upstream revision and the
+upstream-generated database compatibility matrix before merging a sync. Treat missing validation as a release blocker.
+
+The drop-in contract is that a Kanidm 1.12.x operator migrates by changing only the container images (or swapping
+the unix packages). Do not break it:
+data volume and `kanidm.db`, `/data/server.toml`, `KANIDM_*` env vars, the `kanidmd` command, client config paths and
+Unix integration names must keep working. Operator-facing steps live in
+[Migrating from Kanidm](book/src/migrating-from-kanidm.md); update it when the contract changes.

@@ -33,6 +33,8 @@ repository = "https://github.com/kubidm/kubidm"
 
 [project.scripts]
 kubidm_openapi_codegen = "kubidm.openapi_codegen:main"
+# upstream Kanidm (pykanidm) name
+kanidm_openapi_codegen = "kubidm.openapi_codegen:main"
 
 [project.optional-dependencies]
 openapi_codegen = ["docker>=7.1.0"]
@@ -67,7 +69,8 @@ build-backend = "pdm.backend"
 
 
 [tool.pdm.build]
-includes = ["kubidm", "kubidm_openapi_client"]
+# kanidm and kanidm_openapi_client are upstream Kanidm (pykanidm) compatibility alias packages, see kubidm/compat.py
+includes = ["kubidm", "kubidm_openapi_client", "kanidm", "kanidm_openapi_client"]
 
 [tool.ruff]
 line-length = 150

@@ -13,8 +13,23 @@
 use kubidm_flavour::Msg;
 use std::process::ExitCode;
 
-// #[tokio::main(flavor = "current_thread")]
-#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
-async fn main() -> ExitCode {
-    sparkle_resolver_common::cli::resolver::main(Msg::default()).await
+fn main() -> ExitCode {
+    // SAFETY: first thing in main, before the runtime exists the process is single threaded.
+    unsafe {
+        kubidm_legacy_env::adopt_legacy_env();
+    }
+
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("CRITICAL: Unable to start the tokio runtime - {err:?}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    rt.block_on(sparkle_resolver_common::cli::resolver::main(Msg::default()))
 }

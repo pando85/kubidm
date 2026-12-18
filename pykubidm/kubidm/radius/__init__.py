@@ -5,7 +5,6 @@ from aiohttp.client_exceptions import ClientConnectorError
 from functools import reduce
 import json
 import logging
-import os
 from pathlib import Path
 import sys
 from typing import Any, Dict, Optional, Union
@@ -15,17 +14,20 @@ from kubidm.types import AuthState, RadiusTokenResponse
 
 from .. import KubidmClient
 from . import radiusd
-from .utils import check_vlan
+from ..utils import getenv_compat, setenv_compat
+from .utils import CONFIG_FILE_ENV, check_vlan, config_file_from_env
 
 CONTAINER_CONFIG_FILE_PATH = "/data/radius.toml"
 
 # the list of places to try
 CONFIG_PATHS = [
-    os.getenv("KUBIDM_RLM_CONFIG", CONTAINER_CONFIG_FILE_PATH),  # container goodness
+    getenv_compat("KUBIDM_RLM_CONFIG", CONTAINER_CONFIG_FILE_PATH),  # container goodness (falls back to KANIDM_RLM_CONFIG)
     "~/.config/radius.toml",  # for a user
     "/etc/kubidm/radius.toml",  # system-wide
+    "/etc/kanidm/radius.toml",  # system-wide, legacy Kanidm path
     "../examples/radius.toml",  # test mode
     "/data/kubidm",  # fallback to old path
+    "/data/kanidm",  # fallback to old legacy Kanidm path
 ]
 
 
@@ -54,8 +56,9 @@ def instantiate(_: Any) -> Any:
         if kubidm_client.config.auth_token is None:
             logging.error("You need to specify auth_token in the configuration file!")
             sys.exit(1)
-        os.environ["KUBIDM_CONFIG_FILE"] = config_path.as_posix()
-        logging.info("Config file: %s", os.environ["KUBIDM_CONFIG_FILE"])
+        # set both KUBIDM_CONFIG_FILE and KANIDM_CONFIG_FILE so readers of either name work
+        setenv_compat(CONFIG_FILE_ENV, config_path.as_posix())
+        logging.info("Config file: %s", config_file_from_env())
     return radiusd.RLM_MODULE_OK
 
 
@@ -63,7 +66,7 @@ async def _get_radius_token(
     username: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """pulls the radius token for a client username"""
-    kubidm_client = KubidmClient(config_file=os.environ["KUBIDM_CONFIG_FILE"])
+    kubidm_client = KubidmClient(config_file=config_file_from_env())
     if username is None:
         raise ValueError("Didn't get a username for _get_radius_token")
     # authenticate as the radius service account
@@ -86,7 +89,7 @@ def authorize(
 ) -> Any:
     """does the kubidm authorize step"""
     logging.info("kubidm python module called")
-    kubidm_client = KubidmClient(config_file=os.environ["KUBIDM_CONFIG_FILE"])
+    kubidm_client = KubidmClient(config_file=config_file_from_env())
     # args comes in like this
     # (
     #   ('User-Name', '<username>'),
@@ -168,7 +171,8 @@ def authorize(
 
     reply = (
         ("User-Name", str(name)),
-        ("Reply-Message", f"kubidm-Uuid: {uuid}"),
+        # Upstream Kanidm text, kept for drop-in compatibility of NAS policies.
+        ("Reply-Message", f"Kanidm-Uuid: {uuid}"),
         ("Tunnel-Type", "13"),
         ("Tunnel-Medium-Type", "6"),
         ("Tunnel-Private-Group-ID", str(uservlan)),
@@ -184,7 +188,7 @@ def authenticate(
     password: str,
 ) -> Union[int, AuthState]:
     """authenticate the RADIUS service account to kubidm"""
-    kubidm_client = KubidmClient(config_file=os.environ["KUBIDM_CONFIG_FILE"])
+    kubidm_client = KubidmClient(config_file=config_file_from_env())
     logging.error("authenticate - %s:%s", acct, password)
 
     try:

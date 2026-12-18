@@ -41,6 +41,7 @@ members = [
     "libs/client",
     "libs/crypto",
     "libs/file_permissions",
+    "libs/legacy_env",
     "libs/profiles",
     "libs/scim_proto",
     "libs/sketching",
@@ -145,6 +146,7 @@ kubidm_build_profiles = { path = "./libs/profiles", version = "=1.13.0-dev" }
 kubidm_client = { path = "./libs/client", version = "=1.13.0-dev" }
 kubidm_lib_crypto = { path = "./libs/crypto", version = "=1.13.0-dev" }
 kubidm_lib_file_permissions = { path = "./libs/file_permissions", version = "=1.13.0-dev" }
+kubidm_legacy_env = { path = "./libs/legacy_env", version = "=1.13.0-dev" }
 kubidm_proto = { path = "./proto", version = "=1.13.0-dev" }
 kubidm_utils_users = { path = "./libs/users", version = "=1.13.0-dev" }
 nss_sparkle_common = { path = "./unix_integration/nss_sparkle_common", version = "=1.13.0-dev" }

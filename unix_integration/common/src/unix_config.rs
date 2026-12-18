@@ -9,10 +9,9 @@
 
 #[cfg(all(target_family = "unix", feature = "selinux"))]
 use crate::selinux_util;
-use crate::{constants::*, unix_passwd::UnixIntegrationError};
+use crate::{constants::*, legacy, unix_passwd::UnixIntegrationError};
 use serde::Deserialize;
 use std::{
-    env,
     fmt::{Display, Formatter},
     fs::{read_to_string, File},
     io::{ErrorKind, Read},
@@ -80,12 +79,97 @@ impl Display for HsmType {
 
 // Allowed as the large enum is only short lived at startup to the true config
 #[allow(clippy::large_enum_variant)]
-// This bit of magic lets us deserialise the old config and the new versions.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug)]
 enum ConfigUntagged {
     Versioned(ConfigVersion),
     Legacy(ConfigInt),
+}
+
+/// Top level keys understood by the version 2 configuration. Used to warn about
+/// keys that are ignored (for example a misspelt provider section).
+const CONFIG_V2_KEYS: &[&str] = &[
+    "version",
+    "cache_db_path",
+    "db_path",
+    "sock_path",
+    "task_sock_path",
+    "cache_timeout",
+    "default_shell",
+    "home_prefix",
+    "home_mount_prefix",
+    "home_attr",
+    "home_alias",
+    "home_strategy",
+    "use_etc_skel",
+    "uid_attr_map",
+    "gid_attr_map",
+    "selinux",
+    "hsm_pin_path",
+    "hsm_type",
+    "tpm_tcti_name",
+    "kubidm",
+    "kanidm",
+];
+
+impl ConfigUntagged {
+    /// Parse the configuration, selecting the parser from the `version` key.
+    ///
+    /// A configuration that declares a version is only ever parsed as that version.
+    /// Falling back to the legacy (v1) parser would silently discard the provider
+    /// section, and with it `pam_allowed_login_groups`, locking every user out.
+    fn parse(contents: &str, config_path: &Path) -> Result<Self, UnixIntegrationError> {
+        let table: toml::Table = toml::from_str(contents).map_err(|err| {
+            error!("Unable to parse {} as TOML: {}", config_path.display(), err);
+            UnixIntegrationError
+        })?;
+
+        match table.get("version") {
+            None => toml::from_str::<ConfigInt>(contents)
+                .map(ConfigUntagged::Legacy)
+                .map_err(|err| {
+                    error!(
+                        "Unable to parse {} as a legacy (version 1) configuration: {}",
+                        config_path.display(),
+                        err
+                    );
+                    UnixIntegrationError
+                }),
+            Some(toml::Value::String(version)) if version == "2" => {
+                let unknown_keys: Vec<&str> = table
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|key| !CONFIG_V2_KEYS.contains(key))
+                    .collect();
+                if !unknown_keys.is_empty() {
+                    warn!(
+                        ?unknown_keys,
+                        "{} contains unknown options that will be ignored",
+                        config_path.display()
+                    );
+                }
+
+                toml::from_str::<ConfigVersion>(contents)
+                    .map(ConfigUntagged::Versioned)
+                    .map_err(|err| {
+                        error!(
+                            "Unable to parse {} as a version 2 configuration: {}",
+                            config_path.display(),
+                            err
+                        );
+                        error!("Refusing to continue with a partially parsed configuration, fix the errors above.");
+                        UnixIntegrationError
+                    })
+            }
+            Some(version) => {
+                error!(
+                    "{} declares an unsupported configuration version {}, expected version = '2'",
+                    config_path.display(),
+                    version
+                );
+                Err(UnixIntegrationError)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +218,8 @@ struct ConfigV2 {
     hsm_type: Option<String>,
     tpm_tcti_name: Option<String>,
 
+    /// Upstream Kanidm configurations name this section `[kanidm]`.
+    #[serde(alias = "kanidm")]
     kubidm: Option<KubidmConfigV2>,
 }
 
@@ -183,7 +269,7 @@ struct ConfigInt {
     // when someone is using a v2 value on a v1 config.
     #[serde(default)]
     cache_db_path: Option<toml::value::Value>,
-    #[serde(default)]
+    #[serde(default, alias = "kanidm")]
     kubidm: Option<toml::value::Value>,
 }
 
@@ -286,15 +372,15 @@ impl Display for UnixdConfig {
 
 impl UnixdConfig {
     pub fn new() -> Self {
-        let cache_db_path = match env::var("KUBIDM_CACHE_DB_PATH") {
+        let cache_db_path = match kubidm_legacy_env::var("KUBIDM_CACHE_DB_PATH").ok_or(()) {
             Ok(val) => val,
             Err(_) => DEFAULT_CACHE_DB_PATH.into(),
         };
-        let db_path = match env::var("KUBIDM_DB_PATH") {
+        let db_path = match kubidm_legacy_env::var("KUBIDM_DB_PATH").ok_or(()) {
             Ok(val) => val,
             Err(_) => DEFAULT_PERSISTENT_DB_PATH.into(),
         };
-        let hsm_pin_path = match env::var("KUBIDM_HSM_PIN_PATH") {
+        let hsm_pin_path = match kubidm_legacy_env::var("KUBIDM_HSM_PIN_PATH").ok_or(()) {
             Ok(val) => val,
             Err(_) => DEFAULT_HSM_PIN_PATH.into(),
         };
@@ -328,6 +414,7 @@ impl UnixdConfig {
         self,
         config_path: P,
     ) -> Result<Self, UnixIntegrationError> {
+        let config_path = legacy::resolve_config_path(config_path.as_ref());
         debug!("Attempting to load configuration from {:#?}", &config_path);
         let mut f = match File::open(&config_path) {
             Ok(f) => {
@@ -365,16 +452,26 @@ impl UnixdConfig {
             UnixIntegrationError
         })?;
 
-        let config: ConfigUntagged = toml::from_str(contents.as_str()).map_err(|e| {
-            error!("{:?}", e);
-            UnixIntegrationError
-        })?;
+        let config = ConfigUntagged::parse(contents.as_str(), &config_path)?;
 
         match config {
             ConfigUntagged::Legacy(config) => self.apply_from_config_legacy(config),
             ConfigUntagged::Versioned(ConfigVersion::V2 { values }) => {
                 self.apply_from_config_v2(values)
             }
+        }
+    }
+
+    /// When the cache database is at its default location and does not exist yet,
+    /// continue with an existing upstream Kanidm cache database (and its HSM pin)
+    /// so that cached credentials and machine keys keep working.
+    pub fn apply_legacy_state_paths(self) -> Self {
+        let (cache_db_path, hsm_pin_path) =
+            legacy::select_default_state_paths(&self.cache_db_path, &self.hsm_pin_path);
+        UnixdConfig {
+            cache_db_path,
+            hsm_pin_path,
+            ..self
         }
     }
 
@@ -491,11 +588,11 @@ impl UnixdConfig {
 
     fn apply_from_config_v2(self, config: ConfigV2) -> Result<Self, UnixIntegrationError> {
         let kubidm_config = if let Some(kconfig) = config.kubidm {
-            let service_account_token_path_env = match env::var("KUBIDM_SERVICE_ACCOUNT_TOKEN_PATH")
-            {
-                Ok(val) => val.into(),
-                Err(_) => DEFAULT_KUBIDM_SERVICE_ACCOUNT_TOKEN_PATH.into(),
-            };
+            let service_account_token_path_env =
+                match kubidm_legacy_env::var("KUBIDM_SERVICE_ACCOUNT_TOKEN_PATH").ok_or(()) {
+                    Ok(val) => val.into(),
+                    Err(_) => DEFAULT_KUBIDM_SERVICE_ACCOUNT_TOKEN_PATH.into(),
+                };
 
             let service_account_token_path: PathBuf = kconfig
                 .service_account_token_path
@@ -676,6 +773,7 @@ impl PamNssConfig {
         self,
         config_path: P,
     ) -> Result<Self, UnixIntegrationError> {
+        let config_path = legacy::resolve_config_path(config_path.as_ref());
         debug!("Attempting to load configuration from {:#?}", &config_path);
         let mut f = match File::open(&config_path) {
             Ok(f) => {
@@ -713,10 +811,7 @@ impl PamNssConfig {
             UnixIntegrationError
         })?;
 
-        let config: ConfigUntagged = toml::from_str(contents.as_str()).map_err(|e| {
-            error!("{:?}", e);
-            UnixIntegrationError
-        })?;
+        let config = ConfigUntagged::parse(contents.as_str(), &config_path)?;
 
         match config {
             ConfigUntagged::Legacy(config) => self.apply_from_config_legacy(config),
@@ -759,6 +854,112 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    const UPSTREAM_FIXTURES: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/kanidm-v1.12.4/");
+
+    #[test]
+    fn test_upstream_v2_config_with_kanidm_section() {
+        // An unmodified upstream /etc/kanidm/unixd uses a `[kanidm]` section. This
+        // must be honoured, never silently reparsed as a v1 config (which drops the
+        // section and with it pam_allowed_login_groups, locking every user out).
+        let cfg = UnixdConfig::new()
+            .read_options_from_optional_config(format!("{UPSTREAM_FIXTURES}unixd"))
+            .expect("upstream v1.12.4 unixd example must parse");
+
+        let kconfig = cfg
+            .kubidm_config
+            .expect("the [kanidm] provider section must be enabled");
+        assert_eq!(kconfig.pam_allowed_login_groups, vec!["posix_group"]);
+    }
+
+    #[test]
+    fn test_upstream_example_configs_parse() {
+        // Every upstream unixd example parses, for both the daemon and pam/nss.
+        for name in ["unixd", "unixd-safe-default", "unixd.macos"] {
+            let path = format!("{UPSTREAM_FIXTURES}{name}");
+            UnixdConfig::new()
+                .read_options_from_optional_config(&path)
+                .unwrap_or_else(|_| panic!("upstream {name} must parse"));
+            PamNssConfig::new()
+                .read_options_from_optional_config(&path)
+                .unwrap_or_else(|_| panic!("upstream {name} must parse for pam/nss"));
+        }
+
+        // The upstream v1 (legacy) example keeps its allowed groups.
+        let cfg = UnixdConfig::new()
+            .read_options_from_optional_config(format!("{UPSTREAM_FIXTURES}unixd.macos"))
+            .expect("upstream legacy example must parse");
+        let kconfig = cfg
+            .kubidm_config
+            .expect("legacy configs enable the provider");
+        assert_eq!(kconfig.pam_allowed_login_groups, vec!["posix_group"]);
+        assert_eq!(cfg.sock_path, "/tmp/kanidm_unixd.sock");
+    }
+
+    fn parse_str(contents: &str) -> Result<UnixdConfig, UnixIntegrationError> {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("unixd");
+        std::fs::write(&path, contents).expect("write config");
+        UnixdConfig::new().read_options_from_optional_config(&path)
+    }
+
+    #[test]
+    fn test_v2_config_never_falls_back_to_v1() {
+        // A v2 config with a broken provider section previously fell through to the
+        // v1 parser, which ignored the section and produced an empty
+        // pam_allowed_login_groups. It must now fail loudly instead.
+        for contents in [
+            "version = '2'\n[kanidm]\npam_allowed_login_groups = \"posix_group\"\n",
+            "version = '2'\n[kubidm]\npam_allowed_login_groups = \"posix_group\"\n",
+            "version = '2'\ncache_timeout = \"soon\"\n[kanidm]\npam_allowed_login_groups = [\"g\"]\n",
+            "version = '3'\n[kanidm]\npam_allowed_login_groups = [\"g\"]\n",
+            "version = 2\n[kanidm]\npam_allowed_login_groups = [\"g\"]\n",
+        ] {
+            assert!(
+                parse_str(contents).is_err(),
+                "config must be rejected: {contents}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_v2_provider_section_names() {
+        for section in ["kanidm", "kubidm"] {
+            let cfg = parse_str(&format!(
+                "version = '2'\n[{section}]\npam_allowed_login_groups = [\"g\"]\n[[{section}.map_group]]\nlocal = \"a\"\nwith = \"b\"\n"
+            ))
+            .expect("must parse");
+            let kconfig = cfg.kubidm_config.expect("provider enabled");
+            assert_eq!(kconfig.pam_allowed_login_groups, vec!["g"]);
+            assert_eq!(kconfig.map_group.len(), 1);
+        }
+
+        // Both names at once is ambiguous and must be rejected.
+        assert!(parse_str(
+            "version = '2'\n[kanidm]\npam_allowed_login_groups = [\"a\"]\n[kubidm]\npam_allowed_login_groups = [\"b\"]\n"
+        )
+        .is_err());
+
+        // v2 options in a legacy config are still rejected, whatever the name.
+        assert!(parse_str("[kanidm]\npam_allowed_login_groups = [\"a\"]\n").is_err());
+    }
+
+    #[test]
+    fn test_pam_nss_config_kanidm_section() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("unixd");
+        std::fs::write(
+            &path,
+            "version = '2'\nsock_path = \"/run/x/sock\"\n[kanidm]\nconn_timeout = 7\n",
+        )
+        .expect("write config");
+        let cfg = PamNssConfig::new()
+            .read_options_from_optional_config(&path)
+            .expect("must parse");
+        assert_eq!(cfg.sock_path, "/run/x/sock");
+        assert_eq!(cfg.unix_sock_timeout, 14);
+    }
 
     #[test]
     fn test_load_example_configs() {

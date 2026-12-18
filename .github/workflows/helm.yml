@@ -1,0 +1,64 @@
+---
+name: Helm chart
+"on":
+  pull_request:
+  push:
+    branches: [master]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HELM_VERSION: v3.16.1
+  KUBECONFORM_VERSION: v0.7.0
+  CHART: charts/kubidm
+
+jobs:
+  helm-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Install kubeconform
+        run: |
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" kubeconform
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Lint and validate every value set
+        run: |
+          set -euo pipefail
+          for values in "$CHART"/ci/*-values.yaml; do
+            echo "::group::$values"
+            helm lint --strict "$CHART" -f "$values"
+            helm template ci "$CHART" -f "$values" \
+              | kubeconform -strict -summary -kubernetes-version 1.30.0 \
+                  -schema-location default \
+                  -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+            echo "::endgroup::"
+          done
+
+      - name: Reject unsupported values
+        run: |
+          set -euo pipefail
+          expect_failure() {
+            if helm template ci "$CHART" "$@" > /dev/null 2>&1; then
+              echo "expected helm template $* to fail" >&2
+              exit 1
+            fi
+          }
+          expect_failure --set replicaCount=2
+          expect_failure --set config.fromPersistentVolume=true --set config.existingConfigMap=x
+          expect_failure --set tls.certManager.enabled=true
+          expect_failure --set config.fromPersistentVolume=true --set persistence.enabled=false

@@ -762,6 +762,21 @@ pub(crate) fn kubidm_schema_attributes() -> Vec<SchemaAttribute> {
     use crate::migration_data::dl14::schema as dl14;
 
     let mut attrs = vec![
+        // The extension migration marker, see `KUBIDM_EXTENSION_TGT_LEVEL`.
+        SchemaAttribute {
+            name: Attribute::KubidmExtensionLevel,
+            uuid: UUID_SCHEMA_ATTR_KUBIDM_EXTENSION_LEVEL,
+            description: String::from(
+                "The level of the Kubidm extension migrations applied to this database",
+            ),
+            multivalue: false,
+            unique: false,
+            phantom: false,
+            sync_allowed: false,
+            replicated: Replicated::True,
+            indexed: false,
+            syntax: SyntaxType::Uint32,
+        },
         SchemaAttribute {
             name: Attribute::AcpReceiverDelegated,
             uuid: UUID_SCHEMA_ATTR_ACP_RECEIVER_DELEGATED,
@@ -994,6 +1009,15 @@ fn kubidm_bootstrap_schema_classes() -> Vec<SchemaClass> {
     use crate::migration_data::dl14::schema as dl14;
 
     vec![
+        // The extension migration marker, see `KUBIDM_EXTENSION_TGT_LEVEL`.
+        SchemaClass {
+            name: EntryClass::KubidmExtensionInfo.into(),
+            uuid: UUID_SCHEMA_CLASS_KUBIDM_EXTENSION_INFO,
+            description: String::from("Kubidm extension migration metadata object class"),
+            systemmust: vec![Attribute::KubidmExtensionLevel],
+            systemmay: vec![Attribute::Description],
+            ..Default::default()
+        },
         SchemaClass {
             name: EntryClass::AccessControlProfile.into(),
             uuid: UUID_SCHEMA_CLASS_ACCESS_CONTROL_PROFILE,

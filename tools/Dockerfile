@@ -78,7 +78,16 @@ COPY --from=builder --chmod=0755 /usr/src/kubidm/target/release/kubidm-ldap-sync
 COPY --from=builder --chmod=0755 /usr/src/kubidm/target/release/kubidm-mail-sender /sbin/
 COPY --from=builder --chmod=0755 /usr/src/kubidm/target/release/fido-mds-tool /sbin/
 
-RUN mkdir /etc/kubidm && \
-    touch /etc/kubidm/config
+# Drop-in compatibility with the upstream kanidm/tools image: the upstream
+# binary names are aliases of the Kubidm binaries, at the same paths.
+RUN ln -s kubidm /sbin/kanidm && \
+    ln -s kubidm-ipa-sync /sbin/kanidm-ipa-sync && \
+    ln -s kubidm-ldap-sync /sbin/kanidm-ldap-sync && \
+    ln -s kubidm-mail-sender /sbin/kanidm-mail-sender
+
+# No config file is created here: an empty /etc/kubidm/config would shadow a
+# legacy /etc/kanidm/config bind mounted by users of the upstream image (the
+# Kubidm clients only fall back to /etc/kanidm/* when /etc/kubidm/* is missing).
+RUN mkdir -p /etc/kubidm /etc/kanidm
 
 CMD [ "/sbin/kubidm", "-h" ]

@@ -28,7 +28,7 @@ This last point is key. It is a critical part of Kubidm that the following must 
 single test in the suite.
 
 ```shell
-git clone https://github.com/kubidm/kubidm.git
+git clone https://github.com/pando85/kubidm.git
 cd kubidm
 cargo test
 ```

@@ -25,6 +25,7 @@ test = true
 doctest = false
 
 [dependencies]
+kubidm_legacy_env = { workspace = true }
 async-trait = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 dialoguer = { workspace = true }

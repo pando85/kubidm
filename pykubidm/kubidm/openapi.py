@@ -43,10 +43,15 @@ def openapi_client_from_kubidm_client(client: "KubidmClient") -> ApiClient:
     return openapi_client_from_client_config(client.config)
 
 
+# upstream Kanidm (pykanidm) name, kept so code written against pykanidm works unchanged
+openapi_client_from_kanidm_client = openapi_client_from_kubidm_client
+
+
 __all__ = [
     "ApiClient",
     "Configuration",
     "openapi_client_from_client_config",
+    "openapi_client_from_kanidm_client",
     "openapi_client_from_kubidm_client",
     "openapi_configuration_from_client_config",
 ]

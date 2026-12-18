@@ -209,7 +209,9 @@ impl Module {
 
         let reply = ResponseReplyAttributes {
             user_name: token.name.clone(),
-            message: format!("Kubidm-Uuid: {}", token.uuid),
+            // Same text as the upstream Kanidm RADIUS integration: NAS policies
+            // and log parsers match on it, so it is part of the drop-in contract.
+            message: format!("Kanidm-Uuid: {}", token.uuid),
             tunnel_type: TUNNEL_TYPE_VLAN,
             tunnel_medium_type: TUNNEL_MEDIUM_TYPE_IEEE_802,
             tunnel_private_group_id: vlan.map(|v| v.to_string()),

@@ -129,6 +129,35 @@ pub const DOMAIN_MIN_REMIGRATION_LEVEL: DomainVersion = DOMAIN_MIN_CREATION_LEVE
 #[cfg(not(test))]
 pub const DOMAIN_MIN_REMIGRATION_LEVEL: DomainVersion = DOMAIN_PREVIOUS_TGT_LEVEL - 1;
 
+/*
+ * Kubidm extension levels
+ *
+ * The fork's persistent additions (built-in entries, built-in access controls and
+ * changes to upstream built-ins) are versioned independently of the upstream domain
+ * and patch levels, which must keep their upstream values. The level applied to a
+ * database is stored in the `kubidm_extension_level` attribute of the
+ * `UUID_KUBIDM_EXTENSION_INFO` entry. A database without that entry (fresh, converted
+ * from upstream, or converted before the marker existed) is at level 0. Every level
+ * above the stored one runs in order at start up, after the domain migrations. A
+ * stored level above `KUBIDM_EXTENSION_TGT_LEVEL` is refused like a domain downgrade.
+ *
+ * Never change what a released level does: add a new level instead, and make every
+ * level idempotent, since a database may have run any part of it through a domain
+ * migration already.
+ */
+pub type KubidmExtensionLevel = u32;
+
+/// No extension migration has run on this database.
+pub const KUBIDM_EXTENSION_LEVEL_0: KubidmExtensionLevel = 0;
+
+/// The initial fork built-ins: delegated roles, `idm_approval_admins` (and its
+/// `idm_high_privilege` membership), the fork access control profiles, and the fork's
+/// extension of `idm_acp_acp_manage`.
+pub const KUBIDM_EXTENSION_LEVEL_1: KubidmExtensionLevel = 1;
+
+/// The extension level this build migrates databases to.
+pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_1;
+
 // The minimum supported domain functional level (for replication)
 pub const DOMAIN_MINIMUM_REPLICATION_LEVEL: DomainVersion = DOMAIN_TGT_LEVEL;
 // The minimum supported domain functional level (for replication)

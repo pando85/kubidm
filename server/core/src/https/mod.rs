@@ -23,7 +23,10 @@ use crypto_glue::{
 use futures::pin_mut;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use kubidm_proto::{constants::KSESSIONID, internal::COOKIE_AUTH_SESSION_ID};
+use kubidm_proto::{
+    constants::{KSESSIONID, KSESSIONID_LEGACY},
+    internal::COOKIE_AUTH_SESSION_ID,
+};
 use kubidmd_lib::{idm::authentication::ClientCertInfo, status::StatusActor};
 use serde::de::DeserializeOwned;
 use sketching::*;
@@ -124,8 +127,10 @@ impl ServerState {
     #[instrument(level = "trace", skip_all)]
     fn get_current_auth_session_id(&self, headers: &HeaderMap, jar: &CookieJar) -> Option<Uuid> {
         // We see if there is a signed header copy first.
+        // The legacy upstream Kanidm header name is accepted as well.
         headers
             .get(KSESSIONID)
+            .or_else(|| headers.get(KSESSIONID_LEGACY))
             .and_then(|hv| {
                 trace!("trying header");
                 // Get the first header value.

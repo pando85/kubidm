@@ -68,6 +68,7 @@ pub async fn main<F: SparkleFlavour>(flavour: F) -> ExitCode {
         ::std::env::set_var("RUST_LOG", "kubidm=debug,kubidm_client=debug");
     }
     sketching::tracing_subscriber::fmt::init();
+    kubidm_legacy_env::log_legacy_env_usage(tracing::Level::DEBUG);
 
     match opt.commands {
         KubidmUnixOpt::AuthTest {

@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import ConfigDict, BaseModel, Field
 
-from . import TOKEN_PATH
+from . import LEGACY_TOKEN_PATH, TOKEN_PATH
 
 
 class JWSHeader(BaseModel):
@@ -114,22 +114,35 @@ class ConfigInstance(BaseModel):
     tokens: Dict[str, str] = Field(dict())
 
 
+def default_token_path() -> Path:
+    """TOKEN_PATH, or the legacy Kanidm LEGACY_TOKEN_PATH when only the latter exists"""
+    if not TOKEN_PATH.expanduser().exists() and LEGACY_TOKEN_PATH.expanduser().exists():
+        return LEGACY_TOKEN_PATH
+    return TOKEN_PATH
+
+
 class TokenStore(BaseModel):
     """Represents the user auth tokens, so we can load them from the user store"""
 
     instances: Dict[str, ConfigInstance] = Field({"": ConfigInstance.model_construct()})
 
-    def save(self, filepath: Path = TOKEN_PATH) -> None:
-        """saves the cached tokens to disk"""
+    def save(self, filepath: Optional[Path] = None) -> None:
+        """saves the cached tokens to disk, defaults to the same path load() reads from, so a
+        legacy Kanidm token cache stays shared with the upstream kanidm CLI"""
+        if filepath is None:
+            filepath = default_token_path()
         data = self.model_dump_json(indent=2)
         with filepath.expanduser().resolve().open(mode="w", encoding="utf-8") as file_handle:
             file_handle.write(data)
 
-    def load(self, overwrite: bool = True, filepath: Path = TOKEN_PATH) -> None:
+    def load(self, overwrite: bool = True, filepath: Optional[Path] = None) -> None:
         """Loads the tokens from from the store and caches them in memory - by default
-        from the local user's store path, but you can point it at any file path.
+        from the local user's store path (TOKEN_PATH, falling back to the legacy Kanidm
+        LEGACY_TOKEN_PATH when it doesn't exist), but you can point it at any file path.
 
         If overwrite=False, then it will add them to the existing in-memory store"""
+        if filepath is None:
+            filepath = default_token_path()
         token_path = filepath.expanduser().resolve()
         if not token_path.exists():
             tokens = TokenStore.model_validate({})

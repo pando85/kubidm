@@ -62,3 +62,9 @@ MemoryDenyWriteExecute=true
 # ProtectKernelLogs=false
 # ProtectControlGroups=false
 # MemoryDenyWriteExecute=true
+
+[Install]
+# Started by kubidm-unixd.service (Upholds=). The upstream Kanidm unit name, so
+# existing `systemctl` usage and drop-ins in
+# /etc/systemd/system/kanidm-unixd-tasks.service.d/ keep working.
+Alias=kanidm-unixd-tasks.service

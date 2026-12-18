@@ -30,7 +30,7 @@ kubidm/radius   devel     5dabe894134c   About a minute ago   622MB
 ```
 
 _Note:_ If you're just looking to play with a pre-built container, images are also automatically built based on the
-development branch and available at `ghcr.io/kubidm/radius:devel`
+development branch and available at `ghcr.io/pando85/radius:devel`
 
 3. Generate some self-signed certificates by running the script - just hit enter on all the prompts if you don't want to
    customise them. This'll put the files in `/tmp/kubidm`:
@@ -47,13 +47,13 @@ cd kubidm_rlm_python && ./run_radius_container.sh
 
 You can pass the following environment variables to `run_radius_container.sh` to set other options:
 
-- IMAGE: an alternative image such as `ghcr.io/kubidm/radius:devel`
+- IMAGE: an alternative image such as `ghcr.io/pando85/radius:devel`
 - CONFIG_FILE: mount your own config file
 
 For example:
 
 ```bash
-IMAGE=ghcr.io/kubidm/radius:devel \
+IMAGE=ghcr.io/pando85/radius:devel \
     CONFIG_FILE=~/.config/kubidm \
     ./run_radius_container.sh
 ```

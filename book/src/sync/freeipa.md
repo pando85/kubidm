@@ -20,11 +20,11 @@ connect to Kubidm.
 The sync tool specific components are configured in its own configuration file.
 
 ```toml
-{{#rustdoc_include ../../../examples/kubidm-ipa-sync}}
+{{#rustdoc_include ../../../examples/kanidm-ipa-sync}}
 ```
 
 This example is located in
-[examples/kubidm-ipa-sync](https://github.com/kubidm/kubidm/blob/master/examples/kubidm-ipa-sync).
+[examples/kanidm-ipa-sync](https://github.com/pando85/kubidm/blob/master/examples/kanidm-ipa-sync).
 
 In addition to this, you must make some configuration changes to FreeIPA to enable synchronisation.
 
@@ -91,7 +91,7 @@ docker run --rm -i -t \
   -v /path/to/kubidm.ca.pem:/path/to/kubidm.ca.pem:ro
   -v /path/to/ipa-ca.pem:/etc/kubidm/ipa-ca.pem:ro \
   -v /path/to/ipa-sync:/etc/kubidm/ipa-sync:ro \
-  kubidm/tools:latest \
+  ghcr.io/pando85/kubidm-tools:latest \
   kubidm-ipa-sync -i /etc/kubidm/ipa-sync -
 ```
 
@@ -115,7 +115,7 @@ docker run --name kubidm-ipa-sync \
   -v /path/to/kubidm.ca.pem:/path/to/kubidm.ca.pem:ro
   -v /path/to/ipa-ca.pem:/etc/kubidm/ipa-ca.pem:ro \
   -v /path/to/ipa-sync:/etc/kubidm/ipa-sync:ro \
-  kubidm/tools:latest \
+  ghcr.io/pando85/kubidm-tools:latest \
   kubidm-ipa-sync -i /etc/kubidm/ipa-sync --schedule
 ```
 

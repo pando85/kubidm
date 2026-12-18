@@ -138,7 +138,7 @@ Note that the example commands all run inside the docker container.
 You can then use this to run the Kubidm server in docker with a user:
 
 ```bash
-docker run --rm -i -t -u 1000:1000 -v kubidmd:/data kubidm/server:latest /sbin/kubidmd ...
+docker run --rm -i -t -u 1000:1000 -v kubidmd:/data ghcr.io/pando85/kubidmd:latest /sbin/kubidmd ...
 ```
 
 > [!HINT]

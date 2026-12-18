@@ -47,7 +47,14 @@ use kubidmd_core::{
 };
 use serde::Serialize;
 use sketching::{pipeline::TracingPipelineGuard, tracing_forest::util::*};
-use std::{fmt, io, io::Read, path::PathBuf, process::ExitCode, time::Duration};
+use std::{
+    ffi::OsStr,
+    fmt, io,
+    io::Read,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::Duration,
+};
 use tokio::net::UnixStream;
 use tokio::time::{error::Elapsed, timeout};
 use tokio_util::codec::Framed;
@@ -1037,6 +1044,38 @@ async fn scripting_command(cmd: ScriptingCommand, config: Configuration) -> Exit
 }
 
 // We have to do this because we can't use tracing until we've started the logging pipeline, and we can't start the logging pipeline until the tokio runtime's doing its thing.
+/// The database file name upstream Kanidm deployments use.
+const LEGACY_DB_FILE_NAME: &str = "kanidm.db";
+
+/// Commands that operate on the existing database, and would silently create an empty
+/// one if it is missing. Restores create a new database on purpose and are excluded.
+fn opens_existing_database(cmd: &KubidmdOpt) -> bool {
+    matches!(
+        cmd,
+        KubidmdOpt::Server
+            | KubidmdOpt::DbScan { .. }
+            | KubidmdOpt::DomainSettings { .. }
+            | KubidmdOpt::Database {
+                commands: DbCommands::Vacuum
+                    | DbCommands::Backup(_)
+                    | DbCommands::Verify
+                    | DbCommands::Reindex,
+            }
+    )
+}
+
+/// When `db_path` does not exist but an upstream Kanidm database (`kanidm.db`) exists in
+/// the same directory, return the path of the Kanidm database: opening `db_path` would
+/// create a new, empty database next to the existing one, which must never happen
+/// silently.
+fn legacy_database_conflict(db_path: &Path) -> Option<PathBuf> {
+    if db_path.file_name() == Some(OsStr::new(LEGACY_DB_FILE_NAME)) || db_path.exists() {
+        return None;
+    }
+    let legacy = db_path.with_file_name(LEGACY_DB_FILE_NAME);
+    legacy.is_file().then_some(legacy)
+}
+
 async fn start_daemon(opt: KubidmdParser, config: Configuration) -> ExitCode {
     // if we have a server config and it has an OTEL URL, then we'll start the logging pipeline now.
 
@@ -1063,6 +1102,7 @@ async fn start_daemon(opt: KubidmdParser, config: Configuration) -> ExitCode {
     // HERE'S WHERE YOU CAN START USING THE LOGGER
     // ************************************************
     info!(version = %env!("KUBIDM_PKG_VERSION"), "Starting Kubidmd");
+    kubidm_legacy_env::log_legacy_env_usage(tracing::Level::INFO);
 
     // guard which shuts down the logging/tracing providers when we close out
     let _otelguard = TracingPipelineGuard(provider);
@@ -1119,6 +1159,24 @@ async fn start_daemon(opt: KubidmdParser, config: Configuration) -> ExitCode {
     } else {
         error!("No db_path set in configuration, server startup will FAIL!");
         return ExitCode::FAILURE;
+    }
+
+    if opens_existing_database(&opt.commands) {
+        if let Some(legacy_db) = config.db_path.as_deref().and_then(legacy_database_conflict) {
+            error!(
+                "Refusing to start - the database {} does not exist, but the Kanidm database {} does. \
+                 Starting would create a new, empty database next to it. Set db_path (or \
+                 KUBIDM_DB_PATH) to {} to use the existing database.",
+                config
+                    .db_path
+                    .as_deref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+                legacy_db.display(),
+                legacy_db.display(),
+            );
+            return ExitCode::FAILURE;
+        }
     }
 
     let lock_was_setup = match &opt.commands {
@@ -1187,6 +1245,11 @@ async fn start_daemon(opt: KubidmdParser, config: Configuration) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // SAFETY: first thing in main, the process is still single threaded.
+    unsafe {
+        kubidm_legacy_env::adopt_legacy_env();
+    }
+
     // On linux when debug assertions are disabled, prevent ptrace
     // from attaching to us.
     #[cfg(all(target_os = "linux", not(debug_assertions)))]
@@ -1965,6 +2028,104 @@ mod tests {
             KubidmdOpt::ApprovalPolicy { commands } => Ok(approval_policy_request(&commands)),
             _ => Err("not an approval-policy command".to_string()),
         }
+    }
+
+    /// Every command line accepted by upstream kanidmd v1.12.4 is accepted unchanged, under
+    /// any binary name (the image ships kubidmd as /sbin/kanidmd too).
+    #[test]
+    fn upstream_kanidmd_command_lines_are_accepted() {
+        let upstream: &[&[&str]] = &[
+            &["server"],
+            &["server", "-c", "/data/server.toml"],
+            &["--config-path", "/data/server.toml", "server"],
+            &["configtest"],
+            &["cert-generate"],
+            &["recover-account", "admin"],
+            &["recover-account", "idm_admin", "-c", "/data/server.toml"],
+            &["disable-account", "admin"],
+            &["show-replication-certificate"],
+            &["show-replication-certificate-metadata"],
+            &["renew-replication-certificate"],
+            &[
+                "refresh-replication-consumer",
+                "--i-want-to-refresh-this-servers-database",
+            ],
+            &["db-scan", "list-all-indexes"],
+            &["db-scan", "list-index", "name2uuid"],
+            &["db-scan", "list-id2entry"],
+            &["db-scan", "get-id2entry", "1"],
+            &["db-scan", "list-index-analysis"],
+            &["db-scan", "quarantine-id2entry", "1"],
+            &["db-scan", "list-quarantined"],
+            &["db-scan", "restore-quarantined", "1"],
+            &["database", "vacuum"],
+            &["database", "backup", "/data/backup.json"],
+            &["database", "backup", "-C", "gzip", "/data/backup.json.gz"],
+            &["database", "restore", "/data/backup.json"],
+            &["database", "verify"],
+            &["database", "reindex"],
+            &["domain", "show"],
+            &["domain", "rename"],
+            &["domain", "upgrade-check"],
+            &["domain", "raise"],
+            &["domain", "remigrate"],
+            &["domain", "remigrate", "9"],
+            &["version"],
+            &["scripting", "recover-account", "admin"],
+            &["scripting", "backup"],
+            &["scripting", "backup", "/data/backup.json"],
+            &["scripting", "reload"],
+            &["scripting", "healthcheck"],
+            &["scripting", "healthcheck", "-v", "-O"],
+            &["scripting", "healthcheck", "--verify-tls", "--check-origin"],
+        ];
+        for bin in ["/sbin/kanidmd", "kanidmd", "/sbin/kubidmd", "kubidmd"] {
+            for args in upstream {
+                let mut argv = vec![bin];
+                argv.extend_from_slice(args);
+                if let Err(err) = KubidmdParser::try_parse_from(&argv) {
+                    panic!("{argv:?} must parse: {err}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_database_conflict_detection() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let kubidm_db = dir.path().join("kubidm.db");
+        let kanidm_db = dir.path().join("kanidm.db");
+
+        // Nothing exists: a new database is created, as expected.
+        assert_eq!(legacy_database_conflict(&kubidm_db), None);
+        assert_eq!(legacy_database_conflict(&kanidm_db), None);
+
+        // An upstream database exists next to a missing configured one: refuse.
+        std::fs::write(&kanidm_db, b"db").expect("write");
+        assert_eq!(
+            legacy_database_conflict(&kubidm_db),
+            Some(kanidm_db.clone())
+        );
+        // Configured to use the upstream database itself: fine.
+        assert_eq!(legacy_database_conflict(&kanidm_db), None);
+
+        // The configured database exists: it is used, whatever else is there.
+        std::fs::write(&kubidm_db, b"db").expect("write");
+        assert_eq!(legacy_database_conflict(&kubidm_db), None);
+
+        // Only the commands that open the existing database are guarded.
+        let opens = |args: &[&str]| {
+            let mut argv = vec!["kubidmd"];
+            argv.extend_from_slice(args);
+            opens_existing_database(&KubidmdParser::parse_from(argv).commands)
+        };
+        assert!(opens(&["server"]));
+        assert!(opens(&["database", "backup", "/tmp/backup.json"]));
+        assert!(opens(&["database", "verify"]));
+        assert!(opens(&["domain", "upgrade-check"]));
+        assert!(!opens(&["database", "restore", "/tmp/backup.json"]));
+        assert!(!opens(&["recover-account", "admin"]));
+        assert!(!opens(&["scripting", "healthcheck"]));
     }
 
     #[test]
