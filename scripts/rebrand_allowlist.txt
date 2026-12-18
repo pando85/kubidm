@@ -35,10 +35,23 @@ kanidm[-_]hsm[-_]crypto
 ^rlm_kanidm/Dockerfile$	mods-enabled/kanidm
 ^rlm_kanidm/Dockerfile$	native kanidm module
 
-# --- Unsure: orphaned upstream Debian units -----------------------------------
-# The fork packages kubidm-unixd*.service (see resolver_kanidm/Cargo.toml); these
-# two upstream copies are not referenced. Allowed until someone deletes them.
-^unix_integration/resolver_kanidm/debian/kanidm-unixd(-tasks)?\.service$	kanidm[A-Za-z_/.-]*
+# --- Drop-in replacement for upstream Kanidm unix integration -----------------
+# A host running upstream Kanidm's unixd/PAM/NSS must keep working when the
+# packages are swapped for Kubidm's: /etc/kanidm, `kanidm` in nsswitch.conf
+# (libnss_kanidm.so.2, _nss_kanidm_*), pam_kanidm.so, kanidm_* binaries,
+# kanidm-unixd*.service aliases, legacy cache/state paths and cache key names,
+# and the conflicting upstream package names. These names are permanent.
+^(unix_integration/(Makefile|common/src/(legacy|unix_config)\.rs|nss_kubidm/(Cargo\.toml|src/lib\.rs)|pam_kubidm/Cargo\.toml|resolver_common/src/(check\.rs|cli/resolver\.rs|idprovider/(interface|kubidm)\.rs)|resolver_kanidm/(Cargo\.toml|debian/(kubidm-unixd(-tasks)?\.service|kubidm-unixd(-tasks)?\.tmpfile|postinst)))|platform/linux/kanidm-unixd(-tasks)?\.service|tools/cli/Cargo\.toml)$	[Uu]pstream[ _][Kk]anidm('s)?
+^(unix_integration/(Makefile|common/src/(legacy|unix_config)\.rs|nss_kubidm/(Cargo\.toml|src/lib\.rs)|pam_kubidm/Cargo\.toml|resolver_common/src/(check\.rs|cli/resolver\.rs|idprovider/(interface|kubidm)\.rs)|resolver_kanidm/(Cargo\.toml|debian/(kubidm-unixd(-tasks)?\.service|kubidm-unixd(-tasks)?\.tmpfile|postinst)))|platform/linux/kanidm-unixd(-tasks)?\.service|tools/cli/Cargo\.toml)$	"kanidm"|"Kanidm"|\[kanidm\]|hooks!\(kanidm
+^(unix_integration/(Makefile|common/src/(legacy|unix_config)\.rs|nss_kubidm/(Cargo\.toml|src/lib\.rs)|pam_kubidm/Cargo\.toml|resolver_common/src/(check\.rs|cli/resolver\.rs|idprovider/(interface|kubidm)\.rs)|resolver_kanidm/(Cargo\.toml|debian/(kubidm-unixd(-tasks)?\.service|kubidm-unixd(-tasks)?\.tmpfile|postinst)))|platform/linux/kanidm-unixd(-tasks)?\.service|tools/cli/Cargo\.toml)$	/?(etc|run|var/run|var/cache|var/lib|usr/s?bin|usr/lib(64)?(/security)?|lib64/security)/kanidm[A-Za-z0-9_.{},$/-]*
+^(unix_integration/(Makefile|common/src/(legacy|unix_config)\.rs|nss_kubidm/(Cargo\.toml|src/lib\.rs)|pam_kubidm/Cargo\.toml|resolver_common/src/(check\.rs|cli/resolver\.rs|idprovider/(interface|kubidm)\.rs)|resolver_kanidm/(Cargo\.toml|debian/(kubidm-unixd(-tasks)?\.service|kubidm-unixd(-tasks)?\.tmpfile|postinst)))|platform/linux/kanidm-unixd(-tasks)?\.service|tools/cli/Cargo\.toml)$	kanidm(_unixd(_tasks)?|_ssh_authorizedkeys(_direct)?|-unixd(-tasks)?|-unix)(\.service(\.d/?)?)?
+^(unix_integration/(Makefile|common/src/(legacy|unix_config)\.rs|nss_kubidm/(Cargo\.toml|src/lib\.rs)|pam_kubidm/Cargo\.toml|resolver_common/src/(check\.rs|cli/resolver\.rs|idprovider/(interface|kubidm)\.rs)|resolver_kanidm/(Cargo\.toml|debian/(kubidm-unixd(-tasks)?\.service|kubidm-unixd(-tasks)?\.tmpfile|postinst)))|platform/linux/kanidm-unixd(-tasks)?\.service|tools/cli/Cargo\.toml)$	(lib)?(nss|pam)[_-]kanidm(\.so(\.2)?)?|_nss_kanidm_\*
+^(unix_integration/(Makefile|common/src/(legacy|unix_config)\.rs|nss_kubidm/(Cargo\.toml|src/lib\.rs)|pam_kubidm/Cargo\.toml|resolver_common/src/(check\.rs|cli/resolver\.rs|idprovider/(interface|kubidm)\.rs)|resolver_kanidm/(Cargo\.toml|debian/(kubidm-unixd(-tasks)?\.service|kubidm-unixd(-tasks)?\.tmpfile|postinst)))|platform/linux/kanidm-unixd(-tasks)?\.service|tools/cli/Cargo\.toml)$	kanidm-(hmac-key-v2|pw-v1)|kanidm(\.cache)?\.db
+^(unix_integration/(Makefile|common/src/(legacy|unix_config)\.rs|nss_kubidm/(Cargo\.toml|src/lib\.rs)|pam_kubidm/Cargo\.toml|resolver_common/src/(check\.rs|cli/resolver\.rs|idprovider/(interface|kubidm)\.rs)|resolver_kanidm/(Cargo\.toml|debian/(kubidm-unixd(-tasks)?\.service|kubidm-unixd(-tasks)?\.tmpfile|postinst)))|platform/linux/kanidm-unixd(-tasks)?\.service|tools/cli/Cargo\.toml)$	\.\./\.\./examples/kanidm(-safe-default)?
+^(unix_integration/(Makefile|common/src/(legacy|unix_config)\.rs|nss_kubidm/(Cargo\.toml|src/lib\.rs)|pam_kubidm/Cargo\.toml|resolver_common/src/(check\.rs|cli/resolver\.rs|idprovider/(interface|kubidm)\.rs)|resolver_kanidm/(Cargo\.toml|debian/(kubidm-unixd(-tasks)?\.service|kubidm-unixd(-tasks)?\.tmpfile|postinst)))|platform/linux/kanidm-unixd(-tasks)?\.service|tools/cli/Cargo\.toml)$	(passwd|group): (files )?kanidm
+^(unix_integration/(Makefile|common/src/(legacy|unix_config)\.rs|nss_kubidm/(Cargo\.toml|src/lib\.rs)|pam_kubidm/Cargo\.toml|resolver_common/src/(check\.rs|cli/resolver\.rs|idprovider/(interface|kubidm)\.rs)|resolver_kanidm/(Cargo\.toml|debian/(kubidm-unixd(-tasks)?\.service|kubidm-unixd(-tasks)?\.tmpfile|postinst)))|platform/linux/kanidm-unixd(-tasks)?\.service|tools/cli/Cargo\.toml)$	/fixtures/kanidm-v1\.12\.4/|_kanidm_section
+# The drop-in smoke test recreates an upstream Kanidm host; every mention is upstream's.
+^scripts/test-unix-drop-in\.sh$	[Kk]anidm
 
 # --- Genuine references to upstream -------------------------------------------
 # FreeBSD port lives in the upstream ports tree.

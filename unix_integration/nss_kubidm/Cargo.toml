@@ -29,6 +29,10 @@ cc = "^1.2.63"
 name = "libnss-kubidm"
 maintainer = "James Hodgkinson <james@terminaloutcomes.com>"
 depends = ""
+# Drop-in replacement for upstream Kanidm's NSS module.
+conflicts = "libnss-kanidm"
+replaces = "libnss-kanidm"
+provides = "libnss-kanidm"
 section = "network"
 priority = "optional"
 assets = [
@@ -38,6 +42,9 @@ assets = [
         "usr/lib/libnss_kubidm.so.2",
         "644",
     ],
+    # Loaded by glibc for `passwd: kanidm` in nsswitch.conf. The library also
+    # exports the `_nss_kanidm_*` symbols, see src/lib.rs.
+    { dest = "usr/lib/libnss_kanidm.so.2", link_name = "libnss_kubidm.so.2" },
 ]
 
 [package.metadata.cargo-machete]

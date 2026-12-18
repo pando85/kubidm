@@ -28,6 +28,11 @@ use tokio::sync::{broadcast, Mutex};
 
 const KUBIDM_HMAC_KEY: &str = "kubidm-hmac-key-v2";
 const KUBIDM_PWV1_KEY: &str = "kubidm-pw-v1";
+// Names used by upstream Kanidm. A cache created by upstream Kanidm's unixd is
+// read with these when the Kubidm names are absent, so offline authentication
+// keeps working after migrating. These are permanent.
+const LEGACY_HMAC_KEY: &str = "kanidm-hmac-key-v2";
+const LEGACY_PWV1_KEY: &str = "kanidm-pw-v1";
 
 fn next_offline_check(now: SystemTime) -> SystemTime {
     let jitter = rand::random_range(0..DEFAULT_CACHE_TIMEOUT_JITTER_MS);
@@ -73,6 +78,33 @@ impl KubidmProvider {
                 error!(?ks_err);
                 IdpError::KeyStore
             })?;
+
+        let loadable_hmac_key = match loadable_hmac_key {
+            Some(loadable_hmac_key) => Some(loadable_hmac_key),
+            None => {
+                // Fall back to the key of a cache created by upstream Kanidm, which
+                // the cached offline passwords were derived with.
+                let legacy_hmac_key: Option<LoadableHmacS256Key> = keystore
+                    .get_tagged_hsm_key(LEGACY_HMAC_KEY)
+                    .map_err(|ks_err| {
+                        error!(?ks_err);
+                        IdpError::KeyStore
+                    })?;
+
+                if let Some(legacy_hmac_key) = legacy_hmac_key {
+                    info!("Using the HMAC key of an upstream Kanidm cache");
+                    keystore
+                        .insert_tagged_hsm_key(KUBIDM_HMAC_KEY, &legacy_hmac_key)
+                        .map_err(|ks_err| {
+                            error!(?ks_err);
+                            IdpError::KeyStore
+                        })?;
+                    Some(legacy_hmac_key)
+                } else {
+                    None
+                }
+            }
+        };
 
         let loadable_hmac_key = if let Some(loadable_hmac_key) = loadable_hmac_key {
             loadable_hmac_key
@@ -199,6 +231,7 @@ impl UserToken {
             Err(reason) => {
                 // Clear cached pw.
                 self.extra_keys.remove(KUBIDM_PWV1_KEY);
+                self.extra_keys.remove(LEGACY_PWV1_KEY);
                 warn!(
                     ?reason,
                     "unable to apply kdf to password, clearing cached password."
@@ -212,6 +245,7 @@ impl UserToken {
             Err(reason) => {
                 // Clear cached pw.
                 self.extra_keys.remove(KUBIDM_PWV1_KEY);
+                self.extra_keys.remove(LEGACY_PWV1_KEY);
                 warn!(
                     ?reason,
                     "unable to serialise credential, clearing cached password."
@@ -221,11 +255,14 @@ impl UserToken {
         };
 
         self.extra_keys.insert(KUBIDM_PWV1_KEY.into(), pw_value);
+        // Superseded by the value above.
+        self.extra_keys.remove(LEGACY_PWV1_KEY);
         debug!(spn = %self.spn, "Updated cached pw");
     }
 
     pub fn kubidm_has_offline_credentials(&self) -> bool {
         self.extra_keys.contains_key(KUBIDM_PWV1_KEY)
+            || self.extra_keys.contains_key(LEGACY_PWV1_KEY)
     }
 
     pub fn kubidm_check_cached_password(
@@ -234,7 +271,11 @@ impl UserToken {
         tpm: &mut BoxedDynTpm,
         hmac_key: &HmacS256Key,
     ) -> bool {
-        let pw_value = match self.extra_keys.get(KUBIDM_PWV1_KEY) {
+        let pw_value = match self
+            .extra_keys
+            .get(KUBIDM_PWV1_KEY)
+            .or_else(|| self.extra_keys.get(LEGACY_PWV1_KEY))
+        {
             Some(pw_value) => pw_value,
             None => {
                 debug!(spn = %self.spn, "no cached pw available");
@@ -774,5 +815,177 @@ impl IdProvider for KubidmProvider {
 
             Ok(Some(intersection_count > 0 && token.valid))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        KubidmProvider, UserToken, KUBIDM_HMAC_KEY, KUBIDM_PWV1_KEY, LEGACY_HMAC_KEY,
+        LEGACY_PWV1_KEY,
+    };
+    use crate::{
+        db::{Cache, CacheWriteTxn, Db, KeyStoreTxn},
+        idprovider::interface::ProviderOrigin,
+    };
+    use kanidm_hsm_crypto::{
+        provider::{BoxedDynTpm, SoftTpm, Tpm},
+        structures::LoadableHmacS256Key,
+        AuthValue,
+    };
+    use kubidm_client::KubidmClientBuilder;
+    use kubidm_lib_crypto::CryptoPolicy;
+    use sparkle_unix_common::unix_config::KubidmConfig;
+    use std::time::SystemTime;
+    use uuid::Uuid;
+
+    fn test_token() -> UserToken {
+        UserToken {
+            provider: ProviderOrigin::Kubidm,
+            name: "testaccount1".to_string(),
+            spn: "testaccount1@example.com".to_string(),
+            uuid: Uuid::new_v4(),
+            gidnumber: 20000,
+            displayname: "Test Account".to_string(),
+            shell: None,
+            groups: Vec::new(),
+            sshkeys: Vec::new(),
+            valid: true,
+            extra_keys: Default::default(),
+        }
+    }
+
+    #[test]
+    fn test_cached_password_from_upstream_kanidm_cache() {
+        let mut tpm = BoxedDynTpm::new(SoftTpm::default());
+        let auth_value = AuthValue::ephemeral().expect("auth value");
+        let loadable_machine_key = tpm
+            .root_storage_key_create(&auth_value)
+            .expect("machine key");
+        let machine_key = tpm
+            .root_storage_key_load(&auth_value, &loadable_machine_key)
+            .expect("load machine key");
+        let loadable_hmac_key = tpm.hmac_s256_create(&machine_key).expect("hmac key");
+        let hmac_key = tpm
+            .hmac_s256_load(&machine_key, &loadable_hmac_key)
+            .expect("load hmac key");
+        let crypto_policy = CryptoPolicy::minimum();
+
+        // Simulate a token cached by upstream Kanidm: the password is stored under
+        // the upstream key name.
+        let mut token = test_token();
+        token.kubidm_update_cached_password(&crypto_policy, "password", &mut tpm, &hmac_key);
+        let pw = token
+            .extra_keys
+            .remove(KUBIDM_PWV1_KEY)
+            .expect("cached password");
+        token.extra_keys.insert(LEGACY_PWV1_KEY.into(), pw);
+
+        assert!(token.kubidm_has_offline_credentials());
+        assert!(token.kubidm_check_cached_password("password", &mut tpm, &hmac_key));
+        assert!(!token.kubidm_check_cached_password("wrong", &mut tpm, &hmac_key));
+
+        // Refreshing the cached password migrates it to the Kubidm key name.
+        token.kubidm_update_cached_password(&crypto_policy, "password2", &mut tpm, &hmac_key);
+        assert!(token.extra_keys.contains_key(KUBIDM_PWV1_KEY));
+        assert!(!token.extra_keys.contains_key(LEGACY_PWV1_KEY));
+        assert!(token.kubidm_check_cached_password("password2", &mut tpm, &hmac_key));
+        assert!(!token.kubidm_check_cached_password("password", &mut tpm, &hmac_key));
+    }
+
+    #[tokio::test]
+    async fn test_hmac_key_from_upstream_kanidm_cache() {
+        let db = Db::new("").expect("in memory db");
+        let mut dbtxn = db.write().await;
+        dbtxn.migrate().expect("migrate");
+
+        let mut tpm = BoxedDynTpm::new(SoftTpm::default());
+        let auth_value = AuthValue::ephemeral().expect("auth value");
+        let loadable_machine_key = tpm
+            .root_storage_key_create(&auth_value)
+            .expect("machine key");
+        let machine_key = tpm
+            .root_storage_key_load(&auth_value, &loadable_machine_key)
+            .expect("load machine key");
+
+        // The HMAC key an upstream Kanidm unixd stored in its cache.
+        let legacy_hmac_key = tpm.hmac_s256_create(&machine_key).expect("hmac key");
+        let mut keystore: KeyStoreTxn = (&mut dbtxn).into();
+        keystore
+            .insert_tagged_hsm_key(LEGACY_HMAC_KEY, &legacy_hmac_key)
+            .expect("insert legacy key");
+
+        let client = KubidmClientBuilder::new()
+            .address("https://idm.example.com".to_string())
+            .build()
+            .expect("client");
+        let config = KubidmConfig {
+            conn_timeout: 1,
+            request_timeout: 1,
+            pam_allowed_login_groups: vec![],
+            map_group: vec![],
+            service_account_token: None,
+        };
+
+        KubidmProvider::new(
+            client,
+            &config,
+            SystemTime::now(),
+            &mut keystore,
+            &mut tpm,
+            &machine_key,
+        )
+        .await
+        .expect("provider");
+
+        // The upstream key was adopted rather than replaced, so passwords cached by
+        // upstream Kanidm still verify.
+        let adopted: Option<LoadableHmacS256Key> = keystore
+            .get_tagged_hsm_key(KUBIDM_HMAC_KEY)
+            .expect("get key");
+        let adopted = serde_json::to_value(adopted.expect("adopted key")).expect("serialise");
+        assert_eq!(
+            adopted,
+            serde_json::to_value(&legacy_hmac_key).expect("serialise")
+        );
+    }
+
+    #[test]
+    fn test_upstream_kanidm_token_deserialises() {
+        // A token as written by upstream Kanidm's unixd into its cache db.
+        let upstream = serde_json::json!({
+            "provider": "Kanidm",
+            "name": "testaccount1",
+            "spn": "testaccount1@example.com",
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "gidnumber": 20000,
+            "displayname": "Test Account",
+            "shell": "/bin/sh",
+            "groups": [{
+                "provider": "Kanidm",
+                "name": "testgroup1",
+                "spn": "testgroup1@example.com",
+                "uuid": "00000000-0000-0000-0000-000000000002",
+                "gidnumber": 20001
+            }],
+            "sshkeys": [],
+            "valid": true,
+            "kanidm-pw-v1": {"ARGON2ID": {"m": 1, "t": 1, "p": 1, "v": 19, "s": "", "k": ""}}
+        });
+        let token: UserToken = serde_json::from_value(upstream).expect("upstream token");
+        assert_eq!(token.provider, ProviderOrigin::Kubidm);
+        assert_eq!(token.groups[0].provider, ProviderOrigin::Kubidm);
+        assert!(token.kubidm_has_offline_credentials());
+
+        // Tokens written by earlier Kubidm releases are also accepted.
+        let kubidm: ProviderOrigin =
+            serde_json::from_value(serde_json::json!("Kubidm")).expect("kubidm origin");
+        assert_eq!(kubidm, ProviderOrigin::Kubidm);
+
+        // And the upstream format is what is written, so a cache stays readable by
+        // upstream Kanidm too.
+        let value = serde_json::to_value(&token).expect("serialise");
+        assert_eq!(value["provider"], "Kanidm");
+        assert!(value.get("kanidm-pw-v1").is_some());
     }
 }

@@ -74,6 +74,10 @@ pub enum ProviderOrigin {
     Ignore,
     /// Provided by local files, commonly /etc/passwd, /etc/group and /etc/shadow
     System,
+    // Serialised as "Kanidm" in the persisted cache, the name upstream Kanidm
+    // uses, so caches stay readable in both directions. "Kubidm" was written by
+    // earlier Kubidm releases and is still accepted.
+    #[serde(rename = "Kanidm", alias = "Kubidm")]
     Kubidm,
 }
 

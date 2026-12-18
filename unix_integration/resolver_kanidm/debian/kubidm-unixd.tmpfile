@@ -1,0 +1,4 @@
+# Hosts migrated from upstream Kanidm may reference the upstream runtime
+# directory, for example sock_path = "/var/run/kanidm-unixd/sock" in
+# /etc/kanidm/unixd. Point it at the Kubidm runtime directory.
+L /run/kanidm-unixd - - - - /run/kubidm-unixd
