@@ -17,9 +17,15 @@ use kubidmd_core::{
 };
 use kubidmd_lib::prelude::{Attribute, NAME_SYSTEM_ADMINS};
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
+    fs::{File, TryLockError},
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    ops::Range,
+    path::{Path, PathBuf},
     str::FromStr,
-    sync::atomic::{AtomicU16, Ordering},
+    sync::{
+        atomic::{AtomicU16, Ordering},
+        Mutex,
+    },
 };
 use tokio::task;
 use tracing::error;
@@ -35,7 +41,18 @@ pub const NOT_ADMIN_TEST_USERNAME: &str = "krab_test_user";
 pub const NOT_ADMIN_TEST_PASSWORD: &str = "eicieY7ahchaoCh0eeTa";
 pub const NOT_ADMIN_TEST_EMAIL: &str = "krab_test@example.com";
 
-pub static PORT_ALLOC: AtomicU16 = AtomicU16::new(18080);
+/// The ports the testkit hands out. They are below the Linux ephemeral port range
+/// (32768-60999), so neither a listener bound to port 0 nor the local end of an outgoing
+/// connection takes one of them while a test holds it unbound, for example while a server
+/// restarts on the same replication address.
+const PORT_RANGE: Range<u16> = 18080..32768;
+
+/// The next port of [`PORT_RANGE`] this process tries.
+static PORT_ALLOC: AtomicU16 = AtomicU16::new(PORT_RANGE.start);
+
+/// The lock files of the ports this process allocated. They stay locked until the process
+/// exits, so that no other test process on this host allocates the same ports.
+static PORT_RESERVATIONS: Mutex<Vec<File>> = Mutex::new(Vec::new());
 
 pub const TEST_INTEGRATION_RS_ID: &str = "test_integration";
 pub const TEST_INTEGRATION_RS_GROUP_ALL: &str = "idm_all_accounts";
@@ -51,20 +68,67 @@ pub fn is_free_port(port: u16) -> bool {
     TcpStream::connect(("0.0.0.0", port)).is_err()
 }
 
-// Test external behaviours of the service.
-fn port_loop() -> u16 {
-    let mut counter = 0;
+/// The directory of the port lock files, shared by every test process on this host.
+fn port_lock_dir() -> PathBuf {
+    std::env::temp_dir().join("kubidmd-testkit-ports")
+}
+
+/// Reserve `port` for this process: take its lock file, unless another test process holds
+/// it, and check that nothing listens on it or holds it bound.
+fn reserve_port(lock_dir: &Path, port: u16) -> Option<File> {
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock_dir.join(format!("{port}.lock")))
+        .inspect_err(|err| error!(?err, port, "Unable to open the port lock file"))
+        .ok()?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return None,
+        Err(TryLockError::Error(err)) => {
+            error!(?err, port, "Unable to lock the port lock file");
+            return None;
+        }
+    }
+    // A process that is not a testkit (or an older one) may use the port.
+    let bindable = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok();
+    (bindable && is_free_port(port)).then_some(lock)
+}
+
+/// Allocate a TCP port on 127.0.0.1 that no other test of this process, and no other test
+/// process on this host, is given until this process exits.
+///
+/// Every test process counts up from the start of `PORT_RANGE`, so concurrent test runs
+/// (for example of several checkouts) used to be handed the same ports and to fail to bind
+/// them. A port is now reserved with a lock on a file of its own, held until the process
+/// exits: the kernel releases the lock even when the process is killed. The port itself is
+/// not bound until a server binds it, and may be bound and released many times, so a test
+/// can stop and restart a server on the same address.
+pub fn allocate_port() -> u16 {
+    let lock_dir = port_lock_dir();
+    #[allow(clippy::panic)]
+    if let Err(err) = std::fs::create_dir_all(&lock_dir) {
+        panic!(
+            "Unable to create the port lock directory {}: {err}",
+            lock_dir.display()
+        );
+    }
     loop {
-        let possible_port = PORT_ALLOC.fetch_add(1, Ordering::SeqCst);
-        if is_free_port(possible_port) {
-            break possible_port;
-        }
-        counter += 1;
+        let port = PORT_ALLOC.fetch_add(1, Ordering::SeqCst);
         #[allow(clippy::panic)]
-        if counter >= 5 {
-            tracing::error!("Unable to allocate port!");
-            panic!();
+        if !PORT_RANGE.contains(&port) {
+            panic!("Unable to allocate a port: every port of {PORT_RANGE:?} is in use");
         }
+        if let Some(lock) = reserve_port(&lock_dir, port) {
+            #[allow(clippy::expect_used)]
+            PORT_RESERVATIONS
+                .lock()
+                .expect("The port reservations are poisoned")
+                .push(lock);
+            return port;
+        }
+        trace!(port, "Port in use, trying the next one");
     }
 }
 
@@ -80,7 +144,7 @@ pub struct AsyncTestEnvironment {
 pub async fn setup_async_test(mut config: Configuration) -> AsyncTestEnvironment {
     sketching::test_init();
 
-    let port = port_loop();
+    let port = allocate_port();
 
     // The test may opt in to the admin socket and to replication with an integration test
     // config of its own; the test accounts are always the testkit ones.
@@ -103,7 +167,7 @@ pub async fn setup_async_test(mut config: Configuration) -> AsyncTestEnvironment
         Url::from_str(&format!("http://localhost:{port}")).expect("Failed to parse origin URL");
 
     let ldap_url = if config.ldapbindaddress.is_some() {
-        let ldapport = port_loop();
+        let ldapport = allocate_port();
         let ldap_sock_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), ldapport);
         config.ldapbindaddress = Some(vec![ldap_sock_addr.to_string()]);
         Url::parse(&format!("ldap://{ldap_sock_addr}"))

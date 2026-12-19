@@ -1,8 +1,9 @@
 # Audit Events
 
-Kubidm reports security relevant actions as structured audit events: authentications, sessions, credential changes and,
-as the catalogue grows, account, group, OAuth2 and administrative actions. Each event is a JSON document with a stable
-event type, the actor, the target, the outcome, the client address and the operation id of the request.
+Kubidm reports security relevant actions as structured audit events: authentications, sessions, credential changes,
+account, group and entry changes, OAuth2 tokens, LDAP binds, access denials, approvals, delegation, time-bounded grants
+and administrative actions. Each event is a JSON document with a stable event type, the actor, the target, the outcome,
+the client address and the operation id of the request.
 
 Events can be sent to the server log, to a JSON lines file or stdout, to an OpenTelemetry collector and to an HTTP
 endpoint (a SIEM or log pipeline). The [design](developers/designs/audit_events.md) explains how the events are produced
@@ -133,13 +134,44 @@ sink's data accordingly.
 | `session.revoked`            | A user or OAuth2 session was ended (logout, administrator)                                                                |
 | `session.expired`            | A session was removed after its expiry                                                                                    |
 | `credential.changed`         | A credential was created, updated, revoked or deleted. `details.credential_type`, `change_type`, `credential_id`, `label` |
+| `account.enabled`            | An account became valid again (expiry removed or moved to the future, valid-from reached)                                 |
+| `account.disabled`           | An account was locked or expired                                                                                          |
+| `account.validity_changed`   | The valid-from or expiry of an account changed                                                                            |
+| `entry.created`              | An entry (person, service account, group, OAuth2 client, ...) was created                                                 |
+| `entry.modified`             | An entry changed. `details.attributes` lists the changed attribute names, never their values                              |
+| `entry.deleted`              | An entry was deleted                                                                                                      |
+| `group.member_added`         | Members were added to a group. `target` is the group, `details.members_added` the member uuids                            |
+| `group.member_removed`       | Members were removed from a group. `details.members_removed` the member uuids                                             |
+| `oauth2.token_issued`        | The token endpoint issued tokens. `details.client_id`, `grant_type`, `scopes`, `session_id`, `expires_at`                 |
+| `oauth2.token_refreshed`     | A refresh token grant issued new tokens                                                                                   |
+| `oauth2.token_denied`        | The token endpoint refused a request. `reason` is the OAuth2 error code                                                   |
+| `oauth2.consent_granted`     | A user consented to the scopes of an OAuth2 client                                                                        |
+| `ldap.bind`                  | A non anonymous LDAP bind succeeded or failed                                                                             |
+| `radius.auth`                | The RADIUS module read the RADIUS credential of an account, or was refused it                                             |
+| `access.denied`              | Access control refused a create, modify or delete. `details.action`                                                       |
+| `policy.decision`            | A sign-in policy decided on an authentication                                                                             |
+| `approval.action`            | An approval policy or request changed. `details.action`, `details.policy`                                                 |
+| `delegation.granted`         | A delegated administration grant was created                                                                              |
+| `delegation.revoked`         | A delegated administration grant was removed                                                                              |
+| `grant.scheduled`            | A time-bounded group membership was granted from a future time                                                            |
+| `grant.started`              | A time-bounded group membership became active                                                                             |
+| `grant.expired`              | A time-bounded group membership ended                                                                                     |
+| `grant.revoked`              | A time-bounded group membership was revoked before its end                                                                |
+| `admin.recover_account`      | The admin socket reset the credentials of an account                                                                      |
+| `admin.maintenance`          | An admin socket command that changes the server ran. `details.action`                                                     |
+| `backup.completed`           | An online backup finished or failed                                                                                       |
+| `restore.completed`          | A restore finished or failed. `details.extra.method` is `file`, `s3` or `pitr`                                            |
 
 `credential_type` is one of `password`, `passkey`, `attested_passkey`, `totp`, `backup_codes`, `security_key`,
 `application_password`, `api_token` and `unix_password`. `auth_strength` is `none`, `single_factor`, `multi_factor`,
 `phishing_resistant` or `phishing_resistant_hardware`.
 
-The full catalogue, including the account, group, OAuth2, access control, approval, delegation, administration and
-backup events, is in the [design](developers/designs/audit_events.md#catalogue).
+Entry, group and account events report the changes made by users and administrators, not the server's own internal
+writes. The [design](developers/designs/audit_events.md#catalogue) lists the `details.action` values and the reporting
+rules.
+
+The events are not a sync channel: delivery is best effort. To keep an external system (for example OpenFGA) in sync
+with groups and accounts, use outbound SCIM.
 
 ## Metrics
 

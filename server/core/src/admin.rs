@@ -17,6 +17,10 @@ use kubidmd_lib::maintenance::{
     MaintenancePublicStatus, MaintenanceState,
 };
 // The request types name these, so a client of the admin socket needs them too.
+use kubidmd_lib::audit::{
+    with_context as with_audit_context, AuditActor, AuditDetails, AuditEvent, AuditEventType,
+    AuditOutcome, AuditRequestContext, AuditSource, AuditTarget, SourceProtocol,
+};
 pub use kubidmd_lib::maintenance::{MaintenanceOperation, ReplicationFence};
 use kubidmd_lib::prelude::{duration_from_epoch_now, IdmServer, OperationError};
 use kubidmd_lib::status::{DatabaseCheck, ReplicationStateTracker};
@@ -1548,6 +1552,82 @@ async fn maintenance_resume(
     AdminTaskResponse::MaintenanceResume { operation_id }
 }
 
+/// Kubidm: the audit request context of the admin socket request `eventid`.
+fn admin_audit_context(eventid: Uuid) -> AuditRequestContext {
+    AuditRequestContext {
+        opid: Some(eventid),
+        source: AuditSource {
+            protocol: SourceProtocol::AdminSocket,
+            ip: None,
+            user_agent: None,
+        },
+    }
+}
+
+/// Kubidm: the action of an admin socket request that changes the server, reported as an
+/// `admin.maintenance` audit event. Requests that only read are not reported, nor are the
+/// account requests, which are reported as account events.
+fn admin_maintenance_action(req: &AdminTaskRequest) -> Option<&'static str> {
+    match req {
+        AdminTaskRequest::RenewReplicationCertificate => Some("renew_replication_certificate"),
+        AdminTaskRequest::RefreshReplicationConsumer
+        | AdminTaskRequest::RefreshReplicationConsumerFrom { .. } => {
+            Some("refresh_replication_consumer")
+        }
+        AdminTaskRequest::DomainRaise => Some("domain_raise"),
+        AdminTaskRequest::DomainRemigrate { .. } => Some("domain_remigrate"),
+        AdminTaskRequest::MaintenanceDrain { .. } => Some("maintenance_drain"),
+        AdminTaskRequest::MaintenanceRun { .. } => Some("maintenance_run"),
+        AdminTaskRequest::ReplicationSyncUntil { .. } => Some("replication_sync_until"),
+        AdminTaskRequest::MaintenanceResume { .. } => Some("maintenance_resume"),
+        AdminTaskRequest::Reload => Some("reload"),
+        AdminTaskRequest::ApprovalPolicyDisable { .. } => Some("approval_policy_disable"),
+        AdminTaskRequest::RecoverAccount { .. }
+        | AdminTaskRequest::DisableAccount { .. }
+        | AdminTaskRequest::ShowReplicationCertificate
+        | AdminTaskRequest::ShowReplicationCertificateMetadata
+        | AdminTaskRequest::DomainShow
+        | AdminTaskRequest::DomainUpgradeCheck
+        | AdminTaskRequest::MaintenanceCapabilities
+        | AdminTaskRequest::MaintenanceStatus
+        | AdminTaskRequest::ReplicationFence => None,
+    }
+}
+
+/// Kubidm: the `admin.maintenance` audit event of the request `eventid`, made by the local
+/// user `peer_uid`, that answered `resp`.
+fn admin_maintenance_event(
+    action: &str,
+    resp: &AdminTaskResponse,
+    peer_uid: u32,
+    eventid: Uuid,
+) -> AuditEvent {
+    let outcome = match resp {
+        AdminTaskResponse::Error
+        | AdminTaskResponse::ErrorMessage { .. }
+        | AdminTaskResponse::MaintenanceError { .. } => AuditOutcome::Failure,
+        _ => AuditOutcome::Success,
+    };
+    let mut event = AuditEvent::new(
+        AuditEventType::AdminMaintenance,
+        outcome,
+        duration_from_epoch_now(),
+    )
+    .with_actor(AuditActor::admin_socket())
+    .with_target(AuditTarget::system())
+    .with_source(admin_audit_context(eventid).source)
+    .with_details(AuditDetails {
+        action: Some(action.to_string()),
+        ..Default::default()
+    });
+    event.opid = Some(eventid);
+    event
+        .details_mut()
+        .extra
+        .insert("peer_uid".to_string(), peer_uid.to_string());
+    event
+}
+
 async fn handle_client(
     sock: UnixStream,
     peer_uid: u32,
@@ -1584,6 +1664,7 @@ async fn handle_client(
         };
         let eventid = Uuid::new_v4();
         let nspan = span!(Level::INFO, "handle_admin_client_request", uuid = ?eventid);
+        let maintenance_action = admin_maintenance_action(&req);
 
         let resp = async {
             match req {
@@ -1763,8 +1844,15 @@ async fn handle_client(
                 },
             }
         }
-        .instrument(nspan)
-        .await;
+        .instrument(nspan);
+        // Kubidm: the events of the request are reported as coming from the socket.
+        let resp = with_audit_context(admin_audit_context(eventid), resp).await;
+        if let Some(action) = maintenance_action {
+            server_rw
+                .idms
+                .audit()
+                .emit(admin_maintenance_event(action, &resp, peer_uid, eventid));
+        }
 
         reqs.send(resp).await?;
         reqs.flush().await?;

@@ -1,7 +1,7 @@
 # Structured audit events
 
-Status: implemented in two parts. Part 1 is the event model, the sinks and the authentication, session and credential
-events. Part 2 is the rest of the catalogue.
+Status: implemented. Part 1 is the event model, the sinks and the authentication, session and credential events. Part 2
+is the rest of the catalogue.
 
 ## Goals
 
@@ -44,7 +44,7 @@ access denials ----------------------+    try_send, drop + count     once       
 - The HTTPS middleware that assigns the operation id (`kopid_middleware`) also sets a task-local request context: the
   operation id, the client address (after the trusted `X-Forwarded-For` or PROXY protocol handling) and the
   `User-Agent`, cut to 256 bytes. Every event emitted while the request runs on that task carries them. The LDAPS
-  listener does the same with the LDAP connection (part 2).
+  listener does the same for each LDAP operation (opid and client address), and the admin socket for each request.
 - A dispatcher task replaces the old `auditd` task. It takes events off the queue, serializes each once and hands the
   JSON to every sink without waiting. Each sink has its own bounded buffer, so a slow sink drops its own events and does
   not slow the others.
@@ -158,35 +158,60 @@ never carry a token, a `jti`, a key id or a signing algorithm.
 | `session.revoked`            | A user or OAuth2 session was ended by logout, an admin or a policy (an API token: `credential.changed`, `revoke`)                                                                 | 1    |
 | `session.expired`            | A session was removed after its expiry                                                                                                                                            | 1    |
 | `credential.changed`         | Password, passkey, attested passkey, TOTP, backup codes, security key, application password, API token or unix password created, updated, revoked or deleted. Labels and ids only | 1    |
-| `account.enabled`            | An account became valid again (expiry removed or moved to the future, valid-from reached)                                                                                         | 2    |
-| `account.disabled`           | An account was locked or expired by an administrator                                                                                                                              | 2    |
-| `account.validity_changed`   | The valid-from or expiry of an account changed                                                                                                                                    | 2    |
-| `entry.created`              | A person, service account, group, OAuth2 client or other entry was created                                                                                                        | 2    |
-| `entry.modified`             | An entry changed. `details.attributes` lists the names of the changed attributes                                                                                                  | 2    |
-| `entry.deleted`              | An entry was deleted (moved to the recycle bin)                                                                                                                                   | 2    |
+| `account.enabled`            | An account became valid again: its expiry was removed or moved to the future, or its valid-from was moved to the past                                                             | 2    |
+| `account.disabled`           | An account was locked or expired by a write: its expiry moved to the past, or its valid-from to the future                                                                        | 2    |
+| `account.validity_changed`   | The valid-from or expiry of an account changed without changing whether it is valid now. `details.expires_at`                                                                     | 2    |
+| `entry.created`              | A person, service account, group, OAuth2 client or other entry was created. `target` is the entry                                                                                 | 2    |
+| `entry.modified`             | An entry changed. `details.attributes` lists the names of the changed attributes, never their values                                                                              | 2    |
+| `entry.deleted`              | An entry selected by a delete was deleted (moved to the recycle bin)                                                                                                              | 2    |
 | `group.member_added`         | Members were added to a group. `target` is the group, `details.members_added` the member uuids                                                                                    | 2    |
 | `group.member_removed`       | Members were removed from a group. `details.members_removed` the member uuids                                                                                                     | 2    |
-| `oauth2.token_issued`        | An OAuth2 authorization code, client credentials or token exchange grant issued tokens                                                                                            | 2    |
+| `oauth2.token_issued`        | An OAuth2 authorization code, client credentials, device code or token exchange grant issued tokens. `details.client_id`, `grant_type`, `scopes`, `session_id`, `expires_at`      | 2    |
 | `oauth2.token_refreshed`     | A refresh token grant issued new tokens                                                                                                                                           | 2    |
-| `oauth2.token_denied`        | A token request was refused (invalid grant, client or scope)                                                                                                                      | 2    |
+| `oauth2.token_denied`        | The token endpoint refused a request. `reason` is the OAuth2 error code; the client is named only when it is known                                                                | 2    |
 | `oauth2.consent_granted`     | A user consented to the scopes of an OAuth2 client                                                                                                                                | 2    |
-| `ldap.bind`                  | An LDAP bind succeeded or failed                                                                                                                                                  | 2    |
-| `radius.auth`                | A RADIUS authentication through the RADIUS module succeeded or failed                                                                                                             | 2    |
-| `access.denied`              | Access control refused a search, create, modify or delete                                                                                                                         | 2    |
-| `policy.decision`            | A sign-in policy decided on an authentication (the policy engine emits it)                                                                                                        | 2    |
-| `approval.action`            | An approval request was created, approved, rejected, cancelled or expired                                                                                                         | 2    |
-| `delegation.granted`         | A delegated administration grant was created                                                                                                                                      | 2    |
+| `ldap.bind`                  | A non anonymous LDAP bind succeeded or failed. `details.auth_method` is `password` for a simple bind and `api_token` for a token bind                                             | 2    |
+| `radius.auth`                | The RADIUS module read the RADIUS credential of an account, or was refused it. The result of the RADIUS exchange itself is not known to the server                                | 2    |
+| `access.denied`              | Access control refused a create, modify or delete. `details.action`; `target` is the first refused entry                                                                          | 2    |
+| `policy.decision`            | A sign-in policy decided on an authentication. The policy engine emits it through `AuditEvent::policy_decision`                                                                   | 2    |
+| `approval.action`            | An approval policy or request changed. `details.action` (below), `details.policy`, `target` the request                                                                           | 2    |
+| `delegation.granted`         | A delegated administration grant was created from a template. `target` is the access control profile, `details.policy` the template                                               | 2    |
 | `delegation.revoked`         | A delegated administration grant was removed                                                                                                                                      | 2    |
-| `grant.started`              | A time-bounded group membership or grant became active                                                                                                                            | 2    |
-| `grant.expired`              | A time-bounded group membership or grant ended                                                                                                                                    | 2    |
+| `grant.scheduled`            | A time-bounded group membership was granted with a start in the future. `target` is the group, `details.extra.member` the member, `details.expires_at` the end                    | 2    |
+| `grant.started`              | A time-bounded group membership became active: granted for now, or its start was reached                                                                                          | 2    |
+| `grant.expired`              | A time-bounded group membership reached its end                                                                                                                                   | 2    |
+| `grant.revoked`              | A time-bounded group membership was revoked before its end                                                                                                                        | 2    |
 | `admin.recover_account`      | The admin socket reset the credentials of an account                                                                                                                              | 2    |
-| `admin.maintenance`          | An admin socket maintenance command ran (reindex, verify, domain level, maintenance mode)                                                                                         | 2    |
-| `backup.completed`           | An online backup finished or failed                                                                                                                                               | 2    |
-| `restore.completed`          | A restore finished or failed                                                                                                                                                      | 2    |
+| `admin.maintenance`          | An admin socket command that changes the server ran. `details.action` (below)                                                                                                     | 2    |
+| `backup.completed`           | An online backup run finished or failed. `details.extra.targets`                                                                                                                  | 2    |
+| `restore.completed`          | A restore from a file, from S3 or to a point in time finished or failed. `details.extra.method`                                                                                   | 2    |
 
 Group membership and lifecycle events carry the stable uuids of the group and of the members, and the direction of the
 change, so a consumer can apply them as deltas. Membership events are derived from the `member` attribute that was
 written, not from the computed `memberof`.
+
+`approval.action` actions: `policy_created`, `policy_deleted`, `policy_enabled`, `policy_disabled`, `request_created`,
+`decision_submitted` (with `details.extra.state`), `request_consumed`, `request_cancelled`, `request_expired`,
+`request_escalated` and `request_state_changed`. `admin.maintenance` actions: `renew_replication_certificate`,
+`refresh_replication_consumer`, `domain_raise`, `domain_remigrate`, `maintenance_drain`, `maintenance_run`,
+`maintenance_resume`, `replication_sync_until`, `reload` and `approval_policy_disable`.
+
+### Reporting rules
+
+- Lifecycle events (`entry.*`, `group.*`, `account.*`) report the writes of a user, through any protocol. The server's
+  own internal writes (migrations, plugins, periodic tasks) are not reported, except when they act for someone: the
+  commit of a credential update session, the execution of an approved request (reported with the requester as the actor)
+  and the admin socket commands (reported with the `admin_socket` actor). Approvals, delegation and time-bounded grants
+  change entries internally and are reported by their own events.
+- Credential and session events are reported for every write, internal or not, as in part 1.
+- `entry.deleted` is reported for the entries the delete selected, not for the entries a plugin removes with them.
+- A search never reports `access.denied`: access control filters what a search returns, it does not refuse it.
+- The time-bounded grant transitions (`grant.started` when the start is reached, `grant.expired`) and the approval sweep
+  (`request_expired`, `request_escalated`, `request_state_changed`) are reported by the periodic task of each node, with
+  the `internal` actor. In a cluster, several nodes can report the same transition.
+- Anonymous LDAP binds are not reported. Admin socket requests that only read are not reported.
+- `restore.completed` is emitted by the restore command itself, through sinks started for that command, as the server is
+  not running.
 
 ## Sinks
 
@@ -272,8 +297,10 @@ claim, so the transmitter will wait for the opaque token format before it emits 
 
 - `server/lib/src/audit/tests.rs`: golden JSON, the event type names and the queue overflow counters.
 - `server/lib/src/audit/diff.rs`: the derivation of credential and session events from entry changes.
-- `server/lib/src/idm/server.rs`: authentication, session and credential events from the IDM server.
+- `server/lib/src/idm/server.rs`: authentication, session and credential events from the IDM server, entry lifecycle,
+  membership and access denial events.
 - `server/core/src/audit`: the webhook formats, retries, the file rotation, the configuration and the overflow of every
   buffer without blocking.
 - `server/testkit/tests/testkit/audit_events_test.rs`: end-to-end over HTTP, with a webhook receiver and a JSON file
-  sink, including the absence of secrets.
+  sink: login failure and success, logout, password change, group membership change, an OAuth2 token issued and refused,
+  and an access control denial, including the absence of secrets.

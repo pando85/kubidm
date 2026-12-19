@@ -94,6 +94,11 @@ impl QueryServerWriteTransaction<'_> {
                 e
             })?;
         if !op_allow {
+            self.audit_access_denied(
+                &me.ident,
+                "modify",
+                pre_candidates.iter().map(|e| e.as_ref()),
+            );
             return Err(OperationError::AccessDenied);
         }
 
