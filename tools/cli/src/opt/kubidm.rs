@@ -1706,7 +1706,7 @@ pub enum ScimTargetOpt {
     /// Create an outbound SCIM provisioning target. It is created disabled.
     Create {
         name: String,
-        /// The SCIM 2.0 base URL, such as https://app.example.com/scim/v2
+        /// The SCIM 2.0 base URL, such as <https://app.example.com/scim/v2>
         url: Url,
         #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         description: Option<String>,
