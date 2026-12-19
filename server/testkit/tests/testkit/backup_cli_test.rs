@@ -391,7 +391,7 @@ fn test_cli_local_backups_recovery_and_restore_exit_codes() {
         env.core_handle.shutdown().await;
 
         // A restore whose WAL archive is unreachable: the database is restored and the
-        // abandoned history handed to the server through the WAL directory (exit code 2).
+        // abandoned history handed to the server through the WAL directory (exit code 4).
         let deferred_wal = cli_dir.join("deferred-wal");
         let deferred = write_server_toml(
             &cli_dir,
@@ -408,7 +408,7 @@ fn test_cli_local_backups_recovery_and_restore_exit_codes() {
             &["database", "restore", &base.display().to_string()],
         )
         .await
-        .expect_code(2);
+        .expect_code(4);
         assert_eq!(read_pending_events(&deferred_wal).restores.len(), 1);
         boxed(|| assert_base_state(cli_dir.join("deferred.db"))).await;
 
@@ -630,7 +630,7 @@ fn test_cli_s3_backups_replicated_to_a_remote_region() {
 
         // The primary is down (its bucket is gone for this host): the region alone
         // recovers the state as of the target. The primary could not record the abandoned
-        // history, so the recovery exits with 2 and hands it to the server.
+        // history, so the recovery exits with 4 and hands it to the server.
         let mut primary_down = host_config("from-region.db");
         if let Some(s3) = primary_down
             .online_backup
@@ -652,7 +652,7 @@ fn test_cli_s3_backups_replicated_to_a_remote_region() {
             ],
         )
         .await
-        .expect_code(2);
+        .expect_code(4);
         assert_eq!(
             read_pending_events(&host.path().join("from-region.db.wal-archive"))
                 .restores
