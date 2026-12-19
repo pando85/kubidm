@@ -57,8 +57,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: an automatic refresh is only taken from the supplier configured with `automatic_refresh` that required
   it. A fresh replica could be refreshed from another fresh replica, in another domain, and the domain mismatch guard
   then kept it from ever converging with the configured supplier
-- Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state
-  is refused with 400
+- Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state is
+  refused with 400
 - `kubidm system approval`: failures exit non-zero; `policy create` refuses an invalid approver, backup approver or
   operation type instead of dropping it (which changed the quorum); `request list --state` refuses an unknown state
   instead of listing every request; listing and reading no longer need a privileged session
