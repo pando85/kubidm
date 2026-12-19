@@ -88,6 +88,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - With backup encryption enabled, `kubidmd database restore`, `restore-s3` and `recover` refuse plain (unencrypted) base
   backups and WAL segments, which the encryption key does not authenticate. Pass `--allow-unencrypted` to restore one
   taken before encryption was enabled
+- `kubidmd scripting healthcheck` (the container `HEALTHCHECK`) requires a 2xx answer from `/healthz`; it passed on any
+  HTTP status the listener returned
+- `kubidmd database recover --dry-run` prints the `Result CID`, and `pitr-list` the recoverable window, in the
+  `<nanoseconds>-<server uuid>` form `--target-cid` accepts
 
 ### Removed
 
@@ -99,6 +103,16 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- The database lock (upstream bug): the server now holds an exclusive lock on the `.klock` file next to the database
+  (`kanidm.klock`) for as long as it runs. It used to release it at once, so offline commands could run against the
+  database of a running server. `configtest`, `database restore`, `restore-s3`, `recover` (without `--dry-run`),
+  `vacuum`, `reindex`, `verify`, `domain rename` and the `db-scan` commands take the same lock and refuse to run, exit
+  1, while a server holds it: stop the server before `configtest`. The lock file is no longer removed at exit, so a
+  command can not unlink a lock another process holds
+- The `kubidm` CLI exits 1 when a command fails, including a `get` that finds nothing (upstream bug: most failures
+  exited 0). Any error the command logs fails it, also with `RUST_LOG=off`
+- `kubidmd recover-account` logs the server's refusal at error level, and `refresh-replication-consumer` without its
+  confirmation flag exits 1 instead of 0
 - HTTPS client address behind a reverse proxy: `X-Forwarded-For` from a trusted proxy is now read from the right,
   skipping the configured proxies, so addresses the client prepends are ignored. Sign-in policy `source-cidr` relies on
   this address. List every proxy of a chain in `x-forward-for`

@@ -28,7 +28,7 @@ curl -sk https://idm.example.com:8443/healthz
 curl -sk -w '\n%{http_code}\n' https://idm.example.com:8443/readyz
 curl -sk https://idm.example.com:8443/maintenance
 curl -sk -H "Authorization: Bearer $(cat /etc/kubidm/metrics-token)" https://idm.example.com:8443/metrics
-# On the node: exit 0 when the HTTPS listener answers (any status, so liveness only).
+# On the node: exit 0 when /healthz answers with a 2xx status, 1 otherwise (liveness only).
 kubidmd scripting healthcheck -c /etc/kubidm/server.toml
 ```
 

@@ -330,6 +330,8 @@ pub struct RecoveryOutcome {
     /// The CID timestamp the database represents after recovery: the last record applied,
     /// or the base watermark when no record followed it.
     pub recovered_ts: Duration,
+    /// `recovered_ts` as a CID that `--target-cid` accepts.
+    pub recovered_cid: String,
     pub dry_run: bool,
     pub apply: Option<WalApplyReport>,
     /// Whether the WAL archive records the history the recovery abandoned. When it does
@@ -692,6 +694,11 @@ pub async fn pitr_list_server_core(config: &Configuration, region: Option<&str>)
                 format_ts_rfc3339(earliest),
                 format_ts_rfc3339(latest)
             );
+            println!(
+                "  As --target-cid: {} to {}",
+                target_cid(&manifest, earliest),
+                target_cid(&manifest, latest)
+            );
             let series = env!("KUBIDM_PKG_SERIES");
             if let Some(other) = manifest
                 .base_backups
@@ -955,6 +962,16 @@ fn print_plan(opened: &OpenedArchive, plan: &RecoveryPlan, records: usize, recov
     }
     eprintln!("  Records:      {records} to replay");
     eprintln!("  Result:       {}", format_ts_rfc3339(recovered_ts));
+    eprintln!(
+        "  Result CID:   {} (for --target-cid)",
+        target_cid(&opened.manifest, recovered_ts)
+    );
+}
+
+/// `ts` as a CID that `--target-cid` accepts (`<nanoseconds>-<server uuid>`), on the
+/// server the archive belongs to.
+pub fn target_cid(manifest: &PitrManifest, ts: Duration) -> String {
+    format!("{}-{}", ts.as_nanos(), manifest.server_uuid)
 }
 
 /// `kubidmd database recover`: recover the database described by `config` to `target`.
@@ -1011,6 +1028,7 @@ pub async fn pitr_recover_server_core(
     let replay = load_records(&opened, &plan, allow_unencrypted).await?;
     let record_count = replay.total;
     let recovered_ts = replay.last_ts.unwrap_or(plan.base.watermark_ts);
+    let recovered_cid = target_cid(&opened.manifest, recovered_ts);
     print_plan(&opened, &plan, record_count, recovered_ts);
 
     if dry_run {
@@ -1019,6 +1037,7 @@ pub async fn pitr_recover_server_core(
             plan,
             records: record_count,
             recovered_ts,
+            recovered_cid,
             dry_run: true,
             apply: None,
             archive: RestoreStatus::Complete,
@@ -1111,6 +1130,7 @@ pub async fn pitr_recover_server_core(
         plan,
         records: record_count,
         recovered_ts,
+        recovered_cid,
         dry_run: false,
         apply,
         archive,

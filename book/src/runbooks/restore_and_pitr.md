@@ -26,23 +26,26 @@ database file with the backup directory and the WAL directory still in place. Fo
    history and the `Recoverable window`. A target inside a gap or before the first base is refused.
 
 3. Dry-run the recovery. It reads, decrypts and checks every segment up to the target and prints the `Result`, the time
-   of the last transaction it would replay. It changes nothing:
+   of the last transaction it would replay, and the `Result CID`, the change identifier of that transaction. It changes
+   nothing:
 
    ```bash
    kubidmd database recover -c /etc/kubidm/server.toml --target-time 2026-01-15T10:30:00Z --dry-run
    ```
 
-   A CID is `<nanoseconds since the Unix epoch>-<server uuid>`. To recover up to and including the last transaction
-   before a time, build it from the `Result` of the dry run and the `Server` of `pitr-list`:
-
-   ```bash
-   echo "$(date -u -d 2026-01-15T10:29:58.123456789Z +%s%N)-<server uuid>"
+   ```text
+   Result:       2026-01-15T10:29:58.123456789Z
+   Result CID:   1768472998123456789-<server uuid> (for --target-cid)
    ```
+
+   A CID is `<nanoseconds since the Unix epoch>-<server uuid>`. Pass the `Result CID` to `--target-cid` as printed to
+   recover up to and including exactly that transaction. `pitr-list` prints the ends of the recoverable window as CIDs
+   too, on its `As --target-cid` line.
 
 ## Fix
 
-1. Stop the server: `restore` and `recover` refuse to run while a server holds the WAL directory, and exit 1 without
-   changing anything.
+1. Stop the server: `restore` and `recover` refuse to run while a server holds the database lock (the `.klock` file next
+   to the database) or the WAL directory, and exit 1 without changing anything.
 
    ```bash
    systemctl stop kubidmd

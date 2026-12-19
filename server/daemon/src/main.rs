@@ -428,7 +428,7 @@ async fn submit_admin_req_human(path: &str, req: AdminTaskRequest) -> ExitCode {
             if is_refresh {
                 error!("{REFRESH_NOT_CONFIRMED}");
             } else {
-                info!("Error - you should inspect the logs.");
+                error!("Error - you should inspect the server logs.");
             }
             return ExitCode::FAILURE;
         }
@@ -1020,7 +1020,7 @@ async fn scripting_command(cmd: ScriptingCommand, config: Configuration) -> Exit
             #[allow(clippy::unwrap_used)]
             let client = client.build().unwrap();
 
-            let _ = match client.get(&healthcheck_url).send().await {
+            let response = match client.get(&healthcheck_url).send().await {
                 Ok(val) => val,
                 Err(error) => {
                     let error_message = {
@@ -1038,9 +1038,23 @@ async fn scripting_command(cmd: ScriptingCommand, config: Configuration) -> Exit
                     return ExitCode::FAILURE;
                 }
             };
+            if let Err(error_message) = healthcheck_status(&healthcheck_url, response.status()) {
+                display_json_error("HealthcheckFailed", error_message);
+                return ExitCode::FAILURE;
+            }
             display_json_success();
             ExitCode::SUCCESS
         }
+    }
+}
+
+/// The healthcheck passes only on a 2xx answer: a server that answers with an error
+/// status is not healthy.
+fn healthcheck_status(url: &str, status: reqwest::StatusCode) -> Result<(), String> {
+    if status.is_success() {
+        Ok(())
+    } else {
+        Err(format!("Unhealthy response from url={url}: HTTP {status}"))
     }
 }
 
@@ -1180,69 +1194,125 @@ async fn start_daemon(opt: KubidmdParser, config: Configuration) -> ExitCode {
         }
     }
 
-    let lock_was_setup = match &opt.commands {
-        // we aren't going to touch the DB so we can carry on
-        KubidmdOpt::ShowReplicationCertificate
-        | KubidmdOpt::RenewReplicationCertificate
-        | KubidmdOpt::RefreshReplicationConsumer { .. }
-        | KubidmdOpt::RecoverAccount { .. }
-        | KubidmdOpt::DisableAccount { .. }
-        | KubidmdOpt::ApprovalPolicy { .. }
-        | KubidmdOpt::Database {
-            commands:
-                DbCommands::ListBackups { .. }
-                | DbCommands::PitrList(_)
-                | DbCommands::ReplicateStatus { .. },
-        } => None,
-        _ => {
-            // Okay - Lets now create our lock and go.
-            #[allow(clippy::expect_used)]
-            let klock_path = match config.db_path.clone() {
-                Some(val) => val.with_extension("klock"),
-                None => std::env::temp_dir().join("kubidmd.klock"),
-            };
-
-            let flock = match File::create(&klock_path) {
-                Ok(flock) => flock,
-                Err(err) => {
-                    error!(
-                        "ERROR: Refusing to start - unable to create kubidmd exclusive lock at {}",
-                        klock_path.display()
-                    );
-                    error!(?err);
-                    return ExitCode::FAILURE;
-                }
-            };
-
-            match flock.try_lock() {
-                Ok(_) => debug!("Acquired kubidm exclusive lock"),
-                Err(err) => {
-                    error!(
-                        "ERROR: Refusing to start - unable to lock kubidmd exclusive lock at {}",
-                        klock_path.display()
-                    );
-                    error!(?err);
-                    return ExitCode::FAILURE;
-                }
-            };
-
-            Some(klock_path)
+    // The exclusive database lock, held until the command has finished. Dropping the
+    // `File` releases it, so it must live across `kubidm_main`.
+    let _database_lock = if needs_database_lock(&opt.commands) {
+        let klock_path = database_lock_path(&config);
+        match acquire_database_lock(&klock_path) {
+            Ok(lock) => {
+                debug!("Acquired kubidmd exclusive lock");
+                Some(lock)
+            }
+            Err(err) => {
+                error!("ERROR: Refusing to run - {err}");
+                return ExitCode::FAILURE;
+            }
         }
+    } else {
+        None
     };
 
-    let result_code = kubidm_main(config, opt).await;
+    kubidm_main(config, opt).await
+}
 
-    if let Some(klock_path) = lock_was_setup {
-        if let Err(reason) = std::fs::remove_file(&klock_path) {
-            warn!(
-                ?reason,
-                "WARNING: Unable to clean up kubidmd exclusive lock at {}",
-                klock_path.display()
-            );
+/// Whether `cmd` must hold the exclusive database lock while it runs.
+///
+/// The server holds it for as long as it runs, and so does every offline command that
+/// opens the database for writing (or needs it not to change under it): a restore, a
+/// recovery or a reindex must never run next to a server, nor two servers on one database.
+/// Commands that do not open the database (the admin socket commands, the listings, the
+/// verification of a backup artifact) take no lock, and neither do `database backup` and
+/// `recover --dry-run`, which only read and are documented to run next to the server.
+fn needs_database_lock(cmd: &KubidmdOpt) -> bool {
+    match cmd {
+        KubidmdOpt::Server
+        | KubidmdOpt::ConfigTest
+        | KubidmdOpt::DbScan { .. }
+        | KubidmdOpt::DomainSettings {
+            commands: DomainSettingsCmds::Change,
+        } => true,
+        KubidmdOpt::Database { commands } => match commands {
+            DbCommands::Vacuum
+            | DbCommands::Restore(_)
+            | DbCommands::Verify
+            | DbCommands::RestoreS3(_)
+            | DbCommands::Reindex => true,
+            DbCommands::Recover(ropt) => !ropt.dry_run,
+            DbCommands::Backup(_)
+            | DbCommands::VerifyBackup(_)
+            | DbCommands::VerifyS3(_)
+            | DbCommands::ListBackups { .. }
+            | DbCommands::PitrList(_)
+            | DbCommands::ReplicateStatus { .. } => false,
+        },
+        KubidmdOpt::CertGenerate
+        | KubidmdOpt::RecoverAccount { .. }
+        | KubidmdOpt::DisableAccount { .. }
+        | KubidmdOpt::ShowReplicationCertificate
+        | KubidmdOpt::ShowReplicationCertificateMetadata
+        | KubidmdOpt::RenewReplicationCertificate
+        | KubidmdOpt::RefreshReplicationConsumer { .. }
+        | KubidmdOpt::DomainSettings { .. }
+        | KubidmdOpt::Maintenance(_)
+        | KubidmdOpt::ApprovalPolicy { .. }
+        | KubidmdOpt::Version
+        | KubidmdOpt::Scripting { .. } => false,
+    }
+}
+
+/// The lock file of the database, `<db_path>` with the extension `klock`, as upstream
+/// Kanidm names it (`kanidm.klock` next to `kanidm.db`).
+fn database_lock_path(config: &Configuration) -> PathBuf {
+    match config.db_path.as_ref() {
+        Some(db_path) => db_path.with_extension("klock"),
+        None => std::env::temp_dir().join("kubidmd.klock"),
+    }
+}
+
+/// Why the exclusive database lock could not be taken.
+#[derive(Debug)]
+enum DatabaseLockError {
+    /// Another process (the server, or an offline command) holds it.
+    Held(PathBuf),
+    Io(PathBuf, io::Error),
+}
+
+impl fmt::Display for DatabaseLockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DatabaseLockError::Held(path) => write!(
+                f,
+                "another kubidmd process (a running server or an offline command) holds the \
+                 database lock {}. Stop it first: this command must not run next to it",
+                path.display()
+            ),
+            DatabaseLockError::Io(path, err) => write!(
+                f,
+                "unable to take the exclusive database lock {}: {err}",
+                path.display()
+            ),
         }
     }
+}
 
-    result_code
+/// Take the exclusive database lock at `path`, an advisory file lock that the operating
+/// system releases when the returned `File` is dropped or the process dies. The lock file
+/// itself is never removed: removing it while another process waits on it would let two
+/// processes hold a lock each, and a lock file left behind holds nothing.
+fn acquire_database_lock(path: &Path) -> Result<File, DatabaseLockError> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(|err| DatabaseLockError::Io(path.to_path_buf(), err))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(DatabaseLockError::Held(path.to_path_buf())),
+        Err(std::fs::TryLockError::Error(err)) => {
+            Err(DatabaseLockError::Io(path.to_path_buf(), err))
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -1689,7 +1759,10 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
                 Ok(req) => {
                     return submit_admin_req_human(config.adminbindpath.as_str(), req).await;
                 }
-                Err(message) => error!("{message}"),
+                Err(message) => {
+                    error!("{message}");
+                    return ExitCode::FAILURE;
+                }
             }
         }
         KubidmdOpt::RecoverAccount { name } => {
@@ -2750,5 +2823,169 @@ mod tests {
         assert_eq!(value["status"], "ok");
         assert_eq!(value["output"]["status"]["state"], "fenced");
         assert_eq!(value["output"]["status"]["active_operation_id"], OP);
+    }
+
+    fn takes_database_lock(args: &[&str]) -> bool {
+        let mut argv = vec!["kubidmd"];
+        argv.extend_from_slice(args);
+        let parsed = KubidmdParser::try_parse_from(argv).expect("the command line parses");
+        needs_database_lock(&parsed.commands)
+    }
+
+    /// The server and every offline command that writes the database hold the lock; the
+    /// commands that run next to the server (admin socket, listings, a backup, a dry run,
+    /// the healthcheck) never touch it.
+    #[test]
+    fn only_commands_that_must_not_run_next_to_the_server_take_the_database_lock() {
+        for args in [
+            &["server"][..],
+            &["configtest"],
+            &["database", "restore", "/backups/backup.json"],
+            &["database", "restore-s3", "--key", "backup.json"],
+            &["database", "recover", "--latest"],
+            &["database", "vacuum"],
+            &["database", "reindex"],
+            &["database", "verify"],
+            &["db-scan", "list-all-indexes"],
+            &["db-scan", "quarantine-id2entry", "7"],
+            &["domain", "rename"],
+        ] {
+            assert!(takes_database_lock(args), "{args:?} must take the lock");
+        }
+        for args in [
+            &["database", "backup", "/backups/backup.json"][..],
+            &["database", "recover", "--latest", "--dry-run"],
+            &["database", "pitr-list"],
+            &["database", "list-backups"],
+            &["database", "verify-backup", "/backups/backup.json"],
+            &["database", "replicate-status"],
+            &["recover-account", "admin"],
+            &["disable-account", "admin"],
+            &["domain", "show"],
+            &["domain", "raise"],
+            &["cert-generate"],
+            &["show-replication-certificate"],
+            &["maintenance", "status"],
+            &["scripting", "healthcheck"],
+            &["scripting", "backup"],
+            &["version"],
+        ] {
+            assert!(
+                !takes_database_lock(args),
+                "{args:?} must not take the lock"
+            );
+        }
+    }
+
+    /// The lock is held for as long as its `File` lives: a second taker is refused and the
+    /// lock file is never removed, not even by the taker that was refused.
+    #[test]
+    fn the_database_lock_is_exclusive_while_held() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("kanidm.klock");
+
+        let server = acquire_database_lock(&path).expect("the first taker gets the lock");
+        let refused = acquire_database_lock(&path);
+        assert!(
+            matches!(&refused, Err(DatabaseLockError::Held(held)) if held == &path),
+            "{refused:?}"
+        );
+        let message = refused.map(|_| ()).unwrap_err().to_string();
+        assert!(message.contains("holds the database lock"), "{message}");
+        assert!(path.exists(), "a refused taker never removes the lock file");
+
+        drop(server);
+        let next = acquire_database_lock(&path).expect("the lock is free once released");
+        drop(next);
+        assert!(path.exists(), "the lock file stays, and holds nothing");
+        assert!(acquire_database_lock(&path).is_ok());
+    }
+
+    #[test]
+    fn the_database_lock_keeps_the_upstream_file_name() {
+        let mut config = Configuration::new_for_test();
+        config.db_path = Some(PathBuf::from("/data/kanidm.db"));
+        assert_eq!(
+            database_lock_path(&config),
+            PathBuf::from("/data/kanidm.klock")
+        );
+    }
+
+    #[test]
+    fn the_healthcheck_requires_a_2xx_answer() {
+        let url = "https://localhost:8443/healthz";
+        assert!(healthcheck_status(url, reqwest::StatusCode::OK).is_ok());
+        assert!(healthcheck_status(url, reqwest::StatusCode::NO_CONTENT).is_ok());
+        for status in [
+            reqwest::StatusCode::NOT_FOUND,
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            reqwest::StatusCode::MOVED_PERMANENTLY,
+        ] {
+            let err = healthcheck_status(url, status).unwrap_err();
+            assert!(err.contains(status.as_str()), "{err}");
+        }
+    }
+
+    /// Answer the one admin socket request on `path` with `answer`.
+    async fn answer_admin_request(
+        path: &Path,
+        answer: &'static [u8],
+    ) -> tokio::task::JoinHandle<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::UnixListener::bind(path).expect("bind admin socket");
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.expect("accept");
+            let mut buf = [0u8; 512];
+            let _ = sock.read(&mut buf).await.expect("read request");
+            sock.write_all(answer).await.expect("write answer");
+        })
+    }
+
+    /// `recover-account` (human and scripting) exits non-zero when the server refuses it.
+    #[tokio::test]
+    async fn recover_account_fails_when_the_server_answers_an_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let request = || AdminTaskRequest::RecoverAccount {
+            name: "nosuchaccount".to_string(),
+        };
+        for (answer, expected) in [
+            (&br#""Error""#[..], ExitCode::FAILURE),
+            (
+                br#"{"ErrorMessage":{"message":"no such account"}}"#,
+                ExitCode::FAILURE,
+            ),
+            (
+                br#"{"RecoverAccount":{"password":"secret"}}"#,
+                ExitCode::SUCCESS,
+            ),
+        ] {
+            let path = dir.path().join("human.sock");
+            let server = answer_admin_request(&path, answer).await;
+            let code = submit_admin_req_human(&path.to_string_lossy(), request()).await;
+            assert_eq!(code, expected, "{}", String::from_utf8_lossy(answer));
+            server.await.expect("server task");
+            std::fs::remove_file(&path).expect("remove socket");
+
+            let path = dir.path().join("json.sock");
+            let server = answer_admin_request(&path, answer).await;
+            let code = submit_admin_req_json(&path.to_string_lossy(), request()).await;
+            assert_eq!(code, expected, "{}", String::from_utf8_lossy(answer));
+            server.await.expect("server task");
+            std::fs::remove_file(&path).expect("remove socket");
+        }
+
+        // No server: the socket does not exist.
+        let missing = dir.path().join("missing.sock");
+        assert_eq!(
+            submit_admin_req_human(&missing.to_string_lossy(), request()).await,
+            ExitCode::FAILURE
+        );
+    }
+
+    #[test]
+    fn refresh_without_confirmation_is_a_failure() {
+        assert!(refresh_replication_consumer_request(false, None).is_err());
     }
 }

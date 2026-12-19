@@ -22,7 +22,7 @@ impl SynchOpt {
                 let client = opt.to_client(OpType::Read).await;
                 match client.idm_sync_account_get(nopt.name.as_str()).await {
                     Ok(Some(e)) => opt.output_mode.print_message(e),
-                    Ok(None) => opt.output_mode.print_message("No matching entries"),
+                    Ok(None) => crate::print_not_found(opt.output_mode, "No matching entries"),
                     Err(e) => handle_client_error(e, opt.output_mode),
                 }
             }
@@ -43,7 +43,7 @@ impl SynchOpt {
                     .await
                 {
                     Ok(Some(e)) => opt.output_mode.print_message(e),
-                    Ok(None) => opt.output_mode.print_message("No matching entries"),
+                    Ok(None) => crate::print_not_found(opt.output_mode, "No matching entries"),
                     Err(e) => handle_client_error(e, opt.output_mode),
                 }
             }

@@ -12,7 +12,7 @@
 #![allow(clippy::expect_used)]
 
 use clap::Parser;
-use kubidm_cli::KubidmClientParser;
+use kubidm_cli::{FailOnErrorLayer, KubidmClientParser};
 use std::{process::ExitCode, thread};
 use tokio::runtime;
 use tracing_subscriber::{filter::LevelFilter, fmt, prelude::*, EnvFilter};
@@ -31,7 +31,7 @@ async fn signal_handler(opt: KubidmClientParser) -> ExitCode {
 
     tokio::select! {
         _ = opt.exec() => {
-            ExitCode::SUCCESS
+            exit_code()
         }
         _ = signal_quit.recv() => {
             ExitCode::SUCCESS
@@ -48,7 +48,16 @@ async fn signal_handler(opt: KubidmClientParser) -> ExitCode {
 #[cfg(target_family = "windows")]
 async fn signal_handler(opt: KubidmClientParser) -> ExitCode {
     opt.exec().await;
-    ExitCode::SUCCESS
+    exit_code()
+}
+
+/// The exit code of a command that ran to its end: non-zero when it reported an error.
+fn exit_code() -> ExitCode {
+    if kubidm_cli::command_failed() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn main() -> ExitCode {
@@ -79,9 +88,10 @@ fn main() -> ExitCode {
         }
     };
 
+    // The log filter only decides what is shown: every error of a command fails it.
     tracing_subscriber::registry()
-        .with(filter_layer)
-        .with(fmt_layer)
+        .with(fmt_layer.with_filter(filter_layer))
+        .with(FailOnErrorLayer::new().with_filter(LevelFilter::ERROR))
         .init();
 
     kubidm_legacy_env::log_legacy_env_usage(tracing::Level::DEBUG);

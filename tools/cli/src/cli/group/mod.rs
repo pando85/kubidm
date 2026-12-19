@@ -49,9 +49,10 @@ impl GroupOpt {
                 // idm_group_get
                 match client.idm_group_get(gcopt.name.as_str()).await {
                     Ok(Some(e)) => opt.output_mode.print_message(e),
-                    Ok(None) => opt
-                        .output_mode
-                        .print_message(format!("No matching group '{}'", gcopt.name.as_str())),
+                    Ok(None) => crate::print_not_found(
+                        opt.output_mode,
+                        format!("No matching group '{}'", gcopt.name.as_str()),
+                    ),
                     Err(e) => handle_client_error(e, opt.output_mode),
                 }
             }
