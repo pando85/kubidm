@@ -38,7 +38,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   groups, temporary memberships and account validity, with periodic full reconciles, retries with backoff, status on the
   target, `kubidm_scim_target_*` metrics and `scim.provisioning_completed` audit events
 - SCIM to OpenFGA adapter `kubidm-scim-openfga` (`tools/scim_openfga`): turns outbound SCIM pushes into OpenFGA group
-  membership tuples, with an idempotent full sync, a sample model and a Dockerfile
+  membership tuples, with an idempotent full sync, a sample model and a Dockerfile. It only writes and deletes the
+  `member` tuples on `group:` objects: deactivating or deleting a user, deleting a group and a full sync keep the tuples
+  written by applications
 - OAuth2 / OpenID Connect federation with upstream identity providers
 - Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control
@@ -63,6 +65,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   upstream `dyngroup` class: members of `idm_dyngroup_admins` set the rule. Rules can't use secret attributes, and a
   dynamic group can't be nested into a built-in group. Kubidm extension level 5 installs `idm_dyngroup_admins` and
   `idm_acp_dyngroup_manage`. See `book/src/accounts/groups.md`
+- Approvers can list and read the approval requests they are an approver of (`kubidm approval request list` and `get`,
+  `GET /v1/approval/request`), including backup approvers once the request has escalated, with the member they decide
+  on. They see no other request. Other persons now get an empty list instead of HTTP 403. See
+  `book/src/access_control/approvals.md`
 
 ### Changed
 

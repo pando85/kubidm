@@ -6,7 +6,7 @@ use std::path::Path;
 use scim_proto::provisioning::{ScimGroupResource, ScimUserResource};
 use serde::{Deserialize, Serialize};
 
-use crate::openfga::TupleKey;
+use crate::openfga::{ReadFilter, TupleKey};
 
 pub const USER_TYPE: &str = "user";
 pub const GROUP_TYPE: &str = "group";
@@ -120,13 +120,48 @@ impl Store {
     }
 
     /// Whether a tuple is one the adapter manages: a `member` of a group, held by a user
-    /// or by the members of a group.
+    /// or by the members of a group. The adapter never writes nor deletes any other tuple.
     pub fn is_managed(tuple: &TupleKey) -> bool {
         tuple.relation == MEMBER
             && tuple.object.starts_with(&format!("{GROUP_TYPE}:"))
             && (tuple.user.starts_with(&format!("{USER_TYPE}:"))
                 || (tuple.user.starts_with(&format!("{GROUP_TYPE}:"))
                     && tuple.user.ends_with(&format!("#{MEMBER}"))))
+    }
+
+    /// The read filter for the managed tuples held by `subject` (`user:<id>` or
+    /// `group:<id>#member`): its `member` tuples on any group.
+    pub fn managed_held_by(subject: &str) -> ReadFilter {
+        ReadFilter {
+            user: Some(subject.to_string()),
+            relation: Some(MEMBER.to_string()),
+            object: Some(format!("{GROUP_TYPE}:")),
+        }
+    }
+
+    /// The read filter for the managed tuples on the group `id`: its `member` tuples.
+    pub fn managed_on(id: &str) -> ReadFilter {
+        ReadFilter {
+            user: None,
+            relation: Some(MEMBER.to_string()),
+            object: Some(group_object(id)),
+        }
+    }
+
+    /// What a full sync changes, from the tuples in OpenFGA and the wanted managed tuples:
+    /// the missing tuples to write, and the managed tuples that are not wanted to delete.
+    /// Tuples the adapter does not manage are left alone.
+    pub fn reconcile(
+        existing: &BTreeSet<TupleKey>,
+        desired: &BTreeSet<TupleKey>,
+    ) -> (Vec<TupleKey>, Vec<TupleKey>) {
+        let writes = desired.difference(existing).cloned().collect();
+        let deletes = existing
+            .iter()
+            .filter(|tuple| Self::is_managed(tuple) && !desired.contains(*tuple))
+            .cloned()
+            .collect();
+        (writes, deletes)
     }
 }
 
@@ -207,6 +242,57 @@ mod tests {
             MEMBER,
             "group:p"
         )));
+    }
+
+    #[test]
+    fn managed_read_filters() {
+        let held = Store::managed_held_by("user:a");
+        assert_eq!(held.user.as_deref(), Some("user:a"));
+        assert_eq!(held.relation.as_deref(), Some(MEMBER));
+        assert_eq!(held.object.as_deref(), Some("group:"));
+        let on = Store::managed_on("g");
+        assert_eq!(on.user, None);
+        assert_eq!(on.relation.as_deref(), Some(MEMBER));
+        assert_eq!(on.object.as_deref(), Some("group:g"));
+    }
+
+    #[test]
+    fn reconcile_only_touches_managed_tuples() {
+        // bob is inactive and the group `gone` was deleted: only their `member` tuples go.
+        let store = store();
+        let app_tuples = [
+            TupleKey::new("user:b", "viewer", "document:d"),
+            TupleKey::new("user:gone", "owner", "document:d"),
+            TupleKey::new("group:gone#member", "editor", "document:d"),
+            TupleKey::new("group:gone", "parent", "folder:f"),
+            TupleKey::new("user:a", MEMBER, "team:t"),
+        ];
+        let existing: BTreeSet<TupleKey> = app_tuples
+            .iter()
+            .cloned()
+            .chain([
+                TupleKey::new("user:b", MEMBER, "group:c"),
+                TupleKey::new("user:gone", MEMBER, "group:c"),
+                TupleKey::new("group:gone#member", MEMBER, "group:p"),
+                TupleKey::new("group:c#member", MEMBER, "group:p"),
+            ])
+            .collect();
+        let (writes, deletes) = Store::reconcile(&existing, &store.all_tuples());
+        assert_eq!(writes, vec![TupleKey::new("user:a", MEMBER, "group:c")]);
+        assert_eq!(
+            deletes.into_iter().collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                TupleKey::new("user:b", MEMBER, "group:c"),
+                TupleKey::new("user:gone", MEMBER, "group:c"),
+                TupleKey::new("group:gone#member", MEMBER, "group:p"),
+            ])
+        );
+        // Once applied, nothing changes.
+        let synced: BTreeSet<TupleKey> = app_tuples.into_iter().chain(store.all_tuples()).collect();
+        assert_eq!(
+            Store::reconcile(&synced, &store.all_tuples()),
+            (vec![], vec![])
+        );
     }
 
     #[test]

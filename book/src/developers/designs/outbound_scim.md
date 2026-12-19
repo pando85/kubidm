@@ -220,12 +220,15 @@ relationship tuples. It owns the `member` relation on `group:` objects:
 
 - `user:<uuid> member group:<uuid>` for an active user member of a group;
 - `group:<child>#member member group:<parent>` for a nested group;
-- on `active=false` or `DELETE` of a user, every tuple with that user is deleted, including tuples written by
-  applications, and its memberships are dropped;
-- on `DELETE` of a group, every tuple on the group or with its userset is deleted;
-- `POST /full-sync` compares OpenFGA with the adapter's state and writes the difference: missing tuples are written, and
-  managed tuples that should not exist, and tuples of inactive or unknown users and groups, are deleted. The body is
-  optional: a `{"Users": [...], "Groups": [...]}` list replaces the state first. Running it twice changes nothing.
+- these managed tuples (`member` on `group:`, held by a `user:` or a `group:<id>#member`) are the only ones it writes or
+  deletes; tuples written by applications, such as `user:<uuid> viewer document:<id>`, are never touched;
+- on `active=false` or `DELETE` of a user, the user's `member` tuples on groups are deleted (read from OpenFGA with a
+  `user`, `member`, `group:` filter), and its memberships are dropped;
+- on `DELETE` of a group, the `member` tuples on the group and those held by its userset are deleted;
+- `POST /full-sync` compares the managed tuples in OpenFGA with the adapter's state and writes the difference: missing
+  tuples are written and managed tuples that should not exist, including those of inactive or unknown users and groups,
+  are deleted. It reads the whole store and ignores every tuple that is not managed. The body is optional: a
+  `{"Users": [...], "Groups": [...]}` list replaces the state first. Running it twice changes nothing.
 
 The SCIM `id` is the `externalId` when it is a UUID, which Kubidm always sends, so ids are the Kubidm entry UUIDs. They
 are also the `sub` claim of Kubidm OAuth2 tokens: an application checks a permission with `user:<sub>`.
