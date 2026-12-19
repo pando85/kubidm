@@ -71,6 +71,7 @@ toml = { workspace = true }
 kubidm_lib_crypto = { workspace = true }
 uuid = { workspace = true }
 jsonschema = { workspace = true }
+webauthn-rs = { workspace = true }
 
 [package.metadata.cargo-machete]
 ignored = ["escargot", "futures", "kubidm_build_profiles"]

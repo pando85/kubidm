@@ -1126,6 +1126,23 @@ async fn self_federation_login(
     local_user: &str,
     verifier: SelfIdpVerifier,
 ) -> (reqwest::Client, reqwest::Response) {
+    let (browser, landing_url) = self_federation_authorise(rsclient, local_user, verifier).await;
+    let response = browser
+        .get(landing_url)
+        .send()
+        .await
+        .expect("Failed to send the landing request");
+    (browser, response)
+}
+
+/// The first half of [self_federation_login]: begin the login and authorise it at the
+/// IdP. Returns the browser client and the landing url the IdP redirects it to, which
+/// the browser has not followed yet. `rsclient` is left authenticated as `SELF_IDP_USER`.
+async fn self_federation_authorise(
+    rsclient: &KubidmClient,
+    local_user: &str,
+    verifier: SelfIdpVerifier,
+) -> (reqwest::Client, Url) {
     let browser = reqwest::Client::builder()
         .cookie_store(true)
         .redirect(reqwest::redirect::Policy::none())
@@ -1204,12 +1221,39 @@ async fn self_federation_login(
     let landing_url = Url::parse(&location(&response)).expect("Invalid landing url");
     assert_eq!(landing_url.path(), "/ui/login/oauth2_landing");
 
+    (browser, landing_url)
+}
+
+/// The landing `response` is the login denied page, with `reason`, and the browser has
+/// no session.
+async fn assert_login_denied(
+    rsclient: &KubidmClient,
+    browser: &reqwest::Client,
+    response: reqwest::Response,
+    reason: &str,
+) {
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "expected the login denied page"
+    );
+    let body = response
+        .text()
+        .await
+        .expect("Failed to read the landing page");
+    assert!(
+        body.contains(&format!("Reason: {reason}")),
+        "expected the denied reason {reason:?}, got: {body}"
+    );
     let response = browser
-        .get(landing_url)
+        .get(rsclient.make_url("/ui/apps"))
         .send()
         .await
-        .expect("Failed to send the landing request");
-    (browser, response)
+        .expect("Failed to get apps");
+    assert!(
+        response.status().is_redirection(),
+        "a denied login must not create a session"
+    );
 }
 
 /// Kubidm: a full federation login against this instance as the upstream IdP. The token
@@ -1278,4 +1322,158 @@ async fn assert_self_federation_logins(rsclient: &KubidmClient, verifier: SelfId
         response.status().is_redirection(),
         "a denied login must not create a session"
     );
+}
+
+/// Kubidm: the `state` the IdP returns must be the one the login sent. A tampered one is
+/// denied at the landing page, before the code is exchanged.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_login_tampered_state(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::IdToken;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    create_linked_account(rsclient, "fed_state_user", &idp_user_uuid).await;
+
+    let (browser, landing_url) =
+        self_federation_authorise(rsclient, "fed_state_user", verifier).await;
+    let mut tampered_url = landing_url.clone();
+    let query: Vec<(String, String)> = landing_url
+        .query_pairs()
+        .map(|(k, v)| {
+            if k == "state" {
+                (k.to_string(), format!("{v}tampered"))
+            } else {
+                (k.to_string(), v.to_string())
+            }
+        })
+        .collect();
+    assert!(query.iter().any(|(k, _)| k == "state"), "{landing_url}");
+    tampered_url.query_pairs_mut().clear().extend_pairs(&query);
+
+    let response = browser
+        .get(tampered_url)
+        .send()
+        .await
+        .expect("Failed to send the landing request");
+    assert_login_denied(rsclient, &browser, response, "invalid oauth2 csrf state").await;
+}
+
+/// Kubidm: a federation deleted while the user is at the IdP can no longer complete a
+/// login, although the login began while it existed.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_login_provider_deleted(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::IdToken;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    create_linked_account(rsclient, "fed_deleted_user", &idp_user_uuid).await;
+
+    let (browser, landing_url) =
+        self_federation_authorise(rsclient, "fed_deleted_user", verifier).await;
+
+    // A federation with linked accounts can not be deleted: offboard the IdP by
+    // unlinking its accounts, then deleting it.
+    let res = rsclient
+        .auth_simple_password(IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD)
+        .await;
+    assert!(res.is_ok());
+    let modlist = ModifyList::new_list(vec![
+        Modify::Removed("class".to_string(), "oauth2_account".to_string()),
+        Modify::Purged("oauth2_account_provider".to_string()),
+        Modify::Purged("oauth2_account_unique_user_id".to_string()),
+        Modify::Purged("oauth2_account_unique_user_sub".to_string()),
+        Modify::Purged("oauth2_account_credential_uuid".to_string()),
+    ]);
+    rsclient
+        .modify(
+            Filter::Eq("name".to_string(), "fed_deleted_user".to_string()),
+            modlist,
+        )
+        .await
+        .expect("Failed to unlink the account");
+
+    login_admin(rsclient).await;
+    assert_eq!(
+        delete_federation_idp(rsclient, SELF_IDP_FEDERATION_NAME).await,
+        StatusCode::OK
+    );
+
+    let response = browser
+        .get(landing_url)
+        .send()
+        .await
+        .expect("Failed to send the landing request");
+    assert_login_denied(
+        rsclient,
+        &browser,
+        response,
+        "oauth2 provider is no longer available",
+    )
+    .await;
+}
+
+/// Kubidm: an account that expires while the user is at the IdP can not complete the
+/// login.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_login_account_expired(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::Introspection;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    create_linked_account(rsclient, "fed_expired_user", &idp_user_uuid).await;
+
+    let (browser, landing_url) =
+        self_federation_authorise(rsclient, "fed_expired_user", verifier).await;
+
+    let res = rsclient
+        .auth_simple_password(IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD)
+        .await;
+    assert!(res.is_ok());
+    rsclient
+        .idm_person_account_set_attr(
+            "fed_expired_user",
+            "account_expire",
+            &["2000-01-01T00:00:00Z"],
+        )
+        .await
+        .expect("Failed to expire the account");
+
+    let response = browser
+        .get(landing_url)
+        .send()
+        .await
+        .expect("Failed to send the landing request");
+    assert_login_denied(rsclient, &browser, response, "account expired").await;
+}
+
+/// Kubidm: an account relinked to another IdP subject while the user is at the IdP can
+/// not complete the login as the subject it was linked to when the login began.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_login_account_relinked(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::IdTokenAndIntrospection;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    create_linked_account(rsclient, "fed_relinked_user", &idp_user_uuid).await;
+
+    let (browser, landing_url) =
+        self_federation_authorise(rsclient, "fed_relinked_user", verifier).await;
+
+    let res = rsclient
+        .auth_simple_password(IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD)
+        .await;
+    assert!(res.is_ok());
+    let modlist = ModifyList::new_list(vec![
+        Modify::Purged("oauth2_account_unique_user_sub".to_string()),
+        Modify::Present(
+            "oauth2_account_unique_user_sub".to_string(),
+            uuid::Uuid::new_v4().to_string(),
+        ),
+    ]);
+    rsclient
+        .modify(
+            Filter::Eq("name".to_string(), "fed_relinked_user".to_string()),
+            modlist,
+        )
+        .await
+        .expect("Failed to relink the account");
+
+    let response = browser
+        .get(landing_url)
+        .send()
+        .await
+        .expect("Failed to send the landing request");
+    assert_login_denied(rsclient, &browser, response, "oauth2 account link changed").await;
 }

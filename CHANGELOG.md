@@ -69,19 +69,25 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: an automatic refresh is only taken from the supplier configured with `automatic_refresh` that required
   it. A fresh replica could be refreshed from another fresh replica, in another domain, and the domain mismatch guard
   then kept it from ever converging with the configured supplier
-- `kubidmd`: a command line that does not parse exits with code 1 instead of 2, which `database restore`, `restore-s3`
-  and `recover` use for a database that WAS restored and must not be restored again
 - `kubidmd database recover`: a target after a backup encryption key rotation that needs both keys (the base backup
   sealed with the previous key, segments with the new one) is refused before anything changes, naming both keys and the
   targets each can recover, instead of failing with an opaque `FsError`; a dry run with local base backups reports it
   too
 - Online backup: a backup that fails because an entry in the database can not be loaded reports
   `DB0005BackupEntrySemanticInvalid` with the entry id instead of `InvalidState`
-- Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state
-  is refused with 400
+- Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state is
+  refused with 400
 - `kubidm system approval`: failures exit non-zero; `policy create` refuses an invalid approver, backup approver or
   operation type instead of dropping it (which changed the quorum); `request list --state` refuses an unknown state
   instead of listing every request; listing and reading no longer need a privileged session
+- OAuth2 federation: a login in progress is denied when, while the user is at the IdP, the federation is deleted, or the
+  account expires, is deleted or is relinked to another subject. The login used to complete with the state captured when
+  it began
+- OAuth2 federation: the schema descriptions of the reserved attributes (`oauth2_userinfo_endpoint`,
+  `oauth2_email_domain`, `oauth2_display_name`, `oauth2_federation_id`, `oauth2_link_local_account`,
+  `oauth2_auto_discovery`, `oauth2_idp_initiated_enabled`) no longer describe them as working features
+- `kubidm person credential status` (and the service account equivalent) lists passkeys and attested passkeys, and says
+  `no credentials` when there are none. It printed only passwords, so a passkey only account looked empty
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 

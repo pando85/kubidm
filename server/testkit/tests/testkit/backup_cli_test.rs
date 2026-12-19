@@ -323,26 +323,26 @@ fn test_cli_local_backups_recovery_and_restore_exit_codes() {
             .expect_stdout("not configured");
 
         // A recover without a target, or with a misspelt one, is a usage error. It exits
-        // with 1, never with the 2 of a database that was recovered.
+        // with clap's 2, as `kanidmd` does, and creates nothing.
         let usage = server_toml("usage.db");
         kubidmd(&usage, &["database", "recover"])
             .await
-            .expect_code(1);
+            .expect_code(2);
         kubidmd(
             &usage,
             &["database", "recover", "--target-tim", &target_time],
         )
         .await
-        .expect_code(1);
+        .expect_code(2);
         kubidmd(&usage, &["database", "restore"])
             .await
-            .expect_code(1);
+            .expect_code(2);
         kubidmd(
             &usage,
             &["database", "recover", "--target-cid", "not-a-cid"],
         )
         .await
-        .expect_code(1);
+        .expect_code(2);
         assert!(!cli_dir.join("usage.db").exists());
 
         // The dry run plans and creates nothing.
