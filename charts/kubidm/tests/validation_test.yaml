@@ -1,0 +1,30 @@
+suite: rejected values
+templates:
+  - templates/statefulset.yaml
+tests:
+  - it: rejects more than one replica
+    set:
+      replicaCount: 2
+    asserts:
+      - failedTemplate:
+          errorMessage: "replicaCount must be 0 or 1: replicated Kubidm needs per-node replication configuration that this chart does not generate"
+  - it: rejects two configuration sources
+    set:
+      config.fromPersistentVolume: true
+      config.existingConfigMap: x
+    asserts:
+      - failedTemplate:
+          errorMessage: set only one of config.existingConfigMap and config.fromPersistentVolume
+  - it: requires an issuer for cert-manager
+    set:
+      tls.certManager.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: tls.certManager.issuerRef.name is required when tls.certManager.enabled is true
+  - it: requires persistence for a configuration stored in the volume
+    set:
+      config.fromPersistentVolume: true
+      persistence.enabled: false
+    asserts:
+      - failedTemplate:
+          errorMessage: config.fromPersistentVolume requires persistence.enabled

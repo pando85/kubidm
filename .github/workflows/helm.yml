@@ -17,6 +17,9 @@ concurrency:
 env:
   HELM_VERSION: v3.16.1
   KUBECONFORM_VERSION: v0.7.0
+  HELM_UNITTEST_VERSION: v1.0.3
+  # The server image whose `kubidmd configtest` validates every rendered server.toml.
+  KUBIDM_SERVER_IMAGE: ghcr.io/pando85/kubidmd:devel
   CHART: charts/kubidm
 
 jobs:
@@ -35,6 +38,12 @@ jobs:
           curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
             | tar -xz -C "$RUNNER_TEMP" kubeconform
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Install helm-unittest
+        run: helm plugin install https://github.com/helm-unittest/helm-unittest.git --version "${HELM_UNITTEST_VERSION}"
+
+      - name: Pull the server image
+        run: docker pull "${KUBIDM_SERVER_IMAGE}"
 
       - name: Lint and validate every value set
         run: |
@@ -62,3 +71,9 @@ jobs:
           expect_failure --set config.fromPersistentVolume=true --set config.existingConfigMap=x
           expect_failure --set tls.certManager.enabled=true
           expect_failure --set config.fromPersistentVolume=true --set persistence.enabled=false
+
+      - name: Unit tests (helm-unittest)
+        run: helm unittest --strict "$CHART"
+
+      - name: Validate the rendered server.toml with kubidmd configtest
+        run: ./scripts/test-helm-chart-configtest.sh

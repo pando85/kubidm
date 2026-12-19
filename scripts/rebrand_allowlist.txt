@@ -81,6 +81,8 @@ kanidm[-_]hsm[-_]crypto
 # Storage compatibility checks deliberately name and execute the original upstream.
 ^\.github/workflows/kanidm-compatibility\.yml$	Kanidm|KANIDM_BUILD_PROFILE|kanidm-uuids\.rs|kanidm-value\.rs|check-kanidm-uuids\.py|test-kanidm-storage-compatibility\.sh|kanidmd?
 ^AGENTS\.md$	Kanidm compatibility|book/src/kanidm-compatibility\.md
+# The roadmap records the drop-in decision and tracks upstream's token rework.
+^ROADMAP\.md$	Kanidm|kanidm-pqc
 ^book/src/kanidm-compatibility\.md$	Kanidm
 ^scripts/check-kanidm-uuids\.py$	Kanidm
 ^scripts/test-check-kanidm-uuids\.py$	check-kanidm-uuids\.py

@@ -46,6 +46,36 @@ Exactly one of:
 TLS comes from `tls.existingSecret` or `tls.certManager`, mounted at `/tls/tls.crt` and `/tls/tls.key`. With your own
 configuration you can also keep certificates in the volume and leave both unset.
 
+`config.extra` is inserted after the generated top-level settings and before `[online_backup]`: put top-level keys
+first, then tables.
+
+## Backups to S3 and metrics
+
+With the generated configuration, online backups (`config.onlineBackup`, on by default) can also go to an S3-compatible
+bucket and expose Prometheus metrics:
+
+```yaml
+config:
+  onlineBackup:
+    s3:
+      enabled: true
+      bucket: kubidm-backups
+      region: eu-west-1
+      endpoint: "" # set for MinIO, Ceph and other S3-compatible stores
+      credentials:
+        existingSecret: kubidm-s3 # keys AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (and optional AWS_SESSION_TOKEN)
+    metrics:
+      enabled: true # GET /metrics on the HTTPS port
+      tokenSecret:
+        name: kubidm-metrics-token # scrapers send `Authorization: Bearer <token>`
+        key: token
+```
+
+Without `credentials.existingSecret` the AWS SDK default chain is used (for example IRSA). Without `tokenSecret.name`,
+`/metrics` is unauthenticated. Other backup settings (encryption, WAL archive, replication of the bucket) go in
+`config.extra` as `[online_backup.*]` tables. See the
+[backup chapter](https://pando85.github.io/kubidm/master/backup_and_restore.html).
+
 ## Migrating from Kanidm
 
 Follow the [migration guide](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html) and back up first. In
@@ -61,5 +91,14 @@ short: point `persistence.existingClaim` at the Kanidm PVC and set `config.fromP
 
 ## Validation
 
-CI (`helm-lint` job in `.github/workflows/helm.yml`) runs `helm lint --strict`, `helm template` and `kubeconform` on
-every file in `ci/`, and checks that unsupported values are rejected.
+CI checks every change to the chart:
+
+- `helm-lint` job (`.github/workflows/helm.yml`, required): `helm lint --strict`, `helm template` and `kubeconform` on
+  every file in `ci/`, rejection of unsupported values, the `helm-unittest` suites in `tests/`, and
+  `scripts/test-helm-chart-configtest.sh`, which runs `kubidmd configtest` from the `devel` server image on the
+  `server.toml` rendered for each `ci/` value set, with the pod's user, read-only root filesystem, mounts and
+  environment.
+- `helm-kind` job (`.github/workflows/helm-kind.yml`): `scripts/test-helm-chart-kind.sh` installs the chart on kind,
+  runs `helm test`, upgrades it, and migrates an upstream Kanidm 1.12 deployment to the chart on the same PVC.
+
+Run the unit tests locally with `helm unittest charts/kubidm`.
