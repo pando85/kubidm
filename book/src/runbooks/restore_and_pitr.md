@@ -44,8 +44,8 @@ database file with the backup directory and the WAL directory still in place. Fo
 
 ## Fix
 
-1. Stop the server: `restore` and `recover` refuse to run while a server holds the database lock (`kanidm.klock` next to
-   the database) or the WAL directory, and exit 1 without changing anything.
+1. Stop the server: `restore` and `recover` refuse to run while a server holds the database lock (the `.klock` file next
+   to the database) or the WAL directory, and exit 1 without changing anything.
 
    ```bash
    systemctl stop kubidmd
