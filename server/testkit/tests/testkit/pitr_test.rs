@@ -1731,7 +1731,7 @@ fn test_pitr_s3_restore_abandons_history_and_reports_an_archive_it_can_not_updat
 
         // The archive can not be updated: its endpoint is unreachable, as during an
         // outage, or its bucket does not exist. The database is restored, the status says
-        // the archive was not updated (exit code 2), and the restore is handed to the
+        // the archive was not updated (exit code 4), and the restore is handed to the
         // server's first synchronisation through its WAL directory. Each of these hosts has
         // its own WAL directory, so that what they hand over stays out of the restore below.
         fn unreachable_endpoint(s3: &mut S3Config) {
@@ -1764,7 +1764,7 @@ fn test_pitr_s3_restore_abandons_history_and_reports_an_archive_it_can_not_updat
                 .await
                 .expect("The restore itself must succeed");
             assert_eq!(status, RestoreStatus::WalArchiveNotUpdated, "{name}");
-            assert_eq!(status.exit_code(), 2, "{name}");
+            assert_eq!(status.exit_code(), 4, "{name}");
             assert!(db.exists(), "{name}");
             assert_eq!(read_pending_events(&wal_dir).restores.len(), 1, "{name}");
         }

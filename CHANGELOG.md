@@ -71,6 +71,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Book, README and release images point to `pando85/kubidm`, `https://pando85.github.io/kubidm/` and
   `ghcr.io/pando85/{kubidmd,kubidm-tools,radius}`
 - Release notes now cover Kubidm only and refer to upstream for Kanidm history
+- `kubidmd database restore`, `restore-s3` and `recover` exit with code 4, not 2, when they restored the database but
+  the server records the abandoned history (the WAL archive could not be updated). Code 2 stays clap's usage error,
+  as in `kanidmd`, so automation can tell a restored database from a command line that changed nothing
 
 ### Removed
 

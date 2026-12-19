@@ -308,13 +308,14 @@ pub enum RestoreStatus {
 
 impl RestoreStatus {
     /// The exit code of a restore command that ended this way, so that automation can tell
-    /// it apart from a failed restore, which exits with 1: 0 when complete, 2 when the
+    /// it apart from a failed restore, which exits with 1, and from a command line that did
+    /// not parse, which exits with clap's 2 and changes nothing: 0 when complete, 4 when the
     /// database was restored and the server records the abandoned history, and 3 when it
     /// was restored but a new online backup must follow the server start.
     pub fn exit_code(self) -> u8 {
         match self {
             RestoreStatus::Complete => 0,
-            RestoreStatus::WalArchiveNotUpdated => 2,
+            RestoreStatus::WalArchiveNotUpdated => 4,
             RestoreStatus::AbandonedHistoryNotRecorded => 3,
         }
     }
@@ -1303,8 +1304,9 @@ mod tests {
     fn restore_status_exit_codes_tell_a_restored_database_apart() {
         assert_eq!(RestoreStatus::Complete.exit_code(), 0);
         // Restored, but the archive was not updated: neither success nor the failure (1)
-        // that automation would retry or roll back.
-        assert_eq!(RestoreStatus::WalArchiveNotUpdated.exit_code(), 2);
+        // that automation would retry or roll back, nor a usage error (2), which changed
+        // nothing.
+        assert_eq!(RestoreStatus::WalArchiveNotUpdated.exit_code(), 4);
         // Nor when a new online backup must follow the server start.
         assert_eq!(RestoreStatus::AbandonedHistoryNotRecorded.exit_code(), 3);
     }
