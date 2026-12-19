@@ -49,6 +49,15 @@ impl fmt::Display for RecoveryTargetSpec {
     }
 }
 
+/// Check that `cid` is a CID as the server prints it (`<nanoseconds>-<server uuid>`) and
+/// return it unchanged, for the command line to refuse a malformed `--target-cid` as a
+/// usage error before anything runs.
+pub fn parse_target_cid(cid: &str) -> Result<String, String> {
+    parse_recovery_target_cid(cid)
+        .map(|_| cid.to_string())
+        .map_err(|err| err.to_string())
+}
+
 /// The CID timestamp a target resolves to against a manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedTarget {
@@ -1367,6 +1376,20 @@ mod tests {
     use super::super::test_util::*;
     use super::super::{BaseLocation, PitrArchive, PitrLocation};
     use crate::backup::{is_encrypted_artifact, read_encryption_header};
+
+    /// A malformed `--target-cid` is refused before any archive is read.
+    #[test]
+    fn test_target_cid_is_checked_without_an_archive() {
+        let cid = format!("1700000000000000000-{}", Uuid::new_v4());
+        assert_eq!(parse_target_cid(&cid), Ok(cid.clone()));
+        for bad in [
+            "not-a-cid",
+            "1700000000000000000",
+            "x-00000000-0000-0000-0000-000000000000",
+        ] {
+            assert!(parse_target_cid(bad).is_err(), "{bad}");
+        }
+    }
 
     /// Recovery decrypts with one key: a plan that needs two, because the key was rotated
     /// after the base backup, is refused naming both, and a single key, or plain data next

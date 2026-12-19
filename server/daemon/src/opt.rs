@@ -97,7 +97,7 @@ struct PitrRecoverTarget {
 
     /// Recover the state right after the transaction with this CID
     /// (`<nanoseconds>-<server uuid>`, as the server logs it).
-    #[clap(long)]
+    #[clap(long, value_parser = parse_target_cid)]
     target_cid: Option<String>,
 
     /// Recover the latest state the archive holds.

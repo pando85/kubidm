@@ -35,7 +35,9 @@ use kubidmd_core::{
         ProtoDomainUpgradeCheckStatus, ReplicationFence, ReplicationSyncResult,
     },
     audit_restore,
-    backup::pitr::{pitr_list_server_core, pitr_recover_server_core, RecoveryTargetSpec},
+    backup::pitr::{
+        parse_target_cid, pitr_list_server_core, pitr_recover_server_core, RecoveryTargetSpec,
+    },
     backup_server_core, cert_generate_core,
     config::{Configuration, ServerConfigUntagged},
     create_server_core, dbscan_get_id2entry_core, dbscan_list_id2entry_core,
@@ -2229,6 +2231,11 @@ mod tests {
                 "{args:?}"
             );
         }
+        // A malformed CID is a usage error, refused before the archive is read.
+        assert_eq!(
+            recover(&["recover", "--target-cid", "not-a-cid"]),
+            Err(clap::error::ErrorKind::ValueValidation)
+        );
     }
 
     #[test]
