@@ -528,7 +528,6 @@ impl QueryServerWriteTransaction<'_> {
     /// - values that `AccessControlProfile::try_from` and the per kind parsers
     ///   (`access/profiles.rs`) always reject, so they can never be a working
     ///   customisation:
-    ///   - `acp_reauth_max_age`, which is unsupported;
     ///   - the `access_control_receiver_delegated` class, which is unsupported, with
     ///     `acp_receiver_delegated`. The class also excludes the group receiver of the
     ///     shipped definition, so the rewrite would otherwise fail;
@@ -588,9 +587,6 @@ impl QueryServerWriteTransaction<'_> {
         };
 
         let mut mods = Vec::new();
-        if stored_only_attr(&Attribute::AcpReauthMaxAge) {
-            mods.push(Modify::Purged(Attribute::AcpReauthMaxAge));
-        }
         let receiver_delegated = PartialValue::from(EntryClass::AccessControlReceiverDelegated);
         let remove_receiver_delegated = stored_only(&Attribute::Class, &receiver_delegated);
         if remove_receiver_delegated {
@@ -1751,8 +1747,10 @@ mod tests {
                 .find(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_PEOPLE_READ_V1))
                 .expect("builtin acp")
         };
+        // A malformed PIP condition is always rejected, and the rewrite keeps it.
+        let malformed_pip = || Value::new_iutf8n("department=eng");
         let mut invalid_builtin = builtin();
-        invalid_builtin.add_ava(Attribute::AcpReauthMaxAge, Value::Uint32(300));
+        invalid_builtin.add_ava(Attribute::AcpReceiverPipCondition, malformed_pip());
         let is_skipped = |write_txn: &QueryServerWriteTransaction<'_>| {
             write_txn
                 .get_accesscontrols()
@@ -1769,13 +1767,11 @@ mod tests {
             .internal_migrate_or_create(invalid_builtin)
             .expect("migrate");
         assert!(write_txn.is_changed_uuid(&UUID_IDM_ACP_PEOPLE_READ_V1));
-        assert_eq!(
+        assert!(matches!(
             write_txn.reload(),
-            Err(OperationError::InvalidAcpState(format!(
-                "{} is unsupported",
-                Attribute::AcpReauthMaxAge
-            )))
-        );
+            Err(OperationError::InvalidAcpState(err))
+                if err.starts_with("Invalid acp_receiver_pip_condition")
+        ));
         drop(write_txn);
 
         // Stored invalid content (from replication) ...
@@ -1784,15 +1780,13 @@ mod tests {
         write_txn
             .internal_modify_uuid(
                 UUID_IDM_ACP_PEOPLE_READ_V1,
-                &ModifyList::new_purge_and_set(Attribute::AcpReauthMaxAge, Value::Uint32(300)),
+                &ModifyList::new_purge_and_set(Attribute::AcpReceiverPipCondition, malformed_pip()),
             )
             .expect("modify");
         write_txn.commit().expect("commit");
 
         // ... is skipped by a mid migration reload before the rewrite, and by the reload
-        // after the generic rewrite, which keeps the extra attribute (the built-in
-        // profile migrations remove it, see
-        // `test_migrations_builtin_acp_unsupported_values_repaired`).
+        // after the generic rewrite, which keeps the extra attribute.
         let mut write_txn = server.write(ct).await.unwrap();
         write_txn.set_phase_bootstrap();
         write_txn.set_phase(ServerPhase::SchemaReady);
@@ -1807,9 +1801,8 @@ mod tests {
         assert!(is_skipped(&write_txn));
         drop(write_txn);
 
-        // A start up succeeds. A pre-release build re-runs the migrations of the current
-        // level on every start up, and the built-in profile migrations repair the
-        // built-in. Otherwise it stays skipped.
+        // A start up succeeds, and the built-in stays skipped: nothing removes a PIP
+        // condition, which may be a deliberate customisation, so it must be fixed in band.
         let mut write_txn = server.write(ct).await.unwrap();
         write_txn.set_phase_bootstrap();
         write_txn.commit().expect("commit");
@@ -1818,10 +1811,7 @@ mod tests {
             .await
             .expect("start up");
         let write_txn = server.write(ct).await.unwrap();
-        assert_eq!(
-            is_skipped(&write_txn),
-            option_env!("KUBIDM_PRE_RELEASE").is_none()
-        );
+        assert!(is_skipped(&write_txn));
     }
 
     /// Kubidm: a built-in access control profile made invalid by values that the parser
@@ -1835,15 +1825,12 @@ mod tests {
 
         let ct = duration_from_epoch_now();
         let iutf8 = |attr: Attribute| Value::new_iutf8n(attr.as_str());
-        let builtins = [
-            UUID_IDM_ACP_PEOPLE_READ_V1,
-            UUID_IDM_ACP_PEOPLE_CREATE_V1,
-            UUID_IDM_ACP_PEOPLE_MANAGE_V1,
-        ];
+        let builtins = [UUID_IDM_ACP_PEOPLE_CREATE_V1, UUID_IDM_ACP_PEOPLE_MANAGE_V1];
 
         let mut write_txn = server.write(ct).await.unwrap();
         write_txn.replication_apply = true;
-        // An unsupported step-up maximum age, and a valid time restriction.
+        // Valid customisations, which are kept: a step-up maximum age and a time
+        // restriction.
         write_txn
             .internal_modify_uuid(
                 UUID_IDM_ACP_PEOPLE_READ_V1,
@@ -1970,7 +1957,10 @@ mod tests {
         let read = write_txn
             .internal_search_uuid(UUID_IDM_ACP_PEOPLE_READ_V1)
             .expect("acp");
-        assert!(!read.attribute_pres(Attribute::AcpReauthMaxAge));
+        assert_eq!(
+            read.get_ava_single_uint32(Attribute::AcpReauthMaxAge),
+            Some(300)
+        );
         assert!(read.attribute_pres(Attribute::AcpTimeRestrictionEnd));
 
         let create = write_txn

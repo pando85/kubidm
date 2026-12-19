@@ -1851,6 +1851,128 @@ mod tests {
         }
     }
 
+    /// Kubidm: `acp_reauth_max_age` is parsed, and the profile only applies to a privileged
+    /// session whose last authentication is at most that many seconds old, for search and
+    /// for modify. Sessions without a verification time (API tokens) never satisfy it.
+    #[qs_test]
+    async fn test_access_acp_reauth_max_age_end_to_end(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let now = time::OffsetDateTime::UNIX_EPOCH + ct;
+        let secs = time::Duration::seconds;
+
+        let admin_uuid = Uuid::new_v4();
+        let group_uuid = Uuid::new_v4();
+        let target_uuid = Uuid::new_v4();
+        let acp_uuid = Uuid::new_v4();
+
+        let person = |name: &str, uuid: Uuid| {
+            entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Account.to_value()),
+                (Attribute::Class, EntryClass::Person.to_value()),
+                (Attribute::Name, Value::new_iname(name)),
+                (Attribute::DisplayName, Value::new_utf8s(name)),
+                (Attribute::Uuid, Value::Uuid(uuid))
+            )
+        };
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .internal_create(vec![
+                person("rma_admin", admin_uuid),
+                person("rma_target", target_uuid),
+                entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (Attribute::Class, EntryClass::Group.to_value()),
+                    (Attribute::Name, Value::new_iname("rma_admins")),
+                    (Attribute::Uuid, Value::Uuid(group_uuid)),
+                    (Attribute::Member, Value::ReferN(admin_uuid))
+                ),
+                entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (
+                        Attribute::Class,
+                        EntryClass::AccessControlProfile.to_value()
+                    ),
+                    (
+                        Attribute::Class,
+                        EntryClass::AccessControlReceiverGroup.to_value()
+                    ),
+                    (
+                        Attribute::Class,
+                        EntryClass::AccessControlTargetScope.to_value()
+                    ),
+                    (Attribute::Class, EntryClass::AccessControlSearch.to_value()),
+                    (Attribute::Class, EntryClass::AccessControlModify.to_value()),
+                    (Attribute::Name, Value::new_iname("acp_reauth_max_age")),
+                    (Attribute::Uuid, Value::Uuid(acp_uuid)),
+                    (Attribute::AcpReceiverGroup, Value::ReferN(group_uuid)),
+                    (
+                        Attribute::AcpTargetScope,
+                        Value::new_json_filter_s("{\"eq\":[\"name\",\"rma_target\"]}")
+                            .expect("filter")
+                    ),
+                    (
+                        Attribute::AcpSearchAttr,
+                        Value::new_iutf8n(Attribute::Name.as_str())
+                    ),
+                    (
+                        Attribute::AcpSearchAttr,
+                        Value::new_iutf8n(Attribute::Class.as_str())
+                    ),
+                    (
+                        Attribute::AcpModifyPresentAttr,
+                        Value::new_iutf8n(Attribute::DisplayName.as_str())
+                    ),
+                    (
+                        Attribute::AcpModifyRemovedAttr,
+                        Value::new_iutf8n(Attribute::DisplayName.as_str())
+                    ),
+                    (Attribute::AcpReauthMaxAge, Value::Uint32(300))
+                ),
+            ])
+            .expect("failed to create entries");
+
+        let acp_entry = qs_write.internal_search_uuid(acp_uuid).unwrap();
+        let acp = AccessControlProfile::try_from(&mut qs_write, &acp_entry).expect("acp parse");
+        assert_eq!(acp.reauth_max_age, Some(300));
+        qs_write.commit().expect("commit");
+
+        let admin = |qs_write: &mut QueryServerWriteTransaction<'_>| {
+            qs_write.internal_search_uuid(admin_uuid).unwrap()
+        };
+        let filter = || filter!(f_eq(Attribute::Name, PartialValue::new_iname("rma_target")));
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        let read_only = Identity::from_impersonate_entry_readonly(admin(&mut qs_write));
+        // Privileged, but never verified interactively, as an API token.
+        let unverified = Identity::from_impersonate_entry_readwrite(admin(&mut qs_write));
+        let verified_at = |age: i64| read_only.project_reauthenticated(now - secs(age));
+
+        for (ident, allowed, what) in [
+            (&read_only, false, "read-only session"),
+            (&unverified, false, "session without a verification time"),
+            (&verified_at(0), true, "just authenticated"),
+            (&verified_at(100), true, "authenticated 100 seconds ago"),
+            (&verified_at(300), true, "authenticated at the maximum age"),
+            (&verified_at(301), false, "authenticated too long ago"),
+        ] {
+            let found = qs_write
+                .impersonate_search(filter(), filter(), ident)
+                .expect("search failed")
+                .len();
+            assert_eq!(found, usize::from(allowed), "search: {what}");
+
+            let modified = qs_write.impersonate_modify(
+                &filter(),
+                &filter(),
+                &ModifyList::new_purge_and_set(Attribute::DisplayName, Value::new_utf8s(what)),
+                ident,
+            );
+            assert_eq!(modified.is_ok(), allowed, "modify: {what}: {modified:?}");
+        }
+    }
+
     #[qs_test]
     async fn test_access_acp_delete_parser(qs: &QueryServer) {
         let mut qs_write = qs.write(duration_from_epoch_now()).await.unwrap();
@@ -4683,22 +4805,6 @@ mod tests {
             AccessControlProfile
         );
 
-        // A maximum reauth age is unsupported.
-        acp_from_entry_err!(
-            &mut qs_write,
-            delegated_acp_entry(
-                "acp_reauth_max_age",
-                EntryClass::AccessControlReceiverGroup,
-                EntryClass::AccessControlTargetScope,
-                vec![
-                    receiver_group(),
-                    (Attribute::AcpTargetScope, filter()),
-                    (Attribute::AcpReauthMaxAge, Value::Uint32(300)),
-                ]
-            ),
-            AccessControlProfile
-        );
-
         // memberof is server maintained and may never be granted on create.
         for attr in [Attribute::MemberOf, Attribute::DirectMemberOf] {
             acp_from_entry_err!(
@@ -5061,25 +5167,28 @@ mod tests {
         let other_target_uuid = Uuid::new_v4();
         let receivers_uuid = Uuid::new_v4();
         let scope_uuid = Uuid::new_v4();
-        let reauth_max_age_uuid = Uuid::new_v4();
+        let malformed_pip_uuid = Uuid::new_v4();
 
         let name_filter = |name: &str| {
             Value::new_json_filter_s(&format!("{{\"eq\":[\"name\",\"{name}\"]}}")).expect("filter")
         };
         let receiver_group = || (Attribute::AcpReceiverGroup, Value::ReferN(receivers_uuid));
 
-        let mut reauth_max_age = delegated_acp_entry(
-            "acp_stored_reauth_max_age",
+        let mut malformed_pip = delegated_acp_entry(
+            "acp_stored_malformed_pip",
             EntryClass::AccessControlReceiverGroup,
             EntryClass::AccessControlTargetScope,
             vec![
                 receiver_group(),
                 (Attribute::AcpTargetScope, name_filter("dgs_other")),
-                (Attribute::AcpReauthMaxAge, Value::Uint32(300)),
+                (
+                    Attribute::AcpReceiverPipCondition,
+                    Value::new_iutf8n("department=eng"),
+                ),
             ],
         );
-        reauth_max_age.remove_ava(Attribute::Uuid);
-        reauth_max_age.add_ava(Attribute::Uuid, Value::Uuid(reauth_max_age_uuid));
+        malformed_pip.remove_ava(Attribute::Uuid);
+        malformed_pip.add_ava(Attribute::Uuid, Value::Uuid(malformed_pip_uuid));
 
         // Written as replicated content, so the current parser does not validate it.
         let mut qs_write = qs.write(ct).await.unwrap();
@@ -5100,7 +5209,7 @@ mod tests {
                         (Attribute::AcpTargetScope, name_filter("dgs_valid")),
                     ],
                 ),
-                reauth_max_age,
+                malformed_pip,
                 delegated_acp_entry(
                     "acp_stored_delegated_receiver",
                     EntryClass::AccessControlReceiverDelegated,
@@ -5124,7 +5233,7 @@ mod tests {
             let loaded = dg_loaded_modify(qs_write);
             assert!(loaded.contains("acp_stored_valid"));
             let invalid = [
-                "acp_stored_reauth_max_age",
+                "acp_stored_malformed_pip",
                 "acp_stored_delegated_receiver",
                 "acp_stored_filter_only",
             ];
@@ -5133,8 +5242,8 @@ mod tests {
             }
             // The skipped profiles are recorded (and reported once at start up), unless
             // they are disabled.
-            let reauth_max_age_enabled = qs_write
-                .internal_search_uuid(reauth_max_age_uuid)
+            let malformed_pip_enabled = qs_write
+                .internal_search_uuid(malformed_pip_uuid)
                 .expect("acp")
                 .get_ava_single_bool(Attribute::AcpEnable)
                 != Some(false);
@@ -5146,15 +5255,15 @@ mod tests {
                 .collect();
             let expected: BTreeSet<&str> = invalid
                 .into_iter()
-                .filter(|name| reauth_max_age_enabled || *name != "acp_stored_reauth_max_age")
+                .filter(|name| malformed_pip_enabled || *name != "acp_stored_malformed_pip")
                 .collect();
             assert_eq!(skipped, expected);
             assert_eq!(
                 qs_write
                     .get_accesscontrols()
                     .get_skipped_profiles()
-                    .contains_key(&reauth_max_age_uuid),
-                reauth_max_age_enabled
+                    .contains_key(&malformed_pip_uuid),
+                malformed_pip_enabled
             );
             let admin = dg_ident(qs_write, admin_uuid);
             assert!(!dg_can_modify(qs_write, &admin, other_target_uuid));
@@ -5197,7 +5306,7 @@ mod tests {
         let mut qs_write = qs.write(ct).await.unwrap();
         qs_write
             .internal_modify_uuid(
-                reauth_max_age_uuid,
+                malformed_pip_uuid,
                 &ModifyList::new_purge_and_set(
                     Attribute::Description,
                     Value::new_utf8s("still invalid"),
@@ -5213,7 +5322,7 @@ mod tests {
         let mut qs_write = qs.write(ct).await.unwrap();
         qs_write
             .internal_modify_uuid(
-                reauth_max_age_uuid,
+                malformed_pip_uuid,
                 &ModifyList::new_purge_and_set(Attribute::AcpEnable, Value::new_bool(false)),
             )
             .expect("modify");
@@ -5237,18 +5346,24 @@ mod tests {
     /// transaction or was loaded before, in every phase. A built-in made invalid by
     /// replication is skipped (replication is lenient), and must not stop the server from
     /// starting afterwards (in the same process, or in a fresh one that never loaded it):
-    /// start up skips and reports it, or repairs it when it re-runs the migrations,
-    /// while a local change that leaves a built-in invalid is still refused.
+    /// start up skips and reports it, while a local change that leaves a built-in invalid
+    /// is still refused.
     #[qs_test]
     async fn test_access_reload_strict_for_builtin_acp(qs: &QueryServer) {
         let ct = duration_from_epoch_now();
-        let invalid =
-            || ModifyList::new_purge_and_set(Attribute::AcpReauthMaxAge, Value::Uint32(300));
-        let refused = || {
-            Err(OperationError::InvalidAcpState(format!(
-                "{} is unsupported",
-                Attribute::AcpReauthMaxAge
-            )))
+        // A malformed PIP condition is always rejected.
+        let invalid = || {
+            ModifyList::new_purge_and_set(
+                Attribute::AcpReceiverPipCondition,
+                Value::new_iutf8n("department=eng"),
+            )
+        };
+        let refused = |res: Result<(), OperationError>| {
+            matches!(
+                res,
+                Err(OperationError::InvalidAcpState(err))
+                    if err.starts_with("Invalid acp_receiver_pip_condition")
+            )
         };
         // Skipped as the only kind it has.
         let builtin_skipped = || {
@@ -5273,22 +5388,14 @@ mod tests {
                 .internal_modify_uuid(UUID_IDM_ACP_PEOPLE_READ_V1, &invalid())
                 .expect("modify");
         };
-        // A pre-release build re-runs the migrations of the current level on every start
-        // up, and the built-in profile migrations repair the built-in (see
-        // `test_migrations_builtin_acp_unsupported_values_repaired`). Otherwise start up
-        // skips it, and reports it.
-        let remigrates = option_env!("KUBIDM_PRE_RELEASE").is_some();
+        // Start up skips it, and reports it: nothing removes a PIP condition, which may
+        // be a deliberate customisation, not even the re-migration of a pre-release build.
         let check_started = |qs_write: &QueryServerWriteTransaction<'_>| {
-            if remigrates {
-                assert!(qs_write.get_accesscontrols().get_skipped().is_empty());
-                assert!(builtin_loaded(qs_write));
-            } else {
-                assert_eq!(
-                    qs_write.get_accesscontrols().get_skipped(),
-                    &builtin_skipped()
-                );
-                assert!(!builtin_loaded(qs_write));
-            }
+            assert_eq!(
+                qs_write.get_accesscontrols().get_skipped(),
+                &builtin_skipped()
+            );
+            assert!(!builtin_loaded(qs_write));
         };
 
         // A local change that leaves it invalid is refused, with the reason but without
@@ -5297,7 +5404,7 @@ mod tests {
         qs_write
             .internal_modify_uuid(UUID_IDM_ACP_PEOPLE_READ_V1, &invalid())
             .expect("modify");
-        assert_eq!(qs_write.commit(), refused());
+        assert!(refused(qs_write.commit()));
 
         // Through replication it is skipped, and the skip is recorded.
         let mut qs_write = qs.write(ct).await.unwrap();
@@ -5392,7 +5499,7 @@ mod tests {
                 ),
             )
             .expect("modify");
-        assert_eq!(qs_write.commit(), refused());
+        assert!(refused(qs_write.commit()));
 
         // Fixing it loads it again, and a local change that makes a loaded built-in
         // invalid is refused.
@@ -5400,7 +5507,7 @@ mod tests {
         qs_write
             .internal_modify_uuid(
                 UUID_IDM_ACP_PEOPLE_READ_V1,
-                &ModifyList::new_purge(Attribute::AcpReauthMaxAge),
+                &ModifyList::new_purge(Attribute::AcpReceiverPipCondition),
             )
             .expect("modify");
         qs_write.commit().expect("commit");
@@ -5410,7 +5517,7 @@ mod tests {
         qs_write
             .internal_modify_uuid(UUID_IDM_ACP_PEOPLE_READ_V1, &invalid())
             .expect("modify");
-        assert_eq!(qs_write.commit(), refused());
+        assert!(refused(qs_write.commit()));
     }
 
     /// Kubidm: the profiles a running reload newly skips (as any kind) are the ones it
