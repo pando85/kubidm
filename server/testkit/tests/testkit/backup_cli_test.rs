@@ -323,7 +323,7 @@ fn test_cli_local_backups_recovery_and_restore_exit_codes() {
             .expect_stdout("not configured");
 
         // A recover without a target, or with a misspelt one, is a usage error. It exits
-        // with clap's 2, as `kanidmd` does, and creates nothing.
+        // with clap's 2, as upstream Kanidm does, and creates nothing.
         let usage = server_toml("usage.db");
         kubidmd(&usage, &["database", "recover"])
             .await
