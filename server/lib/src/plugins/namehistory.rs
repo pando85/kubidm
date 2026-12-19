@@ -128,7 +128,7 @@ mod tests {
             ),
             (
                 Attribute::NameHistory,
-                Value::new_audit_log_string((cid.clone(), "old_name".to_string())).unwrap()
+                Value::new_audit_log_string((cid, "old_name".to_string())).unwrap()
             ),
             (Attribute::Description, Value::new_utf8s("testperson")),
             (Attribute::DisplayName, Value::new_utf8s("old name person"))
@@ -219,10 +219,7 @@ mod tests {
         for (i, cid) in cids.iter().enumerate() {
             let index = 1 + i;
             let name = format!("old_name{index}");
-            ea.add_ava(
-                Attribute::NameHistory,
-                Value::AuditLogString(cid.clone(), name),
-            )
+            ea.add_ava(Attribute::NameHistory, Value::AuditLogString(*cid, name))
         }
         let preload = vec![ea];
         run_modify_test!(

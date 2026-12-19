@@ -458,7 +458,7 @@ mod tests {
             usage,
             valid_from,
             status,
-            status_cid.clone(),
+            status_cid,
             der.clone(),
         );
 
@@ -492,7 +492,7 @@ mod tests {
             usage,
             valid_from,
             status,
-            status_cid.clone(),
+            status_cid,
             der.clone(),
         );
 
@@ -534,7 +534,7 @@ mod tests {
                         usage,
                         valid_from,
                         status,
-                        status_cid: two_cid.clone(),
+                        status_cid: two_cid,
                         der: der.clone(),
                     },
                 ),
@@ -544,7 +544,7 @@ mod tests {
                         usage,
                         valid_from,
                         status: KeyStatus::Revoked,
-                        status_cid: zero_cid.clone(),
+                        status_cid: zero_cid,
                         der: der.clone(),
                     },
                 ),
@@ -597,7 +597,7 @@ mod tests {
                         usage,
                         valid_from,
                         status,
-                        status_cid: two_cid.clone(),
+                        status_cid: two_cid,
                         der: der.clone(),
                     },
                 ),
@@ -607,7 +607,7 @@ mod tests {
                         usage,
                         valid_from,
                         status: KeyStatus::Revoked,
-                        status_cid: zero_cid.clone(),
+                        status_cid: zero_cid,
                         der: der.clone(),
                     },
                 ),
