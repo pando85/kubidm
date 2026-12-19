@@ -201,9 +201,8 @@ impl QueryServerReadV1 {
                 .qs_read
                 .get_be_txn()
                 .backup(&mut backup_data, compression)
-                .map_err(|e| {
+                .inspect_err(|e| {
                     error!("Online backup failed to create backup data: {:?}", e);
-                    OperationError::InvalidState
                 })?;
             Ok(backup_data)
         })

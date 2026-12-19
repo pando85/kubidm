@@ -4816,6 +4816,7 @@ dependencies = [
  "kubidmd_lib",
  "ldap3_client",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "sketching",

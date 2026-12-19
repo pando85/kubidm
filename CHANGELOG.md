@@ -57,6 +57,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   sealed with the previous key, segments with the new one) is refused before anything changes, naming both keys and the
   targets each can recover, instead of failing with an opaque `FsError`; a dry run with local base backups reports it
   too
+- Online backup: a backup that fails because an entry in the database can not be loaded reports
+  `DB0005BackupEntrySemanticInvalid` with the entry id instead of `InvalidState`
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 

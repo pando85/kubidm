@@ -61,6 +61,7 @@ hex = { workspace = true }
 hyper = { workspace = true }
 http-body-util = { workspace = true }
 hyper-util = { workspace = true }
+rusqlite = { workspace = true }
 ldap3_client = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
