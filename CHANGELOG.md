@@ -82,6 +82,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - `kubidmd database restore`, `restore-s3` and `recover` exit with code 4, not 2, when they restored the database but
   the server records the abandoned history (the WAL archive could not be updated). Code 2 stays clap's usage error, as
   in `kanidmd`, so automation can tell a restored database from a command line that changed nothing
+- With backup encryption enabled, `kubidmd database restore`, `restore-s3` and `recover` refuse plain (unencrypted) base
+  backups and WAL segments, which the encryption key does not authenticate. Pass `--allow-unencrypted` to restore one
+  taken before encryption was enabled
 
 ### Removed
 

@@ -537,6 +537,7 @@ fn test_key_rotation_under_a_running_server() {
             &RecoveryTargetSpec::Latest,
             false,
             None,
+            false,
         )
         .await
         .expect("Recovery to the latest point with key B failed");
@@ -563,6 +564,7 @@ fn test_key_rotation_under_a_running_server() {
                     &RecoveryTargetSpec::Time(between_rotation_and_base.clone()),
                     dry_run,
                     None,
+                    false,
                 )
                 .await;
                 assert!(
@@ -586,6 +588,7 @@ fn test_key_rotation_under_a_running_server() {
             &RecoveryTargetSpec::Time(before_rotation),
             false,
             None,
+            false,
         )
         .await
         .expect("Recovery to before the rotation with key A failed");

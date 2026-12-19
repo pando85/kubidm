@@ -21,7 +21,7 @@ use kubidmd_lib::{
     schema::Schema,
 };
 
-use super::open_backup_file_with_config;
+use super::{open_backup_file_for_restore, BackupOpenError};
 use crate::{config::Configuration, reindex_inner, setup_backend, utils::touch_file};
 
 /// Name of the thread offline database work runs on.
@@ -105,12 +105,13 @@ pub(crate) fn backup_encryption_config(config: &Configuration) -> Option<&Backup
 
 /// Restore the backup at `src_path` into the database described by `config` and
 /// reindex it. This is the production restore path. Backup verification shares it so
-/// that a verified backup has been exercised exactly as a real restore would.
+/// that a verified backup has been exercised exactly as a real restore would. With
+/// encryption enabled, a plain backup is refused, see [`open_backup_file_for_restore`].
 pub async fn restore_database(
     config: &Configuration,
     src_path: &Path,
 ) -> Result<(), OperationError> {
-    restore_and_replay_commit(config, src_path, Vec::new())
+    restore_and_replay_commit(config, src_path, Vec::new(), false)
         .await?
         .reindex(config)
         .await
@@ -159,23 +160,36 @@ impl CommittedRestore {
 /// Restore the backup at `src_path` into the database described by `config` and apply
 /// `records` on top of it in the same transaction, up to the commit: the caller learns
 /// whether the database was changed, and reindexes it with [`CommittedRestore::reindex`].
-/// A failure leaves the database as it was.
+/// A failure leaves the database as it was. With encryption enabled, a plain backup is
+/// refused unless `allow_unencrypted` is set, see [`open_backup_file_for_restore`].
 pub(crate) async fn restore_and_replay_commit(
     config: &Configuration,
     src_path: &Path,
     records: Vec<WalEntryRecord>,
+    allow_unencrypted: bool,
 ) -> Result<CommittedRestore, OperationError> {
     // The artifact is opened before the database is touched, so that a backup that can
     // not be read (missing, or encrypted with a key this configuration does not have)
     // leaves the target database as it was. An encrypted artifact is decrypted with the
     // key the configuration names; the compression then comes from its header, from the
     // file name otherwise.
-    let opened = open_backup_file_with_config(src_path, backup_encryption_config(config))
-        .await
-        .map_err(|err| {
-            error!(%err, "Unable to open backup {}", src_path.display());
-            OperationError::FsError
-        })?;
+    let opened = open_backup_file_for_restore(
+        src_path,
+        backup_encryption_config(config),
+        allow_unencrypted,
+    )
+    .await
+    .map_err(|err| {
+        error!(%err, "Unable to open backup {}", src_path.display());
+        if matches!(err, BackupOpenError::NotEncrypted) {
+            error!(
+                "A plain backup is not authenticated by the encryption key. If it was taken \
+                 before encryption was enabled and you trust where it comes from, run the \
+                 command again with --allow-unencrypted"
+            );
+        }
+        OperationError::FsError
+    })?;
     if let Some(key_identifier) = opened.key_identifier() {
         info!("Backup is encrypted with key '{key_identifier}'");
     }

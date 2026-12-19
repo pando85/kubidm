@@ -312,7 +312,7 @@ pub(crate) async fn verify_backup_restores(
         scratch_dir.path().display()
     );
 
-    let committed = restore_and_replay_commit(&scratch_config, path, Vec::new())
+    let committed = restore_and_replay_commit(&scratch_config, path, Vec::new(), true)
         .await
         .map_err(|err| scratch_restore_error("restore", err))?;
     if stop() {

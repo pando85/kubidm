@@ -250,9 +250,14 @@ fn test_s3_backup_replication_retention_status_and_recovery() {
         );
 
         let restored_db = workdir.path().join("restored-from-region.db");
-        restore_s3_database(&config_with_db(&restored_db), replica_s3.clone(), &newest)
-            .await
-            .expect("Restore from the region failed");
+        restore_s3_database(
+            &config_with_db(&restored_db),
+            replica_s3.clone(),
+            &newest,
+            false,
+        )
+        .await
+        .expect("Restore from the region failed");
         assert!(restored_db.exists(), "Restore did not create the database");
         let mut restored_env = start_server(&restored_db).await;
         login_put_admin_idm_admins(&restored_env.rsclient).await;
@@ -691,7 +696,7 @@ fn test_s3_replication_of_encrypted_backups() {
             "verify-s3 --region must fail without the key"
         );
         assert!(
-            restore_s3_database(&config_with_db(&no_key_db), replica_s3.clone(), &key)
+            restore_s3_database(&config_with_db(&no_key_db), replica_s3.clone(), &key, false)
                 .await
                 .is_err(),
             "restore-s3 --region must fail without the key"
@@ -703,6 +708,7 @@ fn test_s3_replication_of_encrypted_backups() {
             &config_with_s3_and_encryption(&restored_db, &setup.primary, &encryption),
             replica_s3,
             &key,
+            false,
         )
         .await
         .expect("Restore of the encrypted backup from the region failed");
