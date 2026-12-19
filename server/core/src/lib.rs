@@ -1006,6 +1006,7 @@ pub(crate) enum TaskName {
     ReplicationSupervisor,
     TlsAcceptorReload,
     MigrationReload,
+    TimeBoundedRefresh,
     WalArchive,
 }
 
@@ -1028,6 +1029,7 @@ impl Display for TaskName {
                 TaskName::ReplicationSupervisor => "Replication Supervisor",
                 TaskName::TlsAcceptorReload => "TlsAcceptor Reload Monitor",
                 TaskName::MigrationReload => "Migration Reload Monitor",
+                TaskName::TimeBoundedRefresh => "Time Bounded Membership Refresh",
                 TaskName::WalArchive => "WAL Archive",
             }
         )
@@ -1598,6 +1600,13 @@ async fn launch_server_tasks(
             }
         }
     }
+
+    // Time-bounded grants are applied as they start or expire, in every mode: the
+    // integration tests rely on it.
+    handles.push((
+        TaskName::TimeBoundedRefresh,
+        IntervalActor::start_time_bounded_refresh(server_write_ref, broadcast_tx.subscribe()),
+    ));
 
     // WAL archiving runs in every mode, integration tests included: it only ships what
     // the backend already recorded.

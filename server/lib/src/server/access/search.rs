@@ -1,4 +1,4 @@
-use super::utils::check_time_restriction;
+use super::utils::{check_reauth_max_age, check_time_restriction};
 use super::{
     migration::{MIGRATION_ENTRY_CLASSES, MIGRATION_IGNORE_CLASSES},
     profiles::{
@@ -221,6 +221,12 @@ fn search_filter_entry(
                 current_time,
             ) {
                 debug!(entry = ?entry.get_display_id(), acs = %acs.acp.acp.name, "time restriction not satisfied");
+                return None;
+            }
+
+            // Kubidm: a maximum age of the session's last authentication.
+            if !check_reauth_max_age(acs.acp.acp.reauth_max_age, ident, current_time) {
+                debug!(entry = ?entry.get_display_id(), acs = %acs.acp.acp.name, "session authenticated too long ago");
                 return None;
             }
 

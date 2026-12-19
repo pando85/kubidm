@@ -402,62 +402,343 @@ mod security_tests {
     }
 }
 
-mod integration_tests {
-    use super::*;
-    use kubidm_proto::constants::ATTR_MAIL;
+/// Kubidm: the step-up (`acp_require_reauth`, `acp_reauth_max_age`) and time restriction
+/// conditions of stored, built-in access control profiles, set in band by an access control
+/// admin and enforced over HTTP.
+mod acp_conditions {
+    use kubidm_client::{ClientError, KubidmClient, StatusCode};
+    use kubidm_proto::internal::{
+        AuthorizationAction, AuthorizationDecision, AuthorizationRequest, AuthorizationResponse,
+        Filter, Modify, ModifyList,
+    };
+    use kubidmd_testkit::{login_put_admin_idm_admins, ADMIN_TEST_USER, NOT_ADMIN_TEST_PASSWORD};
+    use std::time::Duration as StdDuration;
+    use time::format_description::well_known::Rfc3339;
+    use time::{Duration, OffsetDateTime};
+    use uuid::Uuid;
 
-    #[kubidmd_testkit::test]
-    async fn test_stepup_with_acp_require_reauth(rsclient: &KubidmClient) {
-        let res = rsclient
-            .auth_simple_password(ADMIN_TEST_USER, ADMIN_TEST_PASSWORD)
-            .await;
-        assert!(res.is_ok());
+    /// The built-in profiles that let idm_access_control_admins read the names of groups.
+    const ACPS: [&str; 2] = [
+        "idm_acp_group_read",
+        "idm_acp_group_entry_managed_by_modify",
+    ];
+    /// A group the test person can only read through `ACPS`.
+    const TARGET: &str = "stepup_acp_target";
 
-        let uat = get_current_uat(rsclient).await;
-        assert!(matches!(uat.purpose, UatPurpose::ReadWrite { .. }));
+    /// The current time. Allowed as the server under test runs on the wall clock.
+    #[allow(clippy::disallowed_methods)]
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::now_utc()
     }
 
-    #[kubidmd_testkit::test]
-    async fn test_stepup_for_sensitive_operations(rsclient: &KubidmClient) {
-        let res = rsclient
-            .auth_simple_password(ADMIN_TEST_USER, ADMIN_TEST_PASSWORD)
-            .await;
-        assert!(res.is_ok());
-
-        rsclient
-            .idm_person_account_create("sensitive_user", "Sensitive User")
-            .await
-            .unwrap();
-
-        let post_body = serde_json::json!({"attrs": { ATTR_MAIL : ["sensitive@example.com"]}});
-
-        let result = rsclient
-            .perform_patch_request::<serde_json::Value, serde_json::Value>(
-                "/v1/person/sensitive_user",
-                post_body,
-            )
-            .await;
-
-        assert!(result.is_ok());
+    fn rfc3339(odt: OffsetDateTime) -> String {
+        odt.format(&Rfc3339).expect("Failed to format datetime")
     }
 
-    #[kubidmd_testkit::test]
-    async fn test_stepup_oauth2_token_operations(rsclient: &KubidmClient) {
-        let res = rsclient
-            .auth_simple_password(ADMIN_TEST_USER, ADMIN_TEST_PASSWORD)
-            .await;
-        assert!(res.is_ok());
+    /// The filter that matches all of `ACPS`.
+    fn acps() -> Filter {
+        Filter::Or(
+            ACPS.iter()
+                .map(|acp| Filter::Eq("name".to_string(), acp.to_string()))
+                .collect(),
+        )
+    }
 
-        rsclient
-            .idm_oauth2_rs_basic_create(
-                "test_oauth2_client",
-                "Test OAuth2 Client",
-                "https://example.com",
+    /// Replace the values of `attr` on `ACPS` (none: remove it), as the admin.
+    async fn set_acp_attr(admin: &KubidmClient, attr: &str, value: Option<String>) {
+        let mut mods = vec![Modify::Purged(attr.to_string())];
+        mods.extend(value.map(|value| Modify::Present(attr.to_string(), value)));
+        admin
+            .modify(acps(), ModifyList::new_list(mods))
+            .await
+            .unwrap_or_else(|err| panic!("Failed to set {attr}: {err:?}"));
+    }
+
+    /// Create the target group and the person, whom `ACPS` (as a member of
+    /// idm_access_control_admins) let read the target, and set `conditions` on `ACPS`, as an
+    /// access control admin. Returns the target's uuid. When `privilege_expiry` is set, the
+    /// person's privileged sessions last that long.
+    async fn setup(
+        admin: &KubidmClient,
+        person: &str,
+        privilege_expiry: Option<u32>,
+        conditions: &[(&str, String)],
+    ) -> Uuid {
+        login_put_admin_idm_admins(admin).await;
+        admin
+            .idm_group_add_members("idm_access_control_admins", &[ADMIN_TEST_USER])
+            .await
+            .expect("Failed to add admin to idm_access_control_admins");
+        admin
+            .idm_person_account_create(person, person)
+            .await
+            .expect("Failed to create person");
+        admin
+            .idm_person_account_primary_credential_set_password(person, NOT_ADMIN_TEST_PASSWORD)
+            .await
+            .expect("Failed to set password");
+        admin
+            .idm_group_add_members("idm_access_control_admins", &[person])
+            .await
+            .expect("Failed to add the person to idm_access_control_admins");
+        if let Some(expiry) = privilege_expiry {
+            let policy = format!("{person}_policy");
+            admin
+                .idm_group_create(&policy, None)
+                .await
+                .expect("Failed to create policy group");
+            admin
+                .idm_group_add_members(&policy, &[person])
+                .await
+                .expect("Failed to add the person to the policy group");
+            admin
+                .group_account_policy_enable(&policy)
+                .await
+                .expect("Failed to enable account policy");
+            admin
+                .group_account_policy_privilege_expiry_set(&policy, expiry)
+                .await
+                .expect("Failed to set privilege expiry");
+        }
+        admin
+            .idm_group_create(TARGET, None)
+            .await
+            .expect("Failed to create target group");
+        let target = admin
+            .idm_group_get(TARGET)
+            .await
+            .expect("Failed to get target group")
+            .and_then(|entry| entry.attrs.get("uuid").and_then(|v| v.first().cloned()))
+            .and_then(|uuid| Uuid::parse_str(&uuid).ok())
+            .expect("Target group has no uuid");
+        for (attr, value) in conditions {
+            set_acp_attr(admin, attr, Some(value.clone())).await;
+        }
+        target
+    }
+
+    async fn person_session(admin: &KubidmClient, person: &str) -> KubidmClient {
+        let session = admin.new_session().expect("Failed to create a session");
+        session
+            .auth_simple_password(person, NOT_ADMIN_TEST_PASSWORD)
+            .await
+            .expect("Failed to authenticate");
+        session
+    }
+
+    /// Can `session` read the target group?
+    async fn can_read_target(session: &KubidmClient) -> bool {
+        match session.idm_group_get(TARGET).await {
+            Ok(entry) => entry.is_some(),
+            Err(ClientError::Http(StatusCode::NOT_FOUND, _, _)) => false,
+            Err(err) => panic!("Unexpected error reading {TARGET}: {err:?}"),
+        }
+    }
+
+    /// The decision on reading the name of `target`, or the HTTP status when the session
+    /// can not see it at all.
+    async fn authorize_read(
+        session: &KubidmClient,
+        target: Uuid,
+    ) -> Result<AuthorizationDecision, StatusCode> {
+        let request = AuthorizationRequest::new(None, target, AuthorizationAction::Search)
+            .with_attributes(["name".to_string()].into_iter().collect());
+        match session
+            .perform_post_request::<_, AuthorizationResponse>("/v1/authorize", request)
+            .await
+        {
+            Ok(response) => Ok(response.decision),
+            Err(ClientError::Http(status, _, _)) => Err(status),
+            Err(err) => panic!("Authorization request failed: {err:?}"),
+        }
+    }
+
+    /// With `acp_require_reauth`, a read-only session can not use the profile, and is told
+    /// to re-authenticate. After re-authenticating it can.
+    #[kubidmd_testkit::test]
+    async fn test_stepup_acp_require_reauth(rsclient: &KubidmClient) {
+        let person = "stepup_acp_reauth";
+        let target = setup(
+            rsclient,
+            person,
+            Some(4),
+            &[("acp_require_reauth", "true".to_string())],
+        )
+        .await;
+
+        // A login is read-only until the person re-authenticates.
+        let session = person_session(rsclient, person).await;
+        assert!(!can_read_target(&session).await);
+        assert_eq!(
+            authorize_read(&session, target).await,
+            Ok(AuthorizationDecision::ReauthRequired)
+        );
+
+        session
+            .reauth_simple_password(NOT_ADMIN_TEST_PASSWORD)
+            .await
+            .expect("Failed to re-authenticate");
+        assert!(can_read_target(&session).await);
+        assert_eq!(
+            authorize_read(&session, target).await,
+            Ok(AuthorizationDecision::Allow)
+        );
+
+        // Without the condition a read-only session can use the profile.
+        tokio::time::sleep(StdDuration::from_secs(5)).await;
+        assert!(!can_read_target(&session).await);
+        set_acp_attr(rsclient, "acp_require_reauth", None).await;
+        assert!(can_read_target(&session).await);
+        // And with it again, it can not.
+        set_acp_attr(rsclient, "acp_require_reauth", Some("true".to_string())).await;
+        assert!(!can_read_target(&session).await);
+    }
+
+    /// With `acp_reauth_max_age`, a privileged session can only use the profile for that
+    /// long after it authenticated. Re-authenticating restores it.
+    #[kubidmd_testkit::test]
+    async fn test_stepup_acp_reauth_max_age(rsclient: &KubidmClient) {
+        let person = "stepup_acp_max_age";
+        let target = setup(
+            rsclient,
+            person,
+            None,
+            &[("acp_reauth_max_age", "3".to_string())],
+        )
+        .await;
+
+        // A login is read-only until the person re-authenticates.
+        let session = person_session(rsclient, person).await;
+        assert!(!can_read_target(&session).await);
+        assert_eq!(
+            authorize_read(&session, target).await,
+            Ok(AuthorizationDecision::ReauthRequired)
+        );
+
+        // Privileged and recently authenticated.
+        session
+            .reauth_simple_password(NOT_ADMIN_TEST_PASSWORD)
+            .await
+            .expect("Failed to re-authenticate");
+        assert!(can_read_target(&session).await);
+
+        // Still privileged, but authenticated too long ago.
+        tokio::time::sleep(StdDuration::from_secs(5)).await;
+        assert!(!can_read_target(&session).await);
+        assert_eq!(
+            authorize_read(&session, target).await,
+            Ok(AuthorizationDecision::ReauthRequired)
+        );
+
+        session
+            .reauth_simple_password(NOT_ADMIN_TEST_PASSWORD)
+            .await
+            .expect("Failed to re-authenticate");
+        assert!(can_read_target(&session).await);
+        assert_eq!(
+            authorize_read(&session, target).await,
+            Ok(AuthorizationDecision::Allow)
+        );
+
+        // A longer maximum age applies at once.
+        tokio::time::sleep(StdDuration::from_secs(5)).await;
+        assert!(!can_read_target(&session).await);
+        set_acp_attr(rsclient, "acp_reauth_max_age", Some("3600".to_string())).await;
+        assert!(can_read_target(&session).await);
+    }
+
+    /// With `acp_time_restriction_start` and `acp_time_restriction_end`, the profile only
+    /// applies inside its window, which closes on time without any write.
+    #[kubidmd_testkit::test]
+    async fn test_acp_time_restriction(rsclient: &KubidmClient) {
+        let person = "stepup_acp_window";
+        // Inside the window.
+        let target = setup(
+            rsclient,
+            person,
+            None,
+            &[
+                (
+                    "acp_time_restriction_start",
+                    rfc3339(now() - Duration::hours(1)),
+                ),
+                (
+                    "acp_time_restriction_end",
+                    rfc3339(now() + Duration::hours(1)),
+                ),
+            ],
+        )
+        .await;
+        let session = person_session(rsclient, person).await;
+        assert!(can_read_target(&session).await);
+
+        // Before the window. Read-only sessions are no different: no step-up applies.
+        set_acp_attr(
+            rsclient,
+            "acp_time_restriction_start",
+            Some(rfc3339(now() + Duration::minutes(30))),
+        )
+        .await;
+        assert!(!can_read_target(&session).await);
+        assert_eq!(
+            authorize_read(&session, target).await,
+            Err(StatusCode::NOT_FOUND)
+        );
+
+        // A window that closes shortly: open now, closed after its end.
+        set_acp_attr(
+            rsclient,
+            "acp_time_restriction_start",
+            Some(rfc3339(now() - Duration::hours(1))),
+        )
+        .await;
+        let end = now() + Duration::seconds(3);
+        set_acp_attr(rsclient, "acp_time_restriction_end", Some(rfc3339(end))).await;
+        assert!(can_read_target(&session).await);
+        assert_eq!(
+            authorize_read(&session, target).await,
+            Ok(AuthorizationDecision::Allow)
+        );
+        tokio::time::sleep(StdDuration::from_secs(5)).await;
+        assert!(now() > end);
+        assert!(!can_read_target(&session).await);
+        assert_eq!(
+            authorize_read(&session, target).await,
+            Err(StatusCode::NOT_FOUND)
+        );
+
+        // Who and what a built-in profile applies to stays out of reach.
+        let err = rsclient
+            .modify(
+                acps(),
+                ModifyList::new_list(vec![Modify::Purged("acp_targetscope".to_string())]),
             )
             .await
-            .unwrap();
+            .expect_err("Changing the target of built-in profiles must fail");
+        assert!(
+            matches!(err, ClientError::Http(StatusCode::FORBIDDEN, _, _)),
+            "{err:?}"
+        );
 
-        let clients = rsclient.idm_oauth2_rs_list().await.unwrap();
-        assert!(!clients.is_empty());
+        // Nor can idm_acp_acp_manage be restricted, which could lock every admin out.
+        let err = rsclient
+            .modify(
+                Filter::Eq("name".to_string(), "idm_acp_acp_manage".to_string()),
+                ModifyList::new_list(vec![Modify::Present(
+                    "acp_time_restriction_end".to_string(),
+                    rfc3339(now() + Duration::hours(1)),
+                )]),
+            )
+            .await
+            .expect_err("Restricting idm_acp_acp_manage must fail");
+        assert!(
+            matches!(err, ClientError::Http(StatusCode::FORBIDDEN, _, _)),
+            "{err:?}"
+        );
+
+        // Without a restriction it applies again.
+        set_acp_attr(rsclient, "acp_time_restriction_start", None).await;
+        set_acp_attr(rsclient, "acp_time_restriction_end", None).await;
+        assert!(can_read_target(&session).await);
     }
 }
