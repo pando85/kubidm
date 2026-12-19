@@ -1,0 +1,248 @@
+suite: statefulset
+templates:
+  - templates/statefulset.yaml
+  - templates/configmap.yaml
+release:
+  name: kubidm
+  namespace: idm
+tests:
+  - it: probes the endpoints the server serves on the HTTPS port
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet
+          value: { path: /healthz, port: https, scheme: HTTPS }
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: { path: /healthz, port: https, scheme: HTTPS }
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: { path: /readyz, port: https, scheme: HTTPS }
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: { name: https, containerPort: 8443, protocol: TCP }
+
+  - it: runs as an unprivileged user with a read-only root filesystem
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            fsGroup: 1000
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: tmp, mountPath: /tmp }
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: can run as root like the upstream image for volume drivers without fsGroup support
+    template: templates/statefulset.yaml
+    set:
+      podSecurityContext:
+        runAsUser: 0
+        runAsNonRoot: false
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 0
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: false
+
+  - it: mounts the generated server.toml at /config and selects it with KUBIDM_CONFIG
+    template: templates/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_CONFIG, value: /config/server.toml }
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: config, mountPath: /config, readOnly: true }
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "config")].configMap.name
+          value: kubidm-config
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: data, mountPath: /data }
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: tls, mountPath: /tls, readOnly: true }
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "tls")].secret.secretName
+          value: kubidm-tls
+      - exists:
+          path: spec.template.metadata.annotations["checksum/config"]
+
+  - it: creates the data volume from a volumeClaimTemplate by default
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: data
+      - equal:
+          path: spec.volumeClaimTemplates[0].spec.resources.requests.storage
+          value: 1Gi
+      - equal:
+          path: spec.persistentVolumeClaimRetentionPolicy
+          value: { whenDeleted: Retain, whenScaled: Retain }
+      - notContains:
+          path: spec.template.spec.volumes
+          content: { name: data, emptyDir: {} }
+          any: true
+
+  - it: uses persistence.existingClaim instead of a volumeClaimTemplate
+    template: templates/statefulset.yaml
+    set:
+      persistence.existingClaim: kanidm-data
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "data")].persistentVolumeClaim.claimName
+          value: kanidm-data
+      - notExists:
+          path: spec.volumeClaimTemplates
+      - notExists:
+          path: spec.persistentVolumeClaimRetentionPolicy
+
+  - it: uses an emptyDir when persistence is disabled
+    template: templates/statefulset.yaml
+    set:
+      persistence.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: { name: data, emptyDir: {} }
+      - notExists:
+          path: spec.volumeClaimTemplates
+
+  - it: passes KANIDM_* and KUBIDM_* variables and envFrom through unchanged
+    template: templates/statefulset.yaml
+    set:
+      env:
+        - name: KANIDM_LOG_LEVEL
+          value: debug
+        - name: KANIDM_TRUST_X_FORWARDED_FOR
+          value: "true"
+        - name: KUBIDM_DB_ARC_SIZE
+          value: "2048"
+        - name: KUBIDM_OTEL_GRPC_ENDPOINT
+          valueFrom:
+            configMapKeyRef:
+              name: otel
+              key: endpoint
+      envFrom:
+        - secretRef:
+            name: kanidm-env
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KANIDM_LOG_LEVEL, value: debug }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KANIDM_TRUST_X_FORWARDED_FOR, value: "true" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_DB_ARC_SIZE, value: "2048" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBIDM_OTEL_GRPC_ENDPOINT
+            valueFrom:
+              configMapKeyRef: { name: otel, key: endpoint }
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: kanidm-env
+
+  - it: exposes LDAPS only when enabled
+    template: templates/statefulset.yaml
+    set:
+      ldap.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: { name: ldaps, containerPort: 3636, protocol: TCP }
+
+  - it: takes S3 credentials from a Secret
+    template: templates/statefulset.yaml
+    set:
+      config.onlineBackup.s3:
+        enabled: true
+        bucket: backups
+        credentials:
+          existingSecret: s3-creds
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AWS_ACCESS_KEY_ID
+            valueFrom:
+              secretKeyRef: { name: s3-creds, key: AWS_ACCESS_KEY_ID }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AWS_SECRET_ACCESS_KEY
+            valueFrom:
+              secretKeyRef: { name: s3-creds, key: AWS_SECRET_ACCESS_KEY }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AWS_SESSION_TOKEN
+            valueFrom:
+              secretKeyRef: { name: s3-creds, key: AWS_SESSION_TOKEN, optional: true }
+
+  - it: sets no S3 credentials without a Secret (SDK default chain, e.g. IRSA)
+    template: templates/statefulset.yaml
+    set:
+      config.onlineBackup.s3:
+        enabled: true
+        bucket: backups
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: { name: AWS_ACCESS_KEY_ID }
+          any: true
+
+  - it: mounts the metrics bearer token from a Secret
+    template: templates/statefulset.yaml
+    set:
+      config.onlineBackup.metrics:
+        enabled: true
+        tokenSecret:
+          name: metrics
+          key: bearer
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: metrics-token, mountPath: /metrics-token, readOnly: true }
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "metrics-token")].secret
+          value:
+            secretName: metrics
+            defaultMode: 0440
+            items:
+              - key: bearer
+                path: token
+
+  - it: pins the image digest over the tag
+    template: templates/statefulset.yaml
+    set:
+      image.digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/pando85/kubidmd@sha256:0000000000000000000000000000000000000000000000000000000000000000

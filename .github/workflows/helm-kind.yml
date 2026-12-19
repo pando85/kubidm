@@ -1,0 +1,59 @@
+---
+name: Helm chart (kind)
+# Not a required check: installs the chart on a kind cluster with the devel server
+# image, runs `helm test`, upgrades it, then migrates an upstream Kanidm 1.12
+# deployment to the chart on the same PVC. See scripts/test-helm-chart-kind.sh.
+"on":
+  pull_request:
+    paths:
+      - charts/**
+      - scripts/test-helm-chart-kind.sh
+      - .github/workflows/helm-kind.yml
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HELM_VERSION: v3.16.1
+
+jobs:
+  helm-kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: kubidm
+
+      - name: Install and migrate
+        env:
+          KUBIDM_IMAGE_REPOSITORY: ghcr.io/pando85/kubidmd
+          KUBIDM_IMAGE_TAG: devel
+          ARTIFACT_DIR: ${{ runner.temp }}/helm-kind
+        run: ./scripts/test-helm-chart-kind.sh
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: helm-kind-diagnostics
+          path: ${{ runner.temp }}/helm-kind
+          if-no-files-found: ignore
+          retention-days: 14
