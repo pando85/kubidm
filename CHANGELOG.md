@@ -51,6 +51,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: an automatic refresh is only taken from the supplier configured with `automatic_refresh` that required
   it. A fresh replica could be refreshed from another fresh replica, in another domain, and the domain mismatch guard
   then kept it from ever converging with the configured supplier
+- `kubidmd`: a command line that does not parse exits with code 1 instead of 2, which `database restore`, `restore-s3`
+  and `recover` use for a database that WAS restored and must not be restored again
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 

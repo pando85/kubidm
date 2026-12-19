@@ -750,7 +750,8 @@ then replay the abandoned history until a new online backup is taken, so take on
 `recover` behaves the same way, and also records the abandoned history in the region it recovered from. A restore or
 recovery that failed exits with code 1, including one whose reindex or verification failed after the commit: its error
 then says that the database WAS restored, and whether to run `kubidmd database reindex` before the server starts or to
-recover to another point.
+recover to another point. A command line `kubidmd` can not parse, such as a misspelt option, also exits with code 1 and
+changes nothing.
 
 #### The Encrypted WAL Archive
 
