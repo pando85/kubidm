@@ -107,7 +107,7 @@ examples/kanidm-(ipa|ldap)-sync
 urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 # Code and docs implementing or describing the contract.
 ^(AGENTS\.md|CHANGELOG\.md|README\.md|SECURITY\.md|book/src/(SUMMARY|kanidm-compatibility)\.md|charts/kubidm/.*|deny\.toml|\.github/workflows/release\.yml|scripts/check_release_version\.sh|Makefile|pykubidm/README\.md)$	Kanidm('s)?
-^(AGENTS\.md|CHANGELOG\.md|charts/kubidm/.*|pykubidm/.*|rlm_kanidm/.*|server/core/src/config\.rs|libs/client/src/lib\.rs|tools/Dockerfile)$	KANIDM_[A-Z0-9_]*\*?
+^(AGENTS\.md|CHANGELOG\.md|book/src/audit_events\.md|charts/kubidm/.*|pykubidm/.*|rlm_kanidm/.*|server/core/src/config\.rs|libs/client/src/lib\.rs|tools/Dockerfile)$	KANIDM_[A-Z0-9_]*\*?
 ^(proto/src/constants\.rs|server/core/src/https/middleware/mod\.rs|pykubidm/.*)$	[Xx]-(KANIDM|kanidm)-[A-Za-z-]+
 ^(AGENTS\.md|CHANGELOG\.md|charts/kubidm/.*|pykubidm/.*|rlm_kanidm/.*|server/(Dockerfile|core/src/config\.rs|daemon/src/main\.rs)|libs/(client/src/lib\.rs|profiles/container_generic\.toml)|tools/(Dockerfile|cli/src/.*|iam_migrations/[a-z]+/src/opt\.rs|mail_sender/src/opt\.rs))$	/etc/kanidm[A-Za-z0-9_./-]*|~?/?\.config/kanidm|/data/kanidm[A-Za-z0-9_.-]*|kanidm_tokens|kanidm(d|-ipa-sync|-ldap-sync|-mail-sender)?\.?|kanidm/(server|tools|radius)
 ^(pykubidm/.*)$	pykanidm|KanidmClient(Config)?|openapi_client_from_kanidm_client|kanidm_openapi_(client|codegen)|kanidm_client|kanidm\.radius
