@@ -157,6 +157,33 @@ impl QueryServerWriteV1 {
             .inspect_err(|err| error!(?err, "Unable to refresh time bounded memberships"));
     }
 
+    /// Kubidm: check, in a read transaction, whether a time-bounded grant started or
+    /// expired without memberof reflecting it, and only then run the write refresh. This
+    /// runs every second (see `IntervalActor::start_time_bounded_refresh`), so it must stay
+    /// quiet and cheap when there is nothing to do.
+    pub async fn handle_time_bounded_refresh_tick(&self) {
+        let ct = duration_from_epoch_now();
+        let needed = match self.idms.proxy_read().await {
+            Ok(mut idms_prox_read) => idms_prox_read.qs_read.time_bounded_refresh_needed(ct),
+            Err(err) => Err(err),
+        };
+        match needed {
+            Ok(true) => {
+                self.handle_refresh_time_bounded_membership_event(
+                    RefreshTimeBoundedMembershipEvent::new(),
+                )
+                .await
+            }
+            Ok(false) => {}
+            Err(err) => {
+                warn!(
+                    ?err,
+                    "Unable to check time bounded memberships, will retry later"
+                )
+            }
+        }
+    }
+
     #[instrument(
         level = "info",
         skip_all,

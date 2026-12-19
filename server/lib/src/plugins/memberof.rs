@@ -31,7 +31,7 @@ pub struct MemberOf;
 /// differences between when memberof was applied and when verify runs.
 const TIME_BOUNDED_VERIFY_GRACE: u64 = PURGE_FREQUENCY;
 
-fn has_time_bounded_member_attr(qs: &QueryServerWriteTransaction) -> bool {
+fn has_time_bounded_member_attr<'a, T: QueryServerTransaction<'a>>(qs: &T) -> bool {
     qs.get_schema()
         .get_attributes()
         .contains_key(&Attribute::TimeBoundedMemberAttr)
@@ -634,12 +634,54 @@ fn time_bounded_only_memberships(
 pub(crate) fn refresh_time_bounded_memberships(
     qs: &mut QueryServerWriteTransaction,
 ) -> Result<usize, OperationError> {
-    if !has_time_bounded_member_attr(qs) {
-        // Schema does not yet provide time bounded members, nothing to do.
+    let now = qs.get_curtime_odt();
+    let StaleTimeBoundedMembers {
+        members: affected_uuids,
+        transitions,
+    } = stale_time_bounded_members(qs, now)?;
+
+    if affected_uuids.is_empty() {
+        trace!("time bounded memberships are up to date");
         return Ok(0);
     }
 
-    let now = qs.get_curtime_odt();
+    let changed = affected_uuids.len();
+    debug!(?affected_uuids, "refreshing time bounded memberships");
+
+    apply_memberof(qs, affected_uuids)?;
+    for (group, grant, started) in transitions {
+        qs.audit_grant_transition(group, &grant, started);
+    }
+
+    Ok(changed)
+}
+
+/// Kubidm: the result of [`stale_time_bounded_members`].
+pub(crate) struct StaleTimeBoundedMembers {
+    /// The members whose memberof must be recomputed.
+    pub(crate) members: BTreeSet<Uuid>,
+    /// The grants that decide a stale membership on their own, as
+    /// `(group, grant, started)`: the grant took effect (`true`) or ended (`false`).
+    pub(crate) transitions: Vec<(Uuid, TimeBoundedMember, bool)>,
+}
+
+/// Kubidm: the time bounded members whose reflected direct membership disagrees with the
+/// validity of their grant at `now`, that is the members
+/// [`refresh_time_bounded_memberships`] would recompute. This only reads, so that a read
+/// transaction can cheaply find out whether a refresh is needed: see
+/// [`QueryServerReadTransaction::time_bounded_refresh_needed`].
+pub(crate) fn stale_time_bounded_members<'a, T: QueryServerTransaction<'a>>(
+    qs: &mut T,
+    now: OffsetDateTime,
+) -> Result<StaleTimeBoundedMembers, OperationError> {
+    let none = || StaleTimeBoundedMembers {
+        members: BTreeSet::new(),
+        transitions: Vec::new(),
+    };
+    if !has_time_bounded_member_attr(qs) {
+        // Schema does not yet provide time bounded members, nothing to do.
+        return Ok(none());
+    }
 
     let groups = qs
         .internal_search(filter!(f_and!([
@@ -686,7 +728,7 @@ pub(crate) fn refresh_time_bounded_memberships(
     }
 
     if expected.is_empty() {
-        return Ok(0);
+        return Ok(none());
     }
 
     // Only load the members that could be stale. A member that should be in a group
@@ -721,7 +763,7 @@ pub(crate) fn refresh_time_bounded_memberships(
         })?;
 
     let mut transitions = Vec::new();
-    let affected_uuids: BTreeSet<Uuid> = members
+    let members: BTreeSet<Uuid> = members
         .iter()
         .filter_map(|member| {
             let member_uuid = member.get_uuid();
@@ -745,20 +787,10 @@ pub(crate) fn refresh_time_bounded_memberships(
         })
         .collect();
 
-    if affected_uuids.is_empty() {
-        trace!("time bounded memberships are up to date");
-        return Ok(0);
-    }
-
-    let changed = affected_uuids.len();
-    debug!(?affected_uuids, "refreshing time bounded memberships");
-
-    apply_memberof(qs, affected_uuids)?;
-    for (group, grant, started) in transitions {
-        qs.audit_grant_transition(group, &grant, started);
-    }
-
-    Ok(changed)
+    Ok(StaleTimeBoundedMembers {
+        members,
+        transitions,
+    })
 }
 
 impl Plugin for MemberOf {

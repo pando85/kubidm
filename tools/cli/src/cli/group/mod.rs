@@ -366,10 +366,186 @@ fn format_grant(grant: &TimeBoundedMemberGrant) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::format_grant;
+    use super::{format_grant, grant_valid_until};
+    use crate::{GroupGrantTemporaryOpt, GroupOpt, KubidmClientOpt, KubidmClientParser};
+    use clap::Parser;
     use kubidm_proto::v1::{TimeBoundedMemberGrant, TimeBoundedMemberGrantState};
+    use time::format_description::well_known::Rfc3339;
     use time::OffsetDateTime;
     use uuid::Uuid;
+
+    fn parse_group(args: &[&str]) -> Result<GroupOpt, clap::Error> {
+        let argv = ["kubidm", "group"].iter().chain(args.iter());
+        match KubidmClientParser::try_parse_from(argv)?.commands {
+            KubidmClientOpt::Group { commands } => Ok(commands),
+            other => panic!("not a group command: {other:?}"),
+        }
+    }
+
+    fn parse_grant(args: &[&str]) -> Result<GroupGrantTemporaryOpt, clap::Error> {
+        let mut argv = vec!["grant-temporary", "demo_group", "alice"];
+        argv.extend_from_slice(args);
+        match parse_group(&argv)? {
+            GroupOpt::GrantTemporary(gopt) => Ok(gopt),
+            other => panic!("not grant-temporary: {other:?}"),
+        }
+    }
+
+    fn rfc3339(input: &str) -> OffsetDateTime {
+        OffsetDateTime::parse(input, &Rfc3339).expect("valid datetime")
+    }
+
+    #[test]
+    fn cli_definition_is_valid() {
+        use clap::CommandFactory;
+        KubidmClientParser::command().debug_assert();
+    }
+
+    #[test]
+    fn grant_temporary_until() {
+        let gopt = parse_grant(&["--until", "2026-12-31T18:00:00Z"]).expect("parse");
+        assert_eq!(gopt.name, "demo_group");
+        assert_eq!(gopt.member, "alice");
+        assert_eq!(gopt.from, None);
+        assert_eq!(gopt.duration, None);
+        let until = rfc3339("2026-12-31T18:00:00Z");
+        assert_eq!(gopt.until, Some(until));
+        assert_eq!(grant_valid_until(&gopt), Some(until));
+
+        // An offset other than UTC is kept as the same instant.
+        let gopt = parse_grant(&["--until", "2026-12-31T19:00:00+01:00"]).expect("parse");
+        assert_eq!(grant_valid_until(&gopt), Some(until));
+    }
+
+    #[test]
+    fn grant_temporary_for_counts_from_the_start() {
+        let gopt = parse_grant(&["--from", "2026-12-01T09:00:00Z", "--for", "8h"]).expect("parse");
+        assert_eq!(gopt.from, Some(rfc3339("2026-12-01T09:00:00Z")));
+        assert_eq!(gopt.duration, Some(8 * 60 * 60));
+        assert_eq!(
+            grant_valid_until(&gopt),
+            Some(rfc3339("2026-12-01T17:00:00Z"))
+        );
+
+        // With --until as well as --from, --until is the end.
+        let gopt = parse_grant(&[
+            "--from",
+            "2026-12-01T09:00:00Z",
+            "--until",
+            "2026-12-02T09:00:00Z",
+        ])
+        .expect("parse");
+        assert_eq!(
+            grant_valid_until(&gopt),
+            Some(rfc3339("2026-12-02T09:00:00Z"))
+        );
+    }
+
+    #[test]
+    fn grant_temporary_for_without_from_counts_from_now() {
+        #[allow(clippy::disallowed_methods)]
+        let before = OffsetDateTime::now_utc();
+        let gopt = parse_grant(&["--for", "90m"]).expect("parse");
+        let until = grant_valid_until(&gopt).expect("valid until");
+        #[allow(clippy::disallowed_methods)]
+        let after = OffsetDateTime::now_utc();
+        assert!(until >= before + time::Duration::minutes(90));
+        assert!(until <= after + time::Duration::minutes(90));
+    }
+
+    #[test]
+    fn grant_temporary_duration_units() {
+        for (input, secs) in [
+            ("45", 45),
+            ("45s", 45),
+            ("2m", 120),
+            ("3H", 3 * 3600),
+            ("7d", 7 * 86_400),
+            ("2w", 14 * 86_400),
+        ] {
+            let gopt = parse_grant(&["--for", input]).expect("parse");
+            assert_eq!(gopt.duration, Some(secs), "--for {input}");
+        }
+    }
+
+    #[test]
+    fn grant_temporary_rejects_bad_arguments() {
+        for args in [
+            // An end is required.
+            &[][..],
+            &["--from", "2026-12-01T09:00:00Z"][..],
+            // --until and --for are exclusive.
+            &["--until", "2026-12-31T18:00:00Z", "--for", "1h"][..],
+            // Durations must be positive, whole and in a known unit.
+            &["--for", "0"][..],
+            &["--for", "0h"][..],
+            &["--for", "-1h"][..],
+            &["--for", "1.5h"][..],
+            &["--for", "5y"][..],
+            &["--for", "h"][..],
+            &["--for", "99999999999999999999"][..],
+            &["--for", "18446744073709551615w"][..],
+            // Datetimes must be RFC 3339.
+            &["--until", "2026-12-31"][..],
+            &["--until", "tomorrow"][..],
+            &["--from", "2026-12-01 09:00:00", "--for", "1h"][..],
+        ] {
+            assert!(parse_grant(args).is_err(), "accepted {args:?}");
+        }
+        // The member is required.
+        assert!(parse_group(&["grant-temporary", "demo_group", "--for", "1h"]).is_err());
+    }
+
+    #[test]
+    fn grant_temporary_end_out_of_range_is_none() {
+        // A duration that fits in seconds but not in a datetime has no end, which the
+        // command reports instead of sending a grant.
+        let gopt = parse_grant(&["--for", "18446744073709551615"]).expect("parse");
+        assert_eq!(grant_valid_until(&gopt), None);
+        let gopt = parse_grant(&["--from", "2026-12-01T09:00:00Z", "--for", "1000000000w"])
+            .expect("parse");
+        assert_eq!(grant_valid_until(&gopt), None);
+    }
+
+    #[test]
+    fn enable_temporary_max() {
+        match parse_group(&["enable-temporary", "demo_group", "--max", "7d"]).expect("parse") {
+            GroupOpt::EnableTemporary { name, max } => {
+                assert_eq!(name, "demo_group");
+                assert_eq!(max, Some(7 * 86_400));
+            }
+            other => panic!("not enable-temporary: {other:?}"),
+        }
+        match parse_group(&["enable-temporary", "demo_group"]).expect("parse") {
+            GroupOpt::EnableTemporary { max, .. } => assert_eq!(max, None),
+            other => panic!("not enable-temporary: {other:?}"),
+        }
+        // The server stores the maximum as 32 bit seconds.
+        assert!(parse_group(&["enable-temporary", "demo_group", "--max", "4294967295"]).is_ok());
+        for max in ["4294967296", "10000w", "0", "1x"] {
+            assert!(
+                parse_group(&["enable-temporary", "demo_group", "--max", max]).is_err(),
+                "accepted --max {max}"
+            );
+        }
+    }
+
+    #[test]
+    fn revoke_and_list_temporary() {
+        match parse_group(&["revoke-temporary", "demo_group", "alice"]).expect("parse") {
+            GroupOpt::RevokeTemporary { name, member } => {
+                assert_eq!(name, "demo_group");
+                assert_eq!(member, "alice");
+            }
+            other => panic!("not revoke-temporary: {other:?}"),
+        }
+        assert!(parse_group(&["revoke-temporary", "demo_group"]).is_err());
+        match parse_group(&["list-temporary", "demo_group"]).expect("parse") {
+            GroupOpt::ListTemporary(named) => assert_eq!(named.name, "demo_group"),
+            other => panic!("not list-temporary: {other:?}"),
+        }
+        assert!(parse_group(&["list-temporary"]).is_err());
+    }
 
     #[test]
     fn format_grant_shows_the_state_when_known() {
