@@ -171,8 +171,12 @@ pub const KUBIDM_EXTENSION_LEVEL_3: KubidmExtensionLevel = 3;
 /// profile that lets `idm_oauth2_admins` manage them. Their schema is in memory.
 pub const KUBIDM_EXTENSION_LEVEL_4: KubidmExtensionLevel = 4;
 
+/// Administrator-managed rule-based (dynamic) groups: installs `idm_dyngroup_admins` (a
+/// member of `idm_high_privilege`) and the access control profile that lets it manage them.
+pub const KUBIDM_EXTENSION_LEVEL_5: KubidmExtensionLevel = 5;
+
 /// The extension level this build migrates databases to.
-pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_4;
+pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_5;
 
 // The minimum supported domain functional level (for replication)
 pub const DOMAIN_MINIMUM_REPLICATION_LEVEL: DomainVersion = DOMAIN_TGT_LEVEL;

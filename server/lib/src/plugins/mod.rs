@@ -21,6 +21,7 @@ mod cred_import;
 mod default_values;
 mod domain;
 pub(crate) mod dyngroup;
+mod dyngroup_admin;
 mod eckeygen;
 pub(crate) mod gidnumber;
 pub(crate) mod hmac_name_unique;
@@ -266,6 +267,7 @@ impl Plugins {
         valuedeny::ValueDeny::pre_create_transform(qs, cand, ce)?;
         max_grant_duration::MaxGrantDuration::pre_create_transform(qs, cand, ce)?;
         signin_policy::SignInPolicy::pre_create_transform(qs, cand, ce)?;
+        dyngroup_admin::DynGroupAdmin::pre_create_transform(qs, cand, ce)?;
 
         oauth2::OAuth2::pre_create_transform(qs, cand, ce)?;
         eckeygen::EcdhKeyGen::pre_create_transform(qs, cand, ce)?;
@@ -298,7 +300,8 @@ impl Plugins {
         ce: &CreateEvent,
     ) -> Result<(), OperationError> {
         refint::ReferentialIntegrity::post_create(qs, cand, ce)?;
-        memberof::MemberOf::post_create(qs, cand, ce)
+        memberof::MemberOf::post_create(qs, cand, ce)?;
+        dyngroup_admin::DynGroupAdmin::post_create(qs, cand, ce)
     }
 
     #[instrument(level = "debug", name = "plugins::run_teardown_memorials", skip_all)]
@@ -323,6 +326,7 @@ impl Plugins {
         valuedeny::ValueDeny::pre_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_modify(qs, pre_cand, cand, me)?;
         signin_policy::SignInPolicy::pre_modify(qs, pre_cand, cand, me)?;
+        dyngroup_admin::DynGroupAdmin::pre_modify(qs, pre_cand, cand, me)?;
 
         oauth2::OAuth2::pre_modify(qs, pre_cand, cand, me)?;
         eckeygen::EcdhKeyGen::pre_modify(qs, pre_cand, cand, me)?;
@@ -349,7 +353,8 @@ impl Plugins {
     ) -> Result<(), OperationError> {
         refint::ReferentialIntegrity::post_modify(qs, pre_cand, cand, me)?;
         spn::Spn::post_modify(qs, pre_cand, cand, me)?;
-        memberof::MemberOf::post_modify(qs, pre_cand, cand, me)
+        memberof::MemberOf::post_modify(qs, pre_cand, cand, me)?;
+        dyngroup_admin::DynGroupAdmin::post_modify(qs, pre_cand, cand, me)
     }
 
     #[instrument(level = "debug", name = "plugins::run_pre_batch_modify", skip_all)]
@@ -365,6 +370,7 @@ impl Plugins {
         valuedeny::ValueDeny::pre_batch_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_batch_modify(qs, pre_cand, cand, me)?;
         signin_policy::SignInPolicy::pre_batch_modify(qs, pre_cand, cand, me)?;
+        dyngroup_admin::DynGroupAdmin::pre_batch_modify(qs, pre_cand, cand, me)?;
 
         oauth2::OAuth2::pre_batch_modify(qs, pre_cand, cand, me)?;
         eckeygen::EcdhKeyGen::pre_batch_modify(qs, pre_cand, cand, me)?;
@@ -391,7 +397,8 @@ impl Plugins {
     ) -> Result<(), OperationError> {
         refint::ReferentialIntegrity::post_batch_modify(qs, pre_cand, cand, me)?;
         spn::Spn::post_batch_modify(qs, pre_cand, cand, me)?;
-        memberof::MemberOf::post_batch_modify(qs, pre_cand, cand, me)
+        memberof::MemberOf::post_batch_modify(qs, pre_cand, cand, me)?;
+        dyngroup_admin::DynGroupAdmin::post_batch_modify(qs, pre_cand, cand, me)
     }
 
     #[instrument(level = "debug", name = "plugins::run_build_memorials", skip_all)]

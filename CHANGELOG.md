@@ -57,6 +57,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   RFC 9470 `acr_values` (`urn:kubidm:acr:*`) are honoured at authorise. Kubidm extension level 4 installs the
   `idm_acp_sign_in_policy_manage` access control profile for `idm_oauth2_admins`. See
   `book/src/integrations/oauth2/sign_in_policies.md`
+- Rule-based (dynamic) groups managed by administrators (`kubidm group create-dynamic`, `kubidm group set-rule`), on the
+  upstream `dyngroup` class: members of `idm_dyngroup_admins` set the rule. Rules can't use secret attributes, and a
+  dynamic group can't be nested into a built-in group. Kubidm extension level 5 installs `idm_dyngroup_admins` and
+  `idm_acp_dyngroup_manage`. See `book/src/accounts/groups.md`
 
 ### Changed
 

@@ -4,7 +4,7 @@ use super::{
     profiles::{
         AccessControlCreateResolved, AccessControlReceiverCondition, AccessControlTargetCondition,
     },
-    protected::{PROTECTED_ENTRY_CLASSES, PROTECTED_MOD_PRES_ENTRY_CLASSES},
+    protected::{is_admin_dyngroup, PROTECTED_ENTRY_CLASSES, PROTECTED_MOD_PRES_ENTRY_CLASSES},
 };
 use crate::prelude::*;
 use std::{collections::BTreeSet, ops::Sub};
@@ -110,8 +110,13 @@ pub(super) fn apply_create_access<'a>(
             allow_pres_cls
         };
 
+        // Kubidm: an access control profile may grant `dyngroup` on create. The protection
+        // rules only let it through for administrator-managed dynamic groups.
+        let dyngroup: &str = EntryClass::DynGroup.into();
         for protected_cls in PROTECTED_MOD_PRES_ENTRY_CLASSES.iter() {
-            allowed_pres_cls.remove(protected_cls.as_str());
+            if protected_cls != dyngroup {
+                allowed_pres_cls.remove(protected_cls.as_str());
+            }
         }
 
         CreateResult::Allow {
@@ -315,7 +320,10 @@ fn protected_filter_entry<'a>(ident: &Identity, entry: &Entry<EntryInit, EntryNe
 
             // Now check things ...
             if let Some(classes) = entry.get_ava_as_iutf8(Attribute::Class) {
-                if classes.is_disjoint(&PROTECTED_ENTRY_CLASSES) {
+                if classes.is_disjoint(&PROTECTED_ENTRY_CLASSES)
+                    // Kubidm: administrator-managed dynamic groups.
+                    || is_admin_dyngroup(classes, entry.get_uuid())
+                {
                     // It's different, go ahead
                     IResult::Ignore
                 } else {

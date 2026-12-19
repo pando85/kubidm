@@ -72,6 +72,40 @@ impl GroupOpt {
                         .print_message(format!("Successfully created group '{}'", name.as_str())),
                 }
             }
+            GroupOpt::CreateDynamic {
+                name,
+                rule,
+                entry_managed_by,
+            } => {
+                let client = opt.to_client(OpType::Write).await;
+                match client
+                    .idm_group_create_dynamic(
+                        name.as_str(),
+                        rule.as_str(),
+                        entry_managed_by.as_deref(),
+                    )
+                    .await
+                {
+                    Err(e) => handle_client_error(e, opt.output_mode),
+                    Ok(_) => opt.output_mode.print_message(format!(
+                        "Successfully created dynamic group '{}'",
+                        name.as_str()
+                    )),
+                }
+            }
+            GroupOpt::SetRule { name, rule } => {
+                let client = opt.to_client(OpType::Write).await;
+                match client
+                    .idm_group_set_rule(name.as_str(), rule.as_str())
+                    .await
+                {
+                    Err(e) => handle_client_error(e, opt.output_mode),
+                    Ok(_) => opt.output_mode.print_message(format!(
+                        "Successfully set the rule of group {}",
+                        name.as_str()
+                    )),
+                }
+            }
             GroupOpt::Delete(gcopt) => {
                 let client = opt.to_client(OpType::Write).await;
                 match client.idm_group_delete(gcopt.name.as_str()).await {

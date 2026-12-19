@@ -10,6 +10,7 @@ mod credential_reset_test;
 mod database_verify_test;
 mod delegation;
 mod domain;
+mod dynamic_group_test;
 mod group;
 mod health_endpoints;
 mod http_manifest;

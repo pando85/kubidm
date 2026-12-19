@@ -432,6 +432,24 @@ pub(crate) fn kubidm_extension_level_4_access_control_profiles() -> Vec<EntryIni
     vec![IDM_ACP_SIGN_IN_POLICY_MANAGE.clone().into()]
 }
 
+/// Kubidm extension level 5: the administrators of rule-based (dynamic) groups, a member
+/// of `idm_high_privilege` (asserted as a partial entry, like
+/// [kubidm_high_privilege_members]).
+pub(crate) fn kubidm_extension_level_5_entries() -> Result<Vec<EntryInitNew>, OperationError> {
+    Ok(vec![
+        BUILTIN_GROUP_DYNGROUP_ADMINS.clone().try_into()?,
+        entry_init!(
+            (Attribute::Uuid, Value::Uuid(UUID_IDM_HIGH_PRIVILEGE)),
+            (Attribute::Member, Value::ReferN(UUID_IDM_DYNGROUP_ADMINS))
+        ),
+    ])
+}
+
+/// Kubidm extension level 5: the access control profile for rule-based (dynamic) groups.
+pub(crate) fn kubidm_extension_level_5_access_control_profiles() -> Vec<EntryInitNew> {
+    vec![IDM_ACP_DYNGROUP_MANAGE.clone().into()]
+}
+
 /// Kubidm: the fork's changes to upstream built-in access control profiles, applied to the
 /// shipped definition before it is migrated (see
 /// `QueryServerWriteTransaction::kubidm_migrate_builtin_acp_batch`), at every level that

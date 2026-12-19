@@ -47,7 +47,7 @@ These are settled. Do not reopen them without the project owner.
 | ---------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
 | Design doc, PIP removal, extension level 2                                                                                               | ✅     | [#665](https://github.com/pando85/kubidm/pull/665) |
 | Per-OAuth2-client sign-in policy, checked only at the authorise/consent decision; report-only mode; `acr_values` and `max_age` as inputs | ✅     | [#668](https://github.com/pando85/kubidm/pull/668) |
-| Admin-creatable dynamic groups built on upstream dyngroup                                                                                | ⏳     |                                                    |
+| Admin-creatable dynamic groups built on upstream dyngroup                                                                                | ✅     | [#676](https://github.com/pando85/kubidm/pull/676) |
 
 ## Phase 3: enterprise foundations
 

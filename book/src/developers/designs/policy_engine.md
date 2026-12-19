@@ -213,30 +213,40 @@ be changed.
 Kubidm keeps the upstream class, attributes, UUIDs and serialised format unchanged, and relaxes only the protection and
 ACP rules:
 
-- A new built-in group `idm_dyngroup_admins` (fork UUID from the registry, high privilege) and an ACP that lets it
-  create and delete groups with class `dyngroup`, and set `name`, `description`, `dyngroup_filter` and the usual group
-  attributes. `dynmember` stays plugin-maintained, and `member` is refused on a dyngroup.
-- The protection rules allow `dyngroup` on create, delete and class changes only for entries in the dynamic UUID range
-  (`>= DYNAMIC_RANGE_MINIMUM_UUID`). Built-in dyngroups stay protected exactly as upstream.
-- Who may set the rule: only `idm_dyngroup_admins`, through the ACP above. Delegated administration and group managers
-  (`entry_managed_by`) do not get `dyngroup_filter`.
+- Extension level 5 installs the built-in group `idm_dyngroup_admins` (`UUID_IDM_DYNGROUP_ADMINS`, a member of
+  `idm_high_privilege`, managed by and containing `idm_admins`) and the ACP `idm_acp_dyngroup_manage`
+  (`UUID_IDM_ACP_DYNGROUP_MANAGE`). The ACP targets `dyngroup` entries that are not `system`, high privilege, recycled
+  or tombstoned. It lets its receivers create and delete them with the classes `object`, `group` and `dyngroup`, and set
+  `name`, `description`, `dyngroup_filter` and `entry_managed_by`.
+- The protection rules (`server::access::protected::is_admin_dyngroup`) treat an entry as an administrator-managed
+  dynamic group when it has the class `dyngroup`, no other protected class, and a UUID in the dynamic range
+  (`>= DYNAMIC_RANGE_MINIMUM_UUID`, or none yet on create). Such an entry may be created, deleted and changed under the
+  usual ACPs. Built-in dyngroups stay protected exactly as upstream. The class itself can't be added or removed, so an
+  ordinary group never becomes dynamic and a dynamic group never becomes ordinary.
+- Who may set the rule: only `idm_dyngroup_admins`, through the ACP above. Group administrators, delegated
+  administration and group managers (`entry_managed_by`) may rename, describe or delete a dynamic group like any
+  non-privileged group, but no ACP grants them `dyngroup_filter`.
 
 ### Safety rules
 
-- **No privileged targets.** A dynamic group may not be a member, directly or through nesting, of a built-in group, of
-  any group in `idm_high_privilege`, or of a group that is a receiver of a built-in ACP. This is checked when a dyngroup
-  is added to a group's `member` and when a group with dyngroup members becomes privileged. Otherwise a filter such as
-  `(class=person)` would turn every person into an administrator.
-- **Filter validation.** The filter must be valid against the schema, and may not reference credential, session or
-  secret attributes (anything not readable by `idm_all_persons` through the built-in ACPs: password, passkeys, TOTP,
-  sessions, OAuth2 secrets, API tokens). Membership is visible to readers of the group, so a filter on a hidden
-  attribute would leak that attribute through membership.
-- **Bounded cost.** Filters are evaluated by the existing plugin on every write that can affect them. The number of
-  administrator-created dyngroups is limited (default 100). Indexed attributes are recommended in the documentation.
+The `dyngroup_admin` plugin enforces these on changes made by a user or sync account. Internal operations (migrations)
+are trusted, and replication does not run the hooks.
+
+- **No privileged targets.** An administrator-managed dynamic group may not be a member, directly or through nesting, of
+  any built-in group (a UUID below the dynamic range). That covers `idm_high_privilege`, every built-in ACP receiver,
+  and any custom group nested into them. The check runs after `memberof` is updated, on every user change that touches a
+  group, so it holds whichever order the nesting is built in. Otherwise a rule such as `(class=person)` could turn every
+  person into an administrator.
+- **Rule validation.** The upstream plugin checks the rule against the schema. On top of that a rule may only use an
+  allow-list of attributes that hold no secrets (`class`, `name`, `spn`, `uuid`, `displayname`, `description`, `mail`,
+  `memberof`, `directmemberof`, `gidnumber`, `loginshell`, `account_expire`, `account_valid_from`, `entry_managed_by`)
+  or administrator-defined schema attributes. The rule is evaluated with internal rights and membership is visible to
+  readers of the group, so a rule on a credential, session or secret attribute would leak it.
+- **Membership comes from the rule only.** `member` can't be added to an administrator-managed dynamic group.
+- **Bounded cost.** Rules are evaluated by the existing plugin on every write that can affect them. A domain may hold at
+  most 100 administrator-managed dynamic groups. The documentation recommends indexed attributes.
 - **Interaction with other fork features.** Delegation already refuses a dyngroup as a delegated scope group. Temporary
   (time-bounded) membership and approval workflows act on `member` and do not apply to dynamic groups.
-
-The next free extension level when PR 3 lands installs the admin group and ACP.
 
 ## Migration summary
 
@@ -250,8 +260,9 @@ already been merged.
 | 2     | Remove PIP: disable conditioned ACPs, purge conditions and grants. | 1                  |
 | 3     | Outbound SCIM provisioning (not part of this design).              | #669               |
 | 4     | Sign-in policies: install `idm_acp_sign_in_policy_manage`.         | 2                  |
+| 5     | Dynamic groups: install `idm_dyngroup_admins` and its ACP.         | 3                  |
 
-**The next free level is 5.** Dynamic groups (PR 3) take the next free level when they merge.
+**The next free level is 6.**
 
 Each level is tested on a fresh database, on an upgrade from the previous level, on an upstream Kanidm 1.12 database,
 and against a future level, which is refused.

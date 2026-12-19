@@ -553,6 +553,8 @@ pub const UUID_IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE: Uuid =
     uuid!("00000000-0000-0000-0000-ffffff4b558e");
 pub const UUID_SCHEMA_ATTR_SCIM_TARGET_RECONCILE_REQUEST: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b55008f");
+// Kubidm: administrator-managed rule-based (dynamic) groups (extension level 5).
+pub const UUID_IDM_DYNGROUP_ADMINS: Uuid = uuid!("00000000-0000-0000-0000-00004b550048");
 // Per-OAuth2-client sign-in policies (`idm::signin_policy`).
 pub const UUID_SCHEMA_ATTR_SIGN_IN_POLICY_CLIENT: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b550040");
@@ -716,6 +718,7 @@ pub const UUID_IDM_ACP_GROUP_TIME_BOUNDED_MANAGE: Uuid =
     uuid!("00000000-0000-0000-0000-ffffff4b553b");
 pub const UUID_IDM_ACP_DELEGATED_ROLE_READ: Uuid = uuid!("00000000-0000-0000-0000-ffffff4b553c");
 pub const UUID_IDM_ACP_SIGN_IN_POLICY_MANAGE: Uuid = uuid!("00000000-0000-0000-0000-ffffff4b5547");
+pub const UUID_IDM_ACP_DYNGROUP_MANAGE: Uuid = uuid!("00000000-0000-0000-0000-ffffff4b5549");
 
 // End of system ranges
 pub const UUID_DOES_NOT_EXIST: Uuid = uuid!("00000000-0000-0000-0000-fffffffffffe");
