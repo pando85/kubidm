@@ -4829,6 +4829,7 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-authenticator-rs",
+ "webauthn-rs",
 ]
 
 [[package]]

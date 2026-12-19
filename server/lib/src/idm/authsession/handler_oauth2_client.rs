@@ -127,6 +127,19 @@ impl CredHandlerOAuth2Client {
         }
     }
 
+    /// Kubidm: the provider and the account link (subject and credential id) this login
+    /// was started with, to check that they still hold at each step.
+    pub(super) fn provider_id(&self) -> Uuid {
+        self.provider_id
+    }
+
+    /// Kubidm: whether `link` is still the account link this login was started with.
+    pub(super) fn is_same_link(&self, link: &OAuth2AccountCredential) -> bool {
+        link.provider == self.provider_id
+            && link.user_sub == self.user_sub
+            && link.cred_id == self.user_cred_id
+    }
+
     pub fn start_auth_request(&self) -> (Url, AuthorisationRequest) {
         let pkce_request = self.pkce_secret.to_request();
 

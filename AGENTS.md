@@ -220,6 +220,23 @@ Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python
 `kanidm-image-swap-required` (`kanidm-image-swap.yml`: Kanidm 1.12 containers swapped for the Kubidm images, plus the
 Debian unix package drop-in test `scripts/test-unix-drop-in.sh`).
 
+### Merge policy
+
+- The required checks above are the default gate.
+- A maintainer (repository admin) may bypass them and merge once the PR is verified locally: the exact PR head, merged
+  with current master, passes `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo deny check`, `cargo test --workspace` and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace`, plus
+  `make test/pykubidm` when `pykubidm/` changes and the [Helm chart](#helm-chart) lint loop when `charts/` changes.
+- Merge with `gh pr merge <N> --merge --admin --match-head-commit <verified-sha>` so a branch that changed after
+  verification cannot be merged.
+- This also covers PRs touching the Kanidm drop-in surface: do not wait for the Docker image-swap or compatibility CI.
+  The post-merge CI runs on master are the safety net; any failure there is a release blocker and must be fixed forward
+  immediately in a new PR.
+- Never force-push master, and never create release tags without the owner's say-so.
+- Merge locally verified PRs one at a time; before each merge, re-check that the head still merges cleanly with current
+  master.
+- After a merge, delete the PR branch and any local worktree or build directory it used.
+
 ## Common Pitfalls
 
 - Using `HashMap`/`HashSet` instead of `BtreeMap`/`BTreeSet`
@@ -227,6 +244,7 @@ Debian unix package drop-in test `scripts/test-unix-drop-in.sh`).
 - Blocking calls in async code
 - Forgetting to run `make precommit` before pushing
 - Missing spell check fixes (run `make codespell`)
+- Admin-merging without `--match-head-commit` (see [Merge policy](#merge-policy))
 
 ## Environment Variables
 

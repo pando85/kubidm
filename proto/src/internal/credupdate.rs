@@ -239,9 +239,24 @@ impl CredentialStatus {
 
 impl fmt::Display for CredentialStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Kubidm: passkeys and attested passkeys are credentials too: list them, and only
+        // report no credentials when there are none of any kind.
+        if !self.has_credentials() {
+            return writeln!(f, "no credentials");
+        }
         for cred in &self.creds {
             writeln!(f, "---")?;
             cred.fmt(f)?;
+        }
+        for passkey in &self.passkeys {
+            writeln!(f, "---")?;
+            writeln!(f, "uuid: {}", passkey.uuid)?;
+            writeln!(f, "passkey: {}", passkey.tag)?;
+        }
+        for passkey in &self.attested_passkeys {
+            writeln!(f, "---")?;
+            writeln!(f, "uuid: {}", passkey.uuid)?;
+            writeln!(f, "attested passkey: {}", passkey.tag)?;
         }
         writeln!(f, "---")
     }
@@ -584,5 +599,36 @@ mod tests {
         };
 
         assert!(status.has_credentials());
+    }
+
+    #[test]
+    fn credential_status_display_lists_every_credential() {
+        let empty = CredentialStatus {
+            creds: Vec::new(),
+            passkeys: Vec::new(),
+            attested_passkeys: Vec::new(),
+        };
+        assert_eq!(empty.to_string(), "no credentials\n");
+
+        let passkey_uuid = Uuid::from_u128(1);
+        let attested_uuid = Uuid::from_u128(2);
+        let status = CredentialStatus {
+            creds: Vec::new(),
+            passkeys: vec![PasskeyDetail {
+                uuid: passkey_uuid,
+                tag: "laptop".to_string(),
+            }],
+            attested_passkeys: vec![PasskeyDetail {
+                uuid: attested_uuid,
+                tag: "security key".to_string(),
+            }],
+        };
+        assert_eq!(
+            status.to_string(),
+            format!(
+                "---\nuuid: {passkey_uuid}\npasskey: laptop\n\
+                 ---\nuuid: {attested_uuid}\nattested passkey: security key\n---\n"
+            )
+        );
     }
 }
