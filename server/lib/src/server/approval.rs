@@ -726,6 +726,154 @@ fn approval_expiry_due(resolved: &ResolvedApprovalRequest, now: OffsetDateTime) 
             .is_some_and(|expires_at| expires_at <= now)
 }
 
+/// Does the requester manage the account of `decider`, directly or through one of their
+/// groups? Such an approver may not decide on the request, nor read it as an approver.
+fn approval_decider_managed_by_requester<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    decider: &EntrySealedCommitted,
+    requester: Uuid,
+) -> Result<bool, OperationError> {
+    // Single valued.
+    let Some(manager) = decider.get_ava_single_refer(Attribute::EntryManagedBy) else {
+        return Ok(false);
+    };
+    if manager == requester {
+        return Ok(true);
+    }
+    match qs.internal_search_uuid(requester) {
+        Ok(requester_entry) => Ok(requester_entry
+            .get_ava_refer(Attribute::MemberOf)
+            .is_some_and(|groups| groups.contains(&manager))),
+        Err(OperationError::NoMatchingEntries) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// Kubidm: the person behind `ident`, if it is one who could decide on a request (see
+/// `approval_check_decider`). Reading needs no read-write session.
+fn approval_reader_person(ident: &Identity) -> Option<Arc<EntrySealedCommitted>> {
+    if ident.is_internal() {
+        return None;
+    }
+    let entry = ident.get_user_entry()?;
+    let is_person = entry.get_uuid() != UUID_ANONYMOUS
+        && entry.attribute_equality(Attribute::Class, &EntryClass::Person.into())
+        && !entry.attribute_equality(Attribute::Class, &EntryClass::ServiceAccount.into());
+    is_person.then_some(entry)
+}
+
+/// Kubidm: is `reader`, the person behind `ident`, an eligible approver of the request
+/// `entry` at `now`? That is: they may fill one of the approver slots of its snapshot
+/// (named directly or through a group), or every slot as a backup approver once the
+/// escalation time has passed; they are not its requester; and the requester does not
+/// manage their account. These are the conditions of `approval_request_decision` that do
+/// not depend on the state of the request, so an approver keeps reading a request once it
+/// is decided. A request without a snapshot, or with a malformed one, has no approvers.
+fn approval_ident_is_eligible_approver<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    reader: &EntrySealedCommitted,
+    entry: &Entry<EntrySealed, EntryCommitted>,
+    now: OffsetDateTime,
+) -> Result<bool, OperationError> {
+    let Ok(Some(snapshot)) = approval_request_snapshot(entry) else {
+        return Ok(false);
+    };
+    if snapshot.requester == ident.get_uuid() {
+        return Ok(false);
+    }
+    let escalated = match approval_request_created_at(entry) {
+        Ok(created_at) => snapshot
+            .escalation_at(created_at)
+            .is_some_and(|at| at <= now),
+        Err(_) => false,
+    };
+    if approval_ident_slots(ident, &snapshot, escalated).is_empty() {
+        return Ok(false);
+    }
+    Ok(!approval_decider_managed_by_requester(
+        qs,
+        reader,
+        snapshot.requester,
+    )?)
+}
+
+/// See `QueryServerReadTransaction::approval_request_list`, as of `now`.
+fn approval_request_list_at<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    state: Option<ApprovalRequestState>,
+    now: OffsetDateTime,
+) -> Result<Vec<ApprovalRequest>, OperationError> {
+    // Approval admins read every request, other persons the ones they are an approver of.
+    let reader = match approval_check_admin(ident, false) {
+        Ok(()) => None,
+        Err(err) => Some(approval_reader_person(ident).ok_or(err)?),
+    };
+
+    let filter = filter!(f_eq(Attribute::Class, EntryClass::ApprovalRequest.into()));
+    let mut entries = qs.internal_search(filter)?;
+    if let Some(reader) = reader {
+        let mut assigned = Vec::with_capacity(entries.len());
+        for entry in entries {
+            if approval_ident_is_eligible_approver(qs, ident, &reader, &entry, now)? {
+                assigned.push(entry);
+            }
+        }
+        entries = assigned;
+    }
+
+    let mut requests: Vec<ApprovalRequest> = approval_request_resolve_all(qs, &entries, now)?
+        .into_iter()
+        .map(|resolved| resolved.request)
+        .filter(|request| state.is_none_or(|s| request.state == s))
+        .collect();
+    for request in requests.iter_mut() {
+        request.operation_member = approval_operation_member(qs, request);
+    }
+    Ok(requests)
+}
+
+/// See `QueryServerReadTransaction::approval_request_get`, as of `now`.
+fn approval_request_get_at<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    uuid: Uuid,
+    now: OffsetDateTime,
+) -> Result<ApprovalRequest, OperationError> {
+    let filter = filter!(f_and!([
+        f_eq(Attribute::Class, EntryClass::ApprovalRequest.into()),
+        f_eq(Attribute::Uuid, PartialValue::Uuid(uuid))
+    ]));
+    let entry = qs.internal_search(filter)?.into_iter().next();
+
+    // Authorise before revealing whether the request exists.
+    let is_requester = !ident.is_internal()
+        && entry
+            .as_ref()
+            .and_then(|e| e.get_ava_single_refer(Attribute::ApprovalRequestor))
+            == Some(ident.get_uuid());
+    let admin = approval_check_admin(ident, false);
+    let is_admin = admin.is_ok();
+    let is_approver = match (is_admin, approval_reader_person(ident), entry.as_ref()) {
+        (false, Some(reader), Some(entry)) => {
+            approval_ident_is_eligible_approver(qs, ident, &reader, entry, now)?
+        }
+        _ => false,
+    };
+    if !(is_admin || is_requester || is_approver) {
+        security_access!(ident = %ident, request = %uuid, "denied - not an approval admin, nor the requester or an approver of this request");
+        return Err(admin.err().unwrap_or(OperationError::AccessDenied));
+    }
+    let entry = entry.ok_or(OperationError::NoMatchingEntries)?;
+
+    let mut request = approval_request_resolve(qs, &entry, now)?.request;
+    if is_admin || is_approver {
+        request.operation_member = approval_operation_member(qs, &request);
+    }
+    Ok(request)
+}
+
 impl QueryServerReadTransaction<'_> {
     pub fn approval_policy_list(
         &mut self,
@@ -761,66 +909,33 @@ impl QueryServerReadTransaction<'_> {
             .ok_or(OperationError::NoMatchingEntries)?
     }
 
-    /// List the approval requests, optionally only those in `state`. The state is the
-    /// effective state (see `approval_effective_state`), so this filters after resolving
-    /// rather than on the stored state. Malformed requests are logged and skipped.
+    /// List the approval requests, optionally only those in `state`. Approval admins list
+    /// every request. Kubidm: any other person lists the requests they are an eligible
+    /// approver of (see `approval_ident_is_eligible_approver`), possibly none; other
+    /// identities get `AccessDenied`. The state is the effective state (see
+    /// `approval_effective_state`), so this filters after resolving rather than on the
+    /// stored state. Malformed requests are logged and skipped.
     pub fn approval_request_list(
         &mut self,
         ident: &Identity,
         state: Option<ApprovalRequestState>,
     ) -> Result<Vec<ApprovalRequest>, OperationError> {
-        approval_check_admin(ident, false)?;
-
         let now = self.get_accesscontrols().get_curtime();
-        let filter = filter!(f_eq(Attribute::Class, EntryClass::ApprovalRequest.into()));
-        let entries = self.internal_search(filter)?;
-
-        let mut requests: Vec<ApprovalRequest> = approval_request_resolve_all(self, &entries, now)?
-            .into_iter()
-            .map(|resolved| resolved.request)
-            .filter(|request| state.is_none_or(|s| request.state == s))
-            .collect();
-        for request in requests.iter_mut() {
-            request.operation_member = approval_operation_member(self, request);
-        }
-        Ok(requests)
+        approval_request_list_at(self, ident, state, now)
     }
 
-    /// Read one approval request. Approval admins may read every request; Kubidm: the
-    /// requester may read their own (to see whether it was approved), without the details
-    /// of its member (`operation_member`), which only approval admins get. Anyone else gets
-    /// `AccessDenied` whether or not the request exists.
+    /// Read one approval request. Approval admins may read every request. Kubidm: an
+    /// eligible approver of the request (see `approval_ident_is_eligible_approver`) may read
+    /// it, with the details of its member (`operation_member`) that they decide on; the
+    /// requester may read their own (to see whether it was approved), without those
+    /// details. Anyone else gets `AccessDenied` whether or not the request exists.
     pub fn approval_request_get(
         &mut self,
         ident: &Identity,
         uuid: Uuid,
     ) -> Result<ApprovalRequest, OperationError> {
         let now = self.get_accesscontrols().get_curtime();
-        let filter = filter!(f_and!([
-            f_eq(Attribute::Class, EntryClass::ApprovalRequest.into()),
-            f_eq(Attribute::Uuid, PartialValue::Uuid(uuid))
-        ]));
-        let entry = self.internal_search(filter)?.into_iter().next();
-
-        // Authorise before revealing whether the request exists.
-        let is_requester = !ident.is_internal()
-            && entry
-                .as_ref()
-                .and_then(|e| e.get_ava_single_refer(Attribute::ApprovalRequestor))
-                == Some(ident.get_uuid());
-        let is_admin = if is_requester {
-            approval_check_admin(ident, false).is_ok()
-        } else {
-            approval_check_admin(ident, false)?;
-            true
-        };
-        let entry = entry.ok_or(OperationError::NoMatchingEntries)?;
-
-        let mut request = approval_request_resolve(self, &entry, now)?.request;
-        if is_admin {
-            request.operation_member = approval_operation_member(self, &request);
-        }
-        Ok(request)
+        approval_request_get_at(self, ident, uuid, now)
     }
 }
 
@@ -1410,27 +1525,6 @@ impl QueryServerWriteTransaction<'_> {
     /// Kubidm: is the decider's account managed by the requester (directly, or through a
     /// group the requester is a member of)? Such an account is under the requester's
     /// control, so its decision would be the requester's own.
-    fn approval_decider_managed_by_requester(
-        &mut self,
-        decider: &EntrySealedCommitted,
-        requester: Uuid,
-    ) -> Result<bool, OperationError> {
-        // Single valued.
-        let Some(manager) = decider.get_ava_single_refer(Attribute::EntryManagedBy) else {
-            return Ok(false);
-        };
-        if manager == requester {
-            return Ok(true);
-        }
-        match self.internal_search_uuid(requester) {
-            Ok(requester_entry) => Ok(requester_entry
-                .get_ava_refer(Attribute::MemberOf)
-                .is_some_and(|groups| groups.contains(&manager))),
-            Err(OperationError::NoMatchingEntries) => Ok(false),
-            Err(err) => Err(err),
-        }
-    }
-
     pub fn approval_request_decision(
         &mut self,
         ident: &Identity,
@@ -1498,7 +1592,7 @@ impl QueryServerWriteTransaction<'_> {
                     return Err(OperationError::AccessDenied);
                 }
 
-                if self.approval_decider_managed_by_requester(decider, snapshot.requester)? {
+                if approval_decider_managed_by_requester(self, decider, snapshot.requester)? {
                     security_access!(ident = %ident, %request_uuid, "denied - the requester manages this approver's account");
                     return Err(OperationError::AccessDenied);
                 }
@@ -2656,6 +2750,17 @@ fn approval_request_operation_details(
         .map(Option::unwrap_or_default)
 }
 
+/// When the request was created, from its creation change id.
+fn approval_request_created_at(
+    entry: &Entry<EntrySealed, EntryCommitted>,
+) -> Result<OffsetDateTime, OperationError> {
+    entry
+        .get_ava_set(Attribute::CreatedAtCid)
+        .and_then(|vs| vs.to_cid_single())
+        .map(|cid| OffsetDateTime::UNIX_EPOCH + cid.ts)
+        .ok_or(OperationError::MissingAttribute(Attribute::CreatedAtCid))
+}
+
 /// The request as stored. Its `state` is the stored state, the caller replaces it with the
 /// effective state.
 fn approval_request_from_entry(
@@ -2671,11 +2776,7 @@ fn approval_request_from_entry(
     let target_uuid = entry.get_ava_single_refer(Attribute::ApprovalTarget);
     let requestor_uuid = entry.get_ava_single_refer(Attribute::ApprovalRequestor);
 
-    let created_at = entry
-        .get_ava_set(Attribute::CreatedAtCid)
-        .and_then(|vs| vs.to_cid_single())
-        .map(|cid| OffsetDateTime::UNIX_EPOCH + cid.ts)
-        .ok_or(OperationError::MissingAttribute(Attribute::CreatedAtCid))?;
+    let created_at = approval_request_created_at(entry)?;
 
     let expires_at = entry.get_ava_single_datetime(Attribute::ApprovalExpires);
 
@@ -6281,6 +6382,223 @@ mod tests {
         assert!(listed
             .iter()
             .any(|r| r.uuid == request && r.operation_member.is_some()));
+    }
+
+    fn request_uuids(requests: &[ApprovalRequest]) -> Vec<Uuid> {
+        requests.iter().map(|r| r.uuid).collect()
+    }
+
+    /// Kubidm: an approver lists and reads the requests they are an approver of (named
+    /// directly or through a group), with what they decide on, and nothing else. A
+    /// non-approver, an approver whose account the requester manages, and a service account
+    /// in an approver group read none of them.
+    #[qs_test]
+    async fn test_approval_request_read_by_approver(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        let fx = gate_setup(&mut txn);
+        create_gate_policy(&mut txn, GATE_POLICY, fx.approver);
+        let other_approver = create_person(&mut txn, "other_approver");
+        let group_approver = create_person(&mut txn, "group_approver");
+        let managed = create_person(&mut txn, "managed_approver");
+        txn.internal_modify_uuid(
+            managed,
+            &ModifyList::new_purge_and_set(Attribute::EntryManagedBy, Value::Refer(fx.manager)),
+        )
+        .expect("failed to set the manager");
+        let robot = create_service_account(&mut txn, "robot_approver");
+        let approvers = create_group(
+            &mut txn,
+            "approver_group",
+            &[group_approver, managed, robot],
+        );
+        create_policy(
+            &mut txn,
+            "unrelated",
+            ApprovalPattern::AnyOne,
+            vec![other_approver],
+        );
+        create_policy(
+            &mut txn,
+            "grouped",
+            ApprovalPattern::AnyOne,
+            vec![approvers],
+        );
+
+        let assigned = create_gate_request(
+            &mut txn,
+            fx.manager,
+            GATE_POLICY,
+            fx.nested,
+            &member_details(&fx.target.to_string()),
+            ct,
+        )
+        .expect("failed to create request");
+        let unrelated = create_request(&mut txn, fx.manager, "unrelated", ct).unwrap();
+        let grouped = create_request(&mut txn, fx.manager, "grouped", ct).unwrap();
+
+        let approver = identity(&mut txn, fx.approver);
+        let group_approver = identity(&mut txn, group_approver);
+        let managed = identity(&mut txn, managed);
+        let robot = identity(&mut txn, robot);
+        let outsider = identity(&mut txn, fx.outsider);
+        txn.commit().expect("failed to commit");
+
+        let mut read_txn = server.read().await.unwrap();
+        let view = read_txn
+            .approval_request_get(&approver, assigned)
+            .expect("an approver may read their request");
+        assert_eq!(view.state, ApprovalRequestState::Pending);
+        assert_eq!(view.requestor_uuid, Some(fx.manager));
+        assert_eq!(view.target_uuid, Some(fx.nested));
+        assert_eq!(
+            view.operation_details.get("member"),
+            Some(&fx.target.to_string())
+        );
+        assert!(view.expires_at.is_some());
+        assert!(view.decisions.is_empty());
+        let member = view
+            .operation_member
+            .expect("the member is described to the approver");
+        assert_eq!(member.uuid, fx.target);
+        assert_eq!(member.name.as_deref(), Some("gate_target"));
+
+        // Only their own request, in every state filter that matches it.
+        for state in [None, Some(ApprovalRequestState::Pending)] {
+            let listed = read_txn
+                .approval_request_list(&approver, state)
+                .expect("an approver may list");
+            assert_eq!(request_uuids(&listed), vec![assigned]);
+            assert!(listed[0].operation_member.is_some());
+        }
+        assert!(read_txn
+            .approval_request_list(&approver, Some(ApprovalRequestState::Approved))
+            .expect("an approver may list")
+            .is_empty());
+
+        // A group slot is enough.
+        assert!(read_txn
+            .approval_request_get(&group_approver, grouped)
+            .is_ok());
+        assert_eq!(
+            request_uuids(
+                &read_txn
+                    .approval_request_list(&group_approver, None)
+                    .expect("an approver may list")
+            ),
+            vec![grouped]
+        );
+
+        // Nobody reads a request they are not an approver of, nor learns whether a uuid
+        // exists.
+        for (reader, readable) in [
+            (&approver, assigned),
+            (&group_approver, grouped),
+            (&outsider, Uuid::nil()),
+            (&managed, Uuid::nil()),
+        ] {
+            for request in [assigned, unrelated, grouped, Uuid::new_v4()] {
+                if request == readable {
+                    continue;
+                }
+                assert_eq!(
+                    read_txn.approval_request_get(reader, request).err(),
+                    Some(OperationError::AccessDenied)
+                );
+            }
+        }
+        for reader in [&outsider, &managed] {
+            assert!(read_txn
+                .approval_request_list(reader, None)
+                .expect("a person may list")
+                .is_empty());
+        }
+        // Service accounts never decide, so they do not read as approvers.
+        assert_eq!(
+            read_txn.approval_request_get(&robot, grouped).err(),
+            Some(OperationError::AccessDenied)
+        );
+        assert_eq!(
+            read_txn.approval_request_list(&robot, None).err(),
+            Some(OperationError::AccessDenied)
+        );
+        drop(read_txn);
+
+        // Decided requests stay readable to the approver, under their new state.
+        let mut txn = server.write(ct).await.unwrap();
+        decide_as(&mut txn, fx.approver, assigned, approve(), ct).expect("failed to approve");
+        txn.commit().expect("failed to commit");
+        let mut read_txn = server.read().await.unwrap();
+        let view = read_txn
+            .approval_request_get(&approver, assigned)
+            .expect("an approver may read their decided request");
+        assert_eq!(view.state, ApprovalRequestState::Approved);
+        assert_eq!(view.decisions.len(), 1);
+        assert!(read_txn
+            .approval_request_list(&approver, Some(ApprovalRequestState::Pending))
+            .expect("an approver may list")
+            .is_empty());
+        assert_eq!(
+            request_uuids(
+                &read_txn
+                    .approval_request_list(&approver, Some(ApprovalRequestState::Approved))
+                    .expect("an approver may list")
+            ),
+            vec![assigned]
+        );
+    }
+
+    /// Kubidm: a backup approver reads a request once the escalation time has passed, as
+    /// they may then decide on it, and not before.
+    #[qs_test]
+    async fn test_approval_request_read_by_backup_after_escalation(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        let idm_admin = identity(&mut txn, UUID_IDM_ADMIN);
+        let a = create_person(&mut txn, "approver_a");
+        let x = create_person(&mut txn, "backup_x");
+        let r = create_person(&mut txn, "requester_r");
+        let mut policy = policy_request("escalating", ApprovalPattern::AnyOne, vec![a]);
+        policy.backup_approvers = vec![x];
+        policy.escalation_timeout_seconds = Some(30);
+        txn.approval_policy_create(&idm_admin, &policy)
+            .expect("failed to create approval policy");
+        let request = create_request(&mut txn, r, "escalating", ct).unwrap();
+        let backup = identity(&mut txn, x);
+        let primary = identity(&mut txn, a);
+
+        let now = txn.get_curtime_odt();
+        assert_eq!(
+            super::approval_request_get_at(&mut txn, &backup, request, now).err(),
+            Some(OperationError::AccessDenied)
+        );
+        assert!(
+            super::approval_request_list_at(&mut txn, &backup, None, now)
+                .expect("a person may list")
+                .is_empty()
+        );
+        txn.commit().expect("failed to commit");
+
+        let ct_escalate = ct + Duration::from_secs(31);
+        let mut txn = server.write(ct_escalate).await.unwrap();
+        let now = txn.get_curtime_odt();
+        for reader in [&backup, &primary] {
+            let view = super::approval_request_get_at(&mut txn, reader, request, now)
+                .expect("the approvers read the escalated request");
+            assert_eq!(view.state, ApprovalRequestState::Pending);
+            assert_eq!(
+                request_uuids(
+                    &super::approval_request_list_at(
+                        &mut txn,
+                        reader,
+                        Some(ApprovalRequestState::Pending),
+                        now
+                    )
+                    .expect("an approver may list")
+                ),
+                vec![request]
+            );
+        }
     }
 
     /// Kubidm: M1 lockout. With the gate on, the last idm_admin can remove themselves from
