@@ -32,6 +32,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Policy Information Point (PIP) conditions in access decisions and a Policy Decision Point API
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control
   plane
+- Access control profiles enforce `acp_reauth_max_age`: a profile only applies to a privileged session that
+  authenticated at most that many seconds ago. It was rejected when the profile was loaded
+- Access control admins can manage the step-up (`acp_require_reauth`, `acp_reauth_max_age`) and time restriction
+  attributes of access control profiles (Kubidm extension level 2), and set them on the built-in profiles except
+  `idm_acp_acp_manage`
 
 ### Changed
 
@@ -51,6 +56,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: an automatic refresh is only taken from the supplier configured with `automatic_refresh` that required
   it. A fresh replica could be refreshed from another fresh replica, in another domain, and the domain mismatch guard
   then kept it from ever converging with the configured supplier
+- Temporary group membership: an expired grant stops applying within about a second. It kept working until the next
+  purge, up to 10 minutes later
+- `acp_scope_filter` is documented as reserved: it has no effect and can not be set
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 
