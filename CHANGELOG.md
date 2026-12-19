@@ -29,7 +29,7 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Delegated administration with scope-based permissions
 - Approval workflows and an opt-in approval gate for high-privilege membership
 - OAuth2 / OpenID Connect federation with upstream identity providers
-- Policy Information Point (PIP) conditions in access decisions and a Policy Decision Point API
+- Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control
   plane
 
@@ -43,6 +43,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Removed
 
+- The Policy Information Point (PIP) framework: `acp_receiver_pip_condition`, `pip_config` and the external HTTP/LDAP
+  attribute sources. A server configuration that still has a `[pip_config]` section now fails to start. Kubidm extension
+  level 2 disables every access control profile that still has a PIP condition (it is logged at startup), and removes
+  the attribute's grants from all profiles. See `book/src/developers/designs/policy_engine.md`
 - Support for databases created by Kubidm pre-releases before the storage namespace reset
 
 ### Fixed

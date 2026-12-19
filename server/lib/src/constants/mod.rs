@@ -155,8 +155,13 @@ pub const KUBIDM_EXTENSION_LEVEL_0: KubidmExtensionLevel = 0;
 /// extension of `idm_acp_acp_manage`.
 pub const KUBIDM_EXTENSION_LEVEL_1: KubidmExtensionLevel = 1;
 
+/// The policy engine rework: retire the Policy Information Point framework. Disables and
+/// clears every profile with an `acp_receiver_pip_condition`, and drops the attribute's
+/// grants from every profile, including the fork's extension of `idm_acp_acp_manage`.
+pub const KUBIDM_EXTENSION_LEVEL_2: KubidmExtensionLevel = 2;
+
 /// The extension level this build migrates databases to.
-pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_1;
+pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_2;
 
 // The minimum supported domain functional level (for replication)
 pub const DOMAIN_MINIMUM_REPLICATION_LEVEL: DomainVersion = DOMAIN_TGT_LEVEL;
