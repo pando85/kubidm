@@ -556,11 +556,12 @@ fn test_cli_s3_backups_replicated_to_a_remote_region() {
             .clone();
 
         let host = tempfile::tempdir().expect("Failed to create workdir");
+        // Not `{db}-wal`: that is the write-ahead log SQLite keeps next to the database.
         let host_config = |db: &str| {
             pitr_config(
                 &host.path().join(db),
                 &host.path().join("backups"),
-                &host.path().join(format!("{db}-wal")),
+                &host.path().join(format!("{db}.wal-archive")),
                 Some(s3_config.clone()),
             )
         };
@@ -653,7 +654,7 @@ fn test_cli_s3_backups_replicated_to_a_remote_region() {
         .await
         .expect_code(2);
         assert_eq!(
-            read_pending_events(&host.path().join("from-region.db-wal"))
+            read_pending_events(&host.path().join("from-region.db.wal-archive"))
                 .restores
                 .len(),
             1
