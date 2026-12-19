@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 pub use self::synch::*;
 pub use scim_proto::prelude::*;
+pub use scim_proto::provisioning;
 pub use serde_json::Value as JsonValue;
 
 pub mod client;

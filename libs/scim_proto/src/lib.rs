@@ -21,6 +21,7 @@ use uuid::Uuid;
 pub mod constants;
 pub mod filter;
 pub mod group;
+pub mod provisioning;
 pub mod user;
 
 pub mod prelude {
