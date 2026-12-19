@@ -280,7 +280,7 @@ mod tests {
         // we also add the name_history ava!
         e.add_ava(
             Attribute::NameHistory,
-            Value::AuditLogString(server_txn.get_txn_cid().clone(), "testperson".to_string()),
+            Value::AuditLogString(*server_txn.get_txn_cid(), "testperson".to_string()),
         );
 
         let expected = vec![Arc::new(e.into_sealed_committed())];

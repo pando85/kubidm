@@ -466,7 +466,7 @@ impl Entry<EntryInit, EntryNew> {
     #[cfg(test)]
     pub fn into_invalid_new(mut self) -> Entry<EntryInvalid, EntryNew> {
         let cid = Cid::new_zero();
-        self.set_last_changed(cid.clone());
+        self.set_last_changed(cid);
 
         let ecstate = EntryChangeState::new_without_schema(&cid, &self.attrs);
 
@@ -483,7 +483,7 @@ impl Entry<EntryInit, EntryNew> {
     #[cfg(test)]
     pub fn into_valid_new(mut self) -> Entry<EntryValid, EntryNew> {
         let cid = Cid::new_zero();
-        self.set_last_changed(cid.clone());
+        self.set_last_changed(cid);
         let ecstate = EntryChangeState::new_without_schema(&cid, &self.attrs);
 
         Entry {
@@ -502,7 +502,7 @@ impl Entry<EntryInit, EntryNew> {
     #[cfg(test)]
     pub fn into_sealed_committed(mut self) -> Entry<EntrySealed, EntryCommitted> {
         let cid = Cid::new_zero();
-        self.set_last_changed(cid.clone());
+        self.set_last_changed(cid);
         let ecstate = EntryChangeState::new_without_schema(&cid, &self.attrs);
         let uuid = self.get_uuid().unwrap_or_else(Uuid::new_v4);
         Entry {
@@ -518,7 +518,7 @@ impl Entry<EntryInit, EntryNew> {
     #[cfg(test)]
     pub fn into_sealed_new(mut self) -> Entry<EntrySealed, EntryNew> {
         let cid = Cid::new_zero();
-        self.set_last_changed(cid.clone());
+        self.set_last_changed(cid);
         let ecstate = EntryChangeState::new_without_schema(&cid, &self.attrs);
 
         Entry {
@@ -1427,7 +1427,7 @@ impl<STATE> Entry<EntrySealed, STATE> {
 impl Entry<EntrySealed, EntryCommitted> {
     #[cfg(test)]
     pub(crate) fn get_last_changed(&self) -> Cid {
-        self.valid.ecstate.get_max_cid().clone()
+        *self.valid.ecstate.get_max_cid()
     }
 
     /// State transititon to allow self to self for certain test macros.
@@ -2466,7 +2466,7 @@ where
     #[cfg(test)]
     pub(crate) fn into_invalid(mut self) -> Entry<EntryInvalid, STATE> {
         let cid = Cid::new_zero();
-        self.set_last_changed(cid.clone());
+        self.set_last_changed(cid);
 
         let ecstate = EntryChangeState::new_without_schema(&cid, &self.attrs);
 
@@ -2716,7 +2716,7 @@ impl<VALID, STATE> Entry<VALID, STATE> {
     /// Update the last_changed flag of this entry to the given change identifier.
     #[cfg(test)]
     fn set_last_changed(&mut self, cid: Cid) {
-        let cv = vs_cid![cid.clone()];
+        let cv = vs_cid![cid];
         let _ = self.attrs.insert(Attribute::LastModifiedCid, cv);
         let cv = vs_cid![cid];
         let _ = self.attrs.insert(Attribute::CreatedAtCid, cv);

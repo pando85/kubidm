@@ -364,7 +364,7 @@ mod tests {
             vs_uuid![uuid!("00000000-0000-0000-0000-000000000001")],
         );
         attrs.insert(Attribute::Class, vs_iutf8n!["object", "tombstone"]);
-        attrs.insert(Attribute::LastModifiedCid, vs_cid![cid.clone()]);
+        attrs.insert(Attribute::LastModifiedCid, vs_cid![cid]);
         EntryChangeState::new_without_schema(&cid, &attrs)
     }
 
@@ -489,9 +489,9 @@ mod tests {
     #[test]
     fn test_entry_change_state_change_ava_same_cid_noop() {
         let mut ecs = make_live_ecstate();
-        let original_cid = ecs.get_attr_cid(&Attribute::Name).unwrap().clone();
+        let original_cid = *ecs.get_attr_cid(&Attribute::Name).unwrap();
         ecs.change_ava(&original_cid, &Attribute::Name);
-        let after_cid = ecs.get_attr_cid(&Attribute::Name).unwrap().clone();
+        let after_cid = *ecs.get_attr_cid(&Attribute::Name).unwrap();
         assert_eq!(original_cid, after_cid);
     }
 

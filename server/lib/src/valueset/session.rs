@@ -1346,7 +1346,7 @@ mod tests {
             s_uuid,
             Session {
                 label: "hacks".to_string(),
-                state: SessionState::RevokedAt(zero_cid.clone()),
+                state: SessionState::RevokedAt(zero_cid),
                 #[allow(clippy::disallowed_methods)]
                 issued_at: OffsetDateTime::now_utc(),
                 issued_by: IdentityId::Internal(UUID_SYSTEM),
@@ -1391,7 +1391,7 @@ mod tests {
             s_uuid,
             Session {
                 label: "hacks".to_string(),
-                state: SessionState::RevokedAt(zero_cid.clone()),
+                state: SessionState::RevokedAt(zero_cid),
                 #[allow(clippy::disallowed_methods)]
                 issued_at: OffsetDateTime::now_utc(),
                 issued_by: IdentityId::Internal(UUID_SYSTEM),
@@ -1440,7 +1440,7 @@ mod tests {
                 s_uuid,
                 Session {
                     label: "hacks".to_string(),
-                    state: SessionState::RevokedAt(one_cid.clone()),
+                    state: SessionState::RevokedAt(one_cid),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
                     issued_by: IdentityId::Internal(UUID_SYSTEM),
@@ -1454,7 +1454,7 @@ mod tests {
                 r_uuid,
                 Session {
                     label: "hacks".to_string(),
-                    state: SessionState::RevokedAt(zero_cid.clone()),
+                    state: SessionState::RevokedAt(zero_cid),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
                     issued_by: IdentityId::Internal(UUID_SYSTEM),
@@ -1507,7 +1507,7 @@ mod tests {
                 s_uuid,
                 Session {
                     label: "hacks".to_string(),
-                    state: SessionState::RevokedAt(one_cid.clone()),
+                    state: SessionState::RevokedAt(one_cid),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
                     issued_by: IdentityId::Internal(UUID_SYSTEM),
@@ -1521,7 +1521,7 @@ mod tests {
                 r_uuid,
                 Session {
                     label: "hacks".to_string(),
-                    state: SessionState::RevokedAt(zero_cid.clone()),
+                    state: SessionState::RevokedAt(zero_cid),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
                     issued_by: IdentityId::Internal(UUID_SYSTEM),
@@ -1589,7 +1589,7 @@ mod tests {
             (
                 two_uuid,
                 Session {
-                    state: SessionState::RevokedAt(two_cid.clone()),
+                    state: SessionState::RevokedAt(two_cid),
                     label: "hacks".to_string(),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
@@ -1711,7 +1711,7 @@ mod tests {
         let vs_b: ValueSet = ValueSetOauth2Session::new(
             s_uuid,
             OAuth2Session {
-                state: SessionState::RevokedAt(zero_cid.clone()),
+                state: SessionState::RevokedAt(zero_cid),
                 #[allow(clippy::disallowed_methods)]
                 issued_at: OffsetDateTime::now_utc(),
                 parent: Some(Uuid::new_v4()),
@@ -1748,7 +1748,7 @@ mod tests {
         let mut vs_b: ValueSet = ValueSetOauth2Session::new(
             s_uuid,
             OAuth2Session {
-                state: SessionState::RevokedAt(zero_cid.clone()),
+                state: SessionState::RevokedAt(zero_cid),
                 #[allow(clippy::disallowed_methods)]
                 issued_at: OffsetDateTime::now_utc(),
                 parent: Some(Uuid::new_v4()),
@@ -1789,7 +1789,7 @@ mod tests {
             (
                 s_uuid,
                 OAuth2Session {
-                    state: SessionState::RevokedAt(one_cid.clone()),
+                    state: SessionState::RevokedAt(one_cid),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
                     parent: Some(Uuid::new_v4()),
@@ -1799,7 +1799,7 @@ mod tests {
             (
                 r_uuid,
                 OAuth2Session {
-                    state: SessionState::RevokedAt(zero_cid.clone()),
+                    state: SessionState::RevokedAt(zero_cid),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
                     parent: Some(Uuid::new_v4()),
@@ -1846,7 +1846,7 @@ mod tests {
             (
                 s_uuid,
                 OAuth2Session {
-                    state: SessionState::RevokedAt(one_cid.clone()),
+                    state: SessionState::RevokedAt(one_cid),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
                     parent: Some(Uuid::new_v4()),
@@ -1856,7 +1856,7 @@ mod tests {
             (
                 r_uuid,
                 OAuth2Session {
-                    state: SessionState::RevokedAt(zero_cid.clone()),
+                    state: SessionState::RevokedAt(zero_cid),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
                     parent: Some(Uuid::new_v4()),
@@ -1915,7 +1915,7 @@ mod tests {
             (
                 two_uuid,
                 OAuth2Session {
-                    state: SessionState::RevokedAt(two_cid.clone()),
+                    state: SessionState::RevokedAt(two_cid),
                     #[allow(clippy::disallowed_methods)]
                     issued_at: OffsetDateTime::now_utc(),
                     parent: Some(Uuid::new_v4()),

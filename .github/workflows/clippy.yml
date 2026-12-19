@@ -55,7 +55,7 @@ jobs:
       - name: "Run clippy"
         run: |
           rustup component add clippy
-          cargo clippy --quiet --lib --bins --examples
+          cargo clippy --quiet --all-targets -- -D warnings
   fmt:
     runs-on: ubuntu-latest
     steps:
