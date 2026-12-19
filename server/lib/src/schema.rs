@@ -925,6 +925,11 @@ pub(crate) fn kubidm_schema_attributes() -> Vec<SchemaAttribute> {
             // syntaxes are case insensitive: conditions are matched case-insensitively.
             syntax: SyntaxType::Utf8StringInsensitiveN,
         },
+        // Reserved and unused: no access control profile class may hold this attribute
+        // and the access control engine never reads it, because `acp_targetscope`
+        // already narrows the targets of a profile. It stays defined because its UUID is
+        // allocated in the fork registry and released databases carry the schema entry;
+        // never remove or renumber it.
         SchemaAttribute {
             name: Attribute::AcpScopeFilter,
             uuid: UUID_SCHEMA_ATTR_ACP_SCOPE_FILTER,
