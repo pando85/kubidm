@@ -162,23 +162,37 @@ impl QueryServerWriteV1 {
         fields(uuid = ?msg.eventid)
     )]
     pub async fn handle_approval_sweep_event(&self, msg: ApprovalSweepEvent) {
-        let ct = duration_from_epoch_now();
-        let Ok(mut idms_prox_write) = self.idms.proxy_write(ct).await else {
-            warn!("Unable to start approval sweep, will retry later");
-            return;
-        };
-        let _ = idms_prox_write
+        let _ = self
+            .handle_approval_sweep_event_at(msg, duration_from_epoch_now())
+            .await;
+    }
+
+    /// Kubidm: the approval sweep as of `ct`. Returns the number of requests changed.
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?msg.eventid)
+    )]
+    pub(crate) async fn handle_approval_sweep_event_at(
+        &self,
+        msg: ApprovalSweepEvent,
+        ct: Duration,
+    ) -> Result<usize, OperationError> {
+        let mut idms_prox_write = self.idms.proxy_write(ct).await.inspect_err(|err| {
+            warn!(?err, "Unable to start approval sweep, will retry later");
+        })?;
+        idms_prox_write
             .qs_write
             .approval_sweep()
             .and_then(|touched| {
                 // don't need to commit a txn with no changes
                 if touched > 0 {
-                    idms_prox_write.commit()
+                    idms_prox_write.commit().map(|()| touched)
                 } else {
-                    Ok(())
+                    Ok(touched)
                 }
             })
-            .inspect_err(|err| error!(?err, "Unable to sweep approval requests"));
+            .inspect_err(|err| error!(?err, "Unable to sweep approval requests"))
     }
 
     pub(crate) async fn handle_delayedaction(&self, da_batch: &mut Vec<DelayedAction>) {

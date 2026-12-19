@@ -73,6 +73,7 @@ use kubidm_proto::{
 };
 use kubidmd_lib::{
     be::{Backend, BackendConfig, BackendWriteTransaction},
+    event::ApprovalSweepEvent,
     idm::ldap::LdapServer,
     prelude::*,
     schema::Schema,
@@ -1038,6 +1039,7 @@ pub struct CoreHandle {
     /// This stores a name for the handle, and the handle itself so we can tell which failed/succeeded at the end.
     handles: Vec<(TaskName, task::JoinHandle<()>)>,
     server_read_ref: &'static QueryServerReadV1,
+    server_write_ref: &'static QueryServerWriteV1,
     /// The WAL archive, when point-in-time recovery is enabled.
     pitr_archive: Option<Arc<PitrArchive>>,
     /// The backup metrics every backup task records into.
@@ -1098,6 +1100,16 @@ impl CoreHandle {
     #[doc(hidden)]
     pub fn query_server(&self) -> &'static QueryServer {
         self.server_read_ref.idms.query_server()
+    }
+
+    /// Kubidm: run the approval sweep (expiry and escalation of approval requests) now, as
+    /// the interval task does, but as if the time were `ct`. Returns the number of requests
+    /// changed. This exists so tests can drive the sweep without waiting for the interval.
+    #[doc(hidden)]
+    pub async fn approval_sweep_at(&self, ct: Duration) -> Result<usize, OperationError> {
+        self.server_write_ref
+            .handle_approval_sweep_event_at(ApprovalSweepEvent::new(), ct)
+            .await
     }
 
     /// Release the lock the WAL archiver holds on its WAL directory, as the operating system
@@ -1465,6 +1477,7 @@ pub async fn create_server_core(
         tx: broadcast_tx,
         handles,
         server_read_ref,
+        server_write_ref,
         pitr_archive,
         backup_metrics,
         backup_verify,

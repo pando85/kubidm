@@ -56,9 +56,40 @@ config:
     path: /data/backups/
     schedule: "00 22 * * *"
     versions: 7
-  # Raw TOML appended to the generated server.toml, for example a [http_client_address_info] section when running
-  # behind an ingress controller:
+    # Also upload every backup to an S3-compatible bucket ([online_backup.s3]). Requires onlineBackup.enabled.
+    s3:
+      enabled: false
+      bucket: ""
+      # Signing region. Defaults to the AWS SDK default chain (AWS_REGION, profile, instance metadata).
+      region: ""
+      # Custom endpoint for S3-compatible stores (MinIO, Ceph, ...). Enables path-style addressing.
+      endpoint: ""
+      # Object key prefix inside the bucket, without a leading '/'.
+      pathPrefix: ""
+      # Defaults to STANDARD.
+      storageClass: ""
+      # Secret exposed to the server as AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and (optional) AWS_SESSION_TOKEN.
+      # Leave empty to use the AWS SDK default chain instead (for example IRSA or EKS Pod Identity).
+      credentials:
+        existingSecret: ""
+        accessKeyIdKey: AWS_ACCESS_KEY_ID
+        secretAccessKeyKey: AWS_SECRET_ACCESS_KEY
+        sessionTokenKey: AWS_SESSION_TOKEN
+    # Serve the backup metrics in the Prometheus text format on GET /metrics of the HTTPS port. Requires
+    # onlineBackup.enabled.
+    metrics:
+      enabled: false
+      # Secret holding the token scrapers must send as `Authorization: Bearer <token>`, mounted read-only at
+      # /metrics-token. Without it /metrics is unauthenticated.
+      tokenSecret:
+        name: ""
+        key: token
+  # Raw TOML added to the generated server.toml, after the top-level settings and before the [online_backup] section.
+  # Put top-level keys first, then any tables, for example a [http_client_address_info] section when running behind an
+  # ingress controller:
   #   extra: |
+  #     thread_count = 4
+  #
   #     [http_client_address_info]
   #     x-forward-for = ["10.0.0.0/8"]
   extra: ""

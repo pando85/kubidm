@@ -106,4 +106,8 @@ app.kubernetes.io/component: server
 {{- if and .Values.config.fromPersistentVolume (not .Values.persistence.enabled) }}
 {{- fail "config.fromPersistentVolume requires persistence.enabled" }}
 {{- end }}
+{{- $backup := .Values.config.onlineBackup }}
+{{- if and (include "kubidm.generateConfig" .) (not $backup.enabled) (or $backup.s3.enabled $backup.metrics.enabled) }}
+{{- fail "config.onlineBackup.s3 and config.onlineBackup.metrics require config.onlineBackup.enabled" }}
+{{- end }}
 {{- end }}
