@@ -345,6 +345,7 @@ impl QueryServerWriteTransaction<'_> {
                 PartialValue::TimeBoundedMember(member),
             ));
         }
+        self.audit_grant(ident, group, &grant);
         mods.push(Modify::Present(
             Attribute::TimeBoundedMemberAttr,
             Value::TimeBoundedMember(grant),
@@ -378,6 +379,7 @@ impl QueryServerWriteTransaction<'_> {
         }
 
         security_info!(%ident, %group, %member, "revoking time bounded membership");
+        self.audit_grant_revoked(ident, group, member);
 
         self.internal_modify(
             &filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group))),

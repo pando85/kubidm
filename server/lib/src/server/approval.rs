@@ -78,7 +78,9 @@
 //! is left to do it, `kubidmd approval-policy disable` does it from the server's admin socket
 //! (`QueryServerWriteTransaction::approval_policy_disable_break_glass`).
 
+use crate::audit::AuditActor;
 use crate::idm::account::Account;
+use crate::idm::approval::ApprovalAuditAction;
 use crate::plugins::approval_gate::is_high_privilege_group;
 use crate::prelude::*;
 use crate::server::time_bounded::group_member_rights;
@@ -892,6 +894,13 @@ impl QueryServerWriteTransaction<'_> {
         self.create(&create_event)?;
         // The write is internal, so record who made it.
         info!(ident = %ident, policy = %request.name, %uuid, "approval policy created");
+        self.audit_approval(
+            Some(ident),
+            ApprovalAuditAction::PolicyCreated.as_str(),
+            Some(&request.name),
+            None,
+            None,
+        );
         self.approval_warn_duplicate_coverage(&request.name)?;
         self.approval_warn_delegated_high_privilege(&request.name)
     }
@@ -998,6 +1007,13 @@ impl QueryServerWriteTransaction<'_> {
         ]));
         self.internal_delete(&filter)?;
         info!(ident = %ident, policy = %name, "approval policy deleted");
+        self.audit_approval(
+            Some(ident),
+            ApprovalAuditAction::PolicyDeleted.as_str(),
+            Some(name),
+            None,
+            None,
+        );
         Ok(())
     }
 
@@ -1019,6 +1035,11 @@ impl QueryServerWriteTransaction<'_> {
         ]);
         self.internal_modify(&filter, &modlist)?;
         info!(ident = %ident, policy = %name, enable, "approval policy enabled state changed");
+        let action = match enable {
+            true => ApprovalAuditAction::PolicyEnabled,
+            false => ApprovalAuditAction::PolicyDisabled,
+        };
+        self.audit_approval(Some(ident), action.as_str(), Some(name), None, None);
         if enable {
             self.approval_warn_duplicate_coverage(name)?;
             self.approval_warn_delegated_high_privilege(name)?;
@@ -1376,6 +1397,13 @@ impl QueryServerWriteTransaction<'_> {
             target = %target_uuid,
             "approval request created"
         );
+        self.audit_approval(
+            Some(ident),
+            ApprovalAuditAction::RequestCreated.as_str(),
+            Some(&policy.name),
+            Some(uuid),
+            None,
+        );
         Ok(uuid)
     }
 
@@ -1578,6 +1606,13 @@ impl QueryServerWriteTransaction<'_> {
             state = %new_state,
             "approval decision recorded"
         );
+        self.audit_approval(
+            Some(ident),
+            ApprovalAuditAction::DecisionSubmitted.as_str(),
+            Some(&policy.name),
+            Some(request_uuid),
+            Some(new_state.as_str()),
+        );
         Ok(())
     }
 
@@ -1736,6 +1771,13 @@ impl QueryServerWriteTransaction<'_> {
             target = %target_uuid,
             "approval request consumed"
         );
+        self.audit_approval(
+            Some(ident),
+            "request_consumed",
+            Some(policy_name),
+            Some(request_uuid),
+            None,
+        );
         Ok(())
     }
 
@@ -1888,6 +1930,8 @@ impl QueryServerWriteTransaction<'_> {
             &operation_details,
         )?;
 
+        // Kubidm: report the member added as added by the requester.
+        self.audit_act_for(AuditActor::from_ident(ident));
         self.internal_modify_uuid(
             group,
             &ModifyList::new_append(Attribute::Member, Value::ReferN(member)),
@@ -1980,6 +2024,17 @@ impl QueryServerWriteTransaction<'_> {
                 ),
             )?;
             self.approval_cancel_open_requests(policy.get_uuid())?;
+            let policy_name = policy
+                .get_ava_single_iname(Attribute::ApprovalPolicyName)
+                .map(str::to_string)
+                .unwrap_or_else(|| policy.get_uuid().to_string());
+            self.audit_approval(
+                None,
+                ApprovalAuditAction::PolicyDisabled.as_str(),
+                Some(&policy_name),
+                None,
+                None,
+            );
             disabled.push(
                 policy
                     .get_ava_single_iname(Attribute::ApprovalPolicyName)
@@ -2043,6 +2098,13 @@ impl QueryServerWriteTransaction<'_> {
 
         self.approval_request_set_state(request_uuid, ApprovalRequestState::Cancelled)?;
         info!(ident = %ident, request = %request_uuid, "approval request cancelled");
+        self.audit_approval(
+            Some(ident),
+            ApprovalAuditAction::RequestCancelled.as_str(),
+            None,
+            Some(request_uuid),
+            None,
+        );
         Ok(())
     }
 
@@ -2064,6 +2126,13 @@ impl QueryServerWriteTransaction<'_> {
 
         self.approval_request_set_state(request_uuid, ApprovalRequestState::Expired)?;
         info!(request = %request_uuid, "approval request expired");
+        self.audit_approval(
+            None,
+            ApprovalAuditAction::RequestExpired.as_str(),
+            None,
+            Some(request_uuid),
+            None,
+        );
         Ok(true)
     }
 
@@ -2086,6 +2155,13 @@ impl QueryServerWriteTransaction<'_> {
         }
 
         self.approval_request_set_escalated(request_uuid)?;
+        self.audit_approval(
+            None,
+            ApprovalAuditAction::RequestEscalated.as_str(),
+            None,
+            Some(request_uuid),
+            None,
+        );
         Ok(true)
     }
 
@@ -2121,6 +2197,13 @@ impl QueryServerWriteTransaction<'_> {
                 Err((request_uuid, err)) => {
                     warn!(?err, %request_uuid, "expiring malformed approval request");
                     self.approval_request_set_state(request_uuid, ApprovalRequestState::Expired)?;
+                    self.audit_approval(
+                        None,
+                        ApprovalAuditAction::RequestExpired.as_str(),
+                        None,
+                        Some(request_uuid),
+                        None,
+                    );
                     changed += 1;
                     continue;
                 }
@@ -2147,11 +2230,26 @@ impl QueryServerWriteTransaction<'_> {
                 _ => None,
             };
 
+            let policy = resolved.policy.as_ref().map(|policy| policy.name.as_str());
             if let Some(state) = new_state {
                 self.approval_request_set_state(request_uuid, state)?;
+                self.audit_approval(
+                    None,
+                    "request_state_changed",
+                    policy,
+                    Some(request_uuid),
+                    Some(state.as_str()),
+                );
                 changed += 1;
             } else if approval_escalation_due(&resolved, now) {
                 self.approval_request_set_escalated(request_uuid)?;
+                self.audit_approval(
+                    None,
+                    ApprovalAuditAction::RequestEscalated.as_str(),
+                    policy,
+                    Some(request_uuid),
+                    None,
+                );
                 changed += 1;
             }
         }

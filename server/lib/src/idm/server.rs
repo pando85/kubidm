@@ -1,6 +1,9 @@
 use super::ldap::{LdapBoundToken, LdapSession};
 use crate::{
-    audit::{AuditEvent, AuditEventType, AuditOutcome, AuditReceiver, AuditSender, AuthMethod},
+    audit::{
+        AuditEvent, AuditEventType, AuditOutcome, AuditReceiver, AuditSender, AuditTarget,
+        AuthMethod, TargetKind,
+    },
     credential::{softlock::CredSoftLock, Credential},
     idm::{
         account::Account,
@@ -284,6 +287,12 @@ impl IdmServer {
     #[doc(hidden)]
     pub fn query_server(&self) -> &QueryServer {
         &self.qs
+    }
+
+    /// Kubidm: the audit event stream of the server, for events raised outside of a
+    /// transaction (backups, admin socket maintenance).
+    pub fn audit(&self) -> &AuditSender {
+        self.qs.audit()
     }
 
     /// Kubidm: the health and readiness tracker of the query server.
@@ -1860,9 +1869,42 @@ impl IdmServerProxyReadTransaction<'_> {
             .map_err(|e| {
                 admin_error!("Failed to start radius auth token {:?}", e);
                 e
-            })?;
+            })
+            .and_then(|account| account.to_radiusauthtoken(ct));
+        // Kubidm: the RADIUS server read the credential of the account to authenticate it.
+        self.audit_radius_token(rate, account.as_ref().err(), ct);
+        account
+    }
 
-        account.to_radiusauthtoken(ct)
+    /// Kubidm: report the RADIUS credential read of `rate`, which failed with `err` if any.
+    /// The RADIUS server checks the credential itself: this is not the result of the
+    /// authentication.
+    fn audit_radius_token(
+        &self,
+        rate: &RadiusAuthTokenEvent,
+        err: Option<&OperationError>,
+        ct: Duration,
+    ) {
+        let outcome = match err {
+            None => AuditOutcome::Success,
+            Some(OperationError::AccessDenied) => AuditOutcome::Denied,
+            Some(_) => AuditOutcome::Failure,
+        };
+        let mut event = AuditEvent::new(AuditEventType::RadiusAuth, outcome, ct)
+            .with_ident(&rate.ident)
+            .with_target(AuditTarget {
+                kind: TargetKind::Account,
+                uuid: Some(rate.target),
+                name: None,
+            });
+        if let Some(err) = err {
+            event = event.with_reason(match err {
+                OperationError::AccessDenied => "access denied",
+                OperationError::NoMatchingEntries => "unknown account",
+                _ => "the account has no valid radius credential",
+            });
+        }
+        self.qs_read.audit().emit(event);
     }
 
     pub fn get_unixusertoken(
@@ -4744,5 +4786,132 @@ mod tests {
         _idms_delayed: &mut IdmServerDelayed,
     ) {
         idm_fallback_auth_fixture(idms, _idms_delayed, true, Some(false), Some(())).await;
+    }
+
+    #[idm_test(audit = 1)]
+    async fn test_idm_audit_entry_lifecycle_and_denial(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+        idms_audit: &mut IdmServerAudit,
+    ) {
+        use crate::audit::{ActorKind, AuditEventType, AuditOutcome, TargetKind};
+        let ct = Duration::from_secs(TEST_CURRENT_TIME);
+        let group_uuid = Uuid::new_v4();
+
+        // Internal writes of the server are not reported.
+        let mut idms_write = idms.proxy_write(ct).await.unwrap();
+        idms_write
+            .qs_write
+            .internal_create(vec![
+                E_TESTPERSON_1.clone(),
+                entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (Attribute::Class, EntryClass::Group.to_value()),
+                    (Attribute::Name, Value::new_iname("audit_group")),
+                    (Attribute::Uuid, Value::Uuid(group_uuid))
+                ),
+            ])
+            .expect("Failed to create the test entries");
+        idms_write.commit().expect("Must not fail");
+        assert!(idms_audit
+            .next_event_of(AuditEventType::EntryCreated)
+            .is_none());
+
+        // An administrator adds a member: reported with the group and member uuids.
+        let mut idms_write = idms.proxy_write(ct).await.unwrap();
+        let idm_admin = idms_write
+            .qs_write
+            .internal_search_uuid(UUID_IDM_ADMIN)
+            .expect("No idm_admin");
+        let add = ModifyEvent::new_impersonate_entry(
+            idm_admin,
+            filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group_uuid))),
+            ModifyList::new_append(Attribute::Member, Value::ReferN(UUID_TESTPERSON_1)),
+        );
+        idms_write
+            .qs_write
+            .modify(&add)
+            .expect("Failed to add the member");
+
+        // A person can not set the expiry of their own account: denied now, whatever
+        // becomes of the transaction, and the attempted values are not part of the event.
+        let testperson = idms_write
+            .qs_write
+            .internal_search_uuid(UUID_TESTPERSON_1)
+            .expect("No testperson");
+        let change = ModifyEvent::new_impersonate_entry(
+            testperson,
+            filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(UUID_TESTPERSON_1))),
+            ModifyList::new_purge_and_set(
+                Attribute::Description,
+                Value::new_utf8s("audit secret description"),
+            ),
+        );
+        assert_eq!(
+            idms_write.qs_write.modify(&change),
+            Err(OperationError::AccessDenied)
+        );
+        let denied = idms_audit
+            .next_event_of(AuditEventType::AccessDenied)
+            .expect("No denial audited");
+        assert_eq!(denied.outcome, AuditOutcome::Denied);
+        assert_eq!(denied.details.action.as_deref(), Some("modify"));
+        assert_eq!(
+            denied.actor.as_ref().map(|actor| (actor.kind, actor.uuid)),
+            Some((ActorKind::Person, UUID_TESTPERSON_1))
+        );
+        assert_eq!(
+            denied.target.as_ref().and_then(|target| target.uuid),
+            Some(UUID_TESTPERSON_1)
+        );
+        let json = denied.to_json().expect("serialise");
+        assert!(!json.contains("audit secret description"));
+
+        // The change is reported once committed.
+        assert!(idms_audit
+            .next_event_of(AuditEventType::GroupMemberAdded)
+            .is_none());
+        idms_write.commit().expect("Must not fail");
+        let added = idms_audit
+            .next_event_of(AuditEventType::GroupMemberAdded)
+            .expect("No member addition audited");
+        assert_eq!(
+            added
+                .target
+                .as_ref()
+                .map(|target| (target.kind, target.uuid)),
+            Some((TargetKind::Group, Some(group_uuid)))
+        );
+        assert_eq!(
+            added.actor.as_ref().map(|actor| actor.uuid),
+            Some(UUID_IDM_ADMIN)
+        );
+        assert_eq!(
+            added.details.members_added,
+            Some(std::collections::BTreeSet::from([UUID_TESTPERSON_1]))
+        );
+
+        // Deleting the group is reported for the group only.
+        let mut idms_write = idms.proxy_write(ct).await.unwrap();
+        let idm_admin = idms_write
+            .qs_write
+            .internal_search_uuid(UUID_IDM_ADMIN)
+            .expect("No idm_admin");
+        let delete = DeleteEvent::new_impersonate_entry(
+            idm_admin,
+            filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group_uuid))),
+        );
+        idms_write
+            .qs_write
+            .delete(&delete)
+            .expect("Failed to delete");
+        idms_write.commit().expect("Must not fail");
+        let deleted = idms_audit
+            .next_event_of(AuditEventType::EntryDeleted)
+            .expect("No deletion audited");
+        assert_eq!(
+            deleted.target.as_ref().and_then(|target| target.uuid),
+            Some(group_uuid)
+        );
     }
 }
