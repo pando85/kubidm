@@ -6,20 +6,29 @@
 >
 > Our focus is on:
 >
-> - **Modern distributed operations**: machine-readable, idempotent lifecycle, replication, recovery, and maintenance primitives designed for external reconciliation rather than human-only runbooks.
-> - **Cloud-native and Kubernetes-friendly operations**: including modern deployment patterns, object-store backups, health and capability interfaces, and tighter Kubernetes integration.
+> - **Modern distributed operations**: machine-readable, idempotent lifecycle, replication, recovery, and maintenance
+>   primitives designed for external reconciliation rather than human-only runbooks.
+> - **Cloud-native and Kubernetes-friendly operations**: including modern deployment patterns, object-store backups,
+>   health and capability interfaces, and tighter Kubernetes integration.
 > - **Enterprise-ready Workforce IAM**: extending the platform toward the requirements of larger production deployments.
 >
-> We also embrace contemporary development practices, including LLM-assisted workflows and tooling that support faster iteration. These are development methods rather than a runtime requirement or product architecture dependency.
+> We also embrace contemporary development practices, including LLM-assisted workflows and tooling that support faster
+> iteration. These are development methods rather than a runtime requirement or product architecture dependency.
 >
-> This fork reflects a different roadmap, not a lack of appreciation for upstream. We are grateful to the original maintainers for building and sustaining Kanidm, and this work would not exist without that foundation.
+> This fork reflects a different roadmap, not a lack of appreciation for upstream. We are grateful to the original
+> maintainers for building and sustaining Kanidm, and this work would not exist without that foundation.
 >
-> If you are using this fork, please report bugs, request features, and seek support through this repository and its associated community channels. As our implementation and priorities differ from upstream, fork-specific issues are best handled here rather than in the upstream Kanidm project. We aim to respond to feedback as quickly as possible and to keep our release cycle fast so fixes and improvements can reach users sooner.
+> If you are using this fork, please report bugs, request features, and seek support through this repository and its
+> associated community channels. As our implementation and priorities differ from upstream, fork-specific issues are
+> best handled here rather than in the upstream Kanidm project. We aim to respond to feedback as quickly as possible and
+> to keep our release cycle fast so fixes and improvements can reach users sooner.
 >
 > **Already running Kanidm 1.12?** Change the container image to `ghcr.io/pando85/kubidmd` and keep your data,
-> configuration and clients. See [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
+> configuration and clients. See
+> [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
 >
-> **Special thanks to** [@firstyear](https://github.com/firstyear) and [@yaleman](https://github.com/yaleman) for creating and maintaining Kanidm.
+> **Special thanks to** [@firstyear](https://github.com/firstyear) and [@yaleman](https://github.com/yaleman) for
+> creating and maintaining Kanidm.
 
 <img src="artwork/brand/horizontal.svg" alt="Kubidm" width="420">
 
@@ -37,6 +46,53 @@ automation-friendly operational interfaces. This allows Kubidm to support small 
 and all the way to the largest enterprise needs.
 
 If you want to host your own authentication service, then Kubidm is for you!
+
+## Features at a glance
+
+How Kubidm compares with upstream Kanidm 1.12, the project it is forked from.
+
+✅ Available · 🛠️ Coming soon (see the [roadmap](ROADMAP.md)) · ❌ Not available · — Not applicable
+
+| Feature                                                                                   | Kubidm | Kanidm |
+| ----------------------------------------------------------------------------------------- | :----: | :----: |
+| **Sign-in and credentials**                                                               |        |        |
+| Passkeys, authenticator app codes (TOTP) and password policies                            |   ✅   |   ✅   |
+| Single sign-on for your apps with OAuth2 and OpenID Connect                               |   ✅   |   ✅   |
+| Self-service web portal: your apps, profile and credentials in one place                  |   ✅   |   ✅   |
+| Guided, mascot-led sign-in and credentials setup (experimental, see below)                |   ✅   |   ❌   |
+| Per-app sign-in rules: credential strength, network, time of day, with a report-only mode |   ✅   |   ❌   |
+| Sign in through an external OpenID Connect provider such as Entra ID, Okta or Google      |   ✅   |   ❌   |
+| Stronger tokens: sender-constrained (DPoP), and sign-in context (acr/amr) for apps        |   🛠️   |   ❌   |
+| **Access control and governance**                                                         |        |        |
+| Delegated administration: let a helpdesk manage only its own users                        |   ✅   |   ❌   |
+| Approval workflows for sensitive group changes                                            |   ✅   |   ❌   |
+| Time-limited group membership that ends on its own                                        |   ✅   |   ❌   |
+| Step-up re-authentication and time windows on individual admin permissions                |   ✅   |   ❌   |
+| Rule-based dynamic groups that keep their members up to date                              |   ✅   |   ❌   |
+| Just-in-time admin access and access reviews                                              |   🛠️   |   ❌   |
+| Shared Signals (CAEP/RISC): tell connected apps at once when access is revoked            |   🛠️   |   ❌   |
+| **Provisioning and integrations**                                                         |        |        |
+| Linux and Unix login (PAM/NSS) with offline sign-in, plus SSH key distribution            |   ✅   |   ✅   |
+| RADIUS for Wi-Fi and VPN, and read-only LDAP for legacy apps                              |   ✅   |   ✅   |
+| Full command-line tooling and a Python SDK                                                |   ✅   |   ✅   |
+| Automatic account provisioning to SaaS apps with outbound SCIM                            |   ✅   |   ❌   |
+| Fine-grained app authorization with OpenFGA, kept in sync through SCIM                    |   ✅   |   ❌   |
+| Kubernetes and GitHub workload identity federation                                        |   🛠️   |   ❌   |
+| **Operations and reliability**                                                            |        |        |
+| Multi-node replication for high availability                                              |   ✅   |   ✅   |
+| Encrypted backups to S3 with point-in-time recovery                                       |   ✅   |   ❌   |
+| Maintenance mode, health and replication-aware readiness checks, and Prometheus metrics   |   ✅   |   ❌   |
+| Audit event stream to your SIEM: JSON, OpenTelemetry or webhook                           |   ✅   |   ❌   |
+| **Deployment**                                                                            |        |        |
+| Drop-in upgrade from Kanidm 1.12: swap the container image, keep your data and config     |   ✅   |   —    |
+| Helm chart for Kubernetes                                                                 |   ✅   |   ❌   |
+| Multi-arch container images (amd64 and arm64)                                             |   🛠️   |   ✅   |
+
+No SAML, by design: Kubidm is OpenID Connect only.
+
+The guided, mascot-led sign-in and credentials experience is experimental and off by default. Turn it on with
+`KUBIDM_GUIDED_UI=subtle` or `KUBIDM_GUIDED_UI=full`. It changes how the web UI looks and explains each step, not how
+authentication works. See [Guided Web UI](https://pando85.github.io/kubidm/master/guided_web_ui.html).
 
 ## Operational Direction
 
@@ -109,9 +165,9 @@ Alternately you can open a new [GitHub discussion].
 
 ## What does Kubidm mean?
 
-Kubidm is a portmanteau of 'Kubi' and 'idm'. Kubi refers to Kubernetes, reflecting this fork's focus on cloud-native
-and Kubernetes-friendly operations. Identity management is often abbreviated to 'idm', and is a common industry term
-for authentication providers.
+Kubidm is a portmanteau of 'Kubi' and 'idm'. Kubi refers to Kubernetes, reflecting this fork's focus on cloud-native and
+Kubernetes-friendly operations. Identity management is often abbreviated to 'idm', and is a common industry term for
+authentication providers.
 
 Kubidm is pronounced as "koo - bee - dee - em".
 
