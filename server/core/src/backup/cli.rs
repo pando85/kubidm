@@ -19,7 +19,9 @@ use kubidm_proto::{
     internal::OperationError,
 };
 use kubidmd_lib::{
+    audit::{AuditActor, AuditEvent, AuditEventType, AuditMetrics, AuditOutcome, AuditTarget},
     be::{BackendTransaction, BackupStructuralReport},
+    prelude::duration_from_epoch_now,
     schema::Schema,
 };
 use time::format_description::well_known::Rfc3339;
@@ -37,7 +39,7 @@ use super::{
     verify_backup_output_async, write_verified_local_backup_async, BackupEncryptor,
     BackupVerifyError, S3BackupError, S3ClientWrapper,
 };
-use crate::{config::Configuration, setup_backend};
+use crate::{audit::AuditDispatcher, config::Configuration, setup_backend};
 
 /// Take an offline backup of the database described by `config` into `dst_path`, or to
 /// stdout without a path. The backup uses the compression and the client-side encryption
@@ -316,6 +318,45 @@ impl RestoreStatus {
             RestoreStatus::AbandonedHistoryNotRecorded => 3,
         }
     }
+}
+
+/// Kubidm: report a restore of the database of `config` (`method` is `file`, `s3` or
+/// `pitr`) as a `restore.completed` audit event. `restored` is how it ended, `None` when
+/// the database was not restored. The server is stopped while it restores, so the event
+/// goes through short-lived sinks of `config`, which deliver it before this returns.
+pub async fn audit_restore(config: &Configuration, method: &str, restored: Option<RestoreStatus>) {
+    let mut dispatcher = match AuditDispatcher::start(
+        &config.audit,
+        config.otel_grpc_endpoint.as_deref(),
+        Arc::new(AuditMetrics::default()),
+    ) {
+        Ok(dispatcher) => dispatcher,
+        Err(err) => {
+            warn!(%err, "Unable to report the restore to the audit event sinks");
+            return;
+        }
+    };
+    let outcome = match restored {
+        Some(_) => AuditOutcome::Success,
+        None => AuditOutcome::Failure,
+    };
+    let mut event = AuditEvent::new(
+        AuditEventType::RestoreCompleted,
+        outcome,
+        duration_from_epoch_now(),
+    )
+    .with_actor(AuditActor::internal())
+    .with_target(AuditTarget::system());
+    if restored.is_none() {
+        event = event.with_reason("the database was not restored");
+    }
+    let extra = &mut event.details_mut().extra;
+    extra.insert("method".to_string(), method.to_string());
+    if let Some(status) = restored {
+        extra.insert("status".to_string(), format!("{status:?}"));
+    }
+    dispatcher.dispatch(event);
+    dispatcher.shutdown().await;
 }
 
 /// Restore the backup at `dst_path` into the database described by `config`, the

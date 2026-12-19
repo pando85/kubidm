@@ -35,6 +35,7 @@ impl QueryServerWriteTransaction<'_> {
                 e
             })?;
         if !op_allow {
+            self.audit_access_denied(&ce.ident, "create", candidates.iter());
             return Err(OperationError::AccessDenied);
         }
 
@@ -185,6 +186,7 @@ impl QueryServerWriteTransaction<'_> {
         );
 
         // We are complete, finalise logging and return
+        self.audit_created(&ce.ident, &commit_cand);
 
         if ce.ident.is_internal() {
             trace!("Create operation success");
