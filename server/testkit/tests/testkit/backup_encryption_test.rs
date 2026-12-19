@@ -463,6 +463,7 @@ fn test_encrypted_s3_backup_verify_and_restore() {
             &config_with_encryption(&restored_db, encryption.clone()),
             s3_config.clone(),
             &key,
+            false,
         )
         .await
         .expect("Restore of the encrypted S3 backup failed");
@@ -486,7 +487,7 @@ fn test_encrypted_s3_backup_verify_and_restore() {
             "verify-s3 must fail without the key"
         );
         assert!(
-            restore_s3_database(&config_with_db(&no_key_db), s3_config.clone(), &key)
+            restore_s3_database(&config_with_db(&no_key_db), s3_config.clone(), &key, false)
                 .await
                 .is_err(),
             "restore-s3 must fail without the key"
@@ -507,7 +508,7 @@ fn test_encrypted_s3_backup_verify_and_restore() {
             "verify-s3 must fail with a wrong passphrase"
         );
         assert!(
-            restore_s3_database(&wrong_config, s3_config.clone(), &key)
+            restore_s3_database(&wrong_config, s3_config.clone(), &key, false)
                 .await
                 .is_err(),
             "restore-s3 must fail with a wrong passphrase"
@@ -556,7 +557,7 @@ fn test_encrypted_s3_backup_verify_and_restore() {
             "verify-s3 must refuse a plain artifact under an encrypted name"
         );
         assert!(
-            restore_s3_database(&swapped_config, s3_config.clone(), swapped_key)
+            restore_s3_database(&swapped_config, s3_config.clone(), swapped_key, false)
                 .await
                 .is_err(),
             "restore-s3 must refuse a plain artifact under an encrypted name"
@@ -590,7 +591,7 @@ fn test_encrypted_s3_backup_verify_and_restore() {
             "verify-s3 must refuse an older backup stored under a newer key"
         );
         assert!(
-            restore_s3_database(&replayed_config, s3_config.clone(), replayed_key)
+            restore_s3_database(&replayed_config, s3_config.clone(), replayed_key, false)
                 .await
                 .is_err(),
             "restore-s3 must refuse an older backup stored under a newer key"

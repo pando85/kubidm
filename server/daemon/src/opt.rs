@@ -14,6 +14,12 @@ struct RestoreOpt {
     #[clap(value_parser)]
     /// Restore from this path. Should be created with "backup".
     path: PathBuf,
+
+    /// With backup encryption enabled, restore a backup that is not encrypted, such as one
+    /// taken before encryption was enabled. Such a backup is not authenticated by the
+    /// encryption key, so only use this for a backup you trust.
+    #[clap(long)]
+    allow_unencrypted: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, clap::ValueEnum)]
@@ -59,6 +65,12 @@ struct RestoreS3Opt {
     /// Override the endpoint of the selected S3 location, for S3-compatible services.
     #[clap(long)]
     endpoint: Option<String>,
+
+    /// With backup encryption enabled, restore a backup that is not encrypted, such as one
+    /// taken before encryption was enabled. Such a backup is not authenticated by the
+    /// encryption key, so only use this for a backup you trust.
+    #[clap(long)]
+    allow_unencrypted: bool,
 }
 
 #[derive(Debug, Args)]
@@ -136,6 +148,12 @@ struct PitrRecoverOpt {
     /// [online_backup.wal_archive.s3.replication]), instead of the primary bucket.
     #[clap(long, value_name = "NAME")]
     region: Option<String>,
+
+    /// With backup encryption enabled, use a base backup or WAL segments that are not
+    /// encrypted, such as ones written before encryption was enabled. They are not
+    /// authenticated by the encryption key, so only use this for an archive you trust.
+    #[clap(long)]
+    allow_unencrypted: bool,
 }
 
 #[derive(Debug, Args)]

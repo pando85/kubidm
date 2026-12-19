@@ -112,9 +112,14 @@ fn test_s3_backup_retention_verify_and_restore() {
 
         // d. restore-s3 into an empty database yields a functional server with the state.
         let restored_db = workdir.path().join("restored.db");
-        restore_s3_database(&config_with_db(&restored_db), s3_config.clone(), &newest)
-            .await
-            .expect("Restore from S3 failed");
+        restore_s3_database(
+            &config_with_db(&restored_db),
+            s3_config.clone(),
+            &newest,
+            false,
+        )
+        .await
+        .expect("Restore from S3 failed");
         assert!(restored_db.exists(), "Restore did not create the database");
 
         let mut env = start_server(&restored_db).await;
@@ -157,7 +162,8 @@ fn test_s3_backup_retention_verify_and_restore() {
             restore_s3_database(
                 &config_with_db(&corrupt_target_db),
                 s3_config.clone(),
-                &newest
+                &newest,
+                false
             )
             .await
             .is_err(),

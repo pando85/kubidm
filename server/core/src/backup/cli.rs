@@ -363,12 +363,15 @@ pub async fn audit_restore(config: &Configuration, method: &str, restored: Optio
 /// Restore the backup at `dst_path` into the database described by `config`, the
 /// `database restore` command. Fails when the database was not restored, or when it was
 /// restored but could not be reindexed, which the error log reports as a changed database.
+/// With encryption enabled, a plain backup is refused unless `allow_unencrypted` is set.
 pub async fn restore_server_core(
     config: &Configuration,
     dst_path: &Path,
+    allow_unencrypted: bool,
 ) -> Result<RestoreStatus, OperationError> {
     let _wal_lock = lock_wal_dir_for_restore(config).await?;
-    let committed = restore_and_replay_commit(config, dst_path, Vec::new()).await?;
+    let committed =
+        restore_and_replay_commit(config, dst_path, Vec::new(), allow_unencrypted).await?;
     finish_restore(config, committed).await
 }
 
@@ -689,11 +692,13 @@ pub(crate) async fn fetch_s3_backup_into(
 /// Restore the backup stored under `key` in S3 into the database described by `config`.
 /// The artifact is downloaded, its SHA-256 is checked against the metadata sidecar, and it
 /// is then restored through `restore_database`. The database is not touched when the
-/// download or the checksum check fails.
+/// download or the checksum check fails. With encryption enabled, a plain backup is
+/// refused unless `allow_unencrypted` is set.
 pub async fn restore_s3_database(
     config: &Configuration,
     s3_config: S3Config,
     key: &str,
+    allow_unencrypted: bool,
 ) -> Result<RestoreStatus, OperationError> {
     let _wal_lock = lock_wal_dir_for_restore(config).await?;
     let fetched = fetch_s3_backup(s3_config, key).await.map_err(|err| {
@@ -706,7 +711,8 @@ pub async fn restore_s3_database(
         fetched.metadata.size_bytes, fetched.metadata.checksum_sha256
     );
 
-    let committed = restore_and_replay_commit(config, &fetched.path, Vec::new()).await?;
+    let committed =
+        restore_and_replay_commit(config, &fetched.path, Vec::new(), allow_unencrypted).await?;
     // Remove the downloaded artifact.
     drop(fetched);
     finish_restore(config, committed).await

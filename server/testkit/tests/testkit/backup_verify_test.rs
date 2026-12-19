@@ -238,7 +238,7 @@ fn test_backup_restore_leaves_the_runtime_free() {
 
         let restored_db = workdir.path().join("restored.db");
         let config = config_with_db(&restored_db);
-        let status = assert_runtime_stays_free(restore_server_core(&config, &backup))
+        let status = assert_runtime_stays_free(restore_server_core(&config, &backup, false))
             .await
             .expect("Restore failed");
         assert_eq!(status, RestoreStatus::Complete);
