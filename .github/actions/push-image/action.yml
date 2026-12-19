@@ -30,8 +30,9 @@ runs:
   steps:
     - name: Set up ORAS
       uses: oras-project/setup-oras@v2
+    # sigstore/cosign-installer publishes no floating major tag (no `v4`), only full versions.
     - name: Install cosign
-      uses: sigstore/cosign-installer@v4
+      uses: sigstore/cosign-installer@v4.1.4
     # Docker won't directly import OCI images and keep their multi-arch features, but ORAS will:
     # https://oras.land/docs/commands/oras_copy
     - name: Push image
