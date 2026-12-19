@@ -28,6 +28,9 @@ one-way. See [Migrating from Kanidm](https://pando85.github.io/kubidm/master/mig
 - With backup encryption enabled, restoring plain (unencrypted) base backups or WAL segments needs `--allow-unencrypted`
 - Approval policy approvers and backup approvers must be high privilege (members of `idm_high_privilege`); policies
   whose approvers are not accept no new requests until they are
+- Release candidates are development builds, like `devel` images: the database carries the development taint and each
+  start re-runs the 1.13 domain migration, so stable 1.13.0 still applies upstream's final 1.13 migrations. Replication
+  needs every node on the same kind of build: upgrade all nodes together
 
 ### Added
 

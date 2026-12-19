@@ -64,6 +64,9 @@ Before upgrading you should review [our upgrade documentation] and the [support 
   WAL segments needs `--allow-unencrypted`.
 - **Approvers must be high privilege.** Approval policy approvers and backup approvers must be members of
   `idm_high_privilege`; a policy whose approvers are not accepts no new requests until they are.
+- **Release candidates are development builds.** Like the `devel` images, a release candidate marks the database with
+  the development taint and re-runs the 1.13 domain migration at every start, so that stable 1.13.0 still applies
+  upstream's final 1.13 migrations. Replication needs every node on the same kind of build: upgrade all nodes together.
 - Fork-only built-in entries, schema and access controls use project-allocated UUIDs and syntax IDs that never collide
   with upstream. Databases from earlier Kubidm pre-releases are not supported; discard them.
 
