@@ -8,7 +8,7 @@ use core::fmt::Display;
 use kubidm_client::KubidmClient;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
-use serde::{Deserialize, Serialize};
+use serde::{de::IntoDeserializer, Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 /// A serialisable state representing the content of a kubidm database and potential
 /// test content that can be created and modified.
@@ -156,23 +156,31 @@ pub enum GroupName {
     RolePeopleGroupAdmin,
 }
 
+impl GroupName {
+    /// The name of the group in Kubidm, which is also its serialized form.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            GroupName::RolePeopleSelfSetPassword => "role_people_self_set_password",
+            GroupName::RolePeoplePiiReader => "role_people_pii_reader",
+            GroupName::RolePeopleSelfMailWrite => "role_people_self_mail_write",
+            GroupName::RolePeopleSelfReadProfile => "role_people_self_read_profile",
+            GroupName::RolePeopleSelfReadMemberOf => "role_people_self_read_member_of",
+            GroupName::RolePeopleGroupAdmin => "role_people_group_admin",
+        }
+    }
+}
+
 impl Display for GroupName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{}",
-            toml::to_string(self)
-                .expect("Failed to parse group name as string")
-                .trim_matches('"')
-        )
+        f.write_str(self.as_str())
     }
 }
 
 impl TryFrom<&String> for GroupName {
-    type Error = toml::de::Error;
+    type Error = serde::de::value::Error;
 
     fn try_from(value: &String) -> Result<Self, Self::Error> {
-        toml::from_str(&format!("\"{value}\""))
+        GroupName::deserialize(value.as_str().into_deserializer())
     }
 }
 
@@ -195,6 +203,27 @@ mod test {
             assert_eq!(parsed_group_name, name);
             dbg!(str);
         }
+    }
+
+    #[test]
+    fn test_group_name_matches_serde() {
+        let group_names = [
+            GroupName::RolePeopleSelfSetPassword,
+            GroupName::RolePeoplePiiReader,
+            GroupName::RolePeopleSelfMailWrite,
+            GroupName::RolePeopleSelfReadProfile,
+            GroupName::RolePeopleSelfReadMemberOf,
+            GroupName::RolePeopleGroupAdmin,
+        ];
+        for name in group_names {
+            let serialized = serde_json::to_string(&name).expect("Failed to serialize group name");
+            assert_eq!(serialized, format!("\"{name}\""));
+        }
+    }
+
+    #[test]
+    fn test_group_name_from_str_rejects_unknown() {
+        assert!(GroupName::try_from(&"idm_admins".to_string()).is_err());
     }
 
     #[test]
