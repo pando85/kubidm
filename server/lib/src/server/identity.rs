@@ -288,6 +288,15 @@ impl Identity {
         new
     }
 
+    /// Kubidm: this identity as it would be right after re-authenticating at `now`: a
+    /// privileged (read-write) session, last verified at `now`. Used to tell whether
+    /// re-authentication would allow a request, see `server::authorization`.
+    pub fn project_reauthenticated(&self, now: OffsetDateTime) -> Self {
+        let mut new = self.project_with_scope(AccessScope::ReadWrite);
+        new.last_verified_at = Some(now);
+        new
+    }
+
     pub fn get_session_id(&self) -> Uuid {
         self.session_id
     }

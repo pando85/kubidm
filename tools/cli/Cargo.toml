@@ -24,7 +24,7 @@ dev-oauth2-device-flow = []
 [lib]
 name = "kubidm_cli"
 path = "src/cli/lib.rs"
-test = false
+test = true
 doctest = false
 
 [[bin]]

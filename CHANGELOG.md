@@ -35,6 +35,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control
   plane
+- Access control profiles enforce `acp_reauth_max_age`: a profile only applies to a privileged session that
+  authenticated at most that many seconds ago. It was rejected when the profile was loaded
+- Access control admins can manage the step-up (`acp_require_reauth`, `acp_reauth_max_age`) and time restriction
+  attributes of access control profiles (Kubidm extension level 2), and set them on the built-in profiles except
+  `idm_acp_acp_manage`
 - Structured audit events (`[audit]` in `server.toml`): authentication, session and credential events as versioned JSON,
   sent to the server log, a rotating JSON lines file or stdout, OpenTelemetry logs and an HTTP webhook (NDJSON, Splunk
   HEC, Loki, Elasticsearch bulk), with `kubidm_audit_events_{emitted,dropped,failed}_total` metrics
@@ -77,6 +82,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   too
 - Online backup: a backup that fails because an entry in the database can not be loaded reports
   `DB0005BackupEntrySemanticInvalid` with the entry id instead of `InvalidState`
+- Temporary group membership: an expired grant stops applying within about a second. It kept working until the next
+  purge, up to 10 minutes later
+- `acp_scope_filter` is documented as reserved: it has no effect and can not be set
 - Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state is
   refused with 400
 - `kubidm system approval`: failures exit non-zero; `policy create` refuses an invalid approver, backup approver or

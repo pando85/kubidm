@@ -86,6 +86,7 @@ impl AccessControlSearch {
                 require_reauth: false,
                 time_restriction_start: None,
                 time_restriction_end: None,
+                reauth_max_age: None,
             },
             attrs,
         }
@@ -119,6 +120,7 @@ impl AccessControlSearch {
                 require_reauth: false,
                 time_restriction_start,
                 time_restriction_end,
+                reauth_max_age: None,
             },
             attrs,
         }
@@ -158,6 +160,7 @@ impl AccessControlSearch {
                 require_reauth: false,
                 time_restriction_start: None,
                 time_restriction_end: None,
+                reauth_max_age: None,
             },
             attrs: attrs.split_whitespace().map(Attribute::from).collect(),
         }
@@ -215,6 +218,7 @@ impl AccessControlDelete {
                 require_reauth: false,
                 time_restriction_start: None,
                 time_restriction_end: None,
+                reauth_max_age: None,
             },
         }
     }
@@ -232,6 +236,7 @@ impl AccessControlDelete {
                 require_reauth: false,
                 time_restriction_start: None,
                 time_restriction_end: None,
+                reauth_max_age: None,
             },
         }
     }
@@ -325,6 +330,7 @@ impl AccessControlCreate {
                 require_reauth: false,
                 time_restriction_start: None,
                 time_restriction_end: None,
+                reauth_max_age: None,
             },
             classes: classes.split_whitespace().map(AttrString::from).collect(),
             attrs: attrs.split_whitespace().map(Attribute::from).collect(),
@@ -350,6 +356,7 @@ impl AccessControlCreate {
                 require_reauth: false,
                 time_restriction_start: None,
                 time_restriction_end: None,
+                reauth_max_age: None,
             },
             classes: classes.split_whitespace().map(AttrString::from).collect(),
             attrs: attrs.split_whitespace().map(Attribute::from).collect(),
@@ -453,6 +460,7 @@ impl AccessControlModify {
                 require_reauth: false,
                 time_restriction_start: None,
                 time_restriction_end: None,
+                reauth_max_age: None,
             },
             pres_classes: pres_classes
                 .split_whitespace()
@@ -488,6 +496,7 @@ impl AccessControlModify {
                 require_reauth: false,
                 time_restriction_start: None,
                 time_restriction_end: None,
+                reauth_max_age: None,
             },
             pres_classes: pres_classes
                 .split_whitespace()
@@ -554,6 +563,10 @@ pub struct AccessControlProfile {
     pub require_reauth: bool,
     pub time_restriction_start: Option<time::OffsetDateTime>,
     pub time_restriction_end: Option<time::OffsetDateTime>,
+    /// Kubidm: `acp_reauth_max_age`. When set, the profile only applies to a privileged
+    /// (read-write) session that last authenticated at most this many seconds ago, see
+    /// `utils::check_reauth_max_age`. This implies `require_reauth`.
+    pub reauth_max_age: Option<u32>,
 }
 
 impl AccessControlProfile {
@@ -813,15 +826,27 @@ impl AccessControlProfile {
             .get_ava_single_bool(Attribute::AcpRequireReauth)
             .unwrap_or(false);
 
-        // A maximum session age for step-up is not implemented. Reject it rather than
-        // silently ignoring a restriction the administrator asked for.
-        if value.attribute_pres(Attribute::AcpReauthMaxAge) {
-            admin_error!(?name, "{} is unsupported", Attribute::AcpReauthMaxAge);
-            return Err(OperationError::InvalidAcpState(format!(
-                "{} is unsupported",
-                Attribute::AcpReauthMaxAge
-            )));
-        }
+        // Kubidm: the maximum age of the session's last authentication. A value that can
+        // not be read is an error rather than ignored, which would widen the access.
+        let reauth_max_age = if value.attribute_pres(Attribute::AcpReauthMaxAge) {
+            Some(
+                value
+                    .get_ava_single_uint32(Attribute::AcpReauthMaxAge)
+                    .ok_or_else(|| {
+                        admin_error!(
+                            ?name,
+                            "{} is not a single uint32",
+                            Attribute::AcpReauthMaxAge
+                        );
+                        OperationError::InvalidAcpState(format!(
+                            "{} is not a single uint32",
+                            Attribute::AcpReauthMaxAge
+                        ))
+                    })?,
+            )
+        } else {
+            None
+        };
 
         // Kubidm: checked, as to_offset panics for a time that is out of range in UTC. Such
         // a restriction is an error rather than dropped, which would widen the access.
@@ -870,6 +895,7 @@ impl AccessControlProfile {
             require_reauth,
             time_restriction_start,
             time_restriction_end,
+            reauth_max_age,
         })
     }
 }

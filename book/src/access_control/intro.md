@@ -21,6 +21,49 @@ can be assigned to users who must reauthenticate before using those privileges. 
 for a short period of time. This can allow you to assign high level permissions to regular person accounts rather than
 requiring separate privilege access accounts (PAA) or privileged access workstations (PAW).
 
+## Step-up and Time Restrictions on Access Control Profiles
+
+An access control profile can carry extra conditions that must hold, in addition to its receiver and target, for it to
+apply to a request:
+
+| attribute                    | value                  | effect                                                                                                                                                                                            |
+| ---------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `acp_require_reauth`         | `true` or `false`      | only applies to a privileged (read-write) session, so a person must re-authenticate first                                                                                                         |
+| `acp_reauth_max_age`         | seconds                | only applies to a privileged session that authenticated, or re-authenticated, at most this many seconds ago. API tokens and other sessions that never verified a person interactively never match |
+| `acp_time_restriction_start` | RFC 3339 date and time | only applies from this time on (inclusive)                                                                                                                                                        |
+| `acp_time_restriction_end`   | RFC 3339 date and time | only applies before this time (exclusive)                                                                                                                                                         |
+
+They apply to search, create, modify and delete. When re-authenticating would grant a request, `/v1/authorize` answers
+`ReauthRequired` rather than denying it. `acp_reauth_max_age` measures from the authentication time that the session
+already records, the issue time of the session token.
+
+Members of `idm_access_control_admins` can read and change these attributes through `idm_acp_acp_manage`, including on
+the built-in profiles, whose receivers, targets and rights stay locked. The conditions only narrow when a profile
+applies, so restricting a built-in profile can take rights away but never add them. The exception is
+`idm_acp_acp_manage` itself: it can not be restricted, as that could leave no one able to lift the restriction. Several
+built-in profiles can grant the same right: restrict all of them. For example, both `idm_acp_group_read` and
+`idm_acp_group_entry_managed_by_modify` let access control admins read the names of groups.
+
+For example, to require a re-authenticated session to read groups through the raw API, with a privileged session of an
+access control admin:
+
+```bash
+curl -X POST https://idm.example.com/v1/raw/modify \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  --data '{
+    "filter": {"or": [
+      {"eq": ["name", "idm_acp_group_read"]},
+      {"eq": ["name", "idm_acp_group_entry_managed_by_modify"]}
+    ]},
+    "modlist": {"mods": [{"present": ["acp_require_reauth", "true"]}]}
+  }'
+```
+
+To lift it again, use the modification `{"purged": "acp_require_reauth"}`.
+
+`acp_scope_filter` is reserved and has no effect: no profile can hold it. Use `acp_targetscope` to narrow the targets of
+a profile.
+
 ## Assigning Permissions to Service Accounts
 
 Service account tokens can be issued with read-only or read-write flags, where read-only tokens are unable to modify
