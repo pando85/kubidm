@@ -181,6 +181,8 @@ impl QueryServerWriteTransaction<'_> {
             e
         })?;
 
+        self.audit_modified(Some(&me.ident), &pre_candidates, &norm_cand);
+
         // We have finished all plugs and now have a successful operation - flag if
         // schema or acp requires reload. Remember, this is a modify, so we need to check
         // pre and post cands.
@@ -423,6 +425,8 @@ impl QueryServerWriteTransaction<'_> {
                 admin_error!("Modify operation failed (backend), {:?}", e);
                 e
             })?;
+
+        self.audit_modified(None, &pre_candidates, &norm_cand);
 
         if !self.changed_flags.contains(ChangeFlag::SCHEMA)
             && norm_cand

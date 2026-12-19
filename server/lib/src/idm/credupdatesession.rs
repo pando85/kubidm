@@ -146,6 +146,8 @@ pub(crate) struct CredentialUpdateSession {
     resolved_account_policy: ResolvedAccountPolicy,
     // What intent was used to initiate this session.
     intent_token_id: Option<String>,
+    // Kubidm: who began the session, the actor of the audit events of its commit.
+    audit_actor: crate::audit::AuditActor,
 
     // Is there an extertal credential portal?
     ext_cred_portal: CUExtPortal,
@@ -952,6 +954,7 @@ impl IdmServerProxyWriteTransaction<'_> {
         &mut self,
         sessionid: Uuid,
         intent_token_id: Option<String>,
+        audit_actor: crate::audit::AuditActor,
         account: Account,
         resolved_account_policy: ResolvedAccountPolicy,
         perms: CredUpdateSessionPerms,
@@ -1100,6 +1103,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             resolved_account_policy,
             issuer,
             intent_token_id,
+            audit_actor,
             ext_cred_portal,
             primary,
             primary_state,
@@ -1595,9 +1599,16 @@ impl IdmServerProxyWriteTransaction<'_> {
         // ==========
         // Okay, good to exchange.
 
+        // The holder of the intent token acts as the account.
+        let audit_actor = crate::audit::AuditActor::account(
+            crate::audit::ActorKind::Account,
+            account.uuid,
+            account.spn(),
+        );
         self.create_credupdate_session(
             session_id,
             Some(intent_id),
+            audit_actor,
             account,
             resolved_account_policy,
             perms,
@@ -1623,6 +1634,7 @@ impl IdmServerProxyWriteTransaction<'_> {
         self.create_credupdate_session(
             sessionid,
             None,
+            crate::audit::AuditActor::from_ident(&event.ident),
             account,
             resolved_account_policy,
             perms,
@@ -1884,6 +1896,8 @@ impl IdmServerProxyWriteTransaction<'_> {
             trace!("no changes to apply");
             Ok(())
         } else {
+            // Kubidm: who began the update session changes the credentials.
+            self.qs_write.audit_act_for(session.audit_actor.clone());
             self.qs_write
                 .internal_modify(
                     // Filter as executed
@@ -3061,7 +3075,6 @@ mod tests {
         credential::totp::Totp,
         event::CreateEvent,
         idm::{
-            audit::AuditEvent,
             authentication::AuthState,
             delayed::DelayedAction,
             event::{AuthEvent, AuthResult, RegenerateRadiusSecretEvent, UnixUserAuthEvent},
@@ -5447,10 +5460,9 @@ mod tests {
 
         // This gives an auth denied because the attested passkey still exists but it no longer
         // meets criteria.
-        match idms_audit.audit_rx().try_recv() {
-            Ok(AuditEvent::AuthenticationDenied { .. }) => {}
-            _ => panic!("Oh no"),
-        }
+        assert!(idms_audit
+            .next_event_of(crate::audit::AuditEventType::AuthFailed)
+            .is_some());
 
         //  Update creds
         let (cust, _) = renew_test_session(idms, ct).await;

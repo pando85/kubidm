@@ -15,6 +15,7 @@ use self::{
         KeyProvidersWriteTransaction,
     },
 };
+use crate::audit::{AuditActor, AuditEvent, AuditReceiver, AuditSender, AUDIT_QUEUE_CAPACITY};
 use crate::{
     be::{Backend, BackendReadTransaction, BackendTransaction, BackendWriteTransaction},
     filter::{
@@ -200,6 +201,10 @@ pub struct QueryServer {
     key_providers: Arc<KeyProviders>,
     // Kubidm: the health and readiness tracker, fed by commits and verifications.
     health: ReplicationStateTracker,
+    // Kubidm: the audit event stream of this server, and its receiving end until the
+    // dispatcher takes it (see `take_audit_receiver`).
+    audit: AuditSender,
+    audit_rx: Arc<std::sync::Mutex<Option<AuditReceiver>>>,
 }
 
 pub struct QueryServerReadTransaction<'a> {
@@ -219,6 +224,7 @@ pub struct QueryServerReadTransaction<'a> {
     trim_cid: Cid,
     txn_name_to_uuid: BTreeMap<String, Uuid>,
     pub(crate) health: &'a ReplicationStateTracker,
+    audit: &'a AuditSender,
 }
 
 unsafe impl Sync for QueryServerReadTransaction<'_> {}
@@ -283,9 +289,55 @@ pub struct QueryServerWriteTransaction<'a> {
     dyngroup_cache: CowCellWriteTxn<'a, DynGroupCache>,
     txn_name_to_uuid: BTreeMap<String, Uuid>,
     health: &'a ReplicationStateTracker,
+    // Kubidm: the audit stream, and the events that are emitted only if this transaction
+    // commits (see `audit_on_commit`).
+    audit: &'a AuditSender,
+    audit_pending: Vec<AuditEvent>,
+    // Kubidm: who the internal operations of this transaction act for, when the caller
+    // checked the access itself (see `audit_act_for`).
+    audit_actor: Option<AuditActor>,
 }
 
 impl QueryServerWriteTransaction<'_> {
+    /// Kubidm: the audit stream, to emit an event now, whatever becomes of this
+    /// transaction (for example a denial).
+    pub fn audit(&self) -> &AuditSender {
+        self.audit
+    }
+
+    /// Kubidm: emit `event` once this transaction has committed. It is discarded if the
+    /// transaction is aborted, so the stream never reports a change that did not happen.
+    pub fn audit_on_commit(&mut self, event: AuditEvent) {
+        self.audit_pending.push(event);
+    }
+
+    /// Kubidm: the current time of this transaction.
+    pub fn audit_time(&self) -> Duration {
+        self.curtime
+    }
+
+    /// Kubidm: attribute the internal operations of this transaction to `actor`, for an
+    /// operation that checked the access of `actor` itself and then writes as internal.
+    pub fn audit_act_for(&mut self, actor: AuditActor) {
+        self.audit_actor = Some(actor);
+    }
+
+    /// Kubidm: who performs an operation of `ident`. An internal operation is attributed
+    /// to the actor set with `audit_act_for`, if any.
+    pub(crate) fn audit_actor_of(&self, ident: Option<&Identity>) -> AuditActor {
+        match ident {
+            Some(ident) if !ident.is_internal() => AuditActor::from_ident(ident),
+            Some(ident) => self
+                .audit_actor
+                .clone()
+                .unwrap_or_else(|| AuditActor::from_ident(ident)),
+            None => self
+                .audit_actor
+                .clone()
+                .unwrap_or_else(AuditActor::internal),
+        }
+    }
+
     pub(crate) fn trim_cid(&self) -> &Cid {
         &self.trim_cid
     }
@@ -1695,6 +1747,13 @@ impl<'a> sealed::QueryServerTransactionPrivate<'a> for QueryServerReadTransactio
 impl<'a> QueryServerTransaction<'a> for QueryServerReadTransaction<'a> {}
 
 impl QueryServerReadTransaction<'_> {
+    /// Kubidm: the audit stream, to emit an event now.
+    pub fn audit(&self) -> &AuditSender {
+        self.audit
+    }
+}
+
+impl QueryServerReadTransaction<'_> {
     pub(crate) fn trim_cid(&self) -> &Cid {
         &self.trim_cid
     }
@@ -2075,6 +2134,8 @@ impl QueryServer {
 
         let pool_size = be.get_pool_size();
 
+        let (audit, audit_rx) = AuditSender::channel(AUDIT_QUEUE_CAPACITY, Some(s_uuid));
+
         debug!("Server UUID -> {:?}", s_uuid);
         debug!("Domain UUID -> {:?}", d_uuid);
         debug!("Domain Name -> {:?}", domain_name);
@@ -2141,7 +2202,23 @@ impl QueryServer {
             cid_max,
             key_providers,
             health: ReplicationStateTracker::new(),
+            audit,
+            audit_rx: Arc::new(std::sync::Mutex::new(Some(audit_rx))),
         })
+    }
+
+    /// Kubidm: the audit event stream of this server.
+    pub fn audit(&self) -> &AuditSender {
+        &self.audit
+    }
+
+    /// Kubidm: the receiving end of the audit stream, for its dispatcher. `None` once
+    /// taken.
+    pub fn take_audit_receiver(&self) -> Option<AuditReceiver> {
+        self.audit_rx
+            .lock()
+            .map(|mut audit_rx| audit_rx.take())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().take())
     }
 
     /// Kubidm: the health and readiness tracker of this server. Write commits and online
@@ -2281,6 +2358,7 @@ impl QueryServer {
             trim_cid,
             txn_name_to_uuid: Default::default(),
             health: &self.health,
+            audit: &self.audit,
         })
     }
 
@@ -2403,6 +2481,9 @@ impl QueryServer {
             key_providers: self.key_providers.write(),
             txn_name_to_uuid: Default::default(),
             health: &self.health,
+            audit: &self.audit,
+            audit_pending: Vec::new(),
+            audit_actor: None,
         })
     }
 
@@ -3480,6 +3561,9 @@ impl<'a> QueryServerWriteTransaction<'a> {
             mut resolve_filter_cache_write,
             txn_name_to_uuid: _,
             health,
+            audit,
+            audit_pending,
+            audit_actor: _,
         } = self;
         debug_assert!(!committed);
 
@@ -3519,7 +3603,13 @@ impl<'a> QueryServerWriteTransaction<'a> {
                 // logical validations above reject a change, they do not break the database.
                 let committed = be_txn.commit();
                 match committed {
-                    Ok(()) => health.mark_database_healthy(DatabaseCheck::Commit),
+                    Ok(()) => {
+                        health.mark_database_healthy(DatabaseCheck::Commit);
+                        // Kubidm: the changes happened, report them.
+                        for event in audit_pending {
+                            audit.emit(event);
+                        }
+                    }
                     Err(_) => health.mark_database_failure(DatabaseCheck::Commit),
                 }
                 committed

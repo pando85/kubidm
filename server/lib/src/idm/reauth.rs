@@ -185,7 +185,6 @@ mod tests {
     use crate::{
         credential::totp::Totp,
         idm::{
-            audit::AuditEvent,
             authentication::{AuthState, ReauthRequest},
             credupdatesession::{InitCredentialUpdateEvent, MfaRegStateStatus},
             delayed::DelayedAction,
@@ -744,10 +743,9 @@ mod tests {
         .is_none());
 
         // There should be a queued audit event
-        match idms_audit.audit_rx().try_recv() {
-            Ok(AuditEvent::AuthenticationDenied { .. }) => {}
-            _ => panic!("Oh no"),
-        }
+        assert!(idms_audit
+            .next_event_of(crate::audit::AuditEventType::AuthFailed)
+            .is_some());
 
         // Start the re-auth - MUST FAIL!
         assert!(

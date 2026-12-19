@@ -35,9 +35,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control
   plane
+- Structured audit events (`[audit]` in `server.toml`): authentication, session and credential events as versioned JSON,
+  sent to the server log, a rotating JSON lines file or stdout, OpenTelemetry logs and an HTTP webhook (NDJSON, Splunk
+  HEC, Loki, Elasticsearch bulk), with `kubidm_audit_events_{emitted,dropped,failed}_total` metrics
 
 ### Changed
 
+- The `AuthenticationDenied` audit warning is replaced by the structured `auth.failed` event, written to the server log
+  by default under the `kubidm::audit` target
 - Preserve upstream Kanidm UUIDs, syntax IDs, domain and patch levels and serialised storage formats; fork identifiers
   are allocated from a project registry
 - Book, README and release images point to `pando85/kubidm`, `https://pando85.github.io/kubidm/` and
