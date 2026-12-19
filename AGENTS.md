@@ -171,6 +171,12 @@ make prep
 - **Async**: Never block Tokio runtime; use async patterns
 - **Error handling**: Use proper error types, avoid unwrap in production code
 
+### Roadmap
+
+[ROADMAP.md](ROADMAP.md) is the source of truth for planned work. Every PR that starts, advances, finishes or defers a
+roadmap item updates that item's row (status and PR link) in the same PR. Change only the rows you own, to keep merges
+conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP) are not reopened without the owner.
+
 ### Testing Strategy
 
 - **Unit tests**: In-module tests with `#[cfg(test)]`
