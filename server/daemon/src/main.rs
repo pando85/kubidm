@@ -2828,17 +2828,14 @@ mod tests {
     fn takes_database_lock(args: &[&str]) -> bool {
         let mut argv = vec!["kubidmd"];
         argv.extend_from_slice(args);
-        match KubidmdParser::try_parse_from(argv) {
-            Ok(parsed) => needs_database_lock(&parsed.commands),
-            Err(err) => unreachable!("{args:?} does not parse: {err}"),
-        }
+        let parsed = KubidmdParser::try_parse_from(argv).expect("the command line parses");
+        needs_database_lock(&parsed.commands)
     }
 
     /// The server and every offline command that writes the database hold the lock; the
     /// commands that run next to the server (admin socket, listings, a backup, a dry run,
     /// the healthcheck) never touch it.
     #[test]
-    #[allow(clippy::unreachable)]
     fn only_commands_that_must_not_run_next_to_the_server_take_the_database_lock() {
         for args in [
             &["server"][..],
