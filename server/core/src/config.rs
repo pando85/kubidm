@@ -690,12 +690,20 @@ pub struct ServerConfigV2 {
     otel_grpc_endpoint: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct IntegrationTestConfig {
     pub admin_user: String,
     pub admin_password: String,
     pub idm_admin_user: String,
     pub idm_admin_password: String,
+    /// Kubidm: also start the admin socket on `adminbindpath`, which integration tests
+    /// otherwise skip, so that a test can drive the maintenance control plane through it.
+    pub admin_socket: bool,
+    /// Kubidm: also start the replication listener and its supplier tasks when `repl_config`
+    /// is set, which integration tests otherwise skip (they only track its health), so that
+    /// a test can replicate between servers. The admin socket, when started, then controls
+    /// replication too.
+    pub replication: bool,
 }
 
 #[derive(Debug, Clone)]

@@ -1095,6 +1095,13 @@ impl CoreHandle {
         self.clean_shutdown = true;
     }
 
+    /// The query server of this core. This exists so integration tests can drive it
+    /// directly: hold its writer, or inject database faults.
+    #[doc(hidden)]
+    pub fn query_server(&self) -> &'static QueryServer {
+        self.server_read_ref.idms.query_server()
+    }
+
     /// Kubidm: run the approval sweep (expiry and escalation of approval requests) now, as
     /// the interval task does, but as if the time were `ct`. Returns the number of requests
     /// changed. This exists so tests can drive the sweep without waiting for the interval.
@@ -1702,6 +1709,42 @@ async fn launch_server_tasks(
         handles.push((TaskName::AdminSocket, admin_handle));
     } else {
         mark_startup_complete(&tracker, config, &idms_arc).await;
+
+        // Kubidm: an integration test may opt in to replication between test servers, and
+        // to the admin socket, to drive the maintenance and replication control planes end
+        // to end. Other integration tests configure replication only to observe its health,
+        // on addresses nobody listens on.
+        let integration_test_config = config.integration_test_config.as_deref();
+        let maybe_repl_ctrl_tx = match &config.repl_config {
+            Some(rc) if integration_test_config.is_some_and(|itc| itc.replication) => {
+                let ReplicationServerHandles {
+                    repl_handle,
+                    ctrl_tx,
+                } = repl::create_repl_server(
+                    idms_arc.clone(),
+                    rc,
+                    broadcast_tx.subscribe(),
+                    tracker.clone(),
+                )
+                .await?;
+                handles.push((TaskName::ReplicationSupervisor, repl_handle));
+                Some(ctrl_tx)
+            }
+            _ => None,
+        };
+
+        if integration_test_config.is_some_and(|itc| itc.admin_socket) {
+            let admin_handle = AdminActor::create_admin_sock(
+                config.adminbindpath.as_str(),
+                server_write_ref,
+                server_read_ref,
+                broadcast_tx.clone(),
+                maybe_repl_ctrl_tx,
+            )
+            .await?;
+
+            handles.push((TaskName::AdminSocket, admin_handle));
+        }
     }
 
     // The scheduled verification of the newest backup. It only reads backups and restores
