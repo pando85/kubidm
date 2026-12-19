@@ -58,6 +58,10 @@ const BAD_OAUTH2_SUBJECT_MSG: &str = "invalid oauth2 token subject";
 const BAD_OAUTH2_SESSION_MSG: &str = "oauth2 session expired";
 // Kubidm: the federation's id_token is missing or invalid.
 const BAD_OAUTH2_ID_TOKEN_MSG: &str = "invalid oauth2 id token";
+// Kubidm: the federation was deleted (or became invalid) during the login.
+const BAD_OAUTH2_PROVIDER_MSG: &str = "oauth2 provider is no longer available";
+// Kubidm: the account's link to the federation was removed or changed during the login.
+const BAD_OAUTH2_LINK_MSG: &str = "oauth2 account link changed";
 
 #[derive(Debug, Clone)]
 enum AuthIntent {
@@ -1828,6 +1832,50 @@ impl AuthSession {
         }
     }
 
+    /// Kubidm: the federation a login in progress uses, if it is one.
+    pub(crate) fn oauth2_trust_provider(&self) -> Option<Uuid> {
+        match &self.state {
+            AuthSessionState::InProgress(CredHandler::OAuth2Trust { handler }) => {
+                Some(handler.provider_id())
+            }
+            _ => None,
+        }
+    }
+
+    /// Kubidm: a federation login spans a round trip through the IdP, which can take
+    /// minutes, while every other step works on the state captured when the session
+    /// began. Before each step, check that what the login relies on still holds:
+    /// `provider_loaded` (the federation still exists and is valid) and `current`, the
+    /// account as it is now (it still exists, is within its valid time, and is still linked
+    /// to the same subject of the same federation). Returns why the login must be denied.
+    pub(crate) fn oauth2_trust_revalidate(
+        &self,
+        provider_loaded: bool,
+        current: Option<&Account>,
+        ct: Duration,
+    ) -> Option<&'static str> {
+        let AuthSessionState::InProgress(CredHandler::OAuth2Trust { handler }) = &self.state else {
+            return None;
+        };
+
+        if !provider_loaded {
+            return Some(BAD_OAUTH2_PROVIDER_MSG);
+        }
+
+        let Some(current) = current else {
+            return Some(ACCOUNT_EXPIRED);
+        };
+
+        if !current.is_within_valid_time(ct) {
+            return Some(ACCOUNT_EXPIRED);
+        }
+
+        match current.oauth2_client_provider() {
+            Some(link) if handler.is_same_link(link) => None,
+            _ => Some(BAD_OAUTH2_LINK_MSG),
+        }
+    }
+
     /// End the session, defaulting to a denied.
     pub fn end_session(&mut self, reason: &'static str) -> Result<AuthState, OperationError> {
         let mut next_state = AuthSessionState::Denied(reason);
@@ -3587,6 +3635,93 @@ mod tests {
         assert!(async_rx.blocking_recv().is_none());
         drop(audit_tx);
         assert!(audit_rx.blocking_recv().is_none());
+    }
+
+    /// Kubidm: a federation login in progress is denied when the federation is gone, or
+    /// the account expired, was deleted or was linked to another subject, since it began.
+    #[test]
+    fn test_idm_authsession_oauth2_client_revalidate() {
+        sketching::test_init();
+        let current_time = duration_from_epoch_now();
+        let webauthn = create_webauthn();
+
+        let oauth2_client_provider = OAuth2ClientProvider::new_test(
+            "test_trust_client",
+            "https://localhost",
+            ["openid"],
+            "https://localhost",
+        );
+        let mut account: Account = BUILTIN_ACCOUNT_TEST_PERSON.clone().into();
+        account.setup_oauth2_client_provider(&oauth2_client_provider);
+
+        let asd = AuthSessionData {
+            account: account.clone(),
+            account_policy: ResolvedAccountPolicy::default(),
+            issue: AuthIssueSession::Token,
+            webauthn: &webauthn,
+            ct: current_time,
+            client_auth_info: Source::Internal.into(),
+            oauth2_client_provider: Some(&oauth2_client_provider),
+        };
+        let (session, _state) = AuthSession::new(asd, false, KeyObjectInternal::new_test());
+        let mut session = session.expect("Missing auth session?");
+
+        // Not yet a federation login in progress: nothing to check.
+        assert_eq!(session.oauth2_trust_provider(), None);
+        assert_eq!(
+            session.oauth2_trust_revalidate(false, None, current_time),
+            None
+        );
+
+        session
+            .start_session(&AuthMech::OAuth2Trust)
+            .expect("Failed to select the oauth2 mech.");
+        assert_eq!(
+            session.oauth2_trust_provider(),
+            Some(oauth2_client_provider.uuid)
+        );
+
+        // Unchanged: the login continues.
+        assert_eq!(
+            session.oauth2_trust_revalidate(true, Some(&account), current_time),
+            None
+        );
+
+        // The federation was deleted.
+        assert_eq!(
+            session.oauth2_trust_revalidate(false, Some(&account), current_time),
+            Some(super::BAD_OAUTH2_PROVIDER_MSG)
+        );
+
+        // The account was deleted.
+        assert_eq!(
+            session.oauth2_trust_revalidate(true, None, current_time),
+            Some(super::ACCOUNT_EXPIRED)
+        );
+
+        // The account expired.
+        let mut expired = account.clone();
+        expired.expire = Some(OffsetDateTime::UNIX_EPOCH + current_time - Duration::from_secs(1));
+        assert_eq!(
+            session.oauth2_trust_revalidate(true, Some(&expired), current_time),
+            Some(super::ACCOUNT_EXPIRED)
+        );
+
+        // The account was unlinked, or linked to another subject.
+        let mut unlinked = account.clone();
+        unlinked.oauth2_client_provider = None;
+        assert_eq!(
+            session.oauth2_trust_revalidate(true, Some(&unlinked), current_time),
+            Some(super::BAD_OAUTH2_LINK_MSG)
+        );
+        let mut relinked = account.clone();
+        if let Some(link) = relinked.oauth2_client_provider.as_mut() {
+            link.user_sub = "another_subject".to_string();
+        }
+        assert_eq!(
+            session.oauth2_trust_revalidate(true, Some(&relinked), current_time),
+            Some(super::BAD_OAUTH2_LINK_MSG)
+        );
     }
 
     #[test]
