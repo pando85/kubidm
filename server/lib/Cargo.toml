@@ -29,6 +29,7 @@ base64 = { workspace = true }
 base64urlsafedata = { workspace = true }
 bitflags = { workspace = true }
 chrono = { workspace = true }
+cidr = { workspace = true }
 compact_jwt = { workspace = true }
 concread = { workspace = true }
 crypto-glue = { workspace = true }

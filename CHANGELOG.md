@@ -48,6 +48,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Audit events for account enable, disable and validity changes, entry create, modify and delete, group membership,
   OAuth2 tokens and consent, LDAP binds, RADIUS, access control denials, approvals, delegation, time-bounded grants,
   admin socket recovery and maintenance, backups and restores
+- Per-OAuth2-client sign-in policies (`kubidm system oauth2 sign-in-policy`): required credential strength, maximum
+  authentication age, source networks and UTC time windows, per group, with report-only mode and per-decision logging.
+  RFC 9470 `acr_values` (`urn:kubidm:acr:*`) are honoured at authorise. Kubidm extension level 4 installs the
+  `idm_acp_sign_in_policy_manage` access control profile for `idm_oauth2_admins`. See
+  `book/src/integrations/oauth2/sign_in_policies.md`
 
 ### Changed
 

@@ -1275,6 +1275,68 @@ pub enum Oauth2Opt {
     #[clap(name = "disable-rfc9068-tokens")]
     /// Disable RFC9068 tokens. This will be the default from 1.15.0.
     DisableRfc9068(Named),
+
+    #[clap(name = "sign-in-policy")]
+    /// Manage sign-in policies: requirements a sign-in to oauth2 clients must meet
+    SignInPolicy {
+        #[clap(subcommand)]
+        commands: SignInPolicyOpt,
+    },
+}
+
+/// A setting of a sign-in policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SignInPolicyField {
+    /// The oauth2 clients (names) the policy applies to.
+    Client,
+    /// The groups (names) whose members the policy applies to. Unset: all accounts.
+    Group,
+    /// The weakest credential the session may have signed in with: any, mfa, passkey or
+    /// attested_passkey.
+    CredentialTypeMinimum,
+    /// The maximum age of the session's authentication, in seconds.
+    MaxAuthAge,
+    /// The networks (CIDR) the sign-in must come from.
+    SourceCidr,
+    /// The UTC time windows the sign-in must fall into, as "HH:MM-HH:MM" with optional
+    /// leading days, for example "mon-fri 08:00-18:00".
+    TimeWindow,
+    /// "true" to log the policy's result without enforcing it.
+    ReportOnly,
+    /// A description of the policy.
+    Description,
+}
+
+#[derive(Debug, Subcommand, Clone)]
+pub enum SignInPolicyOpt {
+    #[clap(name = "list")]
+    /// List the sign-in policies
+    List,
+    #[clap(name = "get")]
+    /// Display a sign-in policy
+    Get(Named),
+    #[clap(name = "create")]
+    /// Create a sign-in policy for oauth2 clients. It requires nothing until other settings
+    /// are set.
+    Create {
+        name: String,
+        /// The oauth2 clients the policy applies to.
+        #[clap(long = "client", required = true)]
+        clients: Vec<String>,
+        #[clap(long)]
+        description: Option<String>,
+    },
+    #[clap(name = "set")]
+    /// Replace the values of a setting of a sign-in policy. No values clear it.
+    Set {
+        name: String,
+        #[clap(value_enum)]
+        field: SignInPolicyField,
+        values: Vec<String>,
+    },
+    #[clap(name = "delete")]
+    /// Delete a sign-in policy
+    Delete(Named),
 }
 
 #[derive(Args, Debug, Clone)]

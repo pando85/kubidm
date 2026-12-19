@@ -87,77 +87,93 @@ an entry that a previous registry retired. The UUID is never reused.
 ## Sign-in policies (PR 2)
 
 A sign-in policy decides whether a person may sign in to an OAuth2 client, beyond what upstream already checks (the
-account is valid, the person is in a scope map of the client).
+account is valid, the person is in a scope map of the client). The user documentation is
+[Sign-in Policies](../../integrations/oauth2/sign_in_policies.md).
 
 ### Model
 
-A new fork class `sign_in_policy`. Its UUIDs are allocated in the registry, and it is installed by the next free
-extension level when PR 2 lands. Policies reference clients; the upstream `oauth2_resource_server` class is not changed.
+A new fork class `sign_in_policy`, managed by `idm_oauth2_admins` through the ACP `idm_acp_sign_in_policy_manage`.
+Policies reference clients; the upstream `oauth2_resource_server` class is not changed. The schema is in memory like the
+rest of the fork schema; extension level 4 installs the ACP. UUIDs come from the registry.
 
-| Attribute                          | Syntax                                                    | Meaning                                                        |
-| ---------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------- |
-| `name`, `description`              | upstream                                                  |                                                                |
-| `sign_in_policy_client`            | reference, multi, required                                | The OAuth2 clients the policy applies to.                      |
-| `sign_in_policy_group`             | reference, multi                                          | Applies only to members of these groups. Empty means everyone. |
-| `credential_type_minimum`          | upstream (`any` < `mfa` < `passkey` < `attested_passkey`) | Required credential strength.                                  |
-| `webauthn_attestation_ca_list`     | upstream                                                  | Allowed authenticators for `attested_passkey`.                 |
-| `sign_in_policy_max_auth_age`      | uint32 (seconds)                                          | The maximum age of the authentication.                         |
-| `sign_in_policy_source_cidr`       | string, multi                                             | Allowed client networks (any match).                           |
-| `sign_in_policy_time_window`       | string, multi                                             | Allowed times, e.g. `mon-fri 08:00-18:00 +01:00` (any match).  |
-| `sign_in_policy_allow_device_flow` | bool                                                      | Allows the device authorisation grant.                         |
-| `sign_in_policy_report_only`       | bool                                                      | Evaluate and log, never enforce.                               |
+| Attribute                                | Syntax                                                           | Meaning                                                            |
+| ---------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `name`, `description`                    | upstream                                                         |                                                                    |
+| `sign_in_policy_client`                  | reference, multi                                                 | The OAuth2 clients the policy applies to. Without one it is inert. |
+| `sign_in_policy_group`                   | reference, multi                                                 | Applies only to members (direct or nested) of these groups.        |
+| `sign_in_policy_credential_type_minimum` | credential type (`any` < `mfa` < `passkey` < `attested_passkey`) | Required credential strength.                                      |
+| `sign_in_policy_max_auth_age`            | uint32 (seconds, not 0)                                          | The maximum age of the authentication.                             |
+| `sign_in_policy_source_cidr`             | string, multi                                                    | Allowed client networks (any match).                               |
+| `sign_in_policy_time_window`             | string, multi                                                    | Allowed UTC times, e.g. `mon-fri 08:00-18:00` (any match).         |
+| `sign_in_policy_report_only`             | bool                                                             | Evaluate and log, never enforce.                                   |
 
-The strength model reuses account policy (`server/lib/src/idm/accountpolicy.rs`): the same `CredentialType` order and
-the same attestation lists, and the strength of a session is the `AuthType` it was created with. A policy can only make
-sign-in stricter than the account policy of the person.
+The strength order is the account policy's `CredentialType` order, and the strength of a session is the `AuthType` it
+was created with: password → `any`; password + TOTP, backup code or security key → `mfa`; passkey → `passkey`; attested
+passkey → `attested_passkey`. A session from an upstream identity provider (OAuth2 federation) has the account policy's
+`external` strength, between `any` and `mfa`, so it only meets `any`. The upstream `credential_type_minimum` attribute
+is not reused: it belongs to the account policy class and its schema is installed by the domain migrations, while the
+fork class is in memory before them.
+
+A plugin (`server/lib/src/plugins/signin_policy.rs`) validates every create and modify: CIDRs and time windows must
+parse, the minimum must be one of the four levels, `max_auth_age` must not be 0, clients must be OAuth2 clients and
+groups must be groups. A stored value that still fails to parse (say, from replication) makes the policy deny.
 
 ### Evaluation
 
 - All enforced policies that apply (by client and, if set, by group) must pass: **deny wins**. There is no priority and
   no allow rule that overrides another policy's deny.
-- The strictest requirement wins: the highest `credential_type_minimum`, the smallest `max_auth_age`, the intersection
-  of attestation lists.
-- Outcomes:
+- Outcomes, from weakest to strongest, the strongest of all policies wins:
   - **allow**;
-  - **step-up**: the credential is too weak or the authentication too old. The person is sent through authentication
-    again, exactly as for `prompt=login` / `max_age`. If the fresh authentication is still too weak, the result is deny,
-    so the flow can not loop;
-  - **deny**: the network, the time window or the grant is not allowed, or step-up failed. The client receives
-    `access_denied` with an `error_description` that names the failed condition (not the policy), and the person sees
-    the same on the consent page.
+  - **re-authenticate**: the authentication is too old. The person re-authenticates, exactly as for `max_age`;
+  - **sign in**: the credential is too weak. Re-authentication reuses the session's credential, so the person is sent to
+    sign in again instead (a new session, with the credential they choose);
+  - **deny**: the network or the time window is not allowed, or a step-up was already asked for this request and the
+    requirement still fails (the flow can not loop). The client gets `access_denied` (HTTP 403 on the JSON API) and the
+    person sees the access denied page with the operation ID; the failed condition is in the server log, not in the
+    response.
 - The source address is the one the server already trusts for the request (including `trust_x_forward_for`). Times use
   the server's clock, injected like everywhere else.
 - **Report-only** policies are evaluated in full and logged, but never change the outcome.
-- **Decision logging**: every evaluation with at least one applying policy emits one structured event with a stable
-  field set: `client`, `account`, `policies` (each with name, result and report-only flag), `outcome`, `reasons`. If the
-  structured audit event API has landed when PR 2 is implemented, the event goes through it; otherwise it is a `tracing`
-  event with these fields and a TODO pointing to the audit module.
+- **Decision logging**: every applying policy emits one `tracing` event `sign-in policy decision` with a stable field
+  set (`sign_in_policy`, `policy_uuid`, `client`, `client_uuid`, `account_uuid`, `outcome`, `report_only`, `reasons`),
+  and the request's decision once more (`enforced_outcome`; `security_info` on deny). The structured audit event API has
+  not landed yet; a TODO in the module points to `crate::idm::audit`.
 
 ### Where it plugs in
 
 To keep rebases against upstream cheap (see below), the policy store, evaluation and logging live in a new
-self-contained module (`server/lib/src/idm/signin_policy.rs`). It is wired in with a single call at the
-authorise/consent decision point in `server/lib/src/idm/oauth2.rs` (`check_oauth2_authorisation`), and a single call at
-the user-approval step of the fork's device flow. The fork diff in `oauth2.rs` stays a few lines.
+self-contained module (`server/lib/src/idm/signin_policy.rs`). It wraps the upstream decision:
+`IdmServerProxyReadTransaction::kubidm_check_oauth2_authorisation` calls the unchanged `check_oauth2_authorisation` and,
+when that would let the request proceed (to consent, or straight to the client), evaluates the policies. The HTTP and
+web UI authorise flows (`server/core/src/actors/v1_read.rs`) call the wrapper. The diff in `oauth2.rs` is a read-only
+accessor for the "resumed after sign-in" flag of the request.
 
 ### OIDC step-up inputs
 
-- `max_age` and `prompt=login` are already honoured upstream. A policy's `max_auth_age` is combined with them (the
-  smallest wins).
+- `max_age` and `prompt=login` are already honoured upstream, before the policies; a policy's `max_auth_age` applies on
+  top of them.
 - RFC 9470 `acr_values` is honoured as an input at authorise: the requested levels map to credential strengths
-  (`urn:kubidm:acr:any`, `urn:kubidm:acr:mfa`, `urn:kubidm:acr:passkey`, `urn:kubidm:acr:attested_passkey`) and add to
-  the policy's requirement. Only the authentication time and credential strength that the session already exposes are
-  used.
-- `acr` (and `amr`) in the ID token is emitted only if that is a small change to ID-token construction; otherwise it is
-  deferred.
+  (`urn:kubidm:acr:any`, `urn:kubidm:acr:mfa`, `urn:kubidm:acr:passkey`, `urn:kubidm:acr:attested_passkey`). The weakest
+  known requested value is the minimum, enforced like a policy's; unknown values are ignored. Only the credential
+  strength that the session already exposes is used.
+- `acr` (and `amr`) in the ID token is deferred: the ID token is built at the token endpoint, from the authorisation
+  code, which does not carry the session's credential strength today. Changing that is part of the deferred token work
+  below, and discovery does not advertise `acr_values_supported` until then.
+
+### Attestation lists
+
+Requiring specific authenticators (the account policy's `webauthn_attestation_ca_list`) is deferred: the session only
+records that it signed in with an attested passkey, not with which authenticator. Use `attested_passkey` with the
+account policy's attestation list.
 
 ### Device authorisation grant
 
-The device flow is behind the non-default `dev-oauth2-device-flow` feature. When at least one enforced sign-in policy
-applies to the client and the person, the device flow is denied unless one of them sets
-`sign_in_policy_allow_device_flow`. With no applying policy, upstream behaviour is unchanged, so an upstream database
-behaves the same in Kubidm. The CIDR condition applies to the address that approves the request (the person's browser),
-not to the device.
+The device authorisation grant is an upstream stub behind the non-default `dev-oauth2-device-flow` feature (it refuses
+every request), and upstream already has a per-client switch (`oauth2_device_flow_enable`). The design for when it
+works: when at least one enforced sign-in policy applies to the client, the device flow is denied unless one of them
+allows it, through a new attribute added then; with no applying policy, upstream behaviour is unchanged. The CIDR
+condition applies to the address that approves the request (the person's browser), not to the device. Nothing is
+implemented or stored for it yet.
 
 ### Legacy endpoints (follow-up)
 
@@ -173,7 +189,7 @@ avoid conflicting with that work, these parts are deferred until it has landed:
 
 - re-evaluation of sign-in policies at refresh-token use and at the token endpoint (so a policy change or a network
   change takes effect before the refresh token expires);
-- new access-token or UAT claims or fields, including `acr`, `amr` and `auth_time` on access tokens;
+- new access-token or UAT claims or fields, including `acr`, `amr` and `auth_time` on access and ID tokens;
 - any change to the token endpoint, refresh handling, or UAT and session structures;
 - DPoP and other sender-constrained tokens.
 
@@ -232,9 +248,10 @@ already been merged.
 | ----- | ------------------------------------------------------------------ | ------------------ |
 | 1     | Initial fork built-ins and ACPs.                                   | before this design |
 | 2     | Remove PIP: disable conditioned ACPs, purge conditions and grants. | 1                  |
+| 3     | Outbound SCIM provisioning (not part of this design).              | #669               |
+| 4     | Sign-in policies: install `idm_acp_sign_in_policy_manage`.         | 2                  |
 
-**The next free level is 3.** Sign-in policies (PR 2) and dynamic groups (PR 3) take the next free level when they
-merge.
+**The next free level is 5.** Dynamic groups (PR 3) take the next free level when they merge.
 
 Each level is tested on a fresh database, on an upgrade from the previous level, on an upstream Kanidm 1.12 database,
 and against a future level, which is refused.

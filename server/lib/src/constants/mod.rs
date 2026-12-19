@@ -167,8 +167,12 @@ pub const KUBIDM_EXTENSION_LEVEL_2: KubidmExtensionLevel = 2;
 /// `idm_high_privilege` membership) and `idm_acp_scim_provisioning_target_manage`.
 pub const KUBIDM_EXTENSION_LEVEL_3: KubidmExtensionLevel = 3;
 
+/// Per-OAuth2-client sign-in policies (`idm::signin_policy`): installs the access control
+/// profile that lets `idm_oauth2_admins` manage them. Their schema is in memory.
+pub const KUBIDM_EXTENSION_LEVEL_4: KubidmExtensionLevel = 4;
+
 /// The extension level this build migrates databases to.
-pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_3;
+pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_4;
 
 // The minimum supported domain functional level (for replication)
 pub const DOMAIN_MINIMUM_REPLICATION_LEVEL: DomainVersion = DOMAIN_TGT_LEVEL;

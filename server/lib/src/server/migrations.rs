@@ -392,6 +392,7 @@ impl QueryServerWriteTransaction<'_> {
                 KUBIDM_EXTENSION_LEVEL_1 => self.kubidm_migrate_extension_level_1()?,
                 KUBIDM_EXTENSION_LEVEL_2 => self.kubidm_migrate_extension_level_2()?,
                 KUBIDM_EXTENSION_LEVEL_3 => self.kubidm_migrate_extension_level_3()?,
+                KUBIDM_EXTENSION_LEVEL_4 => self.kubidm_migrate_extension_level_4()?,
                 _ => {
                     error!(
                         level,
@@ -577,6 +578,17 @@ impl QueryServerWriteTransaction<'_> {
         }
 
         Ok(())
+    }
+
+    /// Kubidm extension level 4: per-OAuth2-client sign-in policies. Their schema is in
+    /// memory; this installs the access control profile that lets `idm_oauth2_admins`
+    /// manage them. Idempotent.
+    fn kubidm_migrate_extension_level_4(&mut self) -> Result<(), OperationError> {
+        self.kubidm_migrate_builtin_acp_batch(
+            "kubidm extension level 4 - sign-in policy access controls",
+            migration_data::dl14::kubidm_extension_level_4_access_control_profiles(),
+        )?;
+        self.reload()
     }
 
     /// Kubidm: [Self::internal_migrate_or_create_batch] for built-in access control
@@ -2847,6 +2859,7 @@ mod tests {
                     .expect("failed to build the kubidm scim provisioning entries"),
             )
             .chain(crate::migration_data::dl14::kubidm_scim_provisioning_access_control_profiles())
+            .chain(crate::migration_data::dl14::kubidm_extension_level_4_access_control_profiles())
             .filter_map(|entry| entry.get_uuid())
             .filter(|uuid| *uuid != UUID_IDM_HIGH_PRIVILEGE)
             .collect()
@@ -3342,6 +3355,48 @@ mod tests {
         assert!(
             group.attribute_equality(Attribute::Member, &PartialValue::Refer(UUID_SYSTEM_ADMINS))
         );
+    }
+
+    /// A database at extension level 3: level 4 installs (or restores) the sign-in
+    /// policy access control profile.
+    #[qs_test]
+    async fn test_kubidm_extension_level_4_from_level_3(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let granted = || PartialValue::new_iutf8(Attribute::SignInPolicySourceCidr.as_str());
+
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .internal_modify_uuid(
+                UUID_IDM_ACP_SIGN_IN_POLICY_MANAGE,
+                &ModifyList::new_list(vec![Modify::Removed(Attribute::AcpSearchAttr, granted())]),
+            )
+            .expect("failed to degrade the profile");
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_3),
+                ),
+            )
+            .expect("failed to lower the marker");
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        let acp = write_txn
+            .internal_search_uuid(UUID_IDM_ACP_SIGN_IN_POLICY_MANAGE)
+            .expect("sign-in policy profile missing");
+        assert!(acp.attribute_equality(Attribute::AcpSearchAttr, &granted()));
+        assert!(write_txn
+            .get_accesscontrols()
+            .get_search()
+            .iter()
+            .any(|acs| acs.acp.uuid() == UUID_IDM_ACP_SIGN_IN_POLICY_MANAGE));
     }
 
     /// The parser refuses a profile that still has a retired PIP condition (say, one
