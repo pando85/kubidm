@@ -310,17 +310,33 @@ impl IntervalActor {
 fn spawn_scheduled<F, Fut>(
     task: TaskName,
     schedule: Schedule,
+    rx: broadcast::Receiver<CoreAction>,
+    run: F,
+) -> JoinHandle<()>
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send,
+{
+    spawn_scheduled_with_clock(task, schedule, rx, Utc::now, run)
+}
+
+/// [`spawn_scheduled`], reading the wall clock from `clock`.
+fn spawn_scheduled_with_clock<C, F, Fut>(
+    task: TaskName,
+    schedule: Schedule,
     mut rx: broadcast::Receiver<CoreAction>,
+    clock: C,
     mut run: F,
 ) -> JoinHandle<()>
 where
+    C: Fn() -> DateTime<Utc> + Send + 'static,
     F: FnMut() -> Fut + Send + 'static,
     Fut: Future<Output = ()> + Send,
 {
     tokio::spawn(async move {
         let mut last_run = None;
         loop {
-            let now = Utc::now();
+            let now = clock();
             let Some(next_time) = next_backup_time(&schedule, now, last_run) else {
                 info!("{task} schedule '{schedule}' has no further runs");
                 break;
@@ -729,6 +745,71 @@ mod tests {
         assert!(text.contains(&format!("{} 1", failures("unreachable"))));
         // A region that was already current saw no event.
         assert!(!text.contains("region=\"current\""));
+    }
+
+    /// A wall clock that starts at `start` and follows the tokio clock, so that a test
+    /// with paused time drives both.
+    fn paused_clock(start: DateTime<Utc>) -> impl Fn() -> DateTime<Utc> + Send + 'static {
+        let origin = Instant::now();
+        move || {
+            start
+                + chrono::Duration::from_std(Instant::now() - origin)
+                    .expect("elapsed time fits a chrono duration")
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scheduled_runs_fire_on_the_cron_schedule() {
+        // The schedule of the configuration, every five minutes, parsed as the backup
+        // actor parses it.
+        let schedule = parse_backup_schedule("*/5 * * * *").expect("schedule");
+        let clock = paused_clock(at(10, 2, 30));
+        let (tx, rx) = broadcast::channel(4);
+        let runs = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+        let recorded = Arc::clone(&runs);
+        let run_clock = paused_clock(at(10, 2, 30));
+        let handle = spawn_scheduled_with_clock(TaskName::BackupActor, schedule, rx, clock, {
+            move || {
+                let recorded = Arc::clone(&recorded);
+                let started = run_clock();
+                async move {
+                    let count = {
+                        let mut runs = recorded.lock().expect("runs");
+                        runs.push(started);
+                        runs.len()
+                    };
+                    // The second run takes seven minutes: it overruns 10:15, which is
+                    // skipped rather than run late.
+                    if count == 2 {
+                        sleep(Duration::from_secs(7 * 60)).await;
+                    }
+                }
+            }
+        });
+
+        // A reload does not move the pending run.
+        sleep(Duration::from_secs(60)).await;
+        tx.send(CoreAction::Reload).expect("reload");
+
+        // Until 10:31.
+        sleep(Duration::from_secs(28 * 60 + 30 - 60)).await;
+        assert_eq!(
+            *runs.lock().expect("runs"),
+            vec![
+                at(10, 5, 0),
+                at(10, 10, 0),
+                at(10, 20, 0),
+                at(10, 25, 0),
+                at(10, 30, 0)
+            ]
+        );
+
+        // Shutdown stops the task, and nothing runs after it.
+        tx.send(CoreAction::Shutdown).expect("shutdown");
+        handle.await.expect("the scheduled task stops");
+        sleep(Duration::from_secs(3600)).await;
+        assert_eq!(runs.lock().expect("runs").len(), 5);
     }
 
     #[test]

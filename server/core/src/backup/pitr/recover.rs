@@ -22,9 +22,11 @@ use uuid::Uuid;
 
 use super::archive::{manifest_gap, manifest_uuid_change};
 use super::offline::{adopt_handed_over_bases, read_handed_over_bases};
+use super::settings::BaseLocation;
 use super::store::{PitrStore, SegmentKeys};
 use super::{blocking, PitrError, PitrLocation, PitrSettings};
 use crate::backup::cli::RestoreStatus;
+use crate::backup::encryption::{is_encrypted_artifact, read_encryption_header, MAX_HEADER_LEN};
 use crate::config::Configuration;
 
 /// What the operator asked `recover` to reach.
@@ -828,6 +830,81 @@ async fn load_records(opened: &OpenedArchive, plan: &RecoveryPlan) -> Result<Rep
     Ok(records)
 }
 
+/// The key identifier in the header of the base backup at `path`, None when the base is
+/// not encrypted or not there (fetching it reports that). Only the header is read.
+async fn base_key_identifier(path: &Path) -> Result<Option<String>, PitrError> {
+    let path = path.to_path_buf();
+    blocking(move || {
+        use std::io::Read;
+        let file = match std::fs::File::open(&path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err.into()),
+        };
+        // The magic and the header length come before the header.
+        let mut head = Vec::new();
+        file.take(MAX_HEADER_LEN as u64 + 64)
+            .read_to_end(&mut head)?;
+        if !is_encrypted_artifact(&head) {
+            return Ok(None);
+        }
+        let (header, _) = read_encryption_header(&head).map_err(|err| {
+            PitrError::Encryption(format!(
+                "base backup {} has no valid encryption header: {err}",
+                path.display()
+            ))
+        })?;
+        Ok(Some(header.key_identifier))
+    })
+    .await
+}
+
+/// Recovery decrypts the base backup and every segment with the one key of
+/// `[online_backup.encryption]`. A key rotated after the base backup was taken leaves
+/// segments sealed with the new key on top of a base or segments sealed with the old one,
+/// which no single key opens: such a plan is refused before anything is changed, naming
+/// the keys and the targets each of them can recover. `base_key` is the key of the base
+/// backup when it is known and encrypted.
+fn refuse_mixed_keys(plan: &RecoveryPlan, base_key: Option<&str>) -> Result<(), PitrError> {
+    let base = base_key.map(|key| (key, format!("base backup {}", plan.base.key)));
+    let mut sealed = base
+        .into_iter()
+        .chain(plan.segments.iter().filter_map(|segment| {
+            segment.encryption_key.as_deref().map(|key| {
+                (
+                    key,
+                    format!(
+                        "segment {} (from {})",
+                        segment.segment_id,
+                        format_ts_rfc3339(segment.start_ts)
+                    ),
+                )
+            })
+        }));
+    let Some((first_key, first)) = sealed.next() else {
+        return Ok(());
+    };
+    let Some((other_key, other)) = sealed.find(|(key, _)| *key != first_key) else {
+        return Ok(());
+    };
+    let rotated_at = plan
+        .segments
+        .iter()
+        .find(|segment| segment.encryption_key.as_deref() == Some(other_key))
+        .map(|segment| format_ts_rfc3339(segment.start_ts))
+        .unwrap_or_else(|| "the rotation".to_string());
+    Err(PitrError::Encryption(format!(
+        "recovering to {} needs more than one encryption key: {first} is sealed with key \
+         '{first_key}' and {other} with key '{other_key}', because the key was changed after \
+         base backup {} was taken. A recovery decrypts with the one key of \
+         [online_backup.encryption]: recover with key '{first_key}' to a target before \
+         {rotated_at}, or with key '{other_key}' to a target at or after the watermark of a \
+         base backup taken with it",
+        format_ts_rfc3339(plan.target.ts),
+        plan.base.key,
+    )))
+}
+
 fn print_plan(opened: &OpenedArchive, plan: &RecoveryPlan, records: usize, recovered_ts: Duration) {
     eprintln!("Recovery plan:");
     eprintln!("  Archive:      {}", opened.settings.location);
@@ -912,6 +989,15 @@ pub async fn pitr_recover_server_core(
         )));
     }
 
+    // Before any segment is read: after a key rotation, no single key may open the base
+    // and the segments the plan needs. A local base is checked here, so that a dry run
+    // reports it too; an S3 base once it is downloaded.
+    let local_base_key = match &opened.settings.bases {
+        BaseLocation::Local(dir) => base_key_identifier(&dir.join(&plan.base.key)).await?,
+        BaseLocation::S3(_) => None,
+    };
+    refuse_mixed_keys(&plan, local_base_key.as_deref())?;
+
     // Reading segments changes nothing, so the dry run can report the exact record count.
     let replay = load_records(&opened, &plan).await?;
     let record_count = replay.total;
@@ -937,6 +1023,9 @@ pub async fn pitr_recover_server_core(
         .unwrap_or_else(|| "(in memory)".to_string());
 
     let base = opened.settings.bases.fetch(&plan.base).await?;
+    if matches!(opened.settings.bases, BaseLocation::S3(_)) {
+        refuse_mixed_keys(&plan, base_key_identifier(base.path()).await?.as_deref())?;
+    }
 
     info!(
         "Restoring base backup {} and replaying {} WAL records into {db_path}",
@@ -1278,6 +1367,72 @@ mod tests {
     use super::super::test_util::*;
     use super::super::{BaseLocation, PitrArchive, PitrLocation};
     use crate::backup::{is_encrypted_artifact, read_encryption_header};
+
+    /// Recovery decrypts with one key: a plan that needs two, because the key was rotated
+    /// after the base backup, is refused naming both, and a single key, or plain data next
+    /// to it, is not.
+    #[test]
+    fn test_plans_needing_more_than_one_key_are_refused() {
+        let sealed = |key: Option<&str>, mut segment: WalSegment| {
+            segment.encryption_key = key.map(str::to_string);
+            segment
+        };
+        let plan = |segments: Vec<WalSegment>| RecoveryPlan {
+            target: ResolvedTarget {
+                ts: Duration::from_secs(600),
+                clamped_to_latest: false,
+            },
+            base: base("backup-1", 100),
+            segments,
+        };
+
+        let one_key = plan(vec![
+            segment("s1", 110, 200),
+            sealed(Some("key-a"), segment("s2", 210, 300)),
+            sealed(Some("key-a"), segment("s3", 310, 400)),
+        ]);
+        assert!(refuse_mixed_keys(&one_key, None).is_ok());
+        assert!(refuse_mixed_keys(&one_key, Some("key-a")).is_ok());
+        assert!(refuse_mixed_keys(&plan(Vec::new()), Some("key-a")).is_ok());
+
+        // The base was sealed with the previous key.
+        match refuse_mixed_keys(&one_key, Some("key-0")) {
+            Err(PitrError::Encryption(msg)) => {
+                assert!(
+                    msg.contains("base backup backup-1 is sealed with key 'key-0'"),
+                    "{msg}"
+                );
+                assert!(msg.contains("segment s2"), "{msg}");
+                assert!(msg.contains("with key 'key-a'"), "{msg}");
+                assert!(
+                    msg.contains(&format!(
+                        "to a target before {}",
+                        format_ts_rfc3339(Duration::from_secs(210))
+                    )),
+                    "{msg}"
+                );
+            }
+            other => panic!("expected an encryption error, got {other:?}"),
+        }
+
+        // The key was rotated between two segments of a plain base.
+        let rotated = plan(vec![
+            sealed(Some("key-a"), segment("s1", 110, 200)),
+            segment("s2", 210, 300),
+            sealed(Some("key-b"), segment("s3", 310, 400)),
+        ]);
+        match refuse_mixed_keys(&rotated, None) {
+            Err(PitrError::Encryption(msg)) => {
+                assert!(msg.contains("segment s1"), "{msg}");
+                assert!(msg.contains("segment s3"), "{msg}");
+                assert!(
+                    msg.contains("key 'key-a'") && msg.contains("key 'key-b'"),
+                    "{msg}"
+                );
+            }
+            other => panic!("expected an encryption error, got {other:?}"),
+        }
+    }
 
     /// After an upgrade to another version series, the bases taken before it can not be
     /// restored: the planner uses the newest base of this series, and says so clearly when

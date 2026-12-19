@@ -91,6 +91,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: an automatic refresh is only taken from the supplier configured with `automatic_refresh` that required
   it. A fresh replica could be refreshed from another fresh replica, in another domain, and the domain mismatch guard
   then kept it from ever converging with the configured supplier
+- `kubidmd database recover`: a target after a backup encryption key rotation that needs both keys (the base backup
+  sealed with the previous key, segments with the new one) is refused before anything changes, naming both keys and the
+  targets each can recover, instead of failing with an opaque `FsError`; a dry run with local base backups reports it
+  too
+- Online backup: a backup that fails because an entry in the database can not be loaded reports
+  `DB0005BackupEntrySemanticInvalid` with the entry id instead of `InvalidState`
+- `kubidmd database recover`: a malformed `--target-cid` is refused as a usage error (exit code 2) before anything runs
 - Temporary group membership: an expired grant stops applying within about a second. It kept working until the next
   purge, up to 10 minutes later
 - `acp_scope_filter` is documented as reserved: it has no effect and can not be set

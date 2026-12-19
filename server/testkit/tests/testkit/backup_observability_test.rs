@@ -24,8 +24,8 @@ use kubidmd_testkit::AsyncTestEnvironment;
 use serde_json::Value;
 
 use super::backup_common::{
-    config_with_db, delete_prefix, ensure_bucket, populate, run, sdk_client, start_server,
-    test_s3_config, test_s3_region, BACKUP_USER_ALICE,
+    config_with_db, delete_prefix, ensure_bucket, object_keys, populate, run, sdk_client,
+    start_server, test_s3_config, test_s3_region, BACKUP_USER_ALICE,
 };
 
 /// How long the scheduled verification may take to pass on a backup. It runs every
@@ -863,4 +863,168 @@ fn test_s3_metrics_and_scheduled_verification() {
         delete_prefix(&sdk, &primary).await;
         delete_prefix(&sdk, &region.to_s3_config()).await;
     });
+}
+
+/// Replace every UUID string in `value` with `uuid`.
+fn replace_uuids(value: &mut Value, uuid: &str) {
+    match value {
+        Value::String(text) if uuid::Uuid::parse_str(text).is_ok() => *text = uuid.to_string(),
+        Value::Array(items) => items.iter_mut().for_each(|item| replace_uuids(item, uuid)),
+        Value::Object(map) => map.values_mut().for_each(|item| replace_uuids(item, uuid)),
+        _ => {}
+    }
+}
+
+/// Damage the database of a running server at `db_path` as disk corruption or a hand edit
+/// would: a copy of its newest entry, under a new id and uuid, whose description holds a
+/// phone number value set. It deserialises, but the server can not load it.
+fn store_an_invalid_entry(db_path: &Path) {
+    let conn = rusqlite::Connection::open(db_path).expect("Failed to open the database");
+    conn.busy_timeout(Duration::from_secs(30))
+        .expect("Failed to set the busy timeout");
+    let (id, data): (i64, Vec<u8>) = conn
+        .query_row(
+            "SELECT id, data FROM id2entry ORDER BY id DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("Failed to read the newest entry");
+    let mut entry: Value = serde_json::from_slice(&data).expect("An entry is JSON");
+    let live = entry
+        .pointer_mut("/ent/V3")
+        .and_then(Value::as_object_mut)
+        .expect("The entry is not a V3 entry");
+    let mut uuid = live
+        .get("attrs")
+        .and_then(|attrs| attrs.get("uuid"))
+        .cloned()
+        .expect("The entry has no uuid");
+    replace_uuids(&mut uuid, &uuid::Uuid::new_v4().to_string());
+    live.insert(
+        "attrs".to_string(),
+        serde_json::json!({
+            "uuid": uuid,
+            "description": { "PN": ["+1234567890", ["+1234567890"]] },
+        }),
+    );
+    conn.execute(
+        "INSERT INTO id2entry (id, data) VALUES (?1, ?2)",
+        rusqlite::params![
+            id + 1,
+            serde_json::to_vec(&entry).expect("Failed to serialise the entry")
+        ],
+    )
+    .expect("Failed to store the invalid entry");
+}
+
+/// A database the online backup can not represent faithfully must not produce a backup
+/// that looks good and fails at restore time: the backup fails and is counted for every
+/// destination, no artifact is written anywhere, and the backups kept so far are left
+/// alone.
+#[test]
+fn test_online_backup_of_an_invalid_entry_fails_and_keeps_the_existing_backups() {
+    let s3 = test_s3_config("invalid-entry-test");
+
+    run(Box::pin(async {
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let backup_dir = workdir.path().join("backups");
+        std::fs::create_dir_all(&backup_dir).expect("Failed to create backup directory");
+        let db_path = workdir.path().join("source.db");
+
+        let sdk = match &s3 {
+            Some(s3) => {
+                let sdk = sdk_client(s3).await;
+                ensure_bucket(&sdk, &s3.bucket).await;
+                delete_prefix(&sdk, s3).await;
+                Some(sdk)
+            }
+            None => None,
+        };
+        let config = config_with_online_backup(
+            &db_path,
+            OnlineBackup {
+                path: Some(backup_dir.clone()),
+                s3: s3.clone(),
+                versions: 1,
+                metrics_endpoint: true,
+                ..OnlineBackup::default()
+            },
+        );
+        let mut env = kubidmd_testkit::setup_async_test(config).await;
+        populate(&env).await;
+
+        // A good backup to every destination, the one `versions = 1` keeps.
+        let kept = backup_now(&env, &backup_dir).await;
+        let kept_bytes = std::fs::read(&kept).expect("Failed to read the kept backup");
+        let kept_objects = match (&s3, &sdk) {
+            (Some(s3), Some(sdk)) => object_keys(sdk, s3).await,
+            _ => Vec::new(),
+        };
+        assert_eq!(kept_objects.is_empty(), s3.is_none(), "{kept_objects:?}");
+
+        // Names are to the second: a new backup would get a name of its own.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        store_an_invalid_entry(&db_path);
+
+        let before = now_secs();
+        let err = env
+            .core_handle
+            .trigger_configured_online_backup()
+            .await
+            .expect_err("A backup of an invalid entry must fail");
+        assert!(
+            matches!(
+                err,
+                kubidm_proto::internal::OperationError::DB0005BackupEntrySemanticInvalid { .. }
+            ),
+            "{err:?}"
+        );
+
+        let (_, text) = get_metrics(&env).await;
+        let mut destinations = vec![LOCAL];
+        if s3.is_some() {
+            destinations.push(S3);
+        }
+        for labels in destinations {
+            assert_eq!(
+                sample(&text, FAILURES, labels),
+                Some(1.0),
+                "{labels}\n{text}"
+            );
+            assert!(
+                sample(&text, LAST_FAILURE, labels).expect("sample") >= before.floor(),
+                "{labels}\n{text}"
+            );
+            assert!(
+                sample(&text, LAST_SUCCESS, labels).expect("sample") < before.ceil(),
+                "The last success must stay the one of the kept backup: {labels}"
+            );
+        }
+
+        let names: Vec<PathBuf> = std::fs::read_dir(&backup_dir)
+            .expect("Failed to read backup directory")
+            .map(|entry| entry.expect("entry").path())
+            .collect();
+        assert_eq!(
+            names,
+            vec![kept.clone()],
+            "Nothing may be written or deleted"
+        );
+        assert_eq!(
+            std::fs::read(&kept).expect("The kept backup is gone"),
+            kept_bytes
+        );
+        if let (Some(s3), Some(sdk)) = (&s3, &sdk) {
+            assert_eq!(
+                object_keys(sdk, s3).await,
+                kept_objects,
+                "Nothing may be uploaded or deleted"
+            );
+        }
+
+        env.core_handle.shutdown().await;
+        if let (Some(s3), Some(sdk)) = (&s3, &sdk) {
+            delete_prefix(sdk, s3).await;
+        }
+    }));
 }
