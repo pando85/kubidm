@@ -19,6 +19,7 @@ members = [
     "tools/iam_migrations/ldap",
     "tools/mail_sender",
     "tools/orca",
+    "tools/scim_openfga",
     "unix_integration/common",
     "unix_integration/nss_sparkle_common",
     "unix_integration/nss_kubidm",

@@ -104,6 +104,23 @@ jobs:
           echo "silo-region did not become ready in time"
           docker logs silo-region
           exit 1
+      - name: "Start OpenFGA for the SCIM to OpenFGA adapter tests"
+        env:
+          # The multi-arch index of the tag, pinned by digest.
+          OPENFGA_IMAGE: openfga/openfga:v1.23.1@sha256:f13741663ffebe9ad606fe9f6ed8b38120f55555cf91cdc6e7f322f642517f54
+        run: |
+          docker run -d --name openfga -p 8089:8080 \
+            "$OPENFGA_IMAGE" run --playground-enabled=false
+          for _ in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8089/healthz > /dev/null; then
+              echo "openfga is ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "openfga did not become ready in time"
+          docker logs openfga
+          exit 1
       - name: "Run cargo test"
         env:
           # The S3 backup tests fail instead of skipping when the endpoint is missing.
@@ -115,6 +132,9 @@ jobs:
           KUBIDM_TEST_S3_REMOTE_ENDPOINT: http://127.0.0.1:9100
           KUBIDM_TEST_S3_REMOTE_ACCESS_KEY: kubidm-region
           KUBIDM_TEST_S3_REMOTE_SECRET_KEY: kubidm-region-secret
+          # The SCIM to OpenFGA adapter tests fail instead of skipping without OpenFGA.
+          KUBIDM_TEST_OPENFGA_REQUIRED: "1"
+          KUBIDM_TEST_OPENFGA_URL: http://127.0.0.1:8089
         run: cargo test
       - name: "Check disk space at the end"
         run: du -shc *

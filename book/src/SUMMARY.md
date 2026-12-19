@@ -62,6 +62,7 @@
     - [Troubleshooting](integrations/pam_and_nsswitch/troubleshooting.md)
   - [RADIUS](integrations/radius.md)
   - [Outbound SCIM Provisioning](integrations/scim_provisioning.md)
+    - [SCIM to OpenFGA](integrations/scim_openfga.md)
   - [SSSD](integrations/sssd.md)
   - [SSH Key Distribution](integrations/ssh_key_distribution.md)
 

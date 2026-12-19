@@ -1,0 +1,41 @@
+[package]
+name = "kubidm-scim-openfga"
+default-run = "kubidm-scim-openfga"
+description = "Kubidm SCIM to OpenFGA adapter"
+documentation = "https://pando85.github.io/kubidm/master/integrations/scim_openfga.html"
+version.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "kubidm_scim_openfga"
+path = "src/lib.rs"
+doctest = false
+
+[[bin]]
+name = "kubidm-scim-openfga"
+path = "src/main.rs"
+doc = false
+test = true
+doctest = false
+
+[dependencies]
+axum = { workspace = true }
+clap = { workspace = true, features = ["derive", "env"] }
+reqwest = { workspace = true }
+scim_proto = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+subtle = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "fs"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }
+url = { workspace = true }
+uuid = { workspace = true, features = ["v4", "serde"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time"] }

@@ -30,6 +30,7 @@ mod proto_v1_test;
 mod replication_health_test;
 mod s3_recovery_test;
 mod s3_replication_test;
+mod scim_openfga_test;
 mod scim_provisioning_test;
 mod scim_target_test;
 mod scim_test;

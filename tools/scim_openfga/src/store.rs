@@ -1,0 +1,221 @@
+//! The SCIM resources the adapter holds, and the OpenFGA tuples they stand for.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use scim_proto::provisioning::{ScimGroupResource, ScimUserResource};
+use serde::{Deserialize, Serialize};
+
+use crate::openfga::TupleKey;
+
+pub const USER_TYPE: &str = "user";
+pub const GROUP_TYPE: &str = "group";
+pub const MEMBER: &str = "member";
+
+pub fn user_subject(id: &str) -> String {
+    format!("{USER_TYPE}:{id}")
+}
+
+pub fn group_object(id: &str) -> String {
+    format!("{GROUP_TYPE}:{id}")
+}
+
+pub fn group_userset(id: &str) -> String {
+    format!("{GROUP_TYPE}:{id}#{MEMBER}")
+}
+
+/// The users and groups pushed to the adapter, by SCIM id. The ids are the `externalId`
+/// of the resources when that is a UUID (the Kubidm entry UUID), so they are also the
+/// OpenFGA object ids.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct Store {
+    #[serde(default)]
+    pub users: BTreeMap<String, ScimUserResource>,
+    #[serde(default)]
+    pub groups: BTreeMap<String, ScimGroupResource>,
+}
+
+impl Store {
+    pub fn load(path: &Path) -> std::io::Result<Option<Self>> {
+        match std::fs::read(path) {
+            Ok(content) => serde_json::from_slice(&content)
+                .map(Some)
+                .map_err(std::io::Error::other),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let content = serde_json::to_vec(self).map_err(std::io::Error::other)?;
+        let dir = path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        std::io::Write::write_all(&mut file, &content)?;
+        file.as_file().sync_all()?;
+        file.persist(path).map_err(|err| err.error)?;
+        Ok(())
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.users.contains_key(id) || self.groups.contains_key(id)
+    }
+
+    /// The groups that have `id` as a direct member.
+    pub fn parents_of(&self, id: &str) -> BTreeSet<String> {
+        self.groups
+            .iter()
+            .filter(|(_, group)| group.members.iter().any(|member| member.value == id))
+            .map(|(group_id, _)| group_id.clone())
+            .collect()
+    }
+
+    /// The `member` tuples of a group: its active users and its member groups' members.
+    pub fn group_tuples(&self, group_id: &str) -> BTreeSet<TupleKey> {
+        let Some(group) = self.groups.get(group_id) else {
+            return BTreeSet::new();
+        };
+        let object = group_object(group_id);
+        group
+            .members
+            .iter()
+            .filter_map(|member| {
+                if let Some(user) = self.users.get(&member.value) {
+                    user.active
+                        .then(|| TupleKey::new(user_subject(&member.value), MEMBER, object.clone()))
+                } else if self.groups.contains_key(&member.value) {
+                    Some(TupleKey::new(
+                        group_userset(&member.value),
+                        MEMBER,
+                        object.clone(),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    pub fn tuples_of<'a>(
+        &self,
+        groups: impl IntoIterator<Item = &'a String>,
+    ) -> BTreeSet<TupleKey> {
+        groups
+            .into_iter()
+            .flat_map(|group_id| self.group_tuples(group_id))
+            .collect()
+    }
+
+    pub fn all_tuples(&self) -> BTreeSet<TupleKey> {
+        self.tuples_of(self.groups.keys())
+    }
+
+    /// Remove `id` from the members of every group.
+    pub fn forget_member(&mut self, id: &str) {
+        for group in self.groups.values_mut() {
+            group.members.retain(|member| member.value != id);
+        }
+    }
+
+    /// Whether a tuple is one the adapter manages: a `member` of a group, held by a user
+    /// or by the members of a group.
+    pub fn is_managed(tuple: &TupleKey) -> bool {
+        tuple.relation == MEMBER
+            && tuple.object.starts_with(&format!("{GROUP_TYPE}:"))
+            && (tuple.user.starts_with(&format!("{USER_TYPE}:"))
+                || (tuple.user.starts_with(&format!("{GROUP_TYPE}:"))
+                    && tuple.user.ends_with(&format!("#{MEMBER}"))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use scim_proto::provisioning::ScimMemberRef;
+
+    fn member(value: &str) -> ScimMemberRef {
+        ScimMemberRef {
+            value: value.to_string(),
+            ref_: None,
+            display: None,
+            type_: None,
+        }
+    }
+
+    fn store() -> Store {
+        let mut store = Store::default();
+        let mut alice = ScimUserResource::new("alice".to_string());
+        alice.id = Some("a".to_string());
+        let mut bob = ScimUserResource::new("bob".to_string());
+        bob.id = Some("b".to_string());
+        bob.active = false;
+        store.users.insert("a".to_string(), alice);
+        store.users.insert("b".to_string(), bob);
+        let mut child = ScimGroupResource::new("child".to_string());
+        child.members = vec![member("a"), member("b")];
+        let mut parent = ScimGroupResource::new("parent".to_string());
+        parent.members = vec![member("c"), member("unknown")];
+        store.groups.insert("c".to_string(), child);
+        store.groups.insert("p".to_string(), parent);
+        store
+    }
+
+    #[test]
+    fn tuples_follow_nesting_and_skip_inactive_users() {
+        let store = store();
+        assert_eq!(
+            store.all_tuples(),
+            BTreeSet::from([
+                TupleKey::new("user:a", MEMBER, "group:c"),
+                TupleKey::new("group:c#member", MEMBER, "group:p"),
+            ])
+        );
+        assert_eq!(store.parents_of("c"), BTreeSet::from(["p".to_string()]));
+        assert_eq!(store.parents_of("a"), BTreeSet::from(["c".to_string()]));
+    }
+
+    #[test]
+    fn forget_member_removes_it_everywhere() {
+        let mut store = store();
+        store.forget_member("c");
+        assert!(store.parents_of("c").is_empty());
+        assert_eq!(store.tuples_of(["p".to_string()].iter()), BTreeSet::new());
+    }
+
+    #[test]
+    fn managed_tuples() {
+        assert!(Store::is_managed(&TupleKey::new(
+            "user:a", MEMBER, "group:c"
+        )));
+        assert!(Store::is_managed(&TupleKey::new(
+            "group:c#member",
+            MEMBER,
+            "group:p"
+        )));
+        assert!(!Store::is_managed(&TupleKey::new(
+            "user:a",
+            "viewer",
+            "document:d"
+        )));
+        assert!(!Store::is_managed(&TupleKey::new(
+            "user:a", MEMBER, "team:t"
+        )));
+        assert!(!Store::is_managed(&TupleKey::new(
+            "group:c#owner",
+            MEMBER,
+            "group:p"
+        )));
+    }
+
+    #[test]
+    fn save_and_load() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("state.json");
+        assert_eq!(Store::load(&path).expect("load"), None);
+        let store = store();
+        store.save(&path).expect("save");
+        assert_eq!(Store::load(&path).expect("load"), Some(store));
+    }
+}

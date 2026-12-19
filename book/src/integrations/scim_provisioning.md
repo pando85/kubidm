@@ -3,7 +3,7 @@
 Kubidm can push people and groups to other systems with SCIM 2.0 ([RFC 7643](https://www.rfc-editor.org/rfc/rfc7643),
 [RFC 7644](https://www.rfc-editor.org/rfc/rfc7644)). Each system that receives them is a _provisioning target_. Typical
 targets are SaaS applications that accept SCIM, and authorisation engines such as OpenFGA that need to know who is in
-which group.
+which group; the [SCIM to OpenFGA](scim_openfga.md) adapter covers the latter.
 
 The design, including how changes are detected, is described in
 [Outbound SCIM Provisioning](../developers/designs/outbound_scim.md).

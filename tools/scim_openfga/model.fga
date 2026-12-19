@@ -1,0 +1,18 @@
+model
+  schema 1.1
+
+# Users and groups are written by the Kubidm SCIM to OpenFGA adapter. Their ids are the
+# Kubidm entry UUIDs, which are also the `sub` of Kubidm OAuth2 tokens.
+type user
+
+type group
+  relations
+    define member: [user, group#member]
+
+# An example application type: permissions are granted to users or to group members, and
+# checked with `user:<sub>`.
+type document
+  relations
+    define owner: [user]
+    define editor: [user, group#member] or owner
+    define viewer: [user, group#member] or editor
