@@ -18,20 +18,24 @@ Kanidm 1.12 and 1.13 databases. `PATCH` is Kubidm's own and does not correspond 
 
 Container images are published to GHCR as `ghcr.io/pando85/kubidmd` (server), `ghcr.io/pando85/kubidm-tools` and
 `ghcr.io/pando85/radius`, tagged `X.Y.Z`, `X.Y` and `latest` for releases and `devel` for the `master` branch.
+Pre-releases (`X.Y.Z-rc.N`) are tagged only with their full version: they do not move `X.Y` or `latest`, and their
+GitHub releases are marked as pre-releases.
 
 ## Feedback
 
 We value your feedback! First, please see our [code of conduct]. If you have questions please join our
 [gitter community channel] or open a [GitHub discussion]. Bugs and feature requests go to the [issue tracker].
 
-## Unreleased - Kubidm 1.13.0
+## 2026-12-19 - Kubidm 1.13.0-rc.1
 
-This is the first Kubidm release that is a supported drop-in replacement for an existing Kanidm deployment. It is based
-on the upstream Kanidm 1.13 development series.
+This is the first Kubidm release candidate and the first Kubidm release that is a supported drop-in replacement for an
+existing Kanidm deployment. It is based on the upstream Kanidm 1.13 development series. It is a pre-release: pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.1` (and `kubidm-tools`, `radius`); the `1.13` and `latest` tags are published with
+stable 1.13.0, once the release candidate has soaked and upstream Kanidm finalises its 1.13 storage series.
 
 Before upgrading you should review [our upgrade documentation] and the [support documentation].
 
-### 1.13.0 Important Changes
+### 1.13.0-rc.1 Important Changes
 
 - **Drop-in migration from Kanidm.** A server running Kanidm 1.12.x migrates by changing only the container image.
   Kubidm keeps the `/data` volume and `kanidm.db`, `/data/server.toml`, `KANIDM_*` environment variables (the `KUBIDM_*`
@@ -48,10 +52,22 @@ Before upgrading you should review [our upgrade documentation] and the [support 
 - **Storage compatibility is enforced in CI.** The required `compatibility-required` check migrates databases generated
   by unmodified upstream binaries, and `kanidm-image-swap-required` performs a real container image swap end to end. See
   the [storage compatibility contract].
+- **The server holds the database lock.** The server keeps an exclusive lock on the `.klock` file next to the database
+  for as long as it runs (upstream released it at once). `kubidmd configtest` and the offline database commands
+  (`database restore`, `restore-s3`, `recover`, `vacuum`, `reindex`, `verify`, `domain rename`, `db-scan`) refuse to run
+  and exit 1 while it is held: stop the server first. Backups, `pitr-list`, `recover --dry-run` and the admin socket
+  commands still run next to it.
+- **Failures exit non-zero.** The `kubidm` CLI exits 1 when a command fails or a `get` finds nothing, and
+  `kubidmd scripting healthcheck` (the image `HEALTHCHECK`) requires a 2xx answer. Scripts that relied on exit 0 now see
+  failures they used to miss.
+- **Unencrypted restores are explicit.** With backup encryption enabled, restoring plain (unencrypted) base backups or
+  WAL segments needs `--allow-unencrypted`.
+- **Approvers must be high privilege.** Approval policy approvers and backup approvers must be members of
+  `idm_high_privilege`; a policy whose approvers are not accepts no new requests until they are.
 - Fork-only built-in entries, schema and access controls use project-allocated UUIDs and syntax IDs that never collide
   with upstream. Databases from earlier Kubidm pre-releases are not supported; discard them.
 
-### 1.13.0 Release Highlights
+### 1.13.0-rc.1 Release Highlights
 
 Features that Kubidm adds on top of Kanidm:
 

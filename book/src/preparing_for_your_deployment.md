@@ -11,10 +11,13 @@ We provide docker images for the server components. They can be found at:
 You can fetch these by running the commands:
 
 ```bash
-docker pull ghcr.io/pando85/kubidmd:latest
-docker pull ghcr.io/pando85/radius:latest
-docker pull ghcr.io/pando85/kubidm-tools:latest
+docker pull ghcr.io/pando85/kubidmd:1.13.0-rc.1
+docker pull ghcr.io/pando85/radius:1.13.0-rc.1
+docker pull ghcr.io/pando85/kubidm-tools:1.13.0-rc.1
 ```
+
+The current release is the release candidate `1.13.0-rc.1`. Pre-releases are tagged only with their full version; the
+`1.13` and `latest` tags are published with stable 1.13.0.
 
 The images are multi-arch: each tag is published for `linux/amd64` and `linux/arm64`, and docker pulls the one that
 matches your host.

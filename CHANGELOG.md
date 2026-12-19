@@ -7,9 +7,27 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
-## [Unreleased]
+## [v1.13.0-rc.1] - 2026-12-19
 
-Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+First Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.1` (and `kubidm-tools`, `radius`). Stable 1.13.0 follows once the rc has soaked and
+upstream Kanidm finalises its 1.13 storage series.
+
+**Migrating from Kanidm 1.12:** change only the container images and keep the `/data` volume, `kanidm.db`,
+`/data/server.toml`, `KANIDM_*` variables, the `kanidmd` command and the healthcheck. Back up first: the migration is
+one-way. See [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
+
+**Behaviour changes operators must know:**
+
+- `kubidmd configtest` and the offline database commands (`database restore`, `restore-s3`, `recover`, `vacuum`,
+  `reindex`, `verify`, `domain rename`, `db-scan`) refuse to run, exit 1, while a server holds the database lock
+  (`kanidm.klock`): stop the server first. Backups, `pitr-list`, `recover --dry-run` and the admin socket commands still
+  run next to it
+- The `kubidm` CLI exits 1 when a command fails or a `get` finds nothing, and `kubidmd scripting healthcheck` (the image
+  `HEALTHCHECK`) requires a 2xx answer: scripts that relied on exit 0 see failures they used to miss
+- With backup encryption enabled, restoring plain (unencrypted) base backups or WAL segments needs `--allow-unencrypted`
+- Approval policy approvers and backup approvers must be high privilege (members of `idm_high_privilege`); policies
+  whose approvers are not accept no new requests until they are
 
 ### Added
 
