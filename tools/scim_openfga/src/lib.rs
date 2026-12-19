@@ -4,10 +4,12 @@
 //! - `user:<uuid> member group:<uuid>` for a user that is a member of a group;
 //! - `group:<child>#member member group:<parent>` for a nested group.
 //!
-//! When a user is deactivated or deleted, every tuple it holds is deleted, whatever the
-//! object type. When a group is deleted, every tuple on it and every tuple held by its
-//! members is deleted. `POST /full-sync` makes the store match the adapter (or a complete
-//! list of users and groups), idempotently.
+//! The adapter only ever writes and deletes those tuples: the `member` relation on `group`
+//! objects, held by a `user` or a `group#member`. When a user is deactivated or deleted, its
+//! `member` tuples are deleted. When a group is deleted, the `member` tuples on it and those
+//! its userset holds are deleted. Tuples written by applications, such as
+//! `user:<uuid> viewer document:<id>`, are left alone. `POST /full-sync` makes the managed
+//! tuples match the adapter (or a complete list of users and groups), idempotently.
 #![deny(warnings)]
 #![warn(unused_extern_crates)]
 #![deny(clippy::todo)]
@@ -35,8 +37,8 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 use url::Url;
 
-use crate::openfga::{OpenFgaClient, OpenFgaError, TupleKey};
-use crate::store::{group_object, group_userset, user_subject, Store};
+use crate::openfga::{OpenFgaClient, OpenFgaError, ReadFilter, TupleKey};
+use crate::store::{group_userset, user_subject, Store};
 
 /// Configuration, from the command line or the environment.
 #[derive(Parser, Clone)]
@@ -105,9 +107,9 @@ pub struct AppState {
 pub(crate) struct Change {
     /// Groups whose `member` tuples may differ.
     pub affected: BTreeSet<String>,
-    /// Users whose every tuple is deleted (deactivated or deleted).
+    /// Users deactivated or deleted: every managed tuple they hold is deleted.
     pub wipe_users: BTreeSet<String>,
-    /// Groups deleted: every tuple on them and held by their members is deleted.
+    /// Groups deleted: every managed tuple on them or held by their userset is deleted.
     pub wipe_groups: BTreeSet<String>,
 }
 
@@ -164,20 +166,27 @@ impl AppState {
             .map_err(|err| format!("Unable to save the state: {err}"))
     }
 
-    /// Tuples to delete for wiped users and groups.
+    /// Managed tuples to delete for wiped users and groups, as they are in OpenFGA. Only
+    /// `member` tuples on groups are read, so the tuples of applications are never deleted.
     async fn wiped_tuples(&self, change: &Change) -> Result<BTreeSet<TupleKey>, OpenFgaError> {
-        let mut deletes = BTreeSet::new();
-        for user in &change.wipe_users {
-            deletes.extend(self.fga.read_by_user(&user_subject(user)).await?);
-        }
+        let mut filters: Vec<ReadFilter> = change
+            .wipe_users
+            .iter()
+            .map(|user| Store::managed_held_by(&user_subject(user)))
+            .collect();
         for group in &change.wipe_groups {
-            let filter = openfga::ReadFilter {
-                object: Some(group_object(group)),
-                ..Default::default()
-            };
-            deletes.extend(self.fga.read(Some(&filter)).await?);
-            deletes.extend(self.fga.read_by_user(&group_userset(group)).await?);
-            deletes.extend(self.fga.read_by_user(&group_object(group)).await?);
+            filters.push(Store::managed_on(group));
+            filters.push(Store::managed_held_by(&group_userset(group)));
+        }
+        let mut deletes = BTreeSet::new();
+        for filter in &filters {
+            deletes.extend(
+                self.fga
+                    .read(Some(filter))
+                    .await?
+                    .into_iter()
+                    .filter(Store::is_managed),
+            );
         }
         Ok(deletes)
     }
@@ -219,54 +228,24 @@ impl AppState {
         self.persist(current).await
     }
 
-    /// Make OpenFGA match `next` (or the current store): write the missing `member` tuples,
-    /// delete the `member` tuples on groups that are not wanted, and every tuple of the
-    /// users that are inactive or gone and of the groups that are gone.
+    /// Make the managed tuples in OpenFGA match `next` (or the current store): write the
+    /// missing `member` tuples and delete the managed ones that are not wanted, which
+    /// covers the users that are inactive or gone and the groups that are gone. Tuples the
+    /// adapter does not manage are never deleted.
     pub async fn full_sync(&self, next: Option<Store>) -> Result<SyncSummary, String> {
         let mut current = self.store.lock().await;
         let next = next.unwrap_or_else(|| current.clone());
+        // OpenFGA can not read a relation across every object of a type without a user,
+        // so the whole store is read and only the managed tuples are compared.
         let existing: BTreeSet<TupleKey> = self
             .fga
             .read(None)
             .await
             .map_err(|err| err.to_string())?
             .into_iter()
+            .filter(Store::is_managed)
             .collect();
-        let desired = next.all_tuples();
-
-        let mut gone_users: BTreeSet<String> = next
-            .users
-            .iter()
-            .filter(|(_, user)| !user.active)
-            .map(|(id, _)| id.clone())
-            .collect();
-        gone_users.extend(
-            current
-                .users
-                .keys()
-                .filter(|id| !next.users.contains_key(*id))
-                .cloned(),
-        );
-        let gone_users: BTreeSet<String> = gone_users.iter().map(|id| user_subject(id)).collect();
-        let gone_groups: BTreeSet<String> = current
-            .groups
-            .keys()
-            .filter(|id| !next.groups.contains_key(*id))
-            .flat_map(|id| [group_object(id), group_userset(id)])
-            .collect();
-
-        let writes: Vec<TupleKey> = desired.difference(&existing).cloned().collect();
-        let deletes: Vec<TupleKey> = existing
-            .iter()
-            .filter(|tuple| !desired.contains(*tuple))
-            .filter(|tuple| {
-                Store::is_managed(tuple)
-                    || gone_users.contains(&tuple.user)
-                    || gone_groups.contains(&tuple.user)
-                    || gone_groups.contains(&tuple.object)
-            })
-            .cloned()
-            .collect();
+        let (writes, deletes) = Store::reconcile(&existing, &next.all_tuples());
         self.fga
             .write(&writes, &deletes)
             .await
