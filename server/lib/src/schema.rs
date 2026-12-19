@@ -750,8 +750,8 @@ pub trait SchemaTransaction {
 }
 
 /// Kubidm fork-only schema attributes: delegation, step-up reauth, ACP time
-/// restrictions, ACP PIP conditions, time-bounded grants, OAuth2 federation and
-/// approval workflows.
+/// restrictions, time-bounded grants, OAuth2 federation and approval workflows (and
+/// the retired ACP PIP condition).
 ///
 /// From DL 1.11 the schema lives only in memory and `update_attributes` clears the
 /// attribute map before loading, so anything the fork needs must be returned here.
@@ -912,8 +912,12 @@ pub(crate) fn kubidm_schema_attributes() -> Vec<SchemaAttribute> {
         SchemaAttribute {
             name: Attribute::AcpReceiverPipCondition,
             uuid: UUID_SCHEMA_ATTR_ACP_RECEIVER_PIP_CONDITION,
+            // Retired with the PIP framework. Kept only so that Kubidm extension level 2
+            // can remove stored values (modifications and filters must name a known
+            // attribute); no class allows it, and a profile that still has it is
+            // refused, see `AccessControlProfile::try_from`.
             description: String::from(
-                "Policy Information Point conditions (pip:<source>:<attribute>=<value>) that the receiver's external attributes must all satisfy.",
+                "Retired: Policy Information Point conditions, removed by Kubidm extension level 2. Not allowed on any entry.",
             ),
             multivalue: true,
             unique: false,
@@ -1031,9 +1035,6 @@ fn kubidm_bootstrap_schema_classes() -> Vec<SchemaClass> {
                 // operation through `check_time_restriction`.
                 Attribute::AcpTimeRestrictionStart,
                 Attribute::AcpTimeRestrictionEnd,
-                // Read by `AccessControlProfile::try_from`, enforced per receiver from
-                // the identity's prefetched PIP attributes.
-                Attribute::AcpReceiverPipCondition,
             ],
             systemmust: vec![Attribute::Name],
             systemsupplements: vec![
@@ -1790,7 +1791,9 @@ mod tests {
         assert!(acp.systemmay.contains(&Attribute::AcpRequireReauth));
         assert!(acp.systemmay.contains(&Attribute::AcpTimeRestrictionStart));
         assert!(acp.systemmay.contains(&Attribute::AcpTimeRestrictionEnd));
-        assert!(acp.systemmay.contains(&Attribute::AcpReceiverPipCondition));
+        // Retired by Kubidm extension level 2: kept in the schema, allowed on no class.
+        assert!(!acp.systemmay.contains(&Attribute::AcpReceiverPipCondition));
+        assert!(!acp.may.contains(&Attribute::AcpReceiverPipCondition));
         assert!(schema_ro
             .get_attributes()
             .get(&Attribute::AcpReceiverPipCondition)

@@ -73,25 +73,8 @@ pub fn start_logging_pipeline(
             endpoint
         );
 
-        // setup metadata so we can auth to third-party services
-        let mut tonic_metadata = MetadataMap::new();
+        let tonic_metadata = otlp_metadata();
 
-        if let Some(headers) = std::env::var_os("OTEL_EXPORTER_OTLP_HEADERS") {
-            let headers = headers.to_string_lossy();
-            for header in headers.split(',') {
-                if let Some((key, value)) = header.split_once('=') {
-                    if !key.is_empty() && key.eq_ignore_ascii_case("authorization") {
-                        if let Ok(header_value) = tonic::metadata::MetadataValue::from_str(value) {
-                            tonic_metadata.insert("authorization", header_value);
-                        } else {
-                            eprintln!(
-                            "Warning: could not parse OTEL_EXPORTER_OTLP_HEADERS environment variable, skipping this: {}", header
-                        );
-                        };
-                    }
-                }
-            }
-        }
         let otlp_exporter = opentelemetry_otlp::SpanExporter::builder()
             .with_tonic()
             .with_endpoint(endpoint)
@@ -100,31 +83,7 @@ pub fn start_logging_pipeline(
             .build()
             .map_err(|err| err.to_string())?;
 
-        // this env var gets set at build time, if we can pull it, add it to the metadata
-        let git_rev = match option_env!("KUBIDM_PKG_COMMIT_REV") {
-            Some(rev) => format!("-{rev}"),
-            None => "".to_string(),
-        };
-
-        let version = format!("{}{}", env!("CARGO_PKG_VERSION"), git_rev);
-        let hostname = gethostname::gethostname();
-        let hostname = hostname.to_string_lossy();
-        let hostname = hostname.to_lowercase();
-
-        let mut resource = Resource::builder().with_schema_url(
-            [
-                // TODO: it'd be really nice to be able to set the instance ID here, from the server UUID so we know *which* instance on this host is logging
-                KeyValue::new(SERVICE_VERSION, version),
-                KeyValue::new(DEPLOYMENT_ENVIRONMENT_NAME, hostname),
-            ],
-            SCHEMA_URL,
-        );
-
-        // only set the service name if it's not already set in the environment because the SDK defaults to "unknown_service"
-        if std::env::var("OTEL_SERVICE_NAME").is_err() {
-            resource = resource.with_service_name("kubidmd");
-        }
-        let resource = resource.build();
+        let resource = otlp_resource();
 
         let provider = opentelemetry_sdk::trace::TracerProviderBuilder::default()
             .with_batch_exporter(otlp_exporter)
@@ -171,4 +130,57 @@ impl Drop for TracingPipelineGuard {
             }
         }
     }
+}
+
+/// The gRPC metadata of the OTLP exporters: the `authorization` header of
+/// `OTEL_EXPORTER_OTLP_HEADERS`, so we can auth to third-party services.
+pub(crate) fn otlp_metadata() -> MetadataMap {
+    let mut tonic_metadata = MetadataMap::new();
+
+    if let Some(headers) = std::env::var_os("OTEL_EXPORTER_OTLP_HEADERS") {
+        let headers = headers.to_string_lossy();
+        for header in headers.split(',') {
+            if let Some((key, value)) = header.split_once('=') {
+                if !key.is_empty() && key.eq_ignore_ascii_case("authorization") {
+                    if let Ok(header_value) = tonic::metadata::MetadataValue::from_str(value) {
+                        tonic_metadata.insert("authorization", header_value);
+                    } else {
+                        eprintln!(
+                        "Warning: could not parse OTEL_EXPORTER_OTLP_HEADERS environment variable, skipping this: {}", header
+                    );
+                    };
+                }
+            }
+        }
+    }
+    tonic_metadata
+}
+
+/// The resource the OTLP exporters describe this server with.
+pub(crate) fn otlp_resource() -> Resource {
+    // this env var gets set at build time, if we can pull it, add it to the metadata
+    let git_rev = match option_env!("KUBIDM_PKG_COMMIT_REV") {
+        Some(rev) => format!("-{rev}"),
+        None => "".to_string(),
+    };
+
+    let version = format!("{}{}", env!("CARGO_PKG_VERSION"), git_rev);
+    let hostname = gethostname::gethostname();
+    let hostname = hostname.to_string_lossy();
+    let hostname = hostname.to_lowercase();
+
+    let mut resource = Resource::builder().with_schema_url(
+        [
+            // TODO: it'd be really nice to be able to set the instance ID here, from the server UUID so we know *which* instance on this host is logging
+            KeyValue::new(SERVICE_VERSION, version),
+            KeyValue::new(DEPLOYMENT_ENVIRONMENT_NAME, hostname),
+        ],
+        SCHEMA_URL,
+    );
+
+    // only set the service name if it's not already set in the environment because the SDK defaults to "unknown_service"
+    if std::env::var("OTEL_SERVICE_NAME").is_err() {
+        resource = resource.with_service_name("kubidmd");
+    }
+    resource.build()
 }

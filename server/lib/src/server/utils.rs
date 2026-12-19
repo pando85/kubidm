@@ -200,4 +200,60 @@ mod tests {
             DatabaseHealth::Healthy
         );
     }
+    fn create_person(server_txn: &mut QueryServerWriteTransaction<'_>, name: &str, uuid: Uuid) {
+        server_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Account.to_value()),
+                (Attribute::Class, EntryClass::Person.to_value()),
+                (Attribute::Name, Value::new_iname(name)),
+                (Attribute::Uuid, Value::Uuid(uuid)),
+                (Attribute::DisplayName, Value::new_utf8s(name))
+            )])
+            .expect("Unable to create the person");
+    }
+
+    // A commit that fails in the database itself (not a direct mark_database_failure) makes
+    // the database unhealthy through the real commit path, leaves nothing of the failed
+    // transaction behind, and the next successful commit recovers it.
+    #[qs_test]
+    async fn test_backend_commit_failure_records_database_health(server: &QueryServer) {
+        let person_uuid = Uuid::new_v4();
+        assert_eq!(
+            server.health().get_database_health(),
+            DatabaseHealth::Healthy
+        );
+
+        server.inject_commit_failures(1);
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        create_person(&mut server_txn, "testperson1", person_uuid);
+        assert_eq!(server_txn.commit(), Err(OperationError::BackendEngine));
+        assert_eq!(
+            server.health().get_database_health(),
+            DatabaseHealth::Unhealthy
+        );
+
+        // The failed transaction was rolled back, in the database and in the caches, and the
+        // server stays consistent.
+        let mut server_read = server.read().await.unwrap();
+        assert!(matches!(
+            server_read.internal_search_uuid(person_uuid),
+            Err(OperationError::NoMatchingEntries)
+        ));
+        drop(server_read);
+        assert!(server.verify().await.iter().all(Result::is_ok));
+
+        // The failure was consumed: the same write commits now and the database is healthy.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        create_person(&mut server_txn, "testperson1", person_uuid);
+        server_txn
+            .commit()
+            .expect("The commit after the fault must succeed");
+        assert_eq!(
+            server.health().get_database_health(),
+            DatabaseHealth::Healthy
+        );
+        let mut server_read = server.read().await.unwrap();
+        assert!(server_read.internal_search_uuid(person_uuid).is_ok());
+    }
 }

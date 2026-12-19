@@ -177,6 +177,8 @@ impl QueryServerWriteTransaction<'_> {
             e
         })?;
 
+        self.audit_modified(Some(&me.ident), &pre_candidates, &norm_cand);
+
         // We have finished all plugs and now have a successful operation - flag if
         // schema or acp requires reload. Remember, this is a modify, so we need to check
         // pre and post cands.

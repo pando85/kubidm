@@ -8,6 +8,7 @@ use serde::Deserialize;
 use tracing_forest::{printer::TestCapturePrinter, tag::NoTag, util::*, Tag};
 use tracing_subscriber::{filter::Directive, prelude::*};
 
+pub mod audit_otlp;
 pub mod macros;
 pub mod pipeline;
 
