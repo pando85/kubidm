@@ -16,6 +16,9 @@ kubidmd currently responds to HTTP GET requests at the `/status` endpoint with a
 | Content Type       | application/json                                 |
 | Cookies            | kubidm-session                                   |
 
+For load balancer and orchestrator probes use `/healthz`, `/readyz` and `/maintenance`, and for alerting the Prometheus
+`/metrics` endpoint: see [Health endpoints and metrics](runbooks/health_and_metrics.md).
+
 ## OpenTelemetry Tracing
 
 Configure OTLP trace exports by setting a `otel_grpc_endpoint` in the server configuration. This'll enable

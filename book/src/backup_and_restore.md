@@ -382,8 +382,10 @@ S3. When no identifier is configured, a key file or key endpoint is identified b
 artifacts made with the same key always carry the same identifier. A passphrase is never fingerprinted, because a public
 fingerprint of a passphrase would let an attacker test guesses against a precomputed dictionary; without a configured
 identifier its artifacts record the identifier `passphrase`. Configure a `key_identifier` to tell passphrases apart. The
-identifier is public information: it tells an operator which key a backup needs, it is shown by `list-backups`,
-`verify-backup` and `verify-s3`, and it is named in every error about a key that could not be obtained or does not fit.
+identifier is public information: it tells an operator which key a backup needs. `pitr-list` shows it for every WAL
+segment and `list-backups` for every S3 backup (the local listing only says whether a backup is encrypted),
+`verify-backup` and `verify-s3` show it, and it is named in every error about a key that could not be obtained or does
+not fit.
 
 When a `key_identifier` is configured, a restore refuses an artifact whose header names a different one before trying to
 decrypt it. Without a configured identifier the key is simply tried.
@@ -516,7 +518,7 @@ enabled = true
 # bucket = "kubidm-wal-eu"
 ```
 
-WAL archiving requires `online_backup.enabled = true`, since recovery always starts from an online backup.
+WAL archiving requires `online_backup.enabled = true` (the default), since recovery always starts from an online backup.
 
 #### Where the Archive Lives
 
@@ -564,7 +566,7 @@ once a written segment holds its records. `open_segment_journal` sets how durabl
   holds every commit the database holds, whatever stops the server. It costs one more disk sync per write transaction,
   on top of the sync of the database itself. Write transactions are serialised and every authentication writes its
   session, so on slow storage (a network volume at 5-20 ms per sync) this bounds the write throughput and adds to the
-  latency of every login.
+  latency of every login. [Performance](performance.md#cost-of-kubidm-features) has measured numbers.
 - `Interval` writes the journal in every commit and syncs it every `journal_sync_interval_ms` when it changed: a crash
   or kill of the server still loses nothing, since the operating system holds what was written, while a power loss or an
   operating system crash can lose the commits of that interval.
@@ -704,7 +706,11 @@ taken since the upgrade. Take one right after upgrading.
 
 #### Recovering
 
-Like `restore`, `recover` must run while the server is stopped. Exactly one target is required:
+Like `restore`, `recover` must run while the server is stopped. Exactly one target is required. Choose it before running
+either command: both record the history after the restored point as abandoned (see below), so after `restore` of a
+backup, a recovery to a later point of the old history only reaches the restored state. Run `recover --dry-run` first,
+and copy the WAL directory and the backup directory aside before the first restore or recovery: putting that copy back
+is the only way to choose another point of the abandoned history.
 
 ```bash
 docker stop <container name>
@@ -716,8 +722,10 @@ docker start <container name>
 
 - `--target-time <RFC3339>` recovers every transaction committed at or before that time, as the server's clock recorded
   it.
-- `--target-cid <CID>` recovers up to and including the transaction with that change identifier
-  (`<nanoseconds>-<server uuid>`, as the server logs it).
+- `--target-cid <CID>` recovers up to and including the transaction with that change identifier,
+  `<nanoseconds since the Unix epoch>-<server uuid>`. The server uuid is the `Server` that `pitr-list` prints, and the
+  nanoseconds are the commit time of the transaction: the `Result` of a `--dry-run` is the time of the last transaction
+  it would replay, so `echo "$(date -u -d <Result> +%s%N)-<server uuid>"` names exactly that transaction.
 - `--latest` recovers everything the archive holds.
 - `--dry-run` prints the plan (base backup, segments, number of records, resulting point) and changes nothing. It reads,
   decrypts and checks every segment the recovery would replay, so it also proves that the archive up to the target is
@@ -754,6 +762,17 @@ recovery that failed exits with code 1, including one whose reindex or verificat
 then says that the database WAS restored, and whether to run `kubidmd database reindex` before the server starts or to
 recover to another point. A command line `kubidmd` can not parse exits with code 2, as upstream Kanidm does, and changes
 nothing.
+
+| Exit code | `restore`, `restore-s3` and `recover`                                                                     |
+| --------- | --------------------------------------------------------------------------------------------------------- |
+| 0         | Restored or recovered, and the abandoned history recorded (or no WAL archive configured)                  |
+| 1         | Failed. Nothing changed, unless the error says that the database WAS restored                             |
+| 2         | The command line could not be parsed (no target, a malformed `--target-cid`). Nothing changed             |
+| 3         | Restored, but the abandoned history could not be recorded nor handed to the server: take a backup at once |
+| 4         | Restored, the archive could not be updated: the server records the abandoned history. Do not repeat it    |
+
+When the configured database file does not exist yet, the log shows `SQLite Error ... no such table: id2entry` once
+while the new database is created: that is expected, and the command goes on.
 
 #### The Encrypted WAL Archive
 
@@ -1119,17 +1138,24 @@ survive a restart.
 This method uses the same process as the automatic process, but is manually invoked. This can be useful for pre-upgrade
 backups
 
-To take the backup (assuming our docker environment) you first need to stop the instance:
+The backup reads the database in one read transaction, so it can be taken while the server is running, for example
+inside the running container (assuming our docker environment), and copied off the volume afterwards:
 
 ```bash
-docker stop <container name>
+docker exec -i -t <container name> \
+    /sbin/kubidmd database backup -c /data/server.toml /data/kubidm.backup.json.gz
+```
+
+or from a separate container on the same volumes, with the server stopped or running:
+
+```bash
 docker run --rm -i -t -v kubidmd:/data -v kubidmd_backups:/backup \
     ghcr.io/pando85/kubidmd:latest /sbin/kubidmd database backup -c /data/server.toml \
     /backup/kubidm.backup.json.gz
-docker start <container name>
 ```
 
-You can then restart your instance. DO NOT modify the backup file as it may introduce data errors into your instance.
+The command exits non-zero when it did not write a verified backup. DO NOT modify the backup file as it may introduce
+data errors into your instance.
 
 With WAL archiving enabled, a manual backup written into the local base backup directory under a backup name is also a
 point-in-time recovery base, see [Manual Backups as Recovery Bases](#manual-backups-as-recovery-bases).

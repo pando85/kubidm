@@ -1,0 +1,123 @@
+# Restore and Point-in-Time Recovery
+
+Putting the database back to an earlier state on the same host: after a bad change, a damaged database, or a lost
+database file with the backup directory and the WAL directory still in place. For a lost host, see
+[Disaster recovery](disaster_recovery.md).
+
+## Symptoms
+
+- Data was deleted or changed by mistake and must be brought back.
+- The server refuses to start because the database is damaged, or the database file is gone.
+- `kubidmd database verify` reports errors that a reindex does not fix.
+
+## Check
+
+1. Decide the target first: the newest state (`--latest`), a moment before the mistake (`--target-time`), or the exact
+   transaction (`--target-cid`). With WAL archiving, prefer `recover` over `restore`: `restore` puts back one backup and
+   marks every change after it as abandoned, so a later recovery can not reach those changes any more.
+2. See what can be reached. Both commands may run next to the server:
+
+   ```bash
+   kubidmd database list-backups -c /etc/kubidm/server.toml
+   kubidmd database pitr-list -c /etc/kubidm/server.toml
+   ```
+
+   `pitr-list` prints the server uuid, the base backups with their watermarks, the WAL segments, the gaps, the abandoned
+   history and the `Recoverable window`. A target inside a gap or before the first base is refused.
+
+3. Dry-run the recovery. It reads, decrypts and checks every segment up to the target and prints the `Result`, the time
+   of the last transaction it would replay. It changes nothing:
+
+   ```bash
+   kubidmd database recover -c /etc/kubidm/server.toml --target-time 2026-01-15T10:30:00Z --dry-run
+   ```
+
+   A CID is `<nanoseconds since the Unix epoch>-<server uuid>`. To recover up to and including the last transaction
+   before a time, build it from the `Result` of the dry run and the `Server` of `pitr-list`:
+
+   ```bash
+   echo "$(date -u -d 2026-01-15T10:29:58.123456789Z +%s%N)-<server uuid>"
+   ```
+
+## Fix
+
+1. Stop the server: `restore` and `recover` refuse to run while a server holds the WAL directory, and exit 1 without
+   changing anything.
+
+   ```bash
+   systemctl stop kubidmd
+   ```
+
+2. Copy the database, the WAL directory and the local backup directory aside. A restore or recovery records the history
+   after its target as abandoned in the archive, and this copy is the only way back if the wrong target was chosen:
+
+   ```bash
+   cp -a /var/lib/kubidm /var/lib/kubidm.before-restore
+   cp -a /var/lib/kubidm/backups /var/lib/kubidm/backups.before-restore
+   ```
+
+3. Recover to the target, or restore a single backup:
+
+   ```bash
+   # Point-in-time recovery (WAL archiving enabled)
+   kubidmd database recover -c /etc/kubidm/server.toml --target-time 2026-01-15T10:30:00Z
+   kubidmd database recover -c /etc/kubidm/server.toml --target-cid <nanoseconds>-<server uuid>
+   kubidmd database recover -c /etc/kubidm/server.toml --latest
+
+   # One backup (no WAL archiving, or deliberately this state)
+   kubidmd database verify-backup -c /etc/kubidm/server.toml /var/lib/kubidm/backups/<name>
+   kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/backups/<name>
+   ```
+
+   When the database file is missing, the log shows `SQLite Error ... no such table: id2entry` once while the new
+   database is created: that is expected.
+
+   With backup encryption enabled, the commands refuse a plain (unencrypted) backup or WAL segment, such as one written
+   before encryption was turned on, and exit 1 without changing anything. The error says
+   `A plain backup is not authenticated by the encryption key` or
+   `segment <name> is not encrypted although backup
+   encryption is enabled`. When you trust where the artifact comes
+   from, run the same command again with `--allow-unencrypted`.
+
+4. Read the exit code before doing anything else:
+
+   | Exit code | Meaning                                                                                                     | Next step                                                                   |
+   | --------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+   | 0         | Restored or recovered, abandoned history recorded                                                           | Step 5                                                                      |
+   | 1         | Failed. Unless the error says the database WAS restored, nothing changed                                    | Read the error; it may ask for `--allow-unencrypted`, a reindex or a target |
+   | 2         | The command line could not be parsed (a missing target, a malformed CID); nothing changed                   | Fix the command                                                             |
+   | 3         | Restored, but the abandoned history could not be recorded in the archive nor handed to the server           | Step 5, then take a backup at once (step 6)                                 |
+   | 4         | Restored; the archive could not be updated (S3 down), the server records the abandoned history at its start | Step 5. Do not restore again                                                |
+
+5. Start the server and check its log for `WAL ARCHIVE HOLE`:
+
+   ```bash
+   systemctl start kubidmd
+   journalctl -u kubidmd --since -5m | grep -E 'WAL ARCHIVE HOLE|ERROR'
+   ```
+
+6. Take a backup, so that the recovered state is a base for later recoveries (required after exit code 3 or a
+   `WAL ARCHIVE HOLE`):
+
+   ```bash
+   kubidmd database backup -c /etc/kubidm/server.toml \
+       "/var/lib/kubidm/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
+   ```
+
+When the result is wrong (the target was too early or too late), stop the server, put the copy of step 2 back, and
+recover again. Recovering a second time without the copy can only reach the states the archive still considers live.
+
+## Verify recovery
+
+- `/readyz` answers 200 with `"serving_ready":"ready"`.
+- The objects affected by the incident are back. For example `kubidm person get <name>` or
+  `kubidm group list-members <group>` show the expected state, and objects created after the target do not exist.
+- `kubidmd database pitr-list` lists the recovery under `Abandoned history` and shows a `Recoverable window` that
+  continues after the recovered point once new changes are archived.
+
+## See also
+
+- [Point-in-time recovery](../backup_and_restore.md#point-in-time-recovery)
+- [Recovering](../backup_and_restore.md#recovering)
+- [Disaster recovery](disaster_recovery.md)
+- [Backup failing](backup_failing.md)

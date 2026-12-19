@@ -190,6 +190,9 @@ pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 | Security review: scim_openfga full sync, refuse ids that are not UUIDs; image listens on plain http                                 | ⏳     |                                                    |
 | Security review: audit, rate-limit the dropped-event warning; cap the ElasticBulk response body                                     | ⏳     |                                                    |
 | Security review: canonicalise IPv4-mapped IPv6 peer addresses for sign-in policy CIDR checks                                        | ⏳     |                                                    |
+| Load test with orca (10k persons, auth, read, write, LDAP, OAuth2) against Kanidm 1.12.4; numbers in the Performance page           | ✅     | [#691](https://github.com/pando85/kubidm/pull/691) |
+| Backup and restore drill following only the book; book fixed where it was wrong or missing a step                                   | ✅     | [#691](https://github.com/pando85/kubidm/pull/691) |
+| Operator runbooks (`book/src/runbooks/`): backup, restore and PITR, DR, replication, maintenance, TLS, keys, audit, SCIM, upgrades  | ✅     | [#691](https://github.com/pando85/kubidm/pull/691) |
 | Security review: time-bounded grants can target dynamic groups; one bad dyngroup state blocks writes                                | ⏳     |                                                    |
 | Security review: dyngroup recompute cost and self-referential rules                                                                 | ⏳     |                                                    |
 | Security review: federation client secret readable by client admins; no maximum ID token age                                        | ⏳     |                                                    |
