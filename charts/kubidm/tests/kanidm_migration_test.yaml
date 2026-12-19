@@ -1,0 +1,86 @@
+# The Kanidm image swap value set (ci/kanidm-migration-values.yaml): the chart adopts the Kanidm PVC and the
+# /data/server.toml stored in it.
+suite: migration from Kanidm
+templates:
+  - templates/statefulset.yaml
+  - templates/configmap.yaml
+  - templates/tls-selfsigned.yaml
+  - templates/certificate.yaml
+values:
+  - ../ci/kanidm-migration-values.yaml
+release:
+  name: kubidm
+  namespace: idm
+tests:
+  - it: reuses the existing Kanidm PVC
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "data")].persistentVolumeClaim.claimName
+          value: kanidm-data
+      - notExists:
+          path: spec.volumeClaimTemplates
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: data, mountPath: /data }
+
+  - it: lets the server read /data/server.toml (no KUBIDM_CONFIG, no /config mount)
+    template: templates/statefulset.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_CONFIG }
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: config }
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content: { name: config }
+          any: true
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/config"]
+
+  - it: mounts the existing TLS Secret at /tls
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "tls")].secret.secretName
+          value: kanidm-tls
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: tls, mountPath: /tls, readOnly: true }
+
+  - it: keeps the operator's environment
+    template: templates/statefulset.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: TZ, value: UTC }
+
+  - it: generates neither a ConfigMap nor a certificate
+    template: templates/configmap.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: generates no self-signed certificate
+    template: templates/tls-selfsigned.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: requests no cert-manager certificate
+    template: templates/certificate.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: keeps certificates stored in the volume when no TLS Secret is set
+    template: templates/statefulset.yaml
+    set:
+      tls.existingSecret: ""
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content: { name: tls }
+          any: true

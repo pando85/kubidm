@@ -1,0 +1,14 @@
+suite: helm test pod
+templates:
+  - templates/tests/test-connection.yaml
+release:
+  name: kubidm
+tests:
+  - it: checks the server through its Service
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: test
+      - contains:
+          path: spec.containers[0].args
+          content: https://kubidm:8443/status
