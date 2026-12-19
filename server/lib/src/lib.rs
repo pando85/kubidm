@@ -33,6 +33,7 @@ extern crate tracing;
 #[macro_use]
 pub mod macros;
 
+pub mod audit;
 pub mod be;
 pub mod constants;
 pub mod credential;

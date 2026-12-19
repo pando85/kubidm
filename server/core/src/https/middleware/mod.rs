@@ -2,12 +2,18 @@ use crate::https::{extractors::ClientConnInfo, LoggerType, ServerState};
 use axum::{
     body::Body,
     extract::{connect_info::ConnectInfo, State},
-    http::{header::HeaderName, HeaderValue, Request, StatusCode},
+    http::{
+        header::{HeaderName, USER_AGENT},
+        HeaderValue, Request, StatusCode,
+    },
     middleware::Next,
     response::{IntoResponse, Response},
     RequestExt,
 };
 use kubidm_proto::constants::{KOPID, KOPID_LEGACY, KVERSION, KVERSION_LEGACY, X_FORWARDED_FOR};
+use kubidmd_lib::audit::{
+    with_context as with_audit_context, AuditRequestContext, AuditSource, SourceProtocol,
+};
 use std::net::IpAddr;
 use uuid::Uuid;
 
@@ -83,7 +89,9 @@ pub async fn kopid_middleware(
 
     // insert the extension so we can pull it out later
     request.extensions_mut().insert(KOpId { eventid });
-    let mut response = next.run(request).await;
+    // Kubidm: the audit events of this request carry its operation id and client.
+    let audit_context = audit_request_context(eventid, &request);
+    let mut response = with_audit_context(audit_context, next.run(request)).await;
 
     // This conversion *should never* fail. If it does, rather than panic, we warn and
     // just don't put the id in the response.
@@ -99,6 +107,35 @@ pub async fn kopid_middleware(
         });
 
     response
+}
+
+/// The longest User-Agent kept in an audit event.
+const AUDIT_USER_AGENT_MAX_LEN: usize = 256;
+
+fn audit_request_context(eventid: Uuid, request: &Request<Body>) -> AuditRequestContext {
+    let ip = request
+        .extensions()
+        .get::<ClientConnInfo>()
+        .map(|info| info.client_ip_addr);
+    let user_agent = request
+        .headers()
+        .get(USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| {
+            let mut end = value.len().min(AUDIT_USER_AGENT_MAX_LEN);
+            while !value.is_char_boundary(end) {
+                end -= 1;
+            }
+            value[..end].to_string()
+        });
+    AuditRequestContext {
+        opid: Some(eventid),
+        source: AuditSource {
+            protocol: SourceProtocol::Https,
+            ip,
+            user_agent,
+        },
+    }
 }
 
 // This middleware extracts the ip_address and client information, and stores it

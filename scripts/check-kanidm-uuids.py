@@ -26,6 +26,35 @@ def parse(path):
         seen[value] = name
     return result
 
+def registry_uuid(entry):
+    """The UUID of a registry entry: a UUID string, or a retired entry
+    {"uuid": "...", "retired": "<why>"}. A retired UUID keeps its constant, so that
+    it can never be reused (duplicate values are rejected)."""
+    if isinstance(entry, str):
+        return entry
+    if (isinstance(entry, dict) and set(entry) == {"uuid", "retired"}
+            and isinstance(entry["uuid"], str) and isinstance(entry["retired"], str)
+            and entry["retired"].strip()):
+        return entry["uuid"]
+    raise ValueError(f"invalid registry entry: {entry!r}")
+
+
+def is_retired(entry):
+    return isinstance(entry, dict)
+
+
+def check_history(previous, registry):
+    """A registered UUID may be retired, but never changed, removed or reactivated."""
+    errors = []
+    for name, entry in previous.items():
+        current = registry.get(name)
+        if current is None or registry_uuid(current) != registry_uuid(entry):
+            errors.append(f"historical fork UUID changed or removed: {name}")
+        elif is_retired(entry) and not is_retired(current):
+            errors.append(f"retired fork UUID reactivated: {name}")
+    return errors
+
+
 def check(upstream, fork, registry):
     errors = []
     for name, value in upstream.items():
@@ -37,7 +66,8 @@ def check(upstream, fork, registry):
                   "ffffff4b55" if name.startswith("UUID_IDM_ACP") else "00004b55")
         if not value.startswith("00000000-0000-0000-0000-" + prefix):
             errors.append(f"fork UUID outside namespace: {name}: {value}")
-    for name, value in registry.items():
+    for name, entry in registry.items():
+        value = registry_uuid(entry)
         if extras.get(name) != value:
             errors.append(f"registered fork UUID changed, removed, or absorbed: {name}: {value}")
     for name in extras.keys() - registry.keys():
@@ -101,7 +131,7 @@ def literal_occurrences(revision, values):
 
 
 def check_literals(upstream_revision, retired, registry):
-    values = set(retired.values()) | set(registry.values())
+    values = set(retired.values()) | {registry_uuid(entry) for entry in registry.values()}
     inherited = literal_occurrences(upstream_revision, values)
     actual = literal_occurrences("HEAD", values)
     return [
@@ -126,8 +156,7 @@ def main():
     errors.extend(check_syntax(parse_syntax(args.upstream_value), parse_syntax(args.fork_value)))
     if args.previous_registry:
         previous = json.loads(args.previous_registry.read_text())
-        errors.extend(f"historical fork UUID changed or removed: {name}"
-                      for name, value in previous.items() if registry.get(name) != value)
+        errors.extend(check_history(previous, registry))
     if args.upstream_revision:
         retired = json.loads(args.retired.read_text())
         errors.extend(check_literals(args.upstream_revision, retired, registry))

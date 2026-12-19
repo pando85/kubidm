@@ -32,12 +32,17 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Delegated administration with scope-based permissions
 - Approval workflows and an opt-in approval gate for high-privilege membership
 - OAuth2 / OpenID Connect federation with upstream identity providers
-- Policy Information Point (PIP) conditions in access decisions and a Policy Decision Point API
+- Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control
   plane
+- Structured audit events (`[audit]` in `server.toml`): authentication, session and credential events as versioned JSON,
+  sent to the server log, a rotating JSON lines file or stdout, OpenTelemetry logs and an HTTP webhook (NDJSON, Splunk
+  HEC, Loki, Elasticsearch bulk), with `kubidm_audit_events_{emitted,dropped,failed}_total` metrics
 
 ### Changed
 
+- The `AuthenticationDenied` audit warning is replaced by the structured `auth.failed` event, written to the server log
+  by default under the `kubidm::audit` target
 - Preserve upstream Kanidm UUIDs, syntax IDs, domain and patch levels and serialised storage formats; fork identifiers
   are allocated from a project registry
 - Book, README and release images point to `pando85/kubidm`, `https://pando85.github.io/kubidm/` and
@@ -46,6 +51,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Removed
 
+- The Policy Information Point (PIP) framework: `acp_receiver_pip_condition`, `pip_config` and the external HTTP/LDAP
+  attribute sources. A server configuration that still has a `[pip_config]` section now fails to start. Kubidm extension
+  level 2 disables every access control profile that still has a PIP condition (it is logged at startup), and removes
+  the attribute's grants from all profiles. See `book/src/developers/designs/policy_engine.md`
 - Support for databases created by Kubidm pre-releases before the storage namespace reset
 
 ### Fixed

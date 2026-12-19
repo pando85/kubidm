@@ -26,6 +26,7 @@ use std::{
 };
 use url::Url;
 
+pub use crate::audit::config::{AuditConfig, AuditJsonConfig, AuditOtlpConfig, AuditWebhookConfig};
 use crate::backup::{same_s3_location, validate_encryption_config, validate_s3_location};
 use crate::interval::parse_backup_schedule;
 use crate::repl::config::ReplicationConfiguration;
@@ -578,6 +579,10 @@ pub struct ServerConfig {
     /// Backup Configuration, see [OnlineBackup] for details on sub-keys.
     online_backup: Option<OnlineBackup>,
 
+    /// Kubidm: the audit event sinks, see [AuditConfig].
+    #[serde(default)]
+    audit: Option<AuditConfig>,
+
     /// Trust the X-Forwarded-For header for client IP address. Defaults to false if unset.
     trust_x_forward_for: Option<bool>,
 
@@ -600,11 +605,6 @@ pub struct ServerConfig {
     repl_config: Option<ReplicationConfiguration>,
     /// An optional OpenTelemetry collector (GRPC) url to send trace and log data to, eg `localhost:4317`. If not set, disables the feature.
     otel_grpc_endpoint: Option<String>,
-    /// Policy Information Point (PIP) configuration for external attribute retrieval,
-    /// used by the `acp_receiver_pip_condition` of access control profiles.
-    /// See [kubidmd_lib::idm::pip::config::PipConfig] for details.
-    #[serde(default)]
-    pip_config: Option<kubidmd_lib::idm::pip::config::PipConfig>,
 }
 
 impl ServerConfigUntagged {
@@ -679,6 +679,8 @@ pub struct ServerConfigV2 {
     role: Option<ServerRole>,
     log_level: Option<LogLevel>,
     online_backup: Option<OnlineBackup>,
+    #[serde(default)]
+    audit: Option<AuditConfig>,
 
     http_server_versions: Option<HttpVersions>,
     http_client_address_info: Option<HttpAddressInfo>,
@@ -693,18 +695,22 @@ pub struct ServerConfigV2 {
     #[serde(rename = "replication")]
     repl_config: Option<ReplicationConfiguration>,
     otel_grpc_endpoint: Option<String>,
-    /// Policy Information Point (PIP) configuration for external attribute retrieval,
-    /// used by the `acp_receiver_pip_condition` of access control profiles.
-    #[serde(default)]
-    pip_config: Option<kubidmd_lib::idm::pip::config::PipConfig>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct IntegrationTestConfig {
     pub admin_user: String,
     pub admin_password: String,
     pub idm_admin_user: String,
     pub idm_admin_password: String,
+    /// Kubidm: also start the admin socket on `adminbindpath`, which integration tests
+    /// otherwise skip, so that a test can drive the maintenance control plane through it.
+    pub admin_socket: bool,
+    /// Kubidm: also start the replication listener and its supplier tasks when `repl_config`
+    /// is set, which integration tests otherwise skip (they only track its health), so that
+    /// a test can replicate between servers. The admin socket, when started, then controls
+    /// replication too.
+    pub replication: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -738,6 +744,8 @@ pub struct Configuration {
     pub tls_config: Option<TlsConfiguration>,
     pub integration_test_config: Option<Box<IntegrationTestConfig>>,
     pub online_backup: Option<OnlineBackup>,
+    /// Kubidm: the audit event sinks.
+    pub audit: AuditConfig,
     pub domain: String,
     pub origin: Url,
     pub role: ServerRole,
@@ -747,26 +755,9 @@ pub struct Configuration {
     /// This allows internally setting some unsafe options for replication.
     pub integration_repl_config: Option<Box<IntegrationReplConfig>>,
     pub otel_grpc_endpoint: Option<String>,
-    /// Policy Information Point (PIP) configuration for external attribute retrieval,
-    /// used by the `acp_receiver_pip_condition` of access control profiles.
-    pub pip_config: Option<kubidmd_lib::idm::pip::config::PipConfig>,
 }
 
 impl Configuration {
-    /// Build the PIP prefetcher from `pip_config`. `Ok(None)` when it is not set,
-    /// disabled or has no sources: no request is then prefetched, and access control
-    /// profiles with a PIP condition never match. An invalid source is an error.
-    pub fn pip_prefetcher(
-        &self,
-    ) -> Result<Option<kubidmd_lib::idm::pip::prefetch::PipPrefetcher>, String> {
-        match &self.pip_config {
-            Some(pip_config) => {
-                kubidmd_lib::idm::pip::prefetch::PipPrefetcher::from_config(pip_config)
-            }
-            None => Ok(None),
-        }
-    }
-
     pub fn build() -> ConfigurationBuilder {
         ConfigurationBuilder {
             bindaddress: None,
@@ -790,13 +781,13 @@ impl Configuration {
             tls_chain: None,
             tls_client_ca: None,
             online_backup: None,
+            audit: None,
             domain: None,
             origin: None,
             log_level: None,
             role: None,
             repl_config: None,
             otel_grpc_endpoint: None,
-            pip_config: None,
         }
     }
 
@@ -818,6 +809,7 @@ impl Configuration {
             tls_config: None,
             integration_test_config: None,
             online_backup: None,
+            audit: AuditConfig::default(),
             domain: "idm.example.com".to_string(),
             origin: Url::from_str("https://idm.example.com")
                 .expect("Failed to parse built-in string as URL"),
@@ -826,7 +818,6 @@ impl Configuration {
             repl_config: None,
             integration_repl_config: None,
             otel_grpc_endpoint: None,
-            pip_config: None,
         }
     }
 }
@@ -914,6 +905,7 @@ impl fmt::Display for Configuration {
             }
             None => write!(f, "online_backup: disabled, "),
         }?;
+        write!(f, "{}, ", self.audit)?;
         write!(
             f,
             "integration mode: {}, ",
@@ -960,13 +952,13 @@ pub struct ConfigurationBuilder {
     tls_chain: Option<PathBuf>,
     tls_client_ca: Option<PathBuf>,
     online_backup: Option<OnlineBackup>,
+    audit: Option<AuditConfig>,
     domain: Option<String>,
     origin: Option<Url>,
     role: Option<ServerRole>,
     log_level: Option<LogLevel>,
     repl_config: Option<ReplicationConfiguration>,
     otel_grpc_endpoint: Option<String>,
-    pip_config: Option<kubidmd_lib::idm::pip::config::PipConfig>,
 }
 
 impl ConfigurationBuilder {
@@ -1077,6 +1069,8 @@ impl ConfigurationBuilder {
         }
 
         // backup things
+        self.add_audit_cli_config(cli_config);
+
         if let Some(online_backup_path) = &cli_config.online_backup_path {
             if let Some(backup) = &mut self.online_backup {
                 backup.path = Some(online_backup_path.clone());
@@ -1116,6 +1110,47 @@ impl ConfigurationBuilder {
         }
 
         self
+    }
+
+    /// Kubidm: the `KUBIDM_AUDIT_*` variables override the `[audit]` section.
+    fn add_audit_cli_config(&mut self, cli_config: &kubidm_proto::cli::KubidmdCli) {
+        let has_audit_env = cli_config.audit_log.is_some()
+            || cli_config.audit_json_path.is_some()
+            || cli_config.audit_otlp.is_some()
+            || cli_config.audit_webhook_url.is_some();
+        if !has_audit_env {
+            return;
+        }
+        let audit = self.audit.get_or_insert_with(AuditConfig::default);
+        if let Some(log) = cli_config.audit_log {
+            audit.log = log;
+        }
+        if let Some(path) = &cli_config.audit_json_path {
+            audit.json.get_or_insert_with(AuditJsonConfig::default).path = Some(path.clone());
+        }
+        if let Some(otlp) = cli_config.audit_otlp {
+            audit
+                .otlp
+                .get_or_insert_with(AuditOtlpConfig::default)
+                .enabled = otlp;
+        }
+        if let Some(url) = &cli_config.audit_webhook_url {
+            match audit.webhook.as_mut() {
+                Some(webhook) => webhook.url = url.clone(),
+                None => audit.webhook = Some(AuditWebhookConfig::new(url.clone())),
+            }
+        }
+        if let Some(webhook) = audit.webhook.as_mut() {
+            if let Some(format) = cli_config.audit_webhook_format.as_deref() {
+                match format.parse() {
+                    Ok(format) => webhook.format = format,
+                    Err(reason) => eprintln!("WARNING: KUBIDM_AUDIT_WEBHOOK_FORMAT: {reason}"),
+                }
+            }
+            if let Some(path) = &cli_config.audit_webhook_authorization_file {
+                webhook.authorization_file = Some(path.clone());
+            }
+        }
     }
 
     pub fn add_opt_toml_config(self, toml_config: Option<ServerConfigUntagged>) -> Self {
@@ -1201,16 +1236,16 @@ impl ConfigurationBuilder {
             self.online_backup = config.online_backup;
         }
 
+        if config.audit.is_some() {
+            self.audit = config.audit;
+        }
+
         if config.repl_config.is_some() {
             self.repl_config = config.repl_config;
         }
 
         if config.otel_grpc_endpoint.is_some() {
             self.otel_grpc_endpoint = config.otel_grpc_endpoint;
-        }
-
-        if config.pip_config.is_some() {
-            self.pip_config = config.pip_config;
         }
 
         self
@@ -1297,16 +1332,16 @@ impl ConfigurationBuilder {
             self.online_backup = config.online_backup;
         }
 
+        if config.audit.is_some() {
+            self.audit = config.audit;
+        }
+
         if config.repl_config.is_some() {
             self.repl_config = config.repl_config;
         }
 
         if config.otel_grpc_endpoint.is_some() {
             self.otel_grpc_endpoint = config.otel_grpc_endpoint;
-        }
-
-        if config.pip_config.is_some() {
-            self.pip_config = config.pip_config;
         }
 
         self
@@ -1338,13 +1373,13 @@ impl ConfigurationBuilder {
             tls_chain,
             tls_client_ca,
             mut online_backup,
+            audit,
             domain,
             origin,
             role,
             log_level,
             repl_config,
             otel_grpc_endpoint,
-            pip_config,
         } = self;
 
         let tls_config = match (tls_key, tls_chain, tls_client_ca) {
@@ -1400,6 +1435,12 @@ impl ConfigurationBuilder {
             }
         };
 
+        let audit = audit.unwrap_or_default();
+        if let Err(reason) = audit.validate() {
+            eprintln!("ERROR: {reason}");
+            return None;
+        }
+
         // Apply any defaults if needed
         let address = bindaddress.unwrap_or(vec![DEFAULT_SERVER_ADDRESS.to_string()]);
         let role = role.unwrap_or(ServerRole::WriteReplica);
@@ -1420,6 +1461,7 @@ impl ConfigurationBuilder {
             ldap_client_address_info,
             tls_config,
             online_backup,
+            audit,
             domain,
             origin,
             role,
@@ -1428,7 +1470,6 @@ impl ConfigurationBuilder {
             otel_grpc_endpoint,
             integration_repl_config: None,
             integration_test_config: None,
-            pip_config,
         })
     }
 }
@@ -1454,53 +1495,6 @@ tls_key = "/etc/kubidm/key.pem"
 path = "/var/lib/kubidm/backups/"
 schedule = "@daily"
 "#;
-
-    #[test]
-    fn pip_config_builds_prefetcher() {
-        // No pip_config: nothing is prefetched.
-        let without = build_from_toml(BASE_V2_CONFIG).expect("config must build");
-        assert!(matches!(without.pip_prefetcher(), Ok(None)));
-
-        // No sources: nothing is prefetched either.
-        let empty = build_from_toml(&format!("{BASE_V2_CONFIG}\n[pip_config]\nenabled = true\n"))
-            .expect("pip_config must parse");
-        assert!(empty.pip_config.is_some());
-        assert!(matches!(empty.pip_prefetcher(), Ok(None)));
-
-        let source = r#"
-[pip_config]
-prefetch_timeout_ms = 1500
-
-[[pip_config.sources]]
-type = "http"
-id = "hr"
-base_url = "https://hr.example.com/api"
-endpoint_path = "/employees/{username}"
-"#;
-        let with =
-            build_from_toml(&format!("{BASE_V2_CONFIG}\n{source}")).expect("pip_config must parse");
-        let prefetcher = with
-            .pip_prefetcher()
-            .expect("valid pip_config")
-            .expect("enabled");
-        assert_eq!(prefetcher.timeout(), std::time::Duration::from_millis(1500));
-
-        // A source timeout (default 1 s) above the prefetch budget is refused.
-        let too_short = build_from_toml(&format!(
-            "{BASE_V2_CONFIG}\n{}",
-            source.replace("prefetch_timeout_ms = 1500", "prefetch_timeout_ms = 500")
-        ))
-        .expect("pip_config must parse");
-        assert!(too_short.pip_prefetcher().is_err());
-
-        // An invalid source fails rather than being dropped.
-        let invalid = build_from_toml(&format!(
-            "{BASE_V2_CONFIG}\n{}",
-            source.replace("https://", "http://")
-        ))
-        .expect("pip_config must parse");
-        assert!(invalid.pip_prefetcher().is_err());
-    }
 
     /// Every server configuration shipped by upstream Kanidm must be accepted unchanged,
     /// with the same meaning: kubidmd is a drop-in replacement for kanidmd.
@@ -1536,6 +1530,12 @@ endpoint_path = "/employees/{username}"
             replication_origin: None,
             replication_bindaddress: None,
             replication_task_poll_interval: None,
+            audit_log: None,
+            audit_json_path: None,
+            audit_otlp: None,
+            audit_webhook_url: None,
+            audit_webhook_format: None,
+            audit_webhook_authorization_file: None,
             online_backup_path: None,
             online_backup_versions: None,
             online_backup_schedule: None,
@@ -1580,8 +1580,98 @@ endpoint_path = "/employees/{username}"
     }
 
     #[test]
+    fn audit_section_and_env_overrides() {
+        // Without [audit], the events go to the server log only.
+        let config = build_from_toml(BASE_V2_CONFIG).expect("config");
+        assert_eq!(config.audit, AuditConfig::default());
+        assert!(config.audit.log);
+
+        let config = build_from_toml(&format!(
+            "{BASE_V2_CONFIG}\n[audit]\nlog = false\n[audit.json]\npath = \"/var/log/kubidm/audit.jsonl\"\n\
+             [audit.webhook]\nurl = \"https://loki.example.com/loki/api/v1/push\"\nformat = \"loki\"\n"
+        ))
+        .expect("config");
+        assert!(!config.audit.log);
+        assert_eq!(
+            config.audit.json.as_ref().and_then(|json| json.file()),
+            Some(Path::new("/var/log/kubidm/audit.jsonl"))
+        );
+        let webhook = config.audit.webhook.as_ref().expect("webhook");
+        assert_eq!(webhook.format, crate::audit::config::WebhookFormat::Loki);
+
+        // An invalid section stops the server from starting.
+        assert!(build_from_toml(&format!(
+            "{BASE_V2_CONFIG}\n[audit.webhook]\nurl = \"https://x.example.com\"\nbatch_size = 0\n"
+        ))
+        .is_none());
+
+        // The KUBIDM_AUDIT_* variables override the file.
+        let mut builder = Configuration::build();
+        builder.audit = Some(AuditConfig {
+            log: false,
+            ..AuditConfig::default()
+        });
+        let cli = kubidm_proto::cli::KubidmdCli {
+            log_level: None,
+            otel_grpc_endpoint: None,
+            domain: None,
+            origin: None,
+            role: None,
+            db_path: None,
+            db_fs_type: None,
+            db_arc_size: None,
+            admin_bind_path: None,
+            tls_chain: None,
+            tls_key: None,
+            tls_client_ca: None,
+            bindaddress: None,
+            ldapbindaddress: None,
+            trust_all_x_forwarded_for: None,
+            replication_origin: None,
+            replication_bindaddress: None,
+            replication_task_poll_interval: None,
+            audit_log: Some(true),
+            audit_json_path: Some(PathBuf::from("-")),
+            audit_otlp: None,
+            audit_webhook_url: Some(
+                Url::parse("https://hec.example.com:8088/services/collector/event").expect("url"),
+            ),
+            audit_webhook_format: Some("splunk_hec".to_string()),
+            audit_webhook_authorization_file: Some(PathBuf::from("/data/hec-token")),
+            online_backup_path: None,
+            online_backup_versions: None,
+            online_backup_schedule: None,
+        };
+        builder.add_audit_cli_config(&cli);
+        let audit = builder.audit.expect("audit");
+        assert!(audit.log);
+        assert!(audit
+            .json
+            .as_ref()
+            .is_some_and(|json| json.file().is_none()));
+        let webhook = audit.webhook.expect("webhook");
+        assert_eq!(
+            webhook.format,
+            crate::audit::config::WebhookFormat::SplunkHec
+        );
+        assert_eq!(
+            webhook.authorization_file,
+            Some(PathBuf::from("/data/hec-token"))
+        );
+    }
+
+    #[test]
     fn online_backup_without_unavailable_features_is_accepted() {
         assert!(build_from_toml(BASE_V2_CONFIG).is_some());
+    }
+
+    /// The Policy Information Point was removed: a leftover `[pip_config]` must stop the
+    /// server rather than be silently ignored.
+    #[test]
+    fn removed_pip_config_is_rejected() {
+        let contents = format!("{BASE_V2_CONFIG}\n[pip_config]\nenabled = true\n");
+        let err = toml::from_str::<ServerConfigV2>(&contents).expect_err("pip_config must fail");
+        assert!(err.to_string().contains("pip_config"), "{err}");
     }
 
     #[test]

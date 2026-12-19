@@ -17,7 +17,7 @@ doctest = false
 
 [dependencies]
 num_enum = { workspace = true }
-opentelemetry = { workspace = true, features = ["metrics"] }
+opentelemetry = { workspace = true, features = ["metrics", "logs"] }
 opentelemetry-otlp = { workspace = true, default-features = false, features = [
     "serde_json",
     "logs",
