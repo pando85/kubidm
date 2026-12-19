@@ -1917,6 +1917,7 @@ dependencies = [
  "kubidm_proto",
  "kubidm_utils_users",
  "kubidmd_core",
+ "kubidmd_lib",
  "prctl",
  "reqwest",
  "sd-notify",

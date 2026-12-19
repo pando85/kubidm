@@ -51,6 +51,7 @@ whoami = { workspace = true }
 kubidm_utils_users = { workspace = true }
 
 [dev-dependencies]
+kubidmd_lib = { workspace = true }
 tempfile = { workspace = true }
 
 [build-dependencies]

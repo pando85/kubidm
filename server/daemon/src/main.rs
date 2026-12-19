@@ -2230,15 +2230,61 @@ mod tests {
             );
         }
         // A malformed CID is a usage error, refused before the archive is read.
-        for bad in [
-            "not-a-cid",
-            "1700000000000000000",
-            "x-6f0c1d52-2f64-4b3e-9a5e-0f6a8c2a7d11",
+        assert_eq!(
+            recover(&["recover", "--target-cid", "not-a-cid"]),
+            Err(clap::error::ErrorKind::ValueValidation)
+        );
+    }
+
+    /// The command line checks `--target-cid` before the recovery parses it into a CID, so
+    /// it must accept every CID as the server prints it, and anything the recovery accepts.
+    #[test]
+    fn target_cid_check_accepts_every_cid_the_server_prints() {
+        use kubidmd_lib::repl::cid::Cid;
+        use kubidmd_lib::repl::wal::parse_recovery_target_cid;
+        use std::time::Duration;
+
+        for ts in [
+            Duration::ZERO,
+            Duration::from_nanos(1),
+            Duration::from_secs(1_700_000_000),
+            Duration::new(1_766_131_200, 123_456_789),
+            Duration::from_nanos(u64::MAX),
+        ] {
+            for s_uuid in [Uuid::new_v4(), Uuid::nil(), Uuid::max()] {
+                let printed = Cid { ts, s_uuid }.to_string();
+                assert_eq!(parse_target_cid(&printed), Ok(printed.clone()));
+                match database(&["recover", "--target-cid", &printed]) {
+                    Ok(DbCommands::Recover(opt)) => assert_eq!(
+                        recovery_target(&opt.target),
+                        RecoveryTargetSpec::Cid(printed.clone())
+                    ),
+                    other => panic!("{printed}: {other:?}"),
+                }
+                let parsed = parse_recovery_target_cid(&printed).expect("the recovery parses it");
+                assert_eq!((parsed.ts, parsed.s_uuid), (ts, s_uuid));
+            }
+        }
+
+        // No stricter than the recovery, and no looser either.
+        for candidate in [
+            format!("1700000000000000000-{OP}"),
+            format!("{}-{OP}", u64::MAX),
+            format!("{}-{OP}", u128::from(u64::MAX) + 1),
+            format!("1700000000000000000-{}", OP.to_uppercase()),
+            format!("1700000000000000000-{}", OP.replace('-', "")),
+            format!("+1700000000000000000-{OP}"),
+            format!("-1-{OP}"),
+            format!(" 1700000000000000000-{OP}"),
+            format!("1700000000000000000-{OP} "),
+            "1700000000000000000".to_string(),
+            "not-a-cid".to_string(),
+            String::new(),
         ] {
             assert_eq!(
-                recover(&["recover", "--target-cid", bad]),
-                Err(clap::error::ErrorKind::ValueValidation),
-                "{bad}"
+                parse_target_cid(&candidate).is_ok(),
+                parse_recovery_target_cid(&candidate).is_ok(),
+                "{candidate:?}"
             );
         }
     }
