@@ -102,6 +102,9 @@ origin = "https://idm.example.com"
 #   This setting allows configuration of the list of trusted
 #   IPs or IP ranges which can supply this header information,
 #   and which format the information is provided in.
+#   With x-forward-for, list every proxy in the chain: the
+#   header is read from the right, the listed proxies are
+#   skipped and the first other address is the client.
 #   Defaults to "none" (no trusted sources)
 #   Only one option can be used at a time.
 # [http_client_address_info]
@@ -123,6 +126,9 @@ origin = "https://idm.example.com"
 #   This setting allows configuration of the list of trusted
 #   IPs or IP ranges which can supply this header information,
 #   and which format the information is provided in.
+#   With x-forward-for, list every proxy in the chain: the
+#   header is read from the right, the listed proxies are
+#   skipped and the first other address is the client.
 #   Defaults to "none" (no trusted sources)
 # [ldap_client_address_info]
 # proxy-v2 = ["127.0.0.1", "127.0.0.0/8"]

@@ -1,3 +1,4 @@
+use crate::config::AddressSet;
 use crate::https::{extractors::ClientConnInfo, LoggerType, ServerState};
 use axum::{
     body::Body,
@@ -178,38 +179,19 @@ async fn ip_address_middleware_inner(
     // to_canonical maps linux ipv4 in ipv6 to an ipv4 addr.
     let connection_ip_addr = connection_addr.ip().to_canonical();
 
-    let trust_x_forward_for = state
+    // The proxies allowed to set X-Forwarded-For, if the connection comes from one of them.
+    let trusted_proxies = state
         .trust_x_forward_for_ips
-        .as_ref()
-        .map(|range| range.contains(&connection_ip_addr))
-        .unwrap_or_default();
+        .as_deref()
+        .filter(|range| range.contains(&connection_ip_addr));
 
-    let maybe_x_forward_for = request.headers().get(X_FORWARDED_FOR_HEADER);
+    let x_forward_for_values = request.headers().get_all(X_FORWARDED_FOR_HEADER);
+    let maybe_x_forward_for = x_forward_for_values.iter().next().is_some();
 
-    let client_ip_addr = if trust_x_forward_for {
-        if let Some(x_forward_for) = maybe_x_forward_for {
+    let client_ip_addr = if let Some(trusted_proxies) = trusted_proxies {
+        if maybe_x_forward_for {
             debug!("processing {} header", X_FORWARDED_FOR);
-            // X forward for may be comma separated.
-            let first = x_forward_for
-                .to_str()
-                .map(|s|
-                    // Split on an optional comma, return the first result.
-                    s.split(',').next().unwrap_or(s))
-                .map_err(|_| {
-                    error!("{} contains invalid data structure", X_FORWARDED_FOR);
-                    (
-                        StatusCode::BAD_REQUEST,
-                        "x-forwarded-for contains invalid data structure",
-                    )
-                })?;
-
-            first.parse::<IpAddr>().map_err(|_| {
-                error!("{} contains invalid ip address", X_FORWARDED_FOR);
-                (
-                    StatusCode::BAD_REQUEST,
-                    "X-Forwarded-For contains invalid ip address",
-                )
-            })?
+            client_ip_from_x_forward_for(x_forward_for_values.iter(), trusted_proxies)?
         } else {
             debug!(
                 "{} header not present from a trusted connection",
@@ -218,7 +200,7 @@ async fn ip_address_middleware_inner(
             client_ip_addr
         }
     } else {
-        if maybe_x_forward_for.is_some() {
+        if maybe_x_forward_for {
             debug!("Ignoring {} from untrusted connection", X_FORWARDED_FOR);
         }
         // This can either be the client_addr == connection_addr if there are
@@ -233,4 +215,161 @@ async fn ip_address_middleware_inner(
         client_ip_addr,
         client_cert,
     })
+}
+
+/// Kubidm: pick the client address out of the `X-Forwarded-For` values sent by a trusted proxy.
+///
+/// Proxies append the address they received the request from, so only the right-hand end of
+/// the list was written by infrastructure we trust; anything further left may have been sent by
+/// the client itself. Walk the list from the right, skipping the trusted proxies, and take the
+/// first address that is not one of them. Every header line is considered, in order, so a
+/// client can not hide behind a proxy that adds a second line instead of appending.
+///
+/// When every source is trusted there is no proxy list to skip, so the right-most entry (the one
+/// the connecting peer wrote) is used. When every entry is a trusted proxy, the left-most one is
+/// the origin.
+fn client_ip_from_x_forward_for<'a>(
+    values: impl DoubleEndedIterator<Item = &'a HeaderValue>,
+    trusted_proxies: &AddressSet,
+) -> Result<IpAddr, (StatusCode, &'static str)> {
+    let invalid_structure = || {
+        error!("{} contains invalid data structure", X_FORWARDED_FOR);
+        (
+            StatusCode::BAD_REQUEST,
+            "x-forwarded-for contains invalid data structure",
+        )
+    };
+    let invalid_address = || {
+        error!("{} contains invalid ip address", X_FORWARDED_FOR);
+        (
+            StatusCode::BAD_REQUEST,
+            "X-Forwarded-For contains invalid ip address",
+        )
+    };
+
+    let mut leftmost = None;
+    for value in values.rev() {
+        let value = value.to_str().map_err(|_| invalid_structure())?;
+        for entry in value.rsplit(',') {
+            // to_canonical maps linux ipv4 in ipv6 to an ipv4 addr.
+            let ip = entry
+                .trim()
+                .parse::<IpAddr>()
+                .map_err(|_| invalid_address())?
+                .to_canonical();
+            if matches!(trusted_proxies, AddressSet::All) || !trusted_proxies.contains(&ip) {
+                return Ok(ip);
+            }
+            leftmost = Some(ip);
+        }
+    }
+    leftmost.ok_or_else(invalid_address)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::client_ip_from_x_forward_for;
+    use crate::config::AddressSet;
+    use axum::http::{HeaderValue, StatusCode};
+    use std::net::IpAddr;
+
+    fn proxies() -> AddressSet {
+        AddressSet::NonContiguousIpSet(vec![
+            "10.0.0.0/8".parse().expect("cidr"),
+            "fd00::/8".parse().expect("cidr"),
+        ])
+    }
+
+    fn select(values: &[&'static str], trusted: &AddressSet) -> Result<IpAddr, StatusCode> {
+        let values: Vec<HeaderValue> = values.iter().map(|v| HeaderValue::from_static(v)).collect();
+        client_ip_from_x_forward_for(values.iter(), trusted).map_err(|(status, _)| status)
+    }
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().expect("ip")
+    }
+
+    #[test]
+    fn single_entry_is_the_client() {
+        assert_eq!(
+            select(&["198.51.100.7"], &proxies()),
+            Ok(ip("198.51.100.7"))
+        );
+    }
+
+    #[test]
+    fn entries_prepended_by_the_client_are_ignored() {
+        // A proxy that appends: the client sent "192.0.2.1", the proxy added the real peer.
+        assert_eq!(
+            select(&["192.0.2.1, 198.51.100.7"], &proxies()),
+            Ok(ip("198.51.100.7"))
+        );
+        // A proxy that adds its own header line instead of appending.
+        assert_eq!(
+            select(&["192.0.2.1", "198.51.100.7"], &proxies()),
+            Ok(ip("198.51.100.7"))
+        );
+    }
+
+    #[test]
+    fn trusted_proxy_hops_are_skipped() {
+        assert_eq!(
+            select(&["192.0.2.1, 198.51.100.7, 10.1.2.3,10.4.5.6"], &proxies()),
+            Ok(ip("198.51.100.7"))
+        );
+        assert_eq!(
+            select(&["198.51.100.7, fd00::1"], &proxies()),
+            Ok(ip("198.51.100.7"))
+        );
+    }
+
+    #[test]
+    fn only_trusted_hops_gives_the_leftmost() {
+        assert_eq!(
+            select(&["10.9.9.9, 10.1.2.3"], &proxies()),
+            Ok(ip("10.9.9.9"))
+        );
+    }
+
+    #[test]
+    fn all_sources_trusted_uses_the_rightmost_entry() {
+        assert_eq!(
+            select(&["192.0.2.1, 198.51.100.7"], &AddressSet::All),
+            Ok(ip("198.51.100.7"))
+        );
+    }
+
+    #[test]
+    fn ipv4_mapped_addresses_are_canonical() {
+        assert_eq!(
+            select(&["::ffff:198.51.100.7"], &proxies()),
+            Ok(ip("198.51.100.7"))
+        );
+        // A mapped trusted proxy is still recognised as trusted.
+        assert_eq!(
+            select(&["198.51.100.7, ::ffff:10.1.2.3"], &proxies()),
+            Ok(ip("198.51.100.7"))
+        );
+    }
+
+    #[test]
+    fn junk_left_of_the_client_is_not_parsed() {
+        assert_eq!(
+            select(&["not-an-ip, 198.51.100.7"], &proxies()),
+            Ok(ip("198.51.100.7"))
+        );
+    }
+
+    #[test]
+    fn invalid_values_are_rejected() {
+        assert_eq!(
+            select(&["not-an-ip"], &proxies()),
+            Err(StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(select(&[""], &proxies()), Err(StatusCode::BAD_REQUEST));
+        assert_eq!(
+            select(&["198.51.100.7, garbage"], &proxies()),
+            Err(StatusCode::BAD_REQUEST)
+        );
+    }
 }
