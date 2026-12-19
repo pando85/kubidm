@@ -22,7 +22,7 @@ use crate::{CoreAction, TaskName};
 
 use crate::actors::{QueryServerReadV1, QueryServerWriteV1};
 use kubidm_proto::backup::{ReplicationConfig, S3Config};
-use kubidmd_lib::constants::PURGE_FREQUENCY;
+use kubidmd_lib::constants::{PURGE_FREQUENCY, TIME_BOUNDED_REFRESH_FREQUENCY};
 use kubidmd_lib::event::{
     ApprovalSweepEvent, PurgeDeleteAfterEvent, PurgeRecycledEvent, PurgeTombstoneEvent,
     RefreshTimeBoundedMembershipEvent,
@@ -74,6 +74,37 @@ impl IntervalActor {
             }
 
             info!("Stopped {}", super::TaskName::IntervalActor);
+        })
+    }
+
+    /// Kubidm: apply time-bounded grants that start or expire as soon as they do. Every
+    /// second this checks in a read transaction whether a grant boundary has passed, and
+    /// only then opens a write transaction to refresh memberof, so that an expired grant
+    /// stops granting membership within about a second instead of at the next purge
+    /// interval. The purge interval still runs the refresh as a safety net.
+    pub fn start_time_bounded_refresh(
+        server: &'static QueryServerWriteV1,
+        mut rx: broadcast::Receiver<CoreAction>,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut inter = interval(Duration::from_secs(TIME_BOUNDED_REFRESH_FREQUENCY));
+            inter.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+            loop {
+                tokio::select! {
+                    Ok(action) = rx.recv() => {
+                        match action {
+                            CoreAction::Shutdown => break,
+                            CoreAction::Reload => continue,
+                        }
+                    }
+                    _ = inter.tick() => {
+                        server.handle_time_bounded_refresh_tick().await;
+                    }
+                }
+            }
+
+            info!("Stopped {}", super::TaskName::TimeBoundedRefresh);
         })
     }
 

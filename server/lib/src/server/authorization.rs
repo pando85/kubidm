@@ -71,8 +71,9 @@ impl Evaluation {
 /// the caller (even after re-authentication), and with `InvalidRequestState` if the
 /// request names a subject other than the caller.
 ///
-/// A privilege capable read-only session gets `ReauthRequired` when re-authentication
-/// would allow the request. This can reveal the existence of an entry that is visible to
+/// A privilege capable session gets `ReauthRequired` when re-authentication would allow
+/// the request: a read-only one that needs a privileged session, or a privileged one whose
+/// last authentication is older than an `acp_reauth_max_age` allows. This can reveal the existence of an entry that is visible to
 /// the caller only after elevation, to that same principal only.
 pub fn make_authorization_decision(
     qs: &mut QueryServerReadTransaction<'_>,
@@ -111,7 +112,8 @@ pub fn make_authorization_decision(
     };
 
     if needs_stepup && can_elevate(ident) {
-        let elevated = ident.project_with_scope(AccessScope::ReadWrite);
+        let now = qs.get_accesscontrols().get_curtime();
+        let elevated = ident.project_reauthenticated(now);
         if let Ok(elevated_eval) = evaluate(qs, &elevated, req) {
             if elevated_eval.decision == AuthorizationDecision::Allow {
                 let matched_rules = match &evaluation {
@@ -172,13 +174,17 @@ pub fn check_authorization_batch_len(len: usize) -> Result<(), OperationError> {
     Ok(())
 }
 
-/// A read-only identity can be elevated by re-authentication when its session is
-/// privilege capable. Read-only API tokens and other sessions can not.
+/// An identity can be elevated by re-authentication when its session is privilege
+/// capable: a read-only one gains a privileged session, and a privileged one renews its
+/// last authentication (see `acp_reauth_max_age`). Read-only API tokens and other
+/// sessions can not.
 fn can_elevate(ident: &Identity) -> bool {
-    ident.access_scope() == AccessScope::ReadOnly
-        && ident
-            .get_session()
-            .is_some_and(|session| session.scope == SessionScope::PrivilegeCapable)
+    matches!(
+        ident.access_scope(),
+        AccessScope::ReadOnly | AccessScope::ReadWrite
+    ) && ident
+        .get_session()
+        .is_some_and(|session| session.scope == SessionScope::PrivilegeCapable)
 }
 
 /// Evaluate the request for exactly this identity.
@@ -1006,6 +1012,64 @@ mod pdp_tests {
                 assert_eq!(res.decision, AuthorizationDecision::Deny);
             }
         }
+    }
+
+    /// Kubidm: with `acp_reauth_max_age`, a privileged session that authenticated too long
+    /// ago must re-authenticate, while one that authenticated recently is allowed.
+    #[qs_test]
+    async fn test_pdp_stepup_reauth_max_age(qs: &QueryServer) {
+        let fx = setup(qs).await;
+        let ct = duration_from_epoch_now();
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .internal_modify(
+                &filter!(f_eq(Attribute::Name, PartialValue::new_iname("pdp_acp"))),
+                &ModifyList::new_purge_and_set(Attribute::AcpReauthMaxAge, Value::Uint32(300)),
+            )
+            .expect("modify");
+        qs_write.commit().expect("commit");
+
+        let mut qs_read = qs.read().await.unwrap();
+        let now = qs_read.get_accesscontrols().get_curtime();
+        let modify = request(
+            fx.target,
+            AuthorizationAction::Modify,
+            Some(&["displayname"]),
+        );
+        let decide = |qs_read: &mut QueryServerReadTransaction<'_>, ident: &Identity| {
+            make_authorization_decision(qs_read, ident, &modify)
+                .expect("decision")
+                .decision
+        };
+
+        let privilege_capable = identity(
+            &fx,
+            &[fx.group],
+            Some(SessionScope::PrivilegeCapable),
+            AccessScope::ReadOnly,
+        );
+        // Recently authenticated: allowed.
+        let fresh = privilege_capable.project_reauthenticated(now - time::Duration::seconds(10));
+        assert_eq!(decide(&mut qs_read, &fresh), AuthorizationDecision::Allow);
+        // Privileged, but authenticated too long ago: re-authentication would allow it.
+        let stale = privilege_capable.project_reauthenticated(now - time::Duration::seconds(301));
+        assert_eq!(
+            decide(&mut qs_read, &stale),
+            AuthorizationDecision::ReauthRequired
+        );
+        // Read-only: re-authentication would allow it as well.
+        assert_eq!(
+            decide(&mut qs_read, &privilege_capable),
+            AuthorizationDecision::ReauthRequired
+        );
+        // A session that can not re-authenticate does not even see the target, which only
+        // this profile makes visible.
+        let stale_token = identity(&fx, &[fx.group], None, AccessScope::ReadOnly)
+            .project_reauthenticated(now - time::Duration::seconds(301));
+        assert_eq!(
+            make_authorization_decision(&mut qs_read, &stale_token, &modify).unwrap_err(),
+            OperationError::NoMatchingEntries
+        );
     }
 
     /// A read-only API token can never be privileged, so a request that needs a
