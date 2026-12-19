@@ -699,12 +699,15 @@ pub struct ServerConfigV2 {
     pip_config: Option<kubidmd_lib::idm::pip::config::PipConfig>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct IntegrationTestConfig {
     pub admin_user: String,
     pub admin_password: String,
     pub idm_admin_user: String,
     pub idm_admin_password: String,
+    /// Kubidm: also start the admin socket on `adminbindpath`, which integration tests
+    /// otherwise skip, so that a test can drive the maintenance control plane through it.
+    pub admin_socket: bool,
 }
 
 #[derive(Debug, Clone)]

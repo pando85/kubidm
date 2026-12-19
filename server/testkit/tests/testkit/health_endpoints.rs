@@ -74,6 +74,53 @@ async fn test_readyz_endpoint_after_startup(rsclient: &kubidm_client::KubidmClie
     assert!(body["peers"].is_null());
 }
 
+// A database commit that fails for real (in the sqlite layer, not a direct
+// mark_database_failure) makes the node not ready, and the next successful commit makes it
+// ready again. The fault injection only exists in debug builds.
+#[cfg(debug_assertions)]
+#[kubidmd_testkit::test(with_test_env = true)]
+async fn test_readyz_backend_commit_failure(test_env: &kubidmd_testkit::AsyncTestEnvironment) {
+    let rsclient = &test_env.rsclient;
+    kubidmd_testkit::login_put_admin_idm_admins(rsclient).await;
+    let qs = test_env.core_handle.query_server();
+
+    // Every commit fails until the fault is disarmed, so a background write (the session
+    // record of the login) can not take the failure meant for the request.
+    qs.inject_commit_failures(u32::MAX);
+    let result = rsclient.idm_group_create("commit_fails", None).await;
+    assert!(
+        matches!(
+            result,
+            Err(kubidm_client::ClientError::Http(
+                _,
+                Some(kubidm_proto::internal::OperationError::BackendEngine),
+                _
+            ))
+        ),
+        "{result:?}"
+    );
+
+    let (status, body) = get_readyz(rsclient).await;
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(body["serving_ready"], "not_ready");
+    assert_eq!(body["database_health"], "unhealthy");
+    assert!(rsclient
+        .idm_group_get("commit_fails")
+        .await
+        .expect("Unable to read the group")
+        .is_none());
+
+    // Once the database commits again, the same write succeeds and the node is ready.
+    qs.inject_commit_failures(0);
+    rsclient
+        .idm_group_create("commit_fails", None)
+        .await
+        .expect("The write after the fault must succeed");
+    let (status, body) = get_readyz(rsclient).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["database_health"], "healthy");
+}
+
 /// A self-signed test certificate, encoded as the replication config expects it.
 const TEST_REPL_CERT: &str = "MIICeDCCAh6gAwIBAgIBAjAKBggqhkjOPQQDAjCBhDELMAkGA1UEBhMCQVUxDDAKBgNVBAgMA1FMRDEPMA0GA1UECgwGS2FuaWRtMRwwGgYDVQQDDBNLYW5pZG0gR2VuZXJhdGVkIENBMTgwNgYDVQQLDC9EZXZlbG9wbWVudCBhbmQgRXZhbHVhdGlvbiAtIE5PVCBGT1IgUFJPRFVDVElPTjAeFw0yNTA3MjkwMzMxMDNaFw0yNTA4MDMwMzMxMDNaMHoxCzAJBgNVBAYTAkFVMQwwCgYDVQQIDANRTEQxDzANBgNVBAoMBkthbmlkbTESMBAGA1UEAwwJbG9jYWxob3N0MTgwNgYDVQQLDC9EZXZlbG9wbWVudCBhbmQgRXZhbHVhdGlvbiAtIE5PVCBGT1IgUFJPRFVDVElPTjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABPFkpVzFH-feItm9JFFm_noge-BlZLpdGWOuSUvfoivAzCgPr7KrnGd8kUzIyJermePzu2SVQLaEt_7GY8Ha-2ujgYkwgYYwCQYDVR0TBAIwADAOBgNVHQ8BAf8EBAMCBaAwEwYDVR0lBAwwCgYIKwYBBQUHAwEwHQYDVR0OBBYEFOjucEtXmj_wQ7npVaMOyDtLU6dUMB8GA1UdIwQYMBaAFNo5o-5ea0sNMlW_75VgGJCv2AcJMBQGA1UdEQQNMAuCCWxvY2FsaG9zdDAKBggqhkjOPQQDAgNIADBFAiEA1TACf4eSg07LRiKhlMgA-6xxztxiZCuV6LakRp7FZdECIFp0rFSiFJdkLEO9IyqYc-zPW770ta41VMU3u9UQfHxF";
 

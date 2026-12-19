@@ -277,6 +277,13 @@ impl IdmServer {
         self.qs.d_info.read()
     }
 
+    /// Kubidm: the query server under this IDM server. Exists so integration tests can
+    /// drive the query server directly (transactions, fault injection).
+    #[doc(hidden)]
+    pub fn query_server(&self) -> &QueryServer {
+        &self.qs
+    }
+
     /// Kubidm: the health and readiness tracker of the query server.
     pub fn health_tracker(&self) -> crate::status::ReplicationStateTracker {
         self.qs.health().clone()

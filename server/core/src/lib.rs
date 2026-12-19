@@ -1093,6 +1093,13 @@ impl CoreHandle {
         self.clean_shutdown = true;
     }
 
+    /// The query server of this core. This exists so integration tests can drive it
+    /// directly: hold its writer, or inject database faults.
+    #[doc(hidden)]
+    pub fn query_server(&self) -> &'static QueryServer {
+        self.server_read_ref.idms.query_server()
+    }
+
     /// Release the lock the WAL archiver holds on its WAL directory, as the operating system
     /// does when the process dies. This exists so tests can simulate a crash by leaking a
     /// running server and then run `recover`, or start another server, on its WAL directory.
@@ -1707,6 +1714,25 @@ async fn launch_server_tasks(
         handles.push((TaskName::AdminSocket, admin_handle));
     } else {
         mark_startup_complete(&tracker, config, &idms_arc).await;
+
+        // Kubidm: an integration test may opt in to the admin socket, to drive the
+        // maintenance control plane end to end.
+        if config
+            .integration_test_config
+            .as_ref()
+            .is_some_and(|itc| itc.admin_socket)
+        {
+            let admin_handle = AdminActor::create_admin_sock(
+                config.adminbindpath.as_str(),
+                server_write_ref,
+                server_read_ref,
+                broadcast_tx.clone(),
+                None,
+            )
+            .await?;
+
+            handles.push((TaskName::AdminSocket, admin_handle));
+        }
     }
 
     // The scheduled verification of the newest backup. It only reads backups and restores
