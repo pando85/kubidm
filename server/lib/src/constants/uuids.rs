@@ -437,7 +437,10 @@ pub const UUID_SCHEMA_CLASS_TIME_BOUNDED_GRANT: Uuid =
 pub const UUID_SCHEMA_ATTR_TIME_BOUNDED_MEMBER: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b550011");
 
-// Policy Information Point ACP conditions (Kubidm namespace)
+// Policy Information Point ACP conditions (Kubidm namespace). Retired by Kubidm
+// extension level 2 with the PIP framework (see scripts/kubidm-uuid-registry.json): the
+// in-memory schema keeps the attribute only so that level 2 can remove stored values.
+// Never reuse this UUID.
 pub const UUID_SCHEMA_ATTR_ACP_RECEIVER_PIP_CONDITION: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b550012");
 

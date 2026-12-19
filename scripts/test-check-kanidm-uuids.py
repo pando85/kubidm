@@ -48,6 +48,29 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIn("fixture.json", errors[0])
 
+    def test_retired_entry(self):
+        retired = {"UUID_SCHEMA_EXTRA": {"uuid": "00000000-0000-0000-0000-ffff4b55fffe",
+                                         "retired": "feature removed"}}
+        # A retired UUID keeps its constant, so it can not be reused.
+        self.assertEqual(guard.check(self.up, self.fork, retired), [])
+        self.assertTrue(guard.check(self.up, self.up, retired))
+        with self.assertRaises(ValueError):
+            guard.registry_uuid({"uuid": "00000000-0000-0000-0000-ffff4b55fffe"})
+        with self.assertRaises(ValueError):
+            guard.registry_uuid({"uuid": "00000000-0000-0000-0000-ffff4b55fffe", "retired": " "})
+
+    def test_history(self):
+        retired = {"UUID_SCHEMA_EXTRA": {"uuid": "00000000-0000-0000-0000-ffff4b55fffe",
+                                         "retired": "feature removed"}}
+        self.assertEqual(guard.check_history(self.extra, retired), [])
+        self.assertEqual(guard.check_history(retired, retired), [])
+        # Reactivated, renumbered or removed.
+        self.assertTrue(guard.check_history(retired, self.extra))
+        self.assertTrue(guard.check_history(
+            self.extra, {"UUID_SCHEMA_EXTRA": {"uuid": "00000000-0000-0000-0000-ffff4b55fffd",
+                                               "retired": "x"}}))
+        self.assertTrue(guard.check_history(self.extra, {}))
+
     def test_duplicate(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "uuids.rs"
