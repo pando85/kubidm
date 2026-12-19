@@ -23,14 +23,13 @@ use kubidmd_lib::{
     status::{tracker_now, PeerInfo},
 };
 use kubidmd_testkit::{
-    is_free_port, login_put_admin_idm_admins, setup_async_test, AsyncTestEnvironment,
-    ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, PORT_ALLOC,
+    allocate_port, login_put_admin_idm_admins, setup_async_test, AsyncTestEnvironment,
+    ADMIN_TEST_PASSWORD, ADMIN_TEST_USER,
 };
 use serde_json::{json, Value};
 use std::{
     future::Future,
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
     time::Duration,
 };
 use tokio::{net::UnixStream, time::Instant};
@@ -40,8 +39,9 @@ use uuid::Uuid;
 /// The replication poll interval of the nodes, in seconds. A supplier is stale after four
 /// intervals without a sync, and replication failed after twenty of failing applies.
 const POLL_INTERVAL: u64 = 1;
-/// Long enough for any state change that takes a few polls, with room for a slow runner.
-const CONVERGE: Duration = Duration::from_secs(60);
+/// Long enough for any state change that takes a few polls, with room for a runner loaded
+/// by the rest of the testkit: every wait polls, so a fast run does not wait any longer.
+const CONVERGE: Duration = Duration::from_secs(180);
 
 const GROUP_FROM_A: &str = "replicated_from_a";
 
@@ -54,18 +54,9 @@ fn run<F: Future>(future: F) -> F::Output {
         .block_on(Box::pin(future))
 }
 
-fn free_port() -> u16 {
-    for _ in 0..20 {
-        let port = PORT_ALLOC.fetch_add(1, Ordering::SeqCst);
-        if is_free_port(port) {
-            return port;
-        }
-    }
-    panic!("Unable to allocate a port");
-}
-
 /// A node of the topology: its database, admin socket and replication address persist
-/// across restarts.
+/// across restarts. The replication port stays reserved for this process while the node
+/// is down, so that no other test takes it before the node is restarted on it.
 struct Node {
     db_path: PathBuf,
     admin_socket: PathBuf,
@@ -77,7 +68,7 @@ impl Node {
         Node {
             db_path: dir.join(format!("{name}.db")),
             admin_socket: dir.join(format!("{name}.sock")),
-            repl_port: free_port(),
+            repl_port: allocate_port(),
         }
     }
 
@@ -303,10 +294,14 @@ fn test_replication_health_end_to_end() {
         let (status, body) = readyz(&env_a.rsclient).await;
         assert_eq!(status, 200, "The domain origin is ready at once: {body}");
 
+        // a must be fresh as well: under load, a poll of a can come later than the four
+        // intervals after which a is stale.
         let body = wait_readyz(
             &env_b.rsclient,
             "b to be refreshed from a",
-            |status, body| status == 200 && body["peers"]["foreign"] == 1,
+            |status, body| {
+                status == 200 && body["peers"]["foreign"] == 1 && body["peers"]["healthy"] == 1
+            },
         )
         .await;
         assert_eq!(body["serving_ready"], "ready", "{body}");
@@ -387,8 +382,11 @@ fn test_replication_health_end_to_end() {
 
         // 4. The supplier goes down: b keeps serving, degraded, with a stale supplier.
         env_a.core_handle.shutdown().await;
+        // Under load c can go stale for a moment as well: wait for a to be the stale one.
         let body = wait_readyz(&env_b.rsclient, "a to go stale on b", |_, body| {
             body["replication_state"] == "degraded"
+                && body["peers"]["stale"] == 1
+                && peer(&env_b, &a.origin()).stale
         })
         .await;
         assert_eq!(body["serving_ready"], "ready", "{body}");

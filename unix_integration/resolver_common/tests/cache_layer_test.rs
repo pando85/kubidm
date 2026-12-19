@@ -9,7 +9,7 @@ use kubidmd_core::{
     config::{Configuration, IntegrationTestConfig, ServerRole},
     create_server_core,
 };
-use kubidmd_testkit::{is_free_port, PORT_ALLOC};
+use kubidmd_testkit::allocate_port;
 use sparkle_resolver_common::{
     db::{Cache, CacheWriteTxn, Db},
     idprovider::{interface::Id, kubidm::KubidmProvider, system::SystemProvider},
@@ -28,7 +28,7 @@ use sparkle_unix_common::{
 use std::{
     future::Future,
     pin::Pin,
-    sync::{atomic::Ordering, Arc},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 use time::OffsetDateTime;
@@ -56,19 +56,7 @@ where
 async fn setup_test(fix_fn: Fixture) -> (Resolver, mpsc::Receiver<Id>, KubidmClient) {
     sketching::test_init();
 
-    let mut counter = 0;
-    let port = loop {
-        let possible_port = PORT_ALLOC.fetch_add(1, Ordering::SeqCst);
-        if is_free_port(possible_port) {
-            break possible_port;
-        }
-        counter += 1;
-        #[allow(clippy::assertions_on_constants)]
-        if counter >= 5 {
-            eprintln!("Unable to allocate port!");
-            debug_assert!(false);
-        }
-    };
+    let port = allocate_port();
 
     let int_config = Box::new(IntegrationTestConfig {
         admin_user: ADMIN_TEST_USER.to_string(),
