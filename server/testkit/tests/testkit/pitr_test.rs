@@ -235,6 +235,21 @@ fn test_pitr_local_recover_to_time_and_latest() {
             "A dry run must not create the database"
         );
 
+        // The CID the dry run prints is a target `--target-cid` accepts, and plans the same
+        // recovery.
+        let by_cid = pitr_recover_server_core(
+            &recovered_config,
+            &RecoveryTargetSpec::Cid(dry.recovered_cid.clone()),
+            true,
+            None,
+            false,
+        )
+        .await
+        .expect("Dry run to the printed CID failed");
+        assert_eq!(by_cid.recovered_ts, dry.recovered_ts);
+        assert_eq!(by_cid.records, dry.records);
+        assert_eq!(by_cid.recovered_cid, dry.recovered_cid);
+
         // Recover to the target time. The restore, replay, reindex and verification run on
         // a thread of their own: the single thread of the test runtime stays free.
         let outcome = assert_runtime_stays_free(pitr_recover_server_core(

@@ -15,10 +15,13 @@ extern crate tracing;
 
 pub(crate) use crate::common::OpType;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use identify_user_no_tui::{run_identity_verification_no_tui, IdentifyUserState};
 
 use kubidm_client::{ClientError, StatusCode};
+use tracing::{Event, Level, Metadata, Subscriber};
+use tracing_subscriber::layer::{Context, Layer};
 use url::Url;
 use uuid::Uuid;
 
@@ -42,6 +45,68 @@ mod sign_in_policy;
 mod synch;
 mod system_config;
 mod webauthn;
+
+/// Set once the command failed: `kubidm` then exits non-zero.
+static COMMAND_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Record that the command failed, so that `kubidm` exits non-zero once it has finished.
+pub(crate) fn mark_command_failed() {
+    COMMAND_FAILED.store(true, Ordering::Relaxed);
+}
+
+/// Whether the command failed: it reported an error, or found nothing where it was asked
+/// for one entry.
+pub fn command_failed() -> bool {
+    COMMAND_FAILED.load(Ordering::Relaxed)
+}
+
+/// Whether `metadata` is an error this crate reported. Every failure path of the commands
+/// logs an error, so an error event is the one place that turns a failure into a non-zero
+/// exit code, whatever the log filter shows.
+fn is_command_error(metadata: &Metadata<'_>) -> bool {
+    let target = metadata.target();
+    *metadata.level() == Level::ERROR
+        && (target == "kubidm_cli" || target.starts_with("kubidm_cli::"))
+}
+
+/// A tracing layer that marks the command failed on every error the commands log. Give
+/// the user's log filter to the output layer only (as a per-layer filter), so that an error
+/// that is not shown, with `RUST_LOG=off` for example, still fails the command.
+pub struct FailOnErrorLayer {
+    failed: &'static AtomicBool,
+}
+
+impl FailOnErrorLayer {
+    /// The layer that fails the running command.
+    pub fn new() -> Self {
+        FailOnErrorLayer {
+            failed: &COMMAND_FAILED,
+        }
+    }
+}
+
+impl Default for FailOnErrorLayer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<S: Subscriber> Layer<S> for FailOnErrorLayer {
+    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+        if is_command_error(event.metadata()) {
+            self.failed.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Print that the entry a `get` asked for does not exist, which fails the command.
+pub(crate) fn print_not_found<T>(output_mode: OutputMode, message: T)
+where
+    T: serde::Serialize + std::fmt::Debug + std::fmt::Display,
+{
+    mark_command_failed();
+    output_mode.print_message(message);
+}
 
 /// Throws an error and exits the program when we get an error
 pub(crate) fn handle_client_error(response: ClientError, _output_mode: OutputMode) {
@@ -447,5 +512,49 @@ mod identify_user_no_tui {
             .expect("invalid duration from epoch now");
         let ms: u128 = dur.as_millis();
         (step * 1000 - ms % (step * 1000)) as u32
+    }
+}
+
+#[cfg(test)]
+mod exit_code_tests {
+    use super::FailOnErrorLayer;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tracing_subscriber::filter::LevelFilter;
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::Layer;
+
+    fn failed_after(failed: &'static AtomicBool, log: impl FnOnce()) -> bool {
+        let subscriber = tracing_subscriber::registry()
+            .with(FailOnErrorLayer { failed }.with_filter(LevelFilter::ERROR));
+        tracing::subscriber::with_default(subscriber, log);
+        failed.load(Ordering::Relaxed)
+    }
+
+    #[test]
+    fn an_error_of_a_command_fails_it() {
+        static FAILED: AtomicBool = AtomicBool::new(false);
+        assert!(failed_after(&FAILED, || {
+            tracing::error!(target: "kubidm_cli::person", "Error -> NoMatchingEntries")
+        }));
+    }
+
+    #[test]
+    fn warnings_and_errors_of_other_crates_do_not_fail_a_command() {
+        static FAILED: AtomicBool = AtomicBool::new(false);
+        assert!(!failed_after(&FAILED, || {
+            tracing::warn!(target: "kubidm_cli::person", "a warning");
+            tracing::info!(target: "kubidm_cli", "some output");
+            tracing::error!(target: "kubidm_client", "an error the command recovers from");
+        }));
+    }
+
+    #[test]
+    fn errors_from_this_crate_fail_the_command() {
+        static FAILED: AtomicBool = AtomicBool::new(false);
+        // `error!` in this crate uses the module path as its target.
+        assert!(failed_after(&FAILED, || tracing::error!(
+            "from {}",
+            module_path!()
+        )));
     }
 }

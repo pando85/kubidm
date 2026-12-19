@@ -309,7 +309,10 @@ impl PersonOpt {
                         }
                         OutputMode::Text => println!("{e}"),
                     },
-                    Ok(None) => println!("No matching entries"),
+                    Ok(None) => {
+                        crate::mark_command_failed();
+                        println!("No matching entries")
+                    }
                     Err(e) => handle_client_error(e, opt.output_mode),
                 }
             }

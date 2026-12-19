@@ -628,6 +628,16 @@ processes on other hosts when the file system shares locks between them. Network
 lock support, and some setups lock per host only), and a file system without lock support makes the lock a no-op with a
 warning. Make sure only one server runs on a WAL directory.
 
+The database has a lock of its own: the server holds an exclusive lock on the `.klock` file next to the database
+(`kanidm.klock` for `/data/kanidm.db`) for as long as it runs. The offline commands that write the database or read it
+while assuming nothing else does (`configtest`, `database restore`, `restore-s3`, `recover` without `--dry-run`,
+`vacuum`, `reindex`, `verify`, `domain rename` and every `db-scan` command) take the same lock and refuse to run, exit
+1, while a server or another of them holds it. `database backup`, `recover --dry-run`, `pitr-list`, `list-backups`,
+`verify-backup`, `replicate-status`, the commands that talk to the running server over its admin socket (such as
+`recover-account`, `domain show` or `domain raise`) and the `scripting` commands do not take it and may run next to the
+server. The lock file stays on disk when the process exits; an unheld lock file is harmless and must not be deleted
+while a process may still hold it.
+
 `recover` does not need the stopped server to start first, which a damaged database may not allow: it closes the open
 segment from its journal itself, as the next start would, and replays it. Without the database it can not tell whether
 the server committed anything after the last commit the journal holds, so `--latest` stops there; the next start of a
@@ -724,8 +734,9 @@ docker start <container name>
   it.
 - `--target-cid <CID>` recovers up to and including the transaction with that change identifier,
   `<nanoseconds since the Unix epoch>-<server uuid>`. The server uuid is the `Server` that `pitr-list` prints, and the
-  nanoseconds are the commit time of the transaction: the `Result` of a `--dry-run` is the time of the last transaction
-  it would replay, so `echo "$(date -u -d <Result> +%s%N)-<server uuid>"` names exactly that transaction.
+  nanoseconds are the commit time of the transaction. A `--dry-run` prints the `Result CID`, the CID of the last
+  transaction it would replay, and `pitr-list` prints the recoverable window as CIDs too (`As --target-cid`): pass
+  either to `--target-cid` as printed.
 - `--latest` recovers everything the archive holds.
 - `--dry-run` prints the plan (base backup, segments, number of records, resulting point) and changes nothing. It reads,
   decrypts and checks every segment the recovery would replay, so it also proves that the archive up to the target is

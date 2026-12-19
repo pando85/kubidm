@@ -289,7 +289,7 @@ impl ServiceAccountOpt {
                     .await;
                 match res {
                     Ok(Some(e)) => opt.output_mode.print_message(e),
-                    Ok(None) => opt.output_mode.print_message("No matching entries"),
+                    Ok(None) => crate::print_not_found(opt.output_mode, "No matching entries"),
                     Err(e) => handle_client_error(e, opt.output_mode),
                 }
             }

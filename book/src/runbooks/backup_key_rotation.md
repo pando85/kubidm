@@ -44,12 +44,16 @@ configured one.
    key_identifier = "prod-2027"
    ```
 
-2. Check the configuration and restart the server. The key source is read at start:
+2. Stop the server, check the configuration and start it again. The key source is read at start, and `configtest`
+   refuses to run while the server holds the database lock:
 
    ```bash
+   systemctl stop kubidmd
    kubidmd configtest -c /etc/kubidm/server.toml
-   systemctl restart kubidmd
+   systemctl start kubidmd
    ```
+
+   If `configtest` fails, put the previous configuration back before starting the server.
 
 3. Take a backup right away. Until a base backup exists under the new key, a point in time after the rotation would need
    the old key for the base and the new key for the segments, and `recover` refuses it:

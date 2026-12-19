@@ -59,7 +59,7 @@ impl TokenInstance {
 
                 let jws_verifier = JwsEs256Verifier::try_from(pub_jwk)
                     .map_err(|e| {
-                        error!(?e, "Unable to configure jws verifier");
+                        warn!(?e, "Ignoring a token: unable to configure jws verifier");
                     })
                     .ok()?;
 
@@ -67,12 +67,15 @@ impl TokenInstance {
                     .verify(jwsc)
                     .and_then(|jws| {
                         jws.from_json::<UserAuthToken>().map_err(|serde_err| {
-                            error!(?serde_err);
+                            warn!(?serde_err, "Ignoring a token that does not parse");
                             JwtError::InvalidJwt
                         })
                     })
                     .map_err(|e| {
-                        error!(?e, "Unable to verify token signature, may be corrupt");
+                        warn!(
+                            ?e,
+                            "Ignoring a token: unable to verify its signature, may be corrupt"
+                        );
                     })
                     .map(|uat| (u.clone(), uat))
                     .ok()
