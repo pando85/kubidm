@@ -11,24 +11,30 @@ Kubidm ──SCIM──▶ kubidm-scim-openfga ──tuples──▶ OpenFGA ◀
 
 ## What the adapter writes
 
-The adapter owns the `member` relation on `group:` objects. The ids are Kubidm entry UUIDs:
+The adapter owns the `member` relation on `group:` objects, held by a `user:` or a `group:<id>#member`. These are its
+managed tuples, and the only ones it writes or deletes. The ids are Kubidm entry UUIDs:
 
-| Kubidm                                  | OpenFGA tuple                                     |
-| --------------------------------------- | ------------------------------------------------- |
-| person `<u>` is a member of group `<g>` | `user:<u>` `member` `group:<g>`                   |
-| group `<c>` is nested in group `<p>`    | `group:<c>#member` `member` `group:<p>`           |
-| person deactivated or deleted           | every tuple where `user:<u>` is the user, deleted |
-| group deleted                           | every tuple on `group:<g>` or `group:<g>#member`  |
+| Kubidm                                  | OpenFGA tuples                                                          |
+| --------------------------------------- | ----------------------------------------------------------------------- |
+| person `<u>` is a member of group `<g>` | `user:<u>` `member` `group:<g>`, written                                |
+| group `<c>` is nested in group `<p>`    | `group:<c>#member` `member` `group:<p>`, written                        |
+| person deactivated or deleted           | `user:<u>` `member` `group:*`, deleted                                  |
+| group deleted                           | `* member group:<g>` and `group:<g>#member` `member` `group:*`, deleted |
 
 Only active users appear as members. Nested groups are not flattened, so OpenFGA resolves membership through them.
 
 Kubidm puts the entry UUID in the SCIM `externalId`. The adapter uses it as the SCIM `id` and in the tuples. It is also
 the `sub` claim of Kubidm OAuth2 and OpenID Connect tokens, so an application checks `user:<sub>` without any lookup.
 
-Deactivation is a hard stop. When Kubidm sends `active: false`, which it does when an account expires, is disabled or
-leaves the target's scope, the adapter deletes **every** tuple for that user. That includes tuples your application
-wrote, such as `user:<u> owner document:budget`. Reactivation restores the group memberships but not those direct
-grants, so grant permissions to groups where you can.
+Deactivation removes the user from every group. When Kubidm sends `active: false`, which it does when an account
+expires, is disabled or leaves the target's scope, the adapter deletes the user's managed tuples, so every permission
+granted through a group goes at once. Tuples your application wrote are not touched: a direct grant such as
+`user:<u> viewer document:budget` stays, and still allows that user until your application deletes it. Reactivation
+restores the group memberships. Grant permissions to groups where you can, so that deactivation revokes them; if you
+grant to users directly, clean those tuples up yourself when a user leaves.
+
+Do not write managed tuples from your application. The adapter treats every `member` tuple on a `group:` object as its
+own, and the next change or full sync deletes the ones Kubidm did not send.
 
 ## Authorisation model
 
@@ -110,7 +116,8 @@ kubidm system scim-target enable openfga --name admin
 kubidm system scim-target status openfga --name admin
 ```
 
-Keep the target's deprovision mode at `deactivate` (the default) or set it to `delete`. Both remove the user's tuples.
+Keep the target's deprovision mode at `deactivate` (the default) or set it to `delete`. Both remove the user's group
+memberships and keep your application's tuples.
 
 ## Checking a permission in your application
 
@@ -137,9 +144,11 @@ A group's UUID is shown by `kubidm group get <name>`. Group names can change and
 
 ## Full sync
 
-`POST /full-sync`, with the bearer token, brings OpenFGA in line with the adapter. It adds the tuples that are missing
-and deletes the `member` tuples on `group:` objects that the adapter did not write. It also deletes the tuples of users
-and groups that are gone or inactive. Running it twice changes nothing the second time.
+`POST /full-sync`, with the bearer token, brings the managed tuples in OpenFGA in line with the adapter. It adds the
+ones that are missing and deletes the `member` tuples on `group:` objects that the adapter did not write, which include
+those of users and groups that are gone or inactive. It never deletes any other tuple. It reads the whole store, since
+OpenFGA can not list a relation across all objects of a type otherwise. Running it twice changes nothing the second
+time.
 
 - With an empty body, it syncs from the adapter's current state.
 - With a body `{"Users": [...], "Groups": [...]}` of SCIM resources, it first replaces the state with that list.

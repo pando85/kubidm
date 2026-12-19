@@ -295,19 +295,28 @@ async fn scim_to_openfga() {
 
     // An application grants permissions to the parent group and to bob, and checks them
     // with the token's `sub`.
+    let bob_app_tuples = BTreeSet::from([
+        TupleKey::new(&user_bob, "owner", "document:budget"),
+        TupleKey::new(&user_bob, "viewer", "document:roadmap"),
+    ]);
     fga.write(
-        &[
-            TupleKey::new(format!("{group_parent}#member"), "viewer", "document:plan"),
-            TupleKey::new(&user_bob, "owner", "document:budget"),
-        ],
+        &[TupleKey::new(
+            format!("{group_parent}#member"),
+            "viewer",
+            "document:plan",
+        )],
         &[],
     )
     .await
     .expect("app tuples");
+    fga.write(&bob_app_tuples.iter().cloned().collect::<Vec<_>>(), &[])
+        .await
+        .expect("app tuples");
     assert!(check(&fga, &user_alice, "viewer", "document:plan").await);
     assert!(check(&fga, &user_bob, "viewer", "document:budget").await);
 
-    // Deactivating bob deletes every tuple he holds, the application's included.
+    // Deactivating bob deletes his memberships, and only them: the application's tuples
+    // stay, so his access through groups goes and his direct grants remain.
     adapter
         .patch(
             &format!("/scim/v2/Users/{bob}"),
@@ -315,9 +324,20 @@ async fn scim_to_openfga() {
         )
         .await;
     assert!(!check(&fga, &user_bob, "member", &group_parent).await);
-    assert!(!check(&fga, &user_bob, "viewer", "document:budget").await);
-    assert!(fga.read_by_user(&user_bob).await.expect("read").is_empty());
-    // Reactivating him restores his memberships, not the application's grants.
+    assert!(!check(&fga, &user_bob, "viewer", "document:plan").await);
+    assert!(check(&fga, &user_bob, "viewer", "document:roadmap").await);
+    assert_eq!(
+        fga.read_by_user(&user_bob)
+            .await
+            .expect("read")
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        bob_app_tuples
+    );
+    // A full sync while he is inactive does not delete them either.
+    let summary = adapter.ok(reqwest::Method::POST, "/full-sync", None).await;
+    assert_eq!(summary, json!({"written": 0, "deleted": 0}));
+    // Reactivating him restores his memberships; the application's grants were kept.
     let reactivated = adapter
         .ok(
             reqwest::Method::PUT,
@@ -327,7 +347,7 @@ async fn scim_to_openfga() {
         .await;
     assert_eq!(reactivated["active"], true);
     assert!(check(&fga, &user_bob, "member", &group_parent).await);
-    assert!(!check(&fga, &user_bob, "owner", "document:budget").await);
+    assert!(check(&fga, &user_bob, "owner", "document:budget").await);
 
     // Removing alice from the child group removes her access through the parent.
     adapter
@@ -353,17 +373,12 @@ async fn scim_to_openfga() {
     assert!(check(&fga, &user_bob, "member", &group_parent).await);
     assert!(!check(&fga, &user_alice, "member", &group_parent).await);
 
-    // Deleting the child group deletes the tuples on it and held by its members.
-    fga.write(
-        &[TupleKey::new(
-            format!("{group_child}#member"),
-            "editor",
-            "document:plan",
-        )],
-        &[],
-    )
-    .await
-    .expect("app tuple");
+    // Deleting the child group deletes the managed tuples on it and held by its userset,
+    // and keeps the application's.
+    let child_app_tuple = TupleKey::new(format!("{group_child}#member"), "editor", "document:plan");
+    fga.write(std::slice::from_ref(&child_app_tuple), &[])
+        .await
+        .expect("app tuple");
     adapter
         .ok(
             reqwest::Method::DELETE,
@@ -371,13 +386,12 @@ async fn scim_to_openfga() {
             None,
         )
         .await;
-    let remaining = tuples(&fga).await;
-    assert!(
-        remaining
-            .iter()
-            .all(|tuple| !tuple.user.contains(&child) && !tuple.object.contains(&child)),
-        "{remaining:?}"
-    );
+    let remaining: BTreeSet<TupleKey> = tuples(&fga)
+        .await
+        .into_iter()
+        .filter(|tuple| tuple.user.contains(&child) || tuple.object.contains(&child))
+        .collect();
+    assert_eq!(remaining, BTreeSet::from([child_app_tuple]));
     let parent_group = adapter
         .ok(
             reqwest::Method::GET,
@@ -387,7 +401,18 @@ async fn scim_to_openfga() {
         .await;
     assert_eq!(parent_group["members"].as_array().map(Vec::len), Some(1));
 
-    // Deleting alice deletes her tuples, which a full sync with a complete list also does.
+    // Deleting alice deletes her managed tuples, which a full sync with a complete list
+    // also does, and keeps the application's.
+    let alice_app_tuple = TupleKey::new(&user_alice, "viewer", "document:notes");
+    fga.write(
+        &[
+            alice_app_tuple.clone(),
+            TupleKey::new(&user_alice, "member", &group_parent),
+        ],
+        &[],
+    )
+    .await
+    .expect("app tuple");
     adapter
         .ok(
             reqwest::Method::DELETE,
@@ -395,11 +420,10 @@ async fn scim_to_openfga() {
             None,
         )
         .await;
-    assert!(fga
-        .read_by_user(&user_alice)
-        .await
-        .expect("read")
-        .is_empty());
+    assert_eq!(
+        fga.read_by_user(&user_alice).await.expect("read"),
+        vec![alice_app_tuple.clone()]
+    );
     let summary = adapter
         .ok(
             reqwest::Method::POST,
@@ -420,6 +444,9 @@ async fn scim_to_openfga() {
             .collect::<BTreeSet<_>>(),
         BTreeSet::from([TupleKey::new(&user_bob, "member", &group_parent)])
     );
+    let all = tuples(&fga).await;
+    assert!(all.contains(&alice_app_tuple), "{all:?}");
+    assert!(bob_app_tuples.is_subset(&all), "{all:?}");
 
     // The state survives a restart, and a full sync on start repairs OpenFGA.
     fga.write(&[], &[TupleKey::new(&user_bob, "member", &group_parent)])

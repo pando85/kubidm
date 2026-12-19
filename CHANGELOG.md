@@ -38,7 +38,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   groups, temporary memberships and account validity, with periodic full reconciles, retries with backoff, status on the
   target, `kubidm_scim_target_*` metrics and `scim.provisioning_completed` audit events
 - SCIM to OpenFGA adapter `kubidm-scim-openfga` (`tools/scim_openfga`): turns outbound SCIM pushes into OpenFGA group
-  membership tuples, with an idempotent full sync, a sample model and a Dockerfile
+  membership tuples, with an idempotent full sync, a sample model and a Dockerfile. It only writes and deletes the
+  `member` tuples on `group:` objects: deactivating or deleting a user, deleting a group and a full sync keep the tuples
+  written by applications
 - OAuth2 / OpenID Connect federation with upstream identity providers
 - Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control

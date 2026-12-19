@@ -321,8 +321,8 @@ fn normalise_user(mut user: ScimUserResource, id: &str) -> ScimUserResource {
     user
 }
 
-/// The change for a user that is replaced: its groups' tuples, and all its tuples when it
-/// is inactive.
+/// The change for a user that is replaced: its groups' tuples, and all its managed tuples
+/// when it is inactive.
 fn user_change(store: &Store, id: &str, user: Option<&ScimUserResource>) -> Change {
     let mut change = Change {
         affected: store.parents_of(id),
