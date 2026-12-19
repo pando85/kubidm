@@ -708,6 +708,11 @@ pub struct IntegrationTestConfig {
     /// Kubidm: also start the admin socket on `adminbindpath`, which integration tests
     /// otherwise skip, so that a test can drive the maintenance control plane through it.
     pub admin_socket: bool,
+    /// Kubidm: also start the replication listener and its supplier tasks when `repl_config`
+    /// is set, which integration tests otherwise skip (they only track its health), so that
+    /// a test can replicate between servers. The admin socket, when started, then controls
+    /// replication too.
+    pub replication: bool,
 }
 
 #[derive(Debug, Clone)]

@@ -76,6 +76,7 @@ async fn setup_test(fix_fn: Fixture) -> (Resolver, mpsc::Receiver<Id>, KubidmCli
         idm_admin_user: IDM_ADMIN_TEST_USER.to_string(),
         idm_admin_password: IDM_ADMIN_TEST_PASSWORD.to_string(),
         admin_socket: false,
+        replication: false,
     });
 
     // Setup the config ...

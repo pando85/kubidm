@@ -125,7 +125,8 @@ async fn test_readyz_backend_commit_failure(test_env: &kubidmd_testkit::AsyncTes
 const TEST_REPL_CERT: &str = "MIICeDCCAh6gAwIBAgIBAjAKBggqhkjOPQQDAjCBhDELMAkGA1UEBhMCQVUxDDAKBgNVBAgMA1FMRDEPMA0GA1UECgwGS2FuaWRtMRwwGgYDVQQDDBNLYW5pZG0gR2VuZXJhdGVkIENBMTgwNgYDVQQLDC9EZXZlbG9wbWVudCBhbmQgRXZhbHVhdGlvbiAtIE5PVCBGT1IgUFJPRFVDVElPTjAeFw0yNTA3MjkwMzMxMDNaFw0yNTA4MDMwMzMxMDNaMHoxCzAJBgNVBAYTAkFVMQwwCgYDVQQIDANRTEQxDzANBgNVBAoMBkthbmlkbTESMBAGA1UEAwwJbG9jYWxob3N0MTgwNgYDVQQLDC9EZXZlbG9wbWVudCBhbmQgRXZhbHVhdGlvbiAtIE5PVCBGT1IgUFJPRFVDVElPTjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABPFkpVzFH-feItm9JFFm_noge-BlZLpdGWOuSUvfoivAzCgPr7KrnGd8kUzIyJermePzu2SVQLaEt_7GY8Ha-2ujgYkwgYYwCQYDVR0TBAIwADAOBgNVHQ8BAf8EBAMCBaAwEwYDVR0lBAwwCgYIKwYBBQUHAwEwHQYDVR0OBBYEFOjucEtXmj_wQ7npVaMOyDtLU6dUMB8GA1UdIwQYMBaAFNo5o-5ea0sNMlW_75VgGJCv2AcJMBQGA1UdEQQNMAuCCWxvY2FsaG9zdDAKBggqhkjOPQQDAgNIADBFAiEA1TACf4eSg07LRiKhlMgA-6xxztxiZCuV6LakRp7FZdECIFp0rFSiFJdkLEO9IyqYc-zPW770ta41VMU3u9UQfHxF";
 
 /// A `[replication]` section with the given peers, as the server config holds it. The
-/// integration test servers never start the replication listener, only the tracker.
+/// integration test servers only start the replication listener when they opt in
+/// (`IntegrationTestConfig::replication`): these only track its health.
 fn replication_section(peers: serde_json::Value) -> serde_json::Value {
     let mut section = json!({
         "origin": "repl://localhost:8444",

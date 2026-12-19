@@ -1715,19 +1715,36 @@ async fn launch_server_tasks(
     } else {
         mark_startup_complete(&tracker, config, &idms_arc).await;
 
-        // Kubidm: an integration test may opt in to the admin socket, to drive the
-        // maintenance control plane end to end.
-        if config
-            .integration_test_config
-            .as_ref()
-            .is_some_and(|itc| itc.admin_socket)
-        {
+        // Kubidm: an integration test may opt in to replication between test servers, and
+        // to the admin socket, to drive the maintenance and replication control planes end
+        // to end. Other integration tests configure replication only to observe its health,
+        // on addresses nobody listens on.
+        let integration_test_config = config.integration_test_config.as_deref();
+        let maybe_repl_ctrl_tx = match &config.repl_config {
+            Some(rc) if integration_test_config.is_some_and(|itc| itc.replication) => {
+                let ReplicationServerHandles {
+                    repl_handle,
+                    ctrl_tx,
+                } = repl::create_repl_server(
+                    idms_arc.clone(),
+                    rc,
+                    broadcast_tx.subscribe(),
+                    tracker.clone(),
+                )
+                .await?;
+                handles.push((TaskName::ReplicationSupervisor, repl_handle));
+                Some(ctrl_tx)
+            }
+            _ => None,
+        };
+
+        if integration_test_config.is_some_and(|itc| itc.admin_socket) {
             let admin_handle = AdminActor::create_admin_sock(
                 config.adminbindpath.as_str(),
                 server_write_ref,
                 server_read_ref,
                 broadcast_tx.clone(),
-                None,
+                maybe_repl_ctrl_tx,
             )
             .await?;
 

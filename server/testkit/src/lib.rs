@@ -82,18 +82,20 @@ pub async fn setup_async_test(mut config: Configuration) -> AsyncTestEnvironment
 
     let port = port_loop();
 
-    // The test may opt in to the admin socket with an integration test config of its own;
-    // the test accounts are always the testkit ones.
-    let admin_socket = config
+    // The test may opt in to the admin socket and to replication with an integration test
+    // config of its own; the test accounts are always the testkit ones.
+    let (admin_socket, replication) = config
         .integration_test_config
         .as_ref()
-        .is_some_and(|itc| itc.admin_socket);
+        .map(|itc| (itc.admin_socket, itc.replication))
+        .unwrap_or_default();
     let int_config = Box::new(IntegrationTestConfig {
         admin_user: ADMIN_TEST_USER.to_string(),
         admin_password: ADMIN_TEST_PASSWORD.to_string(),
         idm_admin_user: IDM_ADMIN_TEST_USER.to_string(),
         idm_admin_password: IDM_ADMIN_TEST_PASSWORD.to_string(),
         admin_socket,
+        replication,
     });
 
     #[allow(clippy::expect_used)]
