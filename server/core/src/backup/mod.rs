@@ -3,7 +3,6 @@ pub mod cli;
 pub mod encryption;
 pub mod finalize;
 pub mod metrics;
-pub mod mock_s3;
 pub mod online;
 pub mod pitr;
 pub mod restore;
@@ -14,7 +13,6 @@ pub mod verify;
 pub use artifact::*;
 pub use encryption::*;
 pub use finalize::*;
-pub use mock_s3::*;
 pub use retention::*;
 pub use s3::*;
 

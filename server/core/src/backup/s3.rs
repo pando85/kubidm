@@ -3530,4 +3530,205 @@ mod tests {
         let key = build_test_object_key(None, "backup-with-dashes_and_underscores.tar.gz");
         assert_eq!(key, "backup-with-dashes_and_underscores.tar.gz");
     }
+
+    // === The client against an S3 endpoint ===
+    //
+    // These drive `S3ClientWrapper` over HTTP against `fake_s3::store`, a small object
+    // store; the end to end tests run the same paths against Silo.
+
+    type Objects = Arc<std::sync::Mutex<BTreeMap<String, Vec<u8>>>>;
+
+    async fn store_client(prefix: Option<&str>) -> (fake_s3::FakeS3, Objects, S3ClientWrapper) {
+        let objects: Objects = Arc::default();
+        let fake = fake_s3::FakeS3::start(fake_s3::store(Arc::clone(&objects))).await;
+        let mut config = fake.config("bucket");
+        config.path_prefix = prefix.map(str::to_string);
+        let client = S3ClientWrapper::new(config).await.expect("client");
+        (fake, objects, client)
+    }
+
+    const OLDER: &str = "backup-2024-01-01T22:00:00Z.json.gz";
+    const NEWER: &str = "backup-2024-01-02T22:00:00Z.json.gz.enc";
+
+    #[tokio::test]
+    async fn test_client_round_trip_keeps_data_and_metadata_under_its_prefix() {
+        let (_fake, objects, client) = store_client(Some("kubidm/backups")).await;
+        // A neighbour whose prefix extends ours is not ours.
+        objects.lock().expect("objects").insert(
+            "/bucket/kubidm/backups-other/backup-2024-01-03T22:00:00Z.json.gz".to_string(),
+            b"not ours".to_vec(),
+        );
+
+        let older = client
+            .upload_backup(
+                b"the older backup",
+                OLDER,
+                "2024-01-01T22:00:00Z",
+                BackupCompression::Gzip,
+                None,
+            )
+            .await
+            .expect("upload");
+        assert_eq!(older.size_bytes, 16);
+        assert!(!older.encrypted);
+        assert_eq!(older.key_identifier, None);
+        assert_eq!(
+            older.checksum_sha256,
+            hex_encode(Sha256::digest(b"the older backup"))
+        );
+        // An empty artifact is stored and checked like any other.
+        let newer = client
+            .upload_backup(
+                b"",
+                NEWER,
+                "2024-01-02T22:00:00Z",
+                BackupCompression::Gzip,
+                Some("key-a"),
+            )
+            .await
+            .expect("upload");
+        assert!(newer.encrypted);
+        assert_eq!(newer.key_identifier.as_deref(), Some("key-a"));
+        assert_eq!(newer.size_bytes, 0);
+
+        // The objects and their sidecars, below the prefix.
+        let keys: Vec<String> = objects.lock().expect("objects").keys().cloned().collect();
+        for key in [OLDER, NEWER] {
+            assert!(
+                keys.contains(&format!("/bucket/kubidm/backups/{key}")),
+                "{keys:?}"
+            );
+            assert!(
+                keys.contains(&format!("/bucket/kubidm/backups/{key}.metadata.json")),
+                "{keys:?}"
+            );
+        }
+
+        // Listings hold the backups only, without sidecars or the neighbour.
+        let mut listed = client.list_backups().await.expect("list");
+        listed.sort();
+        assert_eq!(listed, vec![OLDER.to_string(), NEWER.to_string()]);
+        assert_eq!(
+            client.list_backup_artifacts().await.expect("list"),
+            vec![OLDER.to_string(), NEWER.to_string()]
+        );
+
+        let (data, metadata) = client.download_backup(OLDER).await.expect("download");
+        assert_eq!(data, b"the older backup");
+        assert_eq!(metadata, older);
+        assert_eq!(
+            client.get_backup_metadata(NEWER).await.expect("sidecar"),
+            newer
+        );
+        let (data, _) = client.download_backup(NEWER).await.expect("download");
+        assert!(data.is_empty());
+        assert!(client.verify_backup(OLDER).await.expect("verify"));
+        assert!(client.verify_backup(NEWER).await.expect("verify"));
+    }
+
+    #[tokio::test]
+    async fn test_client_detects_a_changed_object() {
+        let (_fake, objects, client) = store_client(None).await;
+        client
+            .upload_backup(
+                b"original",
+                OLDER,
+                "2024-01-01T22:00:00Z",
+                BackupCompression::Gzip,
+                None,
+            )
+            .await
+            .expect("upload");
+        let path = format!("/bucket/{OLDER}");
+
+        // Same size: only the checksum reveals it.
+        objects
+            .lock()
+            .expect("objects")
+            .insert(path.clone(), b"0riginal".to_vec());
+        assert!(!client.verify_backup(OLDER).await.expect("verify"));
+        assert!(matches!(
+            client.download_backup(OLDER).await,
+            Err(S3BackupError::InvalidChecksum { .. })
+        ));
+
+        // Another size: the size pre-check reveals it.
+        objects
+            .lock()
+            .expect("objects")
+            .insert(path, b"trun".to_vec());
+        assert!(!client.verify_backup(OLDER).await.expect("verify"));
+        assert!(matches!(
+            client.download_backup(OLDER).await,
+            Err(S3BackupError::InvalidChecksum { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn test_client_delete_removes_the_backup_and_its_sidecar() {
+        let (_fake, objects, client) = store_client(Some("p")).await;
+        for (key, timestamp) in [
+            (OLDER, "2024-01-01T22:00:00Z"),
+            (NEWER, "2024-01-02T22:00:00Z"),
+        ] {
+            client
+                .upload_backup(b"data", key, timestamp, BackupCompression::Gzip, None)
+                .await
+                .expect("upload");
+        }
+        client.delete_backup(OLDER).await.expect("delete");
+
+        let keys: Vec<String> = objects.lock().expect("objects").keys().cloned().collect();
+        assert_eq!(
+            keys,
+            vec![
+                format!("/bucket/p/{NEWER}"),
+                format!("/bucket/p/{NEWER}.metadata.json")
+            ]
+        );
+        assert_eq!(
+            client.list_backups().await.expect("list"),
+            vec![NEWER.to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_client_reports_missing_backups_and_failing_endpoints() {
+        let (_fake, objects, client) = store_client(None).await;
+        assert!(client.download_backup(OLDER).await.is_err());
+        assert!(client.verify_backup(OLDER).await.is_err());
+        assert!(client.get_backup_metadata(OLDER).await.is_err());
+
+        // A backup whose sidecar is gone is incomplete: listed, but not as an artifact,
+        // and it can not be downloaded since its checksum is unknown.
+        objects
+            .lock()
+            .expect("objects")
+            .insert(format!("/bucket/{OLDER}"), b"orphan".to_vec());
+        let listing = client.list_backup_listing().await.expect("list");
+        assert!(listing.complete.is_empty());
+        assert_eq!(listing.incomplete, vec![OLDER.to_string()]);
+        assert!(client.download_backup(OLDER).await.is_err());
+
+        // An endpoint that fails every request fails every operation, never silently.
+        let failing = fake_s3::FakeS3::start(Arc::new(|_: &fake_s3::Recorded| {
+            fake_s3::error(500, "InternalError")
+        }))
+        .await;
+        let client = S3ClientWrapper::new(failing.config("bucket"))
+            .await
+            .expect("client");
+        assert!(client
+            .upload_backup(
+                b"data",
+                OLDER,
+                "2024-01-01T22:00:00Z",
+                BackupCompression::Gzip,
+                None
+            )
+            .await
+            .is_err());
+        assert!(client.list_backups().await.is_err());
+        assert!(client.download_backup(OLDER).await.is_err());
+    }
 }

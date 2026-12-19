@@ -1846,15 +1846,7 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
         KubidmdOpt::Database {
             commands: DbCommands::Recover(ropt),
         } => {
-            let target = match (
-                &ropt.target.target_time,
-                &ropt.target.target_cid,
-                ropt.target.latest,
-            ) {
-                (Some(time), _, _) => RecoveryTargetSpec::Time(time.clone()),
-                (None, Some(cid), _) => RecoveryTargetSpec::Cid(cid.clone()),
-                (None, None, _) => RecoveryTargetSpec::Latest,
-            };
+            let target = recovery_target(&ropt.target);
             match &ropt.region {
                 Some(region) => {
                     info!("Running point-in-time recovery to {target} from region {region} ...")
@@ -1899,6 +1891,15 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
         KubidmdOpt::Scripting { .. } | KubidmdOpt::Maintenance(_) | KubidmdOpt::Version => {}
     }
     ExitCode::SUCCESS
+}
+
+/// The recovery target of `database recover`. clap requires exactly one of the three.
+fn recovery_target(target: &PitrRecoverTarget) -> RecoveryTargetSpec {
+    match (&target.target_time, &target.target_cid, target.latest) {
+        (Some(time), _, _) => RecoveryTargetSpec::Time(time.clone()),
+        (None, Some(cid), _) => RecoveryTargetSpec::Cid(cid.clone()),
+        (None, None, _) => RecoveryTargetSpec::Latest,
+    }
 }
 
 #[cfg(test)]
@@ -2032,6 +2033,220 @@ mod tests {
 
     /// Every command line accepted by upstream kanidmd v1.12.4 is accepted unchanged, under
     /// any binary name (the image ships kubidmd as /sbin/kanidmd too).
+    fn database(args: &[&str]) -> Result<DbCommands, clap::error::ErrorKind> {
+        let mut argv = vec!["kubidmd", "database"];
+        argv.extend_from_slice(args);
+        match KubidmdParser::try_parse_from(argv)
+            .map_err(|err| err.kind())?
+            .commands
+        {
+            KubidmdOpt::Database { commands } => Ok(commands),
+            _ => Err(clap::error::ErrorKind::InvalidSubcommand),
+        }
+    }
+
+    #[test]
+    fn list_backups_arguments() {
+        let listing = |args: &[&str]| match database(args) {
+            Ok(DbCommands::ListBackups {
+                local_only,
+                s3_only,
+                region,
+            }) => Ok((local_only, s3_only, region)),
+            Ok(other) => panic!("{other:?}"),
+            Err(kind) => Err(kind),
+        };
+        assert_eq!(listing(&["list-backups"]), Ok((false, false, None)));
+        assert_eq!(
+            listing(&["list-backups", "--local-only"]),
+            Ok((true, false, None))
+        );
+        assert_eq!(
+            listing(&["list-backups", "--s3-only"]),
+            Ok((false, true, None))
+        );
+        assert_eq!(
+            listing(&["list-backups", "--region", "dr"]),
+            Ok((false, false, Some("dr".to_string())))
+        );
+        assert_eq!(
+            listing(&["list-backups", "--s3-only", "--region", "dr"]),
+            Ok((false, true, Some("dr".to_string())))
+        );
+        // A replica holds no local backups.
+        for args in [
+            &["list-backups", "--local-only", "--s3-only"][..],
+            &["list-backups", "--local-only", "--region", "dr"][..],
+        ] {
+            assert_eq!(
+                listing(args),
+                Err(clap::error::ErrorKind::ArgumentConflict),
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            listing(&["list-backups", "--region"]),
+            Err(clap::error::ErrorKind::InvalidValue)
+        );
+    }
+
+    #[test]
+    fn s3_restore_and_verify_arguments() {
+        // The key is required.
+        for command in ["restore-s3", "verify-s3"] {
+            assert_eq!(
+                database(&[command]).err(),
+                Some(clap::error::ErrorKind::MissingRequiredArgument),
+                "{command}"
+            );
+        }
+
+        let key = "backup-2024-01-01T22:00:00Z.json.gz";
+        match database(&["restore-s3", "--key", key]) {
+            Ok(DbCommands::RestoreS3(opt)) => {
+                assert_eq!(opt.key, key);
+                assert_eq!((opt.bucket, opt.region, opt.endpoint), (None, None, None));
+            }
+            other => panic!("{other:?}"),
+        }
+        match database(&[
+            "restore-s3",
+            "--key",
+            key,
+            "--bucket",
+            "b",
+            "--region",
+            "dr",
+            "--endpoint",
+            "http://127.0.0.1:9000",
+        ]) {
+            Ok(DbCommands::RestoreS3(opt)) => assert_eq!(
+                (opt.bucket, opt.region, opt.endpoint),
+                (
+                    Some("b".to_string()),
+                    Some("dr".to_string()),
+                    Some("http://127.0.0.1:9000".to_string())
+                )
+            ),
+            other => panic!("{other:?}"),
+        }
+
+        // A full verification by default.
+        match database(&["verify-s3", "--key", key]) {
+            Ok(DbCommands::VerifyS3(opt)) => {
+                assert_eq!(opt.key, key);
+                assert!(matches!(opt.level, VerifyBackupLevel::Full));
+                assert_eq!(opt.region, None);
+            }
+            other => panic!("{other:?}"),
+        }
+        match database(&[
+            "verify-s3",
+            "--key",
+            key,
+            "--region",
+            "dr",
+            "-l",
+            "structural",
+        ]) {
+            Ok(DbCommands::VerifyS3(opt)) => {
+                assert!(matches!(opt.level, VerifyBackupLevel::Structural));
+                assert_eq!(opt.region.as_deref(), Some("dr"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            database(&["verify-s3", "--key", key, "--level", "quick"]).err(),
+            Some(clap::error::ErrorKind::InvalidValue)
+        );
+    }
+
+    #[test]
+    fn recover_needs_exactly_one_target() {
+        let recover = |args: &[&str]| match database(args) {
+            Ok(DbCommands::Recover(opt)) => {
+                Ok((recovery_target(&opt.target), opt.dry_run, opt.region))
+            }
+            Ok(other) => panic!("{other:?}"),
+            Err(kind) => Err(kind),
+        };
+
+        assert_eq!(
+            recover(&["recover", "--target-time", "2024-01-15T10:30:00Z"]),
+            Ok((
+                RecoveryTargetSpec::Time("2024-01-15T10:30:00Z".to_string()),
+                false,
+                None
+            ))
+        );
+        let cid = "1700000000000000000-6f0c1d52-2f64-4b3e-9a5e-0f6a8c2a7d11";
+        assert_eq!(
+            recover(&["recover", "--target-cid", cid, "--dry-run"]),
+            Ok((RecoveryTargetSpec::Cid(cid.to_string()), true, None))
+        );
+        assert_eq!(
+            recover(&["recover", "--latest", "--region", "dr"]),
+            Ok((RecoveryTargetSpec::Latest, false, Some("dr".to_string())))
+        );
+
+        assert_eq!(
+            recover(&["recover"]),
+            Err(clap::error::ErrorKind::MissingRequiredArgument)
+        );
+        assert_eq!(
+            recover(&["recover", "--dry-run"]),
+            Err(clap::error::ErrorKind::MissingRequiredArgument)
+        );
+        for args in [
+            &[
+                "recover",
+                "--latest",
+                "--target-time",
+                "2024-01-15T10:30:00Z",
+            ][..],
+            &[
+                "recover",
+                "--target-cid",
+                cid,
+                "--target-time",
+                "2024-01-15T10:30:00Z",
+            ][..],
+            &["recover", "--latest", "--target-cid", cid][..],
+        ] {
+            assert_eq!(
+                recover(args),
+                Err(clap::error::ErrorKind::ArgumentConflict),
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pitr_list_and_replicate_status_arguments() {
+        match database(&["pitr-list"]) {
+            Ok(DbCommands::PitrList(opt)) => assert_eq!(opt.region, None),
+            other => panic!("{other:?}"),
+        }
+        match database(&["pitr-list", "--region", "dr"]) {
+            Ok(DbCommands::PitrList(opt)) => assert_eq!(opt.region.as_deref(), Some("dr")),
+            other => panic!("{other:?}"),
+        }
+        match database(&["replicate-status"]) {
+            Ok(DbCommands::ReplicateStatus { detailed, deep }) => {
+                assert!(!detailed && !deep)
+            }
+            other => panic!("{other:?}"),
+        }
+        match database(&["replicate-status", "--detailed", "--deep"]) {
+            Ok(DbCommands::ReplicateStatus { detailed, deep }) => assert!(detailed && deep),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            database(&["replicate-status", "--region", "dr"]).err(),
+            Some(clap::error::ErrorKind::UnknownArgument)
+        );
+    }
+
     #[test]
     fn upstream_kanidmd_command_lines_are_accepted() {
         let upstream: &[&[&str]] = &[

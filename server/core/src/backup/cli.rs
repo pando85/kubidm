@@ -722,41 +722,65 @@ pub async fn list_backups_server_core(
     s3_only: bool,
     region: Option<&str>,
 ) -> bool {
+    let (ok, report) = list_backups_report(config, local_only, s3_only, region).await;
+    print!("{report}");
+    ok
+}
+
+/// Append a line to a report.
+macro_rules! outln {
+    ($out:expr) => {
+        $out.push('\n')
+    };
+    ($out:expr, $($arg:tt)*) => {{
+        $out.push_str(&format!($($arg)*));
+        $out.push('\n');
+    }};
+}
+
+/// The listing [`list_backups_server_core`] prints, and whether it succeeded.
+pub(crate) async fn list_backups_report(
+    config: &Configuration,
+    local_only: bool,
+    s3_only: bool,
+    region: Option<&str>,
+) -> (bool, String) {
     // A replica holds no local backups, so a region listing is an S3 listing.
     let s3_only = s3_only || region.is_some();
     let mut ok = true;
+    let mut out = String::new();
 
     if !s3_only {
-        ok &= list_local_backups(config);
+        ok &= list_local_backups(config, &mut out);
     }
 
     if !local_only {
         if !s3_only {
-            println!();
+            outln!(out);
         }
-        ok &= list_s3_backups(config, region).await;
+        ok &= list_s3_backups(config, region, &mut out).await;
     }
 
-    ok
+    (ok, out)
 }
 
-fn list_local_backups(config: &Configuration) -> bool {
+fn list_local_backups(config: &Configuration, out: &mut String) -> bool {
     let Some(path) = config
         .online_backup
         .as_ref()
         .and_then(|backup| backup.path.as_ref())
     else {
-        println!("Local backups: none configured");
+        outln!(out, "Local backups: none configured");
         return true;
     };
 
-    println!("Local backups in {}:", path.display());
+    outln!(out, "Local backups in {}:", path.display());
 
     let entries = match std::fs::read_dir(path) {
         Ok(entries) => entries,
         Err(err) => {
             error!(?err, "Unable to read backup directory {}", path.display());
-            println!("  error: unable to read {}: {err}", path.display());
+            outln!(out, "  error: unable to read {}: {err}", path.display());
             return false;
         }
     };
@@ -767,7 +791,7 @@ fn list_local_backups(config: &Configuration) -> bool {
             Ok(entry) => entry,
             Err(err) => {
                 error!(?err, "Unable to read backup directory {}", path.display());
-                println!("  error: unable to read {}: {err}", path.display());
+                outln!(out, "  error: unable to read {}: {err}", path.display());
                 return false;
             }
         };
@@ -790,7 +814,11 @@ fn list_local_backups(config: &Configuration) -> bool {
             ),
             Err(err) => {
                 error!(?err, "Unable to read metadata of {}", entry_path.display());
-                println!("  error: unable to read {}: {err}", entry_path.display());
+                outln!(
+                    out,
+                    "  error: unable to read {}: {err}",
+                    entry_path.display()
+                );
                 return false;
             }
         };
@@ -803,7 +831,7 @@ fn list_local_backups(config: &Configuration) -> bool {
     }
 
     if rows.is_empty() {
-        println!("  (no backups)");
+        outln!(out, "  (no backups)");
         return true;
     }
 
@@ -813,23 +841,32 @@ fn list_local_backups(config: &Configuration) -> bool {
         .map(|(name, _, _, _)| name.len())
         .max()
         .unwrap_or(0);
-    println!(
+    outln!(
+        out,
         "  {:<name_width$}  {:>12}  {:<20}  ENCRYPTED",
-        "NAME", "SIZE_BYTES", "MODIFIED"
+        "NAME",
+        "SIZE_BYTES",
+        "MODIFIED"
     );
     for (name, size, modified, encrypted) in rows {
-        println!("  {name:<name_width$}  {size:>12}  {modified:<20}  {encrypted}");
+        outln!(
+            out,
+            "  {name:<name_width$}  {size:>12}  {modified:<20}  {encrypted}"
+        );
     }
 
     true
 }
 
-async fn list_s3_backups(config: &Configuration, region: Option<&str>) -> bool {
+async fn list_s3_backups(config: &Configuration, region: Option<&str>, out: &mut String) -> bool {
     let s3_config = match region {
         Some(name) => match replication_region(config, name) {
             Ok(region_config) => region_config.to_s3_config(),
             Err(_) => {
-                println!("S3 backups in region {name}: no such replication region is configured");
+                outln!(
+                    out,
+                    "S3 backups in region {name}: no such replication region is configured"
+                );
                 return false;
             }
         },
@@ -840,7 +877,7 @@ async fn list_s3_backups(config: &Configuration, region: Option<&str>) -> bool {
         {
             Some(s3_config) => s3_config,
             None => {
-                println!("S3 backups: none configured");
+                outln!(out, "S3 backups: none configured");
                 return true;
             }
         },
@@ -848,15 +885,15 @@ async fn list_s3_backups(config: &Configuration, region: Option<&str>) -> bool {
 
     let location = s3_location(&s3_config);
     match region {
-        Some(name) => println!("S3 backups in region {name} ({location}):"),
-        None => println!("S3 backups in {location}:"),
+        Some(name) => outln!(out, "S3 backups in region {name} ({location}):"),
+        None => outln!(out, "S3 backups in {location}:"),
     }
 
     let client = match S3ClientWrapper::new(s3_config).await {
         Ok(client) => client,
         Err(err) => {
             error!(%err, "Unable to create the S3 client");
-            println!("  error: unable to create the S3 client: {err}");
+            outln!(out, "  error: unable to create the S3 client: {err}");
             return false;
         }
     };
@@ -865,7 +902,7 @@ async fn list_s3_backups(config: &Configuration, region: Option<&str>) -> bool {
         Ok(listing) => listing,
         Err(err) => {
             error!(%err, "Unable to list S3 backups");
-            println!("  error: unable to list {location}: {err}");
+            outln!(out, "  error: unable to list {location}: {err}");
             return false;
         }
     };
@@ -873,7 +910,8 @@ async fn list_s3_backups(config: &Configuration, region: Option<&str>) -> bool {
 
     if !listing.incomplete.is_empty() {
         // Not a failure: the retention of the next backup removes them.
-        println!(
+        outln!(
+            out,
             "  note: {} backup object(s) without metadata, left by failed uploads, are not \
              listed: {}",
             listing.incomplete.len(),
@@ -882,7 +920,7 @@ async fn list_s3_backups(config: &Configuration, region: Option<&str>) -> bool {
     }
 
     if keys.is_empty() {
-        println!("  (no backups)");
+        outln!(out, "  (no backups)");
         return true;
     }
 
@@ -906,9 +944,13 @@ async fn list_s3_backups(config: &Configuration, region: Option<&str>) -> bool {
         .max()
         .unwrap_or(0)
         .max("UPLOADED".len());
-    println!(
+    outln!(
+        out,
         "  {:<key_width$}  {:>12}  {:<time_width$}  {:<12}  ENCRYPTED",
-        "KEY", "SIZE_BYTES", "UPLOADED", "SHA256"
+        "KEY",
+        "SIZE_BYTES",
+        "UPLOADED",
+        "SHA256"
     );
     for (key, metadata) in rows {
         match metadata {
@@ -919,12 +961,13 @@ async fn list_s3_backups(config: &Configuration, region: Option<&str>) -> bool {
                     (true, None) => "yes".to_string(),
                     (false, _) => "no".to_string(),
                 };
-                println!(
+                outln!(
+                    out,
                     "  {key:<key_width$}  {:>12}  {:<time_width$}  {short_checksum:<12}  {encrypted}",
                     metadata.size_bytes, metadata.timestamp
                 );
             }
-            Err(err) => println!("  {key:<key_width$}  metadata unavailable: {err}"),
+            Err(err) => outln!(out, "  {key:<key_width$}  metadata unavailable: {err}"),
         }
     }
 
@@ -1524,5 +1567,244 @@ mod tests {
             "Cross-region backup replication: Not Configured\n  Primary: s3://primary\n  \
              Regions: 0 healthy, 0 unhealthy\n"
         );
+    }
+
+    // === list-backups ===
+
+    const LOCAL_OLDER: &str = "backup-2024-01-01T22:00:00Z.json.gz";
+    const LOCAL_NEWER: &str = "backup-2024-01-02T22:00:00Z.json.gz.enc";
+
+    /// The table rows of a listing: the lines below a header, by their first column.
+    fn listed_names(report: &str) -> Vec<String> {
+        report
+            .lines()
+            .filter(|line| line.starts_with("  backup-"))
+            .filter_map(|line| line.split_whitespace().next())
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn row<'a>(report: &'a str, name: &str) -> &'a str {
+        report
+            .lines()
+            .find(|line| line.trim_start().starts_with(name))
+            .unwrap_or_else(|| panic!("{name} is not listed in\n{report}"))
+    }
+
+    fn region_from(s3: &S3Config, name: &str) -> ReplicationRegionConfig {
+        ReplicationRegionConfig {
+            name: Some(name.to_string()),
+            region: "us-east-1".to_string(),
+            endpoint: s3.endpoint.clone(),
+            bucket: s3.bucket.clone(),
+            path_prefix: s3.path_prefix.clone(),
+            credentials: s3.credentials.clone(),
+            server_side_encryption: None,
+            storage_class: "STANDARD".to_string(),
+            kms_key_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn list_backups_reports_unconfigured_locations() {
+        let config = Configuration::new_for_test();
+        let (ok, report) = list_backups_report(&config, false, false, None).await;
+        assert!(ok, "{report}");
+        assert_eq!(
+            report,
+            "Local backups: none configured\n\nS3 backups: none configured\n"
+        );
+
+        // A region that is not configured is an error, not an empty listing.
+        let (ok, report) = list_backups_report(&config, false, false, Some("dr")).await;
+        assert!(!ok);
+        assert_eq!(
+            report,
+            "S3 backups in region dr: no such replication region is configured\n"
+        );
+        let config = config_with_s3(Some(replication(true)));
+        let (ok, report) = list_backups_report(&config, false, true, Some("nowhere")).await;
+        assert!(!ok);
+        assert!(report.contains("no such replication region"), "{report}");
+    }
+
+    #[tokio::test]
+    async fn list_backups_lists_local_artifacts_only() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = Configuration {
+            online_backup: Some(OnlineBackup {
+                path: Some(dir.path().to_path_buf()),
+                ..OnlineBackup::default()
+            }),
+            ..Configuration::new_for_test()
+        };
+
+        let (ok, report) = list_backups_report(&config, true, false, None).await;
+        assert!(ok);
+        assert!(report.ends_with("  (no backups)\n"), "{report}");
+
+        std::fs::write(dir.path().join(LOCAL_NEWER), b"encrypted").expect("write");
+        std::fs::write(dir.path().join(LOCAL_OLDER), b"plain backup").expect("write");
+        // Not backups: other files, a temporary file and a directory named like one.
+        std::fs::write(dir.path().join("notes.txt"), b"x").expect("write");
+        std::fs::write(dir.path().join(format!("{LOCAL_OLDER}.tmp")), b"x").expect("write");
+        std::fs::create_dir(dir.path().join("backup-2024-01-03T22:00:00Z.json.gz")).expect("mkdir");
+
+        let (ok, report) = list_backups_report(&config, true, false, None).await;
+        assert!(ok, "{report}");
+        assert!(
+            report.starts_with(&format!("Local backups in {}:\n", dir.path().display())),
+            "{report}"
+        );
+        assert!(!report.contains("S3 backups"), "{report}");
+        // Oldest first, with the size and whether the name marks it encrypted.
+        assert_eq!(listed_names(&report), vec![LOCAL_OLDER, LOCAL_NEWER]);
+        let older = row(&report, LOCAL_OLDER);
+        assert!(older.contains(" 12 ") && older.ends_with(" no"), "{older}");
+        let newer = row(&report, LOCAL_NEWER);
+        assert!(newer.contains(" 9 ") && newer.ends_with(" yes"), "{newer}");
+
+        // A directory that can not be read fails the command.
+        let config = Configuration {
+            online_backup: Some(OnlineBackup {
+                path: Some(dir.path().join("missing")),
+                ..OnlineBackup::default()
+            }),
+            ..Configuration::new_for_test()
+        };
+        let (ok, report) = list_backups_report(&config, false, false, None).await;
+        assert!(!ok);
+        assert!(report.contains("error: unable to read"), "{report}");
+        assert!(report.contains("S3 backups: none configured"), "{report}");
+    }
+
+    #[tokio::test]
+    async fn list_backups_lists_the_primary_or_a_region() {
+        use crate::backup::s3::fake_s3;
+        use std::sync::{Arc, Mutex};
+
+        let objects = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
+        let fake = fake_s3::FakeS3::start(fake_s3::store(Arc::clone(&objects))).await;
+        let mut primary = fake.config("primary");
+        primary.path_prefix = Some("prod".to_string());
+        let mut replica = fake.config("replica");
+        replica.path_prefix = Some("dr".to_string());
+
+        let client = S3ClientWrapper::new(primary.clone()).await.expect("client");
+        client
+            .upload_backup(
+                b"plain backup",
+                LOCAL_OLDER,
+                "2024-01-01T22:00:00Z",
+                BackupCompression::Gzip,
+                None,
+            )
+            .await
+            .expect("upload");
+        client
+            .upload_backup(
+                b"encrypted",
+                LOCAL_NEWER,
+                "2024-01-02T22:00:00Z",
+                BackupCompression::Gzip,
+                Some("key-b"),
+            )
+            .await
+            .expect("upload");
+        // An upload whose sidecar was never written is noted, not listed.
+        objects.lock().expect("objects").insert(
+            "/primary/prod/backup-2024-01-03T22:00:00Z.json.gz".to_string(),
+            b"partial".to_vec(),
+        );
+        S3ClientWrapper::new(replica.clone())
+            .await
+            .expect("client")
+            .upload_backup(
+                b"replicated",
+                LOCAL_OLDER,
+                "2024-01-01T22:00:00Z",
+                BackupCompression::Gzip,
+                None,
+            )
+            .await
+            .expect("upload");
+
+        let local = tempfile::tempdir().expect("tempdir");
+        let config = Configuration {
+            online_backup: Some(OnlineBackup {
+                path: Some(local.path().to_path_buf()),
+                s3: Some(S3Config {
+                    replication: Some(ReplicationConfig {
+                        enabled: true,
+                        regions: vec![region_from(&replica, "dr")],
+                        ..ReplicationConfig::default()
+                    }),
+                    ..primary
+                }),
+                ..OnlineBackup::default()
+            }),
+            ..Configuration::new_for_test()
+        };
+
+        // The primary only.
+        let (ok, report) = list_backups_report(&config, false, true, None).await;
+        assert!(ok, "{report}");
+        assert!(
+            report.starts_with("S3 backups in s3://primary/prod"),
+            "{report}"
+        );
+        assert!(!report.contains("Local backups"), "{report}");
+        assert_eq!(listed_names(&report), vec![LOCAL_OLDER, LOCAL_NEWER]);
+        let older = row(&report, LOCAL_OLDER);
+        assert!(older.contains(" 12 ") && older.ends_with(" no"), "{older}");
+        assert!(
+            older.contains(
+                &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"plain backup"))[..12]
+            ),
+            "{older}"
+        );
+        assert!(
+            row(&report, LOCAL_NEWER).ends_with(" yes, key 'key-b'"),
+            "{report}"
+        );
+        assert!(
+            report.contains(
+                "note: 1 backup object(s) without metadata, left by failed uploads, are not \
+                 listed: backup-2024-01-03T22:00:00Z.json.gz"
+            ),
+            "{report}"
+        );
+
+        // Both locations.
+        let (ok, report) = list_backups_report(&config, false, false, None).await;
+        assert!(ok, "{report}");
+        assert!(
+            report.contains("  (no backups)\n\nS3 backups in"),
+            "{report}"
+        );
+
+        // The region, in place of the primary: a replica holds no local backups.
+        let (ok, report) = list_backups_report(&config, false, false, Some("dr")).await;
+        assert!(ok, "{report}");
+        assert!(
+            report.starts_with("S3 backups in region dr (s3://replica/dr"),
+            "{report}"
+        );
+        assert!(!report.contains("Local backups"), "{report}");
+        assert_eq!(listed_names(&report), vec![LOCAL_OLDER]);
+        assert!(row(&report, LOCAL_OLDER).contains(" 10 "), "{report}");
+
+        // A sidecar that can not be read fails the command, but the rest is listed.
+        objects.lock().expect("objects").insert(
+            format!("/primary/prod/{LOCAL_NEWER}.metadata.json"),
+            b"{".to_vec(),
+        );
+        let (ok, report) = list_backups_report(&config, false, true, None).await;
+        assert!(!ok);
+        assert!(
+            row(&report, LOCAL_NEWER).contains("metadata unavailable"),
+            "{report}"
+        );
+        assert!(row(&report, LOCAL_OLDER).ends_with(" no"), "{report}");
     }
 }
