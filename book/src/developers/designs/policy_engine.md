@@ -9,7 +9,7 @@ Status: accepted. Implemented in three pull requests, each merged before the nex
 Kubidm has no production users yet, so fork-only features may change incompatibly. Compatibility with upstream Kanidm
 storage is not negotiable: upstream UUIDs, domain levels and serialised formats stay untouched, and every fork storage
 change goes through the Kubidm extension migration marker (see
-[Kanidm storage compatibility](../../kanidm-compatibility.md)).
+[the storage compatibility contract](../../kanidm-compatibility.md)).
 
 ## Goals and non-goals
 
@@ -81,8 +81,8 @@ conditioned ACP.
 ### Retired identifiers
 
 `UUID_SCHEMA_ATTR_ACP_RECEIVER_PIP_CONDITION` stays in `scripts/kubidm-uuid-registry.json` as
-`{"uuid": "...", "retired": "..."}`. The UUID guard (`scripts/check-kanidm-uuids.py`) accepts retired entries, and
-refuses to change, drop or reactivate an entry that a previous registry retired. The UUID is never reused.
+`{"uuid": "...", "retired": "..."}`. The UUID guard accepts retired entries, and refuses to change, drop or reactivate
+an entry that a previous registry retired. The UUID is never reused.
 
 ## Sign-in policies (PR 2)
 
