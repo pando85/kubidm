@@ -121,20 +121,14 @@ pub fn apply_profile() {
     let version_minor = env!("CARGO_PKG_VERSION_MINOR");
     println!("cargo:rustc-env=KUBIDM_PKG_SERIES={version_major}.{version_minor}");
 
-    match profile_cfg.cpu_flags {
-        CpuOptLevel::apple_m1 => println!("cargo:rustc-env=RUSTFLAGS=-Ctarget-cpu=apple_m1"),
-        CpuOptLevel::armv8_a => {
-            println!("cargo:rustc-env=RUSTFLAGS=-Ctarget-feature=-lse")
-        }
-        CpuOptLevel::none => {}
-        CpuOptLevel::native => println!("cargo:rustc-env=RUSTFLAGS=-Ctarget-cpu=native"),
-        CpuOptLevel::neon_v8 => {
-            println!("cargo:rustc-env=RUSTFLAGS=-Ctarget-features=+neon,+fp-armv8")
-        }
-        CpuOptLevel::x86_64_legacy => println!("cargo:rustc-env=RUSTFLAGS=-Ctarget-cpu=x86-64"),
-        CpuOptLevel::x86_64_v2 => println!("cargo:rustc-env=RUSTFLAGS=-Ctarget-cpu=x86-64-v2"),
-        CpuOptLevel::x86_64_v3 => println!("cargo:rustc-env=RUSTFLAGS=-Ctarget-cpu=x86-64-v3"),
-    }
+    // The CPU level is only reported (KUBIDM_CPU_FLAGS below); codegen flags come from
+    // RUSTFLAGS or `.cargo/config.toml`. Do not emit `cargo:rustc-env=RUSTFLAGS=...` here:
+    // rustc never reads it, but cargo also sets `rustc-env` variables when it runs a binary
+    // through `cargo run` or `cargo test`. The testkit tests build kubidmd and the CLI with
+    // nested `cargo build` calls (escargot) that would inherit it, so the developer profile's
+    // `-Ctarget-cpu=native` compiled them for the CPU of whichever machine first filled the
+    // shared sccache, and a build script linked against those cached crates died with SIGILL
+    // on CI runners with an older CPU.
     println!("cargo:rustc-env=KUBIDM_PROFILE_NAME={profile}");
     println!("cargo:rustc-env=KUBIDM_CPU_FLAGS={}", profile_cfg.cpu_flags);
     let server_ui_pkg_path = if profile_cfg.server_ui_pkg_path_make_absolute {
