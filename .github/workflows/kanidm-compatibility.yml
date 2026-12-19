@@ -11,6 +11,12 @@ name: Kanidm storage compatibility
 permissions:
   contents: read
 
+# PR and branch runs cancel superseded runs. On master a running run is never cancelled, and a
+# newer push replaces any run still queued, so only the newest master commit waits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 jobs:
   uuid-parity:
     runs-on: ubuntu-latest
