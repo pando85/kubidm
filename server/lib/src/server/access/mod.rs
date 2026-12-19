@@ -4301,6 +4301,94 @@ mod tests {
         test_acp_modify!(&me_pres, vec![acp_allow.clone()], &r1_set, false);
     }
 
+    #[test]
+    fn test_access_protected_acp_conditions_modify() {
+        sketching::test_init();
+
+        // A built-in, protected access control profile.
+        let builtin_acp = |uuid: Uuid| {
+            Arc::new(
+                entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (
+                        Attribute::Class,
+                        EntryClass::AccessControlProfile.to_value()
+                    ),
+                    (Attribute::Class, EntryClass::AccessControlSearch.to_value()),
+                    (Attribute::Name, Value::new_iname("builtin_acp")),
+                    (Attribute::Uuid, Value::Uuid(uuid))
+                )
+                .into_sealed_committed(),
+            )
+        };
+        let r_set = vec![builtin_acp(UUID_IDM_ACP_GROUP_READ)];
+        let r_set_acp_manage = vec![builtin_acp(UUID_IDM_ACP_ACP_MANAGE_V1)];
+
+        let acp_allow = AccessControlModify::from_raw(
+            "test_modify_allow",
+            Uuid::new_v4(),
+            UUID_TEST_GROUP_1,
+            filter_valid!(f_eq(
+                Attribute::Name,
+                PartialValue::new_iname("builtin_acp")
+            )),
+            "acp_require_reauth acp_reauth_max_age acp_time_restriction_start acp_time_restriction_end acp_receiver_group acp_targetscope description",
+            "acp_require_reauth acp_reauth_max_age acp_time_restriction_start acp_time_restriction_end acp_receiver_group acp_targetscope description",
+            "",
+            "",
+        );
+
+        let modify = |modlist| {
+            ModifyEvent::new_impersonate_entry(
+                E_TEST_ACCOUNT_1.clone(),
+                filter_all!(f_eq(
+                    Attribute::Name,
+                    PartialValue::new_iname("builtin_acp")
+                )),
+                modlist,
+            )
+        };
+
+        // The conditions only narrow when a profile applies: they can be set and removed.
+        for me in [
+            modify(modlist!([m_pres(
+                Attribute::AcpRequireReauth,
+                &Value::Bool(true)
+            )])),
+            modify(modlist!([m_pres(
+                Attribute::AcpReauthMaxAge,
+                &Value::Uint32(300)
+            )])),
+            modify(modlist!([
+                m_purge(Attribute::AcpTimeRestrictionStart),
+                m_purge(Attribute::AcpTimeRestrictionEnd)
+            ])),
+        ] {
+            test_acp_modify!(&me, vec![acp_allow.clone()], &r_set, true);
+            // Never on idm_acp_acp_manage, which could lock every admin out.
+            test_acp_modify!(&me, vec![acp_allow.clone()], &r_set_acp_manage, false);
+        }
+
+        // Anything that changes who or what a built-in profile applies to stays denied.
+        for me in [
+            modify(modlist!([m_pres(
+                Attribute::AcpReceiverGroup,
+                &Value::Refer(UUID_TEST_GROUP_1)
+            )])),
+            modify(modlist!([m_purge(Attribute::AcpTargetScope)])),
+            modify(modlist!([m_pres(
+                Attribute::Description,
+                &Value::new_utf8s("changed")
+            )])),
+            modify(modlist!([
+                m_pres(Attribute::AcpRequireReauth, &Value::Bool(true)),
+                m_purge(Attribute::AcpTargetScope)
+            ])),
+        ] {
+            test_acp_modify!(&me, vec![acp_allow.clone()], &r_set, false);
+        }
+    }
+
     #[allow(clippy::disallowed_methods)]
     #[test]
     fn test_access_time_restriction_valid() {

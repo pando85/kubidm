@@ -389,6 +389,15 @@ fn modify_sync_constrain<'a>(
     }
 }
 
+/// Kubidm: the access control profile conditions that may be changed on the built-in,
+/// protected profiles, see [modify_protected_entry_attrs].
+const ACP_CONDITION_ATTRS: [Attribute; 4] = [
+    Attribute::AcpRequireReauth,
+    Attribute::AcpReauthMaxAge,
+    Attribute::AcpTimeRestrictionStart,
+    Attribute::AcpTimeRestrictionEnd,
+];
+
 /// Verify if the modification runs into limits that are defined by our protection rules.
 fn modify_protected_attrs<'a>(
     ident: &Identity,
@@ -411,7 +420,7 @@ fn modify_protected_attrs<'a>(
                     AccessModResult::Ignore
                 } else {
                     // Okay, the entry is protected, apply the full ruleset.
-                    modify_protected_entry_attrs(classes)
+                    modify_protected_entry_attrs(entry.get_uuid(), classes)
                 }
             } else {
                 // Nothing to check - this entry will fail to modify anyway because it has
@@ -422,7 +431,7 @@ fn modify_protected_attrs<'a>(
     }
 }
 
-fn modify_protected_entry_attrs<'a>(classes: &BTreeSet<String>) -> AccessModResult<'a> {
+fn modify_protected_entry_attrs<'a>(uuid: Uuid, classes: &BTreeSet<String>) -> AccessModResult<'a> {
     // This is where the majority of the logic is - this contains the modification
     // rules as they apply.
 
@@ -503,6 +512,15 @@ fn modify_protected_entry_attrs<'a>(classes: &BTreeSet<String>) -> AccessModResu
 
     if classes.contains(EntryClass::Feature.into()) {
         constrain_attrs.extend([Attribute::Enabled]);
+    }
+
+    // Kubidm: the step-up and time restriction conditions of the built-in access control
+    // profiles. They can only narrow when a profile applies, never widen it. Not on
+    // idm_acp_acp_manage, as conditions there could lock every admin out of removing them.
+    if classes.contains(EntryClass::AccessControlProfile.into())
+        && uuid != UUID_IDM_ACP_ACP_MANAGE_V1
+    {
+        constrain_attrs.extend(ACP_CONDITION_ATTRS);
     }
 
     // If we don't constrain the attributes at all, we have to deny the change
@@ -647,14 +665,14 @@ mod tests {
     #[test]
     fn test_modify_protected_entry_attrs_tombstone_denied() {
         let classes = btreeset!["tombstone".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         assert!(matches!(result, AccessModResult::Deny));
     }
 
     #[test]
     fn test_modify_protected_entry_attrs_recycled_constrains() {
         let classes = btreeset!["recycled".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         match result {
             AccessModResult::Constrain {
                 pres_attr,
@@ -671,7 +689,7 @@ mod tests {
     #[test]
     fn test_modify_protected_entry_attrs_domain_info_constrains() {
         let classes = btreeset!["domain_info".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         match result {
             AccessModResult::Constrain { pres_attr, .. } => {
                 assert!(pres_attr.contains(&Attribute::DomainSsid));
@@ -684,7 +702,7 @@ mod tests {
     #[test]
     fn test_modify_protected_entry_attrs_system_config_constrains() {
         let classes = btreeset!["system_config".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         match result {
             AccessModResult::Constrain { pres_attr, .. } => {
                 assert!(pres_attr.contains(&Attribute::BadlistPassword));
@@ -696,7 +714,7 @@ mod tests {
     #[test]
     fn test_modify_protected_entry_attrs_classtype_constrains() {
         let classes = btreeset!["classtype".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         match result {
             AccessModResult::Constrain { pres_attr, .. } => {
                 assert!(pres_attr.contains(&Attribute::May));
@@ -709,7 +727,7 @@ mod tests {
     #[test]
     fn test_modify_protected_entry_attrs_account_constrains() {
         let classes = btreeset!["account".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         match result {
             AccessModResult::Constrain { pres_attr, .. } => {
                 assert!(pres_attr.contains(&Attribute::AccountExpire));
@@ -722,7 +740,7 @@ mod tests {
     #[test]
     fn test_modify_protected_entry_attrs_service_account_constrains() {
         let classes = btreeset!["service_account".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         match result {
             AccessModResult::Constrain { pres_attr, .. } => {
                 assert!(pres_attr.contains(&Attribute::SshPublicKey));
@@ -735,7 +753,7 @@ mod tests {
     #[test]
     fn test_modify_protected_entry_attrs_group_constrains() {
         let classes = btreeset!["group".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         match result {
             AccessModResult::Constrain { pres_attr, .. } => {
                 assert!(pres_attr.contains(&Attribute::Member));
@@ -747,7 +765,7 @@ mod tests {
     #[test]
     fn test_modify_protected_entry_attrs_dyngroup_constrains() {
         let classes = btreeset!["dyngroup".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         match result {
             AccessModResult::Constrain { pres_attr, .. } => {
                 assert!(pres_attr.contains(&Attribute::AuthSessionExpiry));
@@ -760,14 +778,14 @@ mod tests {
     #[test]
     fn test_modify_protected_entry_attrs_unknown_denied() {
         let classes = btreeset!["oauth2_resource_server".to_string()];
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         assert!(matches!(result, AccessModResult::Deny));
     }
 
     #[test]
     fn test_modify_protected_entry_attrs_empty_denied() {
         let classes = BTreeSet::<String>::new();
-        let result = modify_protected_entry_attrs(&classes);
+        let result = modify_protected_entry_attrs(Uuid::new_v4(), &classes);
         assert!(matches!(result, AccessModResult::Deny));
     }
 

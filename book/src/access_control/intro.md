@@ -34,8 +34,32 @@ apply to a request:
 | `acp_time_restriction_end`   | RFC 3339 date and time | only applies before this time (exclusive)                                                                                                                                                         |
 
 They apply to search, create, modify and delete. When re-authenticating would grant a request, `/v1/authorize` answers
-`ReauthRequired` rather than denying it. Members of `idm_access_control_admins` can read and change these attributes
-through `idm_acp_acp_manage`.
+`ReauthRequired` rather than denying it. `acp_reauth_max_age` measures from the authentication time that the session
+already records, the issue time of the session token.
+
+Members of `idm_access_control_admins` can read and change these attributes through `idm_acp_acp_manage`, including on
+the built-in profiles, whose receivers, targets and rights stay locked. The conditions only narrow when a profile
+applies, so restricting a built-in profile can take rights away but never add them. The exception is
+`idm_acp_acp_manage` itself: it can not be restricted, as that could leave no one able to lift the restriction. Several
+built-in profiles can grant the same right: restrict all of them. For example, both `idm_acp_group_read` and
+`idm_acp_group_entry_managed_by_modify` let access control admins read the names of groups.
+
+For example, to require a re-authenticated session to read groups through the raw API, with a privileged session of an
+access control admin:
+
+```bash
+curl -X POST https://idm.example.com/v1/raw/modify \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  --data '{
+    "filter": {"or": [
+      {"eq": ["name", "idm_acp_group_read"]},
+      {"eq": ["name", "idm_acp_group_entry_managed_by_modify"]}
+    ]},
+    "modlist": {"mods": [{"present": ["acp_require_reauth", "true"]}]}
+  }'
+```
+
+To lift it again, use the modification `{"purged": "acp_require_reauth"}`.
 
 `acp_scope_filter` is reserved and has no effect: no profile can hold it. Use `acp_targetscope` to narrow the targets of
 a profile.

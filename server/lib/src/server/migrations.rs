@@ -2777,9 +2777,7 @@ mod tests {
                     Attribute::AcpCreateAttr,
                 ]
                 .into_iter()
-                .all(|grant| {
-                    acp.attribute_equality(grant, &PartialValue::new_iutf8(attr.as_str()))
-                })
+                .all(|grant| acp.attribute_equality(grant, &PartialValue::new_iutf8(attr.as_str())))
             })
     }
 
