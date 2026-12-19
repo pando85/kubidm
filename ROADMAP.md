@@ -185,6 +185,24 @@ pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 | Outbound SCIM: e2e tests for dry-run and for retries against a failing target                                                       | ⏳     |                                                    |
 | Remove the unused `prctl` dependency from `server/daemon/Cargo.toml`                                                                | ⏳     |                                                    |
 | `kubidmd approval-policy` help names `kubidm approval policy`; the real path is `kubidm system approval policy` (`opt.rs:179`)      | ⏳     |                                                    |
+| Security review: outbound SCIM, cap response body size and add a per-pass deadline                                                  | ⏳     |                                                    |
+| Security review: redact `SecretValue` in the `Debug` output of `Value` (TRACE logs)                                                 | ⏳     |                                                    |
+| Security review: scim_openfga full sync, refuse ids that are not UUIDs; image listens on plain http                                 | ⏳     |                                                    |
+| Security review: audit, rate-limit the dropped-event warning; cap the ElasticBulk response body                                     | ⏳     |                                                    |
+| Security review: canonicalise IPv4-mapped IPv6 peer addresses for sign-in policy CIDR checks                                        | ⏳     |                                                    |
+| Security review: time-bounded grants can target dynamic groups; one bad dyngroup state blocks writes                                | ⏳     |                                                    |
+| Security review: dyngroup recompute cost and self-referential rules                                                                 | ⏳     |                                                    |
+| Security review: federation client secret readable by client admins; no maximum ID token age                                        | ⏳     |                                                    |
+| Security review: per-requester cap on open approval requests; `timeout 0` never expires                                             | ⏳     |                                                    |
+| Security review: backup verification memory caps (gzip size, Argon2 `m_cost` from the header)                                       | ⏳     |                                                    |
+| Security review: retention deletes legitimate backups when a future-dated name is planted                                           | ⏳     |                                                    |
+| Security review: redact the key endpoint URL in errors; warn on plain-http S3 with any credentials                                  | ⏳     |                                                    |
+| Security review: PITR manifest is not authenticated; MAC it with the backup key                                                     | ⏳     |                                                    |
+| Security review: Helm, encryption values, `/metrics` via ingress without a token, NetworkPolicy, test pod SA token                  | ⏳     |                                                    |
+| Security review: `/v1/authorize` has no per-request cap on attributes                                                               | ⏳     |                                                    |
+| Open question: dyngroup rules run as internal, bypassing read ACPs for dyngroup admins (recommended: evaluate as the author)        | ⏳     |                                                    |
+| Open question: refuse federated login for accounts that became high privilege after linking (recommended: yes)                      | ⏳     |                                                    |
+| Open question: refuse an approver deciding on their own elevation (recommended: yes)                                                | ⏳     |                                                    |
 | Open question: should approvers read requests assigned to them? (recommended: yes)                                                  | ✅     | [#683](https://github.com/pando85/kubidm/pull/683) |
 | Open question: should the OpenFGA adapter's deactivate delete only the tuples it wrote? (recommended: yes)                          | ✅     | [#682](https://github.com/pando85/kubidm/pull/682) |
 

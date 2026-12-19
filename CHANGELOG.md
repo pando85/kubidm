@@ -128,6 +128,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   `oauth2_auto_discovery`, `oauth2_idp_initiated_enabled`) no longer describe them as working features
 - `kubidm person credential status` (and the service account equivalent) lists passkeys and attested passkeys, and says
   `no credentials` when there are none. It printed only passwords, so a passkey only account looked empty
+- Approval workflows: approvers and backup approvers must be high privilege (members of `idm_high_privilege`), and a
+  decision is refused from an approver who is not. A lower admin could otherwise take over an approver account or
+  approver group and approve on its behalf. Existing policies with approvers that are not high privilege accept no new
+  requests until their approvers are made high privilege or replaced
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 

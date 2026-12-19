@@ -765,10 +765,11 @@ fn approval_reader_person(ident: &Identity) -> Option<Arc<EntrySealedCommitted>>
 /// Kubidm: is `reader`, the person behind `ident`, an eligible approver of the request
 /// `entry` at `now`? That is: they may fill one of the approver slots of its snapshot
 /// (named directly or through a group), or every slot as a backup approver once the
-/// escalation time has passed; they are not its requester; and the requester does not
-/// manage their account. These are the conditions of `approval_request_decision` that do
-/// not depend on the state of the request, so an approver keeps reading a request once it
-/// is decided. A request without a snapshot, or with a malformed one, has no approvers.
+/// escalation time has passed; they are not its requester; they are high privilege; and
+/// the requester does not manage their account. These are the conditions of
+/// `approval_request_decision` that do not depend on the state of the request, so an
+/// approver keeps reading a request once it is decided. A request without a snapshot, or
+/// with a malformed one, has no approvers.
 fn approval_ident_is_eligible_approver<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
@@ -776,6 +777,9 @@ fn approval_ident_is_eligible_approver<'a, T: QueryServerTransactionPrivate<'a>>
     entry: &Entry<EntrySealed, EntryCommitted>,
     now: OffsetDateTime,
 ) -> Result<bool, OperationError> {
+    if !ident.is_memberof(UUID_IDM_HIGH_PRIVILEGE) {
+        return Ok(false);
+    }
     let Ok(Some(snapshot)) = approval_request_snapshot(entry) else {
         return Ok(false);
     };
@@ -946,6 +950,9 @@ impl QueryServerWriteTransaction<'_> {
         request: &ApprovalPolicyCreateRequest,
     ) -> Result<(), OperationError> {
         approval_check_admin(ident, true)?;
+        self.approval_check_approvers_high_privilege(
+            request.approvers.iter().chain(&request.backup_approvers),
+        )?;
 
         let uuid = Uuid::new_v4();
 
@@ -1018,6 +1025,38 @@ impl QueryServerWriteTransaction<'_> {
         );
         self.approval_warn_duplicate_coverage(&request.name)?;
         self.approval_warn_delegated_high_privilege(&request.name)
+    }
+
+    /// Kubidm: every approver and backup approver must be high privilege: a person or group
+    /// that is a member, directly or nested, of `idm_high_privilege`. Approving a gated
+    /// operation is itself a privilege, and only high privilege entries are kept out of
+    /// reach of the people, group and service desk administrators. Otherwise one of them
+    /// could reset an approver's credentials, or add a person they control to an approver
+    /// group, and approve their own request.
+    fn approval_check_approvers_high_privilege<'a>(
+        &mut self,
+        approvers: impl Iterator<Item = &'a Uuid>,
+    ) -> Result<(), OperationError> {
+        for approver in approvers {
+            let high_privilege = match self.internal_search_uuid(*approver) {
+                Ok(entry) => {
+                    entry.get_uuid() == UUID_IDM_HIGH_PRIVILEGE
+                        || entry.attribute_equality(
+                            Attribute::MemberOf,
+                            &PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE),
+                        )
+                }
+                Err(OperationError::NoMatchingEntries) => false,
+                Err(err) => return Err(err),
+            };
+            if !high_privilege {
+                error!(%approver, "approval policy approvers must be high privilege");
+                return Err(OperationError::InvalidAttribute(format!(
+                    "approver {approver} is not high privilege: approvers and backup approvers must be members of idm_high_privilege, directly or through a group"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Kubidm: warn when the enabled policy `name` gates high privilege group membership
@@ -1228,8 +1267,8 @@ impl QueryServerWriteTransaction<'_> {
     }
 
     /// The number of persons other than `requester` that can decide in one of `slots`
-    /// now: the slot names them, or a group they are a member of. Only enabled persons
-    /// count, never anonymous, as no one else may decide.
+    /// now: the slot names them, or a group they are a member of. Only enabled, high
+    /// privilege persons count, never anonymous, as no one else may decide.
     fn approval_slot_candidates(
         &mut self,
         slots: &[Uuid],
@@ -1251,6 +1290,10 @@ impl QueryServerWriteTransaction<'_> {
         self.internal_search(filter!(f_and!([
             f_eq(Attribute::Class, EntryClass::Person.into()),
             f_or(candidates),
+            f_eq(
+                Attribute::MemberOf,
+                PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE)
+            ),
             f_andnot(f_eq(Attribute::Uuid, PartialValue::Uuid(requester))),
             f_andnot(f_eq(Attribute::Uuid, PartialValue::Uuid(UUID_ANONYMOUS)))
         ])))
@@ -1541,6 +1584,13 @@ impl QueryServerWriteTransaction<'_> {
             let decider = approval_check_decider(ident)?;
             if !approval_account_active(&decider, current_time) {
                 security_access!(ident = %ident, "denied - the approver's account is expired or not yet valid");
+                return Err(OperationError::AccessDenied);
+            }
+            // Kubidm: see [Self::approval_check_approvers_high_privilege]. Checked again
+            // here, as an approver group can leave idm_high_privilege after the policy
+            // was created.
+            if !ident.is_memberof(UUID_IDM_HIGH_PRIVILEGE) {
+                security_access!(ident = %ident, "denied - approvers must be high privilege");
                 return Err(OperationError::AccessDenied);
             }
             Some(decider)
@@ -2987,12 +3037,12 @@ mod tests {
         let idm_admin = Identity::from_impersonate_entry_readwrite(idm_admin_entry);
 
         write_txn
-            .approval_policy_create(&idm_admin, &two_approver_policy("two_approvers"))
+            .approval_policy_create_hp(&idm_admin, &two_approver_policy("two_approvers"))
             .expect("failed to create approval policy");
 
         // ApprovalPolicyName is unique.
         assert!(write_txn
-            .approval_policy_create(&idm_admin, &two_approver_policy("two_approvers"))
+            .approval_policy_create_hp(&idm_admin, &two_approver_policy("two_approvers"))
             .is_err());
 
         write_txn.commit().expect("failed to commit");
@@ -3055,7 +3105,7 @@ mod tests {
         let anon = Identity::from_impersonate_entry_readwrite(anon_entry);
 
         assert_eq!(
-            write_txn.approval_policy_create(&anon, &two_approver_policy("denied")),
+            write_txn.approval_policy_create_hp(&anon, &two_approver_policy("denied")),
             Err(OperationError::AccessDenied)
         );
 
@@ -3063,7 +3113,7 @@ mod tests {
         let idm_admin_entry = write_txn.internal_search_uuid(UUID_IDM_ADMIN).unwrap();
         let idm_admin_ro = Identity::from_impersonate_entry_readonly(idm_admin_entry);
         assert_eq!(
-            write_txn.approval_policy_create(&idm_admin_ro, &two_approver_policy("denied")),
+            write_txn.approval_policy_create_hp(&idm_admin_ro, &two_approver_policy("denied")),
             Err(OperationError::AccessDenied)
         );
         assert_eq!(
@@ -3102,11 +3152,11 @@ mod tests {
         let mut request = two_approver_policy("decision_policy");
         request.approvers = vec![a];
         write_txn
-            .approval_policy_create(&idm_admin, &request)
+            .approval_policy_create_hp(&idm_admin, &request)
             .expect("failed to create approval policy");
         // An approval admin is not implicitly an approver.
         write_txn
-            .approval_policy_create(
+            .approval_policy_create_hp(
                 &idm_admin,
                 &policy_request("other_policy", ApprovalPattern::AnyOne, vec![other]),
             )
@@ -3313,6 +3363,52 @@ mod tests {
         }
     }
 
+    /// Kubidm: approvers must be high privilege. Make each of `approvers` (persons or
+    /// groups) a direct member of idm_high_privilege unless it already is high privilege.
+    /// Approvers that do not exist are left alone, for tests of refused requests.
+    fn make_high_privilege(txn: &mut QueryServerWriteTransaction<'_>, approvers: &[Uuid]) {
+        for approver in approvers {
+            let Ok(entry) = txn.internal_search_uuid(*approver) else {
+                continue;
+            };
+            if *approver != UUID_IDM_HIGH_PRIVILEGE
+                && !entry.attribute_equality(
+                    Attribute::MemberOf,
+                    &PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE),
+                )
+            {
+                internal_add_member(txn, UUID_IDM_HIGH_PRIVILEGE, *approver);
+            }
+        }
+    }
+
+    /// Kubidm: [QueryServerWriteTransaction::approval_policy_create] after making the
+    /// request's approvers and backup approvers high privilege, as they must be.
+    trait ApprovalPolicyCreateHighPrivilege {
+        fn approval_policy_create_hp(
+            &mut self,
+            ident: &Identity,
+            request: &ApprovalPolicyCreateRequest,
+        ) -> Result<(), OperationError>;
+    }
+
+    impl ApprovalPolicyCreateHighPrivilege for QueryServerWriteTransaction<'_> {
+        fn approval_policy_create_hp(
+            &mut self,
+            ident: &Identity,
+            request: &ApprovalPolicyCreateRequest,
+        ) -> Result<(), OperationError> {
+            let approvers: Vec<Uuid> = request
+                .approvers
+                .iter()
+                .chain(&request.backup_approvers)
+                .copied()
+                .collect();
+            make_high_privilege(self, &approvers);
+            self.approval_policy_create(ident, request)
+        }
+    }
+
     fn create_policy(
         txn: &mut QueryServerWriteTransaction<'_>,
         name: &str,
@@ -3320,7 +3416,7 @@ mod tests {
         approvers: Vec<Uuid>,
     ) {
         let idm_admin = identity(txn, UUID_IDM_ADMIN);
-        txn.approval_policy_create(&idm_admin, &policy_request(name, pattern, approvers))
+        txn.approval_policy_create_hp(&idm_admin, &policy_request(name, pattern, approvers))
             .expect("failed to create approval policy");
     }
 
@@ -3518,7 +3614,7 @@ mod tests {
             Err(OperationError::AccessDenied)
         );
         assert_eq!(
-            write_txn.approval_policy_create(
+            write_txn.approval_policy_create_hp(
                 &Identity::message_queue(),
                 &policy_request("internal", ApprovalPattern::AnyOne, vec![a]),
             ),
@@ -3798,7 +3894,7 @@ mod tests {
         policy.backup_approvers = vec![x];
         policy.escalation_timeout_seconds = Some(30);
         write_txn
-            .approval_policy_create(&idm_admin, &policy)
+            .approval_policy_create_hp(&idm_admin, &policy)
             .expect("failed to create approval policy");
 
         // 1: A approves, escalation, B rejects -> rejected (previously approved).
@@ -3891,7 +3987,7 @@ mod tests {
         policy.backup_approvers = vec![a];
         policy.escalation_timeout_seconds = Some(30);
         write_txn
-            .approval_policy_create(&idm_admin, &policy)
+            .approval_policy_create_hp(&idm_admin, &policy)
             .expect("failed to create approval policy");
         let request = create_request(&mut write_txn, r, "overlap", ct).unwrap();
 
@@ -3931,13 +4027,13 @@ mod tests {
         let g2 = create_group(&mut write_txn, "approver_group_two", &[m3, m4]);
 
         write_txn
-            .approval_policy_create(
+            .approval_policy_create_hp(
                 &idm_admin,
                 &policy_request("two_groups", ApprovalPattern::All, vec![g1, g2]),
             )
             .expect("failed to create approval policy");
         write_txn
-            .approval_policy_create(
+            .approval_policy_create_hp(
                 &idm_admin,
                 &policy_request("one_group", ApprovalPattern::All, vec![g1]),
             )
@@ -4019,7 +4115,7 @@ mod tests {
             policy.escalation_timeout_seconds = (!backups.is_empty()).then_some(30);
             policy.backup_approvers = backups;
             write_txn
-                .approval_policy_create(&idm_admin, &policy)
+                .approval_policy_create_hp(&idm_admin, &policy)
                 .expect("failed to create approval policy");
         }
 
@@ -4066,7 +4162,7 @@ mod tests {
         let b = create_person(&mut write_txn, "approver_b");
         let r = create_person(&mut write_txn, "requester_r");
         write_txn
-            .approval_policy_create(
+            .approval_policy_create_hp(
                 &idm_admin,
                 &policy_request("majority", ApprovalPattern::Majority, vec![a, b]),
             )
@@ -4134,7 +4230,7 @@ mod tests {
         let mut policy = policy_request("short", ApprovalPattern::AnyOne, vec![a]);
         policy.timeout_seconds = 60;
         write_txn
-            .approval_policy_create(&idm_admin, &policy)
+            .approval_policy_create_hp(&idm_admin, &policy)
             .expect("failed to create approval policy");
         let request = create_request(&mut write_txn, UUID_ANONYMOUS, "short", ct).unwrap();
         write_txn.commit().expect("failed to commit");
@@ -4178,7 +4274,7 @@ mod tests {
         policy.backup_approvers = vec![UUID_SYSTEM_ADMINS];
         idms_prox_write
             .qs_write
-            .approval_policy_create(&idm_admin, &policy)
+            .approval_policy_create_hp(&idm_admin, &policy)
             .expect("failed to create approval policy");
         let request_uuid = create_request(
             &mut idms_prox_write.qs_write,
@@ -4245,7 +4341,7 @@ mod tests {
 
         for name in ["deleted_policy", "kept_policy"] {
             write_txn
-                .approval_policy_create(
+                .approval_policy_create_hp(
                     &idm_admin,
                     &policy_request(name, ApprovalPattern::AnyOne, vec![a]),
                 )
@@ -4506,7 +4602,7 @@ mod tests {
         policy.backup_approvers = vec![backup];
         policy.escalation_timeout_seconds = Some(60);
         let admin = identity(&mut txn, UUID_IDM_ADMIN);
-        txn.approval_policy_create(&admin, &policy)
+        txn.approval_policy_create_hp(&admin, &policy)
             .expect("create policy");
         let _request =
             create_request(&mut txn, requester, &policy.name, ct).expect("create request");
@@ -5576,7 +5672,7 @@ mod tests {
         policy.backup_approvers = vec![x];
         policy.escalation_timeout_seconds = Some(30);
         write_txn
-            .approval_policy_create(&idm_admin, &policy)
+            .approval_policy_create_hp(&idm_admin, &policy)
             .expect("failed to create approval policy");
         let request = create_request(&mut write_txn, r, "escalating", ct).unwrap();
         write_txn.commit().expect("failed to commit");
@@ -5717,7 +5813,7 @@ mod tests {
         let idm_admin = identity(txn, UUID_IDM_ADMIN);
         let mut request = policy_request(name, ApprovalPattern::AnyOne, vec![approver]);
         request.operation_types = vec![ApprovalOperationType::GroupMembershipHighPrivilege];
-        txn.approval_policy_create(&idm_admin, &request)
+        txn.approval_policy_create_hp(&idm_admin, &request)
             .expect("failed to create approval policy");
     }
 
@@ -6561,7 +6657,7 @@ mod tests {
         let mut policy = policy_request("escalating", ApprovalPattern::AnyOne, vec![a]);
         policy.backup_approvers = vec![x];
         policy.escalation_timeout_seconds = Some(30);
-        txn.approval_policy_create(&idm_admin, &policy)
+        txn.approval_policy_create_hp(&idm_admin, &policy)
             .expect("failed to create approval policy");
         let request = create_request(&mut txn, r, "escalating", ct).unwrap();
         let backup = identity(&mut txn, x);
@@ -6888,5 +6984,77 @@ mod tests {
             );
         }
         txn.commit().expect("failed to commit");
+    }
+
+    /// Kubidm: approvers must be high privilege. Otherwise a people or group administrator
+    /// who is not one could take over an approver - reset their credentials, or add a person
+    /// they control to an approver group - and approve their own request.
+    #[qs_test]
+    async fn test_approval_approvers_must_be_high_privilege(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        let idm_admin = identity(&mut write_txn, UUID_IDM_ADMIN);
+        let plain_person = create_person(&mut write_txn, "plain_approver");
+        let plain_member = create_person(&mut write_txn, "plain_member");
+        let plain_group = create_group(&mut write_txn, "plain_approvers", &[plain_member]);
+        let hp_member = create_person(&mut write_txn, "hp_member");
+        let hp_group = create_group(&mut write_txn, "hp_approvers", &[hp_member]);
+        internal_add_member(&mut write_txn, UUID_IDM_HIGH_PRIVILEGE, hp_group);
+        let requester = create_person(&mut write_txn, "hp_requester");
+
+        // A person, a group or a backup approver that is not high privilege is refused.
+        for approvers in [vec![plain_person], vec![plain_group], vec![Uuid::new_v4()]] {
+            assert!(matches!(
+                write_txn.approval_policy_create(
+                    &idm_admin,
+                    &policy_request("refused", ApprovalPattern::AnyOne, approvers),
+                ),
+                Err(OperationError::InvalidAttribute(_))
+            ));
+        }
+        let mut with_backup = policy_request("refused", ApprovalPattern::AnyOne, vec![hp_group]);
+        with_backup.backup_approvers = vec![plain_group];
+        with_backup.escalation_timeout_seconds = Some(60);
+        assert!(matches!(
+            write_txn.approval_policy_create(&idm_admin, &with_backup),
+            Err(OperationError::InvalidAttribute(_))
+        ));
+
+        // A high privilege group, and the built-in high privilege groups, are accepted.
+        write_txn
+            .approval_policy_create(
+                &idm_admin,
+                &policy_request("hp_group", ApprovalPattern::AnyOne, vec![hp_group]),
+            )
+            .expect("a high privilege approver group is accepted");
+        write_txn
+            .approval_policy_create(&idm_admin, &two_approver_policy("builtin"))
+            .expect("built-in high privilege approvers are accepted");
+
+        // A person added to the approver group later decides: they are high privilege
+        // through it.
+        let late_member = create_person(&mut write_txn, "late_member");
+        internal_add_member(&mut write_txn, hp_group, late_member);
+        let request = create_request(&mut write_txn, requester, "hp_group", ct).unwrap();
+        decide_as(&mut write_txn, late_member, request, approve(), ct)
+            .expect("a member of a high privilege approver group decides");
+
+        // Once the approver group leaves idm_high_privilege, its members no longer decide,
+        // and a request that only they could approve is refused.
+        let request = create_request(&mut write_txn, requester, "hp_group", ct).unwrap();
+        write_txn
+            .internal_modify_uuid(
+                UUID_IDM_HIGH_PRIVILEGE,
+                &ModifyList::new_remove(Attribute::Member, PartialValue::Refer(hp_group)),
+            )
+            .expect("failed to remove the approver group from idm_high_privilege");
+        assert_eq!(
+            decide_as(&mut write_txn, hp_member, request, approve(), ct),
+            Err(OperationError::AccessDenied)
+        );
+        assert_eq!(
+            create_request(&mut write_txn, requester, "hp_group", ct),
+            Err(OperationError::AP0001ApprovalQuorumUnreachable)
+        );
     }
 }

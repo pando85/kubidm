@@ -1870,6 +1870,17 @@ mod tests {
         let mut write = idms.proxy_write(ct).await.unwrap();
         let idm_admin = ident(&mut write.qs_write, UUID_IDM_ADMIN);
         let policy_name = "delegation_snapshot_policy";
+        // Approvers must be high privilege.
+        write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_IDM_HIGH_PRIVILEGE,
+                &ModifyList::new_list(vec![
+                    Modify::Present(Attribute::Member, Value::ReferN(TARGET)),
+                    Modify::Present(Attribute::Member, Value::ReferN(OUTSIDER)),
+                ]),
+            )
+            .expect("make the approvers high privilege");
         write
             .qs_write
             .approval_policy_create(
@@ -1917,6 +1928,14 @@ mod tests {
             .qs_write
             .internal_revive_uuid(TARGET)
             .expect("revive approver");
+        // The snapshot protects TARGET even once it is no longer high privilege.
+        write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_IDM_HIGH_PRIVILEGE,
+                &ModifyList::new_remove(Attribute::Member, PartialValue::Refer(TARGET)),
+            )
+            .expect("remove the approver from high privilege");
         write.commit().expect("commit revive");
 
         let mut write = idms.proxy_write(ct).await.unwrap();
@@ -2208,6 +2227,17 @@ mod tests {
 
         // The person becomes an approver of an approval policy.
         let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        // Approvers must be high privilege.
+        idms_prox_write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_IDM_HIGH_PRIVILEGE,
+                &ModifyList::new_list(vec![
+                    Modify::Present(Attribute::Member, Value::ReferN(approver)),
+                    Modify::Present(Attribute::Member, Value::ReferN(OUTSIDER)),
+                ]),
+            )
+            .expect("make the approvers high privilege");
         idms_prox_write
             .qs_write
             .approval_policy_create(
