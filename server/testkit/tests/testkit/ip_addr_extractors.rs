@@ -55,6 +55,36 @@ async fn dont_trust_xff_send_header(rsclient: &KubidmClient) {
 #[kubidmd_testkit::test(http_client_address_info = HttpAddressInfo::XForwardFor ( [IpCidr::from(DEFAULT_IP_ADDRESS)].into() ))]
 async fn trust_xff_address_set(rsclient: &KubidmClient) {
     inner_test_trust_xff(rsclient).await;
+
+    // Kubidm: trusted proxies are skipped from the right, so the address the first
+    // trusted proxy appended is the client, whatever the client put in front of it.
+    let res = rsclient
+        .client()
+        .get(rsclient.make_url("/v1/debug/ipinfo"))
+        .header(X_FORWARDED_FOR, "192.0.2.1, 203.0.113.195, 127.0.0.1")
+        .send()
+        .await
+        .unwrap();
+    let ip_res: IpAddr = res
+        .json()
+        .await
+        .expect("Failed to parse response as Vec<IpAddr>");
+    assert_eq!(ip_res, IpAddr::from_str("203.0.113.195").unwrap());
+
+    // A proxy that adds a second header line instead of appending.
+    let res = rsclient
+        .client()
+        .get(rsclient.make_url("/v1/debug/ipinfo"))
+        .header(X_FORWARDED_FOR, "192.0.2.1")
+        .header(X_FORWARDED_FOR, "203.0.113.195")
+        .send()
+        .await
+        .unwrap();
+    let ip_res: IpAddr = res
+        .json()
+        .await
+        .expect("Failed to parse response as Vec<IpAddr>");
+    assert_eq!(ip_res, IpAddr::from_str("203.0.113.195").unwrap());
 }
 
 #[kubidmd_testkit::test(http_client_address_info = HttpAddressInfo::XForwardForAllSourcesTrusted)]
@@ -76,13 +106,12 @@ async fn inner_test_trust_xff(rsclient: &KubidmClient) {
     // Header was invalid
     assert_eq!(res.status(), 400);
 
-    // An invalid address - what follows doesn't matter, even if it was valid. We only
-    // care about the left most address anyway.
+    // Kubidm: an invalid right-most address, the one the trusted proxy wrote.
     let res = client
         .get(rsclient.make_url("/v1/debug/ipinfo"))
         .header(
             X_FORWARDED_FOR,
-            "203.0.113.195_noooo_my_ip_address, 2001:db8:85a3:8d3:1319:8a2e:370:7348",
+            "2001:db8:85a3:8d3:1319:8a2e:370:7348, 203.0.113.195_noooo_my_ip_address",
         )
         .send()
         .await
@@ -124,7 +153,8 @@ async fn inner_test_trust_xff(rsclient: &KubidmClient) {
 
     assert_eq!(ip_res, IpAddr::from_str(ip_addr).unwrap());
 
-    // A valid ipv4 address in the leftmost field.
+    // Kubidm: the right-most address is the client, anything to its left may have been
+    // sent by the client itself.
     let first_ip_addr = "203.0.113.195, 2001:db8:85a3:8d3:1319:8a2e:370:7348";
 
     let res = client
@@ -140,10 +170,10 @@ async fn inner_test_trust_xff(rsclient: &KubidmClient) {
 
     assert_eq!(
         ip_res,
-        IpAddr::from_str(first_ip_addr.split(",").collect::<Vec<&str>>()[0]).unwrap()
+        IpAddr::from_str("2001:db8:85a3:8d3:1319:8a2e:370:7348").unwrap()
     );
 
-    // A valid ipv6 address in the left most field.
+    // Kubidm: an ipv4 address in the right-most field.
     let second_ip_addr = "2001:db8:85a3:8d3:1319:8a2e:370:7348, 198.51.100.178, 203.0.113.195";
 
     let res = client
@@ -157,10 +187,7 @@ async fn inner_test_trust_xff(rsclient: &KubidmClient) {
         .await
         .expect("Failed to parse response as Vec<IpAddr>");
 
-    assert_eq!(
-        ip_res,
-        IpAddr::from_str(second_ip_addr.split(",").collect::<Vec<&str>>()[0]).unwrap()
-    );
+    assert_eq!(ip_res, IpAddr::from_str("203.0.113.195").unwrap());
 
     // If no header is sent, then the connection IP is used.
     let res = client
