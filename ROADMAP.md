@@ -51,13 +51,13 @@ These are settled. Do not reopen them without the project owner.
 
 ## Phase 3: enterprise foundations
 
-| Item                                                                                                                                                                                                                                            | Status | PR |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -- |
-| Structured audit event stream: JSON, OTLP and webhook sinks; metrics                                                                                                                                                                            | 🔄     |    |
-| Outbound SCIM provisioning: pushes computed membership changes (dynamic groups, time-bounded expiry, disable/expiry), sends nested groups, uses the UUID as `id`/`externalId`, deprovisions with `active=false`, runs a periodic full reconcile | ⏳     |    |
-| SCIM-to-OpenFGA adapter: a small connector that turns SCIM into OpenFGA tuples                                                                                                                                                                  | ⏳     |    |
-| Just-in-time privileged access, built on approvals plus time-bounded grants                                                                                                                                                                     | ⏳     |    |
-| Access reviews                                                                                                                                                                                                                                  | ⏳     |    |
+| Item                                                                                                                                                                                                                                            | Status | PR                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
+| Structured audit event stream: JSON, OTLP and webhook sinks; metrics                                                                                                                                                                            | 🔄     |                                                    |
+| Outbound SCIM provisioning: pushes computed membership changes (dynamic groups, time-bounded expiry, disable/expiry), sends nested groups, uses the UUID as `id`/`externalId`, deprovisions with `active=false`, runs a periodic full reconcile | 🔄     | [#669](https://github.com/pando85/kubidm/pull/669) |
+| SCIM-to-OpenFGA adapter: a small connector that turns SCIM into OpenFGA tuples                                                                                                                                                                  | ⏳     |                                                    |
+| Just-in-time privileged access, built on approvals plus time-bounded grants                                                                                                                                                                     | ⏳     |                                                    |
+| Access reviews                                                                                                                                                                                                                                  | ⏳     |                                                    |
 
 ## Phase 4: deferred until the upstream token rework lands 🧊
 
