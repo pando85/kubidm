@@ -195,7 +195,8 @@ run of failures ends when no new failure happens for the stale window, and a lat
 - **Successful incremental from a peer:** the peer is fresh again, its `refresh_required` and other domain flags are
   cleared, the node counts as synced, and any run of apply failures ends.
 - **Supplier reports that this node is behind its changelog:** the node is `refresh_required` until that supplier
-  answers an incremental normally again or a refresh succeeds. With `automatic_refresh` the refresh starts immediately.
+  answers an incremental normally again or a refresh succeeds. If that supplier is configured with `automatic_refresh`,
+  the refresh from it starts immediately.
 - **Supplier answers from another domain:** a refresh would replace all of this node's content with the peer's, so it is
   only done automatically when this node has nothing to lose. See
   [The Domain Mismatch Guard](#the-domain-mismatch-guard).
@@ -278,7 +279,7 @@ decides as follows:
   replica that refreshes from it (in a two replica StatefulSet, or after a full restart of a larger one, where no other
   peer is in sync yet).
 - **This node has no such evidence (a fresh replica):** it is the one out of the domain. It reports `refresh_required`
-  and, with `automatic_refresh`, is refreshed from the peer.
+  and, if the peer is configured with `automatic_refresh`, is refreshed from that peer.
 - **This node has no supplier configured with `automatic_refresh` (the origin, pod-0):** it is never refreshed
   automatically. If another supplier synced within the stale window, the mismatched peer is reported stale (`degraded`,
   still ready); otherwise the node can not tell which side is out of the domain and reports `refresh_required` (not
@@ -286,6 +287,19 @@ decides as follows:
 
 A supplier that reports that this node fell behind its changelog, in the same domain, is not a domain mismatch: with
 `automatic_refresh` the node is refreshed as before.
+
+An automatic refresh is only ever taken from the supplier configured with `automatic_refresh` that required it, never
+from another supplier of the node, even one that is reachable first. In a fresh topology the other replicas are still in
+their own, new domains: a replica refreshed from one of them would hold replicated content of the wrong domain, and the
+guard would then rightly refuse to replace it with the configured supplier's. A supplier without `automatic_refresh`
+that answers with a domain mismatch only reports `refresh_required` until the node is refreshed from its
+`automatic_refresh` supplier.
+
+Earlier Kubidm development builds let any supplier take the automatic refresh, so a fresh topology could split: for
+example pod-2 refreshed from pod-1 while pod-1 was still in its own domain, and pod-1 and pod-2 then degraded with a
+domain mismatch error naming pod-0 on every interval. The nodes can not tell this apart from an empty re-created pod-0,
+and the split nodes may have accepted writes, so they are not refreshed automatically: refresh each of them from the
+configured supplier as described below (`--from` naming pod-0).
 
 When a new replica joins an existing topology, the existing nodes that pull from it are answered with a domain mismatch
 until it has been refreshed. They report it as a stale peer (`degraded`, still ready) and are never refreshed from it.

@@ -48,6 +48,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 ### Fixed
 
 - Regenerated Cargo.lock to resolve transient CI artifact update failures
+- Replication: an automatic refresh is only taken from the supplier configured with `automatic_refresh` that required
+  it. A fresh replica could be refreshed from another fresh replica, in another domain, and the domain mismatch guard
+  then kept it from ever converging with the configured supplier
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 

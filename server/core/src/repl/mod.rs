@@ -81,7 +81,8 @@ enum ReplConsumerCtrl {
     Stop,
     /// Refresh this node. Every supplier task receives it, and the first one that takes the
     /// lock runs it, unless `from` restricts it to the task of one supplier (named as
-    /// [`peer_label`] names it).
+    /// [`peer_label`] names it). An automatic refresh is always restricted to the supplier
+    /// that required it, see [`automatic_refresh_request`].
     ///
     /// A manual refresh carries a `start_deadline`: unless a task has reported that it
     /// started the refresh by then, the requester stops waiting for it, so a task that only
@@ -157,6 +158,30 @@ fn address_after_refresh(
 /// the supplier `from` (any supplier when `None`).
 fn refresh_is_for_peer(from: Option<&str>, peer_url: &str) -> bool {
     from.is_none_or(|from| from == peer_url)
+}
+
+/// The refresh a supplier task requests when its supplier answered that this node must be
+/// refreshed, or `None` when that supplier is not configured with `automatic_refresh`.
+///
+/// Kubidm: the refresh is restricted to that supplier. Upstream lets the first supplier task
+/// that takes the lock run it, so a fresh replica could be refreshed from a peer that is not
+/// configured with `automatic_refresh`, for example another fresh replica that is still in
+/// its own domain. The replica then holds replicated content from the wrong domain, and the
+/// domain mismatch guard (`ReplicationStateTracker::notify_replication_domain_mismatch`)
+/// rightly refuses to replace it with the content of the configured supplier, so the
+/// topology never converges. Only the supplier the operator configured with
+/// `automatic_refresh` may replace this node's content without an operator.
+fn automatic_refresh_request(
+    automatic_refresh: bool,
+    peer_url: &str,
+    refresh_coord: Arc<RefreshCoord>,
+) -> Option<ReplConsumerCtrl> {
+    automatic_refresh.then(|| ReplConsumerCtrl::Refresh {
+        refresh_coord,
+        from: Some(peer_url.to_string()),
+        // The requester waits for it, however long it takes.
+        start_deadline: None,
+    })
 }
 
 /// The supplier a manual refresh asked for with `--from`, named as [`peer_label`] names it.
@@ -799,22 +824,17 @@ async fn repl_run_consumer_inner(
         }
         ConsumerState::RefreshRequired => {
             tracker.notify_replication_refresh_required(peer_url);
-            if automatic_refresh {
-                warn!("Consumer is out of date and must be refreshed. This will happen *now*.");
+            let (tx, mut rx) = mpsc::channel(1);
+            let refresh_coord = Arc::new(Mutex::new((false, tx)));
+            if let Some(refresh) =
+                automatic_refresh_request(automatic_refresh, peer_url, refresh_coord)
+            {
+                warn!(
+                    "Consumer is out of date and must be refreshed. This will happen *now*, \
+                     from {peer_url}."
+                );
 
-                let (tx, mut rx) = mpsc::channel(1);
-
-                let refresh_coord = Arc::new(Mutex::new((false, tx)));
-
-                if task_tx
-                    .send(ReplConsumerCtrl::Refresh {
-                        refresh_coord,
-                        from: None,
-                        // The receiver below waits for it, however long it takes.
-                        start_deadline: None,
-                    })
-                    .is_err()
-                {
+                if task_tx.send(refresh).is_err() {
                     error!("Unable to begin replication consumer refresh, tasks are unable to be notified.");
                 } else {
                     tokio::spawn(async move {
@@ -1523,16 +1543,18 @@ async fn repl_acceptor(
 #[cfg(test)]
 mod tests {
     use super::{
-        address_after_refresh, claim_refresh, peer_label, refresh_is_for_peer, refresh_source,
-        startup_sync_state, supplier_peers, RefreshProgress,
+        address_after_refresh, automatic_refresh_request, claim_refresh, peer_label,
+        refresh_is_for_peer, refresh_source, startup_sync_state, supplier_peers, RefreshCoord,
+        RefreshProgress, ReplConsumerCtrl,
     };
     use crate::repl::config::{RepNodeConfig, ReplicationConfiguration};
     use crypto_glue::{traits::DecodePem, x509::Certificate};
+    use kubidmd_lib::status::{ReplicationStartup, ReplicationState, ReplicationStateTracker};
     use std::net::SocketAddr;
     use std::str::FromStr;
     use std::sync::Arc;
     use std::time::Duration;
-    use tokio::sync::{mpsc, Mutex};
+    use tokio::sync::{broadcast, mpsc, Mutex};
     use tokio::time::Instant;
     use url::Url;
 
@@ -1890,5 +1912,131 @@ ta41VMU3u9UQfHxF
         // An error is never a reason to become ready, nor to be refreshed from a peer in
         // another domain.
         assert_eq!(startup_sync_state(Err("db error")), (false, true));
+    }
+
+    const POD_0: &str = "repl://pod-0.example.com:8444";
+    const POD_1: &str = "repl://pod-1.example.com:8444";
+
+    fn refresh_coord() -> (Arc<RefreshCoord>, mpsc::Receiver<RefreshProgress>) {
+        let (tx, rx) = mpsc::channel(1);
+        (Arc::new(Mutex::new((false, tx))), rx)
+    }
+
+    /// The supplier an automatic refresh is restricted to.
+    fn refresh_from(refresh: &ReplConsumerCtrl) -> Option<&str> {
+        match refresh {
+            ReplConsumerCtrl::Refresh { from, .. } => from.as_deref(),
+            ReplConsumerCtrl::Stop => None,
+        }
+    }
+
+    #[test]
+    fn automatic_refresh_is_restricted_to_the_supplier_that_required_it() {
+        // A supplier configured with automatic_refresh: refreshed from that supplier only,
+        // without a deadline.
+        let (coord, _rx) = refresh_coord();
+        let refresh = automatic_refresh_request(true, POD_0, coord).expect("automatic refresh");
+        assert!(matches!(
+            refresh,
+            ReplConsumerCtrl::Refresh {
+                start_deadline: None,
+                ..
+            }
+        ));
+        let from = refresh_from(&refresh);
+        assert_eq!(from, Some(POD_0));
+        assert!(refresh_is_for_peer(from, POD_0));
+        assert!(!refresh_is_for_peer(from, POD_1));
+
+        // A supplier without automatic_refresh never requests a refresh.
+        let (coord, _rx) = refresh_coord();
+        assert!(automatic_refresh_request(false, POD_1, coord).is_none());
+    }
+
+    /// Kaniop e2e regression: a fresh three node topology where only pod-0 is configured
+    /// with `automatic_refresh` on pod-1 and pod-2. On pod-2 the task of pod-1 used to take
+    /// the automatic refresh that the task of pod-0 requested, so pod-2 was refreshed from
+    /// pod-1, still fresh in its own domain. pod-2 then held replicated content, and the
+    /// domain mismatch guard refused pod-0 forever.
+    #[tokio::test]
+    async fn fresh_replica_refreshes_only_from_its_automatic_refresh_supplier() {
+        const T0: u64 = 1_000;
+        // pod-2: pulls from pod-0 (automatic_refresh) and pod-1, never synced.
+        let tracker = ReplicationStateTracker::new();
+        tracker.mark_startup_complete(
+            Some(ReplicationStartup {
+                supplier_peers: vec![POD_0.to_string(), POD_1.to_string()],
+                automatic_refresh: true,
+                poll_interval: Duration::from_secs(15),
+                has_synced: false,
+                sync_evidence: false,
+            }),
+            T0,
+        );
+        let (task_tx, _) = broadcast::channel::<ReplConsumerCtrl>(1);
+        let mut pod_0_task = task_tx.subscribe();
+        let mut pod_1_task = task_tx.subscribe();
+
+        // Both suppliers answer with a domain mismatch: pod-2 is fresh, so it must be
+        // refreshed, but only the task of pod-0 requests it.
+        assert!(tracker.notify_replication_domain_mismatch(POD_1, T0));
+        tracker.notify_replication_refresh_required(POD_1);
+        let (coord, _rx) = refresh_coord();
+        assert!(automatic_refresh_request(false, POD_1, coord).is_none());
+
+        assert!(tracker.notify_replication_domain_mismatch(POD_0, T0));
+        tracker.notify_replication_refresh_required(POD_0);
+        let (coord, mut progress) = refresh_coord();
+        let refresh = automatic_refresh_request(true, POD_0, coord).expect("automatic refresh");
+        assert!(task_tx.send(refresh).is_ok());
+
+        // The task of pod-1 gets the request first and does not take it.
+        let ReplConsumerCtrl::Refresh { from, .. } = pod_1_task.recv().await.expect("request")
+        else {
+            panic!("expected a refresh request");
+        };
+        assert!(!refresh_is_for_peer(from.as_deref(), POD_1));
+
+        // The task of pod-0 takes it.
+        let ReplConsumerCtrl::Refresh {
+            refresh_coord,
+            from,
+            start_deadline,
+        } = pod_0_task.recv().await.expect("request")
+        else {
+            panic!("expected a refresh request");
+        };
+        assert!(refresh_is_for_peer(from.as_deref(), POD_0));
+        let mut guard = claim_refresh(&refresh_coord, start_deadline, POD_0)
+            .await
+            .expect("pod-0 runs the refresh");
+        assert_eq!(
+            progress.recv().await,
+            Some(RefreshProgress::Started {
+                supplier: POD_0.to_string()
+            })
+        );
+        tracker.notify_replication_refresh_started();
+        tracker.notify_replication_refresh_success(POD_0, T0 + 1);
+        guard.0 = true;
+        drop(guard);
+        assert_eq!(
+            tracker.get_replication_state(T0 + 1),
+            ReplicationState::Healthy
+        );
+
+        // pod-1, still fresh in its own domain, is now the one out of the domain: pod-2 is
+        // never refreshed from it, and reports it until pod-1 is refreshed from pod-0.
+        assert!(!tracker.notify_replication_domain_mismatch(POD_1, T0 + 15));
+        assert_eq!(
+            tracker.get_replication_state(T0 + 15),
+            ReplicationState::Degraded
+        );
+        tracker.notify_replication_incremental_success(POD_0, T0 + 30);
+        tracker.notify_replication_incremental_success(POD_1, T0 + 30);
+        assert_eq!(
+            tracker.get_replication_state(T0 + 30),
+            ReplicationState::Healthy
+        );
     }
 }
