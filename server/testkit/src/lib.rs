@@ -99,7 +99,7 @@ fn reserve_port(lock_dir: &Path, port: u16) -> Option<File> {
 /// Allocate a TCP port on 127.0.0.1 that no other test of this process, and no other test
 /// process on this host, is given until this process exits.
 ///
-/// Every test process counts up from the start of [`PORT_RANGE`], so concurrent test runs
+/// Every test process counts up from the start of `PORT_RANGE`, so concurrent test runs
 /// (for example of several checkouts) used to be handed the same ports and to fail to bind
 /// them. A port is now reserved with a lock on a file of its own, held until the process
 /// exits: the kernel releases the lock even when the process is killed. The port itself is
