@@ -170,6 +170,12 @@ pub const PURGE_FREQUENCY: u64 = 60;
 #[cfg(not(test))]
 pub const PURGE_FREQUENCY: u64 = 600;
 
+/// Kubidm: how often, in seconds, the server checks whether a time-bounded grant started
+/// or expired, and refreshes memberof when one did. This bounds how long an expired grant
+/// keeps granting membership. The check is a read transaction; a write only happens when
+/// a grant boundary actually passed.
+pub const TIME_BOUNDED_REFRESH_FREQUENCY: u64 = 1;
+
 /// The duration for which messages will be retained after their send_after time. Defaults to
 /// 7 days
 pub const DEFAULT_MESSAGE_RETENTION: Duration = Duration::from_secs(86400 * 7);

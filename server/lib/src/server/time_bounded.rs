@@ -2,8 +2,12 @@
 //!
 //! A group with the `time_bounded_grant` class can hold `time_bounded_member` grants
 //! `(member, valid_from?, valid_until)`. While a grant is valid its member is treated as
-//! a member of the group by `memberof` (see `plugins::memberof`); a periodic refresh
-//! applies grants that start or expire between writes.
+//! a member of the group by `memberof` (see `plugins::memberof`). Grants that start or
+//! expire between writes are applied by a refresh: the server checks every second, in a
+//! read transaction, whether a grant boundary has passed
+//! ([`QueryServerReadTransaction::time_bounded_refresh_needed`]) and only then runs the
+//! write refresh, so an expired grant stops granting membership within about a second.
+//! The purge interval also runs the refresh, as a safety net.
 //!
 //! # Authorisation
 //!
@@ -189,6 +193,20 @@ impl QueryServerReadTransaction<'_> {
         ct: Duration,
     ) -> Result<Vec<TimeBoundedMemberGrant>, OperationError> {
         list_time_bounded_members(self, ident, group, OffsetDateTime::UNIX_EPOCH + ct)
+    }
+
+    /// Kubidm: whether a time-bounded grant started or expired at or before `ct` without
+    /// memberof reflecting it yet, so that
+    /// [`QueryServerWriteTransaction::refresh_time_bounded_memberships`] has work to do.
+    ///
+    /// This only reads, so the server can poll it every second and open a write
+    /// transaction only when a grant boundary has actually passed. That keeps the window
+    /// in which an expired grant still grants membership (or a started one does not yet)
+    /// at about a second, instead of the purge interval.
+    #[instrument(level = "trace", skip_all)]
+    pub fn time_bounded_refresh_needed(&mut self, ct: Duration) -> Result<bool, OperationError> {
+        crate::plugins::memberof::stale_time_bounded_members(self, OffsetDateTime::UNIX_EPOCH + ct)
+            .map(|stale| !stale.is_empty())
     }
 }
 
@@ -1750,5 +1768,116 @@ mod tests {
             Some(TimeBoundedMemberGrantState::Active)
         );
         server_txn.commit().expect("commit");
+    }
+
+    /// The read-only check that drives the fast refresh: it reports work exactly when a
+    /// grant boundary has passed without memberof reflecting it, and the write refresh at
+    /// that time clears it, so an expired grant stops granting membership as soon as the
+    /// check runs, not at the next purge interval.
+    #[qs_test]
+    async fn test_time_bounded_refresh_needed_at_boundaries(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        setup(server, ct).await;
+
+        // Nothing to refresh without grants.
+        let mut read_txn = server.read().await.expect("txn");
+        assert_eq!(read_txn.time_bounded_refresh_needed(ct), Ok(false));
+        drop(read_txn);
+
+        // One grant active now and ending at +60, one starting at +30 and ending at +90.
+        let mut server_txn = server.write(ct).await.expect("txn");
+        let manager = ident_of(&mut server_txn, UUID_TB_MANAGER);
+        server_txn
+            .grant_time_bounded_member(
+                &manager,
+                UUID_TB_GROUP,
+                UUID_TB_TARGET,
+                None,
+                odt(ct + secs(60)),
+            )
+            .expect("active grant");
+        server_txn
+            .grant_time_bounded_member(
+                &manager,
+                UUID_TB_GROUP,
+                UUID_TB_OUTSIDER,
+                Some(odt(ct + secs(30))),
+                odt(ct + secs(90)),
+            )
+            .expect("future grant");
+        server_txn.commit().expect("commit");
+
+        // Before any boundary, memberof is up to date.
+        let mut read_txn = server.read().await.expect("txn");
+        assert_eq!(read_txn.time_bounded_refresh_needed(ct), Ok(false));
+        assert_eq!(
+            read_txn.time_bounded_refresh_needed(ct + secs(29)),
+            Ok(false)
+        );
+        // At the start of the second grant, a refresh is needed.
+        assert_eq!(
+            read_txn.time_bounded_refresh_needed(ct + secs(30)),
+            Ok(true)
+        );
+        drop(read_txn);
+
+        let mut server_txn = server.write(ct + secs(30)).await.expect("txn");
+        assert_eq!(server_txn.refresh_time_bounded_memberships(), Ok(1));
+        assert!(is_memberof(
+            &mut server_txn,
+            UUID_TB_OUTSIDER,
+            UUID_TB_GROUP
+        ));
+        assert!(is_memberof(&mut server_txn, UUID_TB_TARGET, UUID_TB_GROUP));
+        server_txn.commit().expect("commit");
+
+        let mut read_txn = server.read().await.expect("txn");
+        assert_eq!(
+            read_txn.time_bounded_refresh_needed(ct + secs(59)),
+            Ok(false)
+        );
+        // The first grant ends at +60: the end is exclusive.
+        assert_eq!(
+            read_txn.time_bounded_refresh_needed(ct + secs(60)),
+            Ok(true)
+        );
+        drop(read_txn);
+
+        let mut server_txn = server.write(ct + secs(60)).await.expect("txn");
+        assert_eq!(server_txn.refresh_time_bounded_memberships(), Ok(1));
+        assert!(!is_memberof(&mut server_txn, UUID_TB_TARGET, UUID_TB_GROUP));
+        assert!(is_memberof(
+            &mut server_txn,
+            UUID_TB_OUTSIDER,
+            UUID_TB_GROUP
+        ));
+        server_txn.commit().expect("commit");
+
+        // Expired grants stay stored, but need nothing more once applied.
+        let mut read_txn = server.read().await.expect("txn");
+        assert_eq!(
+            read_txn.time_bounded_refresh_needed(ct + secs(61)),
+            Ok(false)
+        );
+        assert_eq!(
+            read_txn.time_bounded_refresh_needed(ct + secs(90)),
+            Ok(true)
+        );
+        drop(read_txn);
+
+        let mut server_txn = server.write(ct + secs(90)).await.expect("txn");
+        assert_eq!(server_txn.refresh_time_bounded_memberships(), Ok(1));
+        assert!(!is_memberof(
+            &mut server_txn,
+            UUID_TB_OUTSIDER,
+            UUID_TB_GROUP
+        ));
+        server_txn.commit().expect("commit");
+
+        let mut read_txn = server.read().await.expect("txn");
+        assert_eq!(
+            read_txn.time_bounded_refresh_needed(ct + secs(3600)),
+            Ok(false)
+        );
     }
 }
