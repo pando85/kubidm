@@ -31,6 +31,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Temporary (time-bounded) group membership
 - Delegated administration with scope-based permissions
 - Approval workflows and an opt-in approval gate for high-privilege membership
+- Outbound SCIM 2.0 provisioning targets: the `scim_provisioning_target` class, the `idm_scim_provisioning_admins`
+  group, `/v1/scim_target` and `kubidm system scim-target` (Kubidm extension level 3)
 - OAuth2 / OpenID Connect federation with upstream identity providers
 - Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control

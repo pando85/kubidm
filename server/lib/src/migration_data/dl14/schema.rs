@@ -2023,3 +2023,169 @@ pub static SCHEMA_CLASS_APPROVAL_DECISION_RECORD: LazyLock<SchemaClass> =
         systemmay: vec![Attribute::ApprovalRecordRequest, Attribute::ApprovalTarget],
         ..Default::default()
     });
+
+// =========================================
+// Outbound SCIM provisioning (Kubidm extension level 3)
+// Note: these are not part of the DL14 phase lists. They are registered at every domain
+// level through `crate::schema::kubidm_schema_attributes` / `kubidm_schema_classes`. See
+// book/src/developers/designs/outbound_scim.md.
+
+pub static SCHEMA_ATTR_SCIM_TARGET_URL: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_URL,
+        name: Attribute::ScimTargetUrl,
+        description: "The SCIM 2.0 base URL of an outbound provisioning target".to_string(),
+        syntax: SyntaxType::Url,
+        ..Default::default()
+    });
+
+/// Never readable through the access controls; set through
+/// `QueryServerWriteTransaction::scim_target_set_bearer_token` only.
+pub static SCHEMA_ATTR_SCIM_TARGET_BEARER_TOKEN: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_BEARER_TOKEN,
+        name: Attribute::ScimTargetBearerToken,
+        description: "The static bearer token presented to an outbound provisioning target"
+            .to_string(),
+        syntax: SyntaxType::SecretUtf8String,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_SCOPE_GROUP: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_SCOPE_GROUP,
+        name: Attribute::ScimTargetScopeGroup,
+        description:
+            "A group whose direct and nested members are provisioned to an outbound SCIM target"
+                .to_string(),
+        multivalue: true,
+        indexed: true,
+        syntax: SyntaxType::ReferenceUuidN,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_GROUP: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_GROUP,
+        name: Attribute::ScimTargetGroup,
+        description: "A group that is pushed to an outbound SCIM target".to_string(),
+        multivalue: true,
+        indexed: true,
+        syntax: SyntaxType::ReferenceUuidN,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_PUSH_SCOPE_GROUPS: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_PUSH_SCOPE_GROUPS,
+        name: Attribute::ScimTargetPushScopeGroups,
+        description: "Whether the scope groups of an outbound SCIM target are pushed as groups"
+            .to_string(),
+        syntax: SyntaxType::Boolean,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_ENABLED: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_ENABLED,
+        name: Attribute::ScimTargetEnabled,
+        description: "Whether an outbound SCIM target is provisioned".to_string(),
+        syntax: SyntaxType::Boolean,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_DRY_RUN: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_DRY_RUN,
+        name: Attribute::ScimTargetDryRun,
+        description: "Whether the changes for an outbound SCIM target are only computed and logged"
+            .to_string(),
+        syntax: SyntaxType::Boolean,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_DEPROVISION_DELETE: LazyLock<SchemaAttribute> = LazyLock::new(
+    || {
+        SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_DEPROVISION_DELETE,
+        name: Attribute::ScimTargetDeprovisionDelete,
+        description: "Whether users that leave the scope of an outbound SCIM target are deleted instead of deactivated".to_string(),
+        syntax: SyntaxType::Boolean,
+        ..Default::default()
+    }
+    },
+);
+
+pub static SCHEMA_ATTR_SCIM_TARGET_RECONCILE_INTERVAL: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_RECONCILE_INTERVAL,
+        name: Attribute::ScimTargetReconcileInterval,
+        description: "The seconds between full reconciles of an outbound SCIM target".to_string(),
+        syntax: SyntaxType::Uint32,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_RECONCILE_REQUEST: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_RECONCILE_REQUEST,
+        name: Attribute::ScimTargetReconcileRequest,
+        description:
+            "Set to a new random value to ask for a full reconcile of an outbound SCIM target"
+                .to_string(),
+        syntax: SyntaxType::Uuid,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_LAST_SUCCESS: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_LAST_SUCCESS,
+        name: Attribute::ScimTargetLastSuccess,
+        description: "When an outbound SCIM target last had every change applied".to_string(),
+        syntax: SyntaxType::DateTime,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_LAST_ERROR: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_LAST_ERROR,
+        name: Attribute::ScimTargetLastError,
+        description: "The last error of an outbound SCIM target".to_string(),
+        syntax: SyntaxType::Utf8String,
+        ..Default::default()
+    });
+
+pub static SCHEMA_ATTR_SCIM_TARGET_PENDING: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_SCIM_TARGET_PENDING,
+        name: Attribute::ScimTargetPending,
+        description: "The number of changes not yet applied to an outbound SCIM target".to_string(),
+        syntax: SyntaxType::Uint32,
+        ..Default::default()
+    });
+
+/// Kubidm: an outbound SCIM 2.0 provisioning target. The status attributes
+/// (`scim_target_last_success`, `scim_target_last_error`, `scim_target_pending`) are
+/// written by the provisioning node only.
+pub static SCHEMA_CLASS_SCIM_PROVISIONING_TARGET: LazyLock<SchemaClass> =
+    LazyLock::new(|| SchemaClass {
+        uuid: UUID_SCHEMA_CLASS_SCIM_PROVISIONING_TARGET,
+        name: EntryClass::ScimProvisioningTarget.into(),
+        description: "An outbound SCIM 2.0 provisioning target".to_string(),
+        systemmust: vec![Attribute::Name, Attribute::ScimTargetUrl],
+        systemmay: vec![
+            Attribute::Description,
+            Attribute::ScimTargetBearerToken,
+            Attribute::ScimTargetScopeGroup,
+            Attribute::ScimTargetGroup,
+            Attribute::ScimTargetPushScopeGroups,
+            Attribute::ScimTargetEnabled,
+            Attribute::ScimTargetDryRun,
+            Attribute::ScimTargetDeprovisionDelete,
+            Attribute::ScimTargetReconcileInterval,
+            Attribute::ScimTargetReconcileRequest,
+            Attribute::ScimTargetLastSuccess,
+            Attribute::ScimTargetLastError,
+            Attribute::ScimTargetPending,
+        ],
+        ..Default::default()
+    });

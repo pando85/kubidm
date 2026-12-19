@@ -28,6 +28,7 @@ mod replication_health_test;
 mod s3_backup_test;
 mod s3_recovery_test;
 mod s3_replication_test;
+mod scim_target_test;
 mod scim_test;
 mod service_account;
 mod stepup_auth_test;

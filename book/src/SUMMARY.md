@@ -60,6 +60,7 @@
     - [Fedora](integrations/pam_and_nsswitch/fedora.md)
     - [Troubleshooting](integrations/pam_and_nsswitch/troubleshooting.md)
   - [RADIUS](integrations/radius.md)
+  - [Outbound SCIM Provisioning](integrations/scim_provisioning.md)
   - [SSSD](integrations/sssd.md)
   - [SSH Key Distribution](integrations/ssh_key_distribution.md)
 
@@ -103,6 +104,7 @@
   - [Node Drain, Replication Fences, and Maintenance Control Plane](developers/designs/node_drain_replication_fences_maintenance.md)
   - [OAuth2 Device Flow](developers/designs/oauth2_device_flow.md)
   - [OAuth2 Refresh Tokens](developers/designs/oauth2_refresh_tokens.md)
+  - [Outbound SCIM Provisioning (2026)](developers/designs/outbound_scim.md)
   - [Policy Engine (2026)](developers/designs/policy_engine.md)
   - [Orchestration Boundary](developers/designs/orchestration_boundary.md)
   - [Replication Design and Notes](developers/designs/replication_design_and_notes.md)

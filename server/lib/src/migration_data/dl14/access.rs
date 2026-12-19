@@ -2292,3 +2292,74 @@ pub static IDM_ACP_DELEGATED_ROLE_READ: LazyLock<BuiltinAcp> = LazyLock::new(|| 
     ],
     ..Default::default()
 });
+
+/// Kubidm: the attributes of an outbound SCIM provisioning target that its administrators
+/// set. The status attributes are written by the provisioning node only, and the bearer
+/// token is write-only, see `IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE`.
+fn scim_provisioning_target_admin_attrs() -> Vec<Attribute> {
+    vec![
+        Attribute::Name,
+        Attribute::Description,
+        Attribute::ScimTargetUrl,
+        Attribute::ScimTargetScopeGroup,
+        Attribute::ScimTargetGroup,
+        Attribute::ScimTargetPushScopeGroups,
+        Attribute::ScimTargetEnabled,
+        Attribute::ScimTargetDryRun,
+        Attribute::ScimTargetDeprovisionDelete,
+        Attribute::ScimTargetReconcileInterval,
+        Attribute::ScimTargetReconcileRequest,
+    ]
+}
+
+/// Kubidm: manage outbound SCIM provisioning targets.
+///
+/// `scim_target_bearer_token` may be set and removed but is never searchable, so it can
+/// not be read back through any interface. It is set through the dedicated endpoint
+/// (`QueryServerWriteTransaction::scim_target_set_bearer_token`), since secret values can
+/// not be supplied through a generic modification. The status attributes are readable but
+/// only written internally by the provisioning node.
+pub static IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE: LazyLock<BuiltinAcp> =
+    LazyLock::new(|| BuiltinAcp {
+        classes: vec![
+            EntryClass::Object,
+            EntryClass::AccessControlProfile,
+            EntryClass::AccessControlCreate,
+            EntryClass::AccessControlModify,
+            EntryClass::AccessControlSearch,
+            EntryClass::AccessControlDelete,
+        ],
+        name: "idm_acp_scim_provisioning_target_manage",
+        uuid: UUID_IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE,
+        description: "Builtin IDM Control for managing outbound SCIM provisioning targets.",
+        receiver: BuiltinAcpReceiver::Group(vec![UUID_IDM_SCIM_PROVISIONING_ADMINS]),
+        target: BuiltinAcpTarget::Filter(ProtoFilter::And(vec![
+            match_class_filter!(EntryClass::ScimProvisioningTarget),
+            FILTER_ANDNOT_TOMBSTONE_OR_RECYCLED.clone(),
+        ])),
+        search_attrs: [
+            Attribute::Class,
+            Attribute::Uuid,
+            Attribute::Spn,
+            Attribute::ScimTargetLastSuccess,
+            Attribute::ScimTargetLastError,
+            Attribute::ScimTargetPending,
+        ]
+        .into_iter()
+        .chain(scim_provisioning_target_admin_attrs())
+        .collect(),
+        modify_present_attrs: [Attribute::ScimTargetBearerToken]
+            .into_iter()
+            .chain(scim_provisioning_target_admin_attrs())
+            .collect(),
+        modify_removed_attrs: [Attribute::ScimTargetBearerToken]
+            .into_iter()
+            .chain(scim_provisioning_target_admin_attrs())
+            .collect(),
+        create_attrs: [Attribute::Class]
+            .into_iter()
+            .chain(scim_provisioning_target_admin_attrs())
+            .collect(),
+        create_classes: vec![EntryClass::Object, EntryClass::ScimProvisioningTarget],
+        ..Default::default()
+    });

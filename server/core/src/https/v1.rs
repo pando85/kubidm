@@ -3525,6 +3525,29 @@ pub(crate) fn route_setup(state: ServerState) -> Router<ServerState> {
             "/v1/approval/request/{uuid}/_execute",
             post(approval_request_execute),
         )
+        // Kubidm: outbound SCIM provisioning targets.
+        .route(
+            "/v1/scim_target",
+            get(super::v1_scim_provisioning::scim_target_get)
+                .post(super::v1_scim_provisioning::scim_target_post),
+        )
+        .route(
+            "/v1/scim_target/{id}",
+            get(super::v1_scim_provisioning::scim_target_id_get)
+                .delete(super::v1_scim_provisioning::scim_target_id_delete),
+        )
+        .route(
+            "/v1/scim_target/{id}/_attr/{attr}",
+            get(super::v1_scim_provisioning::scim_target_id_attr_get)
+                .put(super::v1_scim_provisioning::scim_target_id_attr_put)
+                .post(super::v1_scim_provisioning::scim_target_id_attr_post)
+                .delete(super::v1_scim_provisioning::scim_target_id_attr_delete),
+        )
+        .route(
+            "/v1/scim_target/{id}/_bearer_token",
+            put(super::v1_scim_provisioning::scim_target_id_bearer_token_put)
+                .delete(super::v1_scim_provisioning::scim_target_id_bearer_token_delete),
+        )
         // Kubidm: template driven delegated administration.
         .route(
             "/v1/delegation",

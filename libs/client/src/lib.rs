@@ -66,6 +66,7 @@ mod oauth;
 mod person;
 mod schema;
 mod scim;
+mod scim_target;
 mod service_account;
 mod sync_account;
 mod system;

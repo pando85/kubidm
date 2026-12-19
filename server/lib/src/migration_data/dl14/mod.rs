@@ -394,6 +394,29 @@ pub(crate) fn kubidm_builtin_access_control_profiles() -> Vec<EntryInitNew> {
     ]
 }
 
+/// Kubidm extension level 3: outbound SCIM provisioning built-ins. Unlike
+/// [kubidm_builtin_entries], they are not installed by the domain migrations: a fresh
+/// database gets them from the extension migration, like every other database.
+pub(crate) fn kubidm_scim_provisioning_entries() -> Result<Vec<EntryInitNew>, OperationError> {
+    Ok(vec![
+        BUILTIN_GROUP_SCIM_PROVISIONING_ADMINS.clone().try_into()?,
+        // Protected like the other privileged groups. Partial entry, see
+        // `kubidm_high_privilege_members`.
+        entry_init!(
+            (Attribute::Uuid, Value::Uuid(UUID_IDM_HIGH_PRIVILEGE)),
+            (
+                Attribute::Member,
+                Value::ReferN(UUID_IDM_SCIM_PROVISIONING_ADMINS)
+            )
+        ),
+    ])
+}
+
+/// Kubidm extension level 3: the outbound SCIM provisioning access control profiles.
+pub(crate) fn kubidm_scim_provisioning_access_control_profiles() -> Vec<EntryInitNew> {
+    vec![IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE.clone().into()]
+}
+
 /// Kubidm: the access control profile attributes that `idm_acp_acp_manage` grants on top
 /// of upstream, see [kubidm_patch_builtin_acp].
 pub(crate) const KUBIDM_ACP_MANAGE_EXTRA_ATTRS: [Attribute; 4] = [

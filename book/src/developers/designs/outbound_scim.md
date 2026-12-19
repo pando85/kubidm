@@ -1,0 +1,224 @@
+# Outbound SCIM Provisioning (2026)
+
+Status: accepted. Implemented in three pull requests, each merged before the next:
+
+1. This design, the provisioning target entries (schema, built-in group and ACP, Kubidm extension level 3), and their
+   HTTP API and CLI.
+2. The provisioning engine: change detection, the SCIM client, status and metrics, and end-to-end tests.
+3. A SCIM-to-OpenFGA adapter (`tools/scim_openfga`).
+
+Kubidm has no production users yet, so fork-only features may change incompatibly. Compatibility with upstream Kanidm
+storage is not negotiable: upstream UUIDs, domain levels and serialised formats stay untouched, and every fork storage
+change goes through the Kubidm extension migration marker (see
+[Kanidm storage compatibility](../../kanidm-compatibility.md)).
+
+## Why
+
+Kubidm is an identity provider, not a policy decision point (see [Policy Engine (2026)](policy_engine.md)).
+Application-level authorisation ("may alice approve invoice 42?") belongs to engines such as OpenFGA, OPA or Cedar.
+Those engines need to know who exists and who is in which group, and they need to know it when it changes, not at the
+next login. Outbound SCIM 2.0 ([RFC 7643](https://www.rfc-editor.org/rfc/rfc7643),
+[RFC 7644](https://www.rfc-editor.org/rfc/rfc7644)) is the standard way an IdP pushes users and groups to other systems,
+and most SaaS applications accept it as well. One mechanism serves both.
+
+## Upstream Kanidm
+
+Checked against `kanidm/kanidm` master in December 2026:
+
+- Upstream SCIM is **inbound only**: the sync framework (`kanidm-ipa-sync`, `kanidm-ldap-sync`) pushes into Kanidm
+  through `/scim/v1/Sync`, and a partial SCIM read and write API exists for entries (`/scim/v1/...`). `libs/scim_proto`
+  holds the shared wire types.
+- Issue [kanidm/kanidm#4227](https://github.com/kanidm/kanidm/issues/4227) "Kanidm -> System SCIM" (open, March 2026)
+  asks for outbound SCIM. It has no design, assignee or branch. Issue
+  [#211](https://github.com/kanidm/kanidm/issues/211) tracked the inbound implementation, and the maintainers confirmed
+  there that it is inbound only. #4405 was closed as a duplicate of #4227. An old planning branch
+  (`20221010-scim-planning`) predates the sync framework and has no outbound code.
+- Upstream is reworking OAuth2 and session token formats (#4791, #4776, #4793, #4780, #4088, #4715). This design does
+  not touch tokens, sessions or the OAuth2 code.
+
+So there is nothing to reuse or conflict with. To keep a future upstream implementation easy to adopt:
+
+- the feature is self-contained: one fork class, fork-only attributes in the fork namespace, and an engine that only
+  reads the database;
+- outbound wire types go in a new module of `libs/scim_proto` (`provisioning`), next to the existing types, rather than
+  in a new crate. `ScimEntry` cannot be reused as is: its `id` is a `Uuid`, while ids assigned by a SCIM service
+  provider are arbitrary strings;
+- if upstream lands outbound SCIM, Kubidm switches to it and converts targets with a new extension level.
+
+## Model
+
+### Targets
+
+A provisioning target is an entry of the fork class `scim_provisioning_target`, managed by administrators:
+
+| Attribute                        | Type                          | Meaning                                                                   |
+| -------------------------------- | ----------------------------- | ------------------------------------------------------------------------- |
+| `name`, `description`            | upstream                      | Identity of the target                                                    |
+| `scim_target_url`                | URL, required                 | SCIM base URL, for example `https://app.example.com/scim/v2`              |
+| `scim_target_bearer_token`       | secret string                 | Static bearer token sent as `Authorization: Bearer`. Write-only           |
+| `scim_target_scope_group`        | references, multi             | Users that are members (direct, nested, dynamic, time-bounded) are pushed |
+| `scim_target_group`              | references, multi             | Groups to push                                                            |
+| `scim_target_push_scope_groups`  | boolean, default false        | Also push the scope groups themselves                                     |
+| `scim_target_enabled`            | boolean, default false        | Nothing is sent while false                                               |
+| `scim_target_dry_run`            | boolean, default false        | Compute and log the operations, send nothing                              |
+| `scim_target_deprovision_delete` | boolean, default false        | Deprovision with `DELETE` instead of `PATCH active=false`                 |
+| `scim_target_reconcile_interval` | seconds, default 3600, min 60 | Full reconcile period                                                     |
+| `scim_target_reconcile_request`  | UUID                          | A new value asks for a full reconcile now                                 |
+| `scim_target_last_success`       | date-time, engine-written     | Last fully successful run                                                 |
+| `scim_target_last_error`         | string, engine-written        | Last error, cleared on success                                            |
+| `scim_target_pending`            | integer, engine-written       | Operations that are still to be sent                                      |
+
+The bearer token is never readable back. The ACP does not grant search on it, so neither the API, LDAP nor SCIM reads
+return it, even to administrators. It can only be set (replaced) or removed, through a dedicated endpoint, because the
+generic modify path refuses secret values. OAuth2 client credentials for targets are deferred: no target asked for them
+yet, and they add a token cache and an outbound OAuth2 client.
+
+Targets start disabled. An administrator configures the scope, sets the token, optionally runs a dry run, and then
+enables the target.
+
+### Access
+
+A new built-in group, `idm_scim_provisioning_admins`, receives the ACP `idm_acp_scim_provisioning_target_manage`, which
+can create, modify, search and delete provisioning targets. `system_admins` is a member by default and manages the
+group. The group is a member of `idm_high_privilege`, because a target decides which identities leave the system.
+`idm_admins` (people and group administration) cannot manage targets.
+
+### API and CLI
+
+- `GET`/`POST /v1/scim_target`, `GET`/`DELETE /v1/scim_target/{id}`
+- `GET`/`PUT`/`POST`/`DELETE /v1/scim_target/{id}/_attr/{attr}`
+- `PUT`/`DELETE /v1/scim_target/{id}/_bearer_token`
+
+`kubidm system scim-target list|get|status|create|delete|set-url|set-bearer-token|remove-bearer-token|add-scope-group|
+remove-scope-group|add-group|remove-group|push-scope-groups|enable|disable|dry-run|deprovision-mode|
+set-reconcile-interval|reconcile`.
+`set-bearer-token` reads the token from a prompt or from stdin, never from the command line.
+
+## Mapping
+
+Users (`urn:ietf:params:scim:schemas:core:2.0:User`). Only persons are pushed; service accounts are out of scope.
+
+| SCIM          | Kubidm                                                                 |
+| ------------- | ---------------------------------------------------------------------- |
+| `externalId`  | entry UUID                                                             |
+| `userName`    | `name`                                                                 |
+| `displayName` | `displayname`                                                          |
+| `emails`      | `mail`, the first value is `primary`, all of type `work`               |
+| `active`      | false when `account_expire` has passed or `account_valid_from` has not |
+
+Groups (`urn:ietf:params:scim:schemas:core:2.0:Group`):
+
+| SCIM          | Kubidm                                                                               |
+| ------------- | ------------------------------------------------------------------------------------ |
+| `externalId`  | entry UUID                                                                           |
+| `displayName` | `name`                                                                               |
+| `members`     | direct members that are pushed: users in scope and pushed groups, as their SCIM `id` |
+
+Nested groups are pushed as group members of their parent, not flattened, so a target that understands nesting (OpenFGA
+does) can keep the structure. A member group that is not pushed is skipped; its users only appear if they are direct
+members. Administrators who want flattened membership push the nested groups too, or put the users in the pushed group.
+
+The SCIM `id` is assigned by the target. Kubidm stores it per target, keyed by entry UUID, in the engine state (below).
+When the state is lost, the engine finds existing resources by `externalId` (or `userName` / `displayName` for targets
+that do not filter on `externalId`) during the next full reconcile, and adopts them.
+
+## Change detection
+
+Not every relevant change is a write. A user can enter or leave the scope, or become inactive, because:
+
+1. an attribute or a membership was written (including on another replica);
+2. a dynamic group's filter now matches or no longer matches, after a write to the user;
+3. a time-bounded membership started or expired;
+4. the account's `account_valid_from` or `account_expire` passed;
+5. the user was removed from a scope group, or a nested group was removed from it, or the scope groups of the target
+   changed.
+
+The engine handles them with three triggers, and every trigger runs the same computation:
+
+- **The RUV.** The replication update vector is a durable cursor: it advances on every replicated change on any node.
+  The engine stores the RUV it last computed against, and recomputes when it moves. This covers 1, 2 and 5.
+- **Time boundaries.** `memberof` and `dynmember` are not replicated, so the expiry of a time-bounded membership does
+  not move the RUV. While computing, the engine records the earliest future instant at which the result can change: the
+  next `valid_from` or `valid_until` of a time-bounded membership in scope, and the next `account_valid_from` or
+  `account_expire` of a user in scope. It recomputes when that instant passes. This covers 3 and 4 without waiting for
+  the periodic memberof refresh.
+- **Periodic full reconcile.** Every `scim_target_reconcile_interval`, the engine lists the target's resources and
+  compares them with the desired state, so changes made on the target side, failed or lost requests and engine bugs are
+  corrected. Setting `scim_target_reconcile_request` to a new value (`kubidm system scim-target reconcile`) asks for one
+  now. It is a replicated attribute, so the request reaches the provisioning node from any node.
+
+### Computation
+
+On a read transaction, at an injected `now`:
+
+- users in scope: persons that are members of a scope group, through `member`, `dynmember` and time-bounded memberships
+  that are valid at `now` and not suppressed on high-privilege groups (the same rule as `memberof`), transitively
+  through nested groups;
+- pushed groups: the configured groups, plus the scope groups when `scim_target_push_scope_groups` is set;
+- the desired SCIM resources, mapped as above.
+
+The result is diffed against the engine's snapshot of what the target holds:
+
+- user or group missing on the target: `POST`;
+- attributes differ: `PUT` for users, `PATCH` for group attributes;
+- membership differs: `PATCH` with `add` and `remove` operations on `members`, so large groups are not rewritten;
+- user no longer in scope or no longer exists: `PATCH active=false`, or `DELETE` when `scim_target_deprovision_delete`
+  is set. A user that was deactivated and comes back in scope is reactivated;
+- group no longer pushed or deleted: `DELETE`.
+
+Users are created before the groups that reference them, groups are created parents last, and deletions run in the
+reverse order.
+
+## Engine
+
+- **Off the request path.** The engine is a background task of `kubidmd`. It uses its own read transactions, never holds
+  a write transaction while waiting on the network, and uses `reqwest` asynchronously, so it never blocks the Tokio
+  runtime or client requests.
+- **One node pushes.** In a replicated topology every node would otherwise push the same changes. A new server setting,
+  `scim_provisioning_node` (`KUBIDM_SCIM_PROVISIONING_NODE`), is `false` by default, and exactly one node should set it
+  to `true`. Other nodes keep the targets replicated but send nothing. Failover is manual; there is no leader election.
+- **State.** The SCIM ids and the snapshot per target are kept in a file next to the database
+  (`<db_path>.scim-provisioning.json`), not in replicated entries: they are local to the pushing node, change on every
+  run, and must not create replication traffic. Losing the file costs one full reconcile.
+- **Retries.** Failed requests are retried with exponential backoff (1 s doubling up to 5 min) and jitter. `429` and
+  `503` honour `Retry-After`. A `409 Conflict` on create triggers adoption by `externalId`. Other `4xx` errors are not
+  retried for that resource until the next change or reconcile.
+- **Status.** After each run the engine writes `scim_target_last_success`, `scim_target_last_error` and
+  `scim_target_pending` to the target entry with an internal modify, only when the values change, and at most once per
+  minute per target. `kubidm system scim-target status` shows them.
+- **Metrics.** `/metrics` gains `kubidm_scim_target_operations_total{target,operation,result}`,
+  `kubidm_scim_target_pending{target}`, `kubidm_scim_target_last_success_timestamp_seconds{target}` and
+  `kubidm_scim_target_up{target}`.
+- **Audit.** Each run and each failed operation is logged with `tracing` (target, operation, resource UUID, status), and
+  with the structured audit events once that module lands. Tokens and request bodies are never logged.
+- **Transport.** Plain `http` URLs are refused except for loopback hosts; redirects are not followed; requests time out
+  after 30 s.
+
+## SCIM-to-OpenFGA adapter
+
+`tools/scim_openfga` is a small SCIM 2.0 service provider (axum) that turns pushes into OpenFGA relationship tuples:
+
+- `user:<uuid> member group:<uuid>` for a user member of a group;
+- `group:<child>#member member group:<parent>` for a nested group;
+- on `active=false` or `DELETE` of a user, all its tuples are deleted;
+- on `DELETE` of a group, all tuples where it is the object or the subject set are deleted;
+- `POST /full-sync` rewrites the store from a complete list of users and groups, idempotently.
+
+The UUIDs are the Kubidm entry UUIDs (`externalId`), which are also the `sub` claim of Kubidm OAuth2 tokens. An
+application checks a permission with the token's `sub` as `user:<sub>`. The adapter is configured with environment
+variables (OpenFGA URL, store id, model id, API token, and the bearer token it accepts), ships a sample model and a
+Dockerfile, and is not a required CI image.
+
+## Storage and compatibility
+
+Kubidm extension level 3 adds the schema, the built-in group, its membership of `idm_high_privilege` and the ACP. The
+UUIDs are allocated in `scripts/kubidm-uuid-registry.json`. A Kanidm database gains the class and the entries on first
+start; no upstream entry, schema or format changes. The engine state file is new and optional.
+
+## Deferred
+
+- OAuth2 client credentials for targets.
+- Pushing service accounts, POSIX attributes, SSH keys or custom attributes; a configurable attribute mapping.
+- Enterprise User extension attributes.
+- Automatic failover of the provisioning node.
+- SCIM bulk operations (`/Bulk`).

@@ -391,6 +391,7 @@ impl QueryServerWriteTransaction<'_> {
             match level {
                 KUBIDM_EXTENSION_LEVEL_1 => self.kubidm_migrate_extension_level_1()?,
                 KUBIDM_EXTENSION_LEVEL_2 => self.kubidm_migrate_extension_level_2()?,
+                KUBIDM_EXTENSION_LEVEL_3 => self.kubidm_migrate_extension_level_3()?,
                 _ => {
                     error!(
                         level,
@@ -529,6 +530,21 @@ impl QueryServerWriteTransaction<'_> {
             )?;
         }
 
+        self.reload()
+    }
+
+    /// Kubidm extension level 3: outbound SCIM provisioning. Creates the
+    /// `idm_scim_provisioning_admins` group, adds it to `idm_high_privilege`, and creates
+    /// the profile that lets it manage provisioning targets. Idempotent.
+    fn kubidm_migrate_extension_level_3(&mut self) -> Result<(), OperationError> {
+        self.internal_migrate_or_create_batch(
+            "kubidm extension level 3 - outbound SCIM provisioning entries",
+            migration_data::dl14::kubidm_scim_provisioning_entries()?,
+        )?;
+        self.kubidm_migrate_builtin_acp_batch(
+            "kubidm extension level 3 - outbound SCIM provisioning access controls",
+            migration_data::dl14::kubidm_scim_provisioning_access_control_profiles(),
+        )?;
         self.reload()
     }
 
@@ -2781,11 +2797,15 @@ mod tests {
     /// tombstones), as if the database never had them. Returns a time after the purge.
     async fn kubidm_purge_entries(server: &QueryServer, ct: Duration, uuids: &[Uuid]) -> Duration {
         let mut write_txn = server.write(ct).await.unwrap();
-        for uuid in uuids {
-            write_txn
-                .internal_delete_uuid(*uuid)
-                .unwrap_or_else(|err| panic!("failed to delete {uuid}: {err:?}"));
-        }
+        // In one operation, so that a profile is deleted with the group it refers to.
+        write_txn
+            .internal_delete(&filter!(f_or(
+                uuids
+                    .iter()
+                    .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(*uuid)))
+                    .collect()
+            )))
+            .unwrap_or_else(|err| panic!("failed to delete {uuids:?}: {err:?}"));
         write_txn.commit().expect("Unable to commit");
 
         let ct = ct + Duration::from_secs(RECYCLEBIN_MAX_AGE + 1);
@@ -2822,6 +2842,11 @@ mod tests {
             .expect("failed to build the kubidm builtin entries")
             .into_iter()
             .chain(crate::migration_data::dl14::kubidm_builtin_access_control_profiles())
+            .chain(
+                crate::migration_data::dl14::kubidm_scim_provisioning_entries()
+                    .expect("failed to build the kubidm scim provisioning entries"),
+            )
+            .chain(crate::migration_data::dl14::kubidm_scim_provisioning_access_control_profiles())
             .filter_map(|entry| entry.get_uuid())
             .filter(|uuid| *uuid != UUID_IDM_HIGH_PRIVILEGE)
             .collect()
@@ -2909,6 +2934,10 @@ mod tests {
         assert!(high_privilege.attribute_equality(
             Attribute::Member,
             &PartialValue::Refer(UUID_IDM_APPROVAL_ADMINS)
+        ));
+        assert!(high_privilege.attribute_equality(
+            Attribute::Member,
+            &PartialValue::Refer(UUID_IDM_SCIM_PROVISIONING_ADMINS)
         ));
         assert!(kubidm_acp_manage_extended(write_txn));
         assert!(kubidm_pip_grants_absent(write_txn));
@@ -3053,7 +3082,7 @@ mod tests {
         kubidm_assert_extensions_complete(&mut write_txn);
         assert_eq!(
             write_txn.kubidm_extension_level(),
-            Ok(KUBIDM_EXTENSION_LEVEL_2)
+            Ok(KUBIDM_EXTENSION_TGT_LEVEL)
         );
     }
 
@@ -3264,6 +3293,55 @@ mod tests {
             Attribute::AcpSearchAttr,
             &PartialValue::new_iutf8(Attribute::Name.as_str())
         ));
+    }
+
+    /// A database at extension level 2 has no outbound SCIM provisioning built-ins. Level 3
+    /// creates the admin group (high privilege) and its profile, and keeps the rest.
+    #[qs_test]
+    async fn test_kubidm_extension_level_3_from_level_2(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let ct = kubidm_purge_entries(
+            server,
+            ct,
+            &[
+                UUID_IDM_SCIM_PROVISIONING_ADMINS,
+                UUID_IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE,
+            ],
+        )
+        .await;
+
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_2),
+                ),
+            )
+            .expect("failed to lower the marker");
+        // Referential integrity removed the membership with the group.
+        assert!(!write_txn
+            .internal_search_uuid(UUID_IDM_HIGH_PRIVILEGE)
+            .expect("idm_high_privilege missing")
+            .attribute_equality(
+                Attribute::Member,
+                &PartialValue::Refer(UUID_IDM_SCIM_PROVISIONING_ADMINS)
+            ));
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        let group = write_txn
+            .internal_search_uuid(UUID_IDM_SCIM_PROVISIONING_ADMINS)
+            .expect("idm_scim_provisioning_admins missing");
+        assert!(
+            group.attribute_equality(Attribute::Member, &PartialValue::Refer(UUID_SYSTEM_ADMINS))
+        );
     }
 
     /// The parser refuses a profile that still has a retired PIP condition (say, one

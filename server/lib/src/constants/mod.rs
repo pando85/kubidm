@@ -163,8 +163,12 @@ pub const KUBIDM_EXTENSION_LEVEL_1: KubidmExtensionLevel = 1;
 /// `acp_time_restriction_start` and `acp_time_restriction_end`.
 pub const KUBIDM_EXTENSION_LEVEL_2: KubidmExtensionLevel = 2;
 
+/// Outbound SCIM provisioning: the `idm_scim_provisioning_admins` group (and its
+/// `idm_high_privilege` membership) and `idm_acp_scim_provisioning_target_manage`.
+pub const KUBIDM_EXTENSION_LEVEL_3: KubidmExtensionLevel = 3;
+
 /// The extension level this build migrates databases to.
-pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_2;
+pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_3;
 
 // The minimum supported domain functional level (for replication)
 pub const DOMAIN_MINIMUM_REPLICATION_LEVEL: DomainVersion = DOMAIN_TGT_LEVEL;

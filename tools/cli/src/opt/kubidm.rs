@@ -1674,6 +1674,125 @@ pub enum SystemOpt {
         #[clap(subcommand)]
         commands: ApprovalOpt,
     },
+    #[clap(name = "scim-target")]
+    /// Manage outbound SCIM provisioning targets
+    ScimTarget {
+        #[clap(subcommand)]
+        commands: ScimTargetOpt,
+    },
+}
+
+/// How a user that leaves the scope of an outbound SCIM target is deprovisioned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ScimTargetDeprovisionMode {
+    /// Keep the user on the target and set `active` to false
+    Deactivate,
+    /// Delete the user from the target
+    Delete,
+}
+
+#[derive(Debug, Subcommand, Clone)]
+pub enum ScimTargetOpt {
+    #[clap(name = "list")]
+    /// List the outbound SCIM provisioning targets
+    List,
+    #[clap(name = "get")]
+    /// Display an outbound SCIM provisioning target
+    Get(Named),
+    #[clap(name = "status")]
+    /// Display the configuration summary and provisioning status of a target
+    Status(Named),
+    #[clap(name = "create")]
+    /// Create an outbound SCIM provisioning target. It is created disabled.
+    Create {
+        name: String,
+        /// The SCIM 2.0 base URL, such as <https://app.example.com/scim/v2>
+        url: Url,
+        #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        description: Option<String>,
+    },
+    #[clap(name = "delete")]
+    /// Delete an outbound SCIM provisioning target. Nothing is removed from the target system.
+    Delete(Named),
+    #[clap(name = "set-url")]
+    /// Set the SCIM 2.0 base URL of a target
+    SetUrl { name: String, url: Url },
+    #[clap(name = "set-bearer-token")]
+    /// Set the static bearer token sent to a target. It is prompted for (or read from
+    /// stdin) and can not be read back.
+    SetBearerToken {
+        name: String,
+        /// Read the token from the first line of standard input instead of prompting
+        #[clap(long)]
+        from_stdin: bool,
+    },
+    #[clap(name = "remove-bearer-token")]
+    /// Remove the bearer token of a target
+    RemoveBearerToken(Named),
+    #[clap(name = "add-scope-group")]
+    /// Add groups whose (direct and nested) members are provisioned to a target
+    AddScopeGroup {
+        name: String,
+        #[clap(required = true, num_args(1..))]
+        groups: Vec<String>,
+    },
+    #[clap(name = "remove-scope-group")]
+    /// Remove scope groups of a target. Their members are deprovisioned.
+    RemoveScopeGroup {
+        name: String,
+        #[clap(required = true, num_args(1..))]
+        groups: Vec<String>,
+    },
+    #[clap(name = "add-group")]
+    /// Add groups that are pushed to a target as groups
+    AddGroup {
+        name: String,
+        #[clap(required = true, num_args(1..))]
+        groups: Vec<String>,
+    },
+    #[clap(name = "remove-group")]
+    /// Stop pushing groups to a target
+    RemoveGroup {
+        name: String,
+        #[clap(required = true, num_args(1..))]
+        groups: Vec<String>,
+    },
+    #[clap(name = "push-scope-groups")]
+    /// Choose whether the scope groups of a target are also pushed as groups
+    PushScopeGroups {
+        name: String,
+        #[clap(action = clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    #[clap(name = "enable")]
+    /// Start provisioning a target
+    Enable(Named),
+    #[clap(name = "disable")]
+    /// Stop provisioning a target. Nothing is removed from the target system.
+    Disable(Named),
+    #[clap(name = "dry-run")]
+    /// Only compute and log the changes for a target, without sending them
+    DryRun {
+        name: String,
+        #[clap(action = clap::ArgAction::Set)]
+        enabled: bool,
+    },
+    #[clap(name = "deprovision-mode")]
+    /// Choose what happens to users that leave the scope of a target
+    DeprovisionMode {
+        name: String,
+        #[clap(value_enum)]
+        mode: ScimTargetDeprovisionMode,
+    },
+    #[clap(name = "set-reconcile-interval")]
+    /// Set the seconds between full reconciles of a target against its current content
+    SetReconcileInterval {
+        name: String,
+        #[clap(value_parser = clap::value_parser!(u32).range(60..))]
+        seconds: u32,
+    },
+    /// Ask the provisioning node to fully reconcile a target with its current content now
+    Reconcile(Named),
 }
 
 #[derive(Debug, Args, Clone)]

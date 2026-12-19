@@ -35,6 +35,7 @@ mod person;
 mod raw;
 mod recycle;
 mod schema;
+mod scim_target;
 mod serviceaccount;
 mod session;
 mod synch;
@@ -159,6 +160,7 @@ impl SystemOpt {
             SystemOpt::Feature { commands } => commands.exec(opt).await,
             SystemOpt::Synch { commands } => commands.exec(opt).await,
             SystemOpt::Approval { commands } => commands.exec(opt).await,
+            SystemOpt::ScimTarget { commands } => commands.exec(opt).await,
         }
     }
 }
