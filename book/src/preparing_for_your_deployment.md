@@ -16,6 +16,9 @@ docker pull ghcr.io/pando85/radius:latest
 docker pull ghcr.io/pando85/kubidm-tools:latest
 ```
 
+The images are multi-arch: each tag is published for `linux/amd64` and `linux/arm64`, and docker pulls the one that
+matches your host.
+
 > [!NOTE]
 >
 > Our preferred deployment method is in containers, and this documentation assumes you're running in docker. Kubidm will

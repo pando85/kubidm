@@ -191,7 +191,8 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 
 ### Docker Builds
 
-- Multi-arch: amd64, arm64
+- Multi-arch: amd64, arm64. CI builds each arch on a native runner (`ubuntu-24.04-arm` for arm64, no QEMU) in
+  `reusable_container_build.yml`, then merges them into one image index
 - Registry: `ghcr.io/pando85` (see [Container Registry](#container-registry))
 - Build profile: `container_generic`
 - Use `CONTAINER_IMAGE_ARCH` for cross-compilation

@@ -1,9 +1,15 @@
 ---
 name: Reusable Container Build
 
-# Builds an image from a Dockerfile and uploads it as an OCI layout artifact. On trusted push events
-# (master or a vX.Y.Z release tag) the image is pushed to GHCR, signed with cosign and attested.
-# The caller must grant `packages: write`, `id-token: write` and `attestations: write`.
+# Builds a multi-arch (linux/amd64 and linux/arm64) image from a Dockerfile and uploads it as an
+# OCI layout artifact. Each architecture is built on a native runner (no QEMU: Rust under emulation
+# takes hours), smoke tested, and the per-arch OCI layouts are merged into one image index. On
+# trusted push events (master or a vX.Y.Z release tag) the image is pushed to GHCR, signed with
+# cosign and attested.
+#
+# The caller must grant `packages: write`, `id-token: write` and `attestations: write`, and should
+# gate its required status check on this workflow's result: job names in a called workflow are
+# prefixed with the caller's job name, so they cannot carry a required check name themselves.
 "on":
   workflow_call:
     inputs:
@@ -15,16 +21,41 @@ name: Reusable Container Build
         description: Name of the container image
         required: true
         type: string
+      build_args:
+        description: Newline separated docker build arguments
+        required: false
+        type: string
+        default: ""
+      smoke_command:
+        description: >-
+          Command run in the freshly built image on each architecture (overrides CMD, split on
+          whitespace). Empty skips the smoke test.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   container_build:
-    name: Build ${{ inputs.container_name }} Docker image
-    runs-on: ubuntu-latest
+    name: Build ${{ inputs.container_name }} (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     permissions:
       contents: read
+    strategy:
+      # Every architecture is required; let the others finish so one run reports all failures.
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    # Identical for every matrix leg.
     outputs:
       image: ${{ steps.image.outputs.name }}
       tags: ${{ steps.meta.outputs.tags }}
@@ -47,6 +78,8 @@ jobs:
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v6
+        env:
+          NODE_OPTIONS: --use-system-ca
         with:
           images: ${{ steps.image.outputs.name }}
           flavor: |
@@ -55,18 +88,87 @@ jobs:
             type=raw,value=devel,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-      - name: Build ${{ inputs.container_name }}
+      - name: Build ${{ inputs.container_name }} (${{ matrix.platform }})
         uses: docker/build-push-action@v7
         with:
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           tags: ${{ steps.meta.outputs.tags }}
+          build-args: ${{ inputs.build_args }}
           file: ${{ inputs.docker_file }}
           context: .
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
           sbom: true
           provenance: mode=max
-          outputs: type=oci,dest=/tmp/container-image.tar
+          # OCI exporter: keeps the SBOM and provenance attestations for the merge job.
+          outputs: type=oci,dest=${{ runner.temp }}/container-image-${{ matrix.arch }}.tar
+      # Same build, served from the builder's cache, loaded into the local docker daemon (the
+      # docker exporter can't carry attestations, hence the second build).
+      - name: Load ${{ inputs.container_name }} (${{ matrix.platform }}) for the smoke test
+        if: inputs.smoke_command != ''
+        uses: docker/build-push-action@v7
+        with:
+          platforms: ${{ matrix.platform }}
+          tags: smoke-test/${{ inputs.container_name }}:${{ matrix.arch }}
+          build-args: ${{ inputs.build_args }}
+          file: ${{ inputs.docker_file }}
+          context: .
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: false
+          provenance: false
+          load: true
+      - name: Smoke test ${{ inputs.container_name }} (${{ matrix.platform }})
+        if: inputs.smoke_command != ''
+        env:
+          IMAGE: smoke-test/${{ inputs.container_name }}:${{ matrix.arch }}
+          PLATFORM: ${{ matrix.platform }}
+          SMOKE_COMMAND: ${{ inputs.smoke_command }}
+        run: |
+          actual="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "${IMAGE}")"
+          echo "${IMAGE}: ${actual}"
+          if [ "${actual}" != "${PLATFORM}" ]; then
+            echo "::error::expected ${PLATFORM}, got ${actual}"
+            exit 1
+          fi
+          # shellcheck disable=SC2086 # the command is split on whitespace on purpose
+          docker run --rm --platform "${PLATFORM}" "${IMAGE}" ${SMOKE_COMMAND}
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.container_name }}-docker-${{ matrix.arch }}
+          path: ${{ runner.temp }}/container-image-${{ matrix.arch }}.tar
+          retention-days: 1
+          compression-level: 0
+
+  container_merge:
+    name: Merge ${{ inputs.container_name }} multi-arch image
+    runs-on: ubuntu-latest
+    needs: container_build
+    permissions:
+      contents: read
+    outputs:
+      image: ${{ needs.container_build.outputs.image }}
+      tags: ${{ needs.container_build.outputs.tags }}
+    steps:
+      - name: Checkout merge script
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Download per-arch images
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ inputs.container_name }}-docker-*
+          path: ${{ runner.temp }}/per-arch
+          merge-multiple: true
+      - name: Merge into one image index
+        env:
+          PER_ARCH_DIR: ${{ runner.temp }}/per-arch
+          EXPECTED_PLATFORMS: linux/amd64 linux/arm64
+        run: |
+          .github/scripts/merge-oci-layouts.sh /tmp/container-image.tar \
+            "${PER_ARCH_DIR}/container-image-amd64.tar" \
+            "${PER_ARCH_DIR}/container-image-arm64.tar"
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
@@ -80,7 +182,7 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
-    needs: container_build
+    needs: container_merge
     permissions:
       contents: read
       packages: write
@@ -101,6 +203,6 @@ jobs:
         uses: ./.github/actions/push-image
         with:
           archive: /tmp/container-image.tar
-          image: ${{ needs.container_build.outputs.image }}
-          tags: ${{ needs.container_build.outputs.tags }}
+          image: ${{ needs.container_merge.outputs.image }}
+          tags: ${{ needs.container_merge.outputs.tags }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
