@@ -62,11 +62,13 @@ hex = { workspace = true }
 hyper = { workspace = true }
 http-body-util = { workspace = true }
 hyper-util = { workspace = true }
+rusqlite = { workspace = true }
 ldap3_client = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 time = { workspace = true }
 tokio-util = { workspace = true, features = ["codec"] }
+toml = { workspace = true }
 kubidm_lib_crypto = { workspace = true }
 uuid = { workspace = true }
 jsonschema = { workspace = true }

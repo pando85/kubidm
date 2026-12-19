@@ -31,6 +31,14 @@
 //! `KUBIDM_TEST_S3_REGION_BUCKET` (default `kubidm-test-region`); both live on the same
 //! endpoint and are created when missing. Every test uses its own prefixes, so runs never
 //! interfere, and removes them when it passes.
+//!
+//! The cross-region tests also need a second service, with other credentials, standing in
+//! for a replication region in another provider or account: [`test_s3_remote_region`]
+//! finds it through `KUBIDM_TEST_S3_REMOTE_ENDPOINT`, `KUBIDM_TEST_S3_REMOTE_ACCESS_KEY` and
+//! `KUBIDM_TEST_S3_REMOTE_SECRET_KEY` (bucket `KUBIDM_TEST_S3_REMOTE_BUCKET`, default
+//! `kubidm-test-remote`), and follows the same rules: skipped without an endpoint, a
+//! failure when S3 tests are required. Locally, start a second Silo on another port with
+//! other root credentials and set these variables.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -385,6 +393,56 @@ pub fn test_s3_region(primary: &S3Config, region: &str, prefix: &str) -> Replica
         storage_class: "STANDARD".to_string(),
         kms_key_id: None,
     }
+}
+
+const S3_REMOTE_ENDPOINT_ENV: &str = "KUBIDM_TEST_S3_REMOTE_ENDPOINT";
+const S3_REMOTE_BUCKET_ENV: &str = "KUBIDM_TEST_S3_REMOTE_BUCKET";
+const S3_REMOTE_ACCESS_KEY_ENV: &str = "KUBIDM_TEST_S3_REMOTE_ACCESS_KEY";
+const S3_REMOTE_SECRET_KEY_ENV: &str = "KUBIDM_TEST_S3_REMOTE_SECRET_KEY";
+
+/// A replication region `region` on the second S3 service, with its own endpoint and
+/// credentials, under `<prefix>/<fresh uuid>`; or None (after printing why) when that
+/// service is not configured and S3 tests are not required.
+///
+/// # Panics
+///
+/// When the second service is not configured while S3 tests are required.
+pub fn test_s3_remote_region(region: &str, prefix: &str) -> Option<ReplicationRegionConfig> {
+    let Ok(endpoint) = std::env::var(S3_REMOTE_ENDPOINT_ENV) else {
+        assert!(
+            !s3_tests_required(),
+            "{S3_REMOTE_ENDPOINT_ENV} is not set, but the S3 tests are required here \
+             ({S3_REQUIRED_ENV} or CI is set): start a second S3 service with other \
+             credentials and set {S3_REMOTE_ENDPOINT_ENV}, {S3_REMOTE_ACCESS_KEY_ENV} and \
+             {S3_REMOTE_SECRET_KEY_ENV}, or set {S3_REQUIRED_ENV}=0 to skip them"
+        );
+        eprintln!("skipping: {S3_REMOTE_ENDPOINT_ENV} not set");
+        return None;
+    };
+    let (Ok(access_key_id), Ok(secret_access_key)) = (
+        std::env::var(S3_REMOTE_ACCESS_KEY_ENV),
+        std::env::var(S3_REMOTE_SECRET_KEY_ENV),
+    ) else {
+        panic!(
+            "{S3_REMOTE_ENDPOINT_ENV} is set without {S3_REMOTE_ACCESS_KEY_ENV} and \
+             {S3_REMOTE_SECRET_KEY_ENV}: the second service must have credentials of its own"
+        );
+    };
+    Some(ReplicationRegionConfig {
+        name: None,
+        region: region.to_string(),
+        endpoint: Some(endpoint),
+        bucket: env_or(S3_REMOTE_BUCKET_ENV, "kubidm-test-remote"),
+        path_prefix: Some(format!("{prefix}/{}", Uuid::new_v4())),
+        credentials: Some(S3Credentials {
+            access_key_id,
+            secret_access_key,
+            session_token: None,
+        }),
+        server_side_encryption: None,
+        storage_class: "STANDARD".to_string(),
+        kms_key_id: None,
+    })
 }
 
 /// A raw SDK client for the endpoint and credentials of `s3_config`, used to prepare the
