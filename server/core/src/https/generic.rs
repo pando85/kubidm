@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 
 use super::{middleware::KOpId, views::constants::Urls, ServerState};
+use crate::audit::metrics::AuditDispatchMetrics;
 use crate::backup::metrics::{BackupMetrics, PROMETHEUS_TEXT_CONTENT_TYPE};
 
 #[utoipa::path(
@@ -121,6 +122,7 @@ fn maintenance_not_ready_message(state: MaintenanceState) -> String {
 #[derive(Clone)]
 pub struct MetricsEndpoint {
     metrics: Arc<BackupMetrics>,
+    audit: Option<Arc<AuditDispatchMetrics>>,
     token_sha256: Option<[u8; 32]>,
 }
 
@@ -128,8 +130,23 @@ impl MetricsEndpoint {
     pub fn new(metrics: Arc<BackupMetrics>, token: Option<String>) -> Self {
         Self {
             metrics,
+            audit: None,
             token_sha256: token.map(|token| Sha256::digest(token.as_bytes()).into()),
         }
+    }
+
+    /// Kubidm: also serve the counters of the audit event stream.
+    pub fn with_audit(mut self, audit: Arc<AuditDispatchMetrics>) -> Self {
+        self.audit = Some(audit);
+        self
+    }
+
+    fn render(&self) -> String {
+        let mut rendered = self.metrics.render();
+        if let Some(audit) = &self.audit {
+            rendered.push_str(&audit.render());
+        }
+        rendered
     }
 
     /// Whether the request with `headers` may read the metrics: always without a token,
@@ -166,7 +183,7 @@ fn bearer_token(value: &str) -> Option<&str> {
     get,
     path = "/metrics",
     responses(
-        (status = 200, description = "Backup metrics in the Prometheus text exposition format", content_type = "text/plain"),
+        (status = 200, description = "Backup and audit event metrics in the Prometheus text exposition format", content_type = "text/plain"),
         (status = 401, description = "online_backup.metrics_token_file is set and the request has no matching bearer token"),
         (status = 404, description = "online_backup.metrics_endpoint is not enabled"),
     ),
@@ -175,7 +192,8 @@ fn bearer_token(value: &str) -> Option<&str> {
 )]
 /// The backup metrics in the Prometheus text exposition format: per backup destination the
 /// time of the last successful and failed backup and of the last full verification, and
-/// the time of the last WAL archive synchronisation. Only served when
+/// the time of the last WAL archive synchronisation; and the audit events emitted, dropped
+/// and failed per sink (`kubidm_audit_events_*_total`). Only served when
 /// `online_backup.metrics_endpoint` is enabled, and only to a bearer of the token of
 /// `online_backup.metrics_token_file` when that is set.
 pub async fn metrics(State(endpoint): State<MetricsEndpoint>, headers: HeaderMap) -> Response {
@@ -185,7 +203,7 @@ pub async fn metrics(State(endpoint): State<MetricsEndpoint>, headers: HeaderMap
     (
         StatusCode::OK,
         [(CONTENT_TYPE, PROMETHEUS_TEXT_CONTENT_TYPE)],
-        endpoint.metrics.render(),
+        endpoint.render(),
     )
         .into_response()
 }

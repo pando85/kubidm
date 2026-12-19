@@ -26,6 +26,7 @@ use std::{
 };
 use url::Url;
 
+pub use crate::audit::config::{AuditConfig, AuditJsonConfig, AuditOtlpConfig, AuditWebhookConfig};
 use crate::backup::{same_s3_location, validate_encryption_config, validate_s3_location};
 use crate::interval::parse_backup_schedule;
 use crate::repl::config::ReplicationConfiguration;
@@ -578,6 +579,10 @@ pub struct ServerConfig {
     /// Backup Configuration, see [OnlineBackup] for details on sub-keys.
     online_backup: Option<OnlineBackup>,
 
+    /// Kubidm: the audit event sinks, see [AuditConfig].
+    #[serde(default)]
+    audit: Option<AuditConfig>,
+
     /// Trust the X-Forwarded-For header for client IP address. Defaults to false if unset.
     trust_x_forward_for: Option<bool>,
 
@@ -674,6 +679,8 @@ pub struct ServerConfigV2 {
     role: Option<ServerRole>,
     log_level: Option<LogLevel>,
     online_backup: Option<OnlineBackup>,
+    #[serde(default)]
+    audit: Option<AuditConfig>,
 
     http_server_versions: Option<HttpVersions>,
     http_client_address_info: Option<HttpAddressInfo>,
@@ -737,6 +744,8 @@ pub struct Configuration {
     pub tls_config: Option<TlsConfiguration>,
     pub integration_test_config: Option<Box<IntegrationTestConfig>>,
     pub online_backup: Option<OnlineBackup>,
+    /// Kubidm: the audit event sinks.
+    pub audit: AuditConfig,
     pub domain: String,
     pub origin: Url,
     pub role: ServerRole,
@@ -772,6 +781,7 @@ impl Configuration {
             tls_chain: None,
             tls_client_ca: None,
             online_backup: None,
+            audit: None,
             domain: None,
             origin: None,
             log_level: None,
@@ -799,6 +809,7 @@ impl Configuration {
             tls_config: None,
             integration_test_config: None,
             online_backup: None,
+            audit: AuditConfig::default(),
             domain: "idm.example.com".to_string(),
             origin: Url::from_str("https://idm.example.com")
                 .expect("Failed to parse built-in string as URL"),
@@ -894,6 +905,7 @@ impl fmt::Display for Configuration {
             }
             None => write!(f, "online_backup: disabled, "),
         }?;
+        write!(f, "{}, ", self.audit)?;
         write!(
             f,
             "integration mode: {}, ",
@@ -940,6 +952,7 @@ pub struct ConfigurationBuilder {
     tls_chain: Option<PathBuf>,
     tls_client_ca: Option<PathBuf>,
     online_backup: Option<OnlineBackup>,
+    audit: Option<AuditConfig>,
     domain: Option<String>,
     origin: Option<Url>,
     role: Option<ServerRole>,
@@ -1056,6 +1069,8 @@ impl ConfigurationBuilder {
         }
 
         // backup things
+        self.add_audit_cli_config(cli_config);
+
         if let Some(online_backup_path) = &cli_config.online_backup_path {
             if let Some(backup) = &mut self.online_backup {
                 backup.path = Some(online_backup_path.clone());
@@ -1095,6 +1110,47 @@ impl ConfigurationBuilder {
         }
 
         self
+    }
+
+    /// Kubidm: the `KUBIDM_AUDIT_*` variables override the `[audit]` section.
+    fn add_audit_cli_config(&mut self, cli_config: &kubidm_proto::cli::KubidmdCli) {
+        let has_audit_env = cli_config.audit_log.is_some()
+            || cli_config.audit_json_path.is_some()
+            || cli_config.audit_otlp.is_some()
+            || cli_config.audit_webhook_url.is_some();
+        if !has_audit_env {
+            return;
+        }
+        let audit = self.audit.get_or_insert_with(AuditConfig::default);
+        if let Some(log) = cli_config.audit_log {
+            audit.log = log;
+        }
+        if let Some(path) = &cli_config.audit_json_path {
+            audit.json.get_or_insert_with(AuditJsonConfig::default).path = Some(path.clone());
+        }
+        if let Some(otlp) = cli_config.audit_otlp {
+            audit
+                .otlp
+                .get_or_insert_with(AuditOtlpConfig::default)
+                .enabled = otlp;
+        }
+        if let Some(url) = &cli_config.audit_webhook_url {
+            match audit.webhook.as_mut() {
+                Some(webhook) => webhook.url = url.clone(),
+                None => audit.webhook = Some(AuditWebhookConfig::new(url.clone())),
+            }
+        }
+        if let Some(webhook) = audit.webhook.as_mut() {
+            if let Some(format) = cli_config.audit_webhook_format.as_deref() {
+                match format.parse() {
+                    Ok(format) => webhook.format = format,
+                    Err(reason) => eprintln!("WARNING: KUBIDM_AUDIT_WEBHOOK_FORMAT: {reason}"),
+                }
+            }
+            if let Some(path) = &cli_config.audit_webhook_authorization_file {
+                webhook.authorization_file = Some(path.clone());
+            }
+        }
     }
 
     pub fn add_opt_toml_config(self, toml_config: Option<ServerConfigUntagged>) -> Self {
@@ -1178,6 +1234,10 @@ impl ConfigurationBuilder {
 
         if config.online_backup.is_some() {
             self.online_backup = config.online_backup;
+        }
+
+        if config.audit.is_some() {
+            self.audit = config.audit;
         }
 
         if config.repl_config.is_some() {
@@ -1272,6 +1332,10 @@ impl ConfigurationBuilder {
             self.online_backup = config.online_backup;
         }
 
+        if config.audit.is_some() {
+            self.audit = config.audit;
+        }
+
         if config.repl_config.is_some() {
             self.repl_config = config.repl_config;
         }
@@ -1309,6 +1373,7 @@ impl ConfigurationBuilder {
             tls_chain,
             tls_client_ca,
             mut online_backup,
+            audit,
             domain,
             origin,
             role,
@@ -1370,6 +1435,12 @@ impl ConfigurationBuilder {
             }
         };
 
+        let audit = audit.unwrap_or_default();
+        if let Err(reason) = audit.validate() {
+            eprintln!("ERROR: {reason}");
+            return None;
+        }
+
         // Apply any defaults if needed
         let address = bindaddress.unwrap_or(vec![DEFAULT_SERVER_ADDRESS.to_string()]);
         let role = role.unwrap_or(ServerRole::WriteReplica);
@@ -1390,6 +1461,7 @@ impl ConfigurationBuilder {
             ldap_client_address_info,
             tls_config,
             online_backup,
+            audit,
             domain,
             origin,
             role,
@@ -1458,6 +1530,12 @@ schedule = "@daily"
             replication_origin: None,
             replication_bindaddress: None,
             replication_task_poll_interval: None,
+            audit_log: None,
+            audit_json_path: None,
+            audit_otlp: None,
+            audit_webhook_url: None,
+            audit_webhook_format: None,
+            audit_webhook_authorization_file: None,
             online_backup_path: None,
             online_backup_versions: None,
             online_backup_schedule: None,
@@ -1499,6 +1577,87 @@ schedule = "@daily"
                 ServerConfigVersion::V2 { values },
             )))
             .finish()
+    }
+
+    #[test]
+    fn audit_section_and_env_overrides() {
+        // Without [audit], the events go to the server log only.
+        let config = build_from_toml(BASE_V2_CONFIG).expect("config");
+        assert_eq!(config.audit, AuditConfig::default());
+        assert!(config.audit.log);
+
+        let config = build_from_toml(&format!(
+            "{BASE_V2_CONFIG}\n[audit]\nlog = false\n[audit.json]\npath = \"/var/log/kubidm/audit.jsonl\"\n\
+             [audit.webhook]\nurl = \"https://loki.example.com/loki/api/v1/push\"\nformat = \"loki\"\n"
+        ))
+        .expect("config");
+        assert!(!config.audit.log);
+        assert_eq!(
+            config.audit.json.as_ref().and_then(|json| json.file()),
+            Some(Path::new("/var/log/kubidm/audit.jsonl"))
+        );
+        let webhook = config.audit.webhook.as_ref().expect("webhook");
+        assert_eq!(webhook.format, crate::audit::config::WebhookFormat::Loki);
+
+        // An invalid section stops the server from starting.
+        assert!(build_from_toml(&format!(
+            "{BASE_V2_CONFIG}\n[audit.webhook]\nurl = \"https://x.example.com\"\nbatch_size = 0\n"
+        ))
+        .is_none());
+
+        // The KUBIDM_AUDIT_* variables override the file.
+        let mut builder = Configuration::build();
+        builder.audit = Some(AuditConfig {
+            log: false,
+            ..AuditConfig::default()
+        });
+        let cli = kubidm_proto::cli::KubidmdCli {
+            log_level: None,
+            otel_grpc_endpoint: None,
+            domain: None,
+            origin: None,
+            role: None,
+            db_path: None,
+            db_fs_type: None,
+            db_arc_size: None,
+            admin_bind_path: None,
+            tls_chain: None,
+            tls_key: None,
+            tls_client_ca: None,
+            bindaddress: None,
+            ldapbindaddress: None,
+            trust_all_x_forwarded_for: None,
+            replication_origin: None,
+            replication_bindaddress: None,
+            replication_task_poll_interval: None,
+            audit_log: Some(true),
+            audit_json_path: Some(PathBuf::from("-")),
+            audit_otlp: None,
+            audit_webhook_url: Some(
+                Url::parse("https://hec.example.com:8088/services/collector/event").expect("url"),
+            ),
+            audit_webhook_format: Some("splunk_hec".to_string()),
+            audit_webhook_authorization_file: Some(PathBuf::from("/data/hec-token")),
+            online_backup_path: None,
+            online_backup_versions: None,
+            online_backup_schedule: None,
+        };
+        builder.add_audit_cli_config(&cli);
+        let audit = builder.audit.expect("audit");
+        assert!(audit.log);
+        assert!(audit
+            .json
+            .as_ref()
+            .is_some_and(|json| json.file().is_none()));
+        let webhook = audit.webhook.expect("webhook");
+        assert_eq!(
+            webhook.format,
+            crate::audit::config::WebhookFormat::SplunkHec
+        );
+        assert_eq!(
+            webhook.authorization_file,
+            Some(PathBuf::from("/data/hec-token"))
+        );
     }
 
     #[test]
