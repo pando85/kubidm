@@ -4482,6 +4482,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "kubidm-scim-openfga"
+version = "1.13.0-dev"
+dependencies = [
+ "axum",
+ "clap",
+ "reqwest",
+ "scim_proto",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "kubidm_actors"
 version = "1.13.0-dev"
 dependencies = [
@@ -4809,6 +4828,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jsonschema",
+ "kubidm-scim-openfga",
  "kubidm_build_profiles",
  "kubidm_client",
  "kubidm_lib_crypto",

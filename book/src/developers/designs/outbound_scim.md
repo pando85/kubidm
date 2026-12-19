@@ -215,18 +215,33 @@ the time memberships are patched, whatever the nesting.
 
 ## SCIM-to-OpenFGA adapter
 
-`tools/scim_openfga` is a small SCIM 2.0 service provider (axum) that turns pushes into OpenFGA relationship tuples:
+`tools/scim_openfga` (`kubidm-scim-openfga`) is a small SCIM 2.0 service provider (axum) that turns pushes into OpenFGA
+relationship tuples. It owns the `member` relation on `group:` objects:
 
-- `user:<uuid> member group:<uuid>` for a user member of a group;
+- `user:<uuid> member group:<uuid>` for an active user member of a group;
 - `group:<child>#member member group:<parent>` for a nested group;
-- on `active=false` or `DELETE` of a user, all its tuples are deleted;
-- on `DELETE` of a group, all tuples where it is the object or the subject set are deleted;
-- `POST /full-sync` rewrites the store from a complete list of users and groups, idempotently.
+- on `active=false` or `DELETE` of a user, every tuple with that user is deleted, including tuples written by
+  applications, and its memberships are dropped;
+- on `DELETE` of a group, every tuple on the group or with its userset is deleted;
+- `POST /full-sync` compares OpenFGA with the adapter's state and writes the difference: missing tuples are written, and
+  managed tuples that should not exist, and tuples of inactive or unknown users and groups, are deleted. The body is
+  optional: a `{"Users": [...], "Groups": [...]}` list replaces the state first. Running it twice changes nothing.
 
-The UUIDs are the Kubidm entry UUIDs (`externalId`), which are also the `sub` claim of Kubidm OAuth2 tokens. An
-application checks a permission with the token's `sub` as `user:<sub>`. The adapter is configured with environment
-variables (OpenFGA URL, store id, model id, API token, and the bearer token it accepts), ships a sample model and a
-Dockerfile, and is not a required CI image.
+The SCIM `id` is the `externalId` when it is a UUID, which Kubidm always sends, so ids are the Kubidm entry UUIDs. They
+are also the `sub` claim of Kubidm OAuth2 tokens: an application checks a permission with `user:<sub>`.
+
+Each SCIM write computes the tuples of the groups it affects before and after, writes the difference to OpenFGA, and
+only then commits the new state, so a failed OpenFGA write (`503`) leaves both unchanged. Writes are sent 100 tuples at
+a time; a batch that fails because a tuple already exists, or no longer exists, is retried one tuple at a time and those
+errors are ignored. The state is in memory, and also in `SCIM_OPENFGA_STATE_FILE` when set; with a state file the
+adapter runs a full sync on start.
+
+Configuration is by environment: `SCIM_OPENFGA_LISTEN`, `SCIM_BEARER_TOKEN` or `SCIM_BEARER_TOKEN_FILE`,
+`OPENFGA_API_URL`, `OPENFGA_STORE_ID`, `OPENFGA_AUTHORIZATION_MODEL_ID`, `OPENFGA_API_TOKEN` and
+`SCIM_OPENFGA_STATE_FILE`. The bearer token is compared in constant time. The crate ships a sample model (`model.fga`,
+`model.json`) and a Dockerfile; the image is not built in CI. Its integration test runs against a real OpenFGA container
+in the `rust_build` job (`KUBIDM_TEST_OPENFGA_REQUIRED`), and a testkit test drives Kubidm, the adapter and OpenFGA end
+to end. Both skip locally when OpenFGA is not reachable at `KUBIDM_TEST_OPENFGA_URL`.
 
 ## Storage and compatibility
 

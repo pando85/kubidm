@@ -52,6 +52,7 @@ kubidm_build_profiles = { workspace = true }
 aws-config = { workspace = true }
 aws-sdk-s3 = { workspace = true }
 axum = { workspace = true }
+kubidm-scim-openfga = { path = "../../tools/scim_openfga" }
 base64 = { workspace = true }
 cidr = { workspace = true }
 compact_jwt = { workspace = true, features = ["unsafe_release_without_verify"] }
