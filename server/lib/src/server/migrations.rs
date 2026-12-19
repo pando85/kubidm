@@ -1806,6 +1806,7 @@ mod tests {
     /// invalid (a shipped definition or parser bug) fails strictly, even before the server
     /// is `Running`. A stored built-in that was already invalid before the rewrite (say,
     /// from replication) is skipped instead, through the rewrite too, so the node starts.
+    /// Start up then repairs a value that is never valid.
     #[qs_test]
     async fn test_migrations_builtin_acp_rewrite_strict(server: &QueryServer) {
         use crate::server::{ChangeFlag, ServerPhase};
@@ -1817,10 +1818,13 @@ mod tests {
                 .find(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_PEOPLE_READ_V1))
                 .expect("builtin acp")
         };
-        // A malformed PIP condition is always rejected, and the rewrite keeps it.
-        let malformed_pip = || Value::new_iutf8n("department=eng");
+        // Granting the server maintained memberof on create is always rejected, and the
+        // rewrite keeps it: the built-in only searches, so it does not reset the create
+        // kind this adds.
+        let memberof = || Value::new_iutf8n(Attribute::MemberOf.as_str());
         let mut invalid_builtin = builtin();
-        invalid_builtin.add_ava(Attribute::AcpReceiverPipCondition, malformed_pip());
+        invalid_builtin.add_ava(Attribute::Class, EntryClass::AccessControlCreate.to_value());
+        invalid_builtin.add_ava(Attribute::AcpCreateAttr, memberof());
         let is_skipped = |write_txn: &QueryServerWriteTransaction<'_>| {
             write_txn
                 .get_accesscontrols()
@@ -1840,7 +1844,7 @@ mod tests {
         assert!(matches!(
             write_txn.reload(),
             Err(OperationError::InvalidAcpState(err))
-                if err.starts_with("Invalid acp_receiver_pip_condition")
+                if err.starts_with("acp_create_attr may not contain")
         ));
         drop(write_txn);
 
@@ -1850,7 +1854,10 @@ mod tests {
         write_txn
             .internal_modify_uuid(
                 UUID_IDM_ACP_PEOPLE_READ_V1,
-                &ModifyList::new_purge_and_set(Attribute::AcpReceiverPipCondition, malformed_pip()),
+                &ModifyList::new_list(vec![
+                    Modify::Present(Attribute::Class, EntryClass::AccessControlCreate.into()),
+                    Modify::Present(Attribute::AcpCreateAttr, memberof()),
+                ]),
             )
             .expect("modify");
         write_txn.commit().expect("commit");
@@ -1871,8 +1878,9 @@ mod tests {
         assert!(is_skipped(&write_txn));
         drop(write_txn);
 
-        // A start up succeeds, and the built-in stays skipped: nothing removes a PIP
-        // condition, which may be a deliberate customisation, so it must be fixed in band.
+        // A start up succeeds, and its built-in profile migrations remove the grant, which
+        // is never valid (see `kubidm_purge_unsupported_builtin_acp_values`), so it loads
+        // again.
         let mut write_txn = server.write(ct).await.unwrap();
         write_txn.set_phase_bootstrap();
         write_txn.commit().expect("commit");
@@ -1881,7 +1889,7 @@ mod tests {
             .await
             .expect("start up");
         let write_txn = server.write(ct).await.unwrap();
-        assert!(is_skipped(&write_txn));
+        assert!(!is_skipped(&write_txn));
     }
 
     /// Kubidm: a built-in access control profile made invalid by values that the parser

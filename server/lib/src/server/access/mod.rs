@@ -5201,28 +5201,30 @@ mod tests {
         let other_target_uuid = Uuid::new_v4();
         let receivers_uuid = Uuid::new_v4();
         let scope_uuid = Uuid::new_v4();
-        let malformed_pip_uuid = Uuid::new_v4();
+        let unknown_template_uuid = Uuid::new_v4();
 
         let name_filter = |name: &str| {
             Value::new_json_filter_s(&format!("{{\"eq\":[\"name\",\"{name}\"]}}")).expect("filter")
         };
         let receiver_group = || (Attribute::AcpReceiverGroup, Value::ReferN(receivers_uuid));
 
-        let mut malformed_pip = delegated_acp_entry(
-            "acp_stored_malformed_pip",
+        // A delegated profile whose template is not a known delegation template (the
+        // receiver group is not one) is always rejected.
+        let mut unknown_template = delegated_acp_entry(
+            "acp_stored_unknown_template",
             EntryClass::AccessControlReceiverGroup,
-            EntryClass::AccessControlTargetScope,
+            EntryClass::AccessControlTargetDelegatedScope,
             vec![
                 receiver_group(),
-                (Attribute::AcpTargetScope, name_filter("dgs_other")),
+                (Attribute::DelegatedScopeGroup, Value::Refer(scope_uuid)),
                 (
-                    Attribute::AcpReceiverPipCondition,
-                    Value::new_iutf8n("department=eng"),
+                    Attribute::DelegatedRoleTemplate,
+                    Value::Refer(receivers_uuid),
                 ),
             ],
         );
-        malformed_pip.remove_ava(Attribute::Uuid);
-        malformed_pip.add_ava(Attribute::Uuid, Value::Uuid(malformed_pip_uuid));
+        unknown_template.remove_ava(Attribute::Uuid);
+        unknown_template.add_ava(Attribute::Uuid, Value::Uuid(unknown_template_uuid));
 
         // Written as replicated content, so the current parser does not validate it.
         let mut qs_write = qs.write(ct).await.unwrap();
@@ -5243,7 +5245,7 @@ mod tests {
                         (Attribute::AcpTargetScope, name_filter("dgs_valid")),
                     ],
                 ),
-                malformed_pip,
+                unknown_template,
                 delegated_acp_entry(
                     "acp_stored_delegated_receiver",
                     EntryClass::AccessControlReceiverDelegated,
@@ -5267,7 +5269,7 @@ mod tests {
             let loaded = dg_loaded_modify(qs_write);
             assert!(loaded.contains("acp_stored_valid"));
             let invalid = [
-                "acp_stored_malformed_pip",
+                "acp_stored_unknown_template",
                 "acp_stored_delegated_receiver",
                 "acp_stored_filter_only",
             ];
@@ -5276,8 +5278,8 @@ mod tests {
             }
             // The skipped profiles are recorded (and reported once at start up), unless
             // they are disabled.
-            let malformed_pip_enabled = qs_write
-                .internal_search_uuid(malformed_pip_uuid)
+            let unknown_template_enabled = qs_write
+                .internal_search_uuid(unknown_template_uuid)
                 .expect("acp")
                 .get_ava_single_bool(Attribute::AcpEnable)
                 != Some(false);
@@ -5289,15 +5291,15 @@ mod tests {
                 .collect();
             let expected: BTreeSet<&str> = invalid
                 .into_iter()
-                .filter(|name| malformed_pip_enabled || *name != "acp_stored_malformed_pip")
+                .filter(|name| unknown_template_enabled || *name != "acp_stored_unknown_template")
                 .collect();
             assert_eq!(skipped, expected);
             assert_eq!(
                 qs_write
                     .get_accesscontrols()
                     .get_skipped_profiles()
-                    .contains_key(&malformed_pip_uuid),
-                malformed_pip_enabled
+                    .contains_key(&unknown_template_uuid),
+                unknown_template_enabled
             );
             let admin = dg_ident(qs_write, admin_uuid);
             assert!(!dg_can_modify(qs_write, &admin, other_target_uuid));
@@ -5340,7 +5342,7 @@ mod tests {
         let mut qs_write = qs.write(ct).await.unwrap();
         qs_write
             .internal_modify_uuid(
-                malformed_pip_uuid,
+                unknown_template_uuid,
                 &ModifyList::new_purge_and_set(
                     Attribute::Description,
                     Value::new_utf8s("still invalid"),
@@ -5356,7 +5358,7 @@ mod tests {
         let mut qs_write = qs.write(ct).await.unwrap();
         qs_write
             .internal_modify_uuid(
-                malformed_pip_uuid,
+                unknown_template_uuid,
                 &ModifyList::new_purge_and_set(Attribute::AcpEnable, Value::new_bool(false)),
             )
             .expect("modify");
@@ -5380,31 +5382,36 @@ mod tests {
     /// transaction or was loaded before, in every phase. A built-in made invalid by
     /// replication is skipped (replication is lenient), and must not stop the server from
     /// starting afterwards (in the same process, or in a fresh one that never loaded it):
-    /// start up skips and reports it, while a local change that leaves a built-in invalid
-    /// is still refused.
+    /// start up repairs a value that is never valid, while a local change that leaves a
+    /// built-in invalid is still refused.
     #[qs_test]
     async fn test_access_reload_strict_for_builtin_acp(qs: &QueryServer) {
         let ct = duration_from_epoch_now();
-        // A malformed PIP condition is always rejected.
+        // Granting the server maintained memberof on create is always rejected. The
+        // built-in only searches: this adds a create kind to it that is invalid.
         let invalid = || {
-            ModifyList::new_purge_and_set(
-                Attribute::AcpReceiverPipCondition,
-                Value::new_iutf8n("department=eng"),
-            )
+            ModifyList::new_list(vec![
+                Modify::Present(Attribute::Class, EntryClass::AccessControlCreate.into()),
+                Modify::Purged(Attribute::AcpCreateAttr),
+                Modify::Present(
+                    Attribute::AcpCreateAttr,
+                    Value::new_iutf8n(Attribute::MemberOf.as_str()),
+                ),
+            ])
         };
         let refused = |res: Result<(), OperationError>| {
             matches!(
                 res,
                 Err(OperationError::InvalidAcpState(err))
-                    if err.starts_with("Invalid acp_receiver_pip_condition")
+                    if err.starts_with("acp_create_attr may not contain")
             )
         };
-        // Skipped as the only kind it has.
+        // Skipped as the invalid kind.
         let builtin_skipped = || {
             super::SkippedAcps::from([(
                 (
                     UUID_IDM_ACP_PEOPLE_READ_V1,
-                    EntryClass::AccessControlSearch.into(),
+                    EntryClass::AccessControlCreate.into(),
                 ),
                 "idm_acp_people_read".to_string(),
             )])
@@ -5412,7 +5419,7 @@ mod tests {
         let builtin_loaded = |qs_write: &QueryServerWriteTransaction<'_>| {
             qs_write
                 .get_accesscontrols()
-                .get_search()
+                .get_create()
                 .iter()
                 .any(|a| a.acp.uuid() == UUID_IDM_ACP_PEOPLE_READ_V1)
         };
@@ -5422,14 +5429,11 @@ mod tests {
                 .internal_modify_uuid(UUID_IDM_ACP_PEOPLE_READ_V1, &invalid())
                 .expect("modify");
         };
-        // Start up skips it, and reports it: nothing removes a PIP condition, which may
-        // be a deliberate customisation, not even the re-migration of a pre-release build.
+        // Start up is not blocked by it: the built-in profile migrations remove a value
+        // that is never valid, such as this grant, so start up loads it again.
         let check_started = |qs_write: &QueryServerWriteTransaction<'_>| {
-            assert_eq!(
-                qs_write.get_accesscontrols().get_skipped(),
-                &builtin_skipped()
-            );
-            assert!(!builtin_loaded(qs_write));
+            assert!(qs_write.get_accesscontrols().get_skipped().is_empty());
+            assert!(builtin_loaded(qs_write));
         };
 
         // A local change that leaves it invalid is refused, with the reason but without
@@ -5472,8 +5476,7 @@ mod tests {
         drop(qs_write);
 
         // So does the start up of a fresh process, which has neither loaded nor skipped
-        // any profile before: the built-in is not strict since it was not loaded, and the
-        // migration rewrite of it is lenient since the first start up reload skipped it.
+        // any profile before: the built-in is not strict since it was not loaded.
         let mut qs_write = qs.write(ct).await.unwrap();
         invalid_by_replication(&mut qs_write);
         qs_write.commit().expect("commit");
@@ -5541,7 +5544,7 @@ mod tests {
         qs_write
             .internal_modify_uuid(
                 UUID_IDM_ACP_PEOPLE_READ_V1,
-                &ModifyList::new_purge(Attribute::AcpReceiverPipCondition),
+                &ModifyList::new_purge(Attribute::AcpCreateAttr),
             )
             .expect("modify");
         qs_write.commit().expect("commit");
