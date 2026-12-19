@@ -13,6 +13,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use kubidm_proto::backup::{BackupCompression, BackupEncryptionConfig, S3Config};
 use kubidm_proto::internal::OperationError;
+use kubidmd_lib::audit::{AuditActor, AuditEvent, AuditEventType, AuditOutcome, AuditTarget};
 use kubidmd_lib::be::BackupStructuralReport;
 use kubidmd_lib::prelude::duration_from_epoch_now;
 use tracing::instrument;
@@ -79,6 +80,31 @@ impl OnlineBackupJob {
     /// for a scheduled verification in progress to end first.
     #[instrument(level = "info", name = "online_backup", skip_all)]
     pub async fn run(&self, server: &'static QueryServerReadV1) -> Result<(), OperationError> {
+        let result = self.run_targets(server).await;
+        // Kubidm: report the run, whatever its outcome.
+        let outcome = match result {
+            Ok(()) => AuditOutcome::Success,
+            Err(_) => AuditOutcome::Failure,
+        };
+        let mut event = AuditEvent::new(
+            AuditEventType::BackupCompleted,
+            outcome,
+            duration_from_epoch_now(),
+        )
+        .with_actor(AuditActor::internal())
+        .with_target(AuditTarget::system());
+        if result.is_err() {
+            event = event.with_reason("the backup could not be stored in every target");
+        }
+        event
+            .details_mut()
+            .extra
+            .insert("targets".to_string(), self.targets.len().to_string());
+        server.idms.audit().emit(event);
+        result
+    }
+
+    async fn run_targets(&self, server: &'static QueryServerReadV1) -> Result<(), OperationError> {
         let _no_verification = match self.backup_lock.try_lock() {
             Ok(guard) => guard,
             Err(_) => {

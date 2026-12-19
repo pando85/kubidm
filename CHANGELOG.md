@@ -43,6 +43,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Structured audit events (`[audit]` in `server.toml`): authentication, session and credential events as versioned JSON,
   sent to the server log, a rotating JSON lines file or stdout, OpenTelemetry logs and an HTTP webhook (NDJSON, Splunk
   HEC, Loki, Elasticsearch bulk), with `kubidm_audit_events_{emitted,dropped,failed}_total` metrics
+- Audit events for account enable, disable and validity changes, entry create, modify and delete, group membership,
+  OAuth2 tokens and consent, LDAP binds, RADIUS, access control denials, approvals, delegation, time-bounded grants,
+  admin socket recovery and maintenance, backups and restores
 
 ### Changed
 

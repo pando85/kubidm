@@ -322,6 +322,11 @@ impl QueryServerWriteTransaction<'_> {
         self.audit_actor = Some(actor);
     }
 
+    /// Kubidm: whether `audit_act_for` was called in this transaction.
+    pub(crate) fn audit_acts_for_someone(&self) -> bool {
+        self.audit_actor.is_some()
+    }
+
     /// Kubidm: who performs an operation of `ident`. An internal operation is attributed
     /// to the actor set with `audit_act_for`, if any.
     pub(crate) fn audit_actor_of(&self, ident: Option<&Identity>) -> AuditActor {

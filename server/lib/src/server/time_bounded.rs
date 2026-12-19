@@ -206,7 +206,7 @@ impl QueryServerReadTransaction<'_> {
     #[instrument(level = "trace", skip_all)]
     pub fn time_bounded_refresh_needed(&mut self, ct: Duration) -> Result<bool, OperationError> {
         crate::plugins::memberof::stale_time_bounded_members(self, OffsetDateTime::UNIX_EPOCH + ct)
-            .map(|stale| !stale.is_empty())
+            .map(|stale| !stale.members.is_empty())
     }
 }
 
@@ -363,6 +363,7 @@ impl QueryServerWriteTransaction<'_> {
                 PartialValue::TimeBoundedMember(member),
             ));
         }
+        self.audit_grant(ident, group, &grant);
         mods.push(Modify::Present(
             Attribute::TimeBoundedMemberAttr,
             Value::TimeBoundedMember(grant),
@@ -396,6 +397,7 @@ impl QueryServerWriteTransaction<'_> {
         }
 
         security_info!(%ident, %group, %member, "revoking time bounded membership");
+        self.audit_grant_revoked(ident, group, member);
 
         self.internal_modify(
             &filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group))),
@@ -410,6 +412,7 @@ impl QueryServerWriteTransaction<'_> {
 #[cfg(test)]
 mod tests {
     use super::{grant_state, DEFAULT_MAX_GRANT_DURATION_SECS};
+    use crate::audit::{AuditEventType, AuditReceiver};
     use crate::prelude::*;
     use crate::value::TimeBoundedMember;
     use kubidm_proto::v1::TimeBoundedMemberGrantState;
@@ -1777,7 +1780,33 @@ mod tests {
     #[qs_test]
     async fn test_time_bounded_refresh_needed_at_boundaries(server: &QueryServer) {
         let ct = duration_from_epoch_now();
+        let mut audit_rx = server.take_audit_receiver().expect("audit receiver");
         setup(server, ct).await;
+
+        // The grant start and expiry events emitted since the last drain, as
+        // (type, member, time).
+        let grant_events =
+            |audit_rx: &mut AuditReceiver| -> Vec<(AuditEventType, String, OffsetDateTime)> {
+                audit_rx
+                    .drain()
+                    .into_iter()
+                    .filter(|event| {
+                        matches!(
+                            event.event_type,
+                            AuditEventType::GrantStarted | AuditEventType::GrantExpired
+                        )
+                    })
+                    .map(|event| {
+                        let member = event
+                            .details
+                            .extra
+                            .get("member")
+                            .cloned()
+                            .unwrap_or_default();
+                        (event.event_type, member, event.time)
+                    })
+                    .collect()
+            };
 
         // Nothing to refresh without grants.
         let mut read_txn = server.read().await.expect("txn");
@@ -1806,6 +1835,7 @@ mod tests {
             )
             .expect("future grant");
         server_txn.commit().expect("commit");
+        audit_rx.drain();
 
         // Before any boundary, memberof is up to date.
         let mut read_txn = server.read().await.expect("txn");
@@ -1830,6 +1860,15 @@ mod tests {
         ));
         assert!(is_memberof(&mut server_txn, UUID_TB_TARGET, UUID_TB_GROUP));
         server_txn.commit().expect("commit");
+        // The refresh that applies the start reports it, at that time.
+        assert_eq!(
+            grant_events(&mut audit_rx),
+            vec![(
+                AuditEventType::GrantStarted,
+                UUID_TB_OUTSIDER.to_string(),
+                odt(ct + secs(30))
+            )]
+        );
 
         let mut read_txn = server.read().await.expect("txn");
         assert_eq!(
@@ -1852,6 +1891,16 @@ mod tests {
             UUID_TB_GROUP
         ));
         server_txn.commit().expect("commit");
+        // As does the refresh that applies the expiry, which runs within about a second
+        // of it.
+        assert_eq!(
+            grant_events(&mut audit_rx),
+            vec![(
+                AuditEventType::GrantExpired,
+                UUID_TB_TARGET.to_string(),
+                odt(ct + secs(60))
+            )]
+        );
 
         // Expired grants stay stored, but need nothing more once applied.
         let mut read_txn = server.read().await.expect("txn");
@@ -1873,6 +1922,14 @@ mod tests {
             UUID_TB_GROUP
         ));
         server_txn.commit().expect("commit");
+        assert_eq!(
+            grant_events(&mut audit_rx),
+            vec![(
+                AuditEventType::GrantExpired,
+                UUID_TB_OUTSIDER.to_string(),
+                odt(ct + secs(90))
+            )]
+        );
 
         let mut read_txn = server.read().await.expect("txn");
         assert_eq!(

@@ -1,12 +1,18 @@
-//! Kubidm: the audit events of authentication, sessions and credential changes reach a
-//! webhook sink and a JSON lines file sink, and never carry a secret.
+//! Kubidm: the audit events of authentication, sessions, credential changes, group
+//! membership, OAuth2 tokens and access denials reach a webhook sink and a JSON lines file
+//! sink, and never carry a secret.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use kubidm_proto::constants::uri::OAUTH2_TOKEN_ENDPOINT;
+use kubidm_proto::oauth2::{AccessTokenRequest, AccessTokenResponse, GrantTypeReq};
 use kubidmd_core::config::{AuditConfig, AuditJsonConfig, AuditWebhookConfig, Configuration};
-use kubidmd_testkit::{setup_async_test, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER};
+use kubidmd_testkit::{
+    setup_async_test, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD,
+    IDM_ADMIN_TEST_USER,
+};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
@@ -15,6 +21,8 @@ use tokio::sync::Mutex;
 const PERSON: &str = "audit_e2e_person";
 const PERSON_PASSWORD: &str = "audit-e2e-Pa55word-never-logged";
 const WRONG_PASSWORD: &str = "audit-e2e-wrong-Pa55word-never-logged";
+const GROUP: &str = "audit_e2e_group";
+const CLIENT: &str = "audit_e2e_client";
 
 type Bodies = Arc<Mutex<Vec<String>>>;
 
@@ -105,6 +113,28 @@ fn of<'a>(events: &'a [Value], event_type: &str, spn: &str) -> Vec<&'a Value> {
         .collect()
 }
 
+/// The events of `event_type` about the OAuth2 client of this test.
+fn of_client<'a>(events: &'a [Value], event_type: &str) -> Vec<&'a Value> {
+    events
+        .iter()
+        .filter(|event| event["event_type"] == event_type)
+        .filter(|event| event["details"]["client_id"] == CLIENT)
+        .collect()
+}
+
+/// The membership changes of the group of this test.
+fn of_group<'a>(events: &'a [Value], event_type: &str) -> Vec<&'a Value> {
+    events
+        .iter()
+        .filter(|event| event["event_type"] == event_type)
+        .filter(|event| {
+            event["target"]["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with(GROUP))
+        })
+        .collect()
+}
+
 /// The events this test expects, present in `events`.
 fn expected_present(events: &[Value], person_spn: &str) -> bool {
     !of(events, "auth.failed", person_spn).is_empty()
@@ -112,6 +142,19 @@ fn expected_present(events: &[Value], person_spn: &str) -> bool {
         && !of(events, "session.created", person_spn).is_empty()
         && !of(events, "session.revoked", person_spn).is_empty()
         && !of(events, "credential.changed", person_spn).is_empty()
+        && !of(events, "access.denied", person_spn).is_empty()
+        && !of_group(events, "group.member_added").is_empty()
+        && !of_client(events, "oauth2.token_issued").is_empty()
+        && !of_client(events, "oauth2.token_denied").is_empty()
+}
+
+fn reqwest_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .tls_danger_accept_invalid_certs(true)
+        .tls_danger_accept_invalid_hostnames(true)
+        .no_proxy()
+        .build()
+        .expect("reqwest client")
 }
 
 #[tokio::test]
@@ -172,7 +215,63 @@ async fn test_audit_events_reach_the_webhook_and_file_sinks() {
     }
     assert!(logged_in, "person login");
     let person_token = person_client.get_token().await.expect("person token");
+
+    // The person may not set the expiry of their own account: an ACP denial over HTTP.
+    assert!(person_client
+        .idm_person_account_set_attr(PERSON, "account_expire", &["2099-01-01T00:00:00Z"])
+        .await
+        .is_err());
     person_client.logout().await.expect("person logout");
+
+    // idm_admin adds the person to a group.
+    rsclient
+        .idm_group_create(GROUP, None)
+        .await
+        .expect("create the group");
+    rsclient
+        .idm_group_add_members(GROUP, &[PERSON])
+        .await
+        .expect("add the member");
+
+    // admin creates an OAuth2 client, which gets a token with the client credentials
+    // grant, and is refused one for a scope it has no access to.
+    let admin_client = rsclient.new_session().expect("admin client");
+    admin_client
+        .auth_simple_password(ADMIN_TEST_USER, ADMIN_TEST_PASSWORD)
+        .await
+        .expect("admin login");
+    admin_client
+        .idm_oauth2_rs_basic_create(CLIENT, "Audit E2E Client", "https://audit.example.com")
+        .await
+        .expect("create the OAuth2 client");
+    let client_secret = admin_client
+        .idm_oauth2_rs_get_basic_secret(CLIENT)
+        .await
+        .ok()
+        .flatten()
+        .expect("OAuth2 client secret");
+    let http = reqwest_client();
+    let token_request = |scope: Option<&str>| {
+        let form: AccessTokenRequest = GrantTypeReq::ClientCredentials {
+            scope: scope.map(|scope| std::collections::BTreeSet::from([scope.to_string()])),
+        }
+        .into();
+        http.post(rsclient.make_url(OAUTH2_TOKEN_ENDPOINT))
+            .basic_auth(CLIENT, Some(client_secret.clone()))
+            .form(&form)
+            .send()
+    };
+    let response = token_request(None).await.expect("token request");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let access_token = response
+        .json::<AccessTokenResponse>()
+        .await
+        .expect("token response")
+        .access_token;
+    let response = token_request(Some("audit_e2e_unmapped"))
+        .await
+        .expect("token request");
+    assert!(!response.status().is_success());
 
     let person_spn = format!("{PERSON}@localhost");
     let mut delivered = false;
@@ -233,6 +332,38 @@ async fn test_audit_events_reach_the_webhook_and_file_sinks() {
         assert_eq!(changed["details"]["change_type"], "create");
         assert_eq!(changed["actor"]["spn"], "idm_admin@localhost");
         assert_eq!(changed["target"]["uuid"], created["actor"]["uuid"]);
+
+        // The refused change names the action and the person, not the attempted value.
+        let denied = of(events, "access.denied", &person_spn);
+        let denied = denied.first().expect("access.denied");
+        assert_eq!(denied["outcome"], "denied");
+        assert_eq!(denied["details"]["action"], "modify");
+        assert_eq!(denied["source"]["protocol"], "https");
+
+        // The membership change carries the stable uuids of the group and the member.
+        let added = of_group(events, "group.member_added");
+        let added = added.first().expect("group.member_added");
+        assert_eq!(added["target"]["kind"], "group");
+        assert!(added["target"]["uuid"].is_string(), "{added}");
+        assert_eq!(added["actor"]["spn"], "idm_admin@localhost");
+        assert_eq!(
+            added["details"]["members_added"],
+            serde_json::json!([created["actor"]["uuid"]])
+        );
+
+        // The token issued to the client, and the token refused to it.
+        let issued = of_client(events, "oauth2.token_issued");
+        let issued = issued.first().expect("oauth2.token_issued");
+        assert_eq!(issued["outcome"], "success");
+        assert_eq!(issued["details"]["grant_type"], "client_credentials");
+        assert!(issued["details"]["session_id"].is_string(), "{issued}");
+        assert!(issued["details"]["expires_at"].is_string(), "{issued}");
+        assert_eq!(issued["target"]["kind"], "oauth2_client");
+        let refused = of_client(events, "oauth2.token_denied");
+        let refused = refused.first().expect("oauth2.token_denied");
+        assert_eq!(refused["outcome"], "denied");
+        assert_eq!(refused["details"]["grant_type"], "client_credentials");
+        assert!(refused["reason"].is_string(), "{refused}");
     }
 
     // Both sinks got the same events.
@@ -255,8 +386,11 @@ async fn test_audit_events_reach_the_webhook_and_file_sinks() {
             PERSON_PASSWORD,
             WRONG_PASSWORD,
             IDM_ADMIN_TEST_PASSWORD,
+            ADMIN_TEST_PASSWORD,
             admin_token.as_str(),
             person_token.as_str(),
+            client_secret.as_str(),
+            access_token.as_str(),
         ] {
             assert!(!raw.contains(secret), "a secret reached an audit sink");
         }

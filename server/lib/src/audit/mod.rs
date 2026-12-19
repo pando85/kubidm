@@ -21,6 +21,7 @@
 
 mod context;
 mod diff;
+mod events;
 mod sender;
 
 pub use context::{current_context, with_context, AuditRequestContext};
@@ -130,10 +131,15 @@ audit_event_types! {
     DelegationRevoked => "delegation.revoked",
 
     // Time-bounded grants.
-    /// A time-bounded grant became effective.
+    /// A time-bounded grant was created to start later. `details.extra.valid_from` says
+    /// when.
+    GrantScheduled => "grant.scheduled",
+    /// A time-bounded grant became effective, when it was granted or at its start.
     GrantStarted => "grant.started",
-    /// A time-bounded grant expired.
+    /// A time-bounded grant reached its end.
     GrantExpired => "grant.expired",
+    /// A time-bounded grant was revoked before its end.
+    GrantRevoked => "grant.revoked",
 
     // Administration.
     /// An account was recovered through the admin socket (`recover-account`).
@@ -347,6 +353,20 @@ impl TargetKind {
     }
 }
 
+impl ActorKind {
+    /// The kind of the account `entry`.
+    pub fn of_entry<VALID, STATE>(entry: &Entry<VALID, STATE>) -> Self {
+        if entry.get_ava_single_uuid(Attribute::Uuid) == Some(UUID_ANONYMOUS) {
+            return ActorKind::Anonymous;
+        }
+        match TargetKind::of_entry(entry) {
+            TargetKind::Person => ActorKind::Person,
+            TargetKind::ServiceAccount => ActorKind::ServiceAccount,
+            _ => ActorKind::Account,
+        }
+    }
+}
+
 /// Who performed the action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditActor {
@@ -400,6 +420,17 @@ impl AuditActor {
         }
     }
 
+    /// The account `entry`, with its kind, uuid and spn.
+    pub fn of_entry<VALID, STATE>(entry: &Entry<VALID, STATE>) -> Self {
+        AuditActor::account(
+            ActorKind::of_entry(entry),
+            entry
+                .get_ava_single_uuid(Attribute::Uuid)
+                .unwrap_or_default(),
+            entry.get_display_id(),
+        )
+    }
+
     pub fn with_session(mut self, session_id: Uuid) -> Self {
         self.session_id = Some(session_id);
         self
@@ -431,15 +462,7 @@ impl AuditActor {
             IdentType::User(user) => {
                 let entry = &user.entry;
                 let uuid = entry.get_uuid();
-                let kind = if uuid == UUID_ANONYMOUS {
-                    ActorKind::Anonymous
-                } else {
-                    match TargetKind::of_entry(entry.as_ref()) {
-                        TargetKind::Person => ActorKind::Person,
-                        TargetKind::ServiceAccount => ActorKind::ServiceAccount,
-                        _ => ActorKind::Account,
-                    }
-                };
+                let kind = ActorKind::of_entry(entry.as_ref());
                 let session_id = ident.session_id;
                 let auth_method = entry
                     .get_ava_as_session_map(Attribute::UserAuthTokenSession)
@@ -691,6 +714,23 @@ impl AuditEvent {
             .with_actor(AuditActor::account(kind, uuid, spn.clone()))
             .with_target(AuditTarget::new(TargetKind::Account, uuid, spn))
             .with_fallback_source(source)
+    }
+
+    /// A `policy.decision` event: the policy `policy` allowed (`Success`) or denied
+    /// (`Denied`) a request, for `reason`. Add the actor with `with_ident` and the target
+    /// with `with_target`.
+    pub fn policy_decision(
+        policy: impl Into<String>,
+        outcome: AuditOutcome,
+        reason: impl Into<String>,
+        time: Duration,
+    ) -> Self {
+        AuditEvent::new(AuditEventType::PolicyDecision, outcome, time)
+            .with_reason(reason)
+            .with_details(AuditDetails {
+                policy: Some(policy.into()),
+                ..Default::default()
+            })
     }
 
     pub fn with_actor(mut self, actor: AuditActor) -> Self {

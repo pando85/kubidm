@@ -11,6 +11,7 @@ use kubidm_proto::{
     scim_v1::client::ScimAssertGeneric,
 };
 use kubidmd_lib::{
+    audit::{AuditActor, AuditEvent, AuditEventType, AuditOutcome, AuditTarget, TargetKind},
     event::{
         ApprovalSweepEvent, PurgeDeleteAfterEvent, PurgeRecycledEvent, PurgeTombstoneEvent,
         RefreshTimeBoundedMembershipEvent,
@@ -298,7 +299,25 @@ impl QueryServerWriteV1 {
     ) -> Result<String, OperationError> {
         let ct = duration_from_epoch_now();
         let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        // Kubidm: the credential and validity changes are reported as made from the socket.
+        idms_prox_write
+            .qs_write
+            .audit_act_for(AuditActor::admin_socket());
         let pw = idms_prox_write.recover_account(name.as_str(), None)?;
+        let target = idms_prox_write.qs_write.name_to_uuid(name.as_str()).ok();
+        idms_prox_write.qs_write.audit_on_commit(
+            AuditEvent::new(
+                AuditEventType::AdminRecoverAccount,
+                AuditOutcome::Success,
+                ct,
+            )
+            .with_actor(AuditActor::admin_socket())
+            .with_target(AuditTarget {
+                kind: TargetKind::Account,
+                uuid: target,
+                name: Some(name),
+            }),
+        );
 
         idms_prox_write.commit().map(|()| pw)
     }
@@ -315,6 +334,10 @@ impl QueryServerWriteV1 {
     ) -> Result<(), OperationError> {
         let ct = duration_from_epoch_now();
         let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        // Kubidm: the account is reported as disabled from the socket.
+        idms_prox_write
+            .qs_write
+            .audit_act_for(AuditActor::admin_socket());
         idms_prox_write.disable_account(name.as_str())?;
 
         idms_prox_write.commit()
@@ -333,6 +356,9 @@ impl QueryServerWriteV1 {
     ) -> Result<Vec<String>, OperationError> {
         let ct = duration_from_epoch_now();
         let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        idms_prox_write
+            .qs_write
+            .audit_act_for(AuditActor::admin_socket());
         let names = idms_prox_write
             .qs_write
             .approval_policy_disable_break_glass(name.as_deref())?;

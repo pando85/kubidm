@@ -635,7 +635,10 @@ pub(crate) fn refresh_time_bounded_memberships(
     qs: &mut QueryServerWriteTransaction,
 ) -> Result<usize, OperationError> {
     let now = qs.get_curtime_odt();
-    let affected_uuids = stale_time_bounded_members(qs, now)?;
+    let StaleTimeBoundedMembers {
+        members: affected_uuids,
+        transitions,
+    } = stale_time_bounded_members(qs, now)?;
 
     if affected_uuids.is_empty() {
         trace!("time bounded memberships are up to date");
@@ -646,8 +649,20 @@ pub(crate) fn refresh_time_bounded_memberships(
     debug!(?affected_uuids, "refreshing time bounded memberships");
 
     apply_memberof(qs, affected_uuids)?;
+    for (group, grant, started) in transitions {
+        qs.audit_grant_transition(group, &grant, started);
+    }
 
     Ok(changed)
+}
+
+/// Kubidm: the result of [`stale_time_bounded_members`].
+pub(crate) struct StaleTimeBoundedMembers {
+    /// The members whose memberof must be recomputed.
+    pub(crate) members: BTreeSet<Uuid>,
+    /// The grants that decide a stale membership on their own, as
+    /// `(group, grant, started)`: the grant took effect (`true`) or ended (`false`).
+    pub(crate) transitions: Vec<(Uuid, TimeBoundedMember, bool)>,
 }
 
 /// Kubidm: the time bounded members whose reflected direct membership disagrees with the
@@ -658,10 +673,14 @@ pub(crate) fn refresh_time_bounded_memberships(
 pub(crate) fn stale_time_bounded_members<'a, T: QueryServerTransaction<'a>>(
     qs: &mut T,
     now: OffsetDateTime,
-) -> Result<BTreeSet<Uuid>, OperationError> {
+) -> Result<StaleTimeBoundedMembers, OperationError> {
+    let none = || StaleTimeBoundedMembers {
+        members: BTreeSet::new(),
+        transitions: Vec::new(),
+    };
     if !has_time_bounded_member_attr(qs) {
         // Schema does not yet provide time bounded members, nothing to do.
-        return Ok(BTreeSet::new());
+        return Ok(none());
     }
 
     let groups = qs
@@ -675,6 +694,9 @@ pub(crate) fn stale_time_bounded_members<'a, T: QueryServerTransaction<'a>>(
 
     // member uuid -> (group uuid -> should the member currently have this group as dmo)
     let mut expected: BTreeMap<Uuid, BTreeMap<Uuid, bool>> = BTreeMap::new();
+    // Kubidm: the grants that decide a membership on their own, for the audit events of
+    // the grants that start or end.
+    let mut decided_by_grant: BTreeMap<(Uuid, Uuid), &TimeBoundedMember> = BTreeMap::new();
 
     for group in groups.iter() {
         let group_uuid = group.get_uuid();
@@ -691,9 +713,12 @@ pub(crate) fn stale_time_bounded_members<'a, T: QueryServerTransaction<'a>>(
 
         for grant in grants.values() {
             // A permanent membership in the same group always takes precedence.
-            let is_member = (grant.is_valid_at(now) && !suppressed)
-                || member_ref.is_some_and(|set| set.contains(&grant.uuid))
+            let permanent = member_ref.is_some_and(|set| set.contains(&grant.uuid))
                 || dynmember_ref.is_some_and(|set| set.contains(&grant.uuid));
+            let is_member = (grant.is_valid_at(now) && !suppressed) || permanent;
+            if !permanent {
+                decided_by_grant.insert((grant.uuid, group_uuid), grant);
+            }
 
             expected
                 .entry(grant.uuid)
@@ -703,7 +728,7 @@ pub(crate) fn stale_time_bounded_members<'a, T: QueryServerTransaction<'a>>(
     }
 
     if expected.is_empty() {
-        return Ok(BTreeSet::new());
+        return Ok(none());
     }
 
     // Only load the members that could be stale. A member that should be in a group
@@ -737,21 +762,35 @@ pub(crate) fn stale_time_bounded_members<'a, T: QueryServerTransaction<'a>>(
             error!(?err, "internal search failure");
         })?;
 
-    Ok(members
+    let mut transitions = Vec::new();
+    let members: BTreeSet<Uuid> = members
         .iter()
         .filter_map(|member| {
             let member_uuid = member.get_uuid();
             let groups = expected.get(&member_uuid)?;
             let dmo = member.get_ava_refer(Attribute::DirectMemberOf);
 
-            let stale = groups.iter().any(|(group_uuid, is_member)| {
-                let reflected = dmo.is_some_and(|set| set.contains(group_uuid));
-                reflected != *is_member
-            });
+            let stale: Vec<_> = groups
+                .iter()
+                .filter(|(group_uuid, is_member)| {
+                    let reflected = dmo.is_some_and(|set| set.contains(group_uuid));
+                    reflected != **is_member
+                })
+                .collect();
+            transitions.extend(stale.iter().filter_map(|(group_uuid, is_member)| {
+                decided_by_grant
+                    .get(&(member_uuid, **group_uuid))
+                    .map(|grant| (**group_uuid, (*grant).clone(), **is_member))
+            }));
 
-            stale.then_some(member_uuid)
+            (!stale.is_empty()).then_some(member_uuid)
         })
-        .collect())
+        .collect();
+
+    Ok(StaleTimeBoundedMembers {
+        members,
+        transitions,
+    })
 }
 
 impl Plugin for MemberOf {

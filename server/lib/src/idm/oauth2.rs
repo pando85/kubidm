@@ -60,6 +60,8 @@ use uri::{OAUTH2_TOKEN_INTROSPECT_ENDPOINT, OAUTH2_TOKEN_REVOKE_ENDPOINT};
 use url::{Host, Origin, Url};
 use utoipa::ToSchema;
 
+mod audit;
+
 const TOKEN_EXCHANGE_SUBJECT_TOKEN_TYPE_ACCESS: &str = OAUTH2_TOKEN_TYPE_ACCESS_TOKEN;
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, ToSchema)]
@@ -204,6 +206,8 @@ struct OAuth2SessionContext {
     pub(crate) auth_time: Option<OffsetDateTime>,
     pub(crate) nonce: Option<String>,
     pub(crate) account_uuid: Uuid,
+    // Kubidm: the grant, for the audit event.
+    pub(crate) grant_type: &'static str,
 }
 
 // == internal state formats that we encrypt and send.
@@ -1543,6 +1547,8 @@ impl IdmServerProxyWriteTransaction<'_> {
             &modlist,
         )?;
 
+        self.qs_write
+            .audit_on_commit(audit::consent_event(ident, o2rs, &consent_req.scopes, ct));
         Ok(AuthorisePermitSuccess {
             redirect_uri: consent_req.redirect_uri,
             state: consent_req.state,
@@ -1650,6 +1656,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             auth_time: code_xchg.auth_time,
             nonce: code_xchg.nonce,
             account_uuid: code_xchg.account_uuid,
+            grant_type: audit::GRANT_AUTHORIZATION_CODE,
         };
 
         self.generate_access_token_response(
@@ -1790,6 +1797,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                     auth_time,
                     nonce,
                     account_uuid,
+                    grant_type: audit::GRANT_REFRESH_TOKEN,
                 };
 
                 self.generate_access_token_response(
@@ -1911,6 +1919,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             auth_time: None,
             account_uuid: apit.account_id,
             nonce: None,
+            grant_type: audit::GRANT_TOKEN_EXCHANGE,
         };
 
         self.generate_access_token_response(
@@ -2030,6 +2039,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                 Oauth2Error::ServerError(e)
             })?;
 
+        self.audit_oauth2_client_token(o2rs, &scope, session_id, odt_exp, ct);
         Ok(AccessTokenResponse {
             access_token,
             token_type: AccessTokenType::Bearer,
@@ -2298,6 +2308,15 @@ impl IdmServerProxyWriteTransaction<'_> {
                 Oauth2Error::ServerError(e)
             })?;
 
+        self.audit_oauth2_token(
+            o2rs,
+            &entry,
+            &scope,
+            session_id,
+            session_ctx.grant_type,
+            expiry,
+            ct,
+        );
         Ok(AccessTokenResponse {
             access_token,
             token_type: AccessTokenType::Bearer,
