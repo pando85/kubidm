@@ -1533,7 +1533,44 @@ impl IdmServerAuthTransaction<'_> {
                     true
                 };
 
-                if is_valid {
+                // Kubidm: a federation login continues after a round trip through the
+                // IdP. Deny it if the federation was deleted, or the account expired or
+                // was unlinked, in the meantime.
+                let oauth2_trust_revoked = match auth_session.oauth2_trust_provider() {
+                    Some(provider_id) => {
+                        let provider_loaded =
+                            self.oauth2_client_providers.get(&provider_id).is_some();
+                        let account_uuid = auth_session.account().uuid;
+                        let current = self
+                            .qs_read
+                            .internal_search_uuid(account_uuid)
+                            .and_then(|entry| {
+                                Account::try_from_entry_with_policy(
+                                    entry.as_ref(),
+                                    &mut self.qs_read,
+                                )
+                            })
+                            .map(|(account, _policy)| account)
+                            .inspect_err(|err| {
+                                warn!(?err, %account_uuid, "unable to reload the login account");
+                            })
+                            .ok();
+                        auth_session.oauth2_trust_revalidate(provider_loaded, current.as_ref(), ct)
+                    }
+                    None => None,
+                };
+
+                if let Some(reason) = oauth2_trust_revoked {
+                    security_info!(%reason, "federation login no longer valid");
+                    let audit_method = auth_session.audit_method();
+                    auth_session.end_session(reason).inspect(|_| {
+                        let mut event = auth_session
+                            .audit_auth_event(AuditEventType::AuthFailed, AuditOutcome::Failure, ct)
+                            .with_reason(reason);
+                        event.details_mut().auth_method = audit_method;
+                        self.audit_tx.emit(event);
+                    })
+                } else if is_valid {
                     // Process the credentials here as required.
                     // Basically throw them at the auth_session and see what
                     // falls out.

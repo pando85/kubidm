@@ -1625,7 +1625,7 @@ pub static SCHEMA_ATTR_OAUTH2_USERINFO_ENDPOINT: LazyLock<SchemaAttribute> =
     LazyLock::new(|| SchemaAttribute {
         uuid: UUID_SCHEMA_ATTR_OAUTH2_USERINFO_ENDPOINT,
         name: Attribute::OAuth2UserinfoEndpoint,
-        description: "The userinfo endpoint URL of the OAuth2/OIDC provider".to_string(),
+        description: "Reserved, not used: the userinfo endpoint of the provider".to_string(),
         syntax: SyntaxType::Url,
         ..Default::default()
     });
@@ -1634,7 +1634,7 @@ pub static SCHEMA_ATTR_OAUTH2_EMAIL_DOMAIN: LazyLock<SchemaAttribute> =
     LazyLock::new(|| SchemaAttribute {
         uuid: UUID_SCHEMA_ATTR_OAUTH2_EMAIL_DOMAIN,
         name: Attribute::OAuth2EmailDomain,
-        description: "Email domain for home realm discovery routing".to_string(),
+        description: "Reserved, not used: an email domain for home realm discovery".to_string(),
         syntax: SyntaxType::Utf8StringInsensitiveN,
         multivalue: true,
         indexed: true,
@@ -1645,7 +1645,7 @@ pub static SCHEMA_ATTR_OAUTH2_DISPLAY_NAME: LazyLock<SchemaAttribute> =
     LazyLock::new(|| SchemaAttribute {
         uuid: UUID_SCHEMA_ATTR_OAUTH2_DISPLAY_NAME,
         name: Attribute::OAuth2DisplayName,
-        description: "Display name for the IdP in the user-facing IdP selection UI".to_string(),
+        description: "Reserved, not used or shown: a display name for the IdP".to_string(),
         syntax: SyntaxType::Utf8String,
         ..Default::default()
     });
@@ -1654,7 +1654,7 @@ pub static SCHEMA_ATTR_OAUTH2_AUTO_DISCOVERY: LazyLock<SchemaAttribute> =
     LazyLock::new(|| SchemaAttribute {
         uuid: UUID_SCHEMA_ATTR_OAUTH2_AUTO_DISCOVERY,
         name: Attribute::OAuth2AutoDiscovery,
-        description: "Enable automatic OIDC discovery from the issuer URL".to_string(),
+        description: "Reserved: OIDC discovery is not implemented, must be false".to_string(),
         syntax: SyntaxType::Boolean,
         ..Default::default()
     });
@@ -1663,7 +1663,7 @@ pub static SCHEMA_ATTR_OAUTH2_LINK_LOCAL_ACCOUNT: LazyLock<SchemaAttribute> =
     LazyLock::new(|| SchemaAttribute {
         uuid: UUID_SCHEMA_ATTR_OAUTH2_LINK_LOCAL_ACCOUNT,
         name: Attribute::OAuth2LinkLocalAccount,
-        description: "Reference to a local account linked to this federated identity".to_string(),
+        description: "Reserved, not used: a local account linked to this identity".to_string(),
         syntax: SyntaxType::ReferenceUuidN,
         multivalue: true,
         indexed: true,
@@ -1685,7 +1685,7 @@ pub static SCHEMA_ATTR_OAUTH2_IDP_INITIATED_ENABLED: LazyLock<SchemaAttribute> =
     LazyLock::new(|| SchemaAttribute {
         uuid: UUID_SCHEMA_ATTR_OAUTH2_IDP_INITIATED_ENABLED,
         name: Attribute::OAuth2IdpInitiatedEnabled,
-        description: "Enable IdP-initiated login flows for this federation provider".to_string(),
+        description: "Reserved: IdP initiated login is not implemented, must be false".to_string(),
         syntax: SyntaxType::Boolean,
         ..Default::default()
     });
@@ -1694,7 +1694,7 @@ pub static SCHEMA_ATTR_OAUTH2_FEDERATION_ID: LazyLock<SchemaAttribute> =
     LazyLock::new(|| SchemaAttribute {
         uuid: UUID_SCHEMA_ATTR_OAUTH2_FEDERATION_ID,
         name: Attribute::OAuth2FederationId,
-        description: "Unique federation identifier for metadata exchange".to_string(),
+        description: "Reserved, not used: a unique federation identifier".to_string(),
         syntax: SyntaxType::Utf8StringIname,
         indexed: true,
         unique: true,
@@ -1704,35 +1704,35 @@ pub static SCHEMA_ATTR_OAUTH2_FEDERATION_ID: LazyLock<SchemaAttribute> =
 /// The OAuth2 federation class as written to the on-disk schema at DL14. The DL14 schema
 /// has no `OAuth2TokenIntrospectEndpoint` attribute (upstream adds it at DL 1.11), so it
 /// can not be referenced here. See [SCHEMA_CLASS_OAUTH2_FEDERATION].
-pub static SCHEMA_CLASS_OAUTH2_FEDERATION_DL14: LazyLock<SchemaClass> = LazyLock::new(|| {
-    SchemaClass {
-    uuid: UUID_SCHEMA_CLASS_OAUTH2_FEDERATION,
-    name: EntryClass::OAuth2Federation.into(),
-    description: "A federated OAuth2/OIDC Identity Provider configuration with discovery and account linking support".to_string(),
-    systemmust: vec![
-        Attribute::Name,
-        Attribute::OAuth2ClientId,
-        Attribute::OAuth2ClientSecret,
-        Attribute::OAuth2Issuer,
-    ],
-    systemmay: vec![
-        Attribute::Description,
-        Attribute::OAuth2DisplayName,
-        Attribute::OAuth2AuthorisationEndpoint,
-        Attribute::OAuth2TokenEndpoint,
-        Attribute::OAuth2JwksUri,
-        Attribute::OAuth2UserinfoEndpoint,
-        Attribute::OAuth2RequestScopes,
-        Attribute::OAuth2EmailDomain,
-        Attribute::OAuth2AutoDiscovery,
-        Attribute::OAuth2LinkPolicy,
-        Attribute::OAuth2IdpInitiatedEnabled,
-        Attribute::OAuth2FederationId,
-        Attribute::Image,
-    ],
-    ..Default::default()
-}
-});
+pub static SCHEMA_CLASS_OAUTH2_FEDERATION_DL14: LazyLock<SchemaClass> =
+    LazyLock::new(|| SchemaClass {
+        uuid: UUID_SCHEMA_CLASS_OAUTH2_FEDERATION,
+        name: EntryClass::OAuth2Federation.into(),
+        description: "An upstream OAuth2/OIDC IdP that admin linked accounts log in with"
+            .to_string(),
+        systemmust: vec![
+            Attribute::Name,
+            Attribute::OAuth2ClientId,
+            Attribute::OAuth2ClientSecret,
+            Attribute::OAuth2Issuer,
+        ],
+        systemmay: vec![
+            Attribute::Description,
+            Attribute::OAuth2DisplayName,
+            Attribute::OAuth2AuthorisationEndpoint,
+            Attribute::OAuth2TokenEndpoint,
+            Attribute::OAuth2JwksUri,
+            Attribute::OAuth2UserinfoEndpoint,
+            Attribute::OAuth2RequestScopes,
+            Attribute::OAuth2EmailDomain,
+            Attribute::OAuth2AutoDiscovery,
+            Attribute::OAuth2LinkPolicy,
+            Attribute::OAuth2IdpInitiatedEnabled,
+            Attribute::OAuth2FederationId,
+            Attribute::Image,
+        ],
+        ..Default::default()
+    });
 
 /// The OAuth2 federation class for DL >= 1.11, registered in memory by
 /// `crate::schema::kubidm_schema_classes`. It adds the RFC 7662 introspection endpoint,

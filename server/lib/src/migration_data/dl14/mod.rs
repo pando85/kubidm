@@ -394,6 +394,15 @@ pub(crate) fn kubidm_builtin_access_control_profiles() -> Vec<EntryInitNew> {
     ]
 }
 
+/// Kubidm: the access control profile attributes that `idm_acp_acp_manage` grants on top
+/// of upstream, see [kubidm_patch_builtin_acp].
+pub(crate) const KUBIDM_ACP_MANAGE_EXTRA_ATTRS: [Attribute; 4] = [
+    Attribute::AcpRequireReauth,
+    Attribute::AcpReauthMaxAge,
+    Attribute::AcpTimeRestrictionStart,
+    Attribute::AcpTimeRestrictionEnd,
+];
+
 /// Kubidm extension level 3: outbound SCIM provisioning built-ins. Unlike
 /// [kubidm_builtin_entries], they are not installed by the domain migrations: a fresh
 /// database gets them from the extension migration, like every other database.
@@ -422,12 +431,28 @@ pub(crate) fn kubidm_scim_provisioning_access_control_profiles() -> Vec<EntryIni
 /// `QueryServerWriteTransaction::kubidm_migrate_builtin_acp_batch`), at every level that
 /// migrates through it, including 1.11 -> 1.12.
 ///
+/// - `idm_acp_acp_manage` also grants search, modify and create of the step-up and
+///   time restriction attributes `acp_require_reauth`, `acp_reauth_max_age`,
+///   `acp_time_restriction_start` and `acp_time_restriction_end` (extension level 2),
+///   which upstream never grants. The grant of `acp_receiver_pip_condition` that
+///   extension level 1 added was dropped at level 2 when the PIP framework was retired.
 /// - `idm_acp_acp_manage` does not target delegations (profiles with the
 ///   `access_control_target_delegated_scope` class): they are only granted and revoked
 ///   through `server::delegation`, which builds them from a template. Editing one through
 ///   the generic operations would change what it grants behind the template's back.
 pub(crate) fn kubidm_patch_builtin_acp(entry: &mut EntryInitNew) {
     if entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1) {
+        for attr in KUBIDM_ACP_MANAGE_EXTRA_ATTRS {
+            for grant in [
+                Attribute::AcpSearchAttr,
+                Attribute::AcpModifyRemovedAttr,
+                Attribute::AcpModifyPresentAttr,
+                Attribute::AcpCreateAttr,
+            ] {
+                entry.add_ava(grant, Value::new_iutf8n(attr.as_str()));
+            }
+        }
+
         if let Some(target) = entry
             .get_ava_single_protofilter(Attribute::AcpTargetScope)
             .cloned()

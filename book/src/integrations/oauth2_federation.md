@@ -76,6 +76,19 @@ When both `oauth2_jwks_uri` and `oauth2_token_introspect_endpoint` are set, the 
 the access token is introspected. Both must pass. A federation that only had an introspection endpoint and gains a
 `oauth2_jwks_uri` therefore also requires a valid `id_token` from then on.
 
+### Changes during a login
+
+A federation login takes a round trip through the IdP, which can last minutes. When the user comes back to the landing
+page, and at every following step, Kubidm checks again that the login is still allowed. The login is denied if, since it
+began:
+
+- the federation was deleted (or became invalid),
+- the account was deleted, or is no longer within its valid time (it expired or was disabled), or
+- the account's link to the federation was removed, or changed to another subject or federation.
+
+The `state` returned by the IdP must be the one Kubidm sent, and the `id_token` must carry the `nonce` of the login
+session and the federation's client id as audience. Otherwise the login is denied.
+
 ### Invalid federations
 
 An invalid federation is rejected when it is created or modified. A stored federation that is invalid (for example
@@ -128,12 +141,25 @@ The redirect URL to register at the IdP is `https://<your kubidm origin>/ui/logi
 
 ### Reserved attributes
 
-These attributes are stored but not used by the login flow. They are reserved for future features:
+These attributes are accepted and stored, but nothing uses them: they are not shown to users and have no effect on the
+login. They are reserved for future features. Setting them changes nothing, so do not rely on them (for example, an
+`oauth2_email_domain` does not route users of that domain to the federation, and an `oauth2_userinfo_endpoint` is never
+called):
 
 - `oauth2_email_domain`
 - `oauth2_display_name`
 - `oauth2_userinfo_endpoint`
 - `oauth2_federation_id`
+- `oauth2_link_local_account` (on the `oauth2_linked_account` class)
+
+These are reserved too, but setting them to a value that would enable an unimplemented feature is rejected (see
+[The model](#the-model)):
+
+| Attribute                      | Accepted values | Rejected                                         |
+| ------------------------------ | --------------- | ------------------------------------------------ |
+| `oauth2_link_policy`           | unset, `manual` | `auto`, `admin_approval`, any other value        |
+| `oauth2_auto_discovery`        | unset, `false`  | `true` (the discovery document is never fetched) |
+| `oauth2_idp_initiated_enabled` | unset, `false`  | `true` (every login starts at Kubidm)            |
 
 ## Linking an account
 

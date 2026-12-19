@@ -1,3 +1,4 @@
+use crate::prelude::*;
 use time::OffsetDateTime;
 
 /// Is an access control profile with this time restriction active at `now` (the
@@ -9,6 +10,22 @@ pub fn check_time_restriction(
     now: OffsetDateTime,
 ) -> bool {
     time_start.is_none_or(|start| now >= start) && time_end.is_none_or(|end| now < end)
+}
+
+/// Kubidm: does `ident` satisfy the `acp_reauth_max_age` of a profile at `now` (the
+/// transaction time)? Without a maximum age every session does. With one, the session must
+/// be privileged (read-write, as `acp_require_reauth` requires) and must have last
+/// authenticated, or re-authenticated, at most `max_age` seconds before `now`. Sessions
+/// that never verified the user interactively (API tokens) have no verification time and
+/// never satisfy it.
+pub fn check_reauth_max_age(max_age: Option<u32>, ident: &Identity, now: OffsetDateTime) -> bool {
+    let Some(max_age) = max_age else {
+        return true;
+    };
+    ident.access_scope() == AccessScope::ReadWrite
+        && ident
+            .last_verified_at()
+            .is_some_and(|verified| now - verified <= time::Duration::seconds(max_age.into()))
 }
 
 #[cfg(test)]
