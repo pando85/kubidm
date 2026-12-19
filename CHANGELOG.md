@@ -65,6 +65,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   upstream `dyngroup` class: members of `idm_dyngroup_admins` set the rule. Rules can't use secret attributes, and a
   dynamic group can't be nested into a built-in group. Kubidm extension level 5 installs `idm_dyngroup_admins` and
   `idm_acp_dyngroup_manage`. See `book/src/accounts/groups.md`
+- Approvers can list and read the approval requests they are an approver of (`kubidm approval request list` and `get`,
+  `GET /v1/approval/request`), including backup approvers once the request has escalated, with the member they decide
+  on. They see no other request. Other persons now get an empty list instead of HTTP 403. See
+  `book/src/access_control/approvals.md`
 
 ### Changed
 

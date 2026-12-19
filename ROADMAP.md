@@ -92,7 +92,7 @@ These are settled. Do not reopen them without the project owner.
 | Outbound SCIM: OAuth2 client-credentials auth to targets                                                                            | ⏳     |                                                    |
 | Outbound SCIM: e2e tests for dry-run and for retries against a failing target                                                       | ⏳     |                                                    |
 | Remove the unused `prctl` dependency from `server/daemon/Cargo.toml`                                                                | ⏳     |                                                    |
-| Open question: should approvers read requests assigned to them? (recommended: yes)                                                  | ⏳     |                                                    |
+| Open question: should approvers read requests assigned to them? (recommended: yes)                                                  | ✅     | [#683](https://github.com/pando85/kubidm/pull/683) |
 | Open question: should the OpenFGA adapter's deactivate delete only the tuples it wrote? (recommended: yes)                          | ✅     | [#682](https://github.com/pando85/kubidm/pull/682) |
 
 ## Won't do ❌
