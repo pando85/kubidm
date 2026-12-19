@@ -115,7 +115,7 @@ helm install kubidm "${CHART}" --namespace "${FRESH_NS}" --create-namespace \
     --set ldap.enabled=true \
     --wait --timeout "${TIMEOUT}"
 kubectl -n "${FRESH_NS}" get pods -o wide
-helm test kubidm --namespace "${FRESH_NS}" --logs --timeout 5m
+helm test kubidm --namespace "${FRESH_NS}" --timeout 5m
 
 # Probes hit /healthz and /readyz; check that the server serves them as the chart expects.
 port_forward "${FRESH_NS}" kubidm 18443
@@ -146,7 +146,7 @@ cert_after="$(kubectl -n "${FRESH_NS}" get secret kubidm-tls -o jsonpath='{.data
     echo "the self-signed certificate changed on upgrade" >&2
     exit 1
 }
-helm test kubidm --namespace "${FRESH_NS}" --logs --timeout 5m
+helm test kubidm --namespace "${FRESH_NS}" --timeout 5m
 log "fresh install: OK"
 
 # ---------------------------------------------------------------------------
@@ -315,7 +315,7 @@ helm install kubidm "${CHART}" --namespace "${MIGRATION_NS}" \
     -f "${WORK_DIR}/migration-values.yaml" \
     --wait --timeout "${TIMEOUT}"
 kubectl -n "${MIGRATION_NS}" get pods -o wide
-helm test kubidm --namespace "${MIGRATION_NS}" --logs --timeout 5m
+helm test kubidm --namespace "${MIGRATION_NS}" --timeout 5m
 
 log "verify the Kanidm data with the upstream CLI and the pre-migration password"
 echo '{}' >"${TOKENS}"
