@@ -155,8 +155,13 @@ pub const KUBIDM_EXTENSION_LEVEL_0: KubidmExtensionLevel = 0;
 /// extension of `idm_acp_acp_manage`.
 pub const KUBIDM_EXTENSION_LEVEL_1: KubidmExtensionLevel = 1;
 
+/// `idm_acp_acp_manage` also manages the step-up and time restriction attributes of
+/// access control profiles: `acp_require_reauth`, `acp_reauth_max_age`,
+/// `acp_time_restriction_start` and `acp_time_restriction_end`.
+pub const KUBIDM_EXTENSION_LEVEL_2: KubidmExtensionLevel = 2;
+
 /// The extension level this build migrates databases to.
-pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_1;
+pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_2;
 
 // The minimum supported domain functional level (for replication)
 pub const DOMAIN_MINIMUM_REPLICATION_LEVEL: DomainVersion = DOMAIN_TGT_LEVEL;

@@ -93,6 +93,12 @@ compiled target is `KUBIDM_EXTENSION_TGT_LEVEL` in
 - A missing marker means level 0: an upstream database, or one converted by a
   Kubidm build that predates the marker. Level 1 installs the initial fork
   built-ins and ACPs and extends the upstream ACPs that the fork depends on.
+  Level 2 lets `idm_acp_acp_manage` also manage the fork's step-up and time
+  restriction attributes of access control profiles (`acp_require_reauth`,
+  `acp_reauth_max_age`, `acp_time_restriction_start`,
+  `acp_time_restriction_end`). Both rewrite `idm_acp_acp_manage` from the
+  current built-in definition, so a database raised from level 0 to 2 applies
+  that rewrite twice, which is idempotent.
 - At startup, once the domain is at `DOMAIN_TGT_LEVEL`, every extension
   migration above the stored level runs in order in the startup transaction,
   and the marker advances after each one. Each migration is idempotent and must

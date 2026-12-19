@@ -394,6 +394,16 @@ pub(crate) fn kubidm_builtin_access_control_profiles() -> Vec<EntryInitNew> {
     ]
 }
 
+/// Kubidm: the access control profile attributes that `idm_acp_acp_manage` grants on top
+/// of upstream, see [kubidm_patch_builtin_acp].
+pub(crate) const KUBIDM_ACP_MANAGE_EXTRA_ATTRS: [Attribute; 5] = [
+    Attribute::AcpReceiverPipCondition,
+    Attribute::AcpRequireReauth,
+    Attribute::AcpReauthMaxAge,
+    Attribute::AcpTimeRestrictionStart,
+    Attribute::AcpTimeRestrictionEnd,
+];
+
 /// Kubidm: the fork's changes to upstream built-in access control profiles, applied to the
 /// shipped definition before it is migrated (see
 /// `QueryServerWriteTransaction::kubidm_migrate_builtin_acp_batch`), at every level that
@@ -401,21 +411,24 @@ pub(crate) fn kubidm_builtin_access_control_profiles() -> Vec<EntryInitNew> {
 ///
 /// - `idm_acp_acp_manage` also grants search, modify and create of
 ///   `acp_receiver_pip_condition`, so that access control admins can manage PIP
-///   conditions in band.
+///   conditions in band (extension level 1), and of the step-up and time restriction
+///   attributes `acp_require_reauth`, `acp_reauth_max_age`, `acp_time_restriction_start`
+///   and `acp_time_restriction_end` (extension level 2), which upstream never grants.
 /// - `idm_acp_acp_manage` does not target delegations (profiles with the
 ///   `access_control_target_delegated_scope` class): they are only granted and revoked
 ///   through `server::delegation`, which builds them from a template. Editing one through
 ///   the generic operations would change what it grants behind the template's back.
 pub(crate) fn kubidm_patch_builtin_acp(entry: &mut EntryInitNew) {
     if entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1) {
-        let attr = Attribute::AcpReceiverPipCondition.as_str();
-        for grant in [
-            Attribute::AcpSearchAttr,
-            Attribute::AcpModifyRemovedAttr,
-            Attribute::AcpModifyPresentAttr,
-            Attribute::AcpCreateAttr,
-        ] {
-            entry.add_ava(grant, Value::new_iutf8n(attr));
+        for attr in KUBIDM_ACP_MANAGE_EXTRA_ATTRS {
+            for grant in [
+                Attribute::AcpSearchAttr,
+                Attribute::AcpModifyRemovedAttr,
+                Attribute::AcpModifyPresentAttr,
+                Attribute::AcpCreateAttr,
+            ] {
+                entry.add_ava(grant, Value::new_iutf8n(attr.as_str()));
+            }
         }
 
         if let Some(target) = entry

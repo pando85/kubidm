@@ -390,6 +390,7 @@ impl QueryServerWriteTransaction<'_> {
         for level in (from_level + 1)..=KUBIDM_EXTENSION_TGT_LEVEL {
             match level {
                 KUBIDM_EXTENSION_LEVEL_1 => self.kubidm_migrate_extension_level_1()?,
+                KUBIDM_EXTENSION_LEVEL_2 => self.kubidm_migrate_extension_level_2()?,
                 _ => {
                     error!(
                         level,
@@ -446,20 +447,33 @@ impl QueryServerWriteTransaction<'_> {
             "kubidm extension level 1 - built-in access controls",
             migration_data::dl14::kubidm_builtin_access_control_profiles(),
         )?;
-        // Apply the one upstream ACP that Kubidm extends, without rewriting all upstream
-        // built-ins or user-defined profiles. Use the definition of the target domain
-        // level: an upstream sync that raises the target must switch this to the new
-        // level's migration data.
+        self.kubidm_migrate_acp_manage_extension(
+            "kubidm extension level 1 - access control management extension",
+        )?;
+        self.reload()
+    }
+
+    /// Level 2: `idm_acp_acp_manage` also manages the step-up and time restriction
+    /// attributes of access control profiles (see `kubidm_patch_builtin_acp`).
+    fn kubidm_migrate_extension_level_2(&mut self) -> Result<(), OperationError> {
+        self.kubidm_migrate_acp_manage_extension(
+            "kubidm extension level 2 - access control step-up and time restriction management",
+        )?;
+        self.reload()
+    }
+
+    /// Apply the one upstream ACP that Kubidm extends, `idm_acp_acp_manage`, with the
+    /// fork's extension of it, without rewriting all upstream built-ins or user-defined
+    /// profiles.
+    fn kubidm_migrate_acp_manage_extension(&mut self, msg: &str) -> Result<(), OperationError> {
+        // Use the definition of the target domain level: an upstream sync that raises the
+        // target must switch this to the new level's migration data.
         const { assert!(DOMAIN_TGT_LEVEL == DOMAIN_LEVEL_1_13) };
         let acps = migration_data::dl_1_13::phase_7_builtin_access_control_profiles()
             .into_iter()
             .filter(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1))
             .collect();
-        self.kubidm_migrate_builtin_acp_batch(
-            "kubidm extension level 1 - access control management extension",
-            acps,
-        )?;
-        self.reload()
+        self.kubidm_migrate_builtin_acp_batch(msg, acps)
     }
 
     /// Apply a domain migration `to_level`. Errors if `to_level` is not greater than or equal to
@@ -2750,13 +2764,23 @@ mod tests {
     }
 
     fn kubidm_acp_manage_extended(write_txn: &mut QueryServerWriteTransaction<'_>) -> bool {
-        write_txn
+        let acp = write_txn
             .internal_search_uuid(UUID_IDM_ACP_ACP_MANAGE_V1)
-            .expect("idm_acp_acp_manage missing")
-            .attribute_equality(
-                Attribute::AcpSearchAttr,
-                &PartialValue::new_iutf8(Attribute::AcpReceiverPipCondition.as_str()),
-            )
+            .expect("idm_acp_acp_manage missing");
+        crate::migration_data::dl14::KUBIDM_ACP_MANAGE_EXTRA_ATTRS
+            .iter()
+            .all(|attr| {
+                [
+                    Attribute::AcpSearchAttr,
+                    Attribute::AcpModifyRemovedAttr,
+                    Attribute::AcpModifyPresentAttr,
+                    Attribute::AcpCreateAttr,
+                ]
+                .into_iter()
+                .all(|grant| {
+                    acp.attribute_equality(grant, &PartialValue::new_iutf8(attr.as_str()))
+                })
+            })
     }
 
     /// Assert the complete extension state: the marker at the target level and every
@@ -2867,6 +2891,58 @@ mod tests {
             .expect("restart failed");
         let mut write_txn = server.write(ct + Duration::from_secs(4)).await.unwrap();
         kubidm_assert_extensions_complete(&mut write_txn);
+    }
+
+    /// A database at extension level 1 has an `idm_acp_acp_manage` that can not manage the
+    /// step-up and time restriction attributes of access control profiles. Start up
+    /// raises it to the target level, which adds them, and keeps the level 1 extension.
+    #[qs_test]
+    async fn test_kubidm_extension_level_1_to_2(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        let level_2_attrs = [
+            Attribute::AcpRequireReauth,
+            Attribute::AcpReauthMaxAge,
+            Attribute::AcpTimeRestrictionStart,
+            Attribute::AcpTimeRestrictionEnd,
+        ];
+        let mods = level_2_attrs
+            .iter()
+            .flat_map(|attr| {
+                [
+                    Attribute::AcpSearchAttr,
+                    Attribute::AcpModifyRemovedAttr,
+                    Attribute::AcpModifyPresentAttr,
+                    Attribute::AcpCreateAttr,
+                ]
+                .into_iter()
+                .map(|grant| Modify::Removed(grant, PartialValue::new_iutf8(attr.as_str())))
+            })
+            .collect();
+        write_txn
+            .internal_modify_uuid(UUID_IDM_ACP_ACP_MANAGE_V1, &ModifyList::new_list(mods))
+            .expect("failed to revert the level 2 extension");
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_1),
+                ),
+            )
+            .expect("failed to lower the marker");
+        assert!(!kubidm_acp_manage_extended(&mut write_txn));
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        assert_eq!(
+            write_txn.kubidm_extension_level(),
+            Ok(KUBIDM_EXTENSION_LEVEL_2)
+        );
     }
 
     /// A database converted before the marker existed has the fork built-ins but no
