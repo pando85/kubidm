@@ -316,6 +316,26 @@ pub enum GroupOpt {
         #[clap(value_parser = clap::builder::NonEmptyStringValueParser::new())]
         entry_managed_by: Option<String>,
     },
+    /// Create a rule-based (dynamic) group: its members are the entries that match the rule.
+    /// Members of idm_dyngroup_admins may do this.
+    #[clap(name = "create-dynamic")]
+    CreateDynamic {
+        /// The name of the group
+        name: String,
+        /// The rule, a JSON filter such as '{"eq":["class","person"]}'
+        rule: String,
+        /// Optional name/spn of a group that have entry manager rights over this group.
+        #[clap(value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        entry_managed_by: Option<String>,
+    },
+    /// Replace the rule of a rule-based (dynamic) group
+    #[clap(name = "set-rule")]
+    SetRule {
+        /// The name of the group
+        name: String,
+        /// The rule, a JSON filter such as '{"eq":["class","person"]}'
+        rule: String,
+    },
     /// Delete a group
     #[clap(name = "delete")]
     Delete(Named),

@@ -1,9 +1,12 @@
 use crate::{ClientError, KubidmClient};
 use kubidm_proto::constants::{
-    ATTR_CLASS, ATTR_MAX_GRANT_DURATION, ATTR_UUID, ENTRYCLASS_GROUP, ENTRYCLASS_TIME_BOUNDED_GRANT,
+    ATTR_CLASS, ATTR_DYNGROUP_FILTER, ATTR_ENTRY_MANAGED_BY, ATTR_MAX_GRANT_DURATION, ATTR_NAME,
+    ATTR_UUID, ENTRYCLASS_DYN_GROUP, ENTRYCLASS_GROUP, ENTRYCLASS_OBJECT,
+    ENTRYCLASS_TIME_BOUNDED_GRANT,
 };
 use kubidm_proto::internal::{Filter, Modify, ModifyList};
 use kubidm_proto::v1::{Entry, TimeBoundedMemberGrant, TimeBoundedMemberGrantRequest};
+use std::collections::BTreeMap;
 use time::OffsetDateTime;
 
 impl KubidmClient {
@@ -280,5 +283,42 @@ impl KubidmClient {
     ) -> Result<Vec<TimeBoundedMemberGrant>, ClientError> {
         self.perform_get_request(&format!("/v1/group/{id}/_time_bounded_member"))
             .await
+    }
+
+    /// Kubidm: create a rule-based (dynamic) group. `rule` is a JSON filter, for example
+    /// `{"eq":["class","person"]}`. Members of `idm_dyngroup_admins` may do this.
+    pub async fn idm_group_create_dynamic(
+        &self,
+        name: &str,
+        rule: &str,
+        entry_managed_by: Option<&str>,
+    ) -> Result<(), ClientError> {
+        let mut attrs = BTreeMap::new();
+        attrs.insert(
+            ATTR_CLASS.to_string(),
+            vec![
+                ENTRYCLASS_OBJECT.to_string(),
+                ENTRYCLASS_GROUP.to_string(),
+                ENTRYCLASS_DYN_GROUP.to_string(),
+            ],
+        );
+        attrs.insert(ATTR_NAME.to_string(), vec![name.to_string()]);
+        attrs.insert(ATTR_DYNGROUP_FILTER.to_string(), vec![rule.to_string()]);
+        if let Some(entry_manager) = entry_managed_by {
+            attrs.insert(
+                ATTR_ENTRY_MANAGED_BY.to_string(),
+                vec![entry_manager.to_string()],
+            );
+        }
+        self.create(vec![Entry { attrs }]).await
+    }
+
+    /// Kubidm: replace the rule of a rule-based (dynamic) group.
+    pub async fn idm_group_set_rule(&self, id: &str, rule: &str) -> Result<(), ClientError> {
+        self.perform_put_request(
+            &format!("/v1/group/{id}/_attr/{ATTR_DYNGROUP_FILTER}"),
+            &[rule],
+        )
+        .await
     }
 }

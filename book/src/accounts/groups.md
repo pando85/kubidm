@@ -45,6 +45,44 @@ memberof: group_1@localhost
 name: nest_example
 ```
 
+## Rule-Based (Dynamic) Groups
+
+A dynamic group gets its members from a rule instead of a member list. Every entry that matches the rule is a member,
+and membership follows changes to the directory as they are written. A dynamic group can be used everywhere a group can:
+access control receivers, OAuth2 scope and claim maps, account policy, and `memberof` in LDAP and in tokens.
+
+Members of `idm_dyngroup_admins` can create, change and delete dynamic groups. `idm_admins` is a member by default. The
+group is high privilege, because a rule decides who is in a group.
+
+The rule is a JSON filter. A filter is one of `{"eq":["attr","value"]}`, `{"cnt":["attr","value"]}` (contains),
+`{"pres":"attr"}` (present), `{"and":[...]}`, `{"or":[...]}` or `{"andnot":{...}}`.
+
+```bash
+kubidm group create-dynamic engineering '{"eq":["memberof","engineering_staff"]}' --name idm_admin
+kubidm group set-rule engineering '{"and":[{"eq":["class","person"]},{"pres":"mail"}]}' --name idm_admin
+kubidm group get engineering --name idm_admin
+kubidm group delete engineering --name idm_admin
+```
+
+The members are listed in the `dynmember` attribute of the group.
+
+Safety rules:
+
+- A rule may only use these attributes: `class`, `name`, `spn`, `uuid`, `displayname`, `description`, `mail`,
+  `memberof`, `directmemberof`, `gidnumber`, `loginshell`, `account_expire`, `account_valid_from` and
+  `entry_managed_by`, plus attributes from schema you added. Credentials, sessions and secrets can't be used.
+- Members come only from the rule: `member` can't be set on a dynamic group.
+- A dynamic group can't be a member of a built-in group, directly or through nested groups. A rule can never grant a
+  built-in privilege such as `idm_admins`. Nest it into groups you created, and use those groups in your own access
+  controls.
+- A domain can hold at most 100 dynamic groups. Every write re-evaluates the rules, so prefer indexed attributes such as
+  `class`, `name` and `memberof`.
+- Built-in dynamic groups such as `idm_all_persons` can't be changed or deleted.
+- A group can't change between ordinary and dynamic. Create a new group instead.
+
+Group administrators and the entry manager of a dynamic group can rename, describe or delete it like any other group,
+but only `idm_dyngroup_admins` can set its rule.
+
 ## Delegated Administration
 
 Kubidm supports delegated administration though the "entry managed by" field. This allows specifying a group or user

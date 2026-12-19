@@ -393,6 +393,7 @@ impl QueryServerWriteTransaction<'_> {
                 KUBIDM_EXTENSION_LEVEL_2 => self.kubidm_migrate_extension_level_2()?,
                 KUBIDM_EXTENSION_LEVEL_3 => self.kubidm_migrate_extension_level_3()?,
                 KUBIDM_EXTENSION_LEVEL_4 => self.kubidm_migrate_extension_level_4()?,
+                KUBIDM_EXTENSION_LEVEL_5 => self.kubidm_migrate_extension_level_5()?,
                 _ => {
                     error!(
                         level,
@@ -587,6 +588,21 @@ impl QueryServerWriteTransaction<'_> {
         self.kubidm_migrate_builtin_acp_batch(
             "kubidm extension level 4 - sign-in policy access controls",
             migration_data::dl14::kubidm_extension_level_4_access_control_profiles(),
+        )?;
+        self.reload()
+    }
+
+    /// Kubidm extension level 5: administrator-managed rule-based (dynamic) groups.
+    /// Installs `idm_dyngroup_admins`, adds it to `idm_high_privilege`, and installs the
+    /// access control profile that lets it manage dynamic groups. Idempotent.
+    fn kubidm_migrate_extension_level_5(&mut self) -> Result<(), OperationError> {
+        self.internal_migrate_or_create_batch(
+            "kubidm extension level 5 - dynamic group administrators",
+            migration_data::dl14::kubidm_extension_level_5_entries()?,
+        )?;
+        self.kubidm_migrate_builtin_acp_batch(
+            "kubidm extension level 5 - dynamic group access controls",
+            migration_data::dl14::kubidm_extension_level_5_access_control_profiles(),
         )?;
         self.reload()
     }
@@ -2860,6 +2876,13 @@ mod tests {
             )
             .chain(crate::migration_data::dl14::kubidm_scim_provisioning_access_control_profiles())
             .chain(crate::migration_data::dl14::kubidm_extension_level_4_access_control_profiles())
+            // The profile before its receiver group: purging the group first would leave
+            // the profile without a receiver.
+            .chain(crate::migration_data::dl14::kubidm_extension_level_5_access_control_profiles())
+            .chain(
+                crate::migration_data::dl14::kubidm_extension_level_5_entries()
+                    .expect("failed to build the kubidm extension level 5 entries"),
+            )
             .filter_map(|entry| entry.get_uuid())
             .filter(|uuid| *uuid != UUID_IDM_HIGH_PRIVILEGE)
             .collect()
@@ -2951,6 +2974,10 @@ mod tests {
         assert!(high_privilege.attribute_equality(
             Attribute::Member,
             &PartialValue::Refer(UUID_IDM_SCIM_PROVISIONING_ADMINS)
+        ));
+        assert!(high_privilege.attribute_equality(
+            Attribute::Member,
+            &PartialValue::Refer(UUID_IDM_DYNGROUP_ADMINS)
         ));
         assert!(kubidm_acp_manage_extended(write_txn));
         assert!(kubidm_pip_grants_absent(write_txn));
@@ -3397,6 +3424,54 @@ mod tests {
             .get_search()
             .iter()
             .any(|acs| acs.acp.uuid() == UUID_IDM_ACP_SIGN_IN_POLICY_MANAGE));
+    }
+
+    /// Upgrade from extension level 4: level 5 installs the dynamic group administrators
+    /// (in `idm_high_privilege`) and their access control profile.
+    #[qs_test]
+    async fn test_kubidm_extension_level_5_from_level_4(server: &QueryServer) {
+        // A level 4 database has neither the group nor the profile.
+        let ct = kubidm_purge_entries(
+            server,
+            duration_from_epoch_now(),
+            &[UUID_IDM_ACP_DYNGROUP_MANAGE, UUID_IDM_DYNGROUP_ADMINS],
+        )
+        .await;
+
+        let mut write_txn = server.write(ct).await.unwrap();
+        let high_privilege = write_txn
+            .internal_search_uuid(UUID_IDM_HIGH_PRIVILEGE)
+            .expect("idm_high_privilege missing");
+        assert!(!high_privilege.attribute_equality(
+            Attribute::Member,
+            &PartialValue::Refer(UUID_IDM_DYNGROUP_ADMINS)
+        ));
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_4),
+                ),
+            )
+            .expect("failed to lower the marker");
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        let admins = write_txn
+            .internal_search_uuid(UUID_IDM_DYNGROUP_ADMINS)
+            .expect("dynamic group administrators missing");
+        assert!(admins.attribute_equality(Attribute::Member, &PartialValue::Refer(UUID_IDM_ADMINS)));
+        assert!(write_txn
+            .get_accesscontrols()
+            .get_create()
+            .iter()
+            .any(|acs| acs.acp.uuid() == UUID_IDM_ACP_DYNGROUP_MANAGE));
     }
 
     /// The parser refuses a profile that still has a retired PIP condition (say, one
