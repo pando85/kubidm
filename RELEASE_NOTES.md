@@ -26,7 +26,7 @@ GitHub releases are marked as pre-releases.
 We value your feedback! First, please see our [code of conduct]. If you have questions please join our
 [gitter community channel] or open a [GitHub discussion]. Bugs and feature requests go to the [issue tracker].
 
-## 2026-12-19 - Kubidm 1.13.0-rc.1
+## 2026-12-20 - Kubidm 1.13.0-rc.1
 
 This is the first Kubidm release candidate and the first Kubidm release that is a supported drop-in replacement for an
 existing Kanidm deployment. It is based on the upstream Kanidm 1.13 development series. It is a pre-release: pin
