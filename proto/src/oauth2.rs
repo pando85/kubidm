@@ -128,6 +128,9 @@ pub struct AuthorisationRequestOidc {
     pub id_token_hint: Option<String>,
     pub login_hint: Option<String>,
     pub acr: Option<String>,
+    /// RFC 9470 / OIDC Core 1.0 §3.1.2.1: the requested authentication context classes,
+    /// space separated, in order of preference.
+    pub acr_values: Option<String>,
 }
 
 /// In response to an Authorisation request, the user may be prompted to consent to the

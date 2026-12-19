@@ -1289,8 +1289,14 @@ impl QueryServerReadV1 {
             })
             .ok();
 
-        // Now we can send to the idm server for authorisation checking.
-        idms_prox_read.check_oauth2_authorisation(ident.as_ref(), &auth_req, &auth_req_ctx, ct)
+        // Now we can send to the idm server for authorisation checking. Kubidm: including
+        // the client's sign-in policies.
+        idms_prox_read.kubidm_check_oauth2_authorisation(
+            ident.as_ref(),
+            &auth_req,
+            &auth_req_ctx,
+            ct,
+        )
     }
 
     #[instrument(

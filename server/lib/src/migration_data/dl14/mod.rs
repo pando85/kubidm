@@ -426,6 +426,12 @@ pub(crate) const KUBIDM_ACP_MANAGE_EXTRA_ATTRS: [Attribute; 4] = [
     Attribute::AcpTimeRestrictionEnd,
 ];
 
+/// Kubidm extension level 4: the access control profile for the per-client sign-in
+/// policies (`idm::signin_policy`).
+pub(crate) fn kubidm_extension_level_4_access_control_profiles() -> Vec<EntryInitNew> {
+    vec![IDM_ACP_SIGN_IN_POLICY_MANAGE.clone().into()]
+}
+
 /// Kubidm: the fork's changes to upstream built-in access control profiles, applied to the
 /// shipped definition before it is migrated (see
 /// `QueryServerWriteTransaction::kubidm_migrate_builtin_acp_batch`), at every level that

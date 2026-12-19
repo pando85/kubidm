@@ -38,6 +38,7 @@ mod schema;
 mod scim_target;
 mod serviceaccount;
 mod session;
+mod sign_in_policy;
 mod synch;
 mod system_config;
 mod webauthn;

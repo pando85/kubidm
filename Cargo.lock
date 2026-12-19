@@ -4730,6 +4730,7 @@ dependencies = [
  "base64urlsafedata",
  "bitflags 2.13.2",
  "chrono",
+ "cidr",
  "compact_jwt",
  "concread",
  "crypto-glue",

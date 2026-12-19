@@ -200,6 +200,13 @@ pub enum Attribute {
     Scope,
     SendAfter,
     SentAt,
+    SignInPolicyClient,
+    SignInPolicyCredentialTypeMinimum,
+    SignInPolicyGroup,
+    SignInPolicyMaxAuthAge,
+    SignInPolicyReportOnly,
+    SignInPolicySourceCidr,
+    SignInPolicyTimeWindow,
     SourceUuid,
     Spn,
     /// An LDAP-compatible sshpublickey
@@ -537,6 +544,15 @@ impl Attribute {
             Attribute::SendAfter => ATTR_SEND_AFTER,
             Attribute::SentAt => ATTR_SENT_AT,
             Attribute::SourceUuid => ATTR_SOURCE_UUID,
+            Attribute::SignInPolicyClient => ATTR_SIGN_IN_POLICY_CLIENT,
+            Attribute::SignInPolicyCredentialTypeMinimum => {
+                ATTR_SIGN_IN_POLICY_CREDENTIAL_TYPE_MINIMUM
+            }
+            Attribute::SignInPolicyGroup => ATTR_SIGN_IN_POLICY_GROUP,
+            Attribute::SignInPolicyMaxAuthAge => ATTR_SIGN_IN_POLICY_MAX_AUTH_AGE,
+            Attribute::SignInPolicyReportOnly => ATTR_SIGN_IN_POLICY_REPORT_ONLY,
+            Attribute::SignInPolicySourceCidr => ATTR_SIGN_IN_POLICY_SOURCE_CIDR,
+            Attribute::SignInPolicyTimeWindow => ATTR_SIGN_IN_POLICY_TIME_WINDOW,
             Attribute::Spn => ATTR_SPN,
             Attribute::SshPublicKey => ATTR_SSH_PUBLICKEY,
             Attribute::SudoHost => ATTR_SUDOHOST,
@@ -822,6 +838,15 @@ impl Attribute {
             ATTR_SENT_AT => Attribute::SentAt,
             ATTR_SCOPE => Attribute::Scope,
             ATTR_SOURCE_UUID => Attribute::SourceUuid,
+            ATTR_SIGN_IN_POLICY_CLIENT => Attribute::SignInPolicyClient,
+            ATTR_SIGN_IN_POLICY_CREDENTIAL_TYPE_MINIMUM => {
+                Attribute::SignInPolicyCredentialTypeMinimum
+            }
+            ATTR_SIGN_IN_POLICY_GROUP => Attribute::SignInPolicyGroup,
+            ATTR_SIGN_IN_POLICY_MAX_AUTH_AGE => Attribute::SignInPolicyMaxAuthAge,
+            ATTR_SIGN_IN_POLICY_REPORT_ONLY => Attribute::SignInPolicyReportOnly,
+            ATTR_SIGN_IN_POLICY_SOURCE_CIDR => Attribute::SignInPolicySourceCidr,
+            ATTR_SIGN_IN_POLICY_TIME_WINDOW => Attribute::SignInPolicyTimeWindow,
             ATTR_SPN => Attribute::Spn,
             ATTR_LDAP_SSHPUBLICKEY => Attribute::LdapSshPublicKey,
             ATTR_SUDOHOST => Attribute::SudoHost,
