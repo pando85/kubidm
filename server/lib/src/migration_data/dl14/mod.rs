@@ -430,7 +430,6 @@ pub(crate) fn kubidm_patch_builtin_acp(entry: &mut EntryInitNew) {
             }
         }
 
-
         if let Some(target) = entry
             .get_ava_single_protofilter(Attribute::AcpTargetScope)
             .cloned()

@@ -453,15 +453,6 @@ impl QueryServerWriteTransaction<'_> {
         self.reload()
     }
 
-    /// Level 2: `idm_acp_acp_manage` also manages the step-up and time restriction
-    /// attributes of access control profiles (see `kubidm_patch_builtin_acp`).
-    fn kubidm_migrate_extension_level_2(&mut self) -> Result<(), OperationError> {
-        self.kubidm_migrate_acp_manage_extension(
-            "kubidm extension level 2 - access control step-up and time restriction management",
-        )?;
-        self.reload()
-    }
-
     /// Apply the one upstream ACP that Kubidm extends, `idm_acp_acp_manage`, with the
     /// fork's extension of it, without rewriting all upstream built-ins or user-defined
     /// profiles.
@@ -476,8 +467,10 @@ impl QueryServerWriteTransaction<'_> {
         self.kubidm_migrate_builtin_acp_batch(msg, acps)
     }
 
-    /// Kubidm extension level 2: the policy engine rework.
+    /// Kubidm extension level 2: the policy engine rework and step-up/time restriction management.
     ///
+    /// - `idm_acp_acp_manage` also manages the step-up and time restriction attributes
+    ///   of access control profiles (see `kubidm_patch_builtin_acp`).
     /// - The Policy Information Point framework is removed. A profile with an
     ///   `acp_receiver_pip_condition` only granted access to receivers whose external
     ///   attributes matched; without PIP no receiver can match, so it is disabled (it
@@ -489,6 +482,12 @@ impl QueryServerWriteTransaction<'_> {
     /// Idempotent, and a no-op on a database without PIP data (a fresh one, or one
     /// converted from upstream Kanidm).
     fn kubidm_migrate_extension_level_2(&mut self) -> Result<(), OperationError> {
+        // First, extend idm_acp_acp_manage to manage step-up and time restriction attributes
+        self.kubidm_migrate_acp_manage_extension(
+            "kubidm extension level 2 - access control step-up and time restriction management",
+        )?;
+
+        // Then, handle PIP framework removal
         let retired = Attribute::AcpReceiverPipCondition;
 
         let with_condition = filter!(f_pres(retired.clone()));
