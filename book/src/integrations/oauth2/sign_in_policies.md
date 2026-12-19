@@ -108,3 +108,13 @@ refused.
 - The device authorisation grant is not available in Kubidm builds; sign-in policies will deny it by default when it is.
 - Requiring specific authenticators is done through the account policy's attestation list together with
   `attested_passkey`, not per sign-in policy.
+- Service account tokens obtained through the RFC 8693 token exchange grant are not evaluated against sign-in policies.
+
+## Source networks behind a reverse proxy
+
+`source-cidr` is checked against the client address the server trusts. Behind a reverse proxy, list every proxy in
+`http_client_address_info` (`x-forward-for`): the server reads `X-Forwarded-For` from the right, skips the listed
+proxies, and uses the first address that is not one of them. Addresses further left were sent by the client and are
+ignored. A proxy chain with an unlisted hop makes that hop the client address. The legacy `trust_x_forward_for = true`
+setting trusts `X-Forwarded-For` from every source, so any client that reaches the server directly can choose its
+address; do not combine it with `source-cidr`.

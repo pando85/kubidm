@@ -93,6 +93,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- HTTPS client address behind a reverse proxy: `X-Forwarded-For` from a trusted proxy is now read from the right,
+  skipping the configured proxies, so addresses the client prepends are ignored. Sign-in policy `source-cidr` relies on
+  this address. List every proxy of a chain in `x-forward-for`
 - Helm chart: top-level keys in `config.extra` were rendered inside the `[online_backup]` table, where the server
   ignored them; `config.extra` now comes before `[online_backup]`
 - Regenerated Cargo.lock to resolve transient CI artifact update failures
