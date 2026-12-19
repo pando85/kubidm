@@ -86,7 +86,7 @@ How Kubidm compares with upstream Kanidm 1.12, the project it is forked from.
 | **Deployment**                                                                            |        |        |
 | Drop-in upgrade from Kanidm 1.12: swap the container image, keep your data and config     |   ✅   |   —    |
 | Helm chart for Kubernetes                                                                 |   ✅   |   ❌   |
-| Multi-arch container images (amd64 and arm64)                                             |   🛠️   |   ✅   |
+| Multi-arch container images (amd64 and arm64)                                             |   ✅   |   ✅   |
 
 No SAML, by design: Kubidm is OpenID Connect only.
 
