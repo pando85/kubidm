@@ -29,19 +29,19 @@ These are settled. Do not reopen them without the project owner.
 | Fix replication auto-refresh domain race                                                 | ✅     | [#657](https://github.com/pando85/kubidm/pull/657)                                                                         |
 | Kaniop full e2e on Kubidm: 27/27 jobs, including the in-place upgrade from Kanidm 1.12.4 | ✅     | [pando85/kaniop#1317](https://github.com/pando85/kaniop/pull/1317) (kept open and unmerged on purpose by the Kaniop owner) |
 
-## Phase 1: verify the fork's existing features 🔄
+## Phase 1: verify the fork's existing features ✅
 
-| Item                                                 | Status | PR                                                 |
-| ---------------------------------------------------- | ------ | -------------------------------------------------- |
-| Time-bounded, ACP and step-up tests, plus expiry fix | ✅     | [#664](https://github.com/pando85/kubidm/pull/664) |
-| Delegation and approval                              | 🔄     | [#659](https://github.com/pando85/kubidm/pull/659) |
-| Backup, PITR and S3                                  | 🔄     | [#662](https://github.com/pando85/kubidm/pull/662) |
-| Maintenance and DB health                            | 🔄     | [#660](https://github.com/pando85/kubidm/pull/660) |
-| Replication health e2e                               | 🔄     | [#663](https://github.com/pando85/kubidm/pull/663) |
-| Federation and credential status                     | 🔄     | [#661](https://github.com/pando85/kubidm/pull/661) |
-| Helm chart tests and kind job                        | 🔄     | [#658](https://github.com/pando85/kubidm/pull/658) |
+| Item                                                                                        | Status | PR                                                                                                     |
+| ------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------ |
+| Time-bounded, ACP and step-up tests, plus expiry fix                                        | ✅     | [#664](https://github.com/pando85/kubidm/pull/664)                                                     |
+| Delegation and approval                                                                     | ✅     | [#659](https://github.com/pando85/kubidm/pull/659)                                                     |
+| Backup, PITR and S3; restore exit code 4 when the WAL archive is not updated                | ✅     | [#662](https://github.com/pando85/kubidm/pull/662), [#678](https://github.com/pando85/kubidm/pull/678) |
+| Maintenance and DB health (#660 was superseded by #663, which already contained its commit) | ✅     | [#663](https://github.com/pando85/kubidm/pull/663)                                                     |
+| Replication health e2e                                                                      | ✅     | [#663](https://github.com/pando85/kubidm/pull/663)                                                     |
+| Federation and credential status                                                            | ✅     | [#661](https://github.com/pando85/kubidm/pull/661)                                                     |
+| Helm chart tests and kind job                                                               | ✅     | [#658](https://github.com/pando85/kubidm/pull/658)                                                     |
 
-## Phase 2: policy simplification 🔄
+## Phase 2: policy simplification ✅
 
 | Item                                                                                                                                     | Status | PR                                                 |
 | ---------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
@@ -72,15 +72,28 @@ These are settled. Do not reopen them without the project owner.
 
 ## Operations backlog ⏳
 
-| Item                                                         | Status | PR |
-| ------------------------------------------------------------ | ------ | -- |
-| arm64 kubidmd and tools images                               | ⏳     |    |
-| Renovate tracking for the upstream kanidm/\* test image tags | ⏳     |    |
-| systemd VM swap test                                         | ⏳     |    |
-| Debian bookworm packages                                     | ⏳     |    |
-| Tag v1.13.0 only after upstream 1.13.0 final                 | ⏳     |    |
-| Merge upstream sync PRs within 48 h                          | ⏳     |    |
-| Decide whether the helm-kind CI job becomes required         | ⏳     |    |
+| Item                                                                                                                                | Status | PR                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
+| arm64 kubidmd and tools images                                                                                                      | ⏳     |                                                    |
+| Renovate tracking for the upstream kanidm/\* test image tags                                                                        | ⏳     |                                                    |
+| systemd VM swap test                                                                                                                | ⏳     |                                                    |
+| Debian bookworm packages                                                                                                            | ⏳     |                                                    |
+| Tag v1.13.0 only after upstream 1.13.0 final                                                                                        | ⏳     |                                                    |
+| Merge upstream sync PRs within 48 h                                                                                                 | ⏳     |                                                    |
+| Decide whether the helm-kind CI job becomes required                                                                                | ⏳     |                                                    |
+| CI: master pushes cancelled each other's runs; they no longer do (#680). Still open: skip heavy workflows on docs-only changes      | 🔄     | [#680](https://github.com/pando85/kubidm/pull/680) |
+| Writes refused during maintenance return 500; they should return 503                                                                | ⏳     |                                                    |
+| Casing mismatch: `/readyz` says `Fenced` but `/maintenance` says `fenced`                                                           | ⏳     |                                                    |
+| Flaky test `backup_observability_test::test_metrics_survive_a_restart`: timestamp off by about 1.3 s under load                     | ⏳     |                                                    |
+| Flaky test `replication_health_test::test_replication_health_end_to_end`: on beta, b stayed in `refresh_required` past the deadline | ⏳     |                                                    |
+| Shared `CARGO_TARGET_DIR`: build-script output keeps paths of deleted worktrees (workaround: touch `build.rs`)                      | ⏳     |                                                    |
+| PITR: recovery across a key-rotation window that needs more than one key                                                            | ⏳     |                                                    |
+| PITR: error mapping when a restore cannot decrypt the base backup                                                                   | ⏳     |                                                    |
+| Outbound SCIM: OAuth2 client-credentials auth to targets                                                                            | ⏳     |                                                    |
+| Outbound SCIM: e2e tests for dry-run and for retries against a failing target                                                       | ⏳     |                                                    |
+| Remove the unused `prctl` dependency from `server/daemon/Cargo.toml`                                                                | ⏳     |                                                    |
+| Open question: should approvers read requests assigned to them? (recommended: yes)                                                  | ⏳     |                                                    |
+| Open question: should the OpenFGA adapter's deactivate delete only the tuples it wrote? (recommended: yes)                          | ⏳     |                                                    |
 
 ## Won't do ❌
 

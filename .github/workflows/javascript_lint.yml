@@ -3,9 +3,11 @@ name: Javascript Linting
 "on":
   - push
   - pull_request
+# PR and branch runs cancel superseded runs. Each master run gets its own group, so master
+# pushes never cancel or replace each other's runs.
 concurrency:
-  group: javascript-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: javascript-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 jobs:
   javascript_lint:
     runs-on: ubuntu-latest

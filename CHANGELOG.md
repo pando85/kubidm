@@ -74,8 +74,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   `ghcr.io/pando85/{kubidmd,kubidm-tools,radius}`
 - Release notes now cover Kubidm only and refer to upstream for Kanidm history
 - `kubidmd database restore`, `restore-s3` and `recover` exit with code 4, not 2, when they restored the database but
-  the server records the abandoned history (the WAL archive could not be updated). Code 2 stays clap's usage error,
-  as in `kanidmd`, so automation can tell a restored database from a command line that changed nothing
+  the server records the abandoned history (the WAL archive could not be updated). Code 2 stays clap's usage error, as
+  in `kanidmd`, so automation can tell a restored database from a command line that changed nothing
 
 ### Removed
 
@@ -89,7 +89,6 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 - Helm chart: top-level keys in `config.extra` were rendered inside the `[online_backup]` table, where the server
   ignored them; `config.extra` now comes before `[online_backup]`
-- Helm chart: `.helmignore` dropped `templates/tests/`, so the packaged chart had no `helm test` pod
 - Regenerated Cargo.lock to resolve transient CI artifact update failures
 - Replication: an automatic refresh is only taken from the supplier configured with `automatic_refresh` that required
   it. A fresh replica could be refreshed from another fresh replica, in another domain, and the domain mismatch guard

@@ -15,9 +15,11 @@ name: Kanidm image swap
 permissions:
   contents: read
 
+# PR and branch runs cancel superseded runs. Each master run gets its own group, so master
+# pushes never cancel or replace each other's runs.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   build:

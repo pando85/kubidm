@@ -16,9 +16,11 @@ name: Container - Kubidm
 permissions:
   contents: read
 
+# PR and branch runs cancel superseded runs. Master runs are queued, never cancelled in
+# progress, so an older run cannot publish after a newer one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   # Do not rename: "Build kubidm Docker image" is a required status check.

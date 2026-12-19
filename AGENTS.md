@@ -236,6 +236,9 @@ Debian unix package drop-in test `scripts/test-unix-drop-in.sh`).
 - Merge locally verified PRs one at a time; before each merge, re-check that the head still merges cleanly with current
   master.
 - After a merge, delete the PR branch and any local worktree or build directory it used.
+- The local verification also runs `scripts/check_rebrand.sh` and `scripts/check_forbidden_patterns.sh`.
+- After a burst of admin merges, freeze merges until one master head has "Linux Build and Test" (`rust_build` with
+  S3/OpenFGA), "Kanidm storage compatibility" and "Kanidm image swap" all green. Fix any failure forward first.
 
 ## Common Pitfalls
 
