@@ -4746,7 +4746,6 @@ dependencies = [
  "kubidm_lib_crypto",
  "kubidm_proto",
  "kubidmd_lib_macros",
- "ldap3_client",
  "ldap3_proto",
  "lodepng",
  "nonempty",

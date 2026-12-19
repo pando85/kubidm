@@ -396,8 +396,7 @@ pub(crate) fn kubidm_builtin_access_control_profiles() -> Vec<EntryInitNew> {
 
 /// Kubidm: the access control profile attributes that `idm_acp_acp_manage` grants on top
 /// of upstream, see [kubidm_patch_builtin_acp].
-pub(crate) const KUBIDM_ACP_MANAGE_EXTRA_ATTRS: [Attribute; 5] = [
-    Attribute::AcpReceiverPipCondition,
+pub(crate) const KUBIDM_ACP_MANAGE_EXTRA_ATTRS: [Attribute; 4] = [
     Attribute::AcpRequireReauth,
     Attribute::AcpReauthMaxAge,
     Attribute::AcpTimeRestrictionStart,
@@ -409,11 +408,11 @@ pub(crate) const KUBIDM_ACP_MANAGE_EXTRA_ATTRS: [Attribute; 5] = [
 /// `QueryServerWriteTransaction::kubidm_migrate_builtin_acp_batch`), at every level that
 /// migrates through it, including 1.11 -> 1.12.
 ///
-/// - `idm_acp_acp_manage` also grants search, modify and create of
-///   `acp_receiver_pip_condition`, so that access control admins can manage PIP
-///   conditions in band (extension level 1), and of the step-up and time restriction
-///   attributes `acp_require_reauth`, `acp_reauth_max_age`, `acp_time_restriction_start`
-///   and `acp_time_restriction_end` (extension level 2), which upstream never grants.
+/// - `idm_acp_acp_manage` also grants search, modify and create of the step-up and
+///   time restriction attributes `acp_require_reauth`, `acp_reauth_max_age`,
+///   `acp_time_restriction_start` and `acp_time_restriction_end` (extension level 2),
+///   which upstream never grants. The grant of `acp_receiver_pip_condition` that
+///   extension level 1 added was dropped at level 2 when the PIP framework was retired.
 /// - `idm_acp_acp_manage` does not target delegations (profiles with the
 ///   `access_control_target_delegated_scope` class): they are only granted and revoked
 ///   through `server::delegation`, which builds them from a template. Editing one through
@@ -430,6 +429,7 @@ pub(crate) fn kubidm_patch_builtin_acp(entry: &mut EntryInitNew) {
                 entry.add_ava(grant, Value::new_iutf8n(attr.as_str()));
             }
         }
+
 
         if let Some(target) = entry
             .get_ava_single_protofilter(Attribute::AcpTargetScope)

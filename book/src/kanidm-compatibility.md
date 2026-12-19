@@ -22,6 +22,9 @@ below DYNAMIC_RANGE_MINIMUM_UUID (not an upstream-reserved namespace):
 
 The allocation registry is scripts/kubidm-uuid-registry.json. Add entries when
 allocating identifiers; never recycle or change an existing value after release.
+When a fork identifier is retired, keep its entry and replace the value with
+`{"uuid": "...", "retired": "<why and when>"}`; the guard refuses to change,
+drop or reactivate an entry that was retired.
 An upstream collision is a release blocker, not permission to renumber upstream.
 The CI compares against the actual merged upstream commit and fails on duplicate,
 missing, reassigned or unregistered constants. Preserve the upstream merge parent.
