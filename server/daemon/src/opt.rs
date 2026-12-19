@@ -88,6 +88,21 @@ struct VerifyS3Opt {
     level: VerifyBackupLevel,
 }
 
+/// Check that `cid` is a CID as the server prints it, `<nanoseconds>-<server uuid>`, so that
+/// a malformed `--target-cid` is a usage error refused before anything runs. The recovery
+/// parses it again, into the CID it resolves against the archive.
+fn parse_target_cid(cid: &str) -> Result<String, String> {
+    let (nanos, server_uuid) = cid
+        .split_once('-')
+        .ok_or_else(|| "expected <nanoseconds>-<server uuid>".to_string())?;
+    nanos
+        .parse::<u64>()
+        .map_err(|_| format!("invalid nanoseconds {nanos:?}"))?;
+    uuid::Uuid::parse_str(server_uuid)
+        .map_err(|_| format!("invalid server uuid {server_uuid:?}"))?;
+    Ok(cid.to_string())
+}
+
 #[derive(Debug, Args)]
 #[group(required = true, multiple = false)]
 struct PitrRecoverTarget {
