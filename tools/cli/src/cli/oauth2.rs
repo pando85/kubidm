@@ -8,6 +8,7 @@ use std::{fs::read, process::exit};
 impl Oauth2Opt {
     pub async fn exec(&self, opt: KubidmClientParser) {
         match self {
+            Oauth2Opt::SignInPolicy { commands } => commands.exec(opt).await,
             #[cfg(feature = "dev-oauth2-device-flow")]
             Oauth2Opt::DeviceFlowDisable(nopt) => {
                 // TODO: finish the CLI bits for DeviceFlowDisable

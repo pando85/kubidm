@@ -1007,6 +1007,7 @@ pub(crate) fn kubidm_schema_attributes() -> Vec<SchemaAttribute> {
         .into_iter()
         .map(|attr| SchemaAttribute::clone(attr)),
     );
+    attrs.extend(crate::idm::signin_policy::schema_attributes());
 
     attrs
 }
@@ -1116,6 +1117,7 @@ fn kubidm_bootstrap_schema_classes() -> Vec<SchemaClass> {
         dl14::SCHEMA_CLASS_APPROVAL_REQUEST.clone(),
         dl14::SCHEMA_CLASS_APPROVAL_DECISION_RECORD.clone(),
         dl14::SCHEMA_CLASS_SCIM_PROVISIONING_TARGET.clone(),
+        crate::idm::signin_policy::schema_class(),
     ]
 }
 

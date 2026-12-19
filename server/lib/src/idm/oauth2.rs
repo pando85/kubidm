@@ -200,6 +200,11 @@ impl AuthorisationRequestContext {
     pub fn resumed_session() -> Self {
         Self { resumed: true }
     }
+
+    /// Kubidm: the user just came back from signing in for this request.
+    pub(crate) fn is_resumed(&self) -> bool {
+        self.resumed
+    }
 }
 
 struct OAuth2SessionContext {

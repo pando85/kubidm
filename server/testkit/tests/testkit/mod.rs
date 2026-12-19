@@ -32,6 +32,7 @@ mod scim_provisioning_test;
 mod scim_target_test;
 mod scim_test;
 mod service_account;
+mod sign_in_policy_test;
 mod stepup_auth_test;
 mod system;
 mod time_bounded;

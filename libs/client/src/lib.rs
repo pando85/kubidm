@@ -68,6 +68,7 @@ mod schema;
 mod scim;
 mod scim_target;
 mod service_account;
+mod sign_in_policy;
 mod sync_account;
 mod system;
 

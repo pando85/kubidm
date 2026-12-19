@@ -31,6 +31,7 @@ mod namehistory;
 mod oauth2;
 mod refint;
 mod session;
+mod signin_policy;
 mod spn;
 mod valuedeny;
 
@@ -264,6 +265,7 @@ impl Plugins {
         approval_gate::ApprovalGate::pre_create_transform(qs, cand, ce)?;
         valuedeny::ValueDeny::pre_create_transform(qs, cand, ce)?;
         max_grant_duration::MaxGrantDuration::pre_create_transform(qs, cand, ce)?;
+        signin_policy::SignInPolicy::pre_create_transform(qs, cand, ce)?;
 
         oauth2::OAuth2::pre_create_transform(qs, cand, ce)?;
         eckeygen::EcdhKeyGen::pre_create_transform(qs, cand, ce)?;
@@ -320,6 +322,7 @@ impl Plugins {
         approval_gate::ApprovalGate::pre_modify(qs, pre_cand, cand, me)?;
         valuedeny::ValueDeny::pre_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_modify(qs, pre_cand, cand, me)?;
+        signin_policy::SignInPolicy::pre_modify(qs, pre_cand, cand, me)?;
 
         oauth2::OAuth2::pre_modify(qs, pre_cand, cand, me)?;
         eckeygen::EcdhKeyGen::pre_modify(qs, pre_cand, cand, me)?;
@@ -361,6 +364,7 @@ impl Plugins {
         approval_gate::ApprovalGate::pre_batch_modify(qs, pre_cand, cand, me)?;
         valuedeny::ValueDeny::pre_batch_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_batch_modify(qs, pre_cand, cand, me)?;
+        signin_policy::SignInPolicy::pre_batch_modify(qs, pre_cand, cand, me)?;
 
         oauth2::OAuth2::pre_batch_modify(qs, pre_cand, cand, me)?;
         eckeygen::EcdhKeyGen::pre_batch_modify(qs, pre_cand, cand, me)?;

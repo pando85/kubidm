@@ -52,6 +52,7 @@
   - [OAuth2](integrations/oauth2.md)
     - [How does OAuth2 work?](integrations/oauth2/how_does_oauth2_work.md)
     - [Custom Claims](integrations/oauth2/custom_claims.md)
+    - [Sign-in Policies](integrations/oauth2/sign_in_policies.md)
     - [Example Configurations](integrations/oauth2/examples.md)
   - [OAuth2 Federation](integrations/oauth2_federation.md)
   - [PAM and nsswitch](integrations/pam_and_nsswitch.md)

@@ -2267,6 +2267,77 @@ pub static IDM_ACP_GROUP_TIME_BOUNDED_MANAGE: LazyLock<BuiltinAcp> = LazyLock::n
 }
 });
 
+/// Kubidm: let the OAuth2 administrators manage the per-client sign-in policies
+/// (`idm::signin_policy`). Installed by Kubidm extension level 4.
+pub static IDM_ACP_SIGN_IN_POLICY_MANAGE: LazyLock<BuiltinAcp> = LazyLock::new(|| BuiltinAcp {
+    classes: vec![
+        EntryClass::Object,
+        EntryClass::AccessControlProfile,
+        EntryClass::AccessControlCreate,
+        EntryClass::AccessControlDelete,
+        EntryClass::AccessControlModify,
+        EntryClass::AccessControlSearch,
+    ],
+    name: "idm_acp_sign_in_policy_manage",
+    uuid: UUID_IDM_ACP_SIGN_IN_POLICY_MANAGE,
+    description: "Builtin IDM Control for managing OAuth2 client sign-in policies",
+    receiver: BuiltinAcpReceiver::Group(vec![UUID_IDM_OAUTH2_ADMINS]),
+    target: BuiltinAcpTarget::Filter(ProtoFilter::And(vec![
+        match_class_filter!(EntryClass::SignInPolicy),
+        FILTER_ANDNOT_TOMBSTONE_OR_RECYCLED.clone(),
+    ])),
+    search_attrs: vec![
+        Attribute::Class,
+        Attribute::Name,
+        Attribute::Uuid,
+        Attribute::Spn,
+        Attribute::Description,
+        Attribute::SignInPolicyClient,
+        Attribute::SignInPolicyGroup,
+        Attribute::SignInPolicyCredentialTypeMinimum,
+        Attribute::SignInPolicyMaxAuthAge,
+        Attribute::SignInPolicySourceCidr,
+        Attribute::SignInPolicyTimeWindow,
+        Attribute::SignInPolicyReportOnly,
+    ],
+    modify_present_attrs: vec![
+        Attribute::Name,
+        Attribute::Description,
+        Attribute::SignInPolicyClient,
+        Attribute::SignInPolicyGroup,
+        Attribute::SignInPolicyCredentialTypeMinimum,
+        Attribute::SignInPolicyMaxAuthAge,
+        Attribute::SignInPolicySourceCidr,
+        Attribute::SignInPolicyTimeWindow,
+        Attribute::SignInPolicyReportOnly,
+    ],
+    modify_removed_attrs: vec![
+        Attribute::Name,
+        Attribute::Description,
+        Attribute::SignInPolicyClient,
+        Attribute::SignInPolicyGroup,
+        Attribute::SignInPolicyCredentialTypeMinimum,
+        Attribute::SignInPolicyMaxAuthAge,
+        Attribute::SignInPolicySourceCidr,
+        Attribute::SignInPolicyTimeWindow,
+        Attribute::SignInPolicyReportOnly,
+    ],
+    create_attrs: vec![
+        Attribute::Class,
+        Attribute::Name,
+        Attribute::Description,
+        Attribute::SignInPolicyClient,
+        Attribute::SignInPolicyGroup,
+        Attribute::SignInPolicyCredentialTypeMinimum,
+        Attribute::SignInPolicyMaxAuthAge,
+        Attribute::SignInPolicySourceCidr,
+        Attribute::SignInPolicyTimeWindow,
+        Attribute::SignInPolicyReportOnly,
+    ],
+    create_classes: vec![EntryClass::Object, EntryClass::SignInPolicy],
+    ..Default::default()
+});
+
 /// Kubidm: let the administrators who grant delegations (`idm_access_control_admins`, see
 /// `server::delegation`) read the built-in delegation templates (`delegated_role`
 /// entries), so that they can see which templates exist.
