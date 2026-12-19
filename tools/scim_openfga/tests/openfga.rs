@@ -36,12 +36,22 @@ fn required() -> bool {
 /// A new store with the sample model, or `None` when OpenFGA is not reachable and not
 /// required.
 async fn new_store(http: &reqwest::Client, base: &str) -> Option<(String, String)> {
-    let reachable = http
-        .get(format!("{base}/healthz"))
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await
-        .is_ok_and(|response| response.status().is_success());
+    // A few attempts: a busy host can delay a single health check past its timeout.
+    let mut reachable = false;
+    for attempt in 0..5 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        reachable = http
+            .get(format!("{base}/healthz"))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success());
+        if reachable {
+            break;
+        }
+    }
     if !reachable {
         assert!(
             !required(),

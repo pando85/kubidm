@@ -31,12 +31,22 @@ async fn openfga() -> Option<(String, String, String)> {
     let required = std::env::var("KUBIDM_TEST_OPENFGA_REQUIRED")
         .is_ok_and(|value| !value.is_empty() && value != "0");
     let http = reqwest::Client::new();
-    let reachable = http
-        .get(format!("{base}/healthz"))
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await
-        .is_ok_and(|response| response.status().is_success());
+    // A few attempts: a busy host can delay a single health check past its timeout.
+    let mut reachable = false;
+    for attempt in 0..5 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        reachable = http
+            .get(format!("{base}/healthz"))
+            .timeout(Duration::from_secs(5))
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success());
+        if reachable {
+            break;
+        }
+    }
     if !reachable {
         assert!(!required, "OpenFGA is required but {base} is not reachable");
         eprintln!("Skipping: OpenFGA is not reachable at {base}");
