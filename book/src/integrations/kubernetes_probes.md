@@ -480,7 +480,7 @@ This design prioritizes availability while ensuring a replica never serves conte
 ## Draining a Node for Maintenance
 
 The maintenance control plane is driven with `kubidmd maintenance` on the node itself. It talks to the root-only admin
-socket (`admin_bind_path` of the server configuration), so run it as root or as the server user, for example through
+socket (`adminbindpath` of the server configuration), so run it as root or as the server user, for example through
 `kubectl exec`. The commands are the building blocks an external orchestrator uses; Kubidm does not choose the replica
 to maintain or sequence the nodes itself. See the
 [maintenance control protocol](../developers/designs/maintenance_control_protocol.md) for the semantics.
