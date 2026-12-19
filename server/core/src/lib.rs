@@ -31,6 +31,7 @@ extern crate kubidmd_lib;
 
 mod actors;
 pub mod admin;
+pub mod audit;
 pub mod backup;
 pub mod config;
 mod crypto;
@@ -1097,6 +1098,13 @@ impl CoreHandle {
         self.clean_shutdown = true;
     }
 
+    /// The query server of this core. This exists so integration tests can drive it
+    /// directly: hold its writer, or inject database faults.
+    #[doc(hidden)]
+    pub fn query_server(&self) -> &'static QueryServer {
+        self.server_read_ref.idms.query_server()
+    }
+
     /// Kubidm: run the approval sweep (expiry and escalation of approval requests) now, as
     /// the interval task does, but as if the time were `ct`. Returns the number of requests
     /// changed. This exists so tests can drive the sweep without waiting for the interval.
@@ -1492,7 +1500,7 @@ async fn launch_server_tasks(
     broadcast_tx: &mut broadcast::Sender<CoreAction>,
 
     mut idms_delayed: IdmServerDelayed,
-    mut idms_audit: IdmServerAudit,
+    idms_audit: IdmServerAudit,
 
     server_read_ref: &'static QueryServerReadV1,
     server_write_ref: &'static QueryServerWriteV1,
@@ -1538,32 +1546,23 @@ async fn launch_server_tasks(
 
     handles.push((TaskName::DelayedActionActor, delayed_handle));
 
-    // Auditing tasks
-    let mut broadcast_rx = broadcast_tx.subscribe();
-
-    let auditd_handle = task::spawn(async move {
-        loop {
-            tokio::select! {
-                Ok(action) = broadcast_rx.recv() => {
-                    match action {
-                        CoreAction::Shutdown => break,
-                        CoreAction::Reload => {},
-                    }
-                }
-                audit_event = idms_audit.audit_rx().recv() => {
-                    match serde_json::to_string(&audit_event) {
-                        Ok(audit_event) => {
-                            warn!(%audit_event);
-                        }
-                        Err(e) => {
-                            error!(err=?e, "Unable to process audit event to json.");
-                            warn!(?audit_event, json=false);
-                        }
-                    }
-
-                }
-            }
+    // Kubidm: deliver the audit events to the configured sinks.
+    let audit_receiver = idms_audit.into_receiver();
+    let audit_dispatcher = match audit::AuditDispatcher::start(
+        &config.audit,
+        config.otel_grpc_endpoint.as_deref(),
+        audit_receiver.metrics(),
+    ) {
+        Ok(dispatcher) => dispatcher,
+        Err(err) => {
+            error!(%err, "Unable to start the audit event sinks");
+            return Err(());
         }
+    };
+    let audit_metrics = audit_dispatcher.metrics();
+    let broadcast_rx = broadcast_tx.subscribe();
+    let auditd_handle = task::spawn(async move {
+        audit_dispatcher.run(audit_receiver, broadcast_rx).await;
         info!("Stopped {}", TaskName::AuditdActor);
     });
 
@@ -1711,6 +1710,42 @@ async fn launch_server_tasks(
         handles.push((TaskName::AdminSocket, admin_handle));
     } else {
         mark_startup_complete(&tracker, config, &idms_arc).await;
+
+        // Kubidm: an integration test may opt in to replication between test servers, and
+        // to the admin socket, to drive the maintenance and replication control planes end
+        // to end. Other integration tests configure replication only to observe its health,
+        // on addresses nobody listens on.
+        let integration_test_config = config.integration_test_config.as_deref();
+        let maybe_repl_ctrl_tx = match &config.repl_config {
+            Some(rc) if integration_test_config.is_some_and(|itc| itc.replication) => {
+                let ReplicationServerHandles {
+                    repl_handle,
+                    ctrl_tx,
+                } = repl::create_repl_server(
+                    idms_arc.clone(),
+                    rc,
+                    broadcast_tx.subscribe(),
+                    tracker.clone(),
+                )
+                .await?;
+                handles.push((TaskName::ReplicationSupervisor, repl_handle));
+                Some(ctrl_tx)
+            }
+            _ => None,
+        };
+
+        if integration_test_config.is_some_and(|itc| itc.admin_socket) {
+            let admin_handle = AdminActor::create_admin_sock(
+                config.adminbindpath.as_str(),
+                server_write_ref,
+                server_read_ref,
+                broadcast_tx.clone(),
+                maybe_repl_ctrl_tx,
+            )
+            .await?;
+
+            handles.push((TaskName::AdminSocket, admin_handle));
+        }
     }
 
     // The scheduled verification of the newest backup. It only reads backups and restores
@@ -1833,7 +1868,10 @@ async fn launch_server_tasks(
                     None
                 }
             };
-            Some(https::generic::MetricsEndpoint::new(backup_metrics, token))
+            Some(
+                https::generic::MetricsEndpoint::new(backup_metrics, token)
+                    .with_audit(audit_metrics),
+            )
         }
         None => None,
     };

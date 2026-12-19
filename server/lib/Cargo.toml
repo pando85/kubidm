@@ -60,7 +60,7 @@ sketching = { workspace = true }
 smolset = { workspace = true }
 sshkey-attest = { workspace = true }
 subtle = { workspace = true }
-time = { workspace = true, features = ["serde", "std"] }
+time = { workspace = true, features = ["serde", "std", "formatting", "parsing"] }
 tokio = { workspace = true, features = ["net", "sync", "time", "rt"] }
 reqwest = { workspace = true }
 nonempty = { workspace = true, features = ["serialize"] }

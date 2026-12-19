@@ -82,10 +82,55 @@ impl TryFrom<IdRawEntry> for IdSqliteEntry {
     }
 }
 
+/// Kubidm: test-only fault injection for the sqlite commit of write transactions. While
+/// armed, `IdlSqliteWriteTransaction::commit` takes its failure path (rollback, connection
+/// back to the pool, `BackendEngine`) instead of committing, so tests can drive a real commit
+/// failure through every layer above it. Release builds compile it to a no-op.
+#[derive(Clone, Default)]
+pub(crate) struct CommitFault {
+    #[cfg(any(test, debug_assertions))]
+    remaining: Arc<std::sync::atomic::AtomicU32>,
+}
+
+impl CommitFault {
+    /// Fail the next `count` commits of this database (`0` disarms it).
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn fail_next(&self, count: u32) {
+        self.remaining
+            .store(count, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether this commit must fail, consuming one armed failure.
+    fn take(&self) -> bool {
+        #[cfg(any(test, debug_assertions))]
+        {
+            use std::sync::atomic::Ordering;
+            let mut current = self.remaining.load(Ordering::SeqCst);
+            while let Some(next) = current.checked_sub(1) {
+                match self.remaining.compare_exchange_weak(
+                    current,
+                    next,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                ) {
+                    Ok(_) => return true,
+                    Err(actual) => current = actual,
+                }
+            }
+            false
+        }
+        #[cfg(not(any(test, debug_assertions)))]
+        {
+            false
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct IdlSqlite {
     pool: ConnPool,
     db_name: &'static str,
+    commit_fault: CommitFault,
 }
 
 pub struct IdlSqliteReadTransaction {
@@ -98,6 +143,7 @@ pub struct IdlSqliteWriteTransaction {
     pool: ConnPool,
     conn: Option<Connection>,
     db_name: &'static str,
+    commit_fault: CommitFault,
 }
 
 pub(crate) trait IdlSqliteTransaction {
@@ -708,10 +754,11 @@ impl Drop for IdlSqliteWriteTransaction {
 }
 
 impl IdlSqliteWriteTransaction {
-    pub fn new(
+    pub(crate) fn new(
         pool: ConnPool,
         conn: Connection,
         db_name: &'static str,
+        commit_fault: CommitFault,
     ) -> Result<Self, OperationError> {
         // Start the transaction
         conn.execute("BEGIN EXCLUSIVE TRANSACTION", [])
@@ -720,6 +767,7 @@ impl IdlSqliteWriteTransaction {
             pool,
             conn: Some(conn),
             db_name,
+            commit_fault,
         })
     }
 
@@ -731,16 +779,20 @@ impl IdlSqliteWriteTransaction {
         std::mem::swap(&mut dropping, &mut self.conn);
 
         if let Some(conn) = dropping {
-            let result = conn
-                .execute("COMMIT TRANSACTION", [])
-                .map(|_| ())
-                .map_err(|err| {
-                    error!(
-                        ?err,
-                        "CRITICAL: failed to commit sqlite txn. Begin rollback."
-                    );
-                    OperationError::BackendEngine
-                });
+            let result = if self.commit_fault.take() {
+                error!("CRITICAL: injected sqlite commit failure (test fault). Begin rollback.");
+                Err(OperationError::BackendEngine)
+            } else {
+                conn.execute("COMMIT TRANSACTION", [])
+                    .map(|_| ())
+                    .map_err(|err| {
+                        error!(
+                            ?err,
+                            "CRITICAL: failed to commit sqlite txn. Begin rollback."
+                        );
+                        OperationError::BackendEngine
+                    })
+            };
 
             if result.is_err() {
                 #[allow(clippy::expect_used)]
@@ -1845,6 +1897,7 @@ impl IdlSqlite {
         Ok(IdlSqlite {
             pool,
             db_name: cfg.db_name,
+            commit_fault: CommitFault::default(),
         })
     }
 
@@ -1893,7 +1946,18 @@ impl IdlSqlite {
             OperationError::BackendEngine
         })?;
 
-        IdlSqliteWriteTransaction::new(self.pool.clone(), conn, self.db_name)
+        IdlSqliteWriteTransaction::new(
+            self.pool.clone(),
+            conn,
+            self.db_name,
+            self.commit_fault.clone(),
+        )
+    }
+
+    /// Kubidm: the commit fault injection of this database, see [`CommitFault`].
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn commit_fault(&self) -> &CommitFault {
+        &self.commit_fault
     }
 }
 

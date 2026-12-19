@@ -282,6 +282,120 @@ async fn test_repl_has_synced_survives_ruv_trim(server_a: &QueryServer, server_b
     assert_eq!(server_a.replication_has_synced().await, Ok(true));
 }
 
+// Kubidm: the maintenance handoff fence against real replication data. A fence captured on
+// the drained node A, while it holds the single writer permit, is not satisfied by B until B
+// pulled A's final history incrementally, and is satisfied once it did. The fence holds
+// writes on A but not the supplier reads B pulls from.
+#[qs_pair_test]
+async fn test_repl_maintenance_fence_satisfied_by_incremental(
+    server_a: &QueryServer,
+    server_b: &QueryServer,
+) {
+    use crate::maintenance::FenceSatisfaction;
+
+    // Before any refresh the nodes are in different domains: B can never satisfy A's fence.
+    let mut server_a_txn = server_a.read().await.unwrap();
+    let a_fence = server_a_txn
+        .maintenance_replication_fence()
+        .expect("Unable to capture the fence of A");
+    drop(server_a_txn);
+    let mut server_b_txn = server_b.read().await.unwrap();
+    let b_fence = server_b_txn
+        .maintenance_replication_fence()
+        .expect("Unable to capture the fence of B");
+    drop(server_b_txn);
+    assert_eq!(
+        a_fence.satisfaction(&b_fence),
+        FenceSatisfaction::DomainMismatch
+    );
+
+    // Refresh B from A: B now holds all of A's history.
+    let mut server_a_txn = server_a.read().await.unwrap();
+    let mut server_b_txn = server_b.write(duration_from_epoch_now()).await.unwrap();
+    assert!(repl_initialise(&mut server_a_txn, &mut server_b_txn)
+        .and_then(|_| server_b_txn.commit())
+        .is_ok());
+    drop(server_a_txn);
+
+    // A takes a write that B has not seen.
+    let mut server_a_txn = server_a.write(duration_from_epoch_now()).await.unwrap();
+    let t_uuid = Uuid::new_v4();
+    assert!(server_a_txn
+        .internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (Attribute::Class, EntryClass::Person.to_value()),
+            (Attribute::Name, Value::new_iname("testperson1")),
+            (Attribute::Uuid, Value::Uuid(t_uuid)),
+            (Attribute::Description, Value::new_utf8s("testperson1")),
+            (Attribute::DisplayName, Value::new_utf8s("testperson1"))
+        )])
+        .is_ok());
+    server_a_txn.commit().expect("Failed to commit");
+
+    // Drain A as the maintenance control plane does: hold its single writer permit, then
+    // capture the fence. A cannot take another write while the fence is held.
+    let a_write_fence = server_a
+        .write(duration_from_epoch_now())
+        .await
+        .unwrap()
+        .into_maintenance_write_fence();
+    assert!(server_a.write(duration_from_epoch_now()).await.is_err());
+    let mut server_a_txn = server_a.read().await.unwrap();
+    let a_fence = server_a_txn
+        .maintenance_replication_fence()
+        .expect("Unable to capture the fence of A");
+    assert_eq!(a_fence.satisfaction(&a_fence), FenceSatisfaction::Satisfied);
+
+    // B is in A's domain but has not seen A's last write.
+    let mut server_b_txn = server_b.read().await.unwrap();
+    let b_fence = server_b_txn
+        .maintenance_replication_fence()
+        .expect("Unable to capture the fence of B");
+    drop(server_b_txn);
+    assert_eq!(a_fence.domain_uuid, b_fence.domain_uuid);
+    assert_eq!(
+        a_fence.satisfaction(&b_fence),
+        FenceSatisfaction::Unsatisfied
+    );
+
+    // B pulls A's fenced history incrementally: A's supplier read works under the fence.
+    let mut server_b_txn = server_b.write(duration_from_epoch_now()).await.unwrap();
+    repl_incremental(&mut server_a_txn, &mut server_b_txn);
+    server_b_txn.commit().expect("Failed to commit");
+    drop(server_a_txn);
+
+    let mut server_b_txn = server_b.read().await.unwrap();
+    assert!(server_b_txn.internal_search_uuid(t_uuid).is_ok());
+    let b_fence = server_b_txn
+        .maintenance_replication_fence()
+        .expect("Unable to capture the fence of B");
+    drop(server_b_txn);
+    assert_eq!(a_fence.satisfaction(&b_fence), FenceSatisfaction::Satisfied);
+
+    // B moving ahead of the fence (its own write) keeps it satisfied.
+    let mut server_b_txn = server_b.write(duration_from_epoch_now()).await.unwrap();
+    assert!(server_b_txn
+        .internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Group.to_value()),
+            (Attribute::Name, Value::new_iname("testgroup1")),
+            (Attribute::Uuid, Value::Uuid(Uuid::new_v4()))
+        )])
+        .is_ok());
+    server_b_txn.commit().expect("Failed to commit");
+    let mut server_b_txn = server_b.read().await.unwrap();
+    let b_fence = server_b_txn
+        .maintenance_replication_fence()
+        .expect("Unable to capture the fence of B");
+    drop(server_b_txn);
+    assert_eq!(a_fence.satisfaction(&b_fence), FenceSatisfaction::Satisfied);
+
+    // Releasing the fence lets A write again.
+    drop(a_write_fence);
+    assert!(server_a.write(duration_from_epoch_now()).await.is_ok());
+}
+
 #[qs_pair_test]
 async fn test_repl_increment_basic_entry_add(server_a: &QueryServer, server_b: &QueryServer) {
     let mut server_a_txn = server_a.write(duration_from_epoch_now()).await.unwrap();

@@ -40,9 +40,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Access control admins can manage the step-up (`acp_require_reauth`, `acp_reauth_max_age`) and time restriction
   attributes of access control profiles (Kubidm extension level 2), and set them on the built-in profiles except
   `idm_acp_acp_manage`
+- Structured audit events (`[audit]` in `server.toml`): authentication, session and credential events as versioned JSON,
+  sent to the server log, a rotating JSON lines file or stdout, OpenTelemetry logs and an HTTP webhook (NDJSON, Splunk
+  HEC, Loki, Elasticsearch bulk), with `kubidm_audit_events_{emitted,dropped,failed}_total` metrics
 
 ### Changed
 
+- The `AuthenticationDenied` audit warning is replaced by the structured `auth.failed` event, written to the server log
+  by default under the `kubidm::audit` target
 - Preserve upstream Kanidm UUIDs, syntax IDs, domain and patch levels and serialised storage formats; fork identifiers
   are allocated from a project registry
 - Book, README and release images point to `pando85/kubidm`, `https://pando85.github.io/kubidm/` and
@@ -69,8 +74,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Temporary group membership: an expired grant stops applying within about a second. It kept working until the next
   purge, up to 10 minutes later
 - `acp_scope_filter` is documented as reserved: it has no effect and can not be set
-- Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state
-  is refused with 400
+- Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state is
+  refused with 400
 - `kubidm system approval`: failures exit non-zero; `policy create` refuses an invalid approver, backup approver or
   operation type instead of dropping it (which changed the quorum); `request list --state` refuses an unknown state
   instead of listing every request; listing and reading no longer need a privileged session
