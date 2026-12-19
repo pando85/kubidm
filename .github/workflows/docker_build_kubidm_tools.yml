@@ -1,6 +1,11 @@
 ---
 name: Container - Kubidm Tools
 
+# Builds linux/amd64 and linux/arm64 images on native runners (see reusable_container_build.yml)
+# and always uploads the multi-arch OCI image as a build artifact. It is only pushed, signed and
+# attested on trusted push events:
+# - master: ghcr.io/<owner>/kubidm-tools:devel
+# - release tag vX.Y.Z: ghcr.io/<owner>/kubidm-tools:X.Y.Z, :X.Y and :latest (prereleases: :X.Y.Z-pre)
 "on":
   pull_request:
   push:
@@ -19,8 +24,8 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  container_build:
-    name: Build kubidm-tools container
+  image:
+    name: kubidm-tools
     permissions:
       contents: read
       packages: write
@@ -30,3 +35,24 @@ jobs:
     with:
       container_name: kubidm-tools
       docker_file: tools/Dockerfile
+      smoke_command: /sbin/kubidm --help
+
+  # Gate job, named like the other image workflows (not a required status check).
+  # It passes only when every architecture built and passed its smoke test, the multi-arch index
+  # was assembled and, on trusted pushes, the image was pushed.
+  kubidm_tools_build:
+    name: Build kubidm-tools Docker image
+    if: always()
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every architecture to build
+        env:
+          RESULT: ${{ needs.image.result }}
+        run: |
+          echo "image: ${RESULT}"
+          # Anything but success (failure, cancelled or skipped) fails the check.
+          if [ "${RESULT}" != "success" ]; then
+            echo "::error::the kubidm-tools image did not build for every architecture"
+            exit 1
+          fi

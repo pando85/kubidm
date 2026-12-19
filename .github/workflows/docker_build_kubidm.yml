@@ -1,7 +1,8 @@
 ---
 name: Container - Kubidm
 
-# This is always built and uploads an OCI image as a build artifact. It is only pushed, signed and
+# Builds linux/amd64 and linux/arm64 images on native runners (see reusable_container_build.yml)
+# and always uploads the multi-arch OCI image as a build artifact. It is only pushed, signed and
 # attested on trusted push events:
 # - master: ghcr.io/<owner>/kubidm:devel
 # - release tag vX.Y.Z: ghcr.io/<owner>/kubidm:X.Y.Z, :X.Y and :latest (prereleases: :X.Y.Z-pre)
@@ -23,91 +24,37 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  # Do not rename: "Build kubidm Docker image" is a required status check.
-  kubidm_build:
-    name: Build kubidm Docker image
-    runs-on: ubuntu-latest
-    outputs:
-      image: ${{ steps.image.outputs.name }}
-      tags: ${{ steps.meta.outputs.tags }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Verify release tag matches the workspace version
-        if: github.ref_type == 'tag'
-        run: scripts/check_release_version.sh "${GITHUB_REF_NAME}"
-      - name: Set image name
-        id: image
-        env:
-          OWNER: ${{ github.repository_owner }}
-        run: echo "name=ghcr.io/${OWNER,,}/kubidm" >> "${GITHUB_OUTPUT}"
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-      - name: Docker metadata
-        id: meta
-        uses: docker/metadata-action@v6
-        env:
-          NODE_OPTIONS: --use-system-ca
-        with:
-          images: ${{ steps.image.outputs.name }}
-          flavor: |
-            latest=auto
-          tags: |
-            type=raw,value=devel,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-      - name: Build kubidm
-        uses: docker/build-push-action@v7
-        with:
-          platforms: "linux/amd64"
-          tags: ${{ steps.meta.outputs.tags }}
-          build-args: |
-            "KUBIDM_FEATURES="
-          file: tools/Dockerfile
-          context: .
-          labels: ${{ steps.meta.outputs.labels }}
-          annotations: ${{ steps.meta.outputs.annotations }}
-          sbom: true
-          provenance: mode=max
-          # Must use OCI exporter for multi-arch: https://github.com/docker/buildx/pull/1813
-          outputs: type=oci,dest=/tmp/kubidm-docker.tar
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: kubidm-docker
-          path: /tmp/kubidm-docker.tar
-
-  kubidm_push:
-    name: Push kubidm Docker image
-    # This step is split so that we don't apply "packages: write" permission
-    # except when uploading the final Docker image to GHCR. Never runs for pull requests.
-    runs-on: ubuntu-latest
-    if: >-
-      github.event_name == 'push' &&
-      (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
-    needs: kubidm_build
+  image:
+    name: kubidm
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
+    uses: ./.github/workflows/reusable_container_build.yml
+    with:
+      container_name: kubidm
+      docker_file: tools/Dockerfile
+      smoke_command: /sbin/kubidm --help
+      build_args: |
+        KUBIDM_FEATURES=
+
+  # Do not rename: "Build kubidm Docker image" is a required status check.
+  # It passes only when every architecture built and passed its smoke test, the multi-arch index
+  # was assembled and, on trusted pushes, the image was pushed.
+  kubidm_build:
+    name: Build kubidm Docker image
+    if: always()
+    needs: image
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout push action
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/actions
-      - name: Download artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: kubidm-docker
-          path: /tmp
-      - name: Push, sign and attest image
-        uses: ./.github/actions/push-image
-        with:
-          archive: /tmp/kubidm-docker.tar
-          image: ${{ needs.kubidm_build.outputs.image }}
-          tags: ${{ needs.kubidm_build.outputs.tags }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Require every architecture to build
+        env:
+          RESULT: ${{ needs.image.result }}
+        run: |
+          echo "image: ${RESULT}"
+          # Anything but success (failure, cancelled or skipped) fails the check.
+          if [ "${RESULT}" != "success" ]; then
+            echo "::error::the kubidm image did not build for every architecture"
+            exit 1
+          fi

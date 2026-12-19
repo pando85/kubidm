@@ -166,14 +166,14 @@ pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 
 | Item                                                                                                                                | Status | PR                                                 |
 | ----------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
-| arm64 kubidmd and tools images                                                                                                      | ⏳     |                                                    |
+| arm64 images (`kubidmd`, `kubidm`, `kubidm-tools`, `radius`) built on native arm64 runners                                          | ✅     | [#681](https://github.com/pando85/kubidm/pull/681) |
 | Renovate tracking for the upstream kanidm/\* test image tags                                                                        | ⏳     |                                                    |
 | systemd VM swap test                                                                                                                | ⏳     |                                                    |
 | Debian bookworm packages                                                                                                            | ⏳     |                                                    |
 | Tag v1.13.0 only after upstream 1.13.0 final                                                                                        | ⏳     |                                                    |
 | Merge upstream sync PRs within 48 h                                                                                                 | ⏳     |                                                    |
 | Decide whether the helm-kind CI job becomes required                                                                                | ⏳     |                                                    |
-| CI: master pushes cancelled each other's runs; they no longer do (#680). Still open: skip heavy workflows on docs-only changes      | 🔄     | [#680](https://github.com/pando85/kubidm/pull/680) |
+| CI: master checks run one at a time per workflow; a newer push replaces the queued run (#680, #689). Open: skip docs-only changes   | 🔄     | [#689](https://github.com/pando85/kubidm/pull/689) |
 | Writes refused during maintenance return 500; they should return 503                                                                | ⏳     |                                                    |
 | Casing mismatch: `/readyz` says `Fenced` but `/maintenance` says `fenced`                                                           | ⏳     |                                                    |
 | Flaky test `backup_observability_test::test_metrics_survive_a_restart`: timestamp off by about 1.3 s under load                     | ⏳     |                                                    |
@@ -190,6 +190,9 @@ pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 | Security review: scim_openfga full sync, refuse ids that are not UUIDs; image listens on plain http                                 | ⏳     |                                                    |
 | Security review: audit, rate-limit the dropped-event warning; cap the ElasticBulk response body                                     | ⏳     |                                                    |
 | Security review: canonicalise IPv4-mapped IPv6 peer addresses for sign-in policy CIDR checks                                        | ⏳     |                                                    |
+| Load test with orca (10k persons, auth, read, write, LDAP, OAuth2) against Kanidm 1.12.4; numbers in the Performance page           | ✅     | [#691](https://github.com/pando85/kubidm/pull/691) |
+| Backup and restore drill following only the book; book fixed where it was wrong or missing a step                                   | ✅     | [#691](https://github.com/pando85/kubidm/pull/691) |
+| Operator runbooks (`book/src/runbooks/`): backup, restore and PITR, DR, replication, maintenance, TLS, keys, audit, SCIM, upgrades  | ✅     | [#691](https://github.com/pando85/kubidm/pull/691) |
 | Security review: time-bounded grants can target dynamic groups; one bad dyngroup state blocks writes                                | ⏳     |                                                    |
 | Security review: dyngroup recompute cost and self-referential rules                                                                 | ⏳     |                                                    |
 | Security review: federation client secret readable by client admins; no maximum ID token age                                        | ⏳     |                                                    |

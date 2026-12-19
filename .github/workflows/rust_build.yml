@@ -13,10 +13,10 @@ env:
   CARGO_TERM_COLOR: always
   KUBIDM_BUILD_PROFILE: developer
 
-# PR and branch runs cancel superseded runs. Each master run gets its own group, so master
-# pushes never cancel or replace each other's runs.
+# PR and branch runs cancel superseded runs. On master a running run is never cancelled, and a
+# newer push replaces any run still queued, so only the newest master commit waits.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 jobs:
   rust_build:
