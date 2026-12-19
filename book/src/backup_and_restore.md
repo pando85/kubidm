@@ -792,6 +792,12 @@ same setting, so one secret recovers both. Key rotation works as for backups: ke
 segments or base backups written with it are retained, which is at least `retention_days` and the age of the oldest base
 backup.
 
+A recovery decrypts with that one key, so take an online backup right after rotating the key. Until then, a point in
+time after the rotation needs the previous key for the base backup and the new key for the segments archived since, and
+`recover` refuses such a target before it changes anything, naming both keys and the targets each of them can recover:
+points before the rotation with the previous key, and points from the first base backup taken with the new key on with
+the new key.
+
 #### The WAL Archive and Replication
 
 When the S3 location the archive is uploaded to has an enabled replication section (`[online_backup.s3.replication]`

@@ -53,6 +53,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   then kept it from ever converging with the configured supplier
 - `kubidmd`: a command line that does not parse exits with code 1 instead of 2, which `database restore`, `restore-s3`
   and `recover` use for a database that WAS restored and must not be restored again
+- `kubidmd database recover`: a target after a backup encryption key rotation that needs both keys (the base backup
+  sealed with the previous key, segments with the new one) is refused before anything changes, naming both keys and the
+  targets each can recover, instead of failing with an opaque `FsError`; a dry run with local base backups reports it
+  too
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 
