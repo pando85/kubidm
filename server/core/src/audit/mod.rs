@@ -212,7 +212,7 @@ impl AuditDispatcher {
         self.shutdown().await;
     }
 
-    /// Deliver what the sinks hold, for at most [`SHUTDOWN_TIMEOUT`].
+    /// Deliver what the sinks hold, for at most `SHUTDOWN_TIMEOUT` (10 seconds).
     pub async fn shutdown(&mut self) {
         let webhook = self.webhook.as_mut().and_then(WebhookSink::shutdown);
         let json = self.json.take();
