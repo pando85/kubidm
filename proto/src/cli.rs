@@ -120,6 +120,49 @@ pub struct KubidmdCli {
     )]
     pub replication_task_poll_interval: Option<u64>,
 
+    // Kubidm: audit event sinks, overriding the [audit] section of server.toml.
+    #[clap(
+        env = "KUBIDM_AUDIT_LOG",
+        global = true,
+        help = "Write the audit events to the server log (true or false)"
+    )]
+    pub audit_log: Option<bool>,
+
+    #[clap(
+        env = "KUBIDM_AUDIT_JSON_PATH",
+        global = true,
+        help = "Write the audit events as JSON lines to this file, or to stdout with -"
+    )]
+    pub audit_json_path: Option<std::path::PathBuf>,
+
+    #[clap(
+        env = "KUBIDM_AUDIT_OTLP",
+        global = true,
+        help = "Export the audit events as OpenTelemetry logs (true or false)"
+    )]
+    pub audit_otlp: Option<bool>,
+
+    #[clap(
+        env = "KUBIDM_AUDIT_WEBHOOK_URL",
+        global = true,
+        help = "POST batches of audit events to this URL"
+    )]
+    pub audit_webhook_url: Option<url::Url>,
+
+    #[clap(
+        env = "KUBIDM_AUDIT_WEBHOOK_FORMAT",
+        global = true,
+        help = "The audit webhook body: ndjson, json_array, splunk_hec, loki or elastic_bulk"
+    )]
+    pub audit_webhook_format: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_AUDIT_WEBHOOK_AUTHORIZATION_FILE",
+        global = true,
+        help = "A file holding the Authorization header value of the audit webhook"
+    )]
+    pub audit_webhook_authorization_file: Option<std::path::PathBuf>,
+
     // backup things
     #[clap(
         env = "KUBIDM_ONLINE_BACKUP_PATH",
@@ -170,6 +213,12 @@ mod tests {
             replication_origin: None,
             replication_bindaddress: None,
             replication_task_poll_interval: None,
+            audit_log: None,
+            audit_json_path: None,
+            audit_otlp: None,
+            audit_webhook_url: None,
+            audit_webhook_format: None,
+            audit_webhook_authorization_file: None,
             online_backup_path: None,
             online_backup_versions: None,
             online_backup_schedule: None,

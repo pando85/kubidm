@@ -55,3 +55,8 @@ distributor:
         grpc:
           max_recv_msg_size_mib: 20
 ```
+
+## Audit events
+
+Security relevant actions (logins, sessions, credential changes, ...) are reported as structured audit events, which can
+be sent to a file, an OpenTelemetry collector or a SIEM. See [Audit Events](audit_events.md).

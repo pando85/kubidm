@@ -31,6 +31,7 @@ extern crate kubidmd_lib;
 
 mod actors;
 pub mod admin;
+pub mod audit;
 pub mod backup;
 pub mod config;
 mod crypto;
@@ -1495,7 +1496,7 @@ async fn launch_server_tasks(
     broadcast_tx: &mut broadcast::Sender<CoreAction>,
 
     mut idms_delayed: IdmServerDelayed,
-    mut idms_audit: IdmServerAudit,
+    idms_audit: IdmServerAudit,
 
     server_read_ref: &'static QueryServerReadV1,
     server_write_ref: &'static QueryServerWriteV1,
@@ -1541,32 +1542,23 @@ async fn launch_server_tasks(
 
     handles.push((TaskName::DelayedActionActor, delayed_handle));
 
-    // Auditing tasks
-    let mut broadcast_rx = broadcast_tx.subscribe();
-
-    let auditd_handle = task::spawn(async move {
-        loop {
-            tokio::select! {
-                Ok(action) = broadcast_rx.recv() => {
-                    match action {
-                        CoreAction::Shutdown => break,
-                        CoreAction::Reload => {},
-                    }
-                }
-                audit_event = idms_audit.audit_rx().recv() => {
-                    match serde_json::to_string(&audit_event) {
-                        Ok(audit_event) => {
-                            warn!(%audit_event);
-                        }
-                        Err(e) => {
-                            error!(err=?e, "Unable to process audit event to json.");
-                            warn!(?audit_event, json=false);
-                        }
-                    }
-
-                }
-            }
+    // Kubidm: deliver the audit events to the configured sinks.
+    let audit_receiver = idms_audit.into_receiver();
+    let audit_dispatcher = match audit::AuditDispatcher::start(
+        &config.audit,
+        config.otel_grpc_endpoint.as_deref(),
+        audit_receiver.metrics(),
+    ) {
+        Ok(dispatcher) => dispatcher,
+        Err(err) => {
+            error!(%err, "Unable to start the audit event sinks");
+            return Err(());
         }
+    };
+    let audit_metrics = audit_dispatcher.metrics();
+    let broadcast_rx = broadcast_tx.subscribe();
+    let auditd_handle = task::spawn(async move {
+        audit_dispatcher.run(audit_receiver, broadcast_rx).await;
         info!("Stopped {}", TaskName::AuditdActor);
     });
 
@@ -1829,7 +1821,10 @@ async fn launch_server_tasks(
                     None
                 }
             };
-            Some(https::generic::MetricsEndpoint::new(backup_metrics, token))
+            Some(
+                https::generic::MetricsEndpoint::new(backup_metrics, token)
+                    .with_audit(audit_metrics),
+            )
         }
         None => None,
     };
