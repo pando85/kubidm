@@ -46,16 +46,16 @@ use super::backup_common::{
 };
 
 /// Created after the base backup and before the recovery target.
-const PITR_USER_BEFORE: &str = "pitr_user_before";
+pub(super) const PITR_USER_BEFORE: &str = "pitr_user_before";
 /// Created after the recovery target.
-const PITR_USER_AFTER: &str = "pitr_user_after";
+pub(super) const PITR_USER_AFTER: &str = "pitr_user_after";
 /// Created by the server started on the recovered database.
 const PITR_USER_NEW_HISTORY: &str = "pitr_user_new_history";
 
 /// The configuration of a server whose WAL is archived. Segments are written to `wal_dir`
 /// and local base backups to `backup_dir`; with `s3`, base backups and the archive are in
 /// S3 instead.
-fn pitr_config(
+pub(super) fn pitr_config(
     db_path: &Path,
     backup_dir: &Path,
     wal_dir: &Path,
@@ -87,11 +87,11 @@ fn epoch_now() -> Duration {
 /// Long enough for every segment archived by a test to be past the replication tolerance.
 const ONE_DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-fn now_rfc3339() -> String {
+pub(super) fn now_rfc3339() -> String {
     format_ts_rfc3339(epoch_now())
 }
 
-async fn person_exists(rsclient: &KubidmClient, name: &str) -> bool {
+pub(super) async fn person_exists(rsclient: &KubidmClient, name: &str) -> bool {
     rsclient
         .idm_person_account_get(name)
         .await
@@ -99,7 +99,7 @@ async fn person_exists(rsclient: &KubidmClient, name: &str) -> bool {
         .is_some()
 }
 
-async fn group_exists(rsclient: &KubidmClient, name: &str) -> bool {
+pub(super) async fn group_exists(rsclient: &KubidmClient, name: &str) -> bool {
     rsclient
         .idm_group_get(name)
         .await
@@ -107,7 +107,7 @@ async fn group_exists(rsclient: &KubidmClient, name: &str) -> bool {
         .is_some()
 }
 
-async fn archive_now(env: &AsyncTestEnvironment) {
+pub(super) async fn archive_now(env: &AsyncTestEnvironment) {
     env.core_handle
         .sync_wal_archive()
         .await
@@ -147,7 +147,7 @@ async fn write_history(mut env: AsyncTestEnvironment) -> String {
 
 /// Boot `config`'s database as a server and check it holds the state as of the target:
 /// everything from before it, nothing from after it.
-async fn assert_state_at_target(config: Configuration) -> AsyncTestEnvironment {
+pub(super) async fn assert_state_at_target(config: Configuration) -> AsyncTestEnvironment {
     let env = setup_async_test(config).await;
     login_put_admin_idm_admins(&env.rsclient).await;
     assert_directory_state_restored(&env.rsclient).await;
@@ -292,17 +292,40 @@ fn with_journal(mut config: Configuration, mode: WalJournalMode) -> Configuratio
 /// last write before the stop.
 #[test]
 fn test_pitr_unclean_stop_loses_nothing_with_the_journal() {
+    // The default journal mode, synced by every commit.
+    unclean_stop_loses_nothing(WalJournalMode::Commit);
+}
+
+/// The interval journal is written by every commit and only synced periodically: a crash
+/// of the server process (as opposed to the operating system) loses nothing either, even
+/// right after the commit, before the next sync.
+#[test]
+fn test_pitr_unclean_stop_loses_nothing_with_the_interval_journal() {
+    unclean_stop_loses_nothing(WalJournalMode::Interval);
+}
+
+fn unclean_stop_loses_nothing(mode: WalJournalMode) {
     let workdir = tempfile::tempdir().expect("Failed to create workdir");
     let backup_dir = workdir.path().join("backups");
     let wal_dir = workdir.path().join("wal");
     std::fs::create_dir(&backup_dir).expect("Failed to create backup directory");
-    // The default journal mode, synced by every commit.
-    let config = pitr_config(
-        &workdir.path().join("source.db"),
-        &backup_dir,
-        &wal_dir,
-        None,
+    let mut config = with_journal(
+        pitr_config(
+            &workdir.path().join("source.db"),
+            &backup_dir,
+            &wal_dir,
+            None,
+        ),
+        mode,
     );
+    if let Some(wal) = config
+        .online_backup
+        .as_mut()
+        .and_then(|backup| backup.wal_archive.as_mut())
+    {
+        // Far longer than the test: the stop always comes before the first sync.
+        wal.journal_sync_interval_ms = 3_600_000;
+    }
 
     run(async {
         let env = setup_async_test(config.clone()).await;
@@ -1017,7 +1040,7 @@ fn test_pitr_s3_recover_on_a_new_host() {
 
 const PITR_PASSPHRASE: &str = "pitr e2e passphrase, long enough to matter";
 const PITR_KEY_ID: &str = "pitr-e2e-key";
-const PITR_REGION: &str = "eu-west-1";
+pub(super) const PITR_REGION: &str = "eu-west-1";
 
 /// Backup encryption with the passphrase in a file under `dir` and the cheapest key
 /// derivation the server accepts.
@@ -1048,7 +1071,7 @@ fn with_encryption(
     config
 }
 
-fn read_manifest(path: &Path) -> PitrManifest {
+pub(super) fn read_manifest(path: &Path) -> PitrManifest {
     serde_json::from_slice(&std::fs::read(path).expect("Failed to read the manifest"))
         .expect("Failed to parse the manifest")
 }
@@ -1143,7 +1166,7 @@ fn segment_keys(keys: &[String]) -> Vec<String> {
         .collect()
 }
 
-async fn s3_manifest(sdk: &SdkClient, s3_config: &S3Config) -> PitrManifest {
+pub(super) async fn s3_manifest(sdk: &SdkClient, s3_config: &S3Config) -> PitrManifest {
     serde_json::from_slice(&s3_object(sdk, s3_config, PITR_MANIFEST_KEY).await)
         .expect("Failed to parse the manifest")
 }
@@ -1565,7 +1588,7 @@ fn test_pitr_s3_replicate_status_reports_and_the_archive_repairs_region_copies()
 // === Restores abandon history ===
 
 /// An endpoint nothing listens on.
-const UNREACHABLE_ENDPOINT: &str = "http://127.0.0.1:1";
+pub(super) const UNREACHABLE_ENDPOINT: &str = "http://127.0.0.1:1";
 
 /// Created on the source after its base backup, and abandoned by a restore of that backup.
 const PITR_USER_ABANDONED: &str = "pitr_user_abandoned";
