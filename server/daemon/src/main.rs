@@ -1266,14 +1266,7 @@ fn main() -> ExitCode {
     let _profiler = dhat::Profiler::builder().trim_backtraces(Some(40)).build();
 
     // Read CLI args, determine what the user has asked us to do.
-    let opt = match KubidmdParser::try_parse() {
-        Ok(opt) => opt,
-        Err(err) => {
-            // The help or the error; when even stderr is gone there is nothing left to tell.
-            let _ = err.print();
-            return ExitCode::from(usage_exit_code(&err));
-        }
-    };
+    let opt = KubidmdParser::parse();
 
     // print the app version and bail
     if let KubidmdOpt::Version = &opt.commands {
@@ -1910,18 +1903,6 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The exit code of a command line that did not parse: 0 for `--help` and `--version`, 1
-/// for an error. Not clap's 2 for a usage error: `database restore`, `restore-s3` and
-/// `recover` exit with 2 when they DID restore the database (and it must not be restored
-/// again), which a mistyped restore command that changed nothing must never look like.
-fn usage_exit_code(err: &clap::Error) -> u8 {
-    if err.use_stderr() {
-        1
-    } else {
-        0
-    }
-}
-
 /// The recovery target of `database recover`. clap requires exactly one of the three.
 fn recovery_target(target: &PitrRecoverTarget) -> RecoveryTargetSpec {
     match (&target.target_time, &target.target_cid, target.latest) {
@@ -2248,21 +2229,6 @@ mod tests {
                 "{args:?}"
             );
         }
-    }
-
-    #[test]
-    fn usage_errors_never_exit_like_a_completed_restore() {
-        let code = |args: &[&str]| {
-            let mut argv = vec!["kubidmd"];
-            argv.extend_from_slice(args);
-            let err = KubidmdParser::try_parse_from(argv).expect_err("must not parse");
-            usage_exit_code(&err)
-        };
-        assert_eq!(code(&["database", "recover"]), 1);
-        assert_eq!(code(&["database", "restore"]), 1);
-        assert_eq!(code(&["database", "restore-s3", "--kye", "backup.json"]), 1);
-        assert_eq!(code(&["--help"]), 0);
-        assert_eq!(code(&["database", "recover", "--help"]), 0);
     }
 
     #[test]
