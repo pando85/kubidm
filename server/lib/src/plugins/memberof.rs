@@ -652,6 +652,9 @@ pub(crate) fn refresh_time_bounded_memberships(
 
     // member uuid -> (group uuid -> should the member currently have this group as dmo)
     let mut expected: BTreeMap<Uuid, BTreeMap<Uuid, bool>> = BTreeMap::new();
+    // Kubidm: the grants that decide a membership on their own, for the audit events of
+    // the grants that start or end.
+    let mut decided_by_grant: BTreeMap<(Uuid, Uuid), &TimeBoundedMember> = BTreeMap::new();
 
     for group in groups.iter() {
         let group_uuid = group.get_uuid();
@@ -668,9 +671,12 @@ pub(crate) fn refresh_time_bounded_memberships(
 
         for grant in grants.values() {
             // A permanent membership in the same group always takes precedence.
-            let is_member = (grant.is_valid_at(now) && !suppressed)
-                || member_ref.is_some_and(|set| set.contains(&grant.uuid))
+            let permanent = member_ref.is_some_and(|set| set.contains(&grant.uuid))
                 || dynmember_ref.is_some_and(|set| set.contains(&grant.uuid));
+            let is_member = (grant.is_valid_at(now) && !suppressed) || permanent;
+            if !permanent {
+                decided_by_grant.insert((grant.uuid, group_uuid), grant);
+            }
 
             expected
                 .entry(grant.uuid)
@@ -714,6 +720,7 @@ pub(crate) fn refresh_time_bounded_memberships(
             error!(?err, "internal search failure");
         })?;
 
+    let mut transitions = Vec::new();
     let affected_uuids: BTreeSet<Uuid> = members
         .iter()
         .filter_map(|member| {
@@ -721,12 +728,20 @@ pub(crate) fn refresh_time_bounded_memberships(
             let groups = expected.get(&member_uuid)?;
             let dmo = member.get_ava_refer(Attribute::DirectMemberOf);
 
-            let stale = groups.iter().any(|(group_uuid, is_member)| {
-                let reflected = dmo.is_some_and(|set| set.contains(group_uuid));
-                reflected != *is_member
-            });
+            let stale: Vec<_> = groups
+                .iter()
+                .filter(|(group_uuid, is_member)| {
+                    let reflected = dmo.is_some_and(|set| set.contains(group_uuid));
+                    reflected != **is_member
+                })
+                .collect();
+            transitions.extend(stale.iter().filter_map(|(group_uuid, is_member)| {
+                decided_by_grant
+                    .get(&(member_uuid, **group_uuid))
+                    .map(|grant| (**group_uuid, (*grant).clone(), **is_member))
+            }));
 
-            stale.then_some(member_uuid)
+            (!stale.is_empty()).then_some(member_uuid)
         })
         .collect();
 
@@ -739,6 +754,9 @@ pub(crate) fn refresh_time_bounded_memberships(
     debug!(?affected_uuids, "refreshing time bounded memberships");
 
     apply_memberof(qs, affected_uuids)?;
+    for (group, grant, started) in transitions {
+        qs.audit_grant_transition(group, &grant, started);
+    }
 
     Ok(changed)
 }

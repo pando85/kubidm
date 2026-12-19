@@ -77,6 +77,8 @@ enum LdapBindTarget {
     Application(String, Uuid),
 }
 
+mod audit;
+
 impl LdapServer {
     pub async fn new(idms: &IdmServer) -> Result<Self, OperationError> {
         // let ct = duration_from_epoch_now();
@@ -453,28 +455,40 @@ impl LdapServer {
         let ct = duration_from_epoch_now();
 
         let mut idm_auth = idms.auth().await?;
-        let target = self.bind_target_from_bind_dn(&mut idm_auth, dn, pw).await?;
+        let target = self
+            .bind_target_from_bind_dn(&mut idm_auth, dn, pw)
+            .await
+            .inspect_err(|err| audit::audit_bind(&idm_auth, None, Err(err), ct))?;
 
-        let result = match target {
-            LdapBindTarget::Account(uuid) => {
-                let lae = LdapAuthEvent::from_parts(uuid, pw.to_string())?;
-                idm_auth.auth_ldap(&lae, ct).await?
-            }
-            LdapBindTarget::ApiToken => {
-                let jwsc = JwsCompact::from_str(pw).map_err(|err| {
-                    error!(?err, "Invalid JwsCompact supplied as authentication token.");
-                    OperationError::NotAuthenticated
-                })?;
+        // Kubidm: the bind runs in a block so that its failures are audited too.
+        let result = async {
+            Ok(match &target {
+                LdapBindTarget::Account(uuid) => {
+                    let lae = LdapAuthEvent::from_parts(*uuid, pw.to_string())?;
+                    idm_auth.auth_ldap(&lae, ct).await?
+                }
+                LdapBindTarget::ApiToken => {
+                    let jwsc = JwsCompact::from_str(pw).map_err(|err| {
+                        error!(?err, "Invalid JwsCompact supplied as authentication token.");
+                        OperationError::NotAuthenticated
+                    })?;
 
-                let lae = LdapTokenAuthEvent::from_parts(jwsc)?;
-                idm_auth.token_auth_ldap(&lae, ct).await?
-            }
-            LdapBindTarget::Application(ref app_name, usr_uuid) => {
-                let lae =
-                    LdapApplicationAuthEvent::new(app_name.as_str(), usr_uuid, pw.to_string())?;
-                idm_auth.application_auth_ldap(&lae, ct).await?
-            }
-        };
+                    let lae = LdapTokenAuthEvent::from_parts(jwsc)?;
+                    idm_auth.token_auth_ldap(&lae, ct).await?
+                }
+                LdapBindTarget::Application(app_name, usr_uuid) => {
+                    let lae = LdapApplicationAuthEvent::new(
+                        app_name.as_str(),
+                        *usr_uuid,
+                        pw.to_string(),
+                    )?;
+                    idm_auth.application_auth_ldap(&lae, ct).await?
+                }
+            })
+        }
+        .await;
+        audit::audit_bind(&idm_auth, Some(&target), result.as_ref(), ct);
+        let result = result?;
 
         idm_auth.commit()?;
 

@@ -972,6 +972,13 @@ impl QueryServerWriteTransaction<'_> {
             scope = %scope.get_display_id(),
             "delegation granted"
         );
+        self.audit_delegation_granted(
+            ident,
+            &created,
+            template.name(),
+            receiver.get_uuid(),
+            scope.get_uuid(),
+        );
         delegation_from_entry(self, &created)
     }
 
@@ -994,6 +1001,7 @@ impl QueryServerWriteTransaction<'_> {
                 uuid = %entry.get_uuid(),
                 "delegation revoked"
             );
+            self.audit_delegation_revoked(ident, &entry);
         }
         Ok(())
     }

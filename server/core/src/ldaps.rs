@@ -3,6 +3,7 @@ use crate::{
 };
 use futures_util::{sink::SinkExt, stream::StreamExt};
 use kubidmd_lib::{
+    audit::{with_context as with_audit_context, AuditRequestContext, AuditSource, SourceProtocol},
     idm::ldap::{LdapBoundToken, LdapResponseState},
     prelude::*,
 };
@@ -57,9 +58,20 @@ async fn client_process_msg(
         client_port = %client_address.port(),
         "LDAP client"
     );
-    qe_r_ref
-        .handle_ldaprequest(eventid, protomsg, uat, client_address.ip())
-        .await
+    // Kubidm: the operation id and client of the audit events of this request.
+    let audit_context = AuditRequestContext {
+        opid: Some(eventid),
+        source: AuditSource {
+            protocol: SourceProtocol::Ldap,
+            ip: Some(client_address.ip()),
+            user_agent: None,
+        },
+    };
+    with_audit_context(
+        audit_context,
+        qe_r_ref.handle_ldaprequest(eventid, protomsg, uat, client_address.ip()),
+    )
+    .await
 }
 
 async fn client_process<STREAM>(
