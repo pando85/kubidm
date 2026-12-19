@@ -21,7 +21,6 @@ pub mod ldap;
 pub mod oauth2;
 pub(crate) mod oauth2_client;
 pub(crate) mod oauth2_client_id_token;
-pub mod pip;
 pub(crate) mod radius;
 pub(crate) mod reauth;
 pub mod scim;

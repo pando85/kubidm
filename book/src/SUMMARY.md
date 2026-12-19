@@ -45,7 +45,6 @@
 - [Access Control](access_control/intro.md)
   - [Approval Workflows](access_control/approvals.md)
   - [Delegated Administration](access_control/delegation.md)
-  - [External Attributes (PIP)](access_control/pip.md)
 
 - [Service Integrations](integrations/readme.md)
   - [LDAP](integrations/ldap.md)
@@ -102,6 +101,7 @@
   - [Node Drain, Replication Fences, and Maintenance Control Plane](developers/designs/node_drain_replication_fences_maintenance.md)
   - [OAuth2 Device Flow](developers/designs/oauth2_device_flow.md)
   - [OAuth2 Refresh Tokens](developers/designs/oauth2_refresh_tokens.md)
+  - [Policy Engine (2026)](developers/designs/policy_engine.md)
   - [Orchestration Boundary](developers/designs/orchestration_boundary.md)
   - [Replication Design and Notes](developers/designs/replication_design_and_notes.md)
   - [REST Interface](developers/designs/rest_interface.md)

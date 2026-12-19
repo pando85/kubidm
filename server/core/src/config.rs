@@ -600,11 +600,6 @@ pub struct ServerConfig {
     repl_config: Option<ReplicationConfiguration>,
     /// An optional OpenTelemetry collector (GRPC) url to send trace and log data to, eg `localhost:4317`. If not set, disables the feature.
     otel_grpc_endpoint: Option<String>,
-    /// Policy Information Point (PIP) configuration for external attribute retrieval,
-    /// used by the `acp_receiver_pip_condition` of access control profiles.
-    /// See [kubidmd_lib::idm::pip::config::PipConfig] for details.
-    #[serde(default)]
-    pip_config: Option<kubidmd_lib::idm::pip::config::PipConfig>,
 }
 
 impl ServerConfigUntagged {
@@ -693,18 +688,22 @@ pub struct ServerConfigV2 {
     #[serde(rename = "replication")]
     repl_config: Option<ReplicationConfiguration>,
     otel_grpc_endpoint: Option<String>,
-    /// Policy Information Point (PIP) configuration for external attribute retrieval,
-    /// used by the `acp_receiver_pip_condition` of access control profiles.
-    #[serde(default)]
-    pip_config: Option<kubidmd_lib::idm::pip::config::PipConfig>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct IntegrationTestConfig {
     pub admin_user: String,
     pub admin_password: String,
     pub idm_admin_user: String,
     pub idm_admin_password: String,
+    /// Kubidm: also start the admin socket on `adminbindpath`, which integration tests
+    /// otherwise skip, so that a test can drive the maintenance control plane through it.
+    pub admin_socket: bool,
+    /// Kubidm: also start the replication listener and its supplier tasks when `repl_config`
+    /// is set, which integration tests otherwise skip (they only track its health), so that
+    /// a test can replicate between servers. The admin socket, when started, then controls
+    /// replication too.
+    pub replication: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -747,26 +746,9 @@ pub struct Configuration {
     /// This allows internally setting some unsafe options for replication.
     pub integration_repl_config: Option<Box<IntegrationReplConfig>>,
     pub otel_grpc_endpoint: Option<String>,
-    /// Policy Information Point (PIP) configuration for external attribute retrieval,
-    /// used by the `acp_receiver_pip_condition` of access control profiles.
-    pub pip_config: Option<kubidmd_lib::idm::pip::config::PipConfig>,
 }
 
 impl Configuration {
-    /// Build the PIP prefetcher from `pip_config`. `Ok(None)` when it is not set,
-    /// disabled or has no sources: no request is then prefetched, and access control
-    /// profiles with a PIP condition never match. An invalid source is an error.
-    pub fn pip_prefetcher(
-        &self,
-    ) -> Result<Option<kubidmd_lib::idm::pip::prefetch::PipPrefetcher>, String> {
-        match &self.pip_config {
-            Some(pip_config) => {
-                kubidmd_lib::idm::pip::prefetch::PipPrefetcher::from_config(pip_config)
-            }
-            None => Ok(None),
-        }
-    }
-
     pub fn build() -> ConfigurationBuilder {
         ConfigurationBuilder {
             bindaddress: None,
@@ -796,7 +778,6 @@ impl Configuration {
             role: None,
             repl_config: None,
             otel_grpc_endpoint: None,
-            pip_config: None,
         }
     }
 
@@ -826,7 +807,6 @@ impl Configuration {
             repl_config: None,
             integration_repl_config: None,
             otel_grpc_endpoint: None,
-            pip_config: None,
         }
     }
 }
@@ -966,7 +946,6 @@ pub struct ConfigurationBuilder {
     log_level: Option<LogLevel>,
     repl_config: Option<ReplicationConfiguration>,
     otel_grpc_endpoint: Option<String>,
-    pip_config: Option<kubidmd_lib::idm::pip::config::PipConfig>,
 }
 
 impl ConfigurationBuilder {
@@ -1209,10 +1188,6 @@ impl ConfigurationBuilder {
             self.otel_grpc_endpoint = config.otel_grpc_endpoint;
         }
 
-        if config.pip_config.is_some() {
-            self.pip_config = config.pip_config;
-        }
-
         self
     }
 
@@ -1305,10 +1280,6 @@ impl ConfigurationBuilder {
             self.otel_grpc_endpoint = config.otel_grpc_endpoint;
         }
 
-        if config.pip_config.is_some() {
-            self.pip_config = config.pip_config;
-        }
-
         self
     }
 
@@ -1344,7 +1315,6 @@ impl ConfigurationBuilder {
             log_level,
             repl_config,
             otel_grpc_endpoint,
-            pip_config,
         } = self;
 
         let tls_config = match (tls_key, tls_chain, tls_client_ca) {
@@ -1428,7 +1398,6 @@ impl ConfigurationBuilder {
             otel_grpc_endpoint,
             integration_repl_config: None,
             integration_test_config: None,
-            pip_config,
         })
     }
 }
@@ -1454,53 +1423,6 @@ tls_key = "/etc/kubidm/key.pem"
 path = "/var/lib/kubidm/backups/"
 schedule = "@daily"
 "#;
-
-    #[test]
-    fn pip_config_builds_prefetcher() {
-        // No pip_config: nothing is prefetched.
-        let without = build_from_toml(BASE_V2_CONFIG).expect("config must build");
-        assert!(matches!(without.pip_prefetcher(), Ok(None)));
-
-        // No sources: nothing is prefetched either.
-        let empty = build_from_toml(&format!("{BASE_V2_CONFIG}\n[pip_config]\nenabled = true\n"))
-            .expect("pip_config must parse");
-        assert!(empty.pip_config.is_some());
-        assert!(matches!(empty.pip_prefetcher(), Ok(None)));
-
-        let source = r#"
-[pip_config]
-prefetch_timeout_ms = 1500
-
-[[pip_config.sources]]
-type = "http"
-id = "hr"
-base_url = "https://hr.example.com/api"
-endpoint_path = "/employees/{username}"
-"#;
-        let with =
-            build_from_toml(&format!("{BASE_V2_CONFIG}\n{source}")).expect("pip_config must parse");
-        let prefetcher = with
-            .pip_prefetcher()
-            .expect("valid pip_config")
-            .expect("enabled");
-        assert_eq!(prefetcher.timeout(), std::time::Duration::from_millis(1500));
-
-        // A source timeout (default 1 s) above the prefetch budget is refused.
-        let too_short = build_from_toml(&format!(
-            "{BASE_V2_CONFIG}\n{}",
-            source.replace("prefetch_timeout_ms = 1500", "prefetch_timeout_ms = 500")
-        ))
-        .expect("pip_config must parse");
-        assert!(too_short.pip_prefetcher().is_err());
-
-        // An invalid source fails rather than being dropped.
-        let invalid = build_from_toml(&format!(
-            "{BASE_V2_CONFIG}\n{}",
-            source.replace("https://", "http://")
-        ))
-        .expect("pip_config must parse");
-        assert!(invalid.pip_prefetcher().is_err());
-    }
 
     /// Every server configuration shipped by upstream Kanidm must be accepted unchanged,
     /// with the same meaning: kubidmd is a drop-in replacement for kanidmd.
@@ -1582,6 +1504,15 @@ endpoint_path = "/employees/{username}"
     #[test]
     fn online_backup_without_unavailable_features_is_accepted() {
         assert!(build_from_toml(BASE_V2_CONFIG).is_some());
+    }
+
+    /// The Policy Information Point was removed: a leftover `[pip_config]` must stop the
+    /// server rather than be silently ignored.
+    #[test]
+    fn removed_pip_config_is_rejected() {
+        let contents = format!("{BASE_V2_CONFIG}\n[pip_config]\nenabled = true\n");
+        let err = toml::from_str::<ServerConfigV2>(&contents).expect_err("pip_config must fail");
+        assert!(err.to_string().contains("pip_config"), "{err}");
     }
 
     #[test]

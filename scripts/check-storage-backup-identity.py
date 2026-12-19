@@ -5,8 +5,8 @@ Both inputs are uncompressed `database backup` JSON files. The converted backup 
 - keep every live upstream entry with the same UUID and name;
 - contain the upstream account signup entry;
 - be at the compiled domain target and patch level;
-- contain every fork-owned registry entry (schema is in memory only), none of
-  which may already exist upstream;
+- contain every fork-owned, non-retired registry entry (schema is in memory only),
+  none of which may already exist upstream;
 - record the compiled Kubidm extension level.
 
 With --restarted, a backup taken after a further restart must hold the same entries
@@ -83,7 +83,9 @@ def check(upstream, fork, registry, uuids, constants, restarted=None):
             errors.append(f"domain {attr} is {domain.get(attr)}, expected {expected}")
 
     for name, uuid in sorted(registry.items()):
-        if name.startswith("UUID_SCHEMA_"):
+        # Schema is in memory only; a retired entry ({"uuid", "retired"}) is no
+        # longer installed.
+        if name.startswith("UUID_SCHEMA_") or not isinstance(uuid, str):
             continue
         if uuid in up:
             errors.append(f"fork registry UUID {name} already exists upstream")

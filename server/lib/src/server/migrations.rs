@@ -390,6 +390,7 @@ impl QueryServerWriteTransaction<'_> {
         for level in (from_level + 1)..=KUBIDM_EXTENSION_TGT_LEVEL {
             match level {
                 KUBIDM_EXTENSION_LEVEL_1 => self.kubidm_migrate_extension_level_1()?,
+                KUBIDM_EXTENSION_LEVEL_2 => self.kubidm_migrate_extension_level_2()?,
                 _ => {
                     error!(
                         level,
@@ -459,6 +460,63 @@ impl QueryServerWriteTransaction<'_> {
             "kubidm extension level 1 - access control management extension",
             acps,
         )?;
+        self.reload()
+    }
+
+    /// Kubidm extension level 2: the policy engine rework.
+    ///
+    /// - The Policy Information Point framework is removed. A profile with an
+    ///   `acp_receiver_pip_condition` only granted access to receivers whose external
+    ///   attributes matched; without PIP no receiver can match, so it is disabled (it
+    ///   granted nothing without a configured PIP either) and the condition is removed.
+    ///   Removing only the condition would widen the profile to every receiver.
+    /// - Grants of the retired attribute are removed from every profile, which includes
+    ///   the fork's former extension of `idm_acp_acp_manage`.
+    ///
+    /// Idempotent, and a no-op on a database without PIP data (a fresh one, or one
+    /// converted from upstream Kanidm).
+    fn kubidm_migrate_extension_level_2(&mut self) -> Result<(), OperationError> {
+        let retired = Attribute::AcpReceiverPipCondition;
+
+        let with_condition = filter!(f_pres(retired.clone()));
+        let disabled: Vec<String> = self
+            .internal_search(with_condition.clone())?
+            .iter()
+            .map(|entry| {
+                entry
+                    .get_ava_single_iname(Attribute::Name)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| entry.get_uuid().to_string())
+            })
+            .collect();
+        if !disabled.is_empty() {
+            warn!(
+                profiles = ?disabled,
+                "Kubidm extension level 2: disabling access control profiles with a retired PIP condition. Review them, remove the condition's intent from their receiver and re-enable them"
+            );
+            self.internal_modify(
+                &with_condition,
+                &ModifyList::new_list(vec![
+                    Modify::Purged(retired.clone()),
+                    Modify::Purged(Attribute::AcpEnable),
+                    Modify::Present(Attribute::AcpEnable, Value::new_bool(false)),
+                ]),
+            )?;
+        }
+
+        let grant = PartialValue::new_iutf8(retired.as_str());
+        for grant_attr in [
+            Attribute::AcpSearchAttr,
+            Attribute::AcpModifyRemovedAttr,
+            Attribute::AcpModifyPresentAttr,
+            Attribute::AcpCreateAttr,
+        ] {
+            self.internal_modify(
+                &filter!(f_eq(grant_attr.clone(), grant.clone())),
+                &ModifyList::new_remove(grant_attr, grant.clone()),
+            )?;
+        }
+
         self.reload()
     }
 
@@ -2759,14 +2817,46 @@ mod tests {
             .collect()
     }
 
+    /// The fork's patched target scope of `idm_acp_acp_manage` (delegations excluded).
+    fn kubidm_acp_manage_patched_target() -> ProtoFilter {
+        let mut entry = crate::migration_data::dl_1_13::phase_7_builtin_access_control_profiles()
+            .into_iter()
+            .find(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1))
+            .expect("idm_acp_acp_manage not shipped");
+        crate::migration_data::dl14::kubidm_patch_builtin_acp(&mut entry);
+        entry
+            .get_ava_single_protofilter(Attribute::AcpTargetScope)
+            .cloned()
+            .expect("idm_acp_acp_manage has no target scope")
+    }
+
     fn kubidm_acp_manage_extended(write_txn: &mut QueryServerWriteTransaction<'_>) -> bool {
-        write_txn
+        let entry = write_txn
             .internal_search_uuid(UUID_IDM_ACP_ACP_MANAGE_V1)
-            .expect("idm_acp_acp_manage missing")
-            .attribute_equality(
-                Attribute::AcpSearchAttr,
-                &PartialValue::new_iutf8(Attribute::AcpReceiverPipCondition.as_str()),
-            )
+            .expect("idm_acp_acp_manage missing");
+        entry.get_ava_single_protofilter(Attribute::AcpTargetScope)
+            == Some(&kubidm_acp_manage_patched_target())
+    }
+
+    /// No profile grants the retired PIP condition attribute any more.
+    fn kubidm_pip_grants_absent(write_txn: &mut QueryServerWriteTransaction<'_>) -> bool {
+        let grant = PartialValue::new_iutf8(Attribute::AcpReceiverPipCondition.as_str());
+        [
+            Attribute::AcpSearchAttr,
+            Attribute::AcpModifyRemovedAttr,
+            Attribute::AcpModifyPresentAttr,
+            Attribute::AcpCreateAttr,
+        ]
+        .into_iter()
+        .all(|attr| {
+            write_txn
+                .internal_search(filter_all!(f_eq(attr, grant.clone())))
+                .expect("search failed")
+                .is_empty()
+        }) && write_txn
+            .internal_search(filter_all!(f_pres(Attribute::AcpReceiverPipCondition)))
+            .expect("search failed")
+            .is_empty()
     }
 
     /// Assert the complete extension state: the marker at the target level and every
@@ -2788,14 +2878,15 @@ mod tests {
                 "kubidm builtin {uuid} missing"
             );
         }
-        assert!(write_txn
+        let high_privilege = write_txn
             .internal_search_uuid(UUID_IDM_HIGH_PRIVILEGE)
-            .expect("idm_high_privilege missing")
-            .attribute_equality(
-                Attribute::Member,
-                &PartialValue::Refer(UUID_IDM_APPROVAL_ADMINS)
-            ));
+            .expect("idm_high_privilege missing");
+        assert!(high_privilege.attribute_equality(
+            Attribute::Member,
+            &PartialValue::Refer(UUID_IDM_APPROVAL_ADMINS)
+        ));
         assert!(kubidm_acp_manage_extended(write_txn));
+        assert!(kubidm_pip_grants_absent(write_txn));
         crate::server::access::assert_builtin_acps_all_loaded(write_txn);
     }
 
@@ -2838,13 +2929,23 @@ mod tests {
         let ct = kubidm_purge_entries(server, ct, &uuids).await;
 
         // Revert the fork's extension of the upstream ACP management profile.
+        let upstream_target =
+            crate::migration_data::dl_1_13::phase_7_builtin_access_control_profiles()
+                .into_iter()
+                .find(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1))
+                .and_then(|entry| {
+                    entry
+                        .get_ava_single_protofilter(Attribute::AcpTargetScope)
+                        .cloned()
+                })
+                .expect("idm_acp_acp_manage not shipped");
         let mut write_txn = server.write(ct).await.unwrap();
         write_txn
             .internal_modify_uuid(
                 UUID_IDM_ACP_ACP_MANAGE_V1,
-                &ModifyList::new_remove(
-                    Attribute::AcpSearchAttr,
-                    PartialValue::new_iutf8(Attribute::AcpReceiverPipCondition.as_str()),
+                &ModifyList::new_purge_and_set(
+                    Attribute::AcpTargetScope,
+                    Value::JsonFilt(upstream_target),
                 ),
             )
             .expect("failed to revert the acp manage extension");
@@ -2960,6 +3061,179 @@ mod tests {
         assert_eq!(
             write_txn.kubidm_apply_extension_migrations(future),
             Err(OperationError::MG0010DowngradeNotAllowed)
+        );
+    }
+
+    /// A database at extension level 1 (with the Policy Information Point framework):
+    /// level 2 disables and clears every PIP-conditioned profile instead of widening it,
+    /// and removes the retired attribute's grants (from the fork's former extension of
+    /// `idm_acp_acp_manage` and from local profiles).
+    #[qs_test]
+    async fn test_kubidm_extension_level_2_from_level_1(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+
+        let retired = Attribute::AcpReceiverPipCondition;
+        let grant = || Value::new_iutf8n(retired.as_str());
+        let pip_acp = Uuid::new_v4();
+        let plain_acp = Uuid::new_v4();
+        let local_grant_acp = Uuid::new_v4();
+        let acp = |uuid: Uuid, name: &str| {
+            entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (
+                    Attribute::Class,
+                    EntryClass::AccessControlProfile.to_value()
+                ),
+                (
+                    Attribute::Class,
+                    EntryClass::AccessControlReceiverGroup.to_value()
+                ),
+                (
+                    Attribute::Class,
+                    EntryClass::AccessControlTargetScope.to_value()
+                ),
+                (Attribute::Class, EntryClass::AccessControlSearch.to_value()),
+                (Attribute::Name, Value::new_iname(name)),
+                (Attribute::Uuid, Value::Uuid(uuid)),
+                (
+                    Attribute::AcpReceiverGroup,
+                    Value::ReferN(UUID_IDM_ALL_PERSONS)
+                ),
+                (
+                    Attribute::AcpTargetScope,
+                    Value::new_json_filter_s("{\"eq\":[\"class\",\"person\"]}").expect("filter")
+                ),
+                (
+                    Attribute::AcpSearchAttr,
+                    Value::new_iutf8n(Attribute::Name.as_str())
+                )
+            )
+        };
+
+        let mut write_txn = server.write(ct).await.unwrap();
+        // Back to the level 1 state: the PIP grants in idm_acp_acp_manage.
+        write_txn
+            .internal_modify_uuid(
+                UUID_IDM_ACP_ACP_MANAGE_V1,
+                &ModifyList::new_list(
+                    [
+                        Attribute::AcpSearchAttr,
+                        Attribute::AcpModifyRemovedAttr,
+                        Attribute::AcpModifyPresentAttr,
+                        Attribute::AcpCreateAttr,
+                    ]
+                    .into_iter()
+                    .map(|attr| Modify::Present(attr, grant()))
+                    .collect(),
+                ),
+            )
+            .expect("failed to restore the level 1 grants");
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_1),
+                ),
+            )
+            .expect("failed to lower the marker");
+
+        // The level 1 schema allowed the condition on profiles; the current one only
+        // keeps the attribute, so the stored state is reproduced with an extensible
+        // object. The bootstrap phase stores the profile the current parser refuses
+        // (skipped, as start up does), as a level 1 database has it.
+        let mut conditioned = acp(pip_acp, "pip_conditioned");
+        conditioned.add_ava(Attribute::Class, EntryClass::ExtensibleObject.to_value());
+        conditioned.add_ava(
+            retired.clone(),
+            Value::new_iutf8n("{\"source\":\"hr\",\"attribute\":\"department\",\"equals\":\"it\"}"),
+        );
+        let mut local_grant = acp(local_grant_acp, "local_pip_grant");
+        local_grant.add_ava(Attribute::AcpSearchAttr, grant());
+        write_txn.set_phase_bootstrap();
+        write_txn
+            .internal_create(vec![acp(plain_acp, "plain"), local_grant, conditioned])
+            .expect("failed to create profiles");
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        let disabled = write_txn
+            .internal_search_uuid(pip_acp)
+            .expect("conditioned profile missing");
+        assert!(disabled.attribute_equality(Attribute::AcpEnable, &PartialValue::new_bool(false)));
+        assert!(disabled
+            .get_ava_set(Attribute::AcpReceiverPipCondition)
+            .is_none());
+        assert!(!write_txn
+            .get_accesscontrols()
+            .get_search()
+            .iter()
+            .any(|acs| acs.acp.uuid() == pip_acp));
+        // Untouched otherwise.
+        let plain = write_txn
+            .internal_search_uuid(plain_acp)
+            .expect("plain profile missing");
+        assert!(plain.get_ava_set(Attribute::AcpEnable).is_none());
+        let local = write_txn
+            .internal_search_uuid(local_grant_acp)
+            .expect("local profile missing");
+        assert!(local.get_ava_set(Attribute::AcpEnable).is_none());
+        assert!(local.attribute_equality(
+            Attribute::AcpSearchAttr,
+            &PartialValue::new_iutf8(Attribute::Name.as_str())
+        ));
+    }
+
+    /// The parser refuses a profile that still has a retired PIP condition (say, one
+    /// replicated from a level 1 server), so it can never be widened to every receiver.
+    #[qs_test]
+    async fn test_kubidm_retired_pip_condition_refused(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        let entry = entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::ExtensibleObject.to_value()),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlProfile.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlReceiverGroup.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlTargetScope.to_value()
+            ),
+            (Attribute::Class, EntryClass::AccessControlSearch.to_value()),
+            (Attribute::Name, Value::new_iname("pip_conditioned")),
+            (Attribute::Uuid, Value::Uuid(Uuid::new_v4())),
+            (
+                Attribute::AcpReceiverGroup,
+                Value::ReferN(UUID_IDM_ALL_PERSONS)
+            ),
+            (
+                Attribute::AcpTargetScope,
+                Value::new_json_filter_s("{\"eq\":[\"class\",\"person\"]}").expect("filter")
+            ),
+            (
+                Attribute::AcpSearchAttr,
+                Value::new_iutf8n(Attribute::Name.as_str())
+            ),
+            (Attribute::AcpReceiverPipCondition, Value::new_iutf8n("{}"))
+        );
+        // Access control profiles are parsed when the change is committed.
+        let res = write_txn
+            .internal_create(vec![entry])
+            .and_then(|()| write_txn.commit());
+        assert!(
+            matches!(res, Err(OperationError::InvalidAcpState(_))),
+            "{res:?}"
         );
     }
 }

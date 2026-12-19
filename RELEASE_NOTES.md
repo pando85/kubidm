@@ -61,8 +61,7 @@ Features that Kubidm adds on top of Kanidm:
 - Delegated administration with scope-based permissions and role templates.
 - Opt-in approval workflows and an approval gate for high-privilege group membership.
 - OAuth2 / OpenID Connect federation with upstream identity providers for linked accounts.
-- External attributes for access decisions through a Policy Information Point (PIP), and a Policy Decision Point
-  (`/v1/authorize`) API.
+- A Policy Decision Point (`/v1/authorize`) API that answers which directory operations the caller may perform.
 - Kubernetes-oriented operations: `/healthz` and replication-aware `/readyz` probes, node drain, replication fences and
   a maintenance control plane.
 - Consistent referential integrity handling and diagnostics for dangling references.

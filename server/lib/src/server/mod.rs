@@ -2151,6 +2151,15 @@ impl QueryServer {
         &self.health
     }
 
+    /// Kubidm: test-only. Fail the next `count` database commits of this server in the
+    /// sqlite layer (`0` disarms it): the transaction is rolled back and the commit returns
+    /// `BackendEngine`, so the real failure path (and the database health it records) runs.
+    /// `u32::MAX` fails every commit until it is disarmed.
+    #[cfg(any(test, debug_assertions))]
+    pub fn inject_commit_failures(&self, count: u32) {
+        self.be.inject_commit_failures(count);
+    }
+
     /// Kubidm: whether the database shows that this server has synced from a replication
     /// supplier before. This is decided without a separate marker, from two facts that the
     /// sync itself writes in the same transaction:
