@@ -269,6 +269,26 @@ pub const ATTR_APPROVAL_QUORUM_SNAPSHOT: &str = "approval_quorum_snapshot";
 pub const ATTR_APPROVAL_RECORD_REQUEST: &str = "approval_record_request";
 /// Kubidm: the level of the fork extension migrations applied to this database.
 pub const ATTR_KUBIDM_EXTENSION_LEVEL: &str = "kubidm_extension_level";
+// Kubidm: outbound SCIM provisioning targets.
+pub const ATTR_SCIM_TARGET_URL: &str = "scim_target_url";
+pub const ATTR_SCIM_TARGET_BEARER_TOKEN: &str = "scim_target_bearer_token";
+pub const ATTR_SCIM_TARGET_SCOPE_GROUP: &str = "scim_target_scope_group";
+pub const ATTR_SCIM_TARGET_GROUP: &str = "scim_target_group";
+pub const ATTR_SCIM_TARGET_PUSH_SCOPE_GROUPS: &str = "scim_target_push_scope_groups";
+pub const ATTR_SCIM_TARGET_ENABLED: &str = "scim_target_enabled";
+pub const ATTR_SCIM_TARGET_DRY_RUN: &str = "scim_target_dry_run";
+pub const ATTR_SCIM_TARGET_DEPROVISION_DELETE: &str = "scim_target_deprovision_delete";
+pub const ATTR_SCIM_TARGET_RECONCILE_INTERVAL: &str = "scim_target_reconcile_interval";
+pub const ATTR_SCIM_TARGET_RECONCILE_REQUEST: &str = "scim_target_reconcile_request";
+pub const ATTR_SCIM_TARGET_LAST_SUCCESS: &str = "scim_target_last_success";
+pub const ATTR_SCIM_TARGET_LAST_ERROR: &str = "scim_target_last_error";
+pub const ATTR_SCIM_TARGET_PENDING: &str = "scim_target_pending";
+/// Kubidm: the seconds between full reconciles of an outbound SCIM target that does not
+/// set `scim_target_reconcile_interval`.
+pub const SCIM_TARGET_DEFAULT_RECONCILE_INTERVAL_SECS: u32 = 3600;
+/// Kubidm: the shortest reconcile interval of an outbound SCIM target; shorter stored
+/// values are raised to it.
+pub const SCIM_TARGET_MIN_RECONCILE_INTERVAL_SECS: u32 = 60;
 pub const ATTR_SSH_PUBLICKEY: &str = "ssh_publickey";
 pub const ATTR_SYNC_ALLOWED: &str = "sync_allowed";
 pub const ATTR_SYNC_CLASS: &str = "sync_class";
@@ -440,3 +460,5 @@ pub const ENTRYCLASS_APPROVAL_POLICY: &str = "approval_policy";
 pub const ENTRYCLASS_APPROVAL_REQUEST: &str = "approval_request";
 pub const ENTRYCLASS_APPROVAL_DECISION_RECORD: &str = "approval_decision_record";
 pub const ENTRYCLASS_KUBIDM_EXTENSION_INFO: &str = "kubidm_extension_info";
+/// Kubidm: an outbound SCIM provisioning target.
+pub const ENTRYCLASS_SCIM_PROVISIONING_TARGET: &str = "scim_provisioning_target";

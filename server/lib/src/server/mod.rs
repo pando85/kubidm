@@ -74,6 +74,8 @@ pub(crate) mod migrations;
 pub mod modify;
 pub(crate) mod recycle;
 pub mod scim;
+// Kubidm: outbound SCIM provisioning targets.
+pub mod scim_provisioning;
 // Kubidm: administration of time-bounded group memberships.
 pub mod time_bounded;
 pub(crate) mod utils;

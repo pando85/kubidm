@@ -1,0 +1,119 @@
+# Outbound SCIM Provisioning
+
+Kubidm can push people and groups to other systems with SCIM 2.0 ([RFC 7643](https://www.rfc-editor.org/rfc/rfc7643),
+[RFC 7644](https://www.rfc-editor.org/rfc/rfc7644)). Each system that receives them is a _provisioning target_. Typical
+targets are SaaS applications that accept SCIM, and authorisation engines such as OpenFGA that need to know who is in
+which group.
+
+The design, including how changes are detected, is described in
+[Outbound SCIM Provisioning](../developers/designs/outbound_scim.md).
+
+## Who can manage targets
+
+Members of `idm_scim_provisioning_admins` manage provisioning targets. `system_admins` is a member by default, so the
+`admin` account can manage them. `idm_admin` cannot. The group is high privilege: a target decides which identities are
+sent to, and removed from, another system.
+
+```bash
+kubidm group add-members idm_scim_provisioning_admins provisioning_operator --name admin
+```
+
+## Creating a target
+
+```bash
+kubidm system scim-target create my_app https://app.example.com/scim/v2 --description "My App" --name admin
+```
+
+A new target is disabled and pushes nothing until you enable it.
+
+### Bearer token
+
+The target authenticates Kubidm with a static bearer token, sent as `Authorization: Bearer <token>`. Kubidm stores it as
+a secret: it can be replaced or removed, but never read back, not even by administrators.
+
+```bash
+# Prompts for the token
+kubidm system scim-target set-bearer-token my_app --name admin
+# Or read it from stdin, for scripts
+printf '%s' "$TOKEN" | kubidm system scim-target set-bearer-token my_app --from-stdin --name admin
+# Remove it
+kubidm system scim-target remove-bearer-token my_app --name admin
+```
+
+The token is never accepted on the command line, so it does not end up in shell history.
+
+### Scope and groups
+
+The _scope groups_ decide which people are pushed: a person is in scope while they are a member of at least one scope
+group, directly, through nested groups, through a rule-based (dynamic) group, or through a temporary membership that is
+currently valid. Only persons are pushed, not service accounts.
+
+The _groups_ decide which groups are pushed, with their members that are pushed too.
+
+```bash
+kubidm system scim-target add-scope-group my_app my_app_users --name admin
+kubidm system scim-target add-group my_app my_app_admins my_app_editors --name admin
+# Also push the scope groups themselves
+kubidm system scim-target push-scope-groups my_app true --name admin
+```
+
+`remove-scope-group` and `remove-group` undo these.
+
+### Options
+
+```bash
+# Compute and log what would be sent, send nothing
+kubidm system scim-target dry-run my_app true --name admin
+# When a person leaves the scope: deactivate (PATCH active=false, the default) or delete
+kubidm system scim-target deprovision-mode my_app delete --name admin
+# Full reconcile period, in seconds (default 3600, minimum 60)
+kubidm system scim-target set-reconcile-interval my_app 900 --name admin
+# Reconcile now, for example after changes were made on the target side
+kubidm system scim-target reconcile my_app --name admin
+# Start and stop pushing
+kubidm system scim-target enable my_app --name admin
+kubidm system scim-target disable my_app --name admin
+```
+
+## Status
+
+```bash
+kubidm system scim-target list --name admin
+kubidm system scim-target status my_app --name admin
+```
+
+`status` shows the configuration and the state reported by the provisioning engine: the last successful run, the last
+error, and the number of operations still to send.
+
+## What is sent
+
+People:
+
+| SCIM          | Kubidm                                                          |
+| ------------- | --------------------------------------------------------------- |
+| `externalId`  | the entry UUID, which is also the `sub` of Kubidm OAuth2 tokens |
+| `userName`    | `name`                                                          |
+| `displayName` | `displayname`                                                   |
+| `emails`      | `mail`                                                          |
+| `active`      | false when the account has expired or is not valid yet          |
+
+Groups:
+
+| SCIM          | Kubidm                                                      |
+| ------------- | ----------------------------------------------------------- |
+| `externalId`  | the entry UUID                                              |
+| `displayName` | `name`                                                      |
+| `members`     | direct members that are pushed: people in scope, and groups |
+
+Nested groups are sent as members of their parent group, not flattened.
+
+## API
+
+| Method                         | Path                                 |
+| ------------------------------ | ------------------------------------ |
+| `GET`, `POST`                  | `/v1/scim_target`                    |
+| `GET`, `DELETE`                | `/v1/scim_target/{id}`               |
+| `GET`, `PUT`, `POST`, `DELETE` | `/v1/scim_target/{id}/_attr/{attr}`  |
+| `PUT`, `DELETE`                | `/v1/scim_target/{id}/_bearer_token` |
+
+The bearer token can only be set through `_bearer_token`, with the token as a JSON string body.

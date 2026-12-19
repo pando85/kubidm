@@ -984,6 +984,20 @@ pub(crate) fn kubidm_schema_attributes() -> Vec<SchemaAttribute> {
             &dl14::SCHEMA_ATTR_APPROVAL_OPERATION_DETAILS,
             &dl14::SCHEMA_ATTR_APPROVAL_QUORUM_SNAPSHOT,
             &dl14::SCHEMA_ATTR_APPROVAL_RECORD_REQUEST,
+            // Outbound SCIM provisioning
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_URL,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_BEARER_TOKEN,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_SCOPE_GROUP,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_GROUP,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_PUSH_SCOPE_GROUPS,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_ENABLED,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_DRY_RUN,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_DEPROVISION_DELETE,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_RECONCILE_INTERVAL,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_RECONCILE_REQUEST,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_LAST_SUCCESS,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_LAST_ERROR,
+            &dl14::SCHEMA_ATTR_SCIM_TARGET_PENDING,
         ]
         .into_iter()
         .map(|attr| SchemaAttribute::clone(attr)),
@@ -1096,6 +1110,7 @@ fn kubidm_bootstrap_schema_classes() -> Vec<SchemaClass> {
         dl14::SCHEMA_CLASS_APPROVAL_POLICY.clone(),
         dl14::SCHEMA_CLASS_APPROVAL_REQUEST.clone(),
         dl14::SCHEMA_CLASS_APPROVAL_DECISION_RECORD.clone(),
+        dl14::SCHEMA_CLASS_SCIM_PROVISIONING_TARGET.clone(),
     ]
 }
 

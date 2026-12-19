@@ -499,3 +499,19 @@ pub static BUILTIN_GROUP_APPROVAL_ADMINS: LazyLock<BuiltinGroup> = LazyLock::new
     members: vec![UUID_IDM_ADMINS],
     ..Default::default()
 });
+
+// =========================================
+// Kubidm: outbound SCIM provisioning (extension level 3)
+
+/// Members may manage outbound SCIM provisioning targets, see
+/// `IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE`. A target pushes identity data and holds a
+/// credential for an external system, so this is a system administration right.
+pub static BUILTIN_GROUP_SCIM_PROVISIONING_ADMINS: LazyLock<BuiltinGroup> =
+    LazyLock::new(|| BuiltinGroup {
+        name: "idm_scim_provisioning_admins",
+        description: "Builtin Outbound SCIM Provisioning Administration Group.",
+        uuid: UUID_IDM_SCIM_PROVISIONING_ADMINS,
+        entry_managed_by: Some(UUID_SYSTEM_ADMINS),
+        members: vec![UUID_SYSTEM_ADMINS],
+        ..Default::default()
+    });
