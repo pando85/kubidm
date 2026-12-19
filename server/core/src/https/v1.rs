@@ -3795,9 +3795,18 @@ pub async fn approval_policy_disable(
         .map_err(WebError::from)
 }
 
+#[derive(Deserialize, IntoParams)]
+#[into_params(style = Form, parameter_in = Query)]
+pub struct ApprovalRequestListQuery {
+    state: Option<kubidm_proto::v1::ApprovalRequestState>,
+}
+
 #[utoipa::path(
     get,
     path = "/v1/approval/request",
+    params(
+        ("state" = Option<String>, Query, description = "Only the requests in this state, e.g. pending"),
+    ),
     responses(
         (status = 200, description = "Ok", body=Vec<ApprovalRequest>, content_type=APPLICATION_JSON),
         ApiResponseWithout200,
@@ -3810,10 +3819,11 @@ pub async fn approval_request_list(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
+    Query(query): Query<ApprovalRequestListQuery>,
 ) -> Result<Json<Vec<kubidm_proto::v1::ApprovalRequest>>, WebError> {
     state
         .qe_r_ref
-        .handle_approval_request_list(client_auth_info, None, kopid.eventid)
+        .handle_approval_request_list(client_auth_info, query.state, kopid.eventid)
         .await
         .map(Json::from)
         .map_err(WebError::from)
