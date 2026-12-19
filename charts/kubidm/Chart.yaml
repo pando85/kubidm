@@ -5,7 +5,7 @@ description: >-
   existing Kanidm deployment.
 type: application
 version: 0.1.0
-appVersion: "1.13.0-dev"
+appVersion: "1.13.0-rc.1"
 kubeVersion: ">=1.27.0-0"
 home: https://pando85.github.io/kubidm/master/
 icon: https://raw.githubusercontent.com/pando85/kubidm/master/artwork/brand/app-icon.svg

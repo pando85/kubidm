@@ -111,8 +111,12 @@ pub fn apply_profile() {
     let kubidm_pkg_version_hash = &BASE64_STANDARD.encode(kubidm_pkg_version_hash.finalize())[..8];
     println!("cargo:rustc-env=KUBIDM_PKG_VERSION_HASH={kubidm_pkg_version_hash}");
 
+    // Kubidm: every pre-release (`-dev` and release candidates such as `-rc.1`) is a
+    // development build. Its database carries the development taint, so each start re-runs
+    // the current domain migration and the stable release applies the final migrations of
+    // the series. Upstream only tags `-dev`, because it publishes no release candidates.
     let version_pre = env!("CARGO_PKG_VERSION_PRE");
-    if version_pre == "dev" {
+    if !version_pre.is_empty() {
         println!("cargo:rustc-env=KUBIDM_PRE_RELEASE=1");
     }
 
