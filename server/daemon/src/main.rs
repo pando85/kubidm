@@ -34,6 +34,7 @@ use kubidmd_core::{
         MaintenanceOperation, ProtoDomainInfo, ProtoDomainUpgradeCheckReport,
         ProtoDomainUpgradeCheckStatus, ReplicationFence, ReplicationSyncResult,
     },
+    audit_restore,
     backup::pitr::{pitr_list_server_core, pitr_recover_server_core, RecoveryTargetSpec},
     backup_server_core, cert_generate_core,
     config::{Configuration, ServerConfigUntagged},
@@ -1585,7 +1586,9 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
             commands: DbCommands::Restore(ropt),
         } => {
             info!("Running in restore mode ...");
-            return restore_exit_code(restore_server_core(&config, &ropt.path).await);
+            let restored = restore_server_core(&config, &ropt.path).await;
+            audit_restore(&config, "file", restored.as_ref().ok().copied()).await;
+            return restore_exit_code(restored);
         }
         KubidmdOpt::Database {
             commands: DbCommands::Verify,
@@ -1617,7 +1620,9 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
             ) else {
                 return ExitCode::FAILURE;
             };
-            return restore_exit_code(restore_s3_database(&config, s3_config, &ropt.key).await);
+            let restored = restore_s3_database(&config, s3_config, &ropt.key).await;
+            audit_restore(&config, "s3", restored.as_ref().ok().copied()).await;
+            return restore_exit_code(restored);
         }
         KubidmdOpt::Database {
             commands: DbCommands::VerifyS3(vopt),
@@ -1861,9 +1866,14 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
                 }
                 None => info!("Running point-in-time recovery to {target} ..."),
             }
-            match pitr_recover_server_core(&config, &target, ropt.dry_run, ropt.region.as_deref())
-                .await
-            {
+            let recovered =
+                pitr_recover_server_core(&config, &target, ropt.dry_run, ropt.region.as_deref())
+                    .await;
+            if !ropt.dry_run {
+                let archive = recovered.as_ref().ok().map(|outcome| outcome.archive);
+                audit_restore(&config, "pitr", archive).await;
+            }
+            match recovered {
                 Ok(_) if ropt.dry_run => {}
                 Ok(outcome) if outcome.archive != RestoreStatus::Complete => {
                     warn!(

@@ -2792,6 +2792,13 @@ fn get_idx_slope_default(ikey: &IdxKey) -> IdxSlope {
 
 // In the future this will do the routing between the chosen backends etc.
 impl Backend {
+    /// Kubidm: test-only. Fail the next `count` commits of this backend in the sqlite layer
+    /// (`0` disarms it), so the commit failure path above it runs for real.
+    #[cfg(any(test, debug_assertions))]
+    pub fn inject_commit_failures(&self, count: u32) {
+        self.idlayer.inject_commit_failures(count);
+    }
+
     #[instrument(level = "debug", name = "be::new", skip_all)]
     pub fn new(
         mut cfg: BackendConfig,

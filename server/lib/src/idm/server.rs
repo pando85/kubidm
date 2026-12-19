@@ -1,12 +1,15 @@
 use super::ldap::{LdapBoundToken, LdapSession};
 use crate::{
+    audit::{
+        AuditEvent, AuditEventType, AuditOutcome, AuditReceiver, AuditSender, AuditTarget,
+        AuthMethod, TargetKind,
+    },
     credential::{softlock::CredSoftLock, Credential},
     idm::{
         account::Account,
         application::{
             LdapApplications, LdapApplicationsReadTransaction, LdapApplicationsWriteTransaction,
         },
-        audit::AuditEvent,
         authentication::{AuthState, PreValidatedTokenStatus},
         authsession::{AuthSession, AuthSessionData},
         credupdatesession::CredentialUpdateSessionMutex,
@@ -83,7 +86,6 @@ pub struct IdmServer {
     /// The configured crypto policy for the IDM server. Later this could be transactional and loaded from the db similar to access. But today it's just to allow dynamic pbkdf2rounds
     crypto_policy: CryptoPolicy,
     async_tx: UnboundedSender<DelayedAction>,
-    audit_tx: UnboundedSender<AuditEvent>,
     /// [Webauthn] verifier/config
     webauthn: Webauthn,
     oauth2rs: Arc<Oauth2ResourceServers>,
@@ -106,7 +108,7 @@ pub struct IdmServerAuthTransaction<'a> {
     pub(crate) sid: Sid,
     // For flagging eventual actions.
     pub(crate) async_tx: UnboundedSender<DelayedAction>,
-    pub(crate) audit_tx: UnboundedSender<AuditEvent>,
+    pub(crate) audit_tx: AuditSender,
     pub(crate) webauthn: &'a Webauthn,
     pub(crate) applications: LdapApplicationsReadTransaction,
 }
@@ -146,7 +148,7 @@ pub struct IdmServerDelayed {
 }
 
 pub struct IdmServerAudit {
-    pub(crate) audit_rx: UnboundedReceiver<AuditEvent>,
+    pub(crate) audit_rx: AuditReceiver,
 }
 
 impl IdmServer {
@@ -163,7 +165,12 @@ impl IdmServer {
         };
 
         let (async_tx, async_rx) = unbounded_channel();
-        let (audit_tx, audit_rx) = unbounded_channel();
+        // Kubidm: the audit events of the whole server go through the query server's
+        // stream, whose receiving end is handed to the caller.
+        let audit_rx = qs.take_audit_receiver().ok_or_else(|| {
+            error!("The audit event receiver of this query server was already taken");
+            OperationError::InvalidState
+        })?;
 
         // Get the domain name, as the relying party id.
         let (rp_id, rp_name, application_set) = {
@@ -224,7 +231,6 @@ impl IdmServer {
             qs,
             crypto_policy,
             async_tx,
-            audit_tx,
             webauthn,
             oauth2rs: Arc::new(oauth2rs),
             applications: Arc::new(applications),
@@ -261,7 +267,7 @@ impl IdmServer {
             qs_read,
             sid,
             async_tx: self.async_tx.clone(),
-            audit_tx: self.audit_tx.clone(),
+            audit_tx: self.qs.audit().clone(),
             webauthn: &self.webauthn,
             applications: self.applications.read(),
             oauth2_client_providers: self.oauth2_client_providers.read(),
@@ -274,6 +280,19 @@ impl IdmServer {
     #[instrument(level = "debug", skip_all)]
     pub fn domain_read(&self) -> DomainInfoRead {
         self.qs.d_info.read()
+    }
+
+    /// Kubidm: the query server under this IDM server. Exists so integration tests can
+    /// drive the query server directly (transactions, fault injection).
+    #[doc(hidden)]
+    pub fn query_server(&self) -> &QueryServer {
+        &self.qs
+    }
+
+    /// Kubidm: the audit event stream of the server, for events raised outside of a
+    /// transaction (backups, admin socket maintenance).
+    pub fn audit(&self) -> &AuditSender {
+        self.qs.audit()
     }
 
     /// Kubidm: the health and readiness tracker of the query server.
@@ -349,24 +368,39 @@ impl IdmServer {
 }
 
 impl IdmServerAudit {
+    /// Panic if an authentication denial was audited and not checked by the test. Other
+    /// events (successes, sessions, changes) are expected in most tests and ignored.
     #[cfg(test)]
     pub(crate) fn check_is_empty_or_panic(&mut self) {
-        use tokio::sync::mpsc::error::TryRecvError;
-
-        match self.audit_rx.try_recv() {
-            Err(TryRecvError::Empty) => {}
-            Err(TryRecvError::Disconnected) => {
-                panic!("Task queue disconnected");
-            }
-            Ok(m) => {
-                trace!(?m);
-                panic!("Task queue not empty");
+        for event in self.audit_rx.drain() {
+            if event.event_type == crate::audit::AuditEventType::AuthFailed {
+                trace!(?event);
+                panic!("Unchecked authentication denial in the audit queue");
             }
         }
     }
 
-    pub fn audit_rx(&mut self) -> &mut UnboundedReceiver<AuditEvent> {
+    /// The next queued event of `event_type`, skipping the others.
+    #[cfg(test)]
+    pub(crate) fn next_event_of(
+        &mut self,
+        event_type: crate::audit::AuditEventType,
+    ) -> Option<crate::audit::AuditEvent> {
+        while let Ok(event) = self.audit_rx.try_recv() {
+            if event.event_type == event_type {
+                return Some(event);
+            }
+        }
+        None
+    }
+
+    pub fn audit_rx(&mut self) -> &mut AuditReceiver {
         &mut self.audit_rx
+    }
+
+    /// The receiving end of the audit stream, for its dispatcher.
+    pub fn into_receiver(self) -> AuditReceiver {
+        self.audit_rx
     }
 }
 
@@ -1179,6 +1213,47 @@ impl<'a> IdmServerTransaction<'a> for IdmServerAuthTransaction<'a> {
 }
 
 impl IdmServerAuthTransaction<'_> {
+    /// Kubidm: audit the success of `auth_session`: `auth.succeeded`, then
+    /// `session.created` for a new session or `session.privilege_elevated` for a
+    /// reauthentication.
+    fn audit_auth_success(&self, auth_session: &AuthSession, ct: Duration) {
+        let Some(issued) = auth_session.issued() else {
+            return;
+        };
+        let method = AuthMethod::from(issued.auth_type);
+        let with_session = |mut event: AuditEvent| {
+            if let Some(actor) = event.actor.as_mut() {
+                actor.session_id = Some(issued.session_id);
+                actor.auth_method = Some(method);
+                actor.auth_strength = method.strength();
+            }
+            let details = event.details_mut();
+            details.auth_method = Some(method);
+            details.auth_strength = method.strength();
+            details.session_id = Some(issued.session_id);
+            details.session_scope = Some(issued.scope.to_string());
+            details.expires_at = issued.expiry;
+            event
+        };
+        self.audit_tx
+            .emit(with_session(auth_session.audit_auth_event(
+                AuditEventType::AuthSucceeded,
+                AuditOutcome::Success,
+                ct,
+            )));
+        let session_event = if issued.reauth {
+            AuditEventType::SessionPrivilegeElevated
+        } else {
+            AuditEventType::SessionCreated
+        };
+        self.audit_tx
+            .emit(with_session(auth_session.audit_auth_event(
+                session_event,
+                AuditOutcome::Success,
+                ct,
+            )));
+    }
+
     #[cfg(test)]
     pub fn is_sessionid_present(&self, sessionid: Uuid) -> bool {
         let session_read = self.sessions.read();
@@ -1253,6 +1328,10 @@ impl IdmServerAuthTransaction<'_> {
 
                 trace!(?account.primary);
 
+                // Kubidm: who is authenticating, for the audit event of a denial.
+                let audit_account = (account.uuid, account.spn().to_string());
+                let audit_source = client_auth_info.source.clone();
+
                 // Intent to take both trees to write.
                 let _session_ticket = self.session_ticket.acquire().await;
 
@@ -1324,6 +1403,19 @@ impl IdmServerAuthTransaction<'_> {
                     }
                     None => {
                         security_info!("Authentication Session Unable to begin");
+                        if let AuthState::Denied(reason) = &state {
+                            self.audit_tx.emit(
+                                AuditEvent::account_auth(
+                                    AuditEventType::AuthFailed,
+                                    AuditOutcome::Failure,
+                                    ct,
+                                    audit_account.0,
+                                    audit_account.1,
+                                    &audit_source,
+                                )
+                                .with_reason(reason.as_str()),
+                            );
+                        }
                     }
                 };
 
@@ -1379,6 +1471,20 @@ impl IdmServerAuthTransaction<'_> {
                     trace!("lock step begin");
                     auth_session.end_session("Account is temporarily locked")
                 }
+                .inspect(|aus| {
+                    // Kubidm: no credential could be used, or the account is locked.
+                    if let AuthState::Denied(reason) = aus {
+                        self.audit_tx.emit(
+                            auth_session
+                                .audit_auth_event(
+                                    AuditEventType::AuthFailed,
+                                    AuditOutcome::Failure,
+                                    ct,
+                                )
+                                .with_reason(reason.as_str()),
+                        );
+                    }
+                })
                 .map(|aus| AuthResult {
                     sessionid: mech.sessionid,
                     state: aus,
@@ -1450,10 +1556,32 @@ impl IdmServerAuthTransaction<'_> {
                                 }
                             };
                         })
+                        .inspect(|aus| {
+                            // Kubidm: the denial was audited by the session, the success
+                            // is audited here with the session it issued.
+                            if let AuthState::Success(..) = aus {
+                                self.audit_auth_success(&auth_session, ct);
+                            }
+                        })
                 } else {
                     // Fail the session
                     trace!("lock step cred");
-                    auth_session.end_session("Account is temporarily locked")
+                    let audit_method = auth_session.audit_method();
+                    auth_session
+                        .end_session("Account is temporarily locked")
+                        .inspect(|aus| {
+                            if let AuthState::Denied(reason) = aus {
+                                let mut event = auth_session
+                                    .audit_auth_event(
+                                        AuditEventType::AuthFailed,
+                                        AuditOutcome::Failure,
+                                        ct,
+                                    )
+                                    .with_reason(reason.as_str());
+                                event.details_mut().auth_method = audit_method;
+                                self.audit_tx.emit(event);
+                            }
+                        })
                 }
                 .map(|aus| AuthResult {
                     sessionid: creds.sessionid,
@@ -1741,9 +1869,42 @@ impl IdmServerProxyReadTransaction<'_> {
             .map_err(|e| {
                 admin_error!("Failed to start radius auth token {:?}", e);
                 e
-            })?;
+            })
+            .and_then(|account| account.to_radiusauthtoken(ct));
+        // Kubidm: the RADIUS server read the credential of the account to authenticate it.
+        self.audit_radius_token(rate, account.as_ref().err(), ct);
+        account
+    }
 
-        account.to_radiusauthtoken(ct)
+    /// Kubidm: report the RADIUS credential read of `rate`, which failed with `err` if any.
+    /// The RADIUS server checks the credential itself: this is not the result of the
+    /// authentication.
+    fn audit_radius_token(
+        &self,
+        rate: &RadiusAuthTokenEvent,
+        err: Option<&OperationError>,
+        ct: Duration,
+    ) {
+        let outcome = match err {
+            None => AuditOutcome::Success,
+            Some(OperationError::AccessDenied) => AuditOutcome::Denied,
+            Some(_) => AuditOutcome::Failure,
+        };
+        let mut event = AuditEvent::new(AuditEventType::RadiusAuth, outcome, ct)
+            .with_ident(&rate.ident)
+            .with_target(AuditTarget {
+                kind: TargetKind::Account,
+                uuid: Some(rate.target),
+                name: None,
+            });
+        if let Some(err) = err {
+            event = event.with_reason(match err {
+                OperationError::AccessDenied => "access denied",
+                OperationError::NoMatchingEntries => "unknown account",
+                _ => "the account has no valid radius credential",
+            });
+        }
+        self.qs_read.audit().emit(event);
     }
 
     pub fn get_unixusertoken(
@@ -2425,7 +2586,6 @@ mod tests {
         idm::{
             account::DestroySessionTokenEvent,
             accountpolicy::ResolvedAccountPolicy,
-            audit::AuditEvent,
             authentication::AuthState,
             delayed::{AuthSessionRecord, DelayedAction},
             event::{
@@ -2835,10 +2995,9 @@ mod tests {
         };
 
         // There should be a queued audit event
-        match idms_audit.audit_rx().try_recv() {
-            Ok(AuditEvent::AuthenticationDenied { .. }) => {}
-            _ => panic!("Oh no"),
-        }
+        assert!(idms_audit
+            .next_event_of(crate::audit::AuditEventType::AuthFailed)
+            .is_some());
 
         idms_auth.commit().expect("Must not fail");
     }
@@ -3238,10 +3397,11 @@ mod tests {
         idms_write.commit().expect("Must not fail");
     }
 
-    #[idm_test]
+    #[idm_test(audit = 1)]
     async fn test_idm_account_valid_from_expire(
         idms: &IdmServer,
         _idms_delayed: &mut IdmServerDelayed,
+        idms_audit: &mut IdmServerAudit,
     ) {
         // Any account that is not yet valrid / expired can't auth.
 
@@ -3268,7 +3428,11 @@ mod tests {
         } = ar;
 
         match state {
-            AuthState::Denied(_) => {}
+            AuthState::Denied(_) => {
+                assert!(idms_audit
+                    .next_event_of(crate::audit::AuditEventType::AuthFailed)
+                    .is_some());
+            }
             _ => {
                 panic!();
             }
@@ -3290,13 +3454,119 @@ mod tests {
         } = ar;
 
         match state {
-            AuthState::Denied(_) => {}
+            AuthState::Denied(_) => {
+                assert!(idms_audit
+                    .next_event_of(crate::audit::AuditEventType::AuthFailed)
+                    .is_some());
+            }
             _ => {
                 panic!();
             }
         };
 
         idms_auth.commit().expect("Must not fail");
+    }
+
+    #[idm_test(audit = 1)]
+    async fn test_idm_audit_auth_session_credential_events(
+        idms: &IdmServer,
+        idms_delayed: &mut IdmServerDelayed,
+        idms_audit: &mut IdmServerAudit,
+    ) {
+        use crate::audit::{
+            AuditEventType, AuditOutcome, AuthMethod, AuthStrength, ChangeType, CredentialType,
+        };
+        let ct = Duration::from_secs(TEST_CURRENT_TIME);
+
+        init_testperson_w_password(idms, TEST_PASSWORD)
+            .await
+            .expect("Failed to setup the test person");
+
+        // Setting the first password creates the credential.
+        let event = idms_audit
+            .next_event_of(AuditEventType::CredentialChanged)
+            .expect("No credential change audited");
+        assert_eq!(event.outcome, AuditOutcome::Success);
+        assert_eq!(
+            event.details.credential_type,
+            Some(CredentialType::Password)
+        );
+        assert_eq!(event.details.change_type, Some(ChangeType::Create));
+        assert_eq!(
+            event.target.as_ref().and_then(|target| target.uuid),
+            Some(UUID_TESTPERSON_1)
+        );
+
+        // A wrong password is denied with its method and reason, and the attempt is never
+        // part of the event.
+        let sid = init_authsession_sid(idms, ct, "testperson1").await;
+        let mut idms_auth = idms.auth().await.unwrap();
+        let wrong = "a wrong password 4821";
+        let result = idms_auth
+            .auth(
+                &AuthEvent::cred_step_password(sid, wrong),
+                ct,
+                Source::Internal.into(),
+            )
+            .await
+            .expect("Failed to step the authentication");
+        assert!(matches!(result.state, AuthState::Denied(_)));
+        idms_auth.commit().expect("Must not fail");
+
+        let event = idms_audit
+            .next_event_of(AuditEventType::AuthFailed)
+            .expect("No denial audited");
+        assert_eq!(event.outcome, AuditOutcome::Failure);
+        assert_eq!(event.details.auth_method, Some(AuthMethod::Password));
+        assert_eq!(
+            event.actor.as_ref().map(|actor| actor.uuid),
+            Some(UUID_TESTPERSON_1)
+        );
+        assert!(event.reason.is_some());
+        let json = event.to_json().expect("Failed to serialise the event");
+        assert!(!json.contains(wrong));
+        assert!(!json.contains(TEST_PASSWORD));
+
+        // Past the softlock, the password succeeds: the success and the new session.
+        let ct = ct + Duration::from_secs(2);
+        check_testperson_password(idms, TEST_PASSWORD, ct).await;
+        let succeeded = idms_audit
+            .next_event_of(AuditEventType::AuthSucceeded)
+            .expect("No success audited");
+        assert_eq!(succeeded.details.auth_method, Some(AuthMethod::Password));
+        assert_eq!(
+            succeeded.details.auth_strength,
+            Some(AuthStrength::SingleFactor)
+        );
+        let session_id = succeeded.details.session_id.expect("No session id");
+        let created = idms_audit
+            .next_event_of(AuditEventType::SessionCreated)
+            .expect("No session audited");
+        assert_eq!(created.details.session_id, Some(session_id));
+        assert_eq!(
+            created.actor.as_ref().and_then(|actor| actor.session_id),
+            Some(session_id)
+        );
+
+        // Record the session, then revoke it.
+        let da = idms_delayed.try_recv().expect("invalid");
+        assert!(matches!(da, DelayedAction::AuthSessionRecord(_)));
+        assert_eq!(Ok(true), idms.delayed_action(ct, da).await);
+
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        let dte = DestroySessionTokenEvent::new_internal(UUID_TESTPERSON_1, session_id);
+        assert!(idms_prox_write.account_destroy_session_token(&dte).is_ok());
+        assert!(idms_prox_write.commit().is_ok());
+
+        let revoked = idms_audit
+            .next_event_of(AuditEventType::SessionRevoked)
+            .expect("No revocation audited");
+        assert_eq!(revoked.details.session_id, Some(session_id));
+        assert_eq!(revoked.details.auth_method, Some(AuthMethod::Password));
+        assert_eq!(
+            revoked.target.as_ref().and_then(|target| target.uuid),
+            Some(UUID_TESTPERSON_1)
+        );
     }
 
     #[idm_test]
@@ -3461,10 +3731,9 @@ mod tests {
         };
 
         // There should be a queued audit event
-        match idms_audit.audit_rx().try_recv() {
-            Ok(AuditEvent::AuthenticationDenied { .. }) => {}
-            _ => panic!("Oh no"),
-        }
+        assert!(idms_audit
+            .next_event_of(crate::audit::AuditEventType::AuthFailed)
+            .is_some());
 
         idms_auth.commit().expect("Must not fail");
 
@@ -3504,6 +3773,9 @@ mod tests {
         match state {
             AuthState::Denied(reason) => {
                 assert_eq!(reason, "Account is temporarily locked");
+                assert!(idms_audit
+                    .next_event_of(crate::audit::AuditEventType::AuthFailed)
+                    .is_some_and(|event| event.reason.as_deref() == Some(reason.as_str())));
             }
             _ => {
                 error!("Sessions was not denied (softlock)");
@@ -3627,10 +3899,9 @@ mod tests {
             }
         };
 
-        match idms_audit.audit_rx().try_recv() {
-            Ok(AuditEvent::AuthenticationDenied { .. }) => {}
-            _ => panic!("Oh no"),
-        }
+        assert!(idms_audit
+            .next_event_of(crate::audit::AuditEventType::AuthFailed)
+            .is_some());
 
         idms_auth.commit().expect("Must not fail");
 
@@ -3656,6 +3927,9 @@ mod tests {
                 match state {
                     AuthState::Denied(reason) => {
                         assert_eq!(reason, "Account is temporarily locked");
+                        assert!(idms_audit
+                            .next_event_of(crate::audit::AuditEventType::AuthFailed)
+                            .is_some());
                     }
                     _ => {
                         error!("A critical error has occurred! We have a non-denied result!");
@@ -4512,5 +4786,132 @@ mod tests {
         _idms_delayed: &mut IdmServerDelayed,
     ) {
         idm_fallback_auth_fixture(idms, _idms_delayed, true, Some(false), Some(())).await;
+    }
+
+    #[idm_test(audit = 1)]
+    async fn test_idm_audit_entry_lifecycle_and_denial(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+        idms_audit: &mut IdmServerAudit,
+    ) {
+        use crate::audit::{ActorKind, AuditEventType, AuditOutcome, TargetKind};
+        let ct = Duration::from_secs(TEST_CURRENT_TIME);
+        let group_uuid = Uuid::new_v4();
+
+        // Internal writes of the server are not reported.
+        let mut idms_write = idms.proxy_write(ct).await.unwrap();
+        idms_write
+            .qs_write
+            .internal_create(vec![
+                E_TESTPERSON_1.clone(),
+                entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (Attribute::Class, EntryClass::Group.to_value()),
+                    (Attribute::Name, Value::new_iname("audit_group")),
+                    (Attribute::Uuid, Value::Uuid(group_uuid))
+                ),
+            ])
+            .expect("Failed to create the test entries");
+        idms_write.commit().expect("Must not fail");
+        assert!(idms_audit
+            .next_event_of(AuditEventType::EntryCreated)
+            .is_none());
+
+        // An administrator adds a member: reported with the group and member uuids.
+        let mut idms_write = idms.proxy_write(ct).await.unwrap();
+        let idm_admin = idms_write
+            .qs_write
+            .internal_search_uuid(UUID_IDM_ADMIN)
+            .expect("No idm_admin");
+        let add = ModifyEvent::new_impersonate_entry(
+            idm_admin,
+            filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group_uuid))),
+            ModifyList::new_append(Attribute::Member, Value::ReferN(UUID_TESTPERSON_1)),
+        );
+        idms_write
+            .qs_write
+            .modify(&add)
+            .expect("Failed to add the member");
+
+        // A person can not set the expiry of their own account: denied now, whatever
+        // becomes of the transaction, and the attempted values are not part of the event.
+        let testperson = idms_write
+            .qs_write
+            .internal_search_uuid(UUID_TESTPERSON_1)
+            .expect("No testperson");
+        let change = ModifyEvent::new_impersonate_entry(
+            testperson,
+            filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(UUID_TESTPERSON_1))),
+            ModifyList::new_purge_and_set(
+                Attribute::Description,
+                Value::new_utf8s("audit secret description"),
+            ),
+        );
+        assert_eq!(
+            idms_write.qs_write.modify(&change),
+            Err(OperationError::AccessDenied)
+        );
+        let denied = idms_audit
+            .next_event_of(AuditEventType::AccessDenied)
+            .expect("No denial audited");
+        assert_eq!(denied.outcome, AuditOutcome::Denied);
+        assert_eq!(denied.details.action.as_deref(), Some("modify"));
+        assert_eq!(
+            denied.actor.as_ref().map(|actor| (actor.kind, actor.uuid)),
+            Some((ActorKind::Person, UUID_TESTPERSON_1))
+        );
+        assert_eq!(
+            denied.target.as_ref().and_then(|target| target.uuid),
+            Some(UUID_TESTPERSON_1)
+        );
+        let json = denied.to_json().expect("serialise");
+        assert!(!json.contains("audit secret description"));
+
+        // The change is reported once committed.
+        assert!(idms_audit
+            .next_event_of(AuditEventType::GroupMemberAdded)
+            .is_none());
+        idms_write.commit().expect("Must not fail");
+        let added = idms_audit
+            .next_event_of(AuditEventType::GroupMemberAdded)
+            .expect("No member addition audited");
+        assert_eq!(
+            added
+                .target
+                .as_ref()
+                .map(|target| (target.kind, target.uuid)),
+            Some((TargetKind::Group, Some(group_uuid)))
+        );
+        assert_eq!(
+            added.actor.as_ref().map(|actor| actor.uuid),
+            Some(UUID_IDM_ADMIN)
+        );
+        assert_eq!(
+            added.details.members_added,
+            Some(std::collections::BTreeSet::from([UUID_TESTPERSON_1]))
+        );
+
+        // Deleting the group is reported for the group only.
+        let mut idms_write = idms.proxy_write(ct).await.unwrap();
+        let idm_admin = idms_write
+            .qs_write
+            .internal_search_uuid(UUID_IDM_ADMIN)
+            .expect("No idm_admin");
+        let delete = DeleteEvent::new_impersonate_entry(
+            idm_admin,
+            filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group_uuid))),
+        );
+        idms_write
+            .qs_write
+            .delete(&delete)
+            .expect("Failed to delete");
+        idms_write.commit().expect("Must not fail");
+        let deleted = idms_audit
+            .next_event_of(AuditEventType::EntryDeleted)
+            .expect("No deletion audited");
+        assert_eq!(
+            deleted.target.as_ref().and_then(|target| target.uuid),
+            Some(group_uuid)
+        );
     }
 }

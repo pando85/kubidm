@@ -1260,6 +1260,13 @@ impl IdlArcSqliteWriteTransaction<'_> {
 }
 
 impl IdlArcSqlite {
+    /// Kubidm: fail the next `count` sqlite commits of this database, see
+    /// [`super::idl_sqlite::CommitFault`].
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn inject_commit_failures(&self, count: u32) {
+        self.db.commit_fault().fail_next(count);
+    }
+
     pub fn new(cfg: &BackendConfig, vacuum: bool) -> Result<Self, OperationError> {
         let db = IdlSqlite::new(cfg, vacuum)?;
 

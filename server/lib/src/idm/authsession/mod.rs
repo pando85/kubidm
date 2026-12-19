@@ -3,12 +3,12 @@
 //! factor to assert that the user is legitimate. This also contains some
 //! support code for asynchronous task execution.
 use self::handler_oauth2_client::CredHandlerOAuth2Client;
+use crate::audit::{AuditEvent, AuditEventType, AuditOutcome, AuditSender, AuthMethod};
 use crate::{
     credential::{totp::Totp, BackupCodes, Credential, CredentialType, Password},
     idm::{
         account::Account,
         accountpolicy::ResolvedAccountPolicy,
-        audit::AuditEvent,
         authentication::{AuthCredential, AuthExternal, AuthState, ReauthRequest},
         delayed::{
             AuthSessionRecord, BackupCodeRemoval, DelayedAction, PasswordUpgrade,
@@ -180,6 +180,23 @@ enum CredHandler {
 }
 
 impl CredHandler {
+    /// Kubidm: the authentication method of this handler, for the audit events.
+    fn audit_method(&self) -> AuthMethod {
+        match self {
+            CredHandler::Anonymous { .. } => AuthMethod::Anonymous,
+            CredHandler::Password {
+                generated: true, ..
+            } => AuthMethod::GeneratedPassword,
+            CredHandler::Password { .. } => AuthMethod::Password,
+            CredHandler::PasswordTotp { .. } => AuthMethod::PasswordTotp,
+            CredHandler::PasswordBackupCode { .. } => AuthMethod::PasswordBackupCode,
+            CredHandler::PasswordSecurityKey { .. } => AuthMethod::PasswordSecurityKey,
+            CredHandler::Passkey { .. } => AuthMethod::Passkey,
+            CredHandler::AttestedPasskey { .. } => AuthMethod::AttestedPasskey,
+            CredHandler::OAuth2Trust { .. } => AuthMethod::OAuth2Trust,
+        }
+    }
+
     /// Given a credential and some external configuration, Generate the credential handler
     /// that will be used for this session. This credential handler is a "self contained"
     /// unit that defines what is possible to use during this authentication session to prevent
@@ -1132,6 +1149,19 @@ pub(crate) struct AuthSession {
 
     // The cryptographic provider to encrypt or sign anything in this operation.
     key_object: Arc<KeyObject>,
+
+    // Kubidm: what this session issued when it succeeded, for the audit events.
+    issued: Option<AuthSessionIssued>,
+}
+
+/// Kubidm: the session or reauthentication an [`AuthSession`] issued.
+#[derive(Debug, Clone)]
+pub(crate) struct AuthSessionIssued {
+    pub auth_type: AuthType,
+    pub session_id: Uuid,
+    pub scope: SessionScope,
+    pub expiry: Option<OffsetDateTime>,
+    pub reauth: bool,
 }
 
 impl AuthSession {
@@ -1261,6 +1291,7 @@ impl AuthSession {
                 intent: AuthIntent::InitialAuth { privileged },
                 source: asd.client_auth_info.source,
                 key_object,
+                issued: None,
             };
             // Get the set of mechanisms that can proceed. This is tied
             // to the session so that it can mutate state and have progression
@@ -1422,6 +1453,7 @@ impl AuthSession {
                     },
                     source: asd.client_auth_info.source,
                     key_object,
+                    issued: None,
                 };
 
                 (Some(auth_session), next_auth_state)
@@ -1527,7 +1559,7 @@ impl AuthSession {
         cred: &AuthCredential,
         time: Duration,
         async_tx: &UnboundedSender<DelayedAction>,
-        audit_tx: &UnboundedSender<AuditEvent>,
+        audit_tx: &AuditSender,
         webauthn: &Webauthn,
         pw_badlist: &HashSet<String>,
     ) -> Result<AuthState, OperationError> {
@@ -1538,6 +1570,7 @@ impl AuthSession {
                 ));
             }
             AuthSessionState::InProgress(ref mut handler) => {
+                let auth_method = handler.audit_method();
                 match handler.validate(
                     cred,
                     time,
@@ -1585,17 +1618,18 @@ impl AuthSession {
                         (None, Ok(AuthState::External(allowed)))
                     }
                     CredState::Denied(reason) => {
-                        if audit_tx
-                            .send(AuditEvent::AuthenticationDenied {
-                                source: self.source.clone().into(),
-                                spn: self.account.spn().into(),
-                                uuid: self.account.uuid,
-                                time: OffsetDateTime::UNIX_EPOCH + time,
-                            })
-                            .is_err()
-                        {
-                            error!("Unable to submit audit event to queue");
-                        }
+                        audit_tx.emit(
+                            self.audit_auth_event(
+                                AuditEventType::AuthFailed,
+                                AuditOutcome::Failure,
+                                time,
+                            )
+                            .with_reason(reason)
+                            .with_details(crate::audit::AuditDetails {
+                                auth_method: Some(auth_method),
+                                ..Default::default()
+                            }),
+                        );
                         security_info!(%reason, "Credentials denied");
                         (
                             Some(AuthSessionState::Denied(reason)),
@@ -1670,6 +1704,14 @@ impl AuthSession {
                     .to_userauthtoken(session_id, scope, time, &self.account_policy)
                     .ok_or(OperationError::AU0004UserAuthTokenInvalid)?;
 
+                self.issued = Some(AuthSessionIssued {
+                    auth_type,
+                    session_id,
+                    scope,
+                    expiry: uat.expiry,
+                    reauth: false,
+                });
+
                 // Queue the session info write.
                 // This is dependent on the type of authentication factors
                 // used. Generally we won't submit for Anonymous. Add an extra
@@ -1742,8 +1784,47 @@ impl AuthSession {
                     )
                     .ok_or(OperationError::AU0007UserAuthTokenInvalid)?;
 
+                self.issued = Some(AuthSessionIssued {
+                    auth_type,
+                    session_id,
+                    scope,
+                    expiry: uat.expiry,
+                    reauth: true,
+                });
+
                 Ok(uat)
             }
+        }
+    }
+
+    /// Kubidm: what this session issued, once it succeeded.
+    pub(crate) fn issued(&self) -> Option<&AuthSessionIssued> {
+        self.issued.as_ref()
+    }
+
+    /// Kubidm: an audit event about the account authenticating in this session, which is
+    /// both the actor and the target.
+    pub(crate) fn audit_auth_event(
+        &self,
+        event_type: AuditEventType,
+        outcome: AuditOutcome,
+        time: Duration,
+    ) -> AuditEvent {
+        AuditEvent::account_auth(
+            event_type,
+            outcome,
+            time,
+            self.account.uuid,
+            self.account.spn(),
+            &self.source,
+        )
+    }
+
+    /// Kubidm: the authentication method of the credential handler in progress.
+    pub(crate) fn audit_method(&self) -> Option<AuthMethod> {
+        match &self.state {
+            AuthSessionState::InProgress(handler) => Some(handler.audit_method()),
+            _ => None,
         }
     }
 
@@ -1778,7 +1859,6 @@ mod tests {
         idm::{
             account::Account,
             accountpolicy::ResolvedAccountPolicy,
-            audit::AuditEvent,
             authentication::{AuthCredential, AuthExternal, AuthState},
             authsession::{
                 AuthSession, AuthSessionData, BAD_AUTH_TYPE_MSG, BAD_BACKUPCODE_MSG,
@@ -1915,7 +1995,7 @@ mod tests {
         account.primary = Some(cred);
 
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
 
         // now check
         let (mut session, pw_badlist_cache) =
@@ -1935,7 +2015,7 @@ mod tests {
         };
 
         match audit_rx.try_recv() {
-            Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+            Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
             _ => panic!("Oh no"),
         }
 
@@ -2018,7 +2098,7 @@ mod tests {
         account.primary = Some(cred);
 
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
 
         // now check, even though the password is correct, Auth should be denied since it is in badlist
         let (mut session, pw_badlist_cache) =
@@ -2038,7 +2118,7 @@ mod tests {
         };
 
         match audit_rx.try_recv() {
-            Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+            Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
             _ => panic!("Oh no"),
         }
 
@@ -2208,7 +2288,7 @@ mod tests {
         account.primary = Some(cred);
 
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
 
         // now check
 
@@ -2229,7 +2309,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2253,7 +2333,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2274,7 +2354,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2308,7 +2388,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2380,7 +2460,7 @@ mod tests {
         account.primary = Some(cred);
 
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
 
         // now check
 
@@ -2415,7 +2495,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2540,7 +2620,7 @@ mod tests {
     fn test_idm_authsession_webauthn_only_mech() {
         sketching::test_init();
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
         let ts = duration_from_epoch_now();
         // create the ent
         let mut account: Account = BUILTIN_ACCOUNT_TEST_PERSON.clone().into();
@@ -2570,7 +2650,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2639,7 +2719,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2695,7 +2775,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2710,7 +2790,7 @@ mod tests {
     fn test_idm_authsession_webauthn_password_mech() {
         sketching::test_init();
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
         let ts = duration_from_epoch_now();
         // create the ent
         let mut account: Account = BUILTIN_ACCOUNT_TEST_PERSON.clone().into();
@@ -2745,7 +2825,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2767,7 +2847,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2803,7 +2883,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2846,7 +2926,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
 
@@ -2915,7 +2995,7 @@ mod tests {
     fn test_idm_authsession_webauthn_password_totp_mech() {
         sketching::test_init();
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
         let ts = duration_from_epoch_now();
         // create the ent
         let mut account: Account = BUILTIN_ACCOUNT_TEST_PERSON.clone().into();
@@ -2961,7 +3041,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -2983,7 +3063,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -3017,7 +3097,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -3060,7 +3140,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
 
@@ -3099,7 +3179,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -3230,7 +3310,7 @@ mod tests {
         account.primary = Some(cred);
 
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
 
         // now check
         // == two step checks
@@ -3252,7 +3332,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -3273,7 +3353,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -3306,7 +3386,7 @@ mod tests {
             };
 
             match audit_rx.try_recv() {
-                Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+                Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
                 _ => panic!("Oh no"),
             }
         }
@@ -3435,7 +3515,7 @@ mod tests {
         account.primary = Some(cred);
 
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
 
         // Test totp_a
         {
@@ -3514,7 +3594,7 @@ mod tests {
         sketching::test_init();
         // Test if the oauth2 workflow operates as expected.
         let (async_tx, mut async_rx) = unbounded();
-        let (audit_tx, mut audit_rx) = unbounded();
+        let (audit_tx, mut audit_rx) = crate::audit::AuditSender::channel(1024, None);
         let pw_badlist_cache = create_pw_badlist_cache();
         let current_time = duration_from_epoch_now();
         let webauthn = create_webauthn();
@@ -3670,7 +3750,7 @@ mod tests {
         }
 
         match audit_rx.try_recv() {
-            Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+            Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
             _ => panic!("Oh no"),
         }
 
@@ -3702,7 +3782,7 @@ mod tests {
         }
 
         match audit_rx.try_recv() {
-            Ok(AuditEvent::AuthenticationDenied { .. }) => {}
+            Ok(event) if event.event_type == crate::audit::AuditEventType::AuthFailed => {}
             _ => panic!("Oh no"),
         }
 

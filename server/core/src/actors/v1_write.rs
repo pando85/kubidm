@@ -1860,6 +1860,7 @@ impl QueryServerWriteV1 {
             .map_err(Oauth2Error::ServerError)?;
         // Now we can send to the idm server for authorisation checking.
         let resp = idms_prox_write.check_oauth2_token_exchange(&client_auth_info, &token_req, ct);
+        idms_prox_write.audit_oauth2_token_result(&client_auth_info, &token_req, &resp, ct);
 
         match &resp {
             Err(Oauth2Error::InvalidGrant) | Ok(_) => {

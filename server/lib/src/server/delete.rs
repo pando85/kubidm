@@ -36,6 +36,11 @@ impl QueryServerWriteTransaction<'_> {
                 e
             })?;
         if !op_allow {
+            self.audit_access_denied(
+                &de.ident,
+                "delete",
+                pre_candidates.iter().map(|e| e.as_ref()),
+            );
             return Err(OperationError::AccessDenied);
         }
 
@@ -103,6 +108,7 @@ impl QueryServerWriteTransaction<'_> {
             .map(|er| er.as_ref().clone().invalidate(*self.cid, &self.trim_cid))
             .collect();
 
+        let audit_deleted = self.audit_delete_targets(&de.ident, &pre_candidates);
         pre_candidates.append(&mut pre_cascade_delete_candidates);
         candidates.append(&mut cascade_delete_candidates);
 
@@ -290,6 +296,7 @@ impl QueryServerWriteTransaction<'_> {
         );
 
         // Send result
+        self.audit_deleted(&de.ident, audit_deleted);
         if de.ident.is_internal() {
             trace!("Delete operation success");
         } else {
