@@ -1586,7 +1586,7 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
             commands: DbCommands::Restore(ropt),
         } => {
             info!("Running in restore mode ...");
-            let restored = restore_server_core(&config, &ropt.path).await;
+            let restored = restore_server_core(&config, &ropt.path, ropt.allow_unencrypted).await;
             audit_restore(&config, "file", restored.as_ref().ok().copied()).await;
             return restore_exit_code(restored);
         }
@@ -1620,7 +1620,8 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
             ) else {
                 return ExitCode::FAILURE;
             };
-            let restored = restore_s3_database(&config, s3_config, &ropt.key).await;
+            let restored =
+                restore_s3_database(&config, s3_config, &ropt.key, ropt.allow_unencrypted).await;
             audit_restore(&config, "s3", restored.as_ref().ok().copied()).await;
             return restore_exit_code(restored);
         }
@@ -1858,9 +1859,14 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
                 }
                 None => info!("Running point-in-time recovery to {target} ..."),
             }
-            let recovered =
-                pitr_recover_server_core(&config, &target, ropt.dry_run, ropt.region.as_deref())
-                    .await;
+            let recovered = pitr_recover_server_core(
+                &config,
+                &target,
+                ropt.dry_run,
+                ropt.region.as_deref(),
+                ropt.allow_unencrypted,
+            )
+            .await;
             if !ropt.dry_run {
                 let archive = recovered.as_ref().ok().map(|outcome| outcome.archive);
                 audit_restore(&config, "pitr", archive).await;

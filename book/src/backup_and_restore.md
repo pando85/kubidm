@@ -442,9 +442,11 @@ docker start <container name>
 The commands fail with a clear message, and leave the target database untouched, when the artifact is encrypted and
 encryption is not enabled in the configuration, when the secret can not be obtained, when the configured
 `key_identifier` differs from the one in the artifact, or when the secret does not decrypt it. Each message names the
-key identifier recorded in the artifact. Plain backups made before encryption was enabled keep restoring with an
-encrypting configuration, with a warning: the encryption key does not protect their integrity, so only restore a plain
-backup whose origin you trust.
+key identifier recorded in the artifact. With encryption enabled, `restore`, `restore-s3` and `recover` also refuse a
+plain backup: the encryption key does not protect its integrity, so whoever can write to the backup location could
+otherwise have a restore load content of their choosing. To restore a plain backup made before encryption was enabled,
+pass `--allow-unencrypted`, and only for a backup whose origin you trust. Backup verification still opens plain backups,
+with a warning.
 
 A deployment that has turned encryption on keeps its secret outside of the backups it protects. Store the passphrase or
 key file in a password manager or secret store that survives the loss of the server, and test a restore from it.
@@ -765,7 +767,8 @@ configured `key_identifier` in its header) before it leaves the server's WAL boo
 - With the local archive, it is written next to the plaintext as `<segment>.enc`, and the plaintext segment is removed
   as soon as the manifest records the encrypted copy.
 - In the local archive, plaintext segments archived before encryption was enabled are encrypted by the next archive run.
-  Segments already uploaded to S3 stay as they were uploaded; recovery reads plain and encrypted segments alike.
+  Segments already uploaded to S3 stay as they were uploaded. Recovery refuses a plain segment while encryption is
+  enabled unless it is run with `--allow-unencrypted`.
 - When the key can not be obtained, nothing is archived: the closed segments stay in the WAL directory, the run is
   logged as failed, and the next run retries. A segment is never archived in plaintext while encryption is enabled.
 
