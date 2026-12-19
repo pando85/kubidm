@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn test_valueset_auditlogstring_contains_cid() {
         let cid = Cid::new_count(5);
-        let vs: ValueSet = ValueSetAuditLogString::new((cid.clone(), "entry".to_string()));
+        let vs: ValueSet = ValueSetAuditLogString::new((cid, "entry".to_string()));
         assert!(vs.contains(&crate::prelude::PartialValue::Cid(cid)));
     }
 

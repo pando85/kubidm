@@ -3283,14 +3283,14 @@ mod tests {
 
             // Put them into the tombstone state, and write that down.
             // This sets up the RUV with the changes.
-            let r1_ts = r1.to_tombstone(CID_ONE.clone()).into_sealed_committed();
+            let r1_ts = r1.to_tombstone(*CID_ONE).into_sealed_committed();
 
             assert!(be
                 .modify(&CID_ONE, &[r1], std::slice::from_ref(&r1_ts))
                 .is_ok());
 
-            let r2_ts = r2.to_tombstone(CID_TWO.clone()).into_sealed_committed();
-            let r3_ts = r3.to_tombstone(CID_TWO.clone()).into_sealed_committed();
+            let r2_ts = r2.to_tombstone(*CID_TWO).into_sealed_committed();
+            let r3_ts = r3.to_tombstone(*CID_TWO).into_sealed_committed();
 
             assert!(be
                 .modify(&CID_TWO, &[r2, r3], &[r2_ts.clone(), r3_ts.clone()])
@@ -3869,7 +3869,7 @@ mod tests {
             );
 
             // == Now we reap_tombstones, and assert we removed the items.
-            let e1_ts = e1.to_tombstone(CID_ONE.clone()).into_sealed_committed();
+            let e1_ts = e1.to_tombstone(*CID_ONE).into_sealed_committed();
             assert!(be.modify(&CID_ONE, &[e1], &[e1_ts]).is_ok());
             be.reap_tombstones(&CID_ADV, &CID_TWO).unwrap();
 
@@ -3950,8 +3950,8 @@ mod tests {
             let e3 = rset.pop().unwrap();
 
             // Now remove e1, e3.
-            let e1_ts = e1.to_tombstone(CID_ONE.clone()).into_sealed_committed();
-            let e3_ts = e3.to_tombstone(CID_ONE.clone()).into_sealed_committed();
+            let e1_ts = e1.to_tombstone(*CID_ONE).into_sealed_committed();
+            let e3_ts = e3.to_tombstone(*CID_ONE).into_sealed_committed();
             assert!(be.modify(&CID_ONE, &[e1, e3], &[e1_ts, e3_ts]).is_ok());
             be.reap_tombstones(&CID_ADV, &CID_TWO).unwrap();
 
@@ -4995,10 +4995,7 @@ mod tests {
         // Transaction 2: tombstone e1 (a modify).
         let mut be_txn = be.write().unwrap();
         let pre = Arc::new(c1.clone());
-        let c1_ts = c1
-            .clone()
-            .to_tombstone(CID_TWO.clone())
-            .into_sealed_committed();
+        let c1_ts = c1.clone().to_tombstone(*CID_TWO).into_sealed_committed();
         be_txn
             .modify(&CID_TWO, &[pre], std::slice::from_ref(&c1_ts))
             .unwrap();
@@ -5324,10 +5321,7 @@ mod tests {
         // own; the query server tags the transaction at commit.
         let mut be_txn = be.write().unwrap();
         be_txn.refresh(vec![e3.clone().into_sealed_new()]).unwrap();
-        let c1_ts = c1
-            .clone()
-            .to_tombstone(CID_TWO.clone())
-            .into_sealed_committed();
+        let c1_ts = c1.clone().to_tombstone(*CID_TWO).into_sealed_committed();
         be_txn
             .modify(
                 &CID_TWO,
@@ -5399,7 +5393,7 @@ mod tests {
         assert_eq!(report.created, 1);
         assert_eq!(report.modified, 2);
         assert_eq!(report.deleted, 1);
-        assert_eq!(report.last_cid, Some(CID_ADV.clone()));
+        assert_eq!(report.last_cid, Some(*CID_ADV));
         assert_eq!(
             rec_txn.get_db_ts_max(Duration::ZERO).unwrap(),
             CID_ADV.ts,
