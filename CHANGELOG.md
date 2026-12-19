@@ -22,6 +22,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Required CI checks `compatibility-required` (upstream-generated database matrix) and `kanidm-image-swap-required`
   (container image swap end to end)
 - Migration guide `book/src/migrating-from-kanidm.md`
+- `linux/arm64` container images: `kubidmd`, `kubidm`, `kubidm-tools` and `radius` are published for `linux/amd64` and
+  `linux/arm64` under the same tags, built and smoke tested on native runners of each architecture, so arm64 Kanidm
+  deployments can swap images too
 - Helm chart `charts/kubidm` and the `helm-lint` CI job
 - Helm chart: `config.onlineBackup.s3` (S3 backups, credentials from a Secret) and `config.onlineBackup.metrics`
   (`/metrics` with a bearer token from a Secret); `helm-unittest` suites, `kubidmd configtest` of every rendered

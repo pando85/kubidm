@@ -43,6 +43,9 @@ own and is independent of upstream patch numbers.
 Release images are tagged `X.Y.Z`, `X.Y` and `latest`; `devel` follows the `master` branch. Pin `X.Y.Z` (or at least
 `X.Y`) in production, the same way you would pin a Kanidm version.
 
+Like the upstream images, every Kubidm image is published for `linux/amd64` and `linux/arm64` under the same tag, so the
+swap is the same on arm64 (aarch64) hosts: the container runtime pulls the image for its architecture.
+
 ## The image swap
 
 ### 1. Back up
