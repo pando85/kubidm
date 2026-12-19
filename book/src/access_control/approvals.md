@@ -27,6 +27,10 @@ kubidm approval policy delete high_priv_grants
 ```
 
 - Every approver is one approver slot, naming a person or a group. A member of a group may fill that group's slot.
+- Every approver and backup approver must be high privilege: `idm_high_privilege` itself, or a person or group that is a
+  member of it, directly or through nested groups. Otherwise people, group or service desk admins could take over an
+  approver, by resetting their credentials or adding an account to an approver group, and defeat the four eyes
+  principle. High privilege accounts are protected from those admins.
 - `--pattern` is `any_one` (one slot), `majority` (more than half of the slots) or `all`.
 - After the escalation timeout, backup approvers may fill slots that are still open.
 - `--timeout` is the number of seconds before a request expires.
@@ -57,7 +61,8 @@ do not alter a request that already exists.
 ## Decisions
 
 Only people may decide, using a privileged session; service accounts and API tokens may not. A person may decide on a
-request if they fill an approver slot of it.
+request if they fill an approver slot of it and are high privilege when they decide. A member of an approver group that
+is no longer high privilege can not fill its slot, and a request whose quorum can then no longer be reached is refused.
 
 ```bash
 kubidm approval request list --state pending
@@ -67,11 +72,25 @@ kubidm approval request reject <request uuid> --comment "no"
 kubidm approval request cancel <request uuid>
 ```
 
-Approval admins can list and read every request. A requester can read their own request with
-`kubidm approval request get`, for example to see whether it was approved. For a `group_membership_high_privilege`
-request, approval admins also see the member it would add: its name, its classes and, for a group, its number of direct
-members, the nested members (direct and indirect) it had when the request was created (`approved_members`), and whether
-those have changed since (`members_changed`).
+Who can read requests:
+
+- Approval admins can list and read every request.
+- An approver can list and read the requests they are an approver of, in any state, and no others. This covers a person
+  named in an approver slot, a member of a group named in one, and, once the escalation timeout has passed, a backup
+  approver. It excludes the requester and an approver whose account the requester manages, as neither may decide.
+  `kubidm approval request list` shows an approver their own requests, and `--state` filters them as usual. Reading
+  works with a read-only session.
+- A requester can read their own request with `kubidm approval request get`, for example to see whether it was approved.
+
+An approver sees what they decide on: the requester, the target, the operation details (for a
+`group_membership_high_privilege` request, the member to add), the state, the decisions already made with their
+comments, the required number of approvals and the expiry. Requests carry no separate reason field: put one in the
+`--details` of a request whose operation type allows it, or in a decision comment.
+
+For a `group_membership_high_privilege` request, approval admins and approvers also see the member it would add: its
+name, its classes and, for a group, its number of direct members, the nested members (direct and indirect) it had when
+the request was created (`approved_members`), and whether those have changed since (`members_changed`). The requester
+does not get this description.
 
 A request moves from `pending` to `approved` once enough slots have approved, to `rejected` once the open slots can no
 longer reach that, to `expired` once its timeout passes, or to `cancelled` when the requester (or an approval admin)

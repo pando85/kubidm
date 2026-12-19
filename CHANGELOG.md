@@ -41,7 +41,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   groups, temporary memberships and account validity, with periodic full reconciles, retries with backoff, status on the
   target, `kubidm_scim_target_*` metrics and `scim.provisioning_completed` audit events
 - SCIM to OpenFGA adapter `kubidm-scim-openfga` (`tools/scim_openfga`): turns outbound SCIM pushes into OpenFGA group
-  membership tuples, with an idempotent full sync, a sample model and a Dockerfile
+  membership tuples, with an idempotent full sync, a sample model and a Dockerfile. It only writes and deletes the
+  `member` tuples on `group:` objects: deactivating or deleting a user, deleting a group and a full sync keep the tuples
+  written by applications
 - OAuth2 / OpenID Connect federation with upstream identity providers
 - Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control
@@ -66,6 +68,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   upstream `dyngroup` class: members of `idm_dyngroup_admins` set the rule. Rules can't use secret attributes, and a
   dynamic group can't be nested into a built-in group. Kubidm extension level 5 installs `idm_dyngroup_admins` and
   `idm_acp_dyngroup_manage`. See `book/src/accounts/groups.md`
+- Approvers can list and read the approval requests they are an approver of (`kubidm approval request list` and `get`,
+  `GET /v1/approval/request`), including backup approvers once the request has escalated, with the member they decide
+  on. They see no other request. Other persons now get an empty list instead of HTTP 403. See
+  `book/src/access_control/approvals.md`
 
 ### Changed
 
@@ -79,6 +85,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - `kubidmd database restore`, `restore-s3` and `recover` exit with code 4, not 2, when they restored the database but
   the server records the abandoned history (the WAL archive could not be updated). Code 2 stays clap's usage error, as
   in `kanidmd`, so automation can tell a restored database from a command line that changed nothing
+- With backup encryption enabled, `kubidmd database restore`, `restore-s3` and `recover` refuse plain (unencrypted) base
+  backups and WAL segments, which the encryption key does not authenticate. Pass `--allow-unencrypted` to restore one
+  taken before encryption was enabled
 
 ### Removed
 
@@ -90,6 +99,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- HTTPS client address behind a reverse proxy: `X-Forwarded-For` from a trusted proxy is now read from the right,
+  skipping the configured proxies, so addresses the client prepends are ignored. Sign-in policy `source-cidr` relies on
+  this address. List every proxy of a chain in `x-forward-for`
 - Helm chart: top-level keys in `config.extra` were rendered inside the `[online_backup]` table, where the server
   ignored them; `config.extra` now comes before `[online_backup]`
 - Regenerated Cargo.lock to resolve transient CI artifact update failures
@@ -119,6 +131,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   `oauth2_auto_discovery`, `oauth2_idp_initiated_enabled`) no longer describe them as working features
 - `kubidm person credential status` (and the service account equivalent) lists passkeys and attested passkeys, and says
   `no credentials` when there are none. It printed only passwords, so a passkey only account looked empty
+- Approval workflows: approvers and backup approvers must be high privilege (members of `idm_high_privilege`), and a
+  decision is refused from an approver who is not. A lower admin could otherwise take over an approver account or
+  approver group and approve on its behalf. Existing policies with approvers that are not high privilege accept no new
+  requests until their approvers are made high privilege or replaced
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 

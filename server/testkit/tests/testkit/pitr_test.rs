@@ -204,6 +204,7 @@ fn test_pitr_local_recover_to_time_and_latest() {
             &RecoveryTargetSpec::Time("2000-01-01T00:00:00Z".to_string()),
             false,
             None,
+            false,
         )
         .await;
         assert!(
@@ -220,6 +221,7 @@ fn test_pitr_local_recover_to_time_and_latest() {
             &RecoveryTargetSpec::Time(target.clone()),
             true,
             None,
+            false,
         )
         .await
         .expect("Dry run failed");
@@ -240,6 +242,7 @@ fn test_pitr_local_recover_to_time_and_latest() {
             &RecoveryTargetSpec::Time(target),
             false,
             None,
+            false,
         ))
         .await
         .expect("Recovery to the target time failed");
@@ -260,9 +263,15 @@ fn test_pitr_local_recover_to_time_and_latest() {
         // (the person and the deletion after the target) never comes back.
         let latest_db = workdir.path().join("latest.db");
         let latest_config = pitr_config(&latest_db, &backup_dir, &wal_dir, None);
-        pitr_recover_server_core(&latest_config, &RecoveryTargetSpec::Latest, false, None)
-            .await
-            .expect("Recovery to the latest point failed");
+        pitr_recover_server_core(
+            &latest_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery to the latest point failed");
         let mut env = assert_state_at_target(latest_config).await;
         assert!(
             person_exists(&env.rsclient, PITR_USER_NEW_HISTORY).await,
@@ -357,9 +366,15 @@ fn unclean_stop_loses_nothing(mode: WalJournalMode) {
 
         let latest_db = workdir.path().join("latest.db");
         let latest_config = pitr_config(&latest_db, &backup_dir, &wal_dir, None);
-        pitr_recover_server_core(&latest_config, &RecoveryTargetSpec::Latest, false, None)
-            .await
-            .expect("Recovery to the latest point failed");
+        pitr_recover_server_core(
+            &latest_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery to the latest point failed");
         let mut env = setup_async_test(latest_config).await;
         login_put_admin_idm_admins(&env.rsclient).await;
         assert!(person_exists(&env.rsclient, PITR_USER_BEFORE).await);
@@ -422,10 +437,15 @@ fn test_pitr_recover_after_an_unclean_stop_includes_the_journal_without_a_start(
     run(async {
         let latest_db = workdir.path().join("latest.db");
         let latest_config = pitr_config(&latest_db, &backup_dir, &wal_dir, None);
-        let dry_run =
-            pitr_recover_server_core(&latest_config, &RecoveryTargetSpec::Latest, true, None)
-                .await
-                .expect("Dry run of the recovery failed");
+        let dry_run = pitr_recover_server_core(
+            &latest_config,
+            &RecoveryTargetSpec::Latest,
+            true,
+            None,
+            false,
+        )
+        .await
+        .expect("Dry run of the recovery failed");
         assert_eq!(journals(), 1, "a dry run changes nothing");
         // A recovery that is refused (no base backup that early) changes nothing either:
         // the server may still be running, and keeps appending to its journal.
@@ -435,6 +455,7 @@ fn test_pitr_recover_after_an_unclean_stop_includes_the_journal_without_a_start(
             &RecoveryTargetSpec::Time("1970-01-01T00:00:00Z".to_string()),
             false,
             None,
+            false,
         )
         .await;
         assert!(
@@ -447,10 +468,15 @@ fn test_pitr_recover_after_an_unclean_stop_includes_the_journal_without_a_start(
             marker
         );
         assert!(!latest_db.exists());
-        let recovered =
-            pitr_recover_server_core(&latest_config, &RecoveryTargetSpec::Latest, false, None)
-                .await
-                .expect("Recovery to the latest point failed");
+        let recovered = pitr_recover_server_core(
+            &latest_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery to the latest point failed");
         assert_eq!(recovered.recovered_ts, dry_run.recovered_ts);
         assert_eq!(recovered.records, dry_run.records);
         assert_eq!(journals(), 0);
@@ -531,6 +557,7 @@ fn test_pitr_unclean_stop_leaves_a_gap_recovery_does_not_cross() {
             &RecoveryTargetSpec::Time(now_rfc3339()),
             false,
             None,
+            false,
         )
         .await;
         assert!(
@@ -542,9 +569,15 @@ fn test_pitr_unclean_stop_leaves_a_gap_recovery_does_not_cross() {
         // The latest recoverable point stops before the gap.
         let latest_db = workdir.path().join("latest.db");
         let latest_config = pitr_config(&latest_db, &backup_dir, &wal_dir, None);
-        pitr_recover_server_core(&latest_config, &RecoveryTargetSpec::Latest, false, None)
-            .await
-            .expect("Recovery to the latest point before the gap failed");
+        pitr_recover_server_core(
+            &latest_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery to the latest point before the gap failed");
         let mut env = setup_async_test(latest_config).await;
         login_put_admin_idm_admins(&env.rsclient).await;
         assert!(person_exists(&env.rsclient, PITR_USER_BEFORE).await);
@@ -639,6 +672,7 @@ fn test_pitr_history_written_without_archiving_is_a_gap_recovery_does_not_cross(
             &RecoveryTargetSpec::Time(target),
             false,
             None,
+            false,
         )
         .await;
         assert!(
@@ -650,9 +684,15 @@ fn test_pitr_history_written_without_archiving_is_a_gap_recovery_does_not_cross(
         // The latest recoverable point stops before the history archiving never saw.
         let latest_db = workdir.path().join("latest.db");
         let latest_config = pitr_config(&latest_db, &backup_dir, &wal_dir, None);
-        pitr_recover_server_core(&latest_config, &RecoveryTargetSpec::Latest, false, None)
-            .await
-            .expect("Recovery to the latest point before the gap failed");
+        pitr_recover_server_core(
+            &latest_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery to the latest point before the gap failed");
         let mut env = setup_async_test(latest_config).await;
         login_put_admin_idm_admins(&env.rsclient).await;
         assert!(person_exists(&env.rsclient, PITR_USER_BEFORE).await);
@@ -691,26 +731,45 @@ fn test_pitr_recover_and_restore_refuse_while_the_server_runs() {
         // Running: a dry run and the listing work, recover and restore refuse.
         let recovered_db = workdir.path().join("recovered.db");
         let recovered_config = pitr_config(&recovered_db, &backup_dir, &wal_dir, None);
-        pitr_recover_server_core(&recovered_config, &RecoveryTargetSpec::Latest, true, None)
-            .await
-            .expect("A dry run runs next to the server");
+        pitr_recover_server_core(
+            &recovered_config,
+            &RecoveryTargetSpec::Latest,
+            true,
+            None,
+            false,
+        )
+        .await
+        .expect("A dry run runs next to the server");
         assert!(pitr_list_server_core(&recovered_config, None).await);
-        let refused =
-            pitr_recover_server_core(&recovered_config, &RecoveryTargetSpec::Latest, false, None)
-                .await;
+        let refused = pitr_recover_server_core(
+            &recovered_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await;
         assert!(
             matches!(&refused, Err(PitrError::Wal(err)) if err.to_string().contains("Stop the server")),
             "{refused:?}"
         );
         assert!(!recovered_db.exists());
-        assert!(restore_server_core(&recovered_config, &base).await.is_err());
+        assert!(restore_server_core(&recovered_config, &base, false)
+            .await
+            .is_err());
         assert!(!recovered_db.exists());
 
         // Stopped: the recovery runs.
         env.core_handle.shutdown().await;
-        pitr_recover_server_core(&recovered_config, &RecoveryTargetSpec::Latest, false, None)
-            .await
-            .expect("Recovery once the server stopped failed");
+        pitr_recover_server_core(
+            &recovered_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery once the server stopped failed");
         let mut env = setup_async_test(recovered_config).await;
         login_put_admin_idm_admins(&env.rsclient).await;
         assert_directory_state_restored(&env.rsclient).await;
@@ -782,6 +841,7 @@ fn test_pitr_dbscan_repairs_are_gaps_recovery_does_not_cross() {
             &RecoveryTargetSpec::Time(now_rfc3339()),
             false,
             None,
+            false,
         )
         .await;
         assert!(
@@ -791,9 +851,15 @@ fn test_pitr_dbscan_repairs_are_gaps_recovery_does_not_cross() {
         assert!(!refused_db.exists());
         let before_db = workdir.path().join("before.db");
         let before_config = pitr_config(&before_db, &backup_dir, &wal_dir, None);
-        pitr_recover_server_core(&before_config, &RecoveryTargetSpec::Latest, false, None)
-            .await
-            .expect("Recovery to the latest point before the repairs failed");
+        pitr_recover_server_core(
+            &before_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery to the latest point before the repairs failed");
         let mut recovered = setup_async_test(before_config).await;
         login_put_admin_idm_admins(&recovered.rsclient).await;
         assert!(person_exists(&recovered.rsclient, PITR_USER_BEFORE).await);
@@ -820,9 +886,15 @@ fn test_pitr_dbscan_repairs_are_gaps_recovery_does_not_cross() {
         env.core_handle.shutdown().await;
         let after_db = workdir.path().join("after.db");
         let after_config = pitr_config(&after_db, &backup_dir, &wal_dir, None);
-        pitr_recover_server_core(&after_config, &RecoveryTargetSpec::Latest, false, None)
-            .await
-            .expect("Recovery from the base taken after the repairs failed");
+        pitr_recover_server_core(
+            &after_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery from the base taken after the repairs failed");
         let mut recovered = setup_async_test(after_config).await;
         login_put_admin_idm_admins(&recovered.rsclient).await;
         assert!(person_exists(&recovered.rsclient, PITR_USER_BEFORE).await);
@@ -893,10 +965,15 @@ fn test_pitr_manual_backup_in_the_base_directory_is_a_base() {
 
         let recovered_db = workdir.path().join("recovered.db");
         let recovered_config = pitr_config(&recovered_db, &backup_dir, &wal_dir, None);
-        let outcome =
-            pitr_recover_server_core(&recovered_config, &RecoveryTargetSpec::Latest, false, None)
-                .await
-                .expect("Recovery from the manual backup failed");
+        let outcome = pitr_recover_server_core(
+            &recovered_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery from the manual backup failed");
         assert_eq!(outcome.plan.base.key, key);
         let mut recovered = setup_async_test(recovered_config).await;
         login_put_admin_idm_admins(&recovered.rsclient).await;
@@ -1011,6 +1088,7 @@ fn test_pitr_s3_recover_on_a_new_host() {
             &RecoveryTargetSpec::Time(target),
             false,
             None,
+            false,
         )
         .await
         .expect("Recovery from S3 to the target time failed");
@@ -1026,9 +1104,15 @@ fn test_pitr_s3_recover_on_a_new_host() {
             &new_host.path().join("wal"),
             Some(s3_config.clone()),
         );
-        pitr_recover_server_core(&latest_config, &RecoveryTargetSpec::Latest, false, None)
-            .await
-            .expect("Recovery from S3 to the latest point failed");
+        pitr_recover_server_core(
+            &latest_config,
+            &RecoveryTargetSpec::Latest,
+            false,
+            None,
+            false,
+        )
+        .await
+        .expect("Recovery from S3 to the latest point failed");
         let mut env = assert_state_at_target(latest_config).await;
         env.core_handle.shutdown().await;
 
@@ -1134,6 +1218,7 @@ fn test_pitr_local_encrypted_base_and_wal_recover() {
             &RecoveryTargetSpec::Time(target.clone()),
             false,
             None,
+            false,
         )
         .await;
         assert!(
@@ -1149,6 +1234,7 @@ fn test_pitr_local_encrypted_base_and_wal_recover() {
             &RecoveryTargetSpec::Time(target),
             false,
             None,
+            false,
         )
         .await
         .expect("Recovery of the encrypted archive failed");
@@ -1271,6 +1357,7 @@ fn test_pitr_s3_encrypted_replicated_recover_from_region() {
                 &RecoveryTargetSpec::Latest,
                 true,
                 Some("nowhere"),
+                false,
             )
         })
         .await;
@@ -1291,7 +1378,13 @@ fn test_pitr_s3_encrypted_replicated_recover_from_region() {
         assert!(boxed(|| pitr_list_server_core(&unreachable_primary, Some(PITR_REGION))).await);
         let at_target = RecoveryTargetSpec::Time(target);
         let outcome = boxed(|| {
-            pitr_recover_server_core(&unreachable_primary, &at_target, false, Some(PITR_REGION))
+            pitr_recover_server_core(
+                &unreachable_primary,
+                &at_target,
+                false,
+                Some(PITR_REGION),
+                false,
+            )
         })
         .await
         .expect("Recovery from the region failed");
@@ -1323,7 +1416,13 @@ fn test_pitr_s3_encrypted_replicated_recover_from_region() {
         );
         let latest_config = host_config(new_host.path(), "latest.db");
         boxed(|| {
-            pitr_recover_server_core(&latest_config, &RecoveryTargetSpec::Latest, false, None)
+            pitr_recover_server_core(
+                &latest_config,
+                &RecoveryTargetSpec::Latest,
+                false,
+                None,
+                false,
+            )
         })
         .await
         .expect("Recovery from the primary failed");
@@ -1348,6 +1447,7 @@ fn test_pitr_s3_encrypted_replicated_recover_from_region() {
                 &RecoveryTargetSpec::Latest,
                 false,
                 Some(PITR_REGION),
+                false,
             )
         })
         .await
@@ -1544,6 +1644,7 @@ fn test_pitr_s3_replicate_status_reports_and_the_archive_repairs_region_copies()
             &RecoveryTargetSpec::Latest,
             true,
             Some(PITR_REGION),
+            false,
         )
         .await;
         assert!(unreadable.is_err(), "{unreadable:?}");
@@ -1571,6 +1672,7 @@ fn test_pitr_s3_replicate_status_reports_and_the_archive_repairs_region_copies()
             &RecoveryTargetSpec::Latest,
             false,
             Some(PITR_REGION),
+            false,
         )
         .await
         .expect("Recovery from the repaired region failed");
@@ -1620,7 +1722,7 @@ async fn write_abandoned_history(mut env: AsyncTestEnvironment) {
 /// Recover `config` to the latest point and check that it holds the history written after
 /// the restore, and not the history the restore abandoned.
 async fn assert_latest_skips_abandoned_history(config: Configuration) {
-    pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None)
+    pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None, false)
         .await
         .expect("Recovery to the latest point failed");
     let mut env = setup_async_test(config).await;
@@ -1668,7 +1770,7 @@ fn test_pitr_restore_abandons_the_history_after_the_backup() {
             .is_empty());
 
         // Restore the base into the configured database, as after a bad change.
-        let status = restore_server_core(&config, &base)
+        let status = restore_server_core(&config, &base, false)
             .await
             .expect("Restore failed");
         assert_eq!(status, RestoreStatus::Complete);
@@ -1760,7 +1862,7 @@ fn test_pitr_s3_restore_abandons_history_and_reports_an_archive_it_can_not_updat
             {
                 break_archive(s3);
             }
-            let status = restore_s3_database(&failing, s3_config.clone(), &base)
+            let status = restore_s3_database(&failing, s3_config.clone(), &base, false)
                 .await
                 .expect("The restore itself must succeed");
             assert_eq!(status, RestoreStatus::WalArchiveNotUpdated, "{name}");
@@ -1774,7 +1876,7 @@ fn test_pitr_s3_restore_abandons_history_and_reports_an_archive_it_can_not_updat
             .is_empty());
 
         // The archive is reachable: the abandoned history is recorded.
-        let status = restore_s3_database(&config, s3_config.clone(), &base)
+        let status = restore_s3_database(&config, s3_config.clone(), &base, false)
             .await
             .expect("Restore from S3 failed");
         assert_eq!(status, RestoreStatus::Complete);
@@ -1920,6 +2022,7 @@ fn test_pitr_s3_separate_wal_location_recovers_from_primary_and_region() {
             &RecoveryTargetSpec::Time(target.clone()),
             false,
             None,
+            false,
         )
         .await
         .expect("Recovery from the primaries failed");
@@ -1946,6 +2049,7 @@ fn test_pitr_s3_separate_wal_location_recovers_from_primary_and_region() {
             &RecoveryTargetSpec::Time(target),
             false,
             Some(PITR_REGION),
+            false,
         )
         .await
         .expect("Recovery from the region failed");
@@ -1969,6 +2073,7 @@ fn test_pitr_s3_separate_wal_location_recovers_from_primary_and_region() {
             &RecoveryTargetSpec::Latest,
             true,
             Some(PITR_REGION),
+            false,
         )
         .await;
         assert!(
@@ -2034,6 +2139,7 @@ fn test_pitr_s3_wal_location_with_local_bases() {
                 &RecoveryTargetSpec::Time(target.clone()),
                 false,
                 None,
+                false,
             )
             .await
             .is_err(),
@@ -2050,6 +2156,7 @@ fn test_pitr_s3_wal_location_with_local_bases() {
             &RecoveryTargetSpec::Time(target),
             false,
             None,
+            false,
         )
         .await
         .expect("Recovery with the local base and the S3 archive failed");

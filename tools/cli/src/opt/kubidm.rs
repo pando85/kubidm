@@ -1954,6 +1954,8 @@ pub enum ApprovalPolicyOpt {
 #[derive(Debug, Subcommand, Clone)]
 pub enum ApprovalRequestOpt {
     #[clap(name = "list")]
+    /// List approval requests: every request for approval admins, otherwise the requests you
+    /// are an approver of
     List {
         #[clap(long, short)]
         state: Option<String>,

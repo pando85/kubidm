@@ -5607,6 +5607,16 @@ async fn test_repl_increment_approval_decisions_union(
             )])
             .expect("failed to create approver");
     }
+    // Approvers must be high privilege.
+    server_a_txn
+        .internal_modify_uuid(
+            UUID_IDM_HIGH_PRIVILEGE,
+            &ModifyList::new_list(vec![
+                Modify::Present(Attribute::Member, Value::ReferN(approver_one)),
+                Modify::Present(Attribute::Member, Value::ReferN(approver_two)),
+            ]),
+        )
+        .expect("make the approvers high privilege");
     let anon = Identity::from_impersonate_entry_readwrite(
         server_a_txn.internal_search_uuid(UUID_ANONYMOUS).unwrap(),
     );

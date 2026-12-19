@@ -71,8 +71,9 @@ pub enum BackupOpenError {
         key_identifier: String,
         source: BackupEncryptionError,
     },
-    /// The artifact is not encrypted although the configuration encrypts backups. Only the
-    /// post-write verification treats this as an error.
+    /// The artifact is not encrypted although the configuration encrypts backups. The
+    /// post-write verification treats this as an error, and so do restore and recovery
+    /// unless the operator allows unencrypted artifacts.
     NotEncrypted,
     /// The artifact is named as an encrypted backup (`.enc`) but is not an encrypted
     /// container. Whoever can write to the backup store could otherwise swap an encrypted
@@ -325,9 +326,33 @@ pub fn open_backup_file(
 /// that can not be obtained is reported without reading the artifact. The file is read,
 /// and an encrypted artifact decrypted, on the blocking thread pool so that neither the
 /// I/O nor the Argon2id key derivation and decryption stall the async runtime.
+///
+/// A plain artifact opens even when encryption is enabled, with a warning: this is what
+/// backup verification wants. A restore uses [`open_backup_file_for_restore`].
 pub async fn open_backup_file_with_config(
     path: &Path,
     encryption: Option<&BackupEncryptionConfig>,
+) -> Result<OpenedBackup, BackupOpenError> {
+    open_backup_file_checked(path, encryption, true).await
+}
+
+/// [`open_backup_file_with_config`] for a restore: when `encryption` is enabled, a plain
+/// artifact is refused with [`BackupOpenError::NotEncrypted`] unless `allow_unencrypted`
+/// is set. A plain artifact is not authenticated, so whoever can write to the backup
+/// store could otherwise have a restore load content of their choosing. The operator
+/// sets `allow_unencrypted` to restore a backup taken before encryption was enabled.
+pub async fn open_backup_file_for_restore(
+    path: &Path,
+    encryption: Option<&BackupEncryptionConfig>,
+    allow_unencrypted: bool,
+) -> Result<OpenedBackup, BackupOpenError> {
+    open_backup_file_checked(path, encryption, allow_unencrypted).await
+}
+
+async fn open_backup_file_checked(
+    path: &Path,
+    encryption: Option<&BackupEncryptionConfig>,
+    allow_unencrypted: bool,
 ) -> Result<OpenedBackup, BackupOpenError> {
     let owned_path = path.to_path_buf();
     let head = off_runtime(path, move || read_artifact_head(&owned_path)).await?;
@@ -335,8 +360,10 @@ pub async fn open_backup_file_with_config(
     let (file, head, header) = match head {
         ArtifactHead::Plain(opened) => {
             if encryption.is_some_and(|config| config.enabled) {
-                // Kept working so that backups from before encryption was enabled restore,
-                // but a plain artifact is not authenticated: say so.
+                if !allow_unencrypted {
+                    return Err(BackupOpenError::NotEncrypted);
+                }
+                // A plain artifact is not authenticated: say so.
                 warn!(
                     "{} is not encrypted although backup encryption is enabled; its integrity \
                      is not protected by the encryption key. Only restore it if you know where \
@@ -687,6 +714,43 @@ mod tests {
                 BackupEncryptionError::DecryptionFailed { .. }
             ))
         ));
+    }
+
+    #[tokio::test]
+    async fn test_restore_refuses_plain_artifact_when_encryption_is_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let passphrase_path = dir.path().join("passphrase");
+        std::fs::write(&passphrase_path, "pw\n").unwrap();
+        let plain = dir.path().join("backup-2024-01-01T22:00:00Z.json");
+        std::fs::write(&plain, b"{}").unwrap();
+        let enabled = config(Some(&passphrase_path));
+
+        // A restore with encryption enabled refuses a plain artifact: it is not
+        // authenticated by the key.
+        assert!(matches!(
+            open_backup_file_for_restore(&plain, Some(&enabled), false).await,
+            Err(BackupOpenError::NotEncrypted)
+        ));
+
+        // The operator can allow it, for a backup taken before encryption was enabled.
+        let opened = open_backup_file_for_restore(&plain, Some(&enabled), true)
+            .await
+            .unwrap();
+        assert!(opened.encryption.is_none());
+        assert_eq!(read_all(opened.reader), b"{}");
+
+        // Without encryption, or with it disabled, a plain artifact is what is expected.
+        for config in [None, Some(BackupEncryptionConfig::default())] {
+            let opened = open_backup_file_for_restore(&plain, config.as_ref(), false)
+                .await
+                .unwrap();
+            assert_eq!(read_all(opened.reader), b"{}");
+        }
+
+        // Verification still opens it, with a warning.
+        assert!(open_backup_file_with_config(&plain, Some(&enabled))
+            .await
+            .is_ok());
     }
 
     #[test]

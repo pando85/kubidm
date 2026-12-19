@@ -323,17 +323,21 @@ impl PitrStore {
 
 /// The backup encryption key recovery decrypts segments with, obtained from the configured
 /// key source the first time an encrypted segment needs it, so that recovering a plain
-/// archive never touches the key source.
+/// archive never touches the key source. With encryption enabled, a plain segment is
+/// refused unless `allow_unencrypted` is set: it is not authenticated, and neither is the
+/// manifest that lists it.
 pub(super) struct SegmentKeys<'a> {
     config: &'a BackupEncryptionConfig,
     encryptor: Option<BackupEncryptor>,
+    allow_unencrypted: bool,
 }
 
 impl<'a> SegmentKeys<'a> {
-    pub(super) fn new(config: &'a BackupEncryptionConfig) -> Self {
+    pub(super) fn new(config: &'a BackupEncryptionConfig, allow_unencrypted: bool) -> Self {
         Self {
             config,
             encryptor: None,
+            allow_unencrypted,
         }
     }
 
@@ -382,6 +386,15 @@ async fn open_segment(
             return Err(PitrError::NotRecoverable(format!(
                 "segment {} is recorded as encrypted with key '{key}' but its archived copy is \
                  not an encrypted container; it may have been replaced, so it is refused",
+                segment.segment_id
+            )));
+        }
+        if keys.config.enabled && !keys.allow_unencrypted {
+            return Err(PitrError::NotRecoverable(format!(
+                "segment {} is not encrypted although backup encryption is enabled; a plain \
+                 segment is not authenticated by the encryption key. If it was archived before \
+                 encryption was enabled and you trust the archive, run the recovery again with \
+                 --allow-unencrypted",
                 segment.segment_id
             )));
         }

@@ -786,10 +786,15 @@ impl ReplaySet {
 }
 
 /// Fetch and parse the segments of `plan`, one at a time, and collect the records to
-/// replay.
-async fn load_records(opened: &OpenedArchive, plan: &RecoveryPlan) -> Result<ReplaySet, PitrError> {
+/// replay. With encryption enabled, a plain segment is refused unless `allow_unencrypted`
+/// is set.
+async fn load_records(
+    opened: &OpenedArchive,
+    plan: &RecoveryPlan,
+    allow_unencrypted: bool,
+) -> Result<ReplaySet, PitrError> {
     let mut records = ReplaySet::default();
-    let mut keys = SegmentKeys::new(&opened.settings.encryption);
+    let mut keys = SegmentKeys::new(&opened.settings.encryption, allow_unencrypted);
     for segment in &plan.segments {
         if segment.server_version != env!("KUBIDM_PKG_SERIES") {
             return Err(PitrError::NotRecoverable(format!(
@@ -960,11 +965,15 @@ fn print_plan(opened: &OpenedArchive, plan: &RecoveryPlan, records: usize, recov
 /// database untouched. The database is then reindexed, booted and verified exactly as
 /// `verify-backup --level full` does, and the history after the recovered point is
 /// recorded as abandoned in the manifest. `dry_run` prints the plan and changes nothing.
+///
+/// With encryption enabled, a plain base backup or segment is refused unless
+/// `allow_unencrypted` is set: neither it nor the manifest that lists it is authenticated.
 pub async fn pitr_recover_server_core(
     config: &Configuration,
     target: &RecoveryTargetSpec,
     dry_run: bool,
     region: Option<&str>,
+    allow_unencrypted: bool,
 ) -> Result<RecoveryOutcome, PitrError> {
     // A recovery replaces the database and takes over the journals of the WAL directory: it
     // never runs next to a server archiving into it, and nothing archives into it while it
@@ -999,7 +1008,7 @@ pub async fn pitr_recover_server_core(
     refuse_mixed_keys(&plan, local_base_key.as_deref())?;
 
     // Reading segments changes nothing, so the dry run can report the exact record count.
-    let replay = load_records(&opened, &plan).await?;
+    let replay = load_records(&opened, &plan, allow_unencrypted).await?;
     let record_count = replay.total;
     let recovered_ts = replay.last_ts.unwrap_or(plan.base.watermark_ts);
     print_plan(&opened, &plan, record_count, recovered_ts);
@@ -1035,6 +1044,7 @@ pub async fn pitr_recover_server_core(
         config,
         base.path(),
         replay.into_records(),
+        allow_unencrypted,
     )
     .await
     .map_err(|err| {
@@ -1558,27 +1568,30 @@ mod tests {
             lock_wal_dir(&config).await,
             Err(PitrError::Wal(kubidmd_lib::repl::wal::WalError::Locked(_)))
         ));
-        let dry = pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, true, None)
+        let dry = pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, true, None, false)
             .await
             .unwrap();
         assert!(dry.dry_run);
         assert!(pitr_list_server_core(&config, None).await);
 
         let refused =
-            pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None).await;
+            pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None, false)
+                .await;
         assert!(
             matches!(&refused, Err(PitrError::Wal(err)) if err.to_string().contains("Stop the server")),
             "{refused:?}"
         );
         assert!(!db_path.exists());
-        let refused = crate::backup::cli::restore_server_core(&config, &backup_dir.join(key)).await;
+        let refused =
+            crate::backup::cli::restore_server_core(&config, &backup_dir.join(key), false).await;
         assert_eq!(refused, Err(OperationError::InvalidState));
         assert!(!db_path.exists());
 
         // Once the server stopped, the recovery runs, up to the base that is not one.
         drop(server);
         let failed =
-            pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None).await;
+            pitr_recover_server_core(&config, &RecoveryTargetSpec::Latest, false, None, false)
+                .await;
         assert!(
             matches!(&failed, Err(err) if !matches!(err, PitrError::Wal(_))),
             "{failed:?}"
@@ -1935,6 +1948,45 @@ mod tests {
         assert!(manifest.segments[0].encryption_key.is_none());
         assert_eq!(list_segments(&wal_dir).unwrap().len(), 1);
 
+        // With encryption enabled, recovery refuses the plain segment unless the operator
+        // allows it: neither the segment nor the manifest listing it is authenticated.
+        let plain_plan = plan_recovery(&manifest, &RecoveryTargetSpec::Latest).unwrap();
+        assert_eq!(plain_plan.segments.len(), 1);
+        match load_records(
+            &opened(&encrypted_settings, manifest.clone()),
+            &plain_plan,
+            false,
+        )
+        .await
+        {
+            Err(PitrError::NotRecoverable(msg)) => {
+                assert!(msg.contains("--allow-unencrypted"), "{msg}")
+            }
+            other => panic!("expected the plain segment to be refused, got {other:?}"),
+        }
+        let allowed = load_records(
+            &opened(&encrypted_settings, manifest.clone()),
+            &plain_plan,
+            true,
+        )
+        .await
+        .unwrap()
+        .into_records();
+        assert_eq!(allowed.len(), 1);
+        // Without encryption a plain segment is what is expected.
+        assert_eq!(
+            load_records(
+                &opened(&plain_settings, manifest.clone()),
+                &plain_plan,
+                false
+            )
+            .await
+            .unwrap()
+            .into_records()
+            .len(),
+            1
+        );
+
         // The key source is unavailable: nothing is archived in plaintext, the new segment
         // stays where the backend wrote it, and the run fails.
         let unavailable = PitrArchive::new(
@@ -2002,7 +2054,7 @@ mod tests {
         // Recovery decrypts the segments and checks them against the plaintext checksums.
         let plan = plan_recovery(&manifest, &RecoveryTargetSpec::Latest).unwrap();
         assert_eq!(plan.segments.len(), 2);
-        let records = load_records(&opened(&encrypted_settings, manifest.clone()), &plan)
+        let records = load_records(&opened(&encrypted_settings, manifest.clone()), &plan, false)
             .await
             .unwrap()
             .into_records();
@@ -2023,7 +2075,7 @@ mod tests {
 
         // Without encryption enabled, or with another key, recovery refuses with a message
         // naming the key the segment needs.
-        match load_records(&opened(&plain_settings, manifest.clone()), &plan).await {
+        match load_records(&opened(&plain_settings, manifest.clone()), &plan, false).await {
             Err(PitrError::Encryption(msg)) => {
                 assert!(
                     msg.contains("unit-wal-key") && msg.contains("not enabled"),
@@ -2037,7 +2089,7 @@ mod tests {
             ..plain_settings.clone()
         };
         assert!(matches!(
-            load_records(&opened(&wrong_key, manifest.clone()), &plan).await,
+            load_records(&opened(&wrong_key, manifest.clone()), &plan, false).await,
             Err(PitrError::Encryption(_))
         ));
 
@@ -2046,7 +2098,7 @@ mod tests {
         let original = fs::read(&swapped).unwrap();
         fs::write(&swapped, b"not encrypted").unwrap();
         assert!(matches!(
-            load_records(&opened(&encrypted_settings, manifest.clone()), &plan).await,
+            load_records(&opened(&encrypted_settings, manifest.clone()), &plan, false).await,
             Err(PitrError::NotRecoverable(msg)) if msg.contains("not an encrypted container")
         ));
         fs::write(&swapped, original).unwrap();
