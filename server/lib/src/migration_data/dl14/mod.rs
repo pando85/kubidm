@@ -394,15 +394,6 @@ pub(crate) fn kubidm_builtin_access_control_profiles() -> Vec<EntryInitNew> {
     ]
 }
 
-/// Kubidm: the access control profile attributes that `idm_acp_acp_manage` grants on top
-/// of upstream, see [kubidm_patch_builtin_acp].
-pub(crate) const KUBIDM_ACP_MANAGE_EXTRA_ATTRS: [Attribute; 4] = [
-    Attribute::AcpRequireReauth,
-    Attribute::AcpReauthMaxAge,
-    Attribute::AcpTimeRestrictionStart,
-    Attribute::AcpTimeRestrictionEnd,
-];
-
 /// Kubidm extension level 3: outbound SCIM provisioning built-ins. Unlike
 /// [kubidm_builtin_entries], they are not installed by the domain migrations: a fresh
 /// database gets them from the extension migration, like every other database.
@@ -425,6 +416,15 @@ pub(crate) fn kubidm_scim_provisioning_entries() -> Result<Vec<EntryInitNew>, Op
 pub(crate) fn kubidm_scim_provisioning_access_control_profiles() -> Vec<EntryInitNew> {
     vec![IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE.clone().into()]
 }
+
+/// Kubidm: the access control profile attributes that `idm_acp_acp_manage` grants on top
+/// of upstream, see [kubidm_patch_builtin_acp].
+pub(crate) const KUBIDM_ACP_MANAGE_EXTRA_ATTRS: [Attribute; 4] = [
+    Attribute::AcpRequireReauth,
+    Attribute::AcpReauthMaxAge,
+    Attribute::AcpTimeRestrictionStart,
+    Attribute::AcpTimeRestrictionEnd,
+];
 
 /// Kubidm: the fork's changes to upstream built-in access control profiles, applied to the
 /// shipped definition before it is migrated (see
