@@ -17,6 +17,7 @@ const ALLOWED_ATTRIBUTES: &[&str] = &[
     "with_test_env",
     "role",
     "repl_config",
+    "scim_provisioning_node",
 ];
 
 #[derive(Default)]

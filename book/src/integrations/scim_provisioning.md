@@ -75,6 +75,29 @@ kubidm system scim-target enable my_app --name admin
 kubidm system scim-target disable my_app --name admin
 ```
 
+## Running the provisioning engine
+
+Targets are replicated to every server, but only the server with `scim_provisioning_node` set pushes. Set it on exactly
+one writable server; it is off by default.
+
+```toml
+# server.toml
+scim_provisioning_node = true
+```
+
+Or with the environment variable `KUBIDM_SCIM_PROVISIONING_NODE=true`.
+
+The engine keeps the SCIM ids assigned by each target in `<db_path>.scim-provisioning.json`, next to the database. It is
+not part of backups and is rebuilt by the next full reconcile when lost. To move the engine to another server, unset the
+setting on the old one and set it on the new one.
+
+Changes are pushed within seconds: when an entry changes on any server, when a temporary membership starts or ends, and
+when an account becomes valid or expires. Every `reconcile-interval` the engine also compares the target with Kubidm and
+repairs differences.
+
+The target URL must use `https`, unless it is a loopback address (for example an adapter in the same pod). Redirects are
+not followed.
+
 ## Status
 
 ```bash
@@ -83,7 +106,21 @@ kubidm system scim-target status my_app --name admin
 ```
 
 `status` shows the configuration and the state reported by the provisioning engine: the last successful run, the last
-error, and the number of operations still to send.
+error, and the number of operations still to send. Failed runs are retried with a growing delay, up to five minutes;
+`reconcile` retries at once.
+
+With the metrics endpoint enabled (`metrics_endpoint = true` in `[online_backup]`, see
+[Backup and Restore](../backup_and_restore.md)), the provisioning node also serves:
+
+| Metric                                              | Meaning                                         |
+| --------------------------------------------------- | ----------------------------------------------- |
+| `kubidm_scim_target_operations_total`               | requests by `target`, `operation` and `result`  |
+| `kubidm_scim_target_pending`                        | operations left after the last run              |
+| `kubidm_scim_target_last_success_timestamp_seconds` | Unix time of the last successful run            |
+| `kubidm_scim_target_up`                             | 1 when the last run succeeded, 0 when it failed |
+
+Each run that changes a target, or fails, is also reported as a `scim.provisioning_completed`
+[audit event](../audit_events.md), with the number of operations applied by kind.
 
 ## What is sent
 
@@ -105,7 +142,11 @@ Groups:
 | `displayName` | `name`                                                      |
 | `members`     | direct members that are pushed: people in scope, and groups |
 
-Nested groups are sent as members of their parent group, not flattened.
+Nested groups are sent as members of their parent group, not flattened. A group that is a member of a pushed group is
+pushed too. A person that is not in scope is left out of the members.
+
+People that leave the scope, or whose account expires, are deactivated (`active=false`) or deleted, depending on the
+deprovision mode. Disabling or deleting a target stops the pushes but does not remove what was sent.
 
 ## API
 

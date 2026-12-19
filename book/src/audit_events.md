@@ -125,42 +125,43 @@ sink's data accordingly.
 
 ### Event types
 
-| Event type                   | Meaning                                                                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `auth.succeeded`             | An authentication succeeded. `details.auth_method`, `auth_strength`, `session_id`                                         |
-| `auth.failed`                | An authentication failed or was denied (wrong credential, soft lock, expired account)                                     |
-| `session.created`            | A login issued a session. `details.session_id`, `session_scope`, `expires_at`                                             |
-| `session.privilege_elevated` | A reauthentication elevated a session                                                                                     |
-| `session.revoked`            | A user or OAuth2 session was ended (logout, administrator)                                                                |
-| `session.expired`            | A session was removed after its expiry                                                                                    |
-| `credential.changed`         | A credential was created, updated, revoked or deleted. `details.credential_type`, `change_type`, `credential_id`, `label` |
-| `account.enabled`            | An account became valid again (expiry removed or moved to the future, valid-from reached)                                 |
-| `account.disabled`           | An account was locked or expired                                                                                          |
-| `account.validity_changed`   | The valid-from or expiry of an account changed                                                                            |
-| `entry.created`              | An entry (person, service account, group, OAuth2 client, ...) was created                                                 |
-| `entry.modified`             | An entry changed. `details.attributes` lists the changed attribute names, never their values                              |
-| `entry.deleted`              | An entry was deleted                                                                                                      |
-| `group.member_added`         | Members were added to a group. `target` is the group, `details.members_added` the member uuids                            |
-| `group.member_removed`       | Members were removed from a group. `details.members_removed` the member uuids                                             |
-| `oauth2.token_issued`        | The token endpoint issued tokens. `details.client_id`, `grant_type`, `scopes`, `session_id`, `expires_at`                 |
-| `oauth2.token_refreshed`     | A refresh token grant issued new tokens                                                                                   |
-| `oauth2.token_denied`        | The token endpoint refused a request. `reason` is the OAuth2 error code                                                   |
-| `oauth2.consent_granted`     | A user consented to the scopes of an OAuth2 client                                                                        |
-| `ldap.bind`                  | A non anonymous LDAP bind succeeded or failed                                                                             |
-| `radius.auth`                | The RADIUS module read the RADIUS credential of an account, or was refused it                                             |
-| `access.denied`              | Access control refused a create, modify or delete. `details.action`                                                       |
-| `policy.decision`            | A sign-in policy decided on an authentication                                                                             |
-| `approval.action`            | An approval policy or request changed. `details.action`, `details.policy`                                                 |
-| `delegation.granted`         | A delegated administration grant was created                                                                              |
-| `delegation.revoked`         | A delegated administration grant was removed                                                                              |
-| `grant.scheduled`            | A time-bounded group membership was granted from a future time                                                            |
-| `grant.started`              | A time-bounded group membership became active                                                                             |
-| `grant.expired`              | A time-bounded group membership ended                                                                                     |
-| `grant.revoked`              | A time-bounded group membership was revoked before its end                                                                |
-| `admin.recover_account`      | The admin socket reset the credentials of an account                                                                      |
-| `admin.maintenance`          | An admin socket command that changes the server ran. `details.action`                                                     |
-| `backup.completed`           | An online backup finished or failed                                                                                       |
-| `restore.completed`          | A restore finished or failed. `details.extra.method` is `file`, `s3` or `pitr`                                            |
+| Event type                    | Meaning                                                                                                                                   |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth.succeeded`              | An authentication succeeded. `details.auth_method`, `auth_strength`, `session_id`                                                         |
+| `auth.failed`                 | An authentication failed or was denied (wrong credential, soft lock, expired account)                                                     |
+| `session.created`             | A login issued a session. `details.session_id`, `session_scope`, `expires_at`                                                             |
+| `session.privilege_elevated`  | A reauthentication elevated a session                                                                                                     |
+| `session.revoked`             | A user or OAuth2 session was ended (logout, administrator)                                                                                |
+| `session.expired`             | A session was removed after its expiry                                                                                                    |
+| `credential.changed`          | A credential was created, updated, revoked or deleted. `details.credential_type`, `change_type`, `credential_id`, `label`                 |
+| `account.enabled`             | An account became valid again (expiry removed or moved to the future, valid-from reached)                                                 |
+| `account.disabled`            | An account was locked or expired                                                                                                          |
+| `account.validity_changed`    | The valid-from or expiry of an account changed                                                                                            |
+| `entry.created`               | An entry (person, service account, group, OAuth2 client, ...) was created                                                                 |
+| `entry.modified`              | An entry changed. `details.attributes` lists the changed attribute names, never their values                                              |
+| `entry.deleted`               | An entry was deleted                                                                                                                      |
+| `group.member_added`          | Members were added to a group. `target` is the group, `details.members_added` the member uuids                                            |
+| `group.member_removed`        | Members were removed from a group. `details.members_removed` the member uuids                                                             |
+| `oauth2.token_issued`         | The token endpoint issued tokens. `details.client_id`, `grant_type`, `scopes`, `session_id`, `expires_at`                                 |
+| `oauth2.token_refreshed`      | A refresh token grant issued new tokens                                                                                                   |
+| `oauth2.token_denied`         | The token endpoint refused a request. `reason` is the OAuth2 error code                                                                   |
+| `oauth2.consent_granted`      | A user consented to the scopes of an OAuth2 client                                                                                        |
+| `ldap.bind`                   | A non anonymous LDAP bind succeeded or failed                                                                                             |
+| `radius.auth`                 | The RADIUS module read the RADIUS credential of an account, or was refused it                                                             |
+| `access.denied`               | Access control refused a create, modify or delete. `details.action`                                                                       |
+| `policy.decision`             | A sign-in policy decided on an authentication                                                                                             |
+| `approval.action`             | An approval policy or request changed. `details.action`, `details.policy`                                                                 |
+| `delegation.granted`          | A delegated administration grant was created                                                                                              |
+| `delegation.revoked`          | A delegated administration grant was removed                                                                                              |
+| `grant.scheduled`             | A time-bounded group membership was granted from a future time                                                                            |
+| `grant.started`               | A time-bounded group membership became active                                                                                             |
+| `grant.expired`               | A time-bounded group membership ended                                                                                                     |
+| `grant.revoked`               | A time-bounded group membership was revoked before its end                                                                                |
+| `admin.recover_account`       | The admin socket reset the credentials of an account                                                                                      |
+| `admin.maintenance`           | An admin socket command that changes the server ran. `details.action`                                                                     |
+| `backup.completed`            | An online backup finished or failed                                                                                                       |
+| `restore.completed`           | A restore finished or failed. `details.extra.method` is `file`, `s3` or `pitr`                                                            |
+| `scim.provisioning_completed` | An [outbound SCIM provisioning](integrations/scim_provisioning.md) pass changed a target or failed. `details.extra` counts the operations |
 
 `credential_type` is one of `password`, `passkey`, `attested_passkey`, `totp`, `backup_codes`, `security_key`,
 `application_password`, `api_token` and `unix_password`. `auth_strength` is `none`, `single_factor`, `multi_factor`,

@@ -126,6 +126,13 @@ origin = "https://idm.example.com"
 # # AVOID IF POSSIBLE!!!
 # proxy-v1 = ["127.0.0.1", "127.0.0.0/8"]
 
+#   Run the outbound SCIM provisioning engine on this server, pushing
+#   people and groups to the enabled `kubidm system scim-target`s.
+#   Set it on exactly one writable server of a replicated topology.
+#   Can also be set with KUBIDM_SCIM_PROVISIONING_NODE.
+#   Defaults to false.
+# scim_provisioning_node = true
+
 #   LDAPS requests can be reverse proxied by a loadbalancer.
 #   To preserve the original IP of the caller, these systems
 #   can add a header such as the PROXY protocol v2 header.

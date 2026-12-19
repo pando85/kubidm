@@ -115,12 +115,15 @@ Groups (`urn:ietf:params:scim:schemas:core:2.0:Group`):
 | `members`     | direct members that are pushed: users in scope and pushed groups, as their SCIM `id` |
 
 Nested groups are pushed as group members of their parent, not flattened, so a target that understands nesting (OpenFGA
-does) can keep the structure. A member group that is not pushed is skipped; its users only appear if they are direct
-members. Administrators who want flattened membership push the nested groups too, or put the users in the pushed group.
+does) can keep the structure. A group that is a member of a pushed group is pushed too, transitively, so that the
+membership seen by the target is the membership in Kubidm. A user in a pushed group that is not in scope is left out of
+its members.
 
 The SCIM `id` is assigned by the target. Kubidm stores it per target, keyed by entry UUID, in the engine state (below).
-When the state is lost, the engine finds existing resources by `externalId` (or `userName` / `displayName` for targets
-that do not filter on `externalId`) during the next full reconcile, and adopts them.
+When the state is lost, the next full reconcile lists the target's resources and adopts those whose `externalId` is the
+UUID of a resource that should exist. A `409 Conflict` on create is resolved the same way, with a
+`filter=externalId eq "<uuid>"` search. Resources on the target with an unknown or no `externalId` are never touched:
+the engine only changes what it pushed, or what carries the UUID of something it should push.
 
 ## Change detection
 
@@ -154,7 +157,8 @@ On a read transaction, at an injected `now`:
 - users in scope: persons that are members of a scope group, through `member`, `dynmember` and time-bounded memberships
   that are valid at `now` and not suppressed on high-privilege groups (the same rule as `memberof`), transitively
   through nested groups;
-- pushed groups: the configured groups, plus the scope groups when `scim_target_push_scope_groups` is set;
+- pushed groups: the configured groups, plus the scope groups when `scim_target_push_scope_groups` is set, plus,
+  transitively, the groups that are members of a pushed group;
 - the desired SCIM resources, mapped as above.
 
 The result is diffed against the engine's snapshot of what the target holds:
@@ -166,8 +170,9 @@ The result is diffed against the engine's snapshot of what the target holds:
   is set. A user that was deactivated and comes back in scope is reactivated;
 - group no longer pushed or deleted: `DELETE`.
 
-Users are created before the groups that reference them, groups are created parents last, and deletions run in the
-reverse order.
+Operations run in this order: users are created or updated, groups are created or renamed, memberships are patched,
+groups that are no longer pushed are deleted, and users are deactivated or deleted last. Every member has a SCIM `id` by
+the time memberships are patched, whatever the nesting.
 
 ## Engine
 
@@ -180,19 +185,33 @@ reverse order.
 - **State.** The SCIM ids and the snapshot per target are kept in a file next to the database
   (`<db_path>.scim-provisioning.json`), not in replicated entries: they are local to the pushing node, change on every
   run, and must not create replication traffic. Losing the file costs one full reconcile.
-- **Retries.** Failed requests are retried with exponential backoff (1 s doubling up to 5 min) and jitter. `429` and
-  `503` honour `Retry-After`. A `409 Conflict` on create triggers adoption by `externalId`. Other `4xx` errors are not
-  retried for that resource until the next change or reconcile.
-- **Status.** After each run the engine writes `scim_target_last_success`, `scim_target_last_error` and
-  `scim_target_pending` to the target entry with an internal modify, only when the values change, and at most once per
-  minute per target. `kubidm system scim-target status` shows them.
-- **Metrics.** `/metrics` gains `kubidm_scim_target_operations_total{target,operation,result}`,
+- **Runs.** The engine wakes every second, checks the RUV, the time boundaries and the reconcile schedule of each
+  enabled target, and computes the desired state only for the targets that are due, on a blocking thread. A run sends
+  its operations one at a time and stops at the first failure; what is left is reported as pending.
+- **Retries.** A failed run is retried with exponential backoff (1 s doubling up to 5 min, plus up to 50 % jitter).
+  `Retry-After` (in seconds, up to an hour) is honoured when it asks for a longer wait. A requested reconcile cuts the
+  wait short. A `409 Conflict` on create triggers adoption by `externalId`; a `404` on update forgets the resource, and
+  the next run creates it again. `DELETE` of a resource that is already gone succeeds.
+- **Status.** After a run the engine writes `scim_target_last_success`, `scim_target_last_error` and
+  `scim_target_pending` to the target entry with an internal modify: when the error or the pending count changed, when
+  the run sent something, or when the recorded success is more than a minute old. The write is itself a change that
+  moves the RUV; the run it causes finds nothing to send and writes nothing, so it settles.
+  `kubidm system scim-target status` shows the values.
+- **Metrics.** When the metrics endpoint is enabled (`online_backup.metrics_endpoint`, see
+  [Backup and Restore](../../backup_and_restore.md)), `/metrics` on the provisioning node gains
+  `kubidm_scim_target_operations_total{target,operation,result}` (`result` is `success`, `error` or `dry_run`),
   `kubidm_scim_target_pending{target}`, `kubidm_scim_target_last_success_timestamp_seconds{target}` and
-  `kubidm_scim_target_up{target}`.
-- **Audit.** Each run and each failed operation is logged with `tracing` (target, operation, resource UUID, status), and
-  with the structured audit events once that module lands. Tokens and request bodies are never logged.
-- **Transport.** Plain `http` URLs are refused except for loopback hosts; redirects are not followed; requests time out
-  after 30 s.
+  `kubidm_scim_target_up{target}` (1 when the last run succeeded).
+- **Audit.** Each pass that changes a target, or fails, emits a `scim.provisioning_completed` audit event: the target
+  entry, the outcome, the error as `reason`, and in `details.extra` the operations applied (`applied`, and
+  `applied.<operation>` by kind), those `pending` and whether it was a `full_reconcile`. Passes with nothing to do and
+  dry runs emit nothing. Each operation is also logged with `tracing` (target, operation, resource UUID). Tokens and
+  request bodies are never logged.
+- **Transport.** Plain `http` URLs are refused except for loopback hosts, as for OAuth2 client requests; redirects are
+  not followed; no proxy is used for loopback; connections time out after 10 s and requests after 30 s. Lists are read
+  100 resources a page.
+- **Removing a target.** Deleting a target entry, or disabling it, stops the pushes; it does not deprovision what was
+  sent. The engine forgets the state of a deleted target.
 
 ## SCIM-to-OpenFGA adapter
 

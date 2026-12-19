@@ -695,6 +695,9 @@ pub struct ServerConfigV2 {
     #[serde(rename = "replication")]
     repl_config: Option<ReplicationConfiguration>,
     otel_grpc_endpoint: Option<String>,
+    /// Kubidm: whether this server pushes users and groups to the outbound SCIM
+    /// provisioning targets. Exactly one write replica of a topology should.
+    scim_provisioning_node: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -755,6 +758,8 @@ pub struct Configuration {
     /// This allows internally setting some unsafe options for replication.
     pub integration_repl_config: Option<Box<IntegrationReplConfig>>,
     pub otel_grpc_endpoint: Option<String>,
+    /// Kubidm: run the outbound SCIM provisioning engine on this server.
+    pub scim_provisioning_node: bool,
 }
 
 impl Configuration {
@@ -788,6 +793,7 @@ impl Configuration {
             role: None,
             repl_config: None,
             otel_grpc_endpoint: None,
+            scim_provisioning_node: None,
         }
     }
 
@@ -818,6 +824,7 @@ impl Configuration {
             repl_config: None,
             integration_repl_config: None,
             otel_grpc_endpoint: None,
+            scim_provisioning_node: false,
         }
     }
 }
@@ -928,7 +935,8 @@ impl fmt::Display for Configuration {
                 write!(f, "replication: disabled, ")?;
             }
         }
-        write!(f, "otel_grpc_endpoint: {:?}", self.otel_grpc_endpoint)?;
+        write!(f, "otel_grpc_endpoint: {:?}, ", self.otel_grpc_endpoint)?;
+        write!(f, "scim_provisioning_node: {}", self.scim_provisioning_node)?;
         Ok(())
     }
 }
@@ -959,6 +967,7 @@ pub struct ConfigurationBuilder {
     log_level: Option<LogLevel>,
     repl_config: Option<ReplicationConfiguration>,
     otel_grpc_endpoint: Option<String>,
+    scim_provisioning_node: Option<bool>,
 }
 
 impl ConfigurationBuilder {
@@ -971,6 +980,10 @@ impl ConfigurationBuilder {
 
         if let Some(otel_grpc_endpoint) = &cli_config.otel_grpc_endpoint {
             self.otel_grpc_endpoint = Some(otel_grpc_endpoint.clone());
+        }
+
+        if let Some(scim_provisioning_node) = cli_config.scim_provisioning_node {
+            self.scim_provisioning_node = Some(scim_provisioning_node);
         }
 
         // core domainy things
@@ -1344,6 +1357,10 @@ impl ConfigurationBuilder {
             self.otel_grpc_endpoint = config.otel_grpc_endpoint;
         }
 
+        if config.scim_provisioning_node.is_some() {
+            self.scim_provisioning_node = config.scim_provisioning_node;
+        }
+
         self
     }
 
@@ -1380,6 +1397,7 @@ impl ConfigurationBuilder {
             log_level,
             repl_config,
             otel_grpc_endpoint,
+            scim_provisioning_node,
         } = self;
 
         let tls_config = match (tls_key, tls_chain, tls_client_ca) {
@@ -1468,6 +1486,7 @@ impl ConfigurationBuilder {
             log_level,
             repl_config,
             otel_grpc_endpoint,
+            scim_provisioning_node: scim_provisioning_node.unwrap_or(false),
             integration_repl_config: None,
             integration_test_config: None,
         })
@@ -1539,6 +1558,7 @@ schedule = "@daily"
             online_backup_path: None,
             online_backup_versions: None,
             online_backup_schedule: None,
+            scim_provisioning_node: None,
         };
 
         for path in paths {
@@ -1641,6 +1661,7 @@ schedule = "@daily"
             online_backup_path: None,
             online_backup_versions: None,
             online_backup_schedule: None,
+            scim_provisioning_node: None,
         };
         builder.add_audit_cli_config(&cli);
         let audit = builder.audit.expect("audit");

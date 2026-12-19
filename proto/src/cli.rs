@@ -178,6 +178,14 @@ pub struct KubidmdCli {
     )]
     pub online_backup_versions: Option<usize>,
 
+    // Kubidm: outbound SCIM provisioning
+    #[clap(
+        global = true,
+        env = "KUBIDM_SCIM_PROVISIONING_NODE",
+        help = "Whether this server pushes users and groups to the outbound SCIM provisioning targets"
+    )]
+    pub scim_provisioning_node: Option<bool>,
+
     #[clap(
         global = true,
         env = "KUBIDM_ONLINE_BACKUP_SCHEDULE",
@@ -222,6 +230,7 @@ mod tests {
             online_backup_path: None,
             online_backup_versions: None,
             online_backup_schedule: None,
+            scim_provisioning_node: None,
         }
     }
 

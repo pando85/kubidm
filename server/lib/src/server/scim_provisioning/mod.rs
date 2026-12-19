@@ -9,6 +9,17 @@
 //! so the access controls (`idm_acp_scim_provisioning_target_manage`) still decide who
 //! may set it.
 
+mod desired;
+mod plan;
+
+pub use desired::{
+    ScimBearerToken, ScimChangeCursor, ScimDesiredState, ScimGroupState, ScimTargetConfig,
+    ScimUserState,
+};
+pub use plan::{
+    plan, ScimOperation, ScimProvisionedGroup, ScimProvisionedUser, ScimTargetSnapshot,
+};
+
 use crate::prelude::*;
 
 /// The longest bearer token accepted, in bytes.
@@ -72,6 +83,43 @@ impl QueryServerWriteTransaction<'_> {
             return Err(OperationError::NoMatchingEntries);
         }
         self.impersonate_modify(&target_filter(), &target_filter_all(), &modlist, ident)
+    }
+
+    /// Record the provisioning status of the target `target`, as the provisioning engine:
+    /// the time of the last successful pass, the last error (`None` clears it) and the
+    /// number of changes not yet applied. A target that was deleted meanwhile is ignored.
+    pub fn scim_target_record_status(
+        &mut self,
+        target: Uuid,
+        last_success: Option<Duration>,
+        last_error: Option<&str>,
+        pending: u32,
+    ) -> Result<(), OperationError> {
+        let mut mods = Vec::with_capacity(3);
+        if let Some(last_success) = last_success {
+            mods.push(Modify::Purged(Attribute::ScimTargetLastSuccess));
+            mods.push(Modify::Present(
+                Attribute::ScimTargetLastSuccess,
+                Value::new_datetime_epoch(last_success),
+            ));
+        }
+        mods.push(Modify::Purged(Attribute::ScimTargetLastError));
+        if let Some(last_error) = last_error {
+            mods.push(Modify::Present(
+                Attribute::ScimTargetLastError,
+                Value::new_utf8s(last_error),
+            ));
+        }
+        mods.push(Modify::Purged(Attribute::ScimTargetPending));
+        mods.push(Modify::Present(
+            Attribute::ScimTargetPending,
+            Value::Uint32(pending),
+        ));
+        let filter = filter!(f_and!([
+            f_eq(Attribute::Uuid, PartialValue::Uuid(target)),
+            f_eq(Attribute::Class, EntryClass::ScimProvisioningTarget.into())
+        ]));
+        self.internal_modify(&filter, &ModifyList::new_list(mods))
     }
 }
 
@@ -215,5 +263,48 @@ mod tests {
             )
             .expect("search failed");
         assert!(found.is_empty());
+    }
+
+    #[qs_test]
+    async fn test_scim_target_record_status(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        let target = create_target(&mut write_txn, "target_c");
+
+        write_txn
+            .scim_target_record_status(target, None, Some("HTTP 503"), 4)
+            .expect("record");
+        let entry = write_txn.internal_search_uuid(target).expect("target");
+        assert_eq!(
+            entry.get_ava_single_utf8(Attribute::ScimTargetLastError),
+            Some("HTTP 503")
+        );
+        assert_eq!(
+            entry.get_ava_single_uint32(Attribute::ScimTargetPending),
+            Some(4)
+        );
+        assert!(entry
+            .get_ava_single_datetime(Attribute::ScimTargetLastSuccess)
+            .is_none());
+
+        write_txn
+            .scim_target_record_status(target, Some(ct), None, 0)
+            .expect("record");
+        let entry = write_txn.internal_search_uuid(target).expect("target");
+        assert!(entry
+            .get_ava_single_utf8(Attribute::ScimTargetLastError)
+            .is_none());
+        assert_eq!(
+            entry.get_ava_single_uint32(Attribute::ScimTargetPending),
+            Some(0)
+        );
+        assert!(entry
+            .get_ava_single_datetime(Attribute::ScimTargetLastSuccess)
+            .is_some());
+
+        // A deleted target is ignored.
+        write_txn
+            .scim_target_record_status(Uuid::new_v4(), Some(ct), None, 0)
+            .expect("record");
     }
 }

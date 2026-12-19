@@ -33,6 +33,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Approval workflows and an opt-in approval gate for high-privilege membership
 - Outbound SCIM 2.0 provisioning targets: the `scim_provisioning_target` class, the `idm_scim_provisioning_admins`
   group, `/v1/scim_target` and `kubidm system scim-target` (Kubidm extension level 3)
+- Outbound SCIM 2.0 provisioning engine: pushes people and groups (nested groups as group members) to the enabled
+  targets from the node with `scim_provisioning_node` (`KUBIDM_SCIM_PROVISIONING_NODE`), following writes, dynamic
+  groups, temporary memberships and account validity, with periodic full reconciles, retries with backoff, status on the
+  target, `kubidm_scim_target_*` metrics and `scim.provisioning_completed` audit events
 - OAuth2 / OpenID Connect federation with upstream identity providers
 - Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control

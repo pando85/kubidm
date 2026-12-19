@@ -39,6 +39,7 @@ mod https;
 mod interval;
 mod ldaps;
 mod repl;
+mod scim_provisioning;
 mod tcp;
 mod utils;
 
@@ -1008,6 +1009,7 @@ pub(crate) enum TaskName {
     MigrationReload,
     TimeBoundedRefresh,
     WalArchive,
+    ScimProvisioning,
 }
 
 impl Display for TaskName {
@@ -1031,6 +1033,7 @@ impl Display for TaskName {
                 TaskName::MigrationReload => "Migration Reload Monitor",
                 TaskName::TimeBoundedRefresh => "Time Bounded Membership Refresh",
                 TaskName::WalArchive => "WAL Archive",
+                TaskName::ScimProvisioning => "Outbound SCIM Provisioning",
             }
         )
     }
@@ -1619,6 +1622,31 @@ async fn launch_server_tasks(
         handles.push((TaskName::WalArchive, wal_handle));
     }
 
+    // Kubidm: outbound SCIM provisioning runs on the one node configured for it, in every
+    // mode, integration tests included.
+    let scim_provisioning_metrics = if config.scim_provisioning_node {
+        if config.role == ServerRole::ReadOnlyReplica {
+            warn!(
+                "scim_provisioning_node is set on a read only replica: the targets are \
+                 provisioned, but their status can not be recorded"
+            );
+        }
+        let metrics = Arc::new(scim_provisioning::metrics::ScimProvisioningMetrics::default());
+        handles.push((
+            TaskName::ScimProvisioning,
+            scim_provisioning::start(
+                server_read_ref,
+                server_write_ref,
+                config.db_path.as_deref().map(scim_provisioning::state_path),
+                metrics.clone(),
+                broadcast_tx.subscribe(),
+            ),
+        ));
+        Some(metrics)
+    } else {
+        None
+    };
+
     // Run the migrations *once*, only in production though.
     let migration_path = config
         .migration_path
@@ -1870,7 +1898,8 @@ async fn launch_server_tasks(
             };
             Some(
                 https::generic::MetricsEndpoint::new(backup_metrics, token)
-                    .with_audit(audit_metrics),
+                    .with_audit(audit_metrics)
+                    .with_scim_provisioning(scim_provisioning_metrics),
             )
         }
         None => None,

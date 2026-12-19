@@ -20,6 +20,7 @@ use url::Url;
 use super::{middleware::KOpId, views::constants::Urls, ServerState};
 use crate::audit::metrics::AuditDispatchMetrics;
 use crate::backup::metrics::{BackupMetrics, PROMETHEUS_TEXT_CONTENT_TYPE};
+use crate::scim_provisioning::metrics::ScimProvisioningMetrics;
 
 #[utoipa::path(
     get,
@@ -123,6 +124,8 @@ fn maintenance_not_ready_message(state: MaintenanceState) -> String {
 pub struct MetricsEndpoint {
     metrics: Arc<BackupMetrics>,
     audit: Option<Arc<AuditDispatchMetrics>>,
+    /// Kubidm: the outbound SCIM provisioning metrics, on the provisioning node.
+    scim_provisioning: Option<Arc<ScimProvisioningMetrics>>,
     token_sha256: Option<[u8; 32]>,
 }
 
@@ -131,6 +134,7 @@ impl MetricsEndpoint {
         Self {
             metrics,
             audit: None,
+            scim_provisioning: None,
             token_sha256: token.map(|token| Sha256::digest(token.as_bytes()).into()),
         }
     }
@@ -141,10 +145,19 @@ impl MetricsEndpoint {
         self
     }
 
+    /// Also serve the outbound SCIM provisioning metrics.
+    pub fn with_scim_provisioning(mut self, metrics: Option<Arc<ScimProvisioningMetrics>>) -> Self {
+        self.scim_provisioning = metrics;
+        self
+    }
+
     fn render(&self) -> String {
         let mut rendered = self.metrics.render();
         if let Some(audit) = &self.audit {
             rendered.push_str(&audit.render());
+        }
+        if let Some(scim_provisioning) = &self.scim_provisioning {
+            rendered.push_str(&scim_provisioning.render());
         }
         rendered
     }
@@ -192,8 +205,10 @@ fn bearer_token(value: &str) -> Option<&str> {
 )]
 /// The backup metrics in the Prometheus text exposition format: per backup destination the
 /// time of the last successful and failed backup and of the last full verification, and
-/// the time of the last WAL archive synchronisation; and the audit events emitted, dropped
-/// and failed per sink (`kubidm_audit_events_*_total`). Only served when
+/// the time of the last WAL archive synchronisation; the audit events emitted, dropped
+/// and failed per sink (`kubidm_audit_events_*_total`); and on the outbound SCIM
+/// provisioning node, the operations, pending changes and last success of each target.
+/// Only served when
 /// `online_backup.metrics_endpoint` is enabled, and only to a bearer of the token of
 /// `online_backup.metrics_token_file` when that is set.
 pub async fn metrics(State(endpoint): State<MetricsEndpoint>, headers: HeaderMap) -> Response {

@@ -152,6 +152,11 @@ audit_event_types! {
     BackupCompleted => "backup.completed",
     /// A restore was performed, or failed.
     RestoreCompleted => "restore.completed",
+
+    // Outbound SCIM provisioning.
+    /// Kubidm: a pass of outbound SCIM provisioning changed a target, or failed.
+    /// `target` is the provisioning target, `details.extra` counts the operations.
+    ScimProvisioningCompleted => "scim.provisioning_completed",
 }
 
 impl std::fmt::Display for AuditEventType {
