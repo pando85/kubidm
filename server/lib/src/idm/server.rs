@@ -1553,7 +1553,14 @@ impl IdmServerAuthTransaction<'_> {
 
                 if let Some(reason) = oauth2_trust_revoked {
                     security_info!(%reason, "federation login no longer valid");
-                    auth_session.end_session(reason)
+                    let audit_method = auth_session.audit_method();
+                    auth_session.end_session(reason).inspect(|_| {
+                        let mut event = auth_session
+                            .audit_auth_event(AuditEventType::AuthFailed, AuditOutcome::Failure, ct)
+                            .with_reason(reason);
+                        event.details_mut().auth_method = audit_method;
+                        self.audit_tx.emit(event);
+                    })
                 } else if is_valid {
                     // Process the credentials here as required.
                     // Basically throw them at the auth_session and see what
