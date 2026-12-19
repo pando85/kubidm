@@ -63,6 +63,12 @@ make doc/format/fix
 ```bash
 # Lint and render the chart with every CI value set (what the helm-lint job runs)
 for f in charts/kubidm/ci/*-values.yaml; do helm lint --strict charts/kubidm -f "$f"; done
+
+# Unit tests (helm-unittest plugin), also run by helm-lint
+helm unittest --strict charts/kubidm
+
+# scripts/test-helm-chart-configtest.sh (kubidmd configtest per value set) and
+# scripts/test-helm-chart-kind.sh (kind install + Kanidm migration) need docker/kind: run them in CI only
 ```
 
 ### Python (pykubidm)
@@ -171,6 +177,12 @@ make prep
 - **Async**: Never block Tokio runtime; use async patterns
 - **Error handling**: Use proper error types, avoid unwrap in production code
 
+### Roadmap
+
+[ROADMAP.md](ROADMAP.md) is the source of truth for planned work. Every PR that starts, advances, finishes or defers a
+roadmap item updates that item's row (status and PR link) in the same PR. Change only the rows you own, to keep merges
+conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP) are not reopened without the owner.
+
 ### Testing Strategy
 
 - **Unit tests**: In-module tests with `#[cfg(test)]`
@@ -197,7 +209,9 @@ make prep
 - **Linting**: clippy, rustfmt, codespell, ESLint, Prettier, ruff, mypy
 - **Testing**: Rust tests, Python tests, Windows builds
 - **Docker**: Multi-arch builds on PRs and pushes
-- **Helm**: `helm-lint` job in `.github/workflows/helm.yml` (lint, template, kubeconform)
+- **Helm**: `helm-lint` job in `.github/workflows/helm.yml` (lint, template, kubeconform, helm-unittest and
+  `kubidmd configtest` on every rendered `server.toml`); non-required `helm-kind` job in
+  `.github/workflows/helm-kind.yml`
 - **Docs**: mdBook deployed to GitHub Pages at https://pando85.github.io/kubidm/ (book under `/master/`)
 
 Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python_tests`, `cargo-deny`, `helm-lint`,
@@ -235,8 +249,7 @@ levels and serialized storage formats. Allocate fork UUIDs only through the proj
 by renumbering upstream. Run the UUID parity guard against the actual merged upstream revision and the
 upstream-generated database compatibility matrix before merging a sync. Treat missing validation as a release blocker.
 
-The drop-in contract is that a Kanidm 1.12.x operator migrates by changing only the container images (or swapping
-the unix packages). Do not break it:
-data volume and `kanidm.db`, `/data/server.toml`, `KANIDM_*` env vars, the `kanidmd` command, client config paths and
-Unix integration names must keep working. Operator-facing steps live in
+The drop-in contract is that a Kanidm 1.12.x operator migrates by changing only the container images (or swapping the
+unix packages). Do not break it: data volume and `kanidm.db`, `/data/server.toml`, `KANIDM_*` env vars, the `kanidmd`
+command, client config paths and Unix integration names must keep working. Operator-facing steps live in
 [Migrating from Kanidm](book/src/migrating-from-kanidm.md); update it when the contract changes.

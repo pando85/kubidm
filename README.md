@@ -218,5 +218,6 @@ encourage contributions of many kinds in the project, from people of all backgro
 When developing the server you should refer to the latest commit documentation instead.
 
 - [Kubidm book (latest commit)](https://pando85.github.io/kubidm/master/)
+- [Roadmap](ROADMAP.md): planned work and settled product decisions.
 
 [guide for developers]: https://pando85.github.io/kubidm/master/developers/index.html

@@ -1,0 +1,35 @@
+# Generated server.toml with every first-class section: S3 backups, the bearer-protected metrics endpoint, LDAP and
+# top-level plus table settings through config.extra.
+domain: idm.example.net
+origin: https://idm.example.net:8443
+ldap:
+  enabled: true
+config:
+  logLevel: debug
+  dbFsType: other
+  onlineBackup:
+    schedule: "03 */6 * * *"
+    versions: 3
+    s3:
+      enabled: true
+      bucket: kubidm-backups
+      region: us-east-1
+      endpoint: http://minio.minio.svc:9000
+      pathPrefix: idm/
+      storageClass: STANDARD_IA
+      credentials:
+        existingSecret: kubidm-s3
+    metrics:
+      enabled: true
+      tokenSecret:
+        name: kubidm-metrics-token
+  extra: |
+    thread_count = 2
+
+    [http_client_address_info]
+    x-forward-for = ["10.0.0.0/8"]
+env:
+  - name: KANIDM_LOG_LEVEL
+    value: info
+  - name: KUBIDM_DB_ARC_SIZE
+    value: "2048"
