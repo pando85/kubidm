@@ -74,7 +74,7 @@ These are settled. Do not reopen them without the project owner.
 
 | Item                                                                                                                                | Status | PR                                                 |
 | ----------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
-| arm64 kubidmd and tools images                                                                                                      | ⏳     |                                                    |
+| arm64 images (`kubidmd`, `kubidm`, `kubidm-tools`, `radius`) built on native arm64 runners                                          | ✅     | [#681](https://github.com/pando85/kubidm/pull/681) |
 | Renovate tracking for the upstream kanidm/\* test image tags                                                                        | ⏳     |                                                    |
 | systemd VM swap test                                                                                                                | ⏳     |                                                    |
 | Debian bookworm packages                                                                                                            | ⏳     |                                                    |
