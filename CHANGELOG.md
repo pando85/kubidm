@@ -62,6 +62,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - `kubidm system approval`: failures exit non-zero; `policy create` refuses an invalid approver, backup approver or
   operation type instead of dropping it (which changed the quorum); `request list --state` refuses an unknown state
   instead of listing every request; listing and reading no longer need a privileged session
+- OAuth2 federation: a login in progress is denied when, while the user is at the IdP, the federation is deleted, or the
+  account expires, is deleted or is relinked to another subject. The login used to complete with the state captured when
+  it began
+- OAuth2 federation: the schema descriptions of the reserved attributes (`oauth2_userinfo_endpoint`,
+  `oauth2_email_domain`, `oauth2_display_name`, `oauth2_federation_id`, `oauth2_link_local_account`,
+  `oauth2_auto_discovery`, `oauth2_idp_initiated_enabled`) no longer describe them as working features
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 
