@@ -68,6 +68,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - OAuth2 federation: the schema descriptions of the reserved attributes (`oauth2_userinfo_endpoint`,
   `oauth2_email_domain`, `oauth2_display_name`, `oauth2_federation_id`, `oauth2_link_local_account`,
   `oauth2_auto_discovery`, `oauth2_idp_initiated_enabled`) no longer describe them as working features
+- `kubidm person credential status` (and the service account equivalent) lists passkeys and attested passkeys, and says
+  `no credentials` when there are none. It printed only passwords, so a passkey only account looked empty
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 
