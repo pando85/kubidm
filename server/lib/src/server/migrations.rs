@@ -448,24 +448,30 @@ impl QueryServerWriteTransaction<'_> {
             "kubidm extension level 1 - built-in access controls",
             migration_data::dl14::kubidm_builtin_access_control_profiles(),
         )?;
-        // Apply the one upstream ACP that Kubidm extends, without rewriting all upstream
-        // built-ins or user-defined profiles. Use the definition of the target domain
-        // level: an upstream sync that raises the target must switch this to the new
-        // level's migration data.
+        self.kubidm_migrate_acp_manage_extension(
+            "kubidm extension level 1 - access control management extension",
+        )?;
+        self.reload()
+    }
+
+    /// Apply the one upstream ACP that Kubidm extends, `idm_acp_acp_manage`, with the
+    /// fork's extension of it, without rewriting all upstream built-ins or user-defined
+    /// profiles.
+    fn kubidm_migrate_acp_manage_extension(&mut self, msg: &str) -> Result<(), OperationError> {
+        // Use the definition of the target domain level: an upstream sync that raises the
+        // target must switch this to the new level's migration data.
         const { assert!(DOMAIN_TGT_LEVEL == DOMAIN_LEVEL_1_13) };
         let acps = migration_data::dl_1_13::phase_7_builtin_access_control_profiles()
             .into_iter()
             .filter(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1))
             .collect();
-        self.kubidm_migrate_builtin_acp_batch(
-            "kubidm extension level 1 - access control management extension",
-            acps,
-        )?;
-        self.reload()
+        self.kubidm_migrate_builtin_acp_batch(msg, acps)
     }
 
-    /// Kubidm extension level 2: the policy engine rework.
+    /// Kubidm extension level 2: the policy engine rework and step-up/time restriction management.
     ///
+    /// - `idm_acp_acp_manage` also manages the step-up and time restriction attributes
+    ///   of access control profiles (see `kubidm_patch_builtin_acp`).
     /// - The Policy Information Point framework is removed. A profile with an
     ///   `acp_receiver_pip_condition` only granted access to receivers whose external
     ///   attributes matched; without PIP no receiver can match, so it is disabled (it
@@ -477,6 +483,12 @@ impl QueryServerWriteTransaction<'_> {
     /// Idempotent, and a no-op on a database without PIP data (a fresh one, or one
     /// converted from upstream Kanidm).
     fn kubidm_migrate_extension_level_2(&mut self) -> Result<(), OperationError> {
+        // First, extend idm_acp_acp_manage to manage step-up and time restriction attributes
+        self.kubidm_migrate_acp_manage_extension(
+            "kubidm extension level 2 - access control step-up and time restriction management",
+        )?;
+
+        // Then, handle PIP framework removal
         let retired = Attribute::AcpReceiverPipCondition;
 
         let with_condition = filter!(f_pres(retired.clone()));
@@ -602,7 +614,6 @@ impl QueryServerWriteTransaction<'_> {
     /// - values that `AccessControlProfile::try_from` and the per kind parsers
     ///   (`access/profiles.rs`) always reject, so they can never be a working
     ///   customisation:
-    ///   - `acp_reauth_max_age`, which is unsupported;
     ///   - the `access_control_receiver_delegated` class, which is unsupported, with
     ///     `acp_receiver_delegated`. The class also excludes the group receiver of the
     ///     shipped definition, so the rewrite would otherwise fail;
@@ -662,9 +673,6 @@ impl QueryServerWriteTransaction<'_> {
         };
 
         let mut mods = Vec::new();
-        if stored_only_attr(&Attribute::AcpReauthMaxAge) {
-            mods.push(Modify::Purged(Attribute::AcpReauthMaxAge));
-        }
         let receiver_delegated = PartialValue::from(EntryClass::AccessControlReceiverDelegated);
         let remove_receiver_delegated = stored_only(&Attribute::Class, &receiver_delegated);
         if remove_receiver_delegated {
@@ -1814,6 +1822,7 @@ mod tests {
     /// invalid (a shipped definition or parser bug) fails strictly, even before the server
     /// is `Running`. A stored built-in that was already invalid before the rewrite (say,
     /// from replication) is skipped instead, through the rewrite too, so the node starts.
+    /// Start up then repairs a value that is never valid.
     #[qs_test]
     async fn test_migrations_builtin_acp_rewrite_strict(server: &QueryServer) {
         use crate::server::{ChangeFlag, ServerPhase};
@@ -1825,8 +1834,13 @@ mod tests {
                 .find(|entry| entry.get_uuid() == Some(UUID_IDM_ACP_PEOPLE_READ_V1))
                 .expect("builtin acp")
         };
+        // Granting the server maintained memberof on create is always rejected, and the
+        // rewrite keeps it: the built-in only searches, so it does not reset the create
+        // kind this adds.
+        let memberof = || Value::new_iutf8n(Attribute::MemberOf.as_str());
         let mut invalid_builtin = builtin();
-        invalid_builtin.add_ava(Attribute::AcpReauthMaxAge, Value::Uint32(300));
+        invalid_builtin.add_ava(Attribute::Class, EntryClass::AccessControlCreate.to_value());
+        invalid_builtin.add_ava(Attribute::AcpCreateAttr, memberof());
         let is_skipped = |write_txn: &QueryServerWriteTransaction<'_>| {
             write_txn
                 .get_accesscontrols()
@@ -1843,13 +1857,11 @@ mod tests {
             .internal_migrate_or_create(invalid_builtin)
             .expect("migrate");
         assert!(write_txn.is_changed_uuid(&UUID_IDM_ACP_PEOPLE_READ_V1));
-        assert_eq!(
+        assert!(matches!(
             write_txn.reload(),
-            Err(OperationError::InvalidAcpState(format!(
-                "{} is unsupported",
-                Attribute::AcpReauthMaxAge
-            )))
-        );
+            Err(OperationError::InvalidAcpState(err))
+                if err.starts_with("acp_create_attr may not contain")
+        ));
         drop(write_txn);
 
         // Stored invalid content (from replication) ...
@@ -1858,15 +1870,16 @@ mod tests {
         write_txn
             .internal_modify_uuid(
                 UUID_IDM_ACP_PEOPLE_READ_V1,
-                &ModifyList::new_purge_and_set(Attribute::AcpReauthMaxAge, Value::Uint32(300)),
+                &ModifyList::new_list(vec![
+                    Modify::Present(Attribute::Class, EntryClass::AccessControlCreate.into()),
+                    Modify::Present(Attribute::AcpCreateAttr, memberof()),
+                ]),
             )
             .expect("modify");
         write_txn.commit().expect("commit");
 
         // ... is skipped by a mid migration reload before the rewrite, and by the reload
-        // after the generic rewrite, which keeps the extra attribute (the built-in
-        // profile migrations remove it, see
-        // `test_migrations_builtin_acp_unsupported_values_repaired`).
+        // after the generic rewrite, which keeps the extra attribute.
         let mut write_txn = server.write(ct).await.unwrap();
         write_txn.set_phase_bootstrap();
         write_txn.set_phase(ServerPhase::SchemaReady);
@@ -1881,9 +1894,9 @@ mod tests {
         assert!(is_skipped(&write_txn));
         drop(write_txn);
 
-        // A start up succeeds. A pre-release build re-runs the migrations of the current
-        // level on every start up, and the built-in profile migrations repair the
-        // built-in. Otherwise it stays skipped.
+        // A start up succeeds, and its built-in profile migrations remove the grant, which
+        // is never valid (see `kubidm_purge_unsupported_builtin_acp_values`), so it loads
+        // again.
         let mut write_txn = server.write(ct).await.unwrap();
         write_txn.set_phase_bootstrap();
         write_txn.commit().expect("commit");
@@ -1892,10 +1905,7 @@ mod tests {
             .await
             .expect("start up");
         let write_txn = server.write(ct).await.unwrap();
-        assert_eq!(
-            is_skipped(&write_txn),
-            option_env!("KUBIDM_PRE_RELEASE").is_none()
-        );
+        assert!(!is_skipped(&write_txn));
     }
 
     /// Kubidm: a built-in access control profile made invalid by values that the parser
@@ -1909,15 +1919,12 @@ mod tests {
 
         let ct = duration_from_epoch_now();
         let iutf8 = |attr: Attribute| Value::new_iutf8n(attr.as_str());
-        let builtins = [
-            UUID_IDM_ACP_PEOPLE_READ_V1,
-            UUID_IDM_ACP_PEOPLE_CREATE_V1,
-            UUID_IDM_ACP_PEOPLE_MANAGE_V1,
-        ];
+        let builtins = [UUID_IDM_ACP_PEOPLE_CREATE_V1, UUID_IDM_ACP_PEOPLE_MANAGE_V1];
 
         let mut write_txn = server.write(ct).await.unwrap();
         write_txn.replication_apply = true;
-        // An unsupported step-up maximum age, and a valid time restriction.
+        // Valid customisations, which are kept: a step-up maximum age and a time
+        // restriction.
         write_txn
             .internal_modify_uuid(
                 UUID_IDM_ACP_PEOPLE_READ_V1,
@@ -2044,7 +2051,10 @@ mod tests {
         let read = write_txn
             .internal_search_uuid(UUID_IDM_ACP_PEOPLE_READ_V1)
             .expect("acp");
-        assert!(!read.attribute_pres(Attribute::AcpReauthMaxAge));
+        assert_eq!(
+            read.get_ava_single_uint32(Attribute::AcpReauthMaxAge),
+            Some(300)
+        );
         assert!(read.attribute_pres(Attribute::AcpTimeRestrictionEnd));
 
         let create = write_txn
@@ -2856,11 +2866,26 @@ mod tests {
     }
 
     fn kubidm_acp_manage_extended(write_txn: &mut QueryServerWriteTransaction<'_>) -> bool {
-        let entry = write_txn
+        let acp = write_txn
             .internal_search_uuid(UUID_IDM_ACP_ACP_MANAGE_V1)
             .expect("idm_acp_acp_manage missing");
-        entry.get_ava_single_protofilter(Attribute::AcpTargetScope)
-            == Some(&kubidm_acp_manage_patched_target())
+        // Check the extra attributes (step-up and time restriction)
+        let attrs_ok = crate::migration_data::dl14::KUBIDM_ACP_MANAGE_EXTRA_ATTRS
+            .iter()
+            .all(|attr| {
+                [
+                    Attribute::AcpSearchAttr,
+                    Attribute::AcpModifyRemovedAttr,
+                    Attribute::AcpModifyPresentAttr,
+                    Attribute::AcpCreateAttr,
+                ]
+                .into_iter()
+                .all(|grant| acp.attribute_equality(grant, &PartialValue::new_iutf8(attr.as_str())))
+            });
+        // Check the target scope patch
+        let target_ok = acp.get_ava_single_protofilter(Attribute::AcpTargetScope)
+            == Some(&kubidm_acp_manage_patched_target());
+        attrs_ok && target_ok
     }
 
     /// No profile grants the retired PIP condition attribute any more.
@@ -3007,6 +3032,58 @@ mod tests {
             .expect("restart failed");
         let mut write_txn = server.write(ct + Duration::from_secs(4)).await.unwrap();
         kubidm_assert_extensions_complete(&mut write_txn);
+    }
+
+    /// A database at extension level 1 has an `idm_acp_acp_manage` that can not manage the
+    /// step-up and time restriction attributes of access control profiles. Start up
+    /// raises it to the target level, which adds them, and keeps the level 1 extension.
+    #[qs_test]
+    async fn test_kubidm_extension_level_1_to_2(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        let level_2_attrs = [
+            Attribute::AcpRequireReauth,
+            Attribute::AcpReauthMaxAge,
+            Attribute::AcpTimeRestrictionStart,
+            Attribute::AcpTimeRestrictionEnd,
+        ];
+        let mods = level_2_attrs
+            .iter()
+            .flat_map(|attr| {
+                [
+                    Attribute::AcpSearchAttr,
+                    Attribute::AcpModifyRemovedAttr,
+                    Attribute::AcpModifyPresentAttr,
+                    Attribute::AcpCreateAttr,
+                ]
+                .into_iter()
+                .map(|grant| Modify::Removed(grant, PartialValue::new_iutf8(attr.as_str())))
+            })
+            .collect();
+        write_txn
+            .internal_modify_uuid(UUID_IDM_ACP_ACP_MANAGE_V1, &ModifyList::new_list(mods))
+            .expect("failed to revert the level 2 extension");
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_1),
+                ),
+            )
+            .expect("failed to lower the marker");
+        assert!(!kubidm_acp_manage_extended(&mut write_txn));
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        assert_eq!(
+            write_txn.kubidm_extension_level(),
+            Ok(KUBIDM_EXTENSION_LEVEL_2)
+        );
     }
 
     /// A database converted before the marker existed has the fork built-ins but no

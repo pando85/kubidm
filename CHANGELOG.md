@@ -37,6 +37,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Policy Decision Point API (`/v1/authorize`): ACP-level decisions for the caller about directory operations
 - Kubernetes probes (`/healthz`, replication-aware `/readyz`), node drain, replication fences and a maintenance control
   plane
+- Access control profiles enforce `acp_reauth_max_age`: a profile only applies to a privileged session that
+  authenticated at most that many seconds ago. It was rejected when the profile was loaded
+- Access control admins can manage the step-up (`acp_require_reauth`, `acp_reauth_max_age`) and time restriction
+  attributes of access control profiles (Kubidm extension level 2), and set them on the built-in profiles except
+  `idm_acp_acp_manage`
 - Structured audit events (`[audit]` in `server.toml`): authentication, session and credential events as versioned JSON,
   sent to the server log, a rotating JSON lines file or stdout, OpenTelemetry logs and an HTTP webhook (NDJSON, Splunk
   HEC, Loki, Elasticsearch bulk), with `kubidm_audit_events_{emitted,dropped,failed}_total` metrics
@@ -71,11 +76,22 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: an automatic refresh is only taken from the supplier configured with `automatic_refresh` that required
   it. A fresh replica could be refreshed from another fresh replica, in another domain, and the domain mismatch guard
   then kept it from ever converging with the configured supplier
-- Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state
-  is refused with 400
+- Temporary group membership: an expired grant stops applying within about a second. It kept working until the next
+  purge, up to 10 minutes later
+- `acp_scope_filter` is documented as reserved: it has no effect and can not be set
+- Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state is
+  refused with 400
 - `kubidm system approval`: failures exit non-zero; `policy create` refuses an invalid approver, backup approver or
   operation type instead of dropping it (which changed the quorum); `request list --state` refuses an unknown state
   instead of listing every request; listing and reading no longer need a privileged session
+- OAuth2 federation: a login in progress is denied when, while the user is at the IdP, the federation is deleted, or the
+  account expires, is deleted or is relinked to another subject. The login used to complete with the state captured when
+  it began
+- OAuth2 federation: the schema descriptions of the reserved attributes (`oauth2_userinfo_endpoint`,
+  `oauth2_email_domain`, `oauth2_display_name`, `oauth2_federation_id`, `oauth2_link_local_account`,
+  `oauth2_auto_discovery`, `oauth2_idp_initiated_enabled`) no longer describe them as working features
+- `kubidm person credential status` (and the service account equivalent) lists passkeys and attested passkeys, and says
+  `no credentials` when there are none. It printed only passwords, so a passkey only account looked empty
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 

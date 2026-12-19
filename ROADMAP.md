@@ -33,7 +33,7 @@ These are settled. Do not reopen them without the project owner.
 
 | Item                                                 | Status | PR                                                 |
 | ---------------------------------------------------- | ------ | -------------------------------------------------- |
-| Time-bounded, ACP and step-up tests, plus expiry fix | 🔄     | pending                                            |
+| Time-bounded, ACP and step-up tests, plus expiry fix | ✅     | [#664](https://github.com/pando85/kubidm/pull/664) |
 | Delegation and approval                              | 🔄     | [#659](https://github.com/pando85/kubidm/pull/659) |
 | Backup, PITR and S3                                  | 🔄     | [#662](https://github.com/pando85/kubidm/pull/662) |
 | Maintenance and DB health                            | 🔄     | [#660](https://github.com/pando85/kubidm/pull/660) |
@@ -68,7 +68,7 @@ These are settled. Do not reopen them without the project owner.
 | DPoP / sender-constrained tokens                                                          | 🧊     |    |
 | Kubernetes and GitHub workload token federation (RFC 8693; upstream plans token exchange) | 🧊     |    |
 | Shared Signals (SSF/CAEP/RISC) transmitter                                                | 🧊     |    |
-| `acp_reauth_max_age`, if it needs new session fields                                      | 🧊     |    |
+| `acp_reauth_max_age`: done in #664, no new session fields needed                          | ✅     |    |
 
 ## Operations backlog ⏳
 

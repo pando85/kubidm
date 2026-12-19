@@ -51,9 +51,12 @@ of seconds or removed. The grants the group already holds are left as they are, 
 ## Refresh Lag
 
 Grants are applied at once when they are written, revoked or replaced. A grant that _starts_ or _ends_ between writes is
-applied by a periodic refresh, which runs every 10 minutes in release builds (the server's `PURGE_FREQUENCY`). So a
-membership can start, or remain, up to 10 minutes after the time in its grant. Do not rely on the end time for access
-that must stop at an exact moment: revoke it instead, which takes effect immediately.
+applied by a refresh that checks every second whether any membership is out of date, and writes only when one is. So a
+membership starts, or ends, within about a second of the time in its grant. A full refresh also runs every 10 minutes
+(the server's `PURGE_FREQUENCY`) as a safety net.
+
+Kubidm's own access decisions use the current membership. Tokens already issued to other services, such as OAuth2 ID and
+access tokens, keep the group claims they were issued with until they expire.
 
 ## Commands
 
@@ -88,7 +91,7 @@ counts from `--from`, or from the current time of the machine running the comman
 | `suppressed` | Not ended, but grants nothing because the group is high privilege (see [Who Can Grant](#who-can-grant)) |
 
 The membership itself follows a grant's start and end with the [refresh lag](#refresh-lag), so around those times the
-state can be ahead of `memberof` by up to one refresh interval.
+state can be ahead of `memberof` by about a second.
 
 The same operations are available over HTTP as `POST`, `GET` and `DELETE` on `/v1/group/{id}/_time_bounded_member` (the
 `DELETE` takes the member as `/v1/group/{id}/_time_bounded_member/{member}`). Each grant returned by `GET` has a `state`
