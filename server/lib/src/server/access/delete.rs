@@ -4,7 +4,7 @@ use super::{
     profiles::{
         AccessControlDeleteResolved, AccessControlReceiverCondition, AccessControlTargetCondition,
     },
-    protected::PROTECTED_ENTRY_CLASSES,
+    protected::{is_admin_dyngroup, PROTECTED_ENTRY_CLASSES},
 };
 use crate::prelude::*;
 use std::{ops::Sub, sync::Arc};
@@ -224,7 +224,10 @@ fn protected_filter_entry(ident: &Identity, entry: &Arc<EntrySealedCommitted>) -
 
             // Prevent deleting some protected types.
             if let Some(classes) = entry.get_ava_as_iutf8(Attribute::Class) {
-                if classes.is_disjoint(&PROTECTED_ENTRY_CLASSES) {
+                if classes.is_disjoint(&PROTECTED_ENTRY_CLASSES)
+                    // Kubidm: administrator-managed dynamic groups.
+                    || is_admin_dyngroup(classes, Some(entry.get_uuid()))
+                {
                     // It's different, go ahead
                     IResult::Ignore
                 } else {

@@ -53,7 +53,7 @@ mod delete;
 mod migration;
 mod modify;
 pub mod profiles;
-mod protected;
+pub(crate) mod protected;
 mod search;
 mod utils;
 

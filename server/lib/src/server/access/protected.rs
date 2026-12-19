@@ -81,6 +81,21 @@ pub static LOCKED_ENTRY_CLASSES: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     BTreeSet::from_iter(classes.into_iter().map(|ec| ec.into()))
 });
 
+/// Kubidm: whether an entry is an administrator-managed rule-based (dynamic) group. These
+/// are exempt from the protection of the `dyngroup` class: they may be created, deleted and
+/// changed under the usual access controls. Built-in dynamic groups (a UUID below the
+/// dynamic range, or another protected class such as `system`) stay protected. `uuid` is
+/// `None` for an entry being created without one: it gets a random UUID in the dynamic
+/// range.
+pub(crate) fn is_admin_dyngroup(classes: &BTreeSet<String>, uuid: Option<uuid::Uuid>) -> bool {
+    let dyngroup: &str = EntryClass::DynGroup.into();
+    uuid.is_none_or(|uuid| uuid >= crate::constants::DYNAMIC_RANGE_MINIMUM_UUID)
+        && classes.contains(dyngroup)
+        && classes
+            .iter()
+            .all(|class| class == dyngroup || !PROTECTED_ENTRY_CLASSES.contains(class))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

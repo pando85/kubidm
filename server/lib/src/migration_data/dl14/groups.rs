@@ -515,3 +515,17 @@ pub static BUILTIN_GROUP_SCIM_PROVISIONING_ADMINS: LazyLock<BuiltinGroup> =
         members: vec![UUID_SYSTEM_ADMINS],
         ..Default::default()
     });
+
+// Kubidm: administrator-managed rule-based (dynamic) groups (extension level 5)
+
+/// Members may create, delete and change rule-based (dynamic) groups through
+/// `idm_acp_dyngroup_manage`. A rule decides who is in a group, so this is a privileged
+/// group.
+pub static BUILTIN_GROUP_DYNGROUP_ADMINS: LazyLock<BuiltinGroup> = LazyLock::new(|| BuiltinGroup {
+    name: "idm_dyngroup_admins",
+    description: "Builtin Rule-Based (Dynamic) Group Administration Group.",
+    uuid: UUID_IDM_DYNGROUP_ADMINS,
+    entry_managed_by: Some(UUID_IDM_ADMINS),
+    members: vec![UUID_IDM_ADMINS],
+    ..Default::default()
+});

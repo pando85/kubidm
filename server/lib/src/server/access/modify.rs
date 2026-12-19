@@ -6,8 +6,8 @@ use super::{
         AccessControlTargetCondition,
     },
     protected::{
-        LOCKED_ENTRY_CLASSES, PROTECTED_MOD_ENTRY_CLASSES, PROTECTED_MOD_PRES_ENTRY_CLASSES,
-        PROTECTED_MOD_REM_ENTRY_CLASSES,
+        is_admin_dyngroup, LOCKED_ENTRY_CLASSES, PROTECTED_MOD_ENTRY_CLASSES,
+        PROTECTED_MOD_PRES_ENTRY_CLASSES, PROTECTED_MOD_REM_ENTRY_CLASSES,
     },
     AccessBasicResult, AccessModResult,
 };
@@ -414,7 +414,9 @@ fn modify_protected_attrs<'a>(
         | IdentType::User(_) => {
             if let Some(classes) = entry.get_ava_as_iutf8(Attribute::Class) {
                 if entry.get_uuid() > UUID_ANONYMOUS
-                    && classes.is_disjoint(&PROTECTED_MOD_ENTRY_CLASSES)
+                    && (classes.is_disjoint(&PROTECTED_MOD_ENTRY_CLASSES)
+                        // Kubidm: administrator-managed dynamic groups.
+                        || is_admin_dyngroup(classes, Some(entry.get_uuid())))
                 {
                     // Not protected, go ahead
                     AccessModResult::Ignore

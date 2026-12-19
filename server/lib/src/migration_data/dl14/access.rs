@@ -2434,3 +2434,60 @@ pub static IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE: LazyLock<BuiltinAcp> =
         create_classes: vec![EntryClass::Object, EntryClass::ScimProvisioningTarget],
         ..Default::default()
     });
+
+/// Kubidm: lets `idm_dyngroup_admins` create, delete and change administrator-managed
+/// rule-based (dynamic) groups. The protection rules keep built-in dynamic groups out of
+/// reach (see `server::access::protected::is_admin_dyngroup`), and the
+/// `plugins::dyngroup_admin` plugin validates the rule and the group's memberships.
+pub static IDM_ACP_DYNGROUP_MANAGE: LazyLock<BuiltinAcp> = LazyLock::new(|| BuiltinAcp {
+    classes: vec![
+        EntryClass::Object,
+        EntryClass::AccessControlProfile,
+        EntryClass::AccessControlCreate,
+        EntryClass::AccessControlDelete,
+        EntryClass::AccessControlModify,
+        EntryClass::AccessControlSearch,
+    ],
+    name: "idm_acp_dyngroup_manage",
+    uuid: UUID_IDM_ACP_DYNGROUP_MANAGE,
+    description: "Builtin IDM Control for managing rule-based (dynamic) groups",
+    receiver: BuiltinAcpReceiver::Group(vec![UUID_IDM_DYNGROUP_ADMINS]),
+    target: BuiltinAcpTarget::Filter(ProtoFilter::And(vec![
+        match_class_filter!(EntryClass::DynGroup),
+        ProtoFilter::AndNot(Box::new(match_class_filter!(EntryClass::System))),
+        FILTER_ANDNOT_HP_OR_RECYCLED_OR_TOMBSTONE.clone(),
+    ])),
+    search_attrs: vec![
+        Attribute::Class,
+        Attribute::Name,
+        Attribute::Uuid,
+        Attribute::Spn,
+        Attribute::Description,
+        Attribute::DynGroupFilter,
+        Attribute::DynMember,
+        Attribute::MemberOf,
+        Attribute::EntryManagedBy,
+    ],
+    create_attrs: vec![
+        Attribute::Class,
+        Attribute::Name,
+        Attribute::Uuid,
+        Attribute::Description,
+        Attribute::DynGroupFilter,
+        Attribute::EntryManagedBy,
+    ],
+    create_classes: vec![EntryClass::Object, EntryClass::Group, EntryClass::DynGroup],
+    modify_present_attrs: vec![
+        Attribute::Name,
+        Attribute::Description,
+        Attribute::DynGroupFilter,
+        Attribute::EntryManagedBy,
+    ],
+    modify_removed_attrs: vec![
+        Attribute::Name,
+        Attribute::Description,
+        Attribute::DynGroupFilter,
+        Attribute::EntryManagedBy,
+    ],
+    ..Default::default()
+});
