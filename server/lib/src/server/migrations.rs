@@ -3082,7 +3082,7 @@ mod tests {
         kubidm_assert_extensions_complete(&mut write_txn);
         assert_eq!(
             write_txn.kubidm_extension_level(),
-            Ok(KUBIDM_EXTENSION_LEVEL_2)
+            Ok(KUBIDM_EXTENSION_TGT_LEVEL)
         );
     }
 
