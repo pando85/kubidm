@@ -22,15 +22,39 @@ data:
     log_level = {{ .Values.config.logLevel | quote }}
     domain = {{ required "domain is required" .Values.domain | quote }}
     origin = {{ include "kubidm.origin" . | quote }}
-    {{- if .Values.config.onlineBackup.enabled }}
-
-    [online_backup]
-    path = {{ .Values.config.onlineBackup.path | quote }}
-    schedule = {{ .Values.config.onlineBackup.schedule | quote }}
-    versions = {{ int .Values.config.onlineBackup.versions }}
-    {{- end }}
     {{- with .Values.config.extra }}
     {{ "" }}
     {{- . | trim | nindent 4 }}
+    {{- end }}
+    {{- $backup := .Values.config.onlineBackup }}
+    {{- if $backup.enabled }}
+
+    [online_backup]
+    path = {{ $backup.path | quote }}
+    schedule = {{ $backup.schedule | quote }}
+    versions = {{ int $backup.versions }}
+    {{- if $backup.metrics.enabled }}
+    metrics_endpoint = true
+    {{- if $backup.metrics.tokenSecret.name }}
+    metrics_token_file = "/metrics-token/token"
+    {{- end }}
+    {{- end }}
+    {{- if $backup.s3.enabled }}
+
+    [online_backup.s3]
+    bucket = {{ required "config.onlineBackup.s3.bucket is required when config.onlineBackup.s3.enabled is true" $backup.s3.bucket | quote }}
+    {{- with $backup.s3.region }}
+    region = {{ . | quote }}
+    {{- end }}
+    {{- with $backup.s3.endpoint }}
+    endpoint = {{ . | quote }}
+    {{- end }}
+    {{- with $backup.s3.pathPrefix }}
+    path_prefix = {{ . | quote }}
+    {{- end }}
+    {{- with $backup.s3.storageClass }}
+    storage_class = {{ . | quote }}
+    {{- end }}
+    {{- end }}
     {{- end }}
 {{- end }}

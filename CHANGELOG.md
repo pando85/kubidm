@@ -23,6 +23,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   (container image swap end to end)
 - Migration guide `book/src/migrating-from-kanidm.md`
 - Helm chart `charts/kubidm` and the `helm-lint` CI job
+- Helm chart: `config.onlineBackup.s3` (S3 backups, credentials from a Secret) and `config.onlineBackup.metrics`
+  (`/metrics` with a bearer token from a Secret); `helm-unittest` suites, `kubidmd configtest` of every rendered
+  `server.toml` in `helm-lint`, and a `helm-kind` CI job that installs the chart on kind and migrates a Kanidm 1.12 PVC
 - Backups: S3-compatible storage, cross-region replication, encryption with customer-managed keys, point-in-time
   recovery from a WAL archive, backup verification and metrics
 - Temporary (time-bounded) group membership
@@ -47,10 +50,18 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- Helm chart: top-level keys in `config.extra` were rendered inside the `[online_backup]` table, where the server
+  ignored them; `config.extra` now comes before `[online_backup]`
+- Helm chart: `.helmignore` dropped `templates/tests/`, so the packaged chart had no `helm test` pod
 - Regenerated Cargo.lock to resolve transient CI artifact update failures
 - Replication: an automatic refresh is only taken from the supplier configured with `automatic_refresh` that required
   it. A fresh replica could be refreshed from another fresh replica, in another domain, and the domain mismatch guard
   then kept it from ever converging with the configured supplier
+- Approvals: `GET /v1/approval/request?state=` filters by state again (it listed every request), and an unknown state
+  is refused with 400
+- `kubidm system approval`: failures exit non-zero; `policy create` refuses an invalid approver, backup approver or
+  operation type instead of dropping it (which changed the quorum); `request list --state` refuses an unknown state
+  instead of listing every request; listing and reading no longer need a privileged session
 
 ## [v1.10.0-alpha.3] - 2026-04-02
 

@@ -27,5 +27,7 @@
 ^\.github/workflows/kanidm-image-swap\.yml$
 ^book/src/migrating-from-kanidm\.md$
 ^charts/kubidm/ci/kanidm-migration-values\.yaml$
+^charts/kubidm/tests/kanidm_migration_test\.yaml$
+^scripts/test-helm-chart-kind\.sh$
 # Verbatim upstream Kanidm v1.12.4 server configs used by the server.toml parity tests.
 ^server/core/tests/fixtures/kanidm-1\.12\.4/

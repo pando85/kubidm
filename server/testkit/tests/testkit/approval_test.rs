@@ -2,6 +2,7 @@
 //! cycle, and the opt-in gate on high privilege group membership with its execute step.
 #![deny(warnings)]
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use kubidm_client::{ClientError, KubidmClient};
 use kubidm_proto::internal::OperationError;
@@ -9,7 +10,10 @@ use kubidm_proto::v1::{
     ApprovalOperationType, ApprovalPattern, ApprovalPolicyCreateRequest,
     ApprovalRequestCreateRequest, ApprovalRequestState,
 };
-use kubidmd_testkit::{IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER, NOT_ADMIN_TEST_PASSWORD};
+use kubidmd_lib::prelude::duration_from_epoch_now;
+use kubidmd_testkit::{
+    AsyncTestEnvironment, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER, NOT_ADMIN_TEST_PASSWORD,
+};
 use reqwest::StatusCode;
 use uuid::Uuid;
 
@@ -532,4 +536,470 @@ async fn test_approval_gate_high_privilege_member(rsclient: &KubidmClient) {
         .await
         .expect_err("A disabled policy accepts no requests");
     assert!(is_not_usable(&err), "unexpected error: {err:?}");
+}
+
+const APPROVER_C: &str = "appr_approver_c";
+const OUTSIDER: &str = "appr_outsider";
+
+/// As idm_admin, create the extra people of the negative path tests. Leaves the client
+/// logged in as idm_admin.
+async fn setup_extra_people(rsclient: &KubidmClient) {
+    login_idm_admin(rsclient).await;
+    for name in [APPROVER_C, OUTSIDER] {
+        rsclient
+            .idm_person_account_create(name, name)
+            .await
+            .expect("Failed to create person");
+        rsclient
+            .idm_person_account_primary_credential_set_password(name, NOT_ADMIN_TEST_PASSWORD)
+            .await
+            .expect("Failed to set person password");
+    }
+}
+
+fn is_denied(err: &ClientError) -> bool {
+    matches!(
+        err,
+        ClientError::Http(StatusCode::FORBIDDEN, Some(OperationError::AccessDenied), _)
+    )
+}
+
+async fn request_state(rsclient: &KubidmClient, request_uuid: &str) -> ApprovalRequestState {
+    login_idm_admin(rsclient).await;
+    rsclient
+        .approval_request_get(request_uuid)
+        .await
+        .expect("Failed to get approval request")
+        .state
+}
+
+/// As `requester`, file a privilege grant request under `policy`.
+async fn file_request(rsclient: &KubidmClient, policy: &str) -> String {
+    login_person(rsclient, REQUESTER).await;
+    rsclient
+        .approval_request_create(&create_request(policy))
+        .await
+        .expect("Failed to create approval request")
+        .to_string()
+}
+
+/// Negative paths of the decision over HTTP: rejecting, deciding twice, deciding without
+/// being an approver, deciding on one's own request, cancelling, and a quorum that is not
+/// met yet.
+#[kubidmd_testkit::test]
+async fn test_approval_decision_negative_paths(rsclient: &KubidmClient) {
+    setup_directory(rsclient).await;
+    setup_extra_people(rsclient).await;
+    let requester = person_uuid(rsclient, REQUESTER).await;
+    let approver_a = person_uuid(rsclient, APPROVER_A).await;
+    let approver_b = person_uuid(rsclient, APPROVER_B).await;
+    let approver_c = person_uuid(rsclient, APPROVER_C).await;
+    rsclient
+        .approval_policy_create(&policy_request(
+            "appr_all",
+            ApprovalPattern::All,
+            vec![approver_a, approver_b],
+        ))
+        .await
+        .expect("Failed to create approval policy");
+    rsclient
+        .approval_policy_create(&policy_request(
+            "appr_majority",
+            ApprovalPattern::Majority,
+            vec![requester, approver_a, approver_b, approver_c],
+        ))
+        .await
+        .expect("Failed to create approval policy");
+
+    // Reject: under `all` a single rejection rejects the request, which is final.
+    let rejected = file_request(rsclient, "appr_all").await;
+    login_person(rsclient, APPROVER_A).await;
+    rsclient
+        .approval_request_reject(&rejected, Some("no"))
+        .await
+        .expect("Failed to reject");
+    // Deciding twice is refused, whatever the decision.
+    for err in [
+        rsclient.approval_request_reject(&rejected, None).await,
+        rsclient.approval_request_approve(&rejected, None).await,
+    ] {
+        let err = err.expect_err("A second decision must be refused");
+        assert!(is_not_usable(&err), "unexpected error: {err:?}");
+    }
+    login_person(rsclient, APPROVER_B).await;
+    let err = rsclient
+        .approval_request_approve(&rejected, None)
+        .await
+        .expect_err("A rejected request can not be approved");
+    assert!(is_not_usable(&err), "unexpected error: {err:?}");
+    assert_eq!(
+        request_state(rsclient, &rejected).await,
+        ApprovalRequestState::Rejected
+    );
+    let request = rsclient
+        .approval_request_get(&rejected)
+        .await
+        .expect("Failed to get approval request");
+    assert_eq!(request.decisions.len(), 1);
+    // The requester can not cancel a decided request either.
+    login_person(rsclient, REQUESTER).await;
+    let err = rsclient
+        .approval_request_cancel(&rejected)
+        .await
+        .expect_err("A rejected request can not be cancelled");
+    assert!(is_not_usable(&err), "unexpected error: {err:?}");
+
+    // Quorum: a majority of four approver slots, one of them the requester, is three.
+    let pending = file_request(rsclient, "appr_majority").await;
+    // The requester is listed as an approver, but never decides on their own request.
+    let err = rsclient
+        .approval_request_approve(&pending, None)
+        .await
+        .expect_err("The requester can not approve their own request");
+    assert!(is_denied(&err), "unexpected error: {err:?}");
+    // Someone who is not an approver gets 403, for an existing request and for a request
+    // that does not exist alike.
+    login_person(rsclient, OUTSIDER).await;
+    for uuid in [pending.clone(), Uuid::new_v4().to_string()] {
+        for err in [
+            rsclient.approval_request_approve(&uuid, None).await,
+            rsclient.approval_request_reject(&uuid, None).await,
+        ] {
+            let err = err.expect_err("A non approver can not decide");
+            assert!(is_denied(&err), "unexpected error: {err:?}");
+        }
+        let err = rsclient
+            .approval_request_get(&uuid)
+            .await
+            .expect_err("A non approver can not read the request");
+        assert!(is_denied(&err), "unexpected error: {err:?}");
+        let err = rsclient
+            .approval_request_cancel(&uuid)
+            .await
+            .expect_err("A non approver can not cancel the request");
+        assert!(is_denied(&err), "unexpected error: {err:?}");
+    }
+    let err = rsclient
+        .approval_request_list(None)
+        .await
+        .expect_err("A non approver can not list the requests");
+    assert!(is_denied(&err), "unexpected error: {err:?}");
+
+    login_person(rsclient, APPROVER_A).await;
+    rsclient
+        .approval_request_approve(&pending, None)
+        .await
+        .expect("Failed to approve");
+    login_person(rsclient, APPROVER_B).await;
+    rsclient
+        .approval_request_reject(&pending, None)
+        .await
+        .expect("Failed to reject");
+    // One approval and one rejection: the quorum is not met, and is still reachable.
+    let request = {
+        login_idm_admin(rsclient).await;
+        rsclient
+            .approval_request_get(&pending)
+            .await
+            .expect("Failed to get approval request")
+    };
+    assert_eq!(request.state, ApprovalRequestState::Pending);
+    assert_eq!(request.decisions.len(), 2);
+    assert_eq!(
+        rsclient
+            .approval_request_list(Some(ApprovalRequestState::Pending))
+            .await
+            .expect("Failed to list")
+            .iter()
+            .map(|r| r.uuid.to_string())
+            .collect::<Vec<_>>(),
+        vec![pending.clone()]
+    );
+    // An unknown state filter is refused, rather than ignored.
+    let err = rsclient
+        .perform_get_request::<Vec<kubidm_proto::v1::ApprovalRequest>>(
+            "/v1/approval/request?state=appr_no_such_state",
+        )
+        .await
+        .expect_err("An unknown state filter must be refused");
+    assert!(
+        matches!(err, ClientError::Http(StatusCode::BAD_REQUEST, _, _)),
+        "unexpected error: {err:?}"
+    );
+    // The requester's self decision was never recorded, and can not be made now either.
+    login_person(rsclient, REQUESTER).await;
+    let err = rsclient
+        .approval_request_reject(&pending, None)
+        .await
+        .expect_err("The requester can not reject their own request");
+    assert!(is_denied(&err), "unexpected error: {err:?}");
+    assert_eq!(
+        request_state(rsclient, &pending).await,
+        ApprovalRequestState::Pending
+    );
+
+    // The requester cancels it: no decision is accepted after that.
+    login_person(rsclient, REQUESTER).await;
+    rsclient
+        .approval_request_cancel(&pending)
+        .await
+        .expect("The requester may cancel their pending request");
+    login_person(rsclient, APPROVER_C).await;
+    let err = rsclient
+        .approval_request_approve(&pending, None)
+        .await
+        .expect_err("A cancelled request can not be decided");
+    assert!(is_not_usable(&err), "unexpected error: {err:?}");
+    assert_eq!(
+        request_state(rsclient, &pending).await,
+        ApprovalRequestState::Cancelled
+    );
+}
+
+/// The gate's execute step after the approval: disabling the policy makes the approval
+/// unusable, and so does deleting it; a decision under a disabled policy is refused.
+#[kubidmd_testkit::test]
+async fn test_approval_execute_after_policy_change(rsclient: &KubidmClient) {
+    setup_directory(rsclient).await;
+    let approver_a = person_uuid(rsclient, APPROVER_A).await;
+    let approver_b = person_uuid(rsclient, APPROVER_B).await;
+
+    rsclient
+        .idm_group_create(HP_GROUP, Some(REQUESTER))
+        .await
+        .expect("Failed to create the high privilege group");
+    rsclient
+        .idm_group_add_members("idm_approval_admins", &[HP_GROUP])
+        .await
+        .expect("Failed to nest the group into a high privilege group");
+    let hp_group_uuid = rsclient
+        .idm_group_get(HP_GROUP)
+        .await
+        .expect("Failed to get the group")
+        .and_then(|e| e.attrs.get("uuid").and_then(|v| v.first().cloned()))
+        .expect("Unable to read the group uuid");
+    let mut policy = policy_request(GATE_POLICY, ApprovalPattern::AnyOne, vec![approver_a]);
+    policy.operation_types = vec![ApprovalOperationType::GroupMembershipHighPrivilege];
+    rsclient
+        .approval_policy_create(&policy)
+        .await
+        .expect("Failed to create approval policy");
+
+    let gate_request = |member: Uuid| ApprovalRequestCreateRequest {
+        policy_name: GATE_POLICY.to_string(),
+        operation_type: ApprovalOperationType::GroupMembershipHighPrivilege,
+        target: hp_group_uuid.clone(),
+        operation_details: BTreeMap::from([("member".to_string(), member.to_string())]),
+    };
+
+    login_person(rsclient, REQUESTER).await;
+    let approved = rsclient
+        .approval_request_create(&gate_request(approver_b))
+        .await
+        .expect("Failed to create approval request")
+        .to_string();
+    let undecided = rsclient
+        .approval_request_create(&gate_request(approver_a))
+        .await
+        .expect("Failed to create approval request")
+        .to_string();
+    login_person(rsclient, APPROVER_A).await;
+    rsclient
+        .approval_request_approve(&approved, None)
+        .await
+        .expect("Failed to approve");
+
+    // The policy is disabled after the approval: the approval can not be executed, and
+    // the pending request can not be decided.
+    login_idm_admin(rsclient).await;
+    rsclient
+        .approval_policy_disable(GATE_POLICY)
+        .await
+        .expect("Failed to disable the policy");
+    login_person(rsclient, REQUESTER).await;
+    let err = rsclient
+        .approval_request_execute(&approved)
+        .await
+        .expect_err("An approval under a disabled policy can not be executed");
+    assert!(is_not_usable(&err), "unexpected error: {err:?}");
+    login_person(rsclient, APPROVER_A).await;
+    let err = rsclient
+        .approval_request_approve(&undecided, None)
+        .await
+        .expect_err("A request under a disabled policy can not be decided");
+    assert!(is_not_usable(&err), "unexpected error: {err:?}");
+    assert!(!hp_group_members(rsclient)
+        .await
+        .iter()
+        .any(|m| m.starts_with(APPROVER_B)));
+
+    // Deleting the policy invalidates its requests for good.
+    rsclient
+        .approval_policy_delete(GATE_POLICY)
+        .await
+        .expect("Failed to delete the policy");
+    login_person(rsclient, REQUESTER).await;
+    let err = rsclient
+        .approval_request_execute(&approved)
+        .await
+        .expect_err("An approval under a deleted policy can not be executed");
+    assert!(is_not_usable(&err), "unexpected error: {err:?}");
+    assert!(!hp_group_members(rsclient)
+        .await
+        .iter()
+        .any(|m| m.starts_with(APPROVER_B)));
+
+    // A new policy with the same name does not revive the old approval: the request names
+    // the policy it was filed under, by uuid.
+    let mut policy = policy_request(GATE_POLICY, ApprovalPattern::AnyOne, vec![approver_a]);
+    policy.operation_types = vec![ApprovalOperationType::GroupMembershipHighPrivilege];
+    rsclient
+        .approval_policy_create(&policy)
+        .await
+        .expect("Failed to create approval policy");
+    login_person(rsclient, REQUESTER).await;
+    let err = rsclient
+        .approval_request_execute(&approved)
+        .await
+        .expect_err("An approval under a replaced policy can not be executed");
+    assert!(is_not_usable(&err), "unexpected error: {err:?}");
+    assert!(!hp_group_members(rsclient)
+        .await
+        .iter()
+        .any(|m| m.starts_with(APPROVER_B)));
+}
+
+/// Log a new session of `rsclient` in as a person, with a privileged session.
+async fn person_session(rsclient: &KubidmClient, id: &str) -> KubidmClient {
+    let session = rsclient.new_session().expect("Failed to create a session");
+    login_person(&session, id).await;
+    session
+}
+
+/// Expiry and escalation through the server's own approval sweep (the interval task's
+/// path), with the time injected for the expiry.
+#[kubidmd_testkit::test(with_test_env = true)]
+async fn test_approval_sweep_escalates_and_expires(test_env: &AsyncTestEnvironment) {
+    let rsclient = &test_env.rsclient;
+    let sweep_at = |ct: Duration| test_env.core_handle.approval_sweep_at(ct);
+    setup_directory(rsclient).await;
+    setup_extra_people(rsclient).await;
+    let approver_a = person_uuid(rsclient, APPROVER_A).await;
+    let approver_b = person_uuid(rsclient, APPROVER_B).await;
+    let backup = person_uuid(rsclient, APPROVER_C).await;
+
+    const ESCALATION_SECONDS: u64 = 2;
+    const TIMEOUT_SECONDS: u64 = 3600;
+    let mut policy = policy_request(
+        "appr_escalating",
+        ApprovalPattern::All,
+        vec![approver_a, approver_b],
+    );
+    policy.backup_approvers = vec![backup];
+    policy.timeout_seconds = TIMEOUT_SECONDS as u32;
+    policy.escalation_timeout_seconds = Some(ESCALATION_SECONDS as u32);
+    rsclient
+        .approval_policy_create(&policy)
+        .await
+        .expect("Failed to create approval policy");
+
+    // Log everyone in first, so that the requests are decided right after they are made.
+    let requester = person_session(rsclient, REQUESTER).await;
+    let approver_a_client = person_session(rsclient, APPROVER_A).await;
+    let backup_client = person_session(rsclient, APPROVER_C).await;
+    let get = |uuid: String| async move {
+        rsclient
+            .approval_request_get(&uuid)
+            .await
+            .expect("Failed to get approval request")
+    };
+
+    let escalating = requester
+        .approval_request_create(&create_request("appr_escalating"))
+        .await
+        .expect("Failed to create approval request")
+        .to_string();
+    let expiring = requester
+        .approval_request_create(&create_request("appr_escalating"))
+        .await
+        .expect("Failed to create approval request")
+        .to_string();
+    // The (whole second) creation time of the later request.
+    let created_at = get(expiring.clone()).await.created_at;
+    let created = Duration::from_secs(created_at.unix_timestamp() as u64);
+
+    // Before the escalation timeout, the sweep changes nothing and the backup approver can
+    // not decide.
+    assert_eq!(sweep_at(created).await, Ok(0));
+    let err = backup_client
+        .approval_request_approve(&escalating, None)
+        .await
+        .expect_err("A backup approver can not decide before the escalation");
+    assert!(is_denied(&err), "unexpected error: {err:?}");
+    let request = get(escalating.clone()).await;
+    assert_eq!(request.state, ApprovalRequestState::Pending);
+    assert_eq!(request.escalation_level, 0);
+    assert_eq!(request.decisions.len(), 0);
+
+    approver_a_client
+        .approval_request_approve(&escalating, None)
+        .await
+        .expect("Failed to approve");
+
+    // Past the escalation timeout, the sweep records the escalation of both pending
+    // requests, once.
+    let escalated_at = created + Duration::from_secs(ESCALATION_SECONDS + 2);
+    let wait = escalated_at.saturating_sub(duration_from_epoch_now());
+    tokio::time::sleep(wait).await;
+    let now = duration_from_epoch_now();
+    assert_eq!(sweep_at(now).await, Ok(2));
+    assert_eq!(sweep_at(now).await, Ok(0));
+    for uuid in [&escalating, &expiring] {
+        let request = get(uuid.clone()).await;
+        assert_eq!(request.state, ApprovalRequestState::Pending);
+        assert_eq!(request.escalation_level, 1);
+    }
+
+    // The backup approver fills the open slot of approver B: with approver A's earlier
+    // approval the quorum of `all` is met.
+    backup_client
+        .approval_request_approve(&escalating, Some("standing in"))
+        .await
+        .expect("The backup approver decides once escalated");
+    let request = get(escalating.clone()).await;
+    assert_eq!(request.state, ApprovalRequestState::Approved);
+    assert_eq!(request.decisions.len(), 2);
+
+    // Past the timeout, the sweep expires the pending request, and only it.
+    let expired_at = created + Duration::from_secs(TIMEOUT_SECONDS + 2);
+    assert_eq!(sweep_at(expired_at).await, Ok(1));
+    assert_eq!(
+        get(expiring.clone()).await.state,
+        ApprovalRequestState::Expired
+    );
+    assert_eq!(
+        get(escalating.clone()).await.state,
+        ApprovalRequestState::Approved
+    );
+    assert_eq!(sweep_at(expired_at).await, Ok(0));
+
+    // An expired request is final.
+    let err = approver_a_client
+        .approval_request_approve(&expiring, None)
+        .await
+        .expect_err("An expired request can not be decided");
+    assert!(is_not_usable(&err), "unexpected error: {err:?}");
+    let err = requester
+        .approval_request_cancel(&expiring)
+        .await
+        .expect_err("An expired request can not be cancelled");
+    assert!(is_not_usable(&err), "unexpected error: {err:?}");
+    let expired: Vec<_> = rsclient
+        .approval_request_list(Some(ApprovalRequestState::Expired))
+        .await
+        .expect("Failed to list")
+        .into_iter()
+        .map(|r| r.uuid.to_string())
+        .collect();
+    assert_eq!(expired, vec![expiring]);
 }
