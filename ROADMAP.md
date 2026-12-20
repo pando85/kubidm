@@ -11,12 +11,10 @@ Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ 
 
 State of merged `master` on 2026-12-20, when work paused. Work resumes around 2026-12-22.
 
-Awaiting maintainer decisions:
-
-- Approve the draft README PR [#684](https://github.com/pando85/kubidm/pull/684): a feature table comparing Kubidm with
-  upstream Kanidm, plus the mascot docs.
-- Whether to stop the Forkline bot that merges `master` into PR branches. It also pushes its own fixes: it added an
-  unreviewed replication change to the release PR (`4fc5d28c2`), which was dropped before the merge.
+No maintainer decisions are pending. The README feature table is merged
+([#684](https://github.com/pando85/kubidm/pull/684)). The Forkline bot no longer touches PRs: every PR carries the
+`no-merge-conflict-fix` and `no-ci-auto-fix` labels, and Renovate adds them itself
+([#698](https://github.com/pando85/kubidm/pull/698)).
 
 Release path: v1.13.0-rc.1 is released ([#694](https://github.com/pando85/kubidm/pull/694)): tag `v1.13.0-rc.1`, a
 GitHub pre-release and the multi-arch (`linux/amd64`, `linux/arm64`) images
@@ -199,6 +197,8 @@ pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 | Orca: parse and print group names without `toml`; orca tests run in CI                                                                                                                                                                                                                                                                        | ✅     | [#692](https://github.com/pando85/kubidm/pull/692) |
 | Release blockers (upstream bugs): the server holds the `.klock` database lock and offline commands refuse to run next to it; the `kubidm` CLI, `recover-account` and `scripting healthcheck` (2xx only) exit non-zero on failure; `recover --dry-run` and `pitr-list` print `--target-cid` values                                             | ✅     | [#693](https://github.com/pando85/kubidm/pull/693) |
 | Renovate tracking for the upstream kanidm/\* test image tags                                                                                                                                                                                                                                                                                  | ⏳     |                                                    |
+| Renovate automerges safe updates through GitHub auto-merge, gated by the required checks; storage and crypto crates stay manual                                                                                                                                                                                                               | ✅     | [#698](https://github.com/pando85/kubidm/pull/698) |
+| CI: `javascript_lint` is a required check; the oauth2-tester manifest no longer breaks Renovate lock file maintenance                                                                                                                                                                                                                         | ✅     | [#701](https://github.com/pando85/kubidm/pull/701) |
 | systemd VM swap test                                                                                                                                                                                                                                                                                                                          | ⏳     |                                                    |
 | Debian bookworm packages                                                                                                                                                                                                                                                                                                                      | ⏳     |                                                    |
 | Release v1.13.0-rc.1: tag, GitHub pre-release with notes, and amd64 + arm64 images `ghcr.io/pando85/{kubidmd,kubidm,kubidm-tools,radius}:1.13.0-rc.1`; `1.13` and `latest` not moved                                                                                                                                                          | ✅     | [#694](https://github.com/pando85/kubidm/pull/694) |

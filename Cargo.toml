@@ -7,7 +7,6 @@ authors = [
 rust-version = "1.99"
 edition = "2021"
 license = "MPL-2.0"
-homepage = "https://github.com/pando85/kubidm/"
 repository = "https://github.com/pando85/kubidm/"
 
 [workspace]
