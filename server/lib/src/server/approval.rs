@@ -1639,9 +1639,17 @@ impl QueryServerWriteTransaction<'_> {
         Ok(uuid)
     }
 
-    /// Kubidm: is the decider's account managed by the requester (directly, or through a
-    /// group the requester is a member of)? Such an account is under the requester's
-    /// control, so its decision would be the requester's own.
+    /// Kubidm: record `ident`'s decision on the pending approval request `request_uuid`
+    /// and update the request's state from the new tally. It does not execute the request.
+    ///
+    /// A non-system decider must be an active, high privilege approver of the request (a
+    /// backup approver only once the escalation time has passed), and must not be one of
+    /// the request's parties (see `approval_request_parties`): the requester, and for a
+    /// high privilege group membership request the member it adds and that member's
+    /// recorded nested members. Nor may a party manage the decider's account, directly or
+    /// through one of the party's groups, as the decision would then be the party's own.
+    /// For a non-system caller a missing request and one they may not decide on both
+    /// return `AccessDenied`. The system may fill any slot.
     pub fn approval_request_decision(
         &mut self,
         ident: &Identity,
