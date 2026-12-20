@@ -829,6 +829,7 @@ async fn test_approval_decision_negative_paths(rsclient: &KubidmClient) {
 #[kubidmd_testkit::test]
 async fn test_approval_execute_after_policy_change(rsclient: &KubidmClient) {
     setup_directory(rsclient).await;
+    let requester = person_uuid(rsclient, REQUESTER).await;
     let approver_a = person_uuid(rsclient, APPROVER_A).await;
     let approver_b = person_uuid(rsclient, APPROVER_B).await;
 
@@ -866,8 +867,10 @@ async fn test_approval_execute_after_policy_change(rsclient: &KubidmClient) {
         .await
         .expect("Failed to create approval request")
         .to_string();
+    // Kubidm: not approver_a, the only approver, who can't decide on a request that adds
+    // them.
     let undecided = rsclient
-        .approval_request_create(&gate_request(approver_a))
+        .approval_request_create(&gate_request(requester))
         .await
         .expect("Failed to create approval request")
         .to_string();
