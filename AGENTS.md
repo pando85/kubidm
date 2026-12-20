@@ -217,9 +217,10 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 
 Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python_tests`, `cargo-deny`, `helm-lint`,
 `Build kubidmd Docker image`, `Build kubidm Docker image`, `Build radius Docker image`, `compatibility-required`
-(storage/UUID parity and upstream-generated database matrix, `kanidm-compatibility.yml`) and
-`kanidm-image-swap-required` (`kanidm-image-swap.yml`: Kanidm 1.12 containers swapped for the Kubidm images, plus the
-Debian unix package drop-in test `scripts/test-unix-drop-in.sh`).
+(storage/UUID parity and upstream-generated database matrix, `kanidm-compatibility.yml`), `kanidm-image-swap-required`
+(`kanidm-image-swap.yml`: Kanidm 1.12 containers swapped for the Kubidm images, plus the Debian unix package drop-in
+test `scripts/test-unix-drop-in.sh`) and `javascript_lint` (`javascript_lint.yml`: ESLint, Prettier and the guide tests;
+it also gates Renovate automerge of JS tooling).
 
 ### Merge policy
 
