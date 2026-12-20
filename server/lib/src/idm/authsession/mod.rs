@@ -62,6 +62,10 @@ const BAD_OAUTH2_ID_TOKEN_MSG: &str = "invalid oauth2 id token";
 const BAD_OAUTH2_PROVIDER_MSG: &str = "oauth2 provider is no longer available";
 // Kubidm: the account's link to the federation was removed or changed during the login.
 const BAD_OAUTH2_LINK_MSG: &str = "oauth2 account link changed";
+// Kubidm: high privilege accounts must sign in with local credentials, never through a
+// federation, even when they were linked to one before they became high privilege.
+pub(crate) const HIGH_PRIVILEGE_OAUTH2_TRUST_MSG: &str =
+    "high privilege accounts must sign in with local credentials, not through a federation";
 
 #[derive(Debug, Clone)]
 enum AuthIntent {
@@ -1259,18 +1263,31 @@ impl AuthSession {
                     }
                 };
 
+                // Kubidm: a high privilege account never signs in through a federation.
+                let mut federation_refused = false;
                 if let Some(oauth2_client_provider) = asd.oauth2_client_provider {
                     if let Some(trust_user) = asd.account.oauth2_client_provider() {
-                        let handler = Arc::new(CredHandlerOAuth2Client::new(
-                            oauth2_client_provider,
-                            trust_user,
-                        ));
-                        handlers.push(CredHandler::OAuth2Trust { handler })
+                        if asd.account.is_high_privilege() {
+                            security_info!(
+                                provider = %oauth2_client_provider.uuid,
+                                reason = HIGH_PRIVILEGE_OAUTH2_TRUST_MSG,
+                                "federation login refused for a high privilege account"
+                            );
+                            federation_refused = true;
+                        } else {
+                            let handler = Arc::new(CredHandlerOAuth2Client::new(
+                                oauth2_client_provider,
+                                trust_user,
+                            ));
+                            handlers.push(CredHandler::OAuth2Trust { handler })
+                        }
                     }
                 };
 
                 if let Some(non_empty_handlers) = NonEmpty::collect(handlers) {
                     AuthSessionState::Init(non_empty_handlers)
+                } else if federation_refused {
+                    AuthSessionState::Denied(HIGH_PRIVILEGE_OAUTH2_TRUST_MSG)
                 } else {
                     security_info!("account has no available credentials");
                     AuthSessionState::Denied("invalid credential state")
@@ -1847,7 +1864,8 @@ impl AuthSession {
     /// began. Before each step, check that what the login relies on still holds:
     /// `provider_loaded` (the federation still exists and is valid) and `current`, the
     /// account as it is now (it still exists, is within its valid time, and is still linked
-    /// to the same subject of the same federation). Returns why the login must be denied.
+    /// to the same subject of the same federation, and has not become high privilege).
+    /// Returns why the login must be denied.
     pub(crate) fn oauth2_trust_revalidate(
         &self,
         provider_loaded: bool,
@@ -1868,6 +1886,10 @@ impl AuthSession {
 
         if !current.is_within_valid_time(ct) {
             return Some(ACCOUNT_EXPIRED);
+        }
+
+        if current.is_high_privilege() {
+            return Some(HIGH_PRIVILEGE_OAUTH2_TRUST_MSG);
         }
 
         match current.oauth2_client_provider() {
@@ -3722,6 +3744,81 @@ mod tests {
             session.oauth2_trust_revalidate(true, Some(&relinked), current_time),
             Some(super::BAD_OAUTH2_LINK_MSG)
         );
+
+        // The account became high privilege during the login.
+        let mut elevated = account.clone();
+        elevated.setup_high_privilege();
+        assert_eq!(
+            session.oauth2_trust_revalidate(true, Some(&elevated), current_time),
+            Some(super::HIGH_PRIVILEGE_OAUTH2_TRUST_MSG)
+        );
+    }
+
+    /// Kubidm: a high privilege account linked to a federation can't sign in through it,
+    /// but keeps its local credentials. An ordinary account still can.
+    #[test]
+    fn test_idm_authsession_oauth2_client_high_privilege_refused() {
+        sketching::test_init();
+        let current_time = duration_from_epoch_now();
+        let webauthn = create_webauthn();
+
+        let oauth2_client_provider = OAuth2ClientProvider::new_test(
+            "test_trust_client",
+            "https://localhost",
+            ["openid"],
+            "https://localhost",
+        );
+        let mut account: Account = BUILTIN_ACCOUNT_TEST_PERSON.clone().into();
+        account.setup_oauth2_client_provider(&oauth2_client_provider);
+
+        let session_data = |account: Account| AuthSessionData {
+            account,
+            account_policy: ResolvedAccountPolicy::default(),
+            issue: AuthIssueSession::Token,
+            webauthn: &webauthn,
+            ct: current_time,
+            client_auth_info: Source::Internal.into(),
+            oauth2_client_provider: Some(&oauth2_client_provider),
+        };
+
+        // Ordinary: the federation is offered.
+        let (session, state) = AuthSession::new(
+            session_data(account.clone()),
+            false,
+            KeyObjectInternal::new_test(),
+        );
+        assert!(session.is_some());
+        assert!(matches!(
+            state,
+            AuthState::Choose(mechs) if mechs == vec![AuthMech::OAuth2Trust]
+        ));
+
+        // High privilege with only a federation link: denied with a clear reason.
+        let mut elevated = account.clone();
+        elevated.setup_high_privilege();
+        let (session, state) = AuthSession::new(
+            session_data(elevated.clone()),
+            false,
+            KeyObjectInternal::new_test(),
+        );
+        assert!(session.is_none());
+        assert!(matches!(
+            state,
+            AuthState::Denied(reason) if reason == super::HIGH_PRIVILEGE_OAUTH2_TRUST_MSG
+        ));
+
+        // High privilege with a password too: only the password is offered.
+        let p = CryptoPolicy::minimum();
+        elevated.primary = Some(
+            Credential::new_password_only(&p, "test_password", OffsetDateTime::UNIX_EPOCH).unwrap(),
+        );
+        let (session, state) =
+            AuthSession::new(session_data(elevated), false, KeyObjectInternal::new_test());
+        assert!(session.is_some());
+        assert!(matches!(
+            state,
+            AuthState::Choose(mechs) if mechs == vec![AuthMech::Password]
+        ));
     }
 
     #[test]

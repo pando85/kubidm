@@ -84,6 +84,18 @@ impl<T: GroupType> Group<T> {
         &self.ui_hints
     }
 
+    /// Kubidm: a group for tests that build an account by hand.
+    #[cfg(test)]
+    pub(crate) fn new_test(uuid: Uuid, name: &str) -> Group<()> {
+        Group {
+            inner: (),
+            spn: format!("{name}@example.com"),
+            name: Some(name.to_string()),
+            uuid,
+            ui_hints: BTreeSet::new(),
+        }
+    }
+
     pub fn to_proto(&self) -> ProtoGroup {
         ProtoGroup {
             spn: self.spn.clone(),

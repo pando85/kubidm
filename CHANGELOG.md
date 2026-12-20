@@ -11,6 +11,22 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+**Behaviour changes operators must know:**
+
+- Dynamic group rules: creating or changing a rule needs read access to every attribute it refers to, on every entry it
+  matches and on every account and group you can look up that holds one of those attributes. Otherwise the write fails
+  and names the attributes. A rule on `mail`, for example, now needs `idm_people_pii_read`. Stored rules keep working,
+  with no migration, and internal writes (migrations, replication) are not checked
+- High privilege accounts (members of `idm_high_privilege`, directly or nested) can't sign in through an OAuth2
+  federation, and can't be linked to one: administrators who signed in through an external IdP must now use local
+  credentials. An account that becomes high privilege loses federation login at once, also in the middle of a login.
+  Existing links are kept, and can still be removed
+- Approvals: the parties of a request can't decide on it or fill one of its slots, whatever group they are in, including
+  as a backup approver after escalation. The parties are the requester and, for a `group_membership_high_privilege`
+  request, the member it adds and that member's recorded nested members. An approver whose account a party manages can't
+  decide either, and decisions by a party are ignored. A request that only a party could approve is refused when it is
+  created (`AP0001ApprovalQuorumUnreachable`)
+
 ## [v1.13.0-rc.1] - 2026-12-20
 
 First Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
