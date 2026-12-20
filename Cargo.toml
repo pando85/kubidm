@@ -188,7 +188,7 @@ axum = { version = "0.8.8", features = [
 axum-extra = { version = "0.12.5", features = ["cookie"] }
 axum-macros = "0.5.0"
 axum-htmx = { version = "0.8.1", features = ["serde", "guards"] }
-base32 = "^0.5.1"
+base32 = "^1.0.0"
 base64 = "^0.23.0"
 base64urlsafedata = "0.6.1-dev"
 bitflags = "^2.13.0"
