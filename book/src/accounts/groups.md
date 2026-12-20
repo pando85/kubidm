@@ -71,6 +71,13 @@ Safety rules:
 - A rule may only use these attributes: `class`, `name`, `spn`, `uuid`, `displayname`, `description`, `mail`,
   `memberof`, `directmemberof`, `gidnumber`, `loginshell`, `account_expire`, `account_valid_from` and
   `entry_managed_by`, plus attributes from schema you added. Credentials, sessions and secrets can't be used.
+- You can only write a rule whose attributes you can read. When you create a rule or change it, the server checks with
+  your search access controls that you can read every attribute the rule refers to on every entry it matches, and on
+  every account and group you can look up that holds one of those attributes. Otherwise the write fails and names the
+  attributes you can't read. Without this a rule could reveal an attribute you can't read: the members of the group
+  would show who has which value. For example a rule on `mail` needs `idm_people_pii_read`, and a rule on `name` needs
+  read access to the persons it matches. Rules are checked only when they are written: a stored rule keeps working when
+  its author later loses read access, and internal writes (migrations, replication) are not checked.
 - Members come only from the rule: `member` can't be set on a dynamic group.
 - A dynamic group can't be a member of a built-in group, directly or through nested groups. A rule can never grant a
   built-in privilege such as `idm_admins`. Nest it into groups you created, and use those groups in your own access

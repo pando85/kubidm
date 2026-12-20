@@ -5,6 +5,11 @@
 //! - A rule may only refer to directory attributes that do not hold secrets or credentials,
 //!   or to administrator-defined schema attributes. The rule is evaluated with internal
 //!   rights, so an unrestricted rule would let its author probe attributes they can't read.
+//! - The author of a rule must be able to read every attribute it refers to, checked with
+//!   the search access controls, on every entry the rule matches and on every account and
+//!   group the author can look up that holds one of those attributes. Otherwise the membership the rule produces would reveal values of attributes
+//!   the author can't read. This is checked when a rule is written: stored rules keep
+//!   working when the author later loses read access.
 //! - Members come from the rule only: `member` can't be set on these groups.
 //! - At most [MAX_ADMIN_DYNGROUPS] of them may exist, because every change re-evaluates
 //!   every rule.
@@ -14,10 +19,12 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use crate::filter::FilterValid;
 use crate::plugins::Plugin;
 use crate::prelude::*;
 use crate::schema::SchemaTransaction;
 use crate::server::access::protected::is_admin_dyngroup;
+use crate::server::access::AccessControlsTransaction;
 
 /// The most administrator-managed dynamic groups a domain may hold.
 pub(crate) const MAX_ADMIN_DYNGROUPS: usize = 100;
@@ -84,10 +91,109 @@ fn validate_rule(
     }
 }
 
+/// Refuse a rule that refers to an attribute its author can't read.
+///
+/// The rule is evaluated with internal rights, and its membership is visible to its author,
+/// so the author must be able to search with the rule themselves: the search access
+/// controls, applied to a search with the rule as its filter, must release every entry the
+/// rule matches now, and every account and group the author can look up (by `uuid`) that
+/// holds a value for an attribute the rule refers to (other than `class`), since those can
+/// come to match the rule later and their membership would show the result.
+fn validate_rule_readable(
+    qs: &mut QueryServerWriteTransaction,
+    ident: &Identity,
+    rule: &ProtoFilter,
+) -> Result<(), OperationError> {
+    let schema_error = |e: SchemaError| {
+        admin_warn!(?e, "invalid dynamic group rule");
+        OperationError::SchemaViolation(e)
+    };
+    // The same conversion the dyngroup plugin uses to evaluate the rule.
+    let ident_internal = Identity::from_internal();
+    let rule_valid: Filter<FilterValid> = Filter::from_rw(&ident_internal, rule, qs)?
+        .validate(qs.get_schema())
+        .map_err(schema_error)?;
+
+    let uuid_valid: Filter<FilterValid> = filter!(f_pres(Attribute::Uuid))
+        .validate(qs.get_schema())
+        .map_err(schema_error)?;
+
+    // The entries the rule matches now.
+    let rule_f = Filter::from_rw(&ident_internal, rule, qs)?;
+    let mut candidates = qs.internal_search(rule_f)?;
+    let matched: BTreeSet<Uuid> = candidates.iter().map(|entry| entry.get_uuid()).collect();
+    // The accounts and groups the author can look up and that hold a value the rule could
+    // reveal: they can come to match it later. Every entry has a class, so it alone
+    // doesn't make an entry a candidate.
+    let held: Vec<_> = rule_valid
+        .get_attr_set()
+        .into_iter()
+        .filter(|attr| *attr != Attribute::Class)
+        .map(f_pres)
+        .collect();
+    let accounts_and_groups = if held.is_empty() {
+        Vec::new()
+    } else {
+        qs.internal_search(filter!(f_and!([
+            f_or!([
+                f_eq(Attribute::Class, EntryClass::Account.into()),
+                f_eq(Attribute::Class, EntryClass::Group.into()),
+            ]),
+            f_or(held)
+        ])))?
+        .into_iter()
+        .filter(|entry| !matched.contains(&entry.get_uuid()))
+        .collect()
+    };
+    candidates.extend(qs.get_accesscontrols().filter_entries(
+        ident,
+        &uuid_valid,
+        accounts_and_groups,
+    )?);
+    let candidates_len = candidates.len();
+
+    let released =
+        qs.get_accesscontrols()
+            .filter_entries(ident, &rule_valid, candidates.clone())?;
+    if released.len() == candidates_len {
+        return Ok(());
+    }
+
+    // Name the attributes, never the entries: the author may not be allowed to see them.
+    let released: BTreeSet<Uuid> = released.iter().map(|entry| entry.get_uuid()).collect();
+    let refused: Vec<_> = candidates
+        .into_iter()
+        .filter(|entry| !released.contains(&entry.get_uuid()))
+        .collect();
+    let mut unreadable = Vec::new();
+    for attr in rule_valid.get_attr_set() {
+        let attr_f = filter!(f_pres(attr.clone()))
+            .validate(qs.get_schema())
+            .map_err(schema_error)?;
+        let readable = qs
+            .get_accesscontrols()
+            .filter_entries(ident, &attr_f, refused.clone())?;
+        if readable.len() != refused.len() {
+            unreadable.push(attr.to_string());
+        }
+    }
+    let attributes = if unreadable.is_empty() {
+        // The entries themselves are hidden from the author.
+        "the attributes it refers to".to_string()
+    } else {
+        format!("the attribute(s) {}", unreadable.join(", "))
+    };
+    Err(rule_error(format!(
+        "a dynamic group rule can only refer to attributes you can read on every entry it may match: you can't read {attributes} on {} entries",
+        refused.len()
+    )))
+}
+
 /// Validate an administrator-managed dynamic group as a user leaves it. `before` is the
 /// entry before a modification, `None` on create: values it already held stay valid.
 fn validate_entry<VALID, STATE>(
     qs: &mut QueryServerWriteTransaction,
+    ident: &Identity,
     entry: &Entry<VALID, STATE>,
     before: Option<&EntrySealedCommitted>,
 ) -> Result<(), OperationError> {
@@ -106,7 +212,10 @@ fn validate_entry<VALID, STATE>(
     let rule_before =
         before.and_then(|before| before.get_ava_single_protofilter(Attribute::DynGroupFilter));
     match rule {
-        Some(rule) if Some(rule) != rule_before => validate_rule(qs, rule),
+        Some(rule) if Some(rule) != rule_before => {
+            validate_rule(qs, rule)?;
+            validate_rule_readable(qs, ident, rule)
+        }
         _ => Ok(()),
     }
 }
@@ -159,7 +268,7 @@ fn modify_pre(
     }
     for (before, entry) in pre_cand.iter().zip(cand.iter()) {
         if entry_is_admin_dyngroup(entry, entry.get_uuid()) {
-            validate_entry(qs, entry, Some(before.as_ref()))?;
+            validate_entry(qs, ident, entry, Some(before.as_ref()))?;
         }
     }
     Ok(())
@@ -197,7 +306,7 @@ impl Plugin for DynGroupAdmin {
         let mut created = 0;
         for entry in cand.iter() {
             if entry_is_admin_dyngroup(entry, entry.get_uuid()) {
-                validate_entry(qs, entry, None)?;
+                validate_entry(qs, &ce.ident, entry, None)?;
                 created += 1;
             }
         }
@@ -370,7 +479,11 @@ mod tests {
     #[qs_test]
     async fn test_dyngroup_admin_lifecycle(server: &QueryServer) {
         let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
-        let ident = setup_admin(&mut server_txn, &[UUID_IDM_DYNGROUP_ADMINS]);
+        // The service desk reads the people a rule refers to.
+        let ident = setup_admin(
+            &mut server_txn,
+            &[UUID_IDM_DYNGROUP_ADMINS, UUID_IDM_SERVICE_DESK],
+        );
 
         create(
             &mut server_txn,
@@ -531,7 +644,11 @@ mod tests {
     #[qs_test]
     async fn test_dyngroup_admin_rule_validation(server: &QueryServer) {
         let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
-        let ident = setup_admin(&mut server_txn, &[UUID_IDM_DYNGROUP_ADMINS]);
+        // People PII read covers the memberof and mail the valid rule refers to.
+        let ident = setup_admin(
+            &mut server_txn,
+            &[UUID_IDM_DYNGROUP_ADMINS, UUID_IDM_PEOPLE_PII_READ],
+        );
 
         for rule in [
             r#"{"pres":"primary_credential"}"#,
@@ -576,7 +693,10 @@ mod tests {
     #[qs_test]
     async fn test_dyngroup_admin_builtin_membership_refused(server: &QueryServer) {
         let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
-        let ident = setup_admin(&mut server_txn, &[UUID_IDM_DYNGROUP_ADMINS]);
+        let ident = setup_admin(
+            &mut server_txn,
+            &[UUID_IDM_DYNGROUP_ADMINS, UUID_IDM_SERVICE_DESK],
+        );
 
         create(
             &mut server_txn,
@@ -644,5 +764,109 @@ mod tests {
             ),
             Err(OperationError::InvalidAttribute(_))
         ));
+    }
+
+    /// Kubidm: a rule may only refer to attributes its author can read on the entries it
+    /// may match, because its membership would otherwise reveal their values.
+    #[qs_test]
+    async fn test_dyngroup_admin_rule_needs_read_access(server: &QueryServer) {
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let ident = setup_admin(&mut server_txn, &[UUID_IDM_DYNGROUP_ADMINS]);
+        server_txn
+            .internal_modify_uuid(
+                PERSON_UUID,
+                &ModifyList::new_append(
+                    Attribute::Mail,
+                    Value::new_email_address_s("dyn_person@example.com").unwrap(),
+                ),
+            )
+            .unwrap();
+
+        // Without read access to people, a rule that matches a person is refused.
+        let refused = create(
+            &mut server_txn,
+            &ident,
+            dyngroup(
+                "dyn_people",
+                Some(DYNGROUP_UUID),
+                r#"{"eq":["name","dyn_person"]}"#,
+            ),
+        );
+        assert!(
+            matches!(&refused, Err(OperationError::InvalidAttribute(msg)) if msg.contains("name")),
+            "{refused:?}"
+        );
+
+        // The service desk reads names but not mail.
+        server_txn
+            .internal_modify_uuid(
+                UUID_IDM_SERVICE_DESK,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(ADMIN_UUID)),
+            )
+            .unwrap();
+        let ident = identity(&mut server_txn);
+        create(
+            &mut server_txn,
+            &ident,
+            dyngroup(
+                "dyn_people",
+                Some(DYNGROUP_UUID),
+                r#"{"eq":["name","dyn_person"]}"#,
+            ),
+        )
+        .expect("a rule on a readable attribute was refused");
+
+        // A rule on mail, on create or on modify, and even when it matches no one now
+        // (every person the author can look up could come to match it).
+        for rule in [
+            r#"{"pres":"mail"}"#,
+            r#"{"eq":["mail","nobody@example.com"]}"#,
+        ] {
+            let refused = modify(&mut server_txn, &ident, DYNGROUP_UUID, set_rule(rule));
+            assert!(
+                matches!(&refused, Err(OperationError::InvalidAttribute(msg)) if msg.contains("mail")),
+                "{rule}: {refused:?}"
+            );
+        }
+        assert!(matches!(
+            create(
+                &mut server_txn,
+                &ident,
+                dyngroup("dyn_mail", None, r#"{"pres":"mail"}"#),
+            ),
+            Err(OperationError::InvalidAttribute(_))
+        ));
+
+        // Internal writes, such as migrations and replication, are trusted.
+        server_txn
+            .internal_modify_uuid(DYNGROUP_UUID, &set_rule(r#"{"pres":"mail"}"#))
+            .expect("an internal rule change was refused");
+        let group = server_txn.internal_search_uuid(DYNGROUP_UUID).unwrap();
+        assert!(group.attribute_equality(Attribute::DynMember, &PartialValue::Refer(PERSON_UUID)));
+
+        // A stored rule keeps working: other changes to the group are not refused.
+        modify(
+            &mut server_txn,
+            &ident,
+            DYNGROUP_UUID,
+            ModifyList::new_purge_and_set(Attribute::Description, Value::new_utf8s("mail")),
+        )
+        .expect("a change that keeps the stored rule was refused");
+
+        // With read access to mail, the rule is accepted.
+        server_txn
+            .internal_modify_uuid(
+                UUID_IDM_PEOPLE_PII_READ,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(ADMIN_UUID)),
+            )
+            .unwrap();
+        let ident = identity(&mut server_txn);
+        modify(
+            &mut server_txn,
+            &ident,
+            DYNGROUP_UUID,
+            set_rule(r#"{"eq":["mail","dyn_person@example.com"]}"#),
+        )
+        .expect("a rule on a readable attribute was refused");
     }
 }
