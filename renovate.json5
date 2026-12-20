@@ -7,22 +7,46 @@
   dependencyDashboard: {
     enabled: true,
   },
+  // Every Renovate PR carries these labels so the CI and merge-conflict bots leave the
+  // branches to Renovate. Rules that need more labels use addLabels, which merges with these.
+  labels: [
+    'no-merge-conflict-fix',
+    'no-ci-auto-fix',
+  ],
+  // Nothing automerges unless a packageRule below allows it.
   automerge: false,
   automergeType: 'pr',
-  // Let Renovate check CI and refresh stale branches before merging.
-  platformAutomerge: false,
+  automergeStrategy: 'merge-commit',
+  // GitHub native auto-merge: the merge happens only once every required status check of the
+  // default-branch ruleset is green. Renovate is not a bypass actor on that ruleset.
+  platformAutomerge: true,
   ignoreTests: false,
+  // Do not open a branch until minimumReleaseAge has passed (supply-chain protection).
+  internalChecksFilter: 'strict',
+  // Security fixes skip the release-age wait and the schedule, and are labelled. They automerge
+  // only when a safe automerge rule below also matches them.
+  vulnerabilityAlerts: {
+    enabled: true,
+    minimumReleaseAge: null,
+    addLabels: [
+      'security',
+    ],
+  },
+  // Also raise security PRs for RustSec/OSV advisories, not only GitHub advisories.
+  osvVulnerabilityAlerts: true,
   lockFileMaintenance: {
     enabled: false,
   },
   cargo: {
-    // Bulk refreshes can update transitive or sensitive crates outside package rules.
     lockFileMaintenance: {
       enabled: true,
       schedule: [
         'before 4am on sunday',
       ],
-      automerge: false,
+      // A bulk refresh can move transitive and storage/crypto crates within their semver
+      // ranges, which the denylist below cannot match by name. It still has to pass every
+      // required check, including compatibility-required and kanidm-image-swap-required.
+      automerge: true,
     },
   },
   'pre-commit': {
@@ -75,33 +99,39 @@
       ],
       enabled: false,
     },
+    // Automerge rules. Each waits 3 days after the release and merges only through GitHub
+    // auto-merge behind the required checks. 0.x minor bumps (0.2 -> 0.3) are included on
+    // purpose: the required checks catch their breaking changes. Majors and the
+    // storage/crypto denylist are switched off again by the rules further down.
     {
-      description: 'Automerge stable crates.io patch and minor updates after CI and 14 days',
+      description: 'Automerge crates.io patch and minor updates (including 0.x minor) after 3 days',
       matchManagers: ['cargo'],
       matchDatasources: ['crate'],
-      matchCurrentVersion: '/^[1-9]\\d*\\.\\d+\\.\\d+$/',
       matchUpdateTypes: ['patch', 'minor'],
-      minimumReleaseAge: '14 days',
+      minimumReleaseAge: '3 days',
       automerge: true,
     },
     {
-      description: 'Automerge 0.x patches only for these low-risk crates after CI and 14 days',
-      matchManagers: ['cargo'],
-      matchDatasources: ['crate'],
-      matchPackageNames: ['chrono', 'dialoguer'],
-      matchCurrentVersion: '/^0\\.[1-9]\\d*\\.\\d+$/',
-      matchUpdateTypes: ['patch'],
-      minimumReleaseAge: '14 days',
-      automerge: true,
-    },
-    {
-      description: 'Automerge stable npm development dependency patches after CI and 14 days',
+      description: 'Automerge npm development dependency and tooling patch and minor updates after 3 days',
       matchManagers: ['npm'],
       matchDatasources: ['npm'],
       matchDepTypes: ['devDependencies'],
-      matchCurrentVersion: '/^[1-9]\\d*\\.\\d+\\.\\d+$/',
-      matchUpdateTypes: ['patch'],
-      minimumReleaseAge: '14 days',
+      matchUpdateTypes: ['patch', 'minor'],
+      minimumReleaseAge: '3 days',
+      automerge: true,
+    },
+    {
+      description: 'Automerge GitHub Actions minor, patch and digest updates after 3 days',
+      matchManagers: ['github-actions'],
+      matchUpdateTypes: ['patch', 'minor', 'digest'],
+      minimumReleaseAge: '3 days',
+      automerge: true,
+    },
+    {
+      description: 'Automerge Docker base image patch and digest updates after 3 days',
+      matchDatasources: ['docker'],
+      matchUpdateTypes: ['patch', 'digest'],
+      minimumReleaseAge: '3 days',
       automerge: true,
     },
     {
@@ -146,25 +176,68 @@
         '/debian/',
       ],
     },
+    // Never automerge, whatever the update type. Kubidm is a drop-in for Kanidm 1.12 data
+    // volumes (book/src/kanidm-compatibility.md): a crate that serializes entries, indexes,
+    // the changelog/WAL or backups can change the on-disk format, and a crate that hashes
+    // passwords, signs tokens, generates keys or terminates TLS can change security behaviour
+    // without failing a test. A human reviews these.
+    // - Serialization: serde*, serde_cbor/serde_cbor_2 (entry storage), serde_json, serde_with,
+    //   ciborium, uuid, time, base64*, base32 (TOTP secrets), hashbrown/smartstring (types
+    //   inside serialized DB values and attribute names), idlset (compressed index ID lists).
+    // - Storage: rusqlite, libsqlite3-sys, concread (in-memory DB transactions), flate2
+    //   (backup and replication WAL compression), ldap3_* (LDAP wire format).
+    // - Crypto and auth: argon2, sha-crypt, yescrypt, sha1/sha2, md4/md-5, hmac, pbkdf2,
+    //   rand*/getrandom, subtle, crypto-glue, openssl*, rustls*, ring, aws-lc*, x509*,
+    //   der/pem/pkcs*, compact_jwt*, webauthn-rs*/webauthn-authenticator-rs,
+    //   sshkey-attest/sshkeys, kanidm-hsm-crypto.
+    // - sketching: the upstream logging/tracing crate name, kept here in case it is ever pulled
+    //   from crates.io instead of the workspace path.
     {
-      description: 'Manually review authentication, cryptography and storage updates',
-      matchManagers: [
-        'cargo',
-      ],
+      description: 'Never automerge storage, serialization or cryptography updates',
       matchPackageNames: [
-        'argon2',
-        '/^rustls(?:-|$)/',
-        'tokio-rustls',
-        'kanidm-hsm-crypto',
-        'compact_jwt',
-        '/^(?:getrandom|rand)(?:_|$)/',
+        '/^serde/',
+        'ciborium',
+        '/^ciborium-/',
+        'uuid',
+        'time',
+        '/^base64/',
+        'base32',
+        'smartstring',
+        'hashbrown',
+        'idlset',
         'rusqlite',
         'libsqlite3-sys',
-        'base64urlsafedata',
+        'concread',
+        'flate2',
+        '/^ldap3_/',
+        'argon2',
         'sha-crypt',
         'yescrypt',
+        'sha1',
+        'sha2',
+        'md4',
+        'md-5',
+        'hmac',
+        'pbkdf2',
+        '/^(?:getrandom|rand)(?:_|$)/',
+        'subtle',
+        'crypto-glue',
+        '/^openssl/',
+        '/^rustls(?:-|$)/',
+        'tokio-rustls',
+        'hyper-rustls',
+        'ring',
+        '/^aws-lc/',
+        '/^x509/',
+        'der',
+        'pem',
+        '/^pkcs/',
+        '/^compact_jwt/',
         '/^webauthn-/',
-        '/^ldap3_/',
+        'sshkey-attest',
+        'sshkeys',
+        'kanidm-hsm-crypto',
+        'sketching',
       ],
       automerge: false,
     },
