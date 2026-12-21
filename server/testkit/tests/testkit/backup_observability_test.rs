@@ -423,8 +423,11 @@ fn test_metrics_survive_a_restart() {
             tokio::time::sleep(Duration::from_millis(100)).await;
         };
         // The name has the time the backup was taken, to the millisecond or better.
+        // The file name timestamp is from when the backup started, while last_success
+        // is from when it completed. Allow up to 5 seconds for the backup duration,
+        // which can vary on slower CI runners or with different compiler optimizations.
         assert!(
-            (seeded - last_success).abs() < 1.0,
+            (seeded - last_success).abs() < 5.0,
             "seeded {seeded}, recorded {last_success}"
         );
         env.core_handle.shutdown().await;
