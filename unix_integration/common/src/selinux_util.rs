@@ -28,7 +28,7 @@ fn do_setfscreatecon_for_path(path_raw: &Path, labeler: &Labeler<File>) -> Resul
         .map_err(|_| "Invalid Path String".to_string())?;
     match labeler.look_up(&path_c_string, 0) {
         Ok(context) => context
-            .set_for_new_file_system_objects(true)
+            .set_for_new_file_system_objects()
             .map_err(|_| "Failed setting creation context home directory path".to_string()),
         Err(_) => Err("Failed looking up default context for home directory path".to_string()),
     }
