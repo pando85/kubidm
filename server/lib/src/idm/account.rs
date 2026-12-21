@@ -927,6 +927,25 @@ impl Account {
         self.oauth2_client_provider.as_ref()
     }
 
+    /// Kubidm: the account is high privilege, a member of `idm_high_privilege` directly or
+    /// through nested groups (its `memberof`). The same definition the approval policies
+    /// use for approvers.
+    pub(crate) fn is_high_privilege(&self) -> bool {
+        self.groups
+            .iter()
+            .any(|group| *group.uuid() == UUID_IDM_HIGH_PRIVILEGE)
+    }
+
+    /// Kubidm: make the account high privilege, as if it were a member of
+    /// `idm_high_privilege`.
+    #[cfg(test)]
+    pub(crate) fn setup_high_privilege(&mut self) {
+        self.groups.push(Group::<()>::new_test(
+            UUID_IDM_HIGH_PRIVILEGE,
+            "idm_high_privilege",
+        ));
+    }
+
     #[cfg(test)]
     pub(crate) fn setup_oauth2_client_provider(
         &mut self,

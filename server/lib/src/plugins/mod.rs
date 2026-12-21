@@ -23,6 +23,7 @@ mod domain;
 pub(crate) mod dyngroup;
 mod dyngroup_admin;
 mod eckeygen;
+mod federation_link;
 pub(crate) mod gidnumber;
 pub(crate) mod hmac_name_unique;
 mod keyobject;
@@ -268,6 +269,7 @@ impl Plugins {
         max_grant_duration::MaxGrantDuration::pre_create_transform(qs, cand, ce)?;
         signin_policy::SignInPolicy::pre_create_transform(qs, cand, ce)?;
         dyngroup_admin::DynGroupAdmin::pre_create_transform(qs, cand, ce)?;
+        federation_link::FederationLink::pre_create_transform(qs, cand, ce)?;
 
         oauth2::OAuth2::pre_create_transform(qs, cand, ce)?;
         eckeygen::EcdhKeyGen::pre_create_transform(qs, cand, ce)?;
@@ -327,6 +329,7 @@ impl Plugins {
         max_grant_duration::MaxGrantDuration::pre_modify(qs, pre_cand, cand, me)?;
         signin_policy::SignInPolicy::pre_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::pre_modify(qs, pre_cand, cand, me)?;
+        federation_link::FederationLink::pre_modify(qs, pre_cand, cand, me)?;
 
         oauth2::OAuth2::pre_modify(qs, pre_cand, cand, me)?;
         eckeygen::EcdhKeyGen::pre_modify(qs, pre_cand, cand, me)?;
@@ -371,6 +374,7 @@ impl Plugins {
         max_grant_duration::MaxGrantDuration::pre_batch_modify(qs, pre_cand, cand, me)?;
         signin_policy::SignInPolicy::pre_batch_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::pre_batch_modify(qs, pre_cand, cand, me)?;
+        federation_link::FederationLink::pre_batch_modify(qs, pre_cand, cand, me)?;
 
         oauth2::OAuth2::pre_batch_modify(qs, pre_cand, cand, me)?;
         eckeygen::EcdhKeyGen::pre_batch_modify(qs, pre_cand, cand, me)?;

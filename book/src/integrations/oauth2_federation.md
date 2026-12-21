@@ -84,7 +84,8 @@ began:
 
 - the federation was deleted (or became invalid),
 - the account was deleted, or is no longer within its valid time (it expired or was disabled), or
-- the account's link to the federation was removed, or changed to another subject or federation.
+- the account's link to the federation was removed, or changed to another subject or federation, or
+- the account became high privilege (see below).
 
 The `state` returned by the IdP must be the one Kubidm sent, and the `id_token` must carry the `nonce` of the login
 session and the federation's client id as audience. Otherwise the login is denied.
@@ -104,6 +105,24 @@ and changing one to such an endpoint is rejected. Use `https`, or a loopback add
 never resolve it through DNS: it is always `127.0.0.1` or `::1`. The authorisation endpoint, however, is opened by the
 user's browser, which resolves `localhost` itself (on the user's machine). Prefer an IP literal (`127.0.0.1`, `[::1]`)
 when testing, and `https` everywhere else.
+
+### High privilege accounts
+
+High privilege accounts can't sign in through a federation. An account is high privilege when it is a member of
+`idm_high_privilege`, directly or through nested groups, the same rule as for approval policy approvers. Such accounts
+must use their local credentials, so a compromised IdP can't hand out an administrator session.
+
+- A federation login for a high privilege account is denied, with the reason logged. If the account has local
+  credentials, the login offers those instead.
+- An account that becomes high privilege after it was linked loses federation login at once, also in the middle of a
+  login.
+- A high privilege account can't be linked to a federation, and an existing link can't be changed to another subject or
+  federation. A link can still be removed. The built-in `idm_oauth2_account_admins` can't modify high privilege accounts
+  anyway; this also holds for custom access controls. Internal writes (migrations, replication) are not checked.
+
+An administrator who signed in through an external IdP must sign in with local credentials (password, passkey) from now
+on. Give them a credential before they are elevated, or remove them from the high privilege groups and use a separate
+administrator account.
 
 ## Security considerations
 
@@ -174,6 +193,8 @@ A member of `idm_oauth2_account_admins` links a person by adding the `oauth2_acc
 
 The link is required with both verifiers: Kubidm never links an account from the claims of an `id_token` (for example
 its `email`). A valid `id_token` for a subject that is not the one linked to the account logging in is denied.
+
+High privilege accounts can't be linked, see [High privilege accounts](#high-privilege-accounts).
 
 ## API
 

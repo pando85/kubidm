@@ -15,7 +15,11 @@
 //! (transitive) member of. One decision fills at most one slot, and a person decides at
 //! most once, so a person who matches several slots (listed directly and through a group,
 //! or listed as approver and as backup approver) still counts once. Two members of the same
-//! group fill that group's slot only once. The requester never fills a slot.
+//! group fill that group's slot only once. The parties of a request never fill a slot,
+//! whatever groups they are in: its requester and, for a `group_membership_high_privilege`
+//! request, the member it adds and that member's nested members as recorded on the request
+//! (`approval_request_parties`). Another approver must decide. Nor does an approver whose
+//! account a party manages.
 //!
 //! **Quorum.** Over the `n` (distinct) approver slots: `any_one` needs 1 slot approved,
 //! `majority` needs `n / 2 + 1`, and `all` needs all `n`. A group slot is filled by any one
@@ -43,7 +47,8 @@
 //!
 //! **Outcome.** The outcome is recomputed from the snapshot and the decision records:
 //!
-//! - decisions by the requester are dropped;
+//! - decisions by the parties of the request (its requester, and the entries it adds) are
+//!   dropped;
 //! - only the first decision of each approver counts. Decisions are ordered by time (with
 //!   nanosecond precision), then approver, then record uuid, so every replica picks the
 //!   same one;
@@ -304,6 +309,8 @@ struct ApprovalTallyContext<'a> {
     escalation_at: Option<OffsetDateTime>,
     /// Approvers whose approvals no longer count: deleted or disabled since.
     inactive: &'a BTreeSet<Uuid>,
+    /// Whose decisions never count, see `approval_request_parties`.
+    parties: &'a BTreeSet<Uuid>,
 }
 
 impl ApprovalTallyContext<'_> {
@@ -391,7 +398,9 @@ fn approval_tally(
 
     let mut ordered: Vec<&StoredApprovalDecision> = decisions
         .iter()
-        .filter(|d| d.approver_uuid != snapshot.requester)
+        .filter(|d| {
+            d.approver_uuid != snapshot.requester && !ctx.parties.contains(&d.approver_uuid)
+        })
         .collect();
     ordered.sort_by_key(|d| d.order_key());
     let mut seen = BTreeSet::new();
@@ -438,6 +447,8 @@ struct ResolvedApprovalRequest {
     decisions: Vec<StoredApprovalDecision>,
     /// See `approval_inactive_approvers`.
     inactive: BTreeSet<Uuid>,
+    /// See `approval_request_parties`. Empty without a snapshot.
+    parties: BTreeSet<Uuid>,
 }
 
 impl ResolvedApprovalRequest {
@@ -455,6 +466,7 @@ impl ResolvedApprovalRequest {
             snapshot,
             escalation_at: snapshot.escalation_at(self.request.created_at),
             inactive: &self.inactive,
+            parties: &self.parties,
         })
     }
 
@@ -581,6 +593,16 @@ fn approval_request_resolve_with<'a, T: QueryServerTransactionPrivate<'a>>(
     let request =
         approval_request_from_entry(entry, policy.as_ref(), snapshot.as_ref(), &decisions)?;
     let inactive = approval_inactive_approvers(qs, &decisions, now)?;
+    let parties = snapshot
+        .as_ref()
+        .map(|snapshot| {
+            approval_request_parties(
+                snapshot.requester,
+                &request.operation_type,
+                &request.operation_details,
+            )
+        })
+        .unwrap_or_default();
 
     let mut resolved = ResolvedApprovalRequest {
         policy,
@@ -590,6 +612,7 @@ fn approval_request_resolve_with<'a, T: QueryServerTransactionPrivate<'a>>(
         derived_state: None,
         decisions,
         inactive,
+        parties,
     };
     resolved.derived_state = resolved
         .tally_context()
@@ -726,27 +749,74 @@ fn approval_expiry_due(resolved: &ResolvedApprovalRequest, now: OffsetDateTime) 
             .is_some_and(|expires_at| expires_at <= now)
 }
 
-/// Does the requester manage the account of `decider`, directly or through one of their
-/// groups? Such an approver may not decide on the request, nor read it as an approver.
-fn approval_decider_managed_by_requester<'a, T: QueryServerTransactionPrivate<'a>>(
+/// Kubidm: the parties of a request, who may not decide on it nor fill one of its slots
+/// (see the module documentation): its requester and, for a
+/// `group_membership_high_privilege` request, the member it adds and, when that member is
+/// a group, its nested members as recorded on the request. A request can only be executed
+/// while a group member still has exactly the recorded members, so they are all the
+/// entries the request can add. Without this an approver could approve their own way into
+/// a high privilege group on a request someone else filed. Malformed details can not be
+/// executed, so they add no party.
+fn approval_request_parties(
+    requester: Uuid,
+    operation_type: &ApprovalOperationType,
+    operation_details: &BTreeMap<String, String>,
+) -> BTreeSet<Uuid> {
+    let mut parties = BTreeSet::from([requester]);
+    if *operation_type == ApprovalOperationType::GroupMembershipHighPrivilege {
+        if let Ok((member, contents)) = approval_group_membership_stored(operation_details) {
+            parties.insert(member);
+            parties.extend(contents.into_iter().flatten());
+        }
+    }
+    parties
+}
+
+/// Kubidm: `approval_request_parties` of the request `entry`, decided against `snapshot`.
+fn approval_entry_parties(
+    entry: &Entry<EntrySealed, EntryCommitted>,
+    snapshot: &ApprovalSnapshot,
+) -> BTreeSet<Uuid> {
+    match (
+        approval_request_operation_type(entry),
+        approval_request_operation_details(entry),
+    ) {
+        (Ok(operation_type), Ok(details)) => {
+            approval_request_parties(snapshot.requester, &operation_type, &details)
+        }
+        _ => BTreeSet::from([snapshot.requester]),
+    }
+}
+
+/// Does one of `parties` (see `approval_request_parties`) manage the account of
+/// `decider`, directly or through one of their groups? The decision of such an approver
+/// would be the party's own, so they may not decide on the request, nor read it as an
+/// approver.
+fn approval_decider_managed_by_party<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     decider: &EntrySealedCommitted,
-    requester: Uuid,
+    parties: &BTreeSet<Uuid>,
 ) -> Result<bool, OperationError> {
     // Single valued.
     let Some(manager) = decider.get_ava_single_refer(Attribute::EntryManagedBy) else {
         return Ok(false);
     };
-    if manager == requester {
+    if parties.contains(&manager) {
         return Ok(true);
     }
-    match qs.internal_search_uuid(requester) {
-        Ok(requester_entry) => Ok(requester_entry
-            .get_ava_refer(Attribute::MemberOf)
-            .is_some_and(|groups| groups.contains(&manager))),
-        Err(OperationError::NoMatchingEntries) => Ok(false),
-        Err(err) => Err(err),
+    if parties.is_empty() {
+        return Ok(false);
     }
+    let managers = qs.internal_search(filter!(f_and!([
+        f_eq(Attribute::MemberOf, PartialValue::Refer(manager)),
+        f_or(
+            parties
+                .iter()
+                .map(|party| f_eq(Attribute::Uuid, PartialValue::Uuid(*party)))
+                .collect()
+        )
+    ])))?;
+    Ok(!managers.is_empty())
 }
 
 /// Kubidm: the person behind `ident`, if it is one who could decide on a request (see
@@ -765,8 +835,9 @@ fn approval_reader_person(ident: &Identity) -> Option<Arc<EntrySealedCommitted>>
 /// Kubidm: is `reader`, the person behind `ident`, an eligible approver of the request
 /// `entry` at `now`? That is: they may fill one of the approver slots of its snapshot
 /// (named directly or through a group), or every slot as a backup approver once the
-/// escalation time has passed; they are not its requester; they are high privilege; and
-/// the requester does not manage their account. These are the conditions of
+/// escalation time has passed; they are not one of its parties (its requester, or an
+/// entry it adds); they are high privilege; and no party manages their account. These are
+/// the conditions of
 /// `approval_request_decision` that do not depend on the state of the request, so an
 /// approver keeps reading a request once it is decided. A request without a snapshot, or
 /// with a malformed one, has no approvers.
@@ -783,7 +854,8 @@ fn approval_ident_is_eligible_approver<'a, T: QueryServerTransactionPrivate<'a>>
     let Ok(Some(snapshot)) = approval_request_snapshot(entry) else {
         return Ok(false);
     };
-    if snapshot.requester == ident.get_uuid() {
+    let parties = approval_entry_parties(entry, &snapshot);
+    if parties.contains(&ident.get_uuid()) {
         return Ok(false);
     }
     let escalated = match approval_request_created_at(entry) {
@@ -795,11 +867,7 @@ fn approval_ident_is_eligible_approver<'a, T: QueryServerTransactionPrivate<'a>>
     if approval_ident_slots(ident, &snapshot, escalated).is_empty() {
         return Ok(false);
     }
-    Ok(!approval_decider_managed_by_requester(
-        qs,
-        reader,
-        snapshot.requester,
-    )?)
+    Ok(!approval_decider_managed_by_party(qs, reader, &parties)?)
 }
 
 /// See `QueryServerReadTransaction::approval_request_list`, as of `now`.
@@ -1266,13 +1334,14 @@ impl QueryServerWriteTransaction<'_> {
         Ok(kinds)
     }
 
-    /// The number of persons other than `requester` that can decide in one of `slots`
-    /// now: the slot names them, or a group they are a member of. Only enabled, high
-    /// privilege persons count, never anonymous, as no one else may decide.
+    /// The number of persons other than the `parties` of a request (see
+    /// `approval_request_parties`) that can decide in one of `slots` now: the slot names
+    /// them, or a group they are a member of. Only enabled, high privilege persons count,
+    /// never anonymous, as no one else may decide.
     fn approval_slot_candidates(
         &mut self,
         slots: &[Uuid],
-        requester: Uuid,
+        parties: &BTreeSet<Uuid>,
     ) -> Result<usize, OperationError> {
         if slots.is_empty() {
             return Ok(0);
@@ -1294,20 +1363,22 @@ impl QueryServerWriteTransaction<'_> {
                 Attribute::MemberOf,
                 PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE)
             ),
-            f_andnot(f_eq(Attribute::Uuid, PartialValue::Uuid(requester))),
             f_andnot(f_eq(Attribute::Uuid, PartialValue::Uuid(UUID_ANONYMOUS)))
         ])))
         .map(|entries| {
             entries
                 .iter()
-                .filter(|entry| approval_account_active(entry, now))
+                .filter(|entry| {
+                    !parties.contains(&entry.get_uuid()) && approval_account_active(entry, now)
+                })
                 .count()
         })
     }
 
     /// Kubidm: reject a request that its snapshot can never approve, because too few of its
-    /// approver slots can be filled by someone other than the requester (for example, the
-    /// requester is the only approver). Without this the request would sit pending until it
+    /// approver slots can be filled by someone other than its parties (for example, the
+    /// requester, or the member the request adds, is the only approver, see
+    /// `approval_request_parties`). Without this the request would sit pending until it
     /// expires. Backup approvers can fill open slots after escalation, so they count when
     /// the policy escalates.
     ///
@@ -1319,13 +1390,14 @@ impl QueryServerWriteTransaction<'_> {
         &mut self,
         policy_name: &str,
         snapshot: &ApprovalSnapshot,
+        parties: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
         let required = snapshot.required as usize;
         let requester = snapshot.requester;
 
         let mut fillable = 0;
         for slot in snapshot.slots.keys() {
-            if self.approval_slot_candidates(&[*slot], requester)? > 0 {
+            if self.approval_slot_candidates(&[*slot], parties)? > 0 {
                 fillable += 1;
             }
         }
@@ -1335,7 +1407,7 @@ impl QueryServerWriteTransaction<'_> {
             && !snapshot.backups.is_empty()
         {
             let backups: Vec<Uuid> = snapshot.backups.keys().copied().collect();
-            let backups = self.approval_slot_candidates(&backups, requester)?;
+            let backups = self.approval_slot_candidates(&backups, parties)?;
             fillable += backups.min(snapshot.slots.len() - fillable);
         }
 
@@ -1345,7 +1417,7 @@ impl QueryServerWriteTransaction<'_> {
                 %requester,
                 required,
                 fillable,
-                "approval request can never be approved: too few approvers other than the requester"
+                "approval request can never be approved: too few approvers other than the requester and the entries it adds"
             );
             return Err(OperationError::AP0001ApprovalQuorumUnreachable);
         }
@@ -1497,7 +1569,9 @@ impl QueryServerWriteTransaction<'_> {
             escalation_timeout_seconds: policy.escalation_timeout_seconds,
         };
 
-        self.approval_check_reachable(&policy.name, &snapshot)?;
+        let parties =
+            approval_request_parties(snapshot.requester, operation_type, operation_details);
+        self.approval_check_reachable(&policy.name, &snapshot, &parties)?;
 
         let snapshot_json = serde_json::to_string(&snapshot).map_err(|err| {
             error!(?err, "unable to serialise approval quorum snapshot");
@@ -1565,9 +1639,17 @@ impl QueryServerWriteTransaction<'_> {
         Ok(uuid)
     }
 
-    /// Kubidm: is the decider's account managed by the requester (directly, or through a
-    /// group the requester is a member of)? Such an account is under the requester's
-    /// control, so its decision would be the requester's own.
+    /// Kubidm: record `ident`'s decision on the pending approval request `request_uuid`
+    /// and update the request's state from the new tally. It does not execute the request.
+    ///
+    /// A non-system decider must be an active, high privilege approver of the request (a
+    /// backup approver only once the escalation time has passed), and must not be one of
+    /// the request's parties (see `approval_request_parties`): the requester, and for a
+    /// high privilege group membership request the member it adds and that member's
+    /// recorded nested members. Nor may a party manage the decider's account, directly or
+    /// through one of the party's groups, as the decision would then be the party's own.
+    /// For a non-system caller a missing request and one they may not decide on both
+    /// return `AccessDenied`. The system may fill any slot.
     pub fn approval_request_decision(
         &mut self,
         ident: &Identity,
@@ -1625,8 +1707,9 @@ impl QueryServerWriteTransaction<'_> {
         };
 
         // Kubidm: only an approver of the request may decide on it - or a backup approver
-        // once the escalation time has passed - and never on their own request, nor through
-        // an account the requester manages. The system may fill any slot.
+        // once the escalation time has passed - and never on their own request, nor on one
+        // that adds them, nor through an account one of its parties manages. The system may
+        // fill any slot.
         let escalated = resolved.escalated_at(current_time);
         let slots = match decider.as_ref() {
             None => snapshot.slot_set(),
@@ -1642,8 +1725,13 @@ impl QueryServerWriteTransaction<'_> {
                     return Err(OperationError::AccessDenied);
                 }
 
-                if approval_decider_managed_by_requester(self, decider, snapshot.requester)? {
-                    security_access!(ident = %ident, %request_uuid, "denied - the requester manages this approver's account");
+                if resolved.parties.contains(&ident.get_uuid()) {
+                    security_access!(ident = %ident, %request_uuid, "denied - approvers can not decide on a request that adds them");
+                    return Err(OperationError::AccessDenied);
+                }
+
+                if approval_decider_managed_by_party(self, decider, &resolved.parties)? {
+                    security_access!(ident = %ident, %request_uuid, "denied - the requester, or an entry the request adds, manages this approver's account");
                     return Err(OperationError::AccessDenied);
                 }
                 slots
@@ -1704,6 +1792,7 @@ impl QueryServerWriteTransaction<'_> {
             snapshot,
             escalation_at: snapshot.escalation_at(resolved.request.created_at),
             inactive: &resolved.inactive,
+            parties: &resolved.parties,
         };
         let counted_before = approval_tally(&ctx, &resolved.decisions).counted;
         let mut decisions = resolved.decisions.clone();
@@ -6832,6 +6921,155 @@ mod tests {
         assert_eq!(member.members_changed, None);
         execute_as(&mut txn, fx.manager, person).expect("person member: execute works");
         txn.commit().expect("failed to commit");
+    }
+
+    /// Kubidm: finding 10. An approver can not decide on a request that adds them, nor one
+    /// that adds a group they are in, whatever slot they would fill (named, through a
+    /// group, or as a backup approver after escalation), and no decision of theirs counts.
+    /// Another approver decides. A request only they could approve is refused when it is
+    /// created, and an approver whose account an added member manages can't decide either.
+    #[qs_test]
+    async fn test_approval_parties_can_not_decide(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        let fx = gate_setup(&mut txn);
+        let other = create_person(&mut txn, "gate_other_approver");
+        let backup = create_person(&mut txn, "gate_backup");
+        let approvers = create_group(&mut txn, "gate_approvers", &[fx.approver, other]);
+        let backups = create_group(&mut txn, "gate_backups", &[fx.approver, backup]);
+        let team = create_group(&mut txn, "gate_self_team", &[fx.approver]);
+        let idm_admin = identity(&mut txn, UUID_IDM_ADMIN);
+
+        // Any one member of the approver group.
+        let mut grouped = policy_request("hp_grouped", ApprovalPattern::AnyOne, vec![approvers]);
+        grouped.operation_types = vec![ApprovalOperationType::GroupMembershipHighPrivilege];
+        txn.approval_policy_create_hp(&idm_admin, &grouped)
+            .expect("failed to create approval policy");
+        // Both approvers, with backup approvers after the escalation.
+        let mut escalating = policy_request(
+            "hp_escalating",
+            ApprovalPattern::All,
+            vec![fx.approver, other],
+        );
+        escalating.operation_types = vec![ApprovalOperationType::GroupMembershipHighPrivilege];
+        escalating.backup_approvers = vec![backups];
+        escalating.escalation_timeout_seconds = Some(30);
+        txn.approval_policy_create_hp(&idm_admin, &escalating)
+            .expect("failed to create approval policy");
+        // Only the approver.
+        create_gate_policy(&mut txn, GATE_POLICY, fx.approver);
+
+        let request_adding = |txn: &mut QueryServerWriteTransaction<'_>, policy, member: Uuid| {
+            create_gate_request(
+                txn,
+                fx.manager,
+                policy,
+                fx.direct,
+                &member_details(&member.to_string()),
+                ct,
+            )
+        };
+
+        // Through a group slot: the approver is refused on a request that adds them or a
+        // group they are in, and another approver decides.
+        for member in [fx.approver, team] {
+            let request = request_adding(&mut txn, "hp_grouped", member)
+                .expect("another approver can decide");
+            assert_eq!(
+                decide_as(&mut txn, fx.approver, request, approve(), ct),
+                Err(OperationError::AccessDenied)
+            );
+            decide_as(&mut txn, other, request, approve(), ct).expect("failed to approve");
+            assert_eq!(
+                read_request(&mut txn, request).state,
+                ApprovalRequestState::Approved
+            );
+        }
+
+        // On a request that adds someone else the approver decides as usual.
+        let request = request_adding(&mut txn, "hp_grouped", fx.target).expect("reachable");
+        decide_as(&mut txn, fx.approver, request, approve(), ct).expect("failed to approve");
+        assert_eq!(
+            read_request(&mut txn, request).state,
+            ApprovalRequestState::Approved
+        );
+
+        // A decision of theirs that arrives anyway (as through replication) is dropped.
+        let request = request_adding(&mut txn, "hp_grouped", fx.approver).expect("reachable");
+        add_decision_record(
+            &mut txn,
+            request,
+            &decision_json(
+                fx.approver,
+                ApprovalDecisionAction::Approve,
+                OffsetDateTime::UNIX_EPOCH + ct,
+                &[approvers],
+            ),
+        );
+        assert_eq!(
+            read_request(&mut txn, request).state,
+            ApprovalRequestState::Pending
+        );
+
+        // A request only the approver could approve can never be approved: refused.
+        assert_eq!(
+            request_adding(&mut txn, GATE_POLICY, fx.approver),
+            Err(OperationError::AP0001ApprovalQuorumUnreachable)
+        );
+        assert_eq!(
+            request_adding(&mut txn, GATE_POLICY, team),
+            Err(OperationError::AP0001ApprovalQuorumUnreachable)
+        );
+        request_adding(&mut txn, GATE_POLICY, fx.target).expect("reachable");
+
+        // With escalation: the approver's own slot is filled by a backup approver, never by
+        // them, also not as a member of the backup group.
+        let request = request_adding(&mut txn, "hp_escalating", fx.approver)
+            .expect("reachable through the backup approvers");
+        let ct_escalate = ct + Duration::from_secs(31);
+        assert_eq!(
+            decide_as(&mut txn, fx.approver, request, approve(), ct_escalate),
+            Err(OperationError::AccessDenied)
+        );
+        decide_as(&mut txn, other, request, approve(), ct_escalate).expect("failed to approve");
+        assert_eq!(
+            read_request(&mut txn, request).state,
+            ApprovalRequestState::Pending
+        );
+        decide_as(&mut txn, backup, request, approve(), ct_escalate)
+            .expect("a backup approver fills the open slot");
+        assert_eq!(
+            read_request(&mut txn, request).state,
+            ApprovalRequestState::Approved
+        );
+
+        // An approver whose account the added member manages decides for them.
+        txn.internal_modify_uuid(
+            other,
+            &ModifyList::new_purge_and_set(Attribute::EntryManagedBy, Value::Refer(fx.target)),
+        )
+        .expect("failed to set the manager");
+        let request = request_adding(&mut txn, "hp_grouped", fx.target).expect("reachable");
+        assert_eq!(
+            decide_as(&mut txn, other, request, approve(), ct),
+            Err(OperationError::AccessDenied)
+        );
+        decide_as(&mut txn, fx.approver, request, approve(), ct).expect("failed to approve");
+
+        // Nor do they read a request that adds them as its approver.
+        let adding_self = request_adding(&mut txn, "hp_grouped", fx.approver).expect("reachable");
+        let adding_other = request_adding(&mut txn, "hp_grouped", fx.outsider).expect("reachable");
+        let approver = identity(&mut txn, fx.approver);
+        txn.commit().expect("failed to commit");
+
+        let mut read_txn = server.read().await.unwrap();
+        assert_eq!(
+            read_txn.approval_request_get(&approver, adding_self).err(),
+            Some(OperationError::AccessDenied)
+        );
+        assert!(read_txn
+            .approval_request_get(&approver, adding_other)
+            .is_ok());
     }
 
     /// Kubidm: S1. Disabling a policy, also through break-glass, cancels its open requests,
