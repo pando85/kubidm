@@ -186,7 +186,11 @@ pub async fn whoami(
     get,
     path = "/v1/self/_uat",
     responses(
-        (status = 200, description = "Ok", body=UserAuthToken, content_type=APPLICATION_JSON),
+        (
+            status = 200,
+            description = "The User's authentication token",
+            body = UserAuthToken,
+        ),
         ApiResponseWithout200,
     ),
     security(("token_jwt" = [])),
@@ -3285,6 +3289,22 @@ pub(crate) fn route_setup(state: ServerState) -> Router<ServerState> {
         .route("/v1/schema/classtype/{id}", get(schema_classtype_get_id))
         .route("/v1/self", get(whoami))
         .route("/v1/self/_uat", get(whoami_uat))
+        // .route("/v1/self/_attr/{attr}", get(|| async { "TODO" }))
+        // .route("/v1/self/_credential", get(|| async { "TODO" }))
+        // .route("/v1/self/_credential/{cid}/_lock", get(|| async { "TODO" }))
+        // .route(
+        //     "/v1/self/_radius",
+        //     get(|| async { "TODO" })
+        //         .delete(|| async { "TODO" })
+        //         .post(|| async { "TODO" }),
+        // )
+        // .route("/v1/self/_radius/_config", post(|| async { "TODO" }))
+        // .route("/v1/self/_radius/_config/{token}", get(|| async { "TODO" }))
+        // .route(
+        //     "/v1/self/_radius/_config/{token}/apple",
+        //     get(|| async { "TODO" }),
+        // )
+        // Applinks are the list of apps this account can access.
         .route("/v1/self/_applinks", get(applinks_get))
         .route("/v1/person", get(person_get).post(person_post))
         .route("/v1/person/_search/{id}", get(person_search_id))

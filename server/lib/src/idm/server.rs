@@ -10,7 +10,7 @@ use crate::{
         application::{
             LdapApplications, LdapApplicationsReadTransaction, LdapApplicationsWriteTransaction,
         },
-        authentication::{AuthState, PreValidatedTokenStatus},
+        authentication::{AuthState, PreValidationStatus},
         authsession::{AuthSession, AuthSessionData},
         credupdatesession::CredentialUpdateSessionMutex,
         delayed::{
@@ -51,6 +51,7 @@ use kubidm_proto::{
     },
     v1::{UnixGroupToken, UnixUserToken},
 };
+use kubidmd_lib_bindings::session::{AuthenticatedSessionMetadata, PrivilegesActive};
 use rand::prelude::*;
 use std::{convert::TryFrom, sync::Arc, time::Duration};
 use time::OffsetDateTime;
@@ -479,33 +480,31 @@ pub trait IdmServerTransaction<'a> {
         // for the web-ui where operations will make a number of api calls, and we don't
         // want to do redundant work.
         match pre_validated_token {
-            PreValidatedTokenStatus::Valid(uat) => self.process_uat_to_identity(&uat, ct, source),
-            PreValidatedTokenStatus::SessionExpired => Err(OperationError::SessionExpired),
-            PreValidatedTokenStatus::NotAuthenticated | PreValidatedTokenStatus::None => {
-                // Verify the credential details.
-                //
-                // TODO: Currently pre-validation only applies to UAT, not certificate
-                // or api token flows. These will incorrectly set the pre-validation
-                // to NotAuthenticated. It's a larger refactor to correct that.
-                match (client_cert, bearer_token_jws) {
-                    (Some(client_cert_info), _) => {
-                        self.client_certificate_to_identity(&client_cert_info, ct, source)
-                    }
-                    (None, Some(token)) => {
-                        match self.validate_and_parse_token_to_identity_token(&token, ct)? {
-                            Token::UserAuthToken(uat) => {
-                                self.process_uat_to_identity(&uat, ct, source)
-                            }
-                            Token::ApiToken(apit, entry) => {
-                                self.process_apit_to_identity(&apit, source, entry, ct)
-                            }
-                        }
-                    }
-                    (None, None) => {
-                        debug!("No client certificate or bearer tokens were supplied");
-                        Err(OperationError::NotAuthenticated)
+            PreValidationStatus::Valid { uat, .. } => {
+                return self.process_uat_to_identity(&uat, ct, source)
+            }
+            PreValidationStatus::SessionExpired => return Err(OperationError::SessionExpired),
+            // PreValidationStatus::NotAuthenticated => return Err(OperationError::NotAuthenticated),
+            PreValidationStatus::NotAuthenticated | PreValidationStatus::None => {
+                // Fall through and verify the credential details.
+            }
+        }
+
+        match (client_cert, bearer_token_jws) {
+            (Some(client_cert_info), _) => {
+                self.client_certificate_to_identity(&client_cert_info, ct, source)
+            }
+            (None, Some(token)) => {
+                match self.validate_and_parse_token_to_identity_token(&token, ct)? {
+                    Token::UserAuthToken(uat) => self.process_uat_to_identity(&uat, ct, source),
+                    Token::ApiToken(apit, entry) => {
+                        self.process_apit_to_identity(&apit, source, entry, ct)
                     }
                 }
+            }
+            (None, None) => {
+                debug!("No client certificate or bearer tokens were supplied");
+                Err(OperationError::NotAuthenticated)
             }
         }
     }
@@ -521,15 +520,73 @@ pub trait IdmServerTransaction<'a> {
         client_auth_info: &mut ClientAuthInfo,
         ct: Duration,
     ) -> Result<(), OperationError> {
-        let (result, status) = match self.validate_client_auth_info_to_uat(client_auth_info, ct) {
-            Ok(uat) => (Ok(()), PreValidatedTokenStatus::Valid(Box::new(uat))),
+        // If there is a pre-validated UAT, use that.
+        match &client_auth_info.pre_validated_token {
+            // Pre-validation is already completed
+            PreValidationStatus::Valid { .. } => return Ok(()),
+            // Pre-validation already told us the session is expired.
+            PreValidationStatus::SessionExpired => return Err(OperationError::SessionExpired),
+            PreValidationStatus::NotAuthenticated => return Err(OperationError::NotAuthenticated),
+            PreValidationStatus::None => {}
+        };
+
+        let uat_result = match (
+            client_auth_info.client_cert.as_ref(),
+            client_auth_info.bearer_token_jws(),
+        ) {
+            (Some(client_cert_info), _) => {
+                self.client_certificate_to_user_auth_token(client_cert_info, ct)
+            }
+            (None, Some(token)) => {
+                match self.validate_and_parse_token_to_identity_token(token, ct)? {
+                    Token::UserAuthToken(uat) => Ok(uat),
+                    Token::ApiToken(_apit, _entry) => {
+                        debug!("Unable to process non user auth token");
+                        Err(OperationError::NotAuthenticated)
+                    }
+                }
+            }
+            (None, None) => {
+                debug!("No client certificate or bearer tokens were supplied");
+                Err(OperationError::NotAuthenticated)
+            }
+        };
+
+        let (result, status) = match uat_result {
+            Ok(uat) => {
+                // For now get it from session_info, as UAT is getting phased out.
+                let odt_ct = OffsetDateTime::UNIX_EPOCH + ct;
+                let privileges = match uat.purpose {
+                    UatPurpose::ReadWrite { expiry: Some(exp) } if odt_ct < exp => {
+                        PrivilegesActive::True
+                    }
+                    // The privileges have expired, or are not yet activated on this session.
+                    UatPurpose::ReadWrite { expiry: Some(_) }
+                    | UatPurpose::ReadWrite { expiry: None } => PrivilegesActive::ReauthRequired,
+                    UatPurpose::ReadOnly => PrivilegesActive::False,
+                };
+
+                let session_info = AuthenticatedSessionMetadata {
+                    session_id: uat.session_id,
+                    uuid: uat.uuid,
+                    spn: uat.spn.clone(),
+                    ui_hints: uat.ui_hints.clone(),
+                    privileges,
+                };
+
+                (
+                    Ok(()),
+                    PreValidationStatus::Valid {
+                        uat: Box::new(uat),
+                        session_info: Box::new(session_info),
+                    },
+                )
+            }
             Err(OperationError::NotAuthenticated) => {
-                (Ok(()), PreValidatedTokenStatus::NotAuthenticated)
+                (Ok(()), PreValidationStatus::NotAuthenticated)
             }
-            Err(OperationError::SessionExpired) => {
-                (Ok(()), PreValidatedTokenStatus::SessionExpired)
-            }
-            Err(err) => (Err(err), PreValidatedTokenStatus::None),
+            Err(OperationError::SessionExpired) => (Ok(()), PreValidationStatus::SessionExpired),
+            Err(err) => (Err(err), PreValidationStatus::None),
         };
 
         client_auth_info.set_pre_validated_uat(status);

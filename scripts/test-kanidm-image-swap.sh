@@ -500,8 +500,24 @@ start_swapped() {
 # ----------------------------------------------------------------------------
 # Capture functions: used both for baselines and for post-swap verification
 # ----------------------------------------------------------------------------
+# Builtin groups created by a domain-level migration past Kanidm 1.12 whose
+# create-once members make every person an (indirect) member. The swapped
+# server legitimately adds them to memberof, so they are dropped from both the
+# baseline and the post-swap captures. Direct memberships are still compared
+# verbatim. Keep in sync with member_create_once in server/lib/src/migration_data.
+#   idm_people_self_display_name_write: DL 1.13 (upstream b189bcf9), member
+#     idm_people_self_name_write, which contains idm_all_persons.
+MIGRATION_MEMBEROF_GROUPS=(idm_people_self_display_name_write)
+MIGRATION_MEMBEROF_JSON="$(printf '%s\n' "${MIGRATION_MEMBEROF_GROUPS[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')"
+MIGRATION_MEMBEROF_RE="^memberof: spn=($(
+    IFS='|'
+    echo "${MIGRATION_MEMBEROF_GROUPS[*]}"
+))@"
+
+# shellcheck disable=SC2016 # $migration_groups is a jq variable
 fp_person='.attrs | {uuid: .uuid[0], name, spn, displayname, gidnumber, loginshell, ssh_publickey, unix_password,
-  memberof: ((.memberof // []) | sort), directmemberof: ((.directmemberof // []) | sort)}'
+  memberof: ((.memberof // []) | map(select((split("@")[0]) as $g | ($migration_groups | index($g)) == null)) | sort),
+  directmemberof: ((.directmemberof // []) | sort)}'
 fp_group='.attrs | {uuid: .uuid[0], name, spn, gidnumber, member: ((.member // []) | sort), memberof: ((.memberof // []) | sort)}'
 fp_svc='.attrs | {uuid: .uuid[0], name, spn, displayname, memberof: ((.memberof // []) | sort)}'
 fp_oauth2='.attrs | {uuid: .uuid[0], name, spn, displayname, oauth2_rs_origin_landing, oauth2_strict_redirect_uri,
@@ -512,7 +528,8 @@ capture_entries() {
     # capture_entries <out-dir>
     local out="$1"
     mkdir -p "${out}"
-    uadm person get "${DEMO_USER}" -o json | jq -S "${fp_person}" >"${out}/person.json"
+    uadm person get "${DEMO_USER}" -o json |
+        jq -S --argjson migration_groups "${MIGRATION_MEMBEROF_JSON}" "${fp_person}" >"${out}/person.json"
     uadm group get "${DEMO_GROUP}" -o json | jq -S "${fp_group}" >"${out}/group.json"
     uadm group get "${RADIUS_GROUP}" -o json | jq -S "${fp_group}" >"${out}/radius-group.json"
     uadm service-account get "${DEMO_SVC}" -o json | jq -S "${fp_svc}" >"${out}/service-account.json"
@@ -553,10 +570,11 @@ capture_ldap() {
     local out="$1"
     mkdir -p "${out}"
     ldap_client ldapsearch -LLL -o ldif-wrap=no -H "${LDAP_URI}" -x -b "${BASE_DN}" "(name=${DEMO_USER})" |
-        LC_ALL=C sort >"${out}/ldap-anonymous.ldif"
+        { grep -Ev "${MIGRATION_MEMBEROF_RE}" || true; } | LC_ALL=C sort >"${out}/ldap-anonymous.ldif"
     ldap_client ldapsearch -LLL -o ldif-wrap=no -H "${LDAP_URI}" -x \
         -D "name=${DEMO_USER},${BASE_DN}" -w "${DEMO_UNIX_PW}" -b "${BASE_DN}" "(name=${DEMO_USER})" \
-        uid uidNumber gidNumber entryUUID memberOf sshPublicKey loginShell | LC_ALL=C sort >"${out}/ldap-bind.ldif"
+        uid uidNumber gidNumber entryUUID memberOf sshPublicKey loginShell |
+        { grep -Ev "${MIGRATION_MEMBEROF_RE}" || true; } | LC_ALL=C sort >"${out}/ldap-bind.ldif"
     grep -q "^entryuuid: " "${out}/ldap-bind.ldif"
     grep -q "^uid: ${DEMO_USER}$" "${out}/ldap-bind.ldif"
 }

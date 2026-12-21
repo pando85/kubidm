@@ -1015,6 +1015,8 @@ pub(crate) mod sealed {
                     SyntaxType::Message => Err(OperationError::InvalidAttribute("Message values can not be supplied through modification".to_string())),
                     SyntaxType::UuidN => Err(OperationError::InvalidAttribute("Uuid-Set values can not be supplied through modification".to_string())),
                     SyntaxType::TimeBoundedMember => Err(OperationError::InvalidAttribute("TimeBoundedMember values can not be supplied through modification".to_string())),
+
+                    SyntaxType::AsymmetricAlg => Err(OperationError::InvalidAttribute("Asymmetric algorithm values can not be supplied through modification".to_string())),
                 }
                 }
                 None => {
@@ -1042,7 +1044,8 @@ pub(crate) mod sealed {
                         SyntaxType::Utf8StringInsensitive
                         | SyntaxType::Utf8StringInsensitiveN
                         | SyntaxType::JwsKeyEs256
-                        | SyntaxType::JwsKeyRs256 => Ok(PartialValue::new_iutf8(value)),
+                        | SyntaxType::JwsKeyRs256
+                        | SyntaxType::AsymmetricAlg => Ok(PartialValue::new_iutf8(value)),
                         SyntaxType::Utf8StringInameN | SyntaxType::Utf8StringIname => {
                             Ok(PartialValue::new_iname(value))
                         }

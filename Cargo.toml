@@ -47,6 +47,7 @@ members = [
     "libs/sketching",
     "libs/templating",
     "libs/users",
+    "libs/utils",
 ]
 
 exclude = [
@@ -140,6 +141,7 @@ codegen-units = 256
 [workspace.dependencies]
 kubidmd_core = { path = "./server/core", version = "=1.13.0-dev" }
 kubidmd_lib = { path = "./server/lib", version = "=1.13.0-dev" }
+kubidmd_lib_bindings = { path = "./server/bindings", version = "=1.13.0-dev" }
 kubidmd_lib_macros = { path = "./server/lib-macros", version = "=1.13.0-dev" }
 kubidmd_testkit = { path = "./server/testkit", version = "=1.13.0-dev" }
 kubidm_build_profiles = { path = "./libs/profiles", version = "=1.13.0-dev" }
@@ -149,6 +151,7 @@ kubidm_lib_file_permissions = { path = "./libs/file_permissions", version = "=1.
 kubidm_legacy_env = { path = "./libs/legacy_env", version = "=1.13.0-dev" }
 kubidm_proto = { path = "./proto", version = "=1.13.0-dev" }
 kubidm_utils_users = { path = "./libs/users", version = "=1.13.0-dev" }
+kubidm_utils = { path = "./libs/utils", version = "=1.13.0-dev" }
 nss_sparkle_common = { path = "./unix_integration/nss_sparkle_common", version = "=1.13.0-dev" }
 pam_sparkle_common = { path = "./unix_integration/pam_sparkle_common", version = "=1.13.0-dev" }
 rlm_kanidm_shared = { path = "./rlm_kanidm/shared", version = "=1.13.0-dev" }
