@@ -4656,6 +4656,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kubidm_utils"
+version = "1.13.0-dev"
+
+[[package]]
 name = "kubidm_utils_users"
 version = "1.13.0-dev"
 dependencies = [
@@ -4697,6 +4701,7 @@ dependencies = [
  "kubidm_proto",
  "kubidm_utils_users",
  "kubidmd_lib",
+ "kubidmd_lib_bindings",
  "ldap3_proto",
  "libc",
  "opentelemetry",
@@ -4757,6 +4762,7 @@ dependencies = [
  "kubidm_build_profiles",
  "kubidm_lib_crypto",
  "kubidm_proto",
+ "kubidmd_lib_bindings",
  "kubidmd_lib_macros",
  "ldap3_proto",
  "lodepng",
@@ -4791,6 +4797,14 @@ dependencies = [
  "webauthn-rs-core",
  "whoami",
  "zxcvbn",
+]
+
+[[package]]
+name = "kubidmd_lib_bindings"
+version = "1.13.0-dev"
+dependencies = [
+ "kubidm_proto",
+ "uuid",
 ]
 
 [[package]]
@@ -7510,6 +7524,7 @@ dependencies = [
  "kubidm_lib_crypto",
  "kubidm_lib_file_permissions",
  "kubidm_proto",
+ "kubidm_utils",
  "kubidm_utils_users",
  "kubidmd_core",
  "kubidmd_testkit",
@@ -7545,6 +7560,7 @@ dependencies = [
  "kubidm_build_profiles",
  "kubidm_legacy_env",
  "kubidm_proto",
+ "kubidm_utils",
  "kubidm_utils_users",
  "selinux",
  "serde",

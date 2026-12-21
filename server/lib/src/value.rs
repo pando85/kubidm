@@ -351,6 +351,7 @@ pub enum SyntaxType {
     // Kubidm-only persisted syntax IDs start in the high half of u16.
     // Never renumber upstream variants to make room for fork extensions.
     TimeBoundedMember = 32768,
+    AsymmetricAlg = 52,
 }
 
 impl TryFrom<&str> for SyntaxType {
@@ -414,6 +415,8 @@ impl TryFrom<&str> for SyntaxType {
             "UTF8STRING_INAME_MULTI" => Ok(SyntaxType::Utf8StringInameN),
             "URL_MULTI" => Ok(SyntaxType::UrlN),
 
+            "ASYMMETRIC_ALG" => Ok(SyntaxType::AsymmetricAlg),
+
             _ => Err(()),
         }
     }
@@ -476,6 +479,8 @@ impl fmt::Display for SyntaxType {
             SyntaxType::ReferenceUuidN => "REFERENCE_UUID_MULTI",
             SyntaxType::Utf8StringInameN => "UTF8STRING_INAME_MULTI",
             SyntaxType::UrlN => "URL_MULTI",
+
+            SyntaxType::AsymmetricAlg => "ASYMMETRIC_ALG",
         })
     }
 }
@@ -533,28 +538,29 @@ impl SyntaxType {
             SyntaxType::OauthClaimMap => &[IndexType::Equality],
             SyntaxType::ApplicationPassword => &[IndexType::Equality],
             SyntaxType::Sha256 => &[IndexType::Equality],
-            SyntaxType::SecretUtf8String => &[],
-            SyntaxType::UrlN => &[],
-            SyntaxType::Url => &[],
-            SyntaxType::OauthScope => &[],
-            SyntaxType::PrivateBinary => &[],
-            SyntaxType::JwsKeyEs256 => &[],
-            SyntaxType::JwsKeyRs256 => &[],
-            SyntaxType::UiHint => &[],
-            SyntaxType::TotpSecret => &[],
-            SyntaxType::AuditLogString => &[],
-            SyntaxType::EcKeyPrivate => &[],
-            SyntaxType::Image => &[],
-            SyntaxType::CredentialType => &[],
-            SyntaxType::WebauthnAttestationCaList => &[],
-            SyntaxType::KeyInternal => &[],
-            SyntaxType::HexString => &[],
-            SyntaxType::Certificate => &[],
-            SyntaxType::SyntaxId => &[],
-            SyntaxType::IndexId => &[],
-            SyntaxType::JsonFilter => &[],
-            SyntaxType::Json => &[],
-            SyntaxType::Message => &[],
+            SyntaxType::SecretUtf8String
+            | SyntaxType::UrlN
+            | SyntaxType::Url
+            | SyntaxType::OauthScope
+            | SyntaxType::PrivateBinary
+            | SyntaxType::JwsKeyEs256
+            | SyntaxType::JwsKeyRs256
+            | SyntaxType::UiHint
+            | SyntaxType::TotpSecret
+            | SyntaxType::AuditLogString
+            | SyntaxType::EcKeyPrivate
+            | SyntaxType::Image
+            | SyntaxType::CredentialType
+            | SyntaxType::WebauthnAttestationCaList
+            | SyntaxType::KeyInternal
+            | SyntaxType::HexString
+            | SyntaxType::Certificate
+            | SyntaxType::SyntaxId
+            | SyntaxType::IndexId
+            | SyntaxType::JsonFilter
+            | SyntaxType::Json
+            | SyntaxType::Message
+            | SyntaxType::AsymmetricAlg => &[],
             SyntaxType::TimeBoundedMember => &[IndexType::Equality, IndexType::Presence],
         }
     }

@@ -10,10 +10,11 @@
 #[cfg(all(target_family = "unix", feature = "selinux"))]
 use crate::selinux_util;
 use crate::{constants::*, legacy, unix_passwd::UnixIntegrationError};
+use kubidm_utils::read_secrets_file;
 use serde::Deserialize;
 use std::{
     fmt::{Display, Formatter},
-    fs::{read_to_string, File},
+    fs::File,
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
@@ -214,7 +215,7 @@ struct ConfigV2 {
     gid_attr_map: Option<String>,
     selinux: Option<bool>,
 
-    hsm_pin_path: Option<String>,
+    hsm_pin_path: Option<PathBuf>,
     hsm_type: Option<String>,
     tpm_tcti_name: Option<String>,
 
@@ -261,7 +262,7 @@ struct ConfigInt {
     #[serde(default)]
     allow_local_account_override: Vec<String>,
 
-    hsm_pin_path: Option<String>,
+    hsm_pin_path: Option<PathBuf>,
     hsm_type: Option<String>,
     tpm_tcti_name: Option<String>,
 
@@ -314,7 +315,7 @@ pub struct UnixdConfig {
     pub gid_attr_map: UidAttr,
     pub selinux: bool,
     pub hsm_type: HsmType,
-    pub hsm_pin_path: String,
+    pub hsm_pin_path: PathBuf,
     pub tpm_tcti_name: String,
     pub kubidm_config: Option<KubidmConfig>,
 }
@@ -384,6 +385,8 @@ impl UnixdConfig {
             Ok(val) => val,
             Err(_) => DEFAULT_HSM_PIN_PATH.into(),
         };
+
+        let hsm_pin_path = PathBuf::from(hsm_pin_path);
 
         UnixdConfig {
             cache_db_path,
@@ -466,11 +469,13 @@ impl UnixdConfig {
     /// continue with an existing upstream Kanidm cache database (and its HSM pin)
     /// so that cached credentials and machine keys keep working.
     pub fn apply_legacy_state_paths(self) -> Self {
-        let (cache_db_path, hsm_pin_path) =
-            legacy::select_default_state_paths(&self.cache_db_path, &self.hsm_pin_path);
+        let (cache_db_path, hsm_pin_path) = legacy::select_default_state_paths(
+            &self.cache_db_path,
+            self.hsm_pin_path.to_str().unwrap_or_default(),
+        );
         UnixdConfig {
             cache_db_path,
-            hsm_pin_path,
+            hsm_pin_path: PathBuf::from(hsm_pin_path),
             ..self
         }
     }
@@ -599,27 +604,15 @@ impl UnixdConfig {
                 .unwrap_or(service_account_token_path_env);
 
             let service_account_token = if service_account_token_path.exists() {
-                let token_string = read_to_string(&service_account_token_path).map_err(|err| {
-                    error!(
-                        ?err,
-                        "Unable to open and read service account token file '{}'",
-                        service_account_token_path.display()
-                    );
-                    UnixIntegrationError
-                })?;
-
                 let token_string =
-                    token_string
-                        .lines()
-                        .next()
-                        .map(String::from)
-                        .ok_or_else(|| {
-                            error!(
-                                "Service account token file '{}' does not contain an api token",
-                                service_account_token_path.display()
-                            );
-                            UnixIntegrationError
-                        })?;
+                    read_secrets_file(&service_account_token_path).map_err(|err| {
+                        error!(
+                            ?err,
+                            "Unable to open and read service account token file '{}'",
+                            service_account_token_path.display()
+                        );
+                        UnixIntegrationError
+                    })?;
 
                 Some(token_string)
             } else {

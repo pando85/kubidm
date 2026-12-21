@@ -39,6 +39,7 @@ kubidm_proto = { workspace = true }
 kanidm-hsm-crypto = { workspace = true }
 kubidm_lib_crypto = { workspace = true }
 kubidm_lib_file_permissions = { workspace = true }
+kubidm_utils = { workspace = true }
 sparkle_unix_common = { workspace = true }
 notify-debouncer-full = { workspace = true }
 rand = { workspace = true }

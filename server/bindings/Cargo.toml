@@ -1,0 +1,19 @@
+[package]
+name = "kubidmd_lib_bindings"
+description = "Kubidm Server Internal Crate Bindings"
+documentation = "https://docs.rs/kubidm/latest/kubidm/"
+
+version = { workspace = true }
+authors = { workspace = true }
+rust-version = { workspace = true }
+edition = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+
+[lib]
+test = true
+doctest = false
+
+[dependencies]
+uuid = { workspace = true }
+kubidm_proto = { workspace = true }

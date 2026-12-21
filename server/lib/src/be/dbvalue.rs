@@ -917,6 +917,8 @@ pub enum DbValueSetV2 {
     // Fork-only storage tags use an explicit namespace; upstream tags are canonical.
     #[serde(rename = "KUBIDM_TB")]
     TimeBoundedMember(Vec<DbValueTimeBoundedMemberV1>),
+    #[serde(rename = "AA")]
+    AsymmetricAlg(i32),
 }
 
 impl DbValueSetV2 {
@@ -980,7 +982,8 @@ impl DbValueSetV2 {
             | DbValueSetV2::UrlSingle(_)
             | DbValueSetV2::UuidSingle(_)
             | DbValueSetV2::Json(_)
-            | DbValueSetV2::Message(_) => 1,
+            | DbValueSetV2::Message(_)
+            | DbValueSetV2::AsymmetricAlg(_) => 1,
         }
     }
 

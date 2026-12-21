@@ -52,6 +52,7 @@ hyper-util = { workspace = true }
 kubidm_proto = { workspace = true }
 kubidm_utils_users = { workspace = true }
 kubidmd_lib = { workspace = true }
+kubidmd_lib_bindings = { workspace = true }
 kubidm_lib_crypto = { workspace = true }
 kubidm_lib_file_permissions = { workspace = true }
 ldap3_proto = { workspace = true }
