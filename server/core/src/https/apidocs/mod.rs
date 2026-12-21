@@ -119,6 +119,7 @@ impl Modify for SecurityAddon {
 
         super::v1::schema_get,
         super::v1::whoami,
+        super::v1::whoami_uat,
         super::v1::applinks_get,
         super::v1::schema_attributetype_get,
         super::v1::schema_attributetype_get_id,
