@@ -1382,8 +1382,9 @@ impl AccessControls {
 }
 
 /// Kubidm: assert that no access control profile is skipped, and that every built-in
-/// profile (of the latest migrations, and any other profile stored in the system uuid
-/// range) is stored, enabled and loaded as every kind it has.
+/// profile (of the migrations for the database's current domain level, plus the fork's
+/// extension profiles, and any other profile stored in the system uuid range) is stored,
+/// enabled and loaded as every kind it has.
 #[cfg(test)]
 pub(crate) fn assert_builtin_acps_all_loaded(
     qs_write: &mut crate::server::QueryServerWriteTransaction<'_>,
@@ -1394,13 +1395,20 @@ pub(crate) fn assert_builtin_acps_all_loaded(
         &SkippedAcps::new()
     );
 
-    // The built-in profiles of the migrations ...
-    let mut builtin: BTreeSet<Uuid> =
-        crate::migration_data::latest::phase_7_builtin_access_control_profiles()
-            .into_iter()
-            .chain(crate::migration_data::dl14::kubidm_builtin_access_control_profiles())
-            .map(|entry| entry.get_uuid().expect("builtin acp uuid"))
-            .collect();
+    // The built-in profiles of the migrations for this database's domain level ... A
+    // database that stopped below the target level does not have the profiles upstream
+    // introduces at the higher levels (for example IDM_ACP_SELF_DISPLAY_NAME_WRITE is a
+    // 1.13 profile), so it is checked against its own level's migration data instead of
+    // the latest.
+    let mut builtin: BTreeSet<Uuid> = match qs_write.get_domain_version() {
+        DOMAIN_LEVEL_1_12 => {
+            crate::migration_data::dl_1_12::phase_7_builtin_access_control_profiles().into_iter()
+        }
+        _ => crate::migration_data::latest::phase_7_builtin_access_control_profiles().into_iter(),
+    }
+    .chain(crate::migration_data::dl14::kubidm_builtin_access_control_profiles())
+    .map(|entry| entry.get_uuid().expect("builtin acp uuid"))
+    .collect();
     for uuid in builtin.iter() {
         assert!(*uuid < DYNAMIC_RANGE_MINIMUM_UUID, "{uuid}");
     }
