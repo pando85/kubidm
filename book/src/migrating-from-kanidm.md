@@ -215,6 +215,7 @@ kanidm-unix status
 | Python SDK       | The package is `kubidm`; `import kanidm` is a compatibility shim                          |
 | Versioning       | `MAJOR.MINOR` follows the upstream storage series, `PATCH` is Kubidm's own                |
 | Built-in entries | Kubidm adds its own built-in groups and access controls (for example, approval admins)    |
+| Memberships      | People join `idm_people_self_display_name_write` (upstream 1.13 migration)                |
 | Web UI           | Kubidm branding                                                                           |
 
 The legacy names are supported permanently. You do not need to rename anything.
