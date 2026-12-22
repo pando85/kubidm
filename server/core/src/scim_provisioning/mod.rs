@@ -30,7 +30,7 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use self::client::{ScimClient, ScimClientError, ScimResourceType, PASS_TIMEOUT};
+use self::client::{ScimClient, ScimClientError, ScimResourceType, TOTAL_TIMEOUT};
 use self::metrics::ScimProvisioningMetrics;
 use crate::actors::{QueryServerReadV1, QueryServerWriteV1};
 use crate::CoreAction;
@@ -50,6 +50,10 @@ use kubidmd_lib::server::scim_provisioning::{
 
 /// How often the replication cursor is checked.
 const TICK: Duration = Duration::from_secs(1);
+/// How long the operations of one pass over a target may take. The targets are served one
+/// after the other, so one with much to apply must not hold the others back. The next pass
+/// goes on where a pass that is cut short stopped.
+const OPERATIONS_TIMEOUT: Duration = Duration::from_secs(600);
 const BACKOFF_MIN: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(300);
 /// The longest `Retry-After` honoured.
@@ -133,6 +137,40 @@ impl TargetRuntime {
         self.retry_at = None;
         self.backoff = BACKOFF_MIN;
     }
+
+    /// Record the outcome of the pass started at `now`, and when the next one is due.
+    fn finished(
+        &mut self,
+        target: &ScimTargetConfig,
+        outcome: &PassOutcome,
+        full: bool,
+        now: Duration,
+    ) {
+        match &outcome.error {
+            // Cut short, the target did not fail. The snapshot is complete: it was listed if
+            // this was a full reconcile, and has what was applied since. Go on from it, once
+            // the other targets had their turn.
+            Some(_) if outcome.cut_short => {
+                self.succeeded();
+                self.retry_at = Some(now + TICK);
+            }
+            Some(err) => {
+                self.failed(now, err);
+                return;
+            }
+            None => {
+                self.succeeded();
+                // Something was left (a member without a target id yet): go again.
+                if outcome.pending > 0 && !target.dry_run {
+                    self.retry_at = Some(now + TICK);
+                }
+            }
+        }
+        if full {
+            self.reconciled_at = Some(now);
+            self.reconcile_request = target.reconcile_request;
+        }
+    }
 }
 
 /// The outcome of a pass over a target.
@@ -140,6 +178,8 @@ struct PassOutcome {
     applied: usize,
     pending: usize,
     error: Option<ScimClientError>,
+    /// The error is only that there was no time left for the pending operations.
+    cut_short: bool,
     /// The operations applied, by kind.
     applied_by_kind: BTreeMap<&'static str, usize>,
 }
@@ -154,6 +194,7 @@ impl PassOutcome {
             applied: applied_by_kind.values().sum(),
             pending,
             error: Some(error),
+            cut_short: false,
             applied_by_kind,
         }
     }
@@ -346,6 +387,7 @@ impl ScimProvisioningEngine {
                 applied: 0,
                 pending: 0,
                 error: None,
+                cut_short: false,
                 applied_by_kind: BTreeMap::new(),
             };
         };
@@ -353,29 +395,24 @@ impl ScimProvisioningEngine {
         runtime.cursor = Some(cursor.clone());
         runtime.next_boundary = desired.next_boundary;
 
-        let outcome = run_pass(target, desired, runtime, full, &self.metrics).await;
-        match &outcome.error {
-            None => {
-                runtime.succeeded();
-                if full {
-                    runtime.reconciled_at = Some(now);
-                    runtime.reconcile_request = target.reconcile_request;
-                }
-                // Something was left (a member without a target id yet): go again.
-                if outcome.pending > 0 && !target.dry_run {
-                    runtime.retry_at = Some(now + TICK);
-                }
-            }
-            Some(err) => {
-                warn!(
-                    target = %target.name,
-                    error = %err,
-                    pending = outcome.pending,
-                    "Outbound SCIM provisioning failed"
-                );
-                runtime.failed(now, err);
-            }
+        let outcome = run_pass(
+            target,
+            desired,
+            runtime,
+            full,
+            OPERATIONS_TIMEOUT,
+            &self.metrics,
+        )
+        .await;
+        if let Some(err) = &outcome.error {
+            warn!(
+                target = %target.name,
+                error = %err,
+                pending = outcome.pending,
+                "Outbound SCIM provisioning failed"
+            );
         }
+        runtime.finished(target, &outcome, full, now);
         self.metrics.pass(
             &target.name,
             outcome.error.is_none().then_some(now),
@@ -496,12 +533,16 @@ fn audit_event(
 }
 
 /// Bring one target up to date: list what it holds for a full reconcile, then apply the
-/// plan in order, stopping at the first failure.
+/// plan in order, stopping at the first failure, or when `operations_timeout` leaves no time
+/// for another request. The listing does not count: cut short, it would have to start over,
+/// and a slow target would never be reconciled. A request that was started is never cut
+/// short: what it did would go unrecorded.
 async fn run_pass(
     target: &ScimTargetConfig,
     desired: &ScimDesiredState,
     runtime: &mut TargetRuntime,
     full: bool,
+    operations_timeout: Duration,
     metrics: &ScimProvisioningMetrics,
 ) -> PassOutcome {
     let failed = |error: ScimClientError, pending: usize| {
@@ -517,7 +558,7 @@ async fn run_pass(
             0,
         );
     };
-    let client = match ScimClient::new(&target.url, token, Instant::now() + PASS_TIMEOUT) {
+    let client = match ScimClient::new(&target.url, token) {
         Ok(client) => client,
         Err(err) => return failed(err, 0),
     };
@@ -553,12 +594,28 @@ async fn run_pass(
             applied: 0,
             pending: ops.len(),
             error: None,
+            cut_short: false,
             applied_by_kind: BTreeMap::new(),
         };
     }
 
     let mut applied_by_kind: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let start = Instant::now();
     for (index, op) in ops.iter().enumerate() {
+        if start.elapsed() + TOTAL_TIMEOUT > operations_timeout {
+            return PassOutcome {
+                cut_short: true,
+                ..PassOutcome::failed(
+                    applied_by_kind,
+                    ops.len() - index,
+                    ScimClientError {
+                        status: None,
+                        retry_after: None,
+                        message: "the target is too slow: the run was cut short".to_string(),
+                    },
+                )
+            };
+        }
         match execute(&client, &mut runtime.snapshot, op).await {
             Ok(()) => {
                 *applied_by_kind.entry(op.kind()).or_default() += 1;
@@ -575,6 +632,7 @@ async fn run_pass(
         applied: applied_by_kind.values().sum(),
         pending: plan(desired, &runtime.snapshot, target.deprovision_delete).len(),
         error: None,
+        cut_short: false,
         applied_by_kind,
     }
 }
@@ -894,6 +952,7 @@ mod tests {
             applied: 0,
             pending: 0,
             error: None,
+            cut_short: false,
             applied_by_kind: BTreeMap::new(),
         };
         assert!(audit_event(&target, &idle, true, now).is_none());
@@ -902,6 +961,7 @@ mod tests {
             applied: 3,
             pending: 0,
             error: None,
+            cut_short: false,
             applied_by_kind: BTreeMap::from([("create_user", 2), ("patch_group_members", 1)]),
         };
         let event = audit_event(&target, &changed, false, now).expect("event");
@@ -952,6 +1012,119 @@ mod tests {
     fn member_path_escapes() {
         assert_eq!(member_path("abc"), "members[value eq \"abc\"]");
         assert_eq!(member_path("a\"b\\"), "members[value eq \"a\\\"b\\\\\"]");
+    }
+
+    /// The users a mock target holds, and how often it was listed.
+    #[derive(Default)]
+    struct SlowTarget {
+        users: Vec<serde_json::Value>,
+        user_listings: usize,
+    }
+
+    /// A target that is slow to list, slower than the time left for operations, and slow to
+    /// create.
+    async fn slow_target() -> (url::Url, Arc<std::sync::Mutex<SlowTarget>>) {
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use axum::Json;
+
+        let held = Arc::new(std::sync::Mutex::new(SlowTarget::default()));
+        let (listed, created) = (held.clone(), held.clone());
+        let list_users = move || async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut held = listed.lock().expect("lock");
+            held.user_listings += 1;
+            Json(serde_json::json!({
+                "totalResults": held.users.len(),
+                "Resources": held.users.clone(),
+            }))
+        };
+        let create_user = move |body: String| async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut user: serde_json::Value = serde_json::from_str(&body).expect("json");
+            let mut held = created.lock().expect("lock");
+            user["id"] = format!("id-{}", held.users.len()).into();
+            held.users.push(user.clone());
+            (StatusCode::CREATED, Json(user))
+        };
+        let app = axum::Router::new()
+            .route("/Users", get(list_users).post(create_user))
+            .route(
+                "/Groups",
+                get(|| async { Json(serde_json::json!({"totalResults": 0, "Resources": []})) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let url = url::Url::parse(&format!("http://{addr}/")).expect("url");
+        (url, held)
+    }
+
+    #[tokio::test]
+    async fn a_pass_cut_short_resumes_and_finishes() {
+        const USERS: usize = 6;
+        let (url, held) = slow_target().await;
+        let target = ScimTargetConfig {
+            url,
+            bearer_token: Some(
+                kubidmd_lib::server::scim_provisioning::ScimBearerToken::new("tok".to_string()),
+            ),
+            ..test_target()
+        };
+        let desired = ScimDesiredState {
+            users: (0..USERS)
+                .map(|index| {
+                    let state = ScimUserState {
+                        user_name: format!("user{index}"),
+                        display_name: None,
+                        emails: Vec::new(),
+                        active: true,
+                    };
+                    (Uuid::new_v4(), state)
+                })
+                .collect(),
+            groups: BTreeMap::new(),
+            next_boundary: None,
+        };
+        let metrics = ScimProvisioningMetrics::default();
+        let mut runtime = TargetRuntime::new(ScimTargetSnapshot::default());
+        // Time for some of the operations, and for less than the listing takes.
+        let timeout = TOTAL_TIMEOUT + Duration::from_millis(250);
+
+        let mut now = Duration::from_secs(1000);
+        let mut applied = 0;
+        let mut passes = 0;
+        loop {
+            passes += 1;
+            let full = runtime.full_reconcile_due(&target, now);
+            assert_eq!(full, passes == 1, "only the first pass lists the target");
+            let outcome = run_pass(&target, &desired, &mut runtime, full, timeout, &metrics).await;
+            runtime.finished(&target, &outcome, full, now);
+            // Every pass makes progress, and records what it applied.
+            assert!(outcome.applied > 0, "{:?}", outcome.error);
+            applied += outcome.applied;
+            assert_eq!(runtime.snapshot.users.len(), applied);
+            if outcome.error.is_none() {
+                assert_eq!(outcome.pending, 0);
+                assert_eq!(runtime.retry_at, None);
+                break;
+            }
+            assert!(outcome.cut_short, "{:?}", outcome.error);
+            assert_eq!(outcome.pending, USERS - applied);
+            // Not a failure of the target: the next pass is due at once, without backoff.
+            assert_eq!(runtime.retry_at, Some(now + TICK));
+            assert_eq!(runtime.backoff, BACKOFF_MIN);
+            now += TICK;
+        }
+        assert!(passes > 1, "no pass was cut short");
+        assert_eq!(applied, USERS);
+        let held = held.lock().expect("lock");
+        assert_eq!(held.users.len(), USERS, "no user is created twice");
+        assert_eq!(held.user_listings, 1);
     }
 
     #[test]

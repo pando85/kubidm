@@ -27,15 +27,15 @@ journalctl -u kubidmd | grep 'Outbound SCIM provisioning'
 Each failed run logs `Outbound SCIM provisioning failed` with `target`, `error` and `pending`. The `error` starts with
 `HTTP <status>:` when the target answered:
 
-| Error                                        | Cause                                                        |
-| -------------------------------------------- | ------------------------------------------------------------ |
-| `HTTP 401` / `HTTP 403`                      | Bearer token missing, wrong or expired on the target side    |
-| `no bearer token is set`                     | No token was ever set, or it was removed                     |
-| `HTTP 404` on every request                  | Wrong base URL (it must end at the SCIM root, eg `/scim/v2`) |
-| `HTTP 429` / `HTTP 5xx`, `unable to connect` | Target overloaded or down; retried on its own                |
-| `the target is too slow`                     | A run is cut short after 10 minutes; the retry goes on       |
-| `the response is larger than`                | The target answered with more than 64 MiB                    |
-| `HTTP 400` / `HTTP 409` for one resource     | The target rejects an attribute or holds a conflicting user  |
+| Error                                        | Cause                                                               |
+| -------------------------------------------- | ------------------------------------------------------------------- |
+| `HTTP 401` / `HTTP 403`                      | Bearer token missing, wrong or expired on the target side           |
+| `no bearer token is set`                     | No token was ever set, or it was removed                            |
+| `HTTP 404` on every request                  | Wrong base URL (it must end at the SCIM root, eg `/scim/v2`)        |
+| `HTTP 429` / `HTTP 5xx`, `unable to connect` | Target overloaded or down; retried on its own                       |
+| `the target is too slow`                     | The operations of a run stop after 10 minutes; the next run goes on |
+| `the response is larger than`                | The target answered with more than 64 MiB                           |
+| `HTTP 400` / `HTTP 409` for one resource     | The target rejects an attribute or holds a conflicting user         |
 
 No log line and no metric at all means the engine is not running on this server, or the target is disabled. A log line
 `Outbound SCIM provisioning dry run: would apply` means the target is in dry run and sends nothing.

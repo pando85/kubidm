@@ -1,7 +1,7 @@
 //! A SCIM 2.0 client for one provisioning target.
 
 use std::fmt;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, RETRY_AFTER};
 use reqwest::{Method, StatusCode};
@@ -18,11 +18,8 @@ use kubidm_proto::scim_v1::SCIM_CONTENT_TYPE;
 use kubidmd_lib::server::scim_provisioning::ScimBearerToken;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
-/// The longest a pass over one target may take. The targets are served one after the other,
-/// so a slow one must not hold the others back for longer. A pass that is cut short keeps
-/// what it applied, and the next one goes on from there.
-pub(crate) const PASS_TIMEOUT: Duration = Duration::from_secs(600);
+/// The longest a request may take, its response included.
+pub(crate) const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest response accepted, after decompression: a page of large groups fits.
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 /// The largest error response parsed for its detail.
@@ -31,6 +28,8 @@ const MAX_ERROR_RESPONSE_BYTES: usize = 64 * 1024;
 const PAGE_SIZE: u64 = 100;
 /// The most resources listed of one type, to bound the memory a target can take.
 const MAX_LISTED: usize = 1_000_000;
+/// The most pages read of one listing. A target may return pages smaller than asked for.
+const MAX_PAGES: usize = 10_000;
 /// The most of an error response kept in a status message.
 const MAX_ERROR_DETAIL: usize = 256;
 
@@ -101,24 +100,13 @@ pub(crate) struct ScimClient {
     http: reqwest::Client,
     base: Url,
     authorization: HeaderValue,
-    /// No request is started, or waited for, after this.
-    deadline: Instant,
     max_response_bytes: usize,
-}
-
-fn deadline_error() -> ScimClientError {
-    ScimClientError::local("the target is too slow: the pass was cut short")
 }
 
 impl ScimClient {
     /// A client for the service provider at `base`. The URL must use https, or http to a
-    /// loopback address: the bearer token must not cross a network in the clear. Requests
-    /// fail once `deadline` has passed.
-    pub fn new(
-        base: &Url,
-        token: &ScimBearerToken,
-        deadline: Instant,
-    ) -> Result<Self, ScimClientError> {
+    /// loopback address: the bearer token must not cross a network in the clear.
+    pub fn new(base: &Url, token: &ScimBearerToken) -> Result<Self, ScimClientError> {
         let loopback = is_loopback_host(base);
         match base.scheme() {
             "https" => {}
@@ -162,7 +150,6 @@ impl ScimClient {
             http,
             base,
             authorization,
-            deadline,
             max_response_bytes: MAX_RESPONSE_BYTES,
         })
     }
@@ -186,14 +173,9 @@ impl ScimClient {
         url: Url,
         body: Option<&B>,
     ) -> Result<Option<R>, ScimClientError> {
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(deadline_error());
-        }
         let mut request = self
             .http
             .request(method, url)
-            .timeout(remaining.min(TOTAL_TIMEOUT))
             .header(reqwest::header::AUTHORIZATION, self.authorization.clone())
             .header(ACCEPT, SCIM_CONTENT_TYPE);
         if let Some(body) = body {
@@ -202,9 +184,6 @@ impl ScimClient {
             request = request.header(CONTENT_TYPE, SCIM_CONTENT_TYPE).body(body);
         }
         let response = request.send().await.map_err(|err| {
-            if err.is_timeout() && Instant::now() >= self.deadline {
-                return deadline_error();
-            }
             ScimClientError::local(if err.is_timeout() {
                 "the request timed out".to_string()
             } else if err.is_connect() {
@@ -252,11 +231,6 @@ impl ScimClient {
                     "the response is larger than {} bytes",
                     self.max_response_bytes
                 )),
-                ReadCappedBodyError::Transport(err)
-                    if err.is_timeout() && Instant::now() >= self.deadline =>
-                {
-                    deadline_error()
-                }
                 ReadCappedBodyError::Transport(err) => {
                     ScimClientError::local(format!("unable to read the response: {err}"))
                 }
@@ -276,7 +250,7 @@ impl ScimClient {
     ) -> Result<Vec<R>, ScimClientError> {
         let mut resources = Vec::new();
         let mut start_index: u64 = 1;
-        loop {
+        for _ in 0..MAX_PAGES {
             let mut url = self.url(kind, None)?;
             url.query_pairs_mut()
                 .append_pair("startIndex", &start_index.to_string())
@@ -295,6 +269,9 @@ impl ScimClient {
                 return Err(ScimClientError::local("too many resources"));
             }
         }
+        Err(ScimClientError::local(format!(
+            "the listing has more than {MAX_PAGES} pages"
+        )))
     }
 
     /// The `id` of the resource of `kind` whose `externalId` is `uuid`, if any.
@@ -394,17 +371,10 @@ mod tests {
         ScimBearerToken::new("tok".to_string())
     }
 
-    fn soon() -> Instant {
-        Instant::now() + Duration::from_secs(30)
-    }
-
-    /// A target that answers every request with `status` and `body` after `delay`.
-    async fn target(status: u16, body: String, delay: Duration) -> Url {
+    /// A target that answers every request with `status` and `body`.
+    async fn target(status: u16, body: String) -> Url {
         let status = axum::http::StatusCode::from_u16(status).expect("status");
-        let app = axum::Router::new().fallback(move || async move {
-            tokio::time::sleep(delay).await;
-            (status, body)
-        });
+        let app = axum::Router::new().fallback(move || async move { (status, body) });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind");
@@ -418,8 +388,8 @@ mod tests {
     #[tokio::test]
     async fn oversized_responses_are_refused() {
         let page = r#"{"totalResults":0,"Resources":[]}"#;
-        let url = target(200, page.to_string(), Duration::ZERO).await;
-        let mut client = ScimClient::new(&url, &token(), soon()).expect("client");
+        let url = target(200, page.to_string()).await;
+        let mut client = ScimClient::new(&url, &token()).expect("client");
         client.max_response_bytes = page.len();
         assert_eq!(client.list_users().await.expect("list").len(), 0);
 
@@ -429,28 +399,27 @@ mod tests {
         assert!(err.message.contains("larger than"), "{err}");
     }
 
+    /// A target whose listing never ends is given up.
     #[tokio::test]
-    async fn oversized_error_details_are_ignored() {
-        let detail = "x".repeat(MAX_ERROR_RESPONSE_BYTES);
-        let url = target(400, format!(r#"{{"detail":"{detail}"}}"#), Duration::ZERO).await;
-        let client = ScimClient::new(&url, &token(), soon()).expect("client");
-        let err = client.list_users().await.expect_err("refused");
-        assert_eq!(err.status, Some(400));
-        assert_eq!(err.message, "Bad Request");
+    async fn endless_listings_are_refused() {
+        let page = r#"{"totalResults":9999999,"Resources":[{}]}"#;
+        let url = target(200, page.to_string()).await;
+        let client = ScimClient::new(&url, &token()).expect("client");
+        let err = client
+            .list::<serde_json::Value>(ScimResourceType::Users)
+            .await
+            .expect_err("endless");
+        assert!(err.message.contains("pages"), "{err}");
     }
 
     #[tokio::test]
-    async fn requests_stop_at_the_deadline() {
-        let url = target(200, String::new(), Duration::from_secs(60)).await;
-        // Passed already: no request is made.
-        let client = ScimClient::new(&url, &token(), Instant::now()).expect("client");
-        assert_eq!(client.list_users().await, Err(deadline_error()));
-        // Passes while the target is thinking: the request is given up.
-        let start = Instant::now();
-        let deadline = start + Duration::from_millis(200);
-        let client = ScimClient::new(&url, &token(), deadline).expect("client");
-        assert_eq!(client.list_users().await, Err(deadline_error()));
-        assert!(start.elapsed() < Duration::from_secs(20));
+    async fn oversized_error_details_are_ignored() {
+        let detail = "x".repeat(MAX_ERROR_RESPONSE_BYTES);
+        let url = target(400, format!(r#"{{"detail":"{detail}"}}"#)).await;
+        let client = ScimClient::new(&url, &token()).expect("client");
+        let err = client.list_users().await.expect_err("refused");
+        assert_eq!(err.status, Some(400));
+        assert_eq!(err.message, "Bad Request");
     }
 
     #[test]
@@ -458,7 +427,6 @@ mod tests {
         let client = ScimClient::new(
             &Url::parse("https://app.example.com/scim/v2").expect("url"),
             &token(),
-            soon(),
         )
         .expect("client");
         assert_eq!(
@@ -485,7 +453,7 @@ mod tests {
             "http://[::1]/",
         ] {
             assert!(
-                ScimClient::new(&Url::parse(url).expect("url"), &token(), soon()).is_ok(),
+                ScimClient::new(&Url::parse(url).expect("url"), &token()).is_ok(),
                 "{url}"
             );
         }
@@ -495,7 +463,7 @@ mod tests {
             "https://scim.example.com/v2?x=1",
         ] {
             assert!(
-                ScimClient::new(&Url::parse(url).expect("url"), &token(), soon()).is_err(),
+                ScimClient::new(&Url::parse(url).expect("url"), &token()).is_err(),
                 "{url}"
             );
         }
