@@ -558,10 +558,15 @@ impl Credential {
     #[allow(clippy::ptr_arg)]
     /// After a successful authentication with Webauthn, we need to advance the credentials
     /// counter value to prevent certain classes of replay attacks.
+    ///
+    /// Kubidm: returns `None` when no key of this credential changed. Otherwise the credential
+    /// keeps its id, because its owner did not change it: a new id would end every session that
+    /// started with this credential, including the one this authentication is for.
     pub fn update_webauthn_properties(
         &self,
         auth_result: &AuthenticationResult,
     ) -> Result<Option<Self>, OperationError> {
+        let mut changed = false;
         let type_ = match &self.type_ {
             CredentialType::Password(_pw) | CredentialType::GeneratedPassword(_pw) => {
                 // Should not be possible!
@@ -573,23 +578,27 @@ impl Credential {
             CredentialType::Webauthn(map) => {
                 let mut nmap = map.clone();
                 nmap.values_mut().for_each(|pk| {
-                    pk.update_credential(auth_result);
+                    changed |= pk.update_credential(auth_result) == Some(true);
                 });
                 CredentialType::Webauthn(nmap)
             }
             CredentialType::PasswordMfa(pw, totp, map, backup_code) => {
                 let mut nmap = map.clone();
                 nmap.values_mut().for_each(|sk| {
-                    sk.update_credential(auth_result);
+                    changed |= sk.update_credential(auth_result) == Some(true);
                 });
                 CredentialType::PasswordMfa(pw.clone(), totp.clone(), nmap, backup_code.clone())
             }
         };
 
+        if !changed {
+            return Ok(None);
+        }
+
         Ok(Some(Credential {
             type_,
-            // Rotate the credential id on any change to invalidate sessions.
-            uuid: Uuid::new_v4(),
+            // Kubidm: don't rotate uuid here since this is not a change by the owner.
+            uuid: self.uuid,
             timestamp: self.timestamp,
         }))
     }
@@ -887,15 +896,117 @@ impl CredentialType {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Duration;
 
     use crate::credential::{
         totp::{Totp, TOTP_DEFAULT_STEP},
-        Credential,
+        Credential, CredentialType,
     };
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use hashbrown::HashMap;
     use kubidm_lib_crypto::{CryptoPolicy, Password};
     use time::OffsetDateTime;
+    use uuid::Uuid;
+    use webauthn_rs::prelude::{AuthenticationResult, CredentialID, Passkey, SecurityKey};
+    use webauthn_rs_core::proto::Credential as WebauthnCredential;
+
+    /// Kubidm: a key with this id and counter.
+    pub(crate) fn webauthn_credential(id: &[u8], counter: u32) -> WebauthnCredential {
+        // Not a real public key.
+        let coordinate = URL_SAFE_NO_PAD.encode([1; 32]);
+        serde_json::from_value(serde_json::json!({
+            "cred_id": URL_SAFE_NO_PAD.encode(id),
+            "cred": { "type_": "ES256", "key": { "EC_EC2": {
+                "curve": "SECP256R1", "x": coordinate, "y": coordinate,
+            } } },
+            "counter": counter,
+            "transports": null,
+            "user_verified": false,
+            "backup_eligible": false,
+            "backup_state": false,
+            "registration_policy": "preferred",
+            "extensions": {},
+            "attestation": { "data": "None", "metadata": "None" },
+            "attestation_format": "none",
+        }))
+        .expect("Invalid key")
+    }
+
+    /// Kubidm: the result of a sign-in with the key of this id, when its counter is `counter`.
+    pub(crate) fn auth_result(id: &CredentialID, counter: u32) -> AuthenticationResult {
+        serde_json::from_value(serde_json::json!({
+            "cred_id": URL_SAFE_NO_PAD.encode(id),
+            "needs_update": true,
+            "user_verified": false,
+            "backup_state": false,
+            "backup_eligible": false,
+            "counter": counter,
+            "extensions": {},
+        }))
+        .expect("Invalid result")
+    }
+
+    // Kubidm: only a used key is updated, and the update keeps the credential id.
+    #[test]
+    fn test_credential_webauthn_counter_update() {
+        let used = CredentialID::from(vec![1; 16]);
+        let other = CredentialID::from(vec![2; 16]);
+        let security_keys = Credential::new_password_only(
+            &CryptoPolicy::minimum(),
+            "test_password",
+            OffsetDateTime::UNIX_EPOCH,
+        )
+        .and_then(|cred| {
+            cred.append_securitykey(
+                "used".to_string(),
+                SecurityKey::from(webauthn_credential(&[1; 16], 4)),
+            )
+        })
+        .and_then(|cred| {
+            cred.append_securitykey(
+                "unused".to_string(),
+                SecurityKey::from(webauthn_credential(&[3; 16], 4)),
+            )
+        })
+        .expect("Failed to create credential");
+        let passkeys = Credential {
+            type_: CredentialType::Webauthn(HashMap::from([(
+                "used".to_string(),
+                Passkey::from(webauthn_credential(&[1; 16], 4)),
+            )])),
+            uuid: Uuid::new_v4(),
+            timestamp: OffsetDateTime::UNIX_EPOCH,
+        };
+
+        for cred in [security_keys, passkeys] {
+            // Another key, and a counter that is not newer: nothing to store.
+            for (id, counter) in [(&other, 5), (&used, 4), (&used, 3)] {
+                let update = cred.update_webauthn_properties(&auth_result(id, counter));
+                assert_eq!(update, Ok(None));
+            }
+
+            let updated = cred
+                .update_webauthn_properties(&auth_result(&used, 5))
+                .expect("Failed to update")
+                .expect("No update");
+            assert_eq!(updated.uuid, cred.uuid);
+            assert_eq!(updated.timestamp, cred.timestamp);
+            let counter = |label| match &updated.type_ {
+                CredentialType::PasswordMfa(_, _, keys, _) => {
+                    WebauthnCredential::from(keys[label].clone()).counter
+                }
+                CredentialType::Webauthn(keys) => {
+                    WebauthnCredential::from(keys[label].clone()).counter
+                }
+                _ => unreachable!(),
+            };
+            assert_eq!(counter("used"), 5);
+            if updated.password_ref().is_ok() {
+                assert_eq!(counter("unused"), 4);
+            }
+        }
+    }
 
     #[test]
     fn test_credential_timestamp_updated_on_totp_append() {

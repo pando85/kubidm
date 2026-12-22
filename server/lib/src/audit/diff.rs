@@ -555,7 +555,8 @@ fn primary_changes(
     changes: &mut Vec<CredentialChange>,
 ) {
     // Every change of the primary credential rotates its id, apart from the upgrade of a
-    // password hash and the consumption of a backup code, which are not reported.
+    // password hash, the consumption of a backup code and the update of a security key
+    // counter, which are not reported.
     if let (Some(a), Some(b)) = (pre, post) {
         if a.uuid == b.uuid {
             return;
