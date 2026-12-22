@@ -346,9 +346,9 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
 
 ## People and groups
 
-The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `shared.rs` for what both use. They read through
-`src/actors/directory.rs` and `server/lib/src/server/directory.rs`, and write through the same handlers as the SCIM and
-`/v1` APIs. `persons.rs` only keeps what the profile page uses of upstream's file.
+The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `membership.rs` and `shared.rs` for what both
+use. They read through `src/actors/directory.rs` and `server/lib/src/server/directory.rs`, and write through the same
+handlers as the SCIM and `/v1` APIs. `persons.rs` only keeps what the profile page uses of upstream's file.
 
 - **Access.** The library reads with the rights of the reader, counts included, and says what they may change. In a
   session that can only read, these are the rights after unlocking, so that the page can offer `admin/locked.html`. The
@@ -357,14 +357,20 @@ The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `shared.
   keeps the general "no page at this address" page away from an answer that explains itself.
 - **Refusals.** `Visit::refuse(place, refusal)` puts a `Refusal` into the element with this id, which is
   `<div id="…" class="k-refusal" role="alert"></div>` in the form. Add words for an error to `Refusal::from_error`, or
-  to `member_refusal` if it is about members. An error without words shows the operation ID.
+  to `membership::refusal` if it is about members. An error without words shows the operation ID.
 - **Search.** A form that works without scripts. While typing, htmx asks for `admin/directory_results.html` alone, 300
   ms after the last key, and drops the answer to an older request. A result count goes to `#directory-status` for screen
   readers.
 - **Pages** of 50 rows: `Pager::of` and `kit/pager.html`.
 - **Limits.** A list beyond the search limits of the session says so and asks for a search.
 - **Dialogs** for deleting and removing are Bootstrap modals with the focus on "Keep". `static/admin.js` fills in who is
-  removed, and moves the focus after the members were replaced.
+  removed, and moves the focus after the members or groups were replaced.
+- **Ends of memberships.** `DirectoryRecord::terms` has them, only where the reader may read the members of the group.
+  `membership.rs` holds the words, the days that a group takes, and `NewMember::add_to`, which the pages of a group and
+  of a person share. It explains what it can before asking the server, and the server still decides.
+- **Reset link.** It is only in the answer to the button, as text in `#reset-card`: never in an address, a log, the
+  history of htmx or the storage of the browser. `admin.js` removes it when the reader leaves the page, and all admin
+  pages have `Cache-Control: no-store`. The view has no `Debug`, so that nobody logs it by accident.
 - The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
   `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 
@@ -420,13 +426,13 @@ The views decide nothing themselves: `can_decide` only chooses whether there are
 ## Access reviews
 
 `src/https/views/reviews.rs` holds the list, `/ui/decisions/reviews`, and the page of one run,
-`/ui/decisions/review/<uuid>`. The templates are `access_reviews.html` and `access_review.html`. What they show comes from
-`access_review_run_history` and `access_review_run_view` in `kubidmd_lib::server::access_review`.
+`/ui/decisions/review/<uuid>`. The templates are `access_reviews.html` and `access_review.html`. What they show comes
+from `access_review_run_history` and `access_review_run_view` in `kubidmd_lib::server::access_review`.
 
-- **One form for a page of members.** For each one it sends `do.<uuid>` with the choice, `why.<uuid>` with the reason, and
-  `seen.<uuid>` with the record of the decision that the page showed. `access_review_save` leaves out what is recorded
-  already, records nothing if another record is the last one by now, and gives the rest to `access_review_decide`, the
-  function of the API.
+- **One form for a page of members.** For each one it sends `do.<uuid>` with the choice, `why.<uuid>` with the reason,
+  and `seen.<uuid>` with the record of the decision that the page showed. `access_review_save` leaves out what is
+  recorded already, records nothing if another record is the last one by now, and gives the rest to
+  `access_review_decide`, the function of the API.
 - **When nothing was saved**, the answer is a page with status 409 and the members that were in the form, whatever is
   decided on them by now. Choices stay marked, except those that somebody else overtook.
 - **`review.js`** counts what is not saved and warns before leaving. The page works without it.

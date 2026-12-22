@@ -64,6 +64,15 @@ membership starts, or ends, within about a second of the time in its grant. A fu
 Kubidm's own access decisions use the current membership. Tokens already issued to other services, such as OAuth2 ID and
 access tokens, keep the group claims they were issued with until they expire.
 
+## Web Interface
+
+**Admin > Groups** and **Admin > People** show until when each membership lasts, and let you choose the last day of a
+new one if the group is enabled for it. The membership ends at the end of that day in UTC, or as late as the maximum of
+the group allows if that is earlier. Adding a member again with another day replaces the end. A membership without an
+end stays as it is: remove it first. **Remove** takes away both kinds.
+
+Enabling a group, its maximum, and a membership that starts later need the command line tool.
+
 ## Commands
 
 ```bash

@@ -179,6 +179,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   not use is absent or says why. Deleting and UUIDs moved from the lists to the page of the person or group
 - Web interface: adding a member to a high privilege group that needs approval explains how to request it, instead of
   "something went wrong"
+- Web interface: the pages for people and groups show until when each membership lasts, and a member can be added with
+  an end date if the [group allows it](book/src/accounts/time_bounded_membership.md). The page of a person has "Add to a
+  group" and "Create reset link", for those with the rights. A reset link is shown once, with a warning and a copy
+  button, and works once, for 1 hour. The number of members of a group now includes those with an end date
 - Web interface: new navigation and apps page. Apps are grouped by their tags (`kubidm system oauth2 set-tags`), and an
   app without an image shows its first letter. "Decisions" appears while access requests or access reviews wait for you,
   with their number, and lists them. "Persons" is now "People", "RADIUS" is "Wi-Fi" and "Enrol Device" is "Add a

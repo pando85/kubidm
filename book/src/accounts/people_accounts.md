@@ -17,7 +17,14 @@ kubidm person get demo_user --name idm_admin
 
 In the web interface, **Admin > People** lists the people that you may see and has **Add person**. **Admin** appears for
 members of `idm_ui_enable_experimental_features`. To change something there, you confirm that it is you first. The new
-person has no way to sign in yet: create a link for them with `kubidm person credential create-reset-token <username>`.
+person has no way to sign in yet: use **Create reset link** on their page and send them the link. It works once, for 1
+hour. The page shows it only once, and anyone who has it can take over the account, so send it in a way that only this
+person can read. `kubidm person credential create-reset-token
+<username>` does the same. Members of `idm_people_admins`
+and `idm_service_desk` can create these links.
+
+**Add to a group** on the page of a person appears if you may change the members of at least one group. The list of
+groups shows until when each membership lasts, for the groups whose members you may read.
 
 If you may see more people than the search limits of your session allow (1024 by default), the page asks you to search
 for a part of a name instead of listing everyone. With more than 2048 people, the search looks at usernames and email

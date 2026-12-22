@@ -21,7 +21,8 @@ kubidm person get demo_user --name idm_admin
 
 In the web interface, **Admin > Groups** lists the groups that you may see. The page of a group shows its direct
 members, and lets you change them if you may. It says why if the members are fixed: a rule decides who is in the group,
-or it comes from an external sync. Built-in groups can't be deleted.
+or it comes from an external sync. Built-in groups can't be deleted. The list shows until when each membership lasts. If
+the group allows [temporary memberships](time_bounded_membership.md), you can choose the last day when you add someone.
 
 The right to manage people does not include the right to read groups: a member of `idm_people_admins` alone sees the
 names of the groups of a person, but can't open them. Add them to `idm_group_admins` too if they should.
