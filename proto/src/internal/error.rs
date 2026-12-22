@@ -197,6 +197,7 @@ pub enum OperationError {
     AP0001ApprovalQuorumUnreachable,
     AP0002ApprovalRequired,
     AP0003ApprovalNotUsable,
+    AP0004ApprovalRequestOutdated,
 
     // Kubidm Access Review Errors
     AR0001AccessReviewNotOpen,
@@ -665,6 +666,7 @@ impl OperationError {
             Self::AP0001ApprovalQuorumUnreachable => Some("The approval policy can never be satisfied for this request: too few approvers other than the requester".into()),
             Self::AP0002ApprovalRequired => Some("Adding a member to a high privilege group requires approval: create an approval request for group_membership_high_privilege and, once it is approved, execute it".into()),
             Self::AP0003ApprovalNotUsable => Some("The approval request or policy is not in a state that allows this now: the request is not approved or no longer pending, was already used or cancelled, has expired, its policy is disabled or does not cover it, or its target or member changed".into()),
+            Self::AP0004ApprovalRequestOutdated => Some("The approval request was filed on a server version that did not record which approvers are independent of it, so it can not be decided or used: file it again".into()),
             Self::AR0001AccessReviewNotOpen => Some("The access review run is not open: its deadline has passed, or it was closed or cancelled".into()),
             Self::AR0002AccessReviewOwnMembership => Some("Nobody decides on their own membership in an access review, on that of a group they are in, or on that of an account they manage or are managed by, and nobody ends a review that decides on them or on who manages their account. Someone else must do it".into()),
             Self::DG0001DelegationUnknownTemplate => Some("Unknown delegation template, expected one of helpdesk, user_admin or group_admin".into()),

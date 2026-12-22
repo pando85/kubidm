@@ -14,16 +14,16 @@ Policies are managed by members of `idm_approval_admins` (by default the members
 session.
 
 ```bash
-kubidm approval policy create high_priv_grants \
+kubidm system approval policy create high_priv_grants \
   --operation-type privilege_grant \
   --approver <person uuid> --approver <group uuid> \
   --backup-approver <person uuid> --escalation-timeout 1800 \
   --pattern majority --timeout 3600
-kubidm approval policy list
-kubidm approval policy get high_priv_grants
-kubidm approval policy disable high_priv_grants
-kubidm approval policy enable high_priv_grants
-kubidm approval policy delete high_priv_grants
+kubidm system approval policy list
+kubidm system approval policy get high_priv_grants
+kubidm system approval policy disable high_priv_grants
+kubidm system approval policy enable high_priv_grants
+kubidm system approval policy delete high_priv_grants
 ```
 
 - Every approver is one approver slot, naming a person or a group. A member of a group may fill that group's slot.
@@ -37,15 +37,108 @@ kubidm approval policy delete high_priv_grants
 - The parties of a request never count as approvers of it, whatever slot or group they would fill it through, including
   as a backup approver after the escalation timeout. The parties are the requester and, for a
   `group_membership_high_privilege` request, the member it adds and, when that member is a group, the nested members it
-  had when the request was created. An approver whose account a party manages can't decide either. Another approver must
-  decide, and decisions by a party that reach the server anyway (for example through replication) are ignored.
+  had when the request was created. An approver whose account a party manages can't decide either: here that means only
+  that the party, or a group the party is in, is the entry manager (`entry_managed_by`) of the approver's account.
+  Another approver must decide, and decisions by a party that reach the server anyway (for example through replication)
+  are ignored.
+- An approver who controls the account of a party can't decide either: one who is its entry manager (directly or through
+  a group), who may write its credentials, SSH keys, mail address or entry manager, who may issue a token for the sync
+  account it comes from, or who controls its entry manager. This follows from the access an approver has, not from
+  particular groups. It is checked when the request is created, when the approver decides and when the approval is used,
+  so an approval stops counting if its approver gains such access. An approver who had it when the request was created
+  can't decide on that request later.
+
+Members of these built-in groups control accounts in this sense, so they can't approve requests that such an account
+makes, or that add it:
+
+| Group                                                                     | Accounts                                                              |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `idm_admins`, `idm_unix_admins`, `idm_radius_service_admins`              | all people and service accounts                                       |
+| `idm_people_admins`                                                       | all people                                                            |
+| `idm_service_desk`, `idm_people_on_boarding`, `idm_oauth2_account_admins` | people who are not high privilege                                     |
+| `idm_service_account_admins`                                              | service accounts that are not high privilege                          |
+| `idm_access_control_admins`, and so `system_admins`                       | high privilege service accounts, whose entry manager they can change  |
+| `domain_admins`, and so `system_admins`                                   | accounts synchronised from a sync account, whose token they can issue |
+
+Name approvers who do not administer accounts, see [Naming independent approvers](#naming-independent-approvers).
+
+**Limit:** the reverse is not refused in general. A requester who may reset the credentials of an approver, without
+being the entry manager of the approver's account, can still have that approver decide on their request. Name approvers
+whose accounts the requesters do not administer.
+
+### Naming independent approvers
+
+On a new installation nobody can approve such requests. Only people may decide, and the first people you make high
+privilege are usually members of `idm_admins`. Name at least one high privilege person without account administration
+rights, before you create the policy that turns the gate on:
+
+```bash
+# as a member of idm_access_control_admins, for example admin
+kubidm group add-members idm_high_privilege <person>
+```
+
+Direct membership of `idm_high_privilege` protects the account and lets the person be an approver. It grants no
+administration rights.
+
+### Replacing a policy without independent approvers
+
+The approvers of an existing policy can't be changed. If all of them administer accounts, for example because the policy
+names only members of `idm_admins`, every request is refused with `AP0001ApprovalQuorumUnreachable`. Replace the policy.
+
+**If an independent high privilege person already exists**, create the new policy before you disable the old one. The
+gate then stays on throughout:
+
+1. As an approval admin, create a second policy that names the independent person:
+
+   ```bash
+   kubidm system approval policy create high_priv_members_2 \
+     --operation-type group_membership_high_privilege \
+     --approver <person uuid> --pattern any_one --timeout 86400
+   ```
+
+   It prints a warning that both policies cover the operation. That is expected until step 3.
+
+2. Check that it works: file a request for a member you want to add under the new policy, have it approved and execute
+   it.
+
+3. As an approval admin, delete the old policy:
+
+   ```bash
+   kubidm system approval policy delete high_priv_members
+   ```
+
+**If no such person exists yet**, there is a short gap without a gate. Nobody can be made high privilege while the old
+policy is enabled: the direct addition needs an approval, and nobody can give it. Log in both accounts below with a
+privileged session first, then run the three commands directly after each other:
+
+```bash
+# as an approval admin: the gate is OFF from here, and open requests are cancelled
+kubidm system approval policy disable high_priv_members --name idm_admin
+# as a member of idm_access_control_admins
+kubidm group add-members idm_high_privilege <person> --name admin
+# as an approval admin: the gate is on again
+kubidm system approval policy enable high_priv_members --name idm_admin
+```
+
+Until the last command, whoever may add members to a high privilege group can do so without any approval. Check the
+members of your high privilege groups afterwards, then continue with step 1 above.
+
+### Upgrading from 1.13.0-rc.1
+
+- The rules on independent approvers only protect you once **all** replicas are upgraded: a replica that is not still
+  accepts decisions and executes requests without them. Pause approvals until then: nobody approves or executes a
+  request.
+- **Don't disable the policies for this.** That turns the gate off, and members can then be added to high privilege
+  groups with no approval at all.
+- Requests that were open before the upgrade can't be decided or executed: this fails with HTTP 409 and
+  `AP0004ApprovalRequestOutdated`. File them again. They can still be read and cancelled, and pending ones expire.
 
 ## Requests
 
 Any account with a read-write session may create a request. The requester is the logged in account.
 
 ```bash
-kubidm approval request create --policy high_priv_grants --operation privilege_grant \
+kubidm system approval request create --policy high_priv_grants --operation privilege_grant \
   --target <name or uuid> --details '{"group": "idm_admins"}'
 ```
 
@@ -56,8 +149,8 @@ kubidm approval request create --policy high_priv_grants --operation privilege_g
 - `--details` is optional, a JSON object whose values are all strings.
 
 The command prints the uuid of the new request. It fails with HTTP 404 if the policy or target does not exist, and with
-HTTP 422 if the policy can never be satisfied for this requester, for example because there are too few approvers other
-than the requester and the members the request adds.
+HTTP 422 if the policy can never be satisfied for this requester, for example because there are too few approvers who
+are independent of the requester and of the members the request adds.
 
 The approvers and pattern of the policy are copied onto the request when it is created, so later changes to the policy
 do not alter a request that already exists.
@@ -69,11 +162,11 @@ request if they fill an approver slot of it and are high privilege when they dec
 is no longer high privilege can not fill its slot, and a request whose quorum can then no longer be reached is refused.
 
 ```bash
-kubidm approval request list --state pending
-kubidm approval request get <request uuid>
-kubidm approval request approve <request uuid> --comment "ok"
-kubidm approval request reject <request uuid> --comment "no"
-kubidm approval request cancel <request uuid>
+kubidm system approval request list --state pending
+kubidm system approval request get <request uuid>
+kubidm system approval request approve <request uuid> --comment "ok"
+kubidm system approval request reject <request uuid> --comment "no"
+kubidm system approval request cancel <request uuid>
 ```
 
 Who can read requests:
@@ -81,10 +174,12 @@ Who can read requests:
 - Approval admins can list and read every request.
 - An approver can list and read the requests they are an approver of, in any state, and no others. This covers a person
   named in an approver slot, a member of a group named in one, and, once the escalation timeout has passed, a backup
-  approver. It excludes the parties of the request (the requester, and the members it adds) and an approver whose
-  account a party manages, as none of them may decide. `kubidm approval request list` shows an approver their own
-  requests, and `--state` filters them as usual. Reading works with a read-only session.
-- A requester can read their own request with `kubidm approval request get`, for example to see whether it was approved.
+  approver. It excludes the parties of the request (the requester, and the members it adds), an approver whose account a
+  party manages and an approver who controls the account of a party, as none of them may decide.
+  `kubidm system approval request list` shows an approver their own requests, and `--state` filters them as usual.
+  Reading works with a read-only session.
+- A requester can read their own request with `kubidm system approval request get`, for example to see whether it was
+  approved.
 
 An approver sees what they decide on: the requester, the target, the operation details (for a
 `group_membership_high_privilege` request, the member to add), the state, the decisions already made with their
@@ -101,12 +196,14 @@ longer reach that, to `expired` once its timeout passes, or to `cancelled` when 
 cancels it. An approved request that has been used to authorise an operation becomes `consumed` and can not be used
 again.
 
-Disabling a policy, with `kubidm approval policy disable` or the [break-glass](#break-glass), cancels its `pending` and
-`approved` requests. Enabling it again does not bring them back: file new requests.
+Disabling a policy, with `kubidm system approval policy disable` or the [break-glass](#break-glass), cancels its
+`pending` and `approved` requests. Enabling it again does not bring them back: file new requests.
 
 Operations on a request or policy in the wrong state (creating a request under a disabled policy or one that does not
 cover the operation, deciding a request that is no longer pending or whose policy is disabled, filling a slot that has
-already decided, cancelling a request that is no longer pending) fail with HTTP 409 and `AP0003ApprovalNotUsable`.
+already decided, cancelling a request that is no longer pending) fail with HTTP 409 and `AP0003ApprovalNotUsable`. An
+approved request can only be cancelled if its approval no longer counts, for example because an approver has gained
+control of the account of a party, or if it is [from before an upgrade](#upgrading-from-1130-rc1).
 
 ## Gated operations
 
@@ -145,7 +242,7 @@ The flow:
 1. An approval admin enables the gate by creating a policy that covers the operation:
 
    ```bash
-   kubidm approval policy create high_priv_members \
+   kubidm system approval policy create high_priv_members \
      --operation-type group_membership_high_privilege \
      --approver <person or group uuid> --pattern any_one --timeout 86400
    ```
@@ -161,7 +258,7 @@ The flow:
    `{"member": "<uuid>"}`, the uuid of the entry to add:
 
    ```bash
-   kubidm approval request create --policy high_priv_members \
+   kubidm system approval request create --policy high_priv_members \
      --operation group_membership_high_privilege \
      --target idm_admins --details '{"member": "<uuid of alice>"}'
    ```
@@ -176,12 +273,12 @@ The flow:
    only be executed while the group still contains exactly these entries. Adding anyone to the group (or to a group
    nested in it) after the request was created makes the request unusable; file a new one.
 
-4. The approvers decide, as for any request (`kubidm approval request approve <request uuid>`).
+4. The approvers decide, as for any request (`kubidm system approval request approve <request uuid>`).
 
 5. Once the request is approved, the requester executes it:
 
    ```bash
-   kubidm approval request execute <request uuid>
+   kubidm system approval request execute <request uuid>
    ```
 
    This adds the member and consumes the approval in a single transaction, so a request adds its member once; executing
@@ -208,14 +305,14 @@ If an enabled policy covering `group_membership_high_privilege` is malformed (fo
 state), the gate stays on, but requests filed under it can not be executed: disable or delete it.
 
 Creating or enabling a policy that covers an operation type another enabled policy already covers logs a warning on the
-server, and `kubidm approval policy create` and `enable` print it.
+server, and `kubidm system approval policy create` and `enable` print it.
 
 ### Break-glass
 
 An approval admin can always turn the gate off, since managing approval policies is never gated:
 
 ```bash
-kubidm approval policy disable high_priv_members
+kubidm system approval policy disable high_priv_members
 ```
 
 Direct adds work again as soon as no enabled policy covers the operation. Re-enable the policy afterwards.
@@ -237,8 +334,8 @@ kubidmd approval-policy disable --all
 
 It prints the policies it disabled, and cancels their pending and approved requests, as any disable does. Run it as a
 user that can reach the admin socket (the same as for `kubidmd recover-account`); the server logs the uid of the
-connecting user. With the gate off, have an approval admin re-enable the policy with `kubidm approval policy enable`
-once the situation is resolved.
+connecting user. With the gate off, have an approval admin re-enable the policy with
+`kubidm system approval policy enable` once the situation is resolved.
 
 The break-glass only turns the gate off; it does not add anyone to a group. In particular `idm_admins` manages its own
 members, so if its last member leaves it, no one can add members to it again, with or without approvals. Keep more than
