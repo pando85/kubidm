@@ -73,3 +73,34 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: branding.images.logo, logoDark and favicon require branding.images.existingConfigMap
+
+  - it: escapes the variable references of Kubernetes
+    template: templates/statefulset.yaml
+    set:
+      branding.loginNotice: Pay $5 to $(KUBIDM_CONFIG)
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_LOGIN_NOTICE, value: Pay $$5 to $$(KUBIDM_CONFIG) }
+
+  - it: renders without branding values, as with --reuse-values from an older chart
+    template: templates/statefulset.yaml
+    set:
+      branding: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: KUBIDM_CONFIG
+              value: /config/server.toml
+
+  - it: renders without image values
+    template: templates/statefulset.yaml
+    set:
+      branding:
+        primaryColor: "#0a5c36"
+        images: null
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_PRIMARY_COLOR, value: "#0a5c36" }

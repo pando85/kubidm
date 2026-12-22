@@ -4,6 +4,9 @@
 {{- $tlsSecret := include "kubidm.tlsSecretName" . }}
 {{- $backup := .Values.config.onlineBackup }}
 {{- $s3Secret := and $backup.s3.enabled $backup.s3.credentials.existingSecret }}
+{{- /* Absent with `helm upgrade --reuse-values` from a chart version without branding. */}}
+{{- $branding := .Values.branding | default dict }}
+{{- $brandingImages := $branding.images | default dict }}
 {{- $metricsTokenSecret := and $backup.metrics.enabled $backup.metrics.tokenSecret.name }}
 apiVersion: apps/v1
 kind: StatefulSet
@@ -80,76 +83,77 @@ spec:
                   key: {{ $backup.s3.credentials.sessionTokenKey }}
                   optional: true
             {{- end }}
-            {{- with .Values.branding }}
+            {{- /* A $ is doubled, or Kubernetes would expand $(NAME). */}}
+            {{- with $branding }}
             {{- with .displayName }}
             - name: KUBIDM_BRANDING_DISPLAY_NAME
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .primaryColor }}
             - name: KUBIDM_BRANDING_PRIMARY_COLOR
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .primaryColorDark }}
             - name: KUBIDM_BRANDING_PRIMARY_COLOR_DARK
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .accentColor }}
             - name: KUBIDM_BRANDING_ACCENT_COLOR
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .accentColorDark }}
             - name: KUBIDM_BRANDING_ACCENT_COLOR_DARK
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .navbarColor }}
             - name: KUBIDM_BRANDING_NAVBAR_COLOR
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .navbarColorDark }}
             - name: KUBIDM_BRANDING_NAVBAR_COLOR_DARK
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .linkColor }}
             - name: KUBIDM_BRANDING_LINK_COLOR
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .linkColorDark }}
             - name: KUBIDM_BRANDING_LINK_COLOR_DARK
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .colorMode }}
             - name: KUBIDM_BRANDING_COLOR_MODE
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .loginHeading }}
             - name: KUBIDM_BRANDING_LOGIN_HEADING
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .loginNotice }}
             - name: KUBIDM_BRANDING_LOGIN_NOTICE
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .supportUrl }}
             - name: KUBIDM_BRANDING_SUPPORT_URL
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .privacyUrl }}
             - name: KUBIDM_BRANDING_PRIVACY_URL
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
             {{- with .termsUrl }}
             - name: KUBIDM_BRANDING_TERMS_URL
-              value: {{ . | quote }}
+              value: {{ . | replace "$" "$$" | quote }}
             {{- end }}
-            {{- with .images.logo }}
+            {{- with $brandingImages.logo }}
             - name: KUBIDM_BRANDING_LOGO
               value: {{ printf "/branding/%s" . | quote }}
             {{- end }}
-            {{- with .images.logoDark }}
+            {{- with $brandingImages.logoDark }}
             - name: KUBIDM_BRANDING_LOGO_DARK
               value: {{ printf "/branding/%s" . | quote }}
             {{- end }}
-            {{- with .images.favicon }}
+            {{- with $brandingImages.favicon }}
             - name: KUBIDM_BRANDING_FAVICON
               value: {{ printf "/branding/%s" . | quote }}
             {{- end }}
@@ -206,7 +210,7 @@ spec:
               mountPath: /metrics-token
               readOnly: true
             {{- end }}
-            {{- if .Values.branding.images.existingConfigMap }}
+            {{- if $brandingImages.existingConfigMap }}
             - name: branding
               mountPath: /branding
               readOnly: true
@@ -241,7 +245,7 @@ spec:
               - key: {{ $backup.metrics.tokenSecret.key }}
                 path: token
         {{- end }}
-        {{- with .Values.branding.images.existingConfigMap }}
+        {{- with $brandingImages.existingConfigMap }}
         - name: branding
           configMap:
             name: {{ . }}

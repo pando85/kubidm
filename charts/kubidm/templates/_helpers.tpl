@@ -110,7 +110,7 @@ app.kubernetes.io/component: server
 {{- if and (include "kubidm.generateConfig" .) (not $backup.enabled) (or $backup.s3.enabled $backup.metrics.enabled) }}
 {{- fail "config.onlineBackup.s3 and config.onlineBackup.metrics require config.onlineBackup.enabled" }}
 {{- end }}
-{{- $images := .Values.branding.images }}
+{{- $images := (.Values.branding | default dict).images | default dict }}
 {{- if and (or $images.logo $images.logoDark $images.favicon) (not $images.existingConfigMap) }}
 {{- fail "branding.images.logo, logoDark and favicon require branding.images.existingConfigMap" }}
 {{- end }}
