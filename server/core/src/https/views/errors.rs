@@ -65,7 +65,14 @@ impl IntoResponse for HtmxError {
                         (StatusCode::BAD_REQUEST, body).into_response()
                     }
                     _ => (
-                        StatusCode::INTERNAL_SERVER_ERROR,
+                        // Kubidm: a drained or overloaded node is unavailable, not broken.
+                        match &inner {
+                            OperationError::MT0001NodeInMaintenance
+                            | OperationError::DatabaseLockAcquisitionTimeout => {
+                                StatusCode::SERVICE_UNAVAILABLE
+                            }
+                            _ => StatusCode::INTERNAL_SERVER_ERROR,
+                        },
                         HxRetarget("body".to_string()),
                         HxReswap(SwapOption::OuterHtml),
                         UnrecoverableErrorView {

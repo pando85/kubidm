@@ -2429,7 +2429,7 @@ impl QueryServer {
         curtime: Duration,
     ) -> Result<QueryServerWriteTransaction<'_>, OperationError> {
         if !crate::maintenance::maintenance_write_allowed() {
-            return Err(OperationError::InvalidState);
+            return Err(OperationError::MT0001NodeInMaintenance);
         }
 
         let (write_ticket, db_ticket) = self
@@ -2441,7 +2441,7 @@ impl QueryServer {
         // after owning the single-writer permit so no pre-drain waiter can slip
         // through when a maintenance fence is released.
         if !crate::maintenance::maintenance_write_allowed() {
-            return Err(OperationError::InvalidState);
+            return Err(OperationError::MT0001NodeInMaintenance);
         }
 
         // Point of no return - we now have a DB thread AND the write ticket, we MUST complete

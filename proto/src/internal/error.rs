@@ -202,6 +202,10 @@ pub enum OperationError {
     DG0010DelegationDynamicGroup,
     DG0011DelegationNotRevivable,
 
+    // Kubidm Maintenance Errors
+    // The node is drained for maintenance and refuses writes.
+    MT0001NodeInMaintenance,
+
     // Credential Update Errors
     CU0001WebauthnAttestationNotTrusted,
     CU0002WebauthnRegistrationError,
@@ -659,6 +663,7 @@ impl OperationError {
             Self::DG0009DelegationEntryManaged => Some("The receiver group, the scope group or a group nested in the scope has an entry manager that is not high privilege: entry managers of these groups bypass the delegation scope, remove them first".into()),
             Self::DG0011DelegationNotRevivable => Some("A revoked delegation can not be revived from the recycle bin, grant it again".into()),
             Self::DG0010DelegationDynamicGroup => Some("A delegation receiver or scope can not be a dynamic group, nor have one nested in it".into()),
+            Self::MT0001NodeInMaintenance => Some("This server is in maintenance and does not accept changes. Try again later, or use another server.".into()),
             Self::LD0001AnonymousNotAllowed => Some("Anonymous is not allowed to access LDAP with this method.".into()),
             Self::MG0001InvalidReMigrationLevel => None,
             Self::MG0002RaiseDomainLevelExceedsMaximum => None,
