@@ -1,0 +1,446 @@
+//! Kubidm: what each page of the sign-in contains.
+
+use super::*;
+
+const EVIL: &str = r#""><script>alert(1)</script>"#;
+
+fn ctx() -> LoginDisplayCtx {
+    LoginDisplayCtx {
+        domain_info: kubidmd_lib::server::DomainInfo::new_test().read(),
+        reauth: None,
+        oauth2: None,
+        error: None,
+    }
+}
+
+fn reauth(purpose: ReauthPurpose) -> LoginDisplayCtx {
+    LoginDisplayCtx {
+        reauth: Some(Reauth {
+            username: "ines.varga@idm.example.com".to_string(),
+            purpose,
+        }),
+        ..ctx()
+    }
+}
+
+fn step(who: &str) -> SignInStep {
+    SignInStep {
+        who: Some(who.to_string()),
+        ..Default::default()
+    }
+}
+
+/// Every step after the username, by the address of its form.
+fn steps(display_ctx: &LoginDisplayCtx, step: &SignInStep) -> Vec<(&'static str, String)> {
+    let webauthn = |passkey| LoginWebauthnView {
+        display_ctx: display_ctx.clone(),
+        step: step.clone(),
+        passkey,
+        challenge: "Y2hhbGxlbmdl".to_string(),
+    };
+    let render = |view: &dyn askama::DynTemplate| view.dyn_render().expect("Failed to render");
+    vec![
+        (
+            "/ui/login/mech_choose",
+            render(&LoginMechView {
+                display_ctx: display_ctx.clone(),
+                step: step.clone(),
+                mechs: vec![
+                    mech(AuthMech::Passkey, true),
+                    mech(AuthMech::PasswordTotp, false),
+                ],
+            }),
+        ),
+        ("/ui/login/passkey", render(&webauthn(true))),
+        ("/ui/login/seckey", render(&webauthn(false))),
+        (
+            "/ui/login/totp",
+            render(&LoginTotpView {
+                display_ctx: display_ctx.clone(),
+                step: step.clone(),
+                totp: String::new(),
+                errors: LoginTotpError::None,
+            }),
+        ),
+        (
+            "/ui/login/backup_code",
+            render(&LoginBackupCodeView {
+                display_ctx: display_ctx.clone(),
+                step: step.clone(),
+            }),
+        ),
+        (
+            "/ui/login/pw",
+            render(&LoginPasswordView {
+                display_ctx: display_ctx.clone(),
+                step: step.clone(),
+                password: String::new(),
+            }),
+        ),
+    ]
+}
+
+fn mech(name: AuthMech, first: bool) -> Mech<'static> {
+    let (title, help) = method_text(&name);
+    Mech {
+        value: name.to_value(),
+        title,
+        help,
+        name,
+        autofocus: first,
+    }
+}
+
+fn login_page(display_ctx: LoginDisplayCtx, username: &str) -> String {
+    LoginView {
+        display_ctx,
+        username: username.to_string(),
+        remember_me: true,
+    }
+    .render()
+    .expect("Failed to render")
+}
+
+/// The attributes of the one element with this id.
+fn element<'a>(html: &'a str, id: &str) -> &'a str {
+    let id = format!(r#"id="{id}""#);
+    assert_eq!(html.matches(&id).count(), 1, "{id}: {html}");
+    let at = html.find(&id).expect("No such element");
+    let start = html[..at].rfind('<').expect("No start");
+    let end = at + html[at..].find('>').expect("No end");
+    &html[start..end]
+}
+
+fn assert_has(html: &str, id: &str, attributes: &[&str]) {
+    let element = element(html, id);
+    for attribute in attributes {
+        assert!(element.contains(attribute), "{attribute}: {element}");
+    }
+}
+
+#[test]
+fn every_page_has_one_heading_and_one_form() {
+    let mut pages = steps(&ctx(), &step("ines.varga"));
+    pages.push(("/ui/login/begin", login_page(ctx(), "")));
+    for (action, html) in pages {
+        for once in ["<h1", "<main", "<header", "<footer", "k-band"] {
+            assert_eq!(html.matches(once).count(), 1, "{action} {once}");
+        }
+        let forms = html.matches(&format!(r#"action="{action}""#)).count();
+        assert_eq!(forms, if action.ends_with("choose") { 2 } else { 1 });
+        let focused = html.split_whitespace().filter(|w| *w == "autofocus");
+        assert_eq!(focused.count(), 1, "{action}");
+        // Nothing of the guided mode is left, whatever the setting.
+        assert!(!html.contains("data-guide"), "{action}");
+        assert!(!html.contains("crab"), "{action}");
+    }
+}
+
+#[test]
+fn username_page_has_the_fields_that_password_managers_use() {
+    let html = login_page(ctx(), "ines.varga");
+    assert_has(
+        &html,
+        "username",
+        &[
+            r#"name="username""#,
+            r#"autocomplete="username""#,
+            r#"value="ines.varga""#,
+            "autofocus",
+            "required",
+        ],
+    );
+    assert_has(
+        &html,
+        "password",
+        &[
+            r#"name="password""#,
+            r#"type="password""#,
+            r#"autocomplete="current-password""#,
+            "d-none",
+        ],
+    );
+    assert_has(
+        &html,
+        "totp",
+        &[
+            r#"name="totp""#,
+            r#"inputmode="numeric""#,
+            r#"autocomplete="one-time-code""#,
+            "d-none",
+        ],
+    );
+    assert_has(
+        &html,
+        "remember_me_check",
+        &[r#"name="remember_me""#, r#"value="1""#, "checked"],
+    );
+    assert!(html.contains(r#"<label for="username""#));
+    // Both are off by default.
+    assert!(!html.contains(Urls::Recover.as_ref()));
+    assert!(!html.contains(Urls::Signup.as_ref()));
+}
+
+#[test]
+fn code_and_password_pages_have_the_fields_that_password_managers_use() {
+    for (action, html) in steps(&ctx(), &step("ines.varga")) {
+        match action {
+            "/ui/login/totp" => {
+                assert_has(
+                    &html,
+                    "totp",
+                    &[
+                        r#"name="totp""#,
+                        r#"inputmode="numeric""#,
+                        r#"autocomplete="one-time-code""#,
+                        "autofocus",
+                        "required",
+                    ],
+                );
+                assert_has(
+                    &html,
+                    "password",
+                    &[
+                        r#"name="password""#,
+                        r#"autocomplete="current-password""#,
+                        "d-none",
+                    ],
+                );
+            }
+            "/ui/login/pw" => assert_has(
+                &html,
+                "password",
+                &[
+                    r#"name="password""#,
+                    r#"type="password""#,
+                    r#"autocomplete="current-password""#,
+                    "autofocus",
+                    "required",
+                ],
+            ),
+            "/ui/login/backup_code" => assert_has(
+                &html,
+                "backupcode",
+                &[r#"name="backupcode""#, "autofocus", "required"],
+            ),
+            "/ui/login/passkey" | "/ui/login/seckey" => {
+                assert_has(&html, "cred", &[r#"name="cred""#, "hidden"]);
+                assert_has(
+                    &html,
+                    "cred-form",
+                    &[r#"data-challenge="Y2hhbGxlbmdl""#, r#"method="POST""#],
+                );
+                assert!(html.contains("Try again"));
+            }
+            _ => {
+                assert!(html.contains(r#"name="mech" value="passkey""#));
+                assert!(html.contains(r#"name="mech" value="passwordmfa""#));
+                assert_eq!(html.matches("Recommended").count(), 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn names_are_escaped() {
+    let mut pages: Vec<String> = steps(&ctx(), &step(EVIL).choice(true, true))
+        .into_iter()
+        .map(|(_, html)| html)
+        .collect();
+    let oauth2 = reauth(ReauthPurpose::OAuth2 {
+        client_name: EVIL.to_string(),
+    });
+    pages.extend(
+        steps(&oauth2, &step(EVIL))
+            .into_iter()
+            .map(|(_, html)| html),
+    );
+    pages.push(login_page(
+        LoginDisplayCtx {
+            oauth2: Some(Oauth2Ctx {
+                client_name: EVIL.to_string(),
+            }),
+            error: Some(LoginError::InvalidUsername),
+            ..ctx()
+        },
+        EVIL,
+    ));
+    for html in pages {
+        assert!(!html.contains("<script>alert"), "{html}");
+        assert!(html.contains("&#60;script&#62;alert(1)"), "{html}");
+    }
+}
+
+#[test]
+fn unknown_username_is_tied_to_the_field() {
+    let html = login_page(
+        LoginDisplayCtx {
+            error: Some(LoginError::InvalidUsername),
+            ..ctx()
+        },
+        "nobody",
+    );
+    assert_has(
+        &html,
+        "username",
+        &[
+            r#"aria-invalid="true""#,
+            r#"aria-describedby="username-error""#,
+            "autofocus",
+        ],
+    );
+    assert_has(&html, "username-error", &[r#"role="alert""#]);
+    assert!(!html.contains("k-note"));
+}
+
+#[test]
+fn ended_sessions_are_not_an_error_of_the_field() {
+    for (error, text) in [
+        (LoginError::SessionExpired, "Your session has ended."),
+        (LoginError::Gone, "We could not continue this sign-in."),
+    ] {
+        let html = login_page(
+            LoginDisplayCtx {
+                error: Some(error),
+                ..ctx()
+            },
+            "ines.varga",
+        );
+        assert!(html.contains(text));
+        assert!(html.contains(r#"<div class="k-note wait" role="alert">"#));
+        assert!(!html.contains("aria-invalid"));
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_that_is_gone_starts_again() {
+    let page = |response: Response| async {
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("Failed to read the page");
+        String::from_utf8(body.to_vec()).expect("Not text")
+    };
+    let session_context = SessionContext {
+        username: "ines.varga".to_string(),
+        remember_me: true,
+        ..Default::default()
+    };
+    let client = ClientAuthInfo::new(Source::Internal, None, None, None, None);
+    let html = page(sign_in_gone(
+        ctx(),
+        session_context,
+        &client,
+        Uuid::new_v4(),
+    ))
+    .await;
+    assert!(html.contains("We could not continue this sign-in."));
+    assert_has(&html, "username", &[r#"value="ines.varga""#]);
+    assert_has(&html, "remember_me_check", &["checked"]);
+}
+
+#[test]
+fn codes_that_are_not_numbers() {
+    for (typed, expected) in [
+        ("48l207", Some("You typed the letter l.")),
+        ("123 456", Some("without spaces")),
+        ("123-456", Some("only numbers")),
+        ("99999999999", Some("too long")),
+    ] {
+        let error = LoginTotpError::Syntax {
+            typed: typed.to_string(),
+        };
+        let text = error.text();
+        assert!(
+            text.as_deref()
+                .is_some_and(|text| expected.is_some_and(|e| text.contains(e))),
+            "{typed}: {text:?}"
+        );
+    }
+    assert_eq!(LoginTotpError::None.text(), None);
+
+    let html = LoginTotpView {
+        display_ctx: ctx(),
+        step: step("ines.varga"),
+        totp: "48l207".to_string(),
+        errors: LoginTotpError::Syntax {
+            typed: "48l207".to_string(),
+        },
+    }
+    .render()
+    .expect("Failed to render");
+    assert_has(
+        &html,
+        "totp",
+        &[
+            r#"aria-invalid="true""#,
+            r#"aria-describedby="totp-error""#,
+            r#"value="48l207""#,
+            "autofocus",
+        ],
+    );
+    assert_has(&html, "totp-error", &[r#"role="alert""#]);
+}
+
+/// An account with one method never saw a list of methods. The page does not say whether there
+/// are more, as it did not before.
+#[test]
+fn another_method_is_offered_only_after_a_choice() {
+    for (action, html) in steps(&ctx(), &step("ines.varga")) {
+        assert!(!html.contains("another method"), "{action}");
+        assert!(html.contains("Change account"), "{action}");
+    }
+    for (action, html) in steps(&ctx(), &step("ines.varga").choice(true, true)) {
+        if action == "/ui/login/mech_choose" {
+            continue;
+        }
+        assert!(html.contains("Use another method</button>"), "{action}");
+        assert!(html.contains(r#"<form action="/ui/login/begin" method="post">"#));
+        assert!(html.contains(r#"<input type="hidden" name="username" value="ines.varga" />"#));
+        assert!(html.contains(r#"<input type="hidden" name="remember_me" value="1" />"#));
+    }
+}
+
+#[test]
+fn a_confirmation_says_what_it_is_for() {
+    let confirming = SignInStep {
+        confirming: true,
+        ..step("ines.varga")
+    };
+    let app = ReauthPurpose::OAuth2 {
+        client_name: "Team Wiki".to_string(),
+    };
+    for (purpose, texts, back) in [
+        (
+            ReauthPurpose::ProfileSettings,
+            ["Confirm that you are still ", "change your profile"],
+            Urls::Profile,
+        ),
+        (
+            app,
+            ["Confirm that you are still ", "Team Wiki</span></h1>"],
+            Urls::Apps,
+        ),
+    ] {
+        for (action, html) in steps(&reauth(purpose.clone()), &confirming) {
+            for text in texts {
+                assert!(html.contains(text), "{action}: {text}");
+            }
+            assert!(html.contains(&format!(r#"<a href="{back}">"#)), "{action}");
+            assert!(!html.contains("Change account"), "{action}");
+        }
+    }
+}
+
+/// The choice of a method decides what a page shows and nothing else, so it stays out of the
+/// signed cookie.
+#[test]
+fn the_cookie_has_no_new_fields() {
+    let context = SessionContext {
+        chosen: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_string(&context).expect("Failed to serialise"),
+        r#"{"u":"","r":false}"#
+    );
+}

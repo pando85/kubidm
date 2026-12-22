@@ -36,6 +36,7 @@ mod radius;
 mod reauth;
 mod recover;
 mod reset;
+mod signin;
 mod signup;
 #[cfg(debug_assertions)]
 mod ui_lab;

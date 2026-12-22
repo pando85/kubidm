@@ -1,47 +1,43 @@
 (% extends "login_base.html" %)
 
-(% block logincontainer %)
-<div data-guide-state="protect" data-guide-action="totp">
-<label for="totp" class="form-label">Two-factor authentication code</label>
-(% match errors %)
-	(% when LoginTotpError::Syntax %)
-	<div class="alert alert-danger" role="alert" data-guide-severity="caution">
-		<p>Invalid Value</p>
-		<p>Code must only consist of numbers, please try again.</p>
-	</div>
-	(% when LoginTotpError::None %)
-(% endmatch %)
-<form id="login" action="/ui/login/totp" method="post">
-	<div class="input-group mb-3">
-		<!-- BEGIN: allows a password manager to autocomplete these fields in the BG. -->
-		<input
-			class="d-none"
-			id="password"
-			name="password"
-			type="password"
-			autocomplete="current-password"
-			value=""
-		/>
-		<!-- END -->
+(% block title %)Authenticator code(% endblock %)
 
+(% block logincontainer %)
+(% let error = errors.text() %)
+<form id="login" action="/ui/login/totp" method="post">
+	<!-- BEGIN: allows a password manager to autocomplete these fields in the BG. -->
+	<input
+		class="d-none"
+		id="password"
+		name="password"
+		type="password"
+		autocomplete="current-password"
+		value=""
+	/>
+	<!-- END -->
+	(% if step.other_method %)<input type="hidden" name="chosen" value="1" />(% endif %)
+	<div class="k-field">
+		<label for="totp" class="form-label">6-digit code(% if display_ctx.reauth.is_some() %) from your authenticator app(% endif %)</label>
 		<input
-			autofocus=true
-			class="autofocus form-control"
+			autofocus
+			class="form-control k-code(% if error.is_some() %) is-invalid(% endif %)"
 			id="totp"
 			name="totp"
 			type="text"
 			inputmode="numeric"
 			autocomplete="one-time-code"
 			value="(( totp ))"
-			required=true
+			(% if error.is_some() %)aria-invalid="true" aria-describedby="totp-error"(% endif %)
+			required
 		/>
+		(% if let Some(error) = error %)
+		<p class="k-err" id="totp-error" role="alert">(% include "kit/icons/alert.html" %)<span>(( error ))</span></p>
+		(% endif %)
 	</div>
-	<div class="input-group mb-3 justify-content-md-center">
-		<button
-			type="submit"
-			class="btn btn-primary"
-		>Submit</button>
-	</div>
+	<button type="submit" class="btn btn-primary">Continue</button>
 </form>
-</div>
+<ul class="k-alt">
+	(% include "kit/signin_other.html" %)
+	(% include "kit/signin_who.html" %)
+</ul>
 (% endblock %)

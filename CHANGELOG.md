@@ -132,12 +132,16 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   an address that does not exist, or that it may not open, now gets a page instead of an error code or a blank page. The
   status codes stay the same. Error pages show the operation ID as an ID for support, and no longer the error code,
   which is in the server log with the same ID
+- Web interface: new sign-in pages. Each step says in one sentence what is going on. When a passkey prompt is closed or
+  fails, "Try again" opens it again and "Use another method" goes back to the list. The strongest method is marked as
+  recommended, passwords can be shown, and a pending sign-in that the server no longer has, usually because it took too
+  long, starts again with a notice and no longer with an error page. The experimental guide (`KUBIDM_GUIDED_UI`) no
+  longer appears on these pages
 - Web interface: [branding](https://pando85.github.io/kubidm/master/customising.html#branding) from the configuration.
   The `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` or the `branding` values of the Helm chart set the
   name, logo, icon, colours, colour mode, sign-in texts and footer links. They win over the display name and image that
   are stored in the domain, which keep working without them. `kubidmd configtest` checks the values
-- `/ui/images/domain` sends a sandbox content security policy, so that a script in an SVG logo can't run when somebody
-  opens the image itself
+- Uploaded images, of the domain and of OAuth2 applications, are served with a sandbox content security policy
 - `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
 - An indexed attribute added by a new version gets its index at the first start, without a manual reindex
 

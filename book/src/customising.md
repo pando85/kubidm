@@ -20,19 +20,19 @@ support_url = "https://help.example.com"
 Each setting is also an environment variable, for example `KUBIDM_BRANDING_DISPLAY_NAME`. A variable wins over the file.
 Every setting is optional.
 
-| Setting                                   | Value                                                                                        |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `display_name`                            | The name, at most 64 characters                                                              |
-| `logo`                                    | Path of an image file. If it is at least twice as wide as high, the name beside it is hidden |
-| `logo_dark`                               | Path of the logo for dark mode. Without it, `logo` stands on a white plate                   |
-| `favicon`                                 | Path of the image for browser tabs and bookmarks                                             |
-| `primary_color`, `primary_color_dark`     | Buttons, as `"#rrggbb"`                                                                      |
-| `navbar_color`, `navbar_color_dark`       | The area behind the name and logo                                                            |
-| `link_color`, `link_color_dark`           | Links, the focus ring and checked boxes                                                      |
-| `color_mode`                              | `auto` (follow the system of the user, the default), `light` or `dark`                       |
-| `login_heading`                           | One line above the sign-in form, plain text, at most 100 characters                          |
-| `login_notice`                            | One line below the heading, plain text, at most 500 characters                               |
-| `support_url`, `privacy_url`, `terms_url` | Links in the footer of every page. They must start with `https://`                           |
+| Setting                                   | Value                                                                                                                              |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `display_name`                            | The name, at most 64 characters                                                                                                    |
+| `logo`                                    | Path of an image file. If it is at least twice as wide as high, the name beside it is hidden                                       |
+| `logo_dark`                               | Path of the logo for dark mode. Without it, `logo` stands on a white plate                                                         |
+| `favicon`                                 | Path of the image for browser tabs and bookmarks                                                                                   |
+| `primary_color`, `primary_color_dark`     | Buttons, as `"#rrggbb"`                                                                                                            |
+| `navbar_color`, `navbar_color_dark`       | The area behind the name and logo                                                                                                  |
+| `link_color`, `link_color_dark`           | Links, the focus ring and checked boxes                                                                                            |
+| `color_mode`                              | `auto` (follow the system of the user, the default), `light` or `dark`                                                             |
+| `login_heading`                           | The sentence of the first sign-in page, at most 100 characters. If an application waits for the sign-in, the page names it instead |
+| `login_notice`                            | A notice above the username field, at most 500 characters                                                                          |
+| `support_url`, `privacy_url`, `terms_url` | Links in the footer of every page. They must start with `https://`                                                                 |
 
 Good to know:
 

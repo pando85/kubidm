@@ -8,6 +8,7 @@ use kubidm_proto::{
 use kubidmd_core::config::ServerRole;
 use kubidmd_testkit::{ADMIN_TEST_PASSWORD, ADMIN_TEST_USER};
 
+const IMAGE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 const PAGE: &str = "text/html,*/*;q=0.8";
 const NAME: &str = "Quill & <b>Moor</b>";
 const ESCAPED_NAME: &str = "Quill &#38; &#60;b&#62;Moor&#60;/b&#62;";
@@ -92,13 +93,17 @@ async fn login(rsclient: &KubidmClient) {
         .expect("Failed to log in");
 }
 
+fn svg() -> ImageValue {
+    ImageValue::new(
+        "logo.svg".to_string(),
+        ImageType::Svg,
+        SVG.as_bytes().to_vec(),
+    )
+}
+
 async fn store_image(rsclient: &KubidmClient) {
     rsclient
-        .idm_domain_update_image(ImageValue::new(
-            "logo.svg".to_string(),
-            ImageType::Svg,
-            SVG.as_bytes().to_vec(),
-        ))
+        .idm_domain_update_image(svg())
         .await
         .expect("Failed to store the image");
 }
@@ -106,9 +111,13 @@ async fn store_image(rsclient: &KubidmClient) {
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica, branding = quillmoor())]
 async fn test_web_branding_on_every_kind_of_page(rsclient: &KubidmClient) {
     let page = get(rsclient, "/ui/login").await.text();
-    assert!(page.contains("&#60;script&#62;alert(1)&#60;/script&#62;"));
+    assert!(page.contains("<h1>&#60;script&#62;alert(1)&#60;/script&#62;</h1>"));
     assert!(!page.contains("<script>alert(1)"));
-    assert!(page.contains("Staff only"));
+    assert!(!page.contains("Sign in to continue"));
+    // The notice is no error, and only an alert interrupts a screen reader.
+    assert_eq!(page.matches("Staff only").count(), 1);
+    assert!(page.contains(r#"<div class="k-note">"#));
+    assert!(!page.contains(r#"role="alert""#));
 
     login(rsclient).await;
     // A stored name and image are hidden by the configuration.
@@ -177,10 +186,7 @@ async fn test_web_branding_files(rsclient: &KubidmClient) {
         let file = get(rsclient, &url).await;
         assert_eq!(file.status, StatusCode::OK, "{url}");
         assert_eq!(file.header(header::CONTENT_TYPE), content_type, "{url}");
-        assert_eq!(
-            file.header(header::CONTENT_SECURITY_POLICY),
-            "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-        );
+        assert_eq!(file.header(header::CONTENT_SECURITY_POLICY), IMAGE_POLICY);
         assert_eq!(file.header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
         assert!(file.header(header::CACHE_CONTROL).contains("immutable"));
         assert!(!file.body.is_empty());
@@ -199,6 +205,49 @@ async fn test_web_branding_files(rsclient: &KubidmClient) {
     ] {
         let status = get(rsclient, missing).await.status;
         assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    }
+}
+
+/// Someone who comes from an application has to see where they are going.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica, branding = quillmoor())]
+async fn test_web_branding_heading_leaves_room_for_the_application(rsclient: &KubidmClient) {
+    login(rsclient).await;
+    rsclient
+        .idm_oauth2_rs_public_create("wiki", "Team Wiki", "https://wiki.example.com")
+        .await
+        .expect("Failed to create the application");
+    rsclient.logout().await.expect("Failed to log out");
+
+    let page = get(rsclient, "/ui/oauth2?client_id=wiki&response_type=code&redirect_uri=https%3A%2F%2Fwiki.example.com%2F&scope=openid&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256")
+        .await
+        .text();
+    assert!(page.contains("<h1>Sign in to continue to "), "{page}");
+    assert!(page.contains("Team Wiki</span></h1>"));
+    assert!(!page.contains("alert(1)"));
+    assert!(page.contains("Staff only"));
+}
+
+/// Uploaded images can be SVG files with scripts in them.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_uploaded_images_are_sandboxed(rsclient: &KubidmClient) {
+    login(rsclient).await;
+    store_image(rsclient).await;
+    rsclient
+        .idm_oauth2_rs_public_create("wiki", "Team Wiki", "https://wiki.example.com")
+        .await
+        .expect("Failed to create the application");
+    rsclient
+        .idm_oauth2_rs_update_image("wiki", svg())
+        .await
+        .expect("Failed to store the image");
+
+    for path in ["/ui/images/domain", "/ui/images/oauth2/wiki"] {
+        let image = get(rsclient, path).await;
+        assert_eq!(image.status, StatusCode::OK, "{path}");
+        assert_eq!(image.header(header::CONTENT_TYPE), "image/svg+xml");
+        assert_eq!(image.body, SVG.as_bytes(), "{path}");
+        assert_eq!(image.header(header::CONTENT_SECURITY_POLICY), IMAGE_POLICY);
+        assert_eq!(image.header(header::X_CONTENT_TYPE_OPTIONS), "nosniff");
     }
 }
 
@@ -224,11 +273,4 @@ async fn test_web_branding_stored_values_without_configuration(rsclient: &Kubidm
         assert!(page.contains("is-wide"), "{path}");
         assert!(!page.contains("/pkg/img/logo-square.svg"), "{path}");
     }
-
-    let image = get(rsclient, "/ui/images/domain").await;
-    assert_eq!(image.header(header::CONTENT_TYPE), "image/svg+xml");
-    assert_eq!(image.body, SVG.as_bytes());
-    assert!(image
-        .header(header::CONTENT_SECURITY_POLICY)
-        .ends_with("sandbox"));
 }

@@ -12,77 +12,9 @@ function includesAll(text, path, expected) {
     }
 }
 
-test("guided authentication product bindings remain present", async () => {
-    const files = {
-        "templates/base.html": await source("templates/base.html"),
-        "templates/login_base.html": await source("templates/login_base.html"),
-        "templates/login.html": await source("templates/login.html"),
-        "templates/login_mech_choose.html": await source("templates/login_mech_choose.html"),
-        "templates/login_password.html": await source("templates/login_password.html"),
-        "templates/login_totp.html": await source("templates/login_totp.html"),
-        "templates/login_backupcode.html": await source("templates/login_backupcode.html"),
-        "templates/login_webauthn.html": await source("templates/login_webauthn.html"),
-        "static/pkhtml.js": await source("static/pkhtml.js"),
-    };
-
-    includesAll(files["templates/base.html"], "templates/base.html", ["data-guide-motion-config"]);
-    includesAll(files["templates/login_base.html"], "templates/login_base.html", [
-        'data-guide-scene="auth"',
-        "/pkg/modules/guide_controller.mjs",
-        "data-guide-auth-arrival",
-        "data-guide-slot",
-    ]);
-    includesAll(files["templates/login.html"], "templates/login.html", [
-        "identify_error",
-        "welcome-orientation",
-        "data-guide-new-only",
-    ]);
-    includesAll(files["templates/login_mech_choose.html"], "templates/login_mech_choose.html", [
-        'data-guide-action="choose_method"',
-        "data-guide-recommendation",
-        'data-kind="(% if mech.autofocus %)recommended(% else %)works_ok(% endif %)"',
-    ]);
-    includesAll(files["templates/login_password.html"], "templates/login_password.html", [
-        'data-guide-state="guide"',
-        'data-guide-action="password"',
-    ]);
-    includesAll(files["templates/login_totp.html"], "templates/login_totp.html", [
-        'data-guide-state="protect"',
-        'data-guide-action="totp"',
-        'data-guide-severity="caution"',
-    ]);
-    includesAll(files["templates/login_backupcode.html"], "templates/login_backupcode.html", [
-        'data-guide-state="protect"',
-        'data-guide-action="backup_code"',
-    ]);
-    includesAll(files["templates/login_webauthn.html"], "templates/login_webauthn.html", [
-        'data-guide-action="webauthn_ready"',
-        'data-guide-target="primary-action"',
-        "data-guide-status",
-    ]);
-    assert.match(
-        files["templates/login_webauthn.html"],
-        /action="\/ui\/login\/seckey"[\s\S]*?data-challenge="\(\( challenge \)\)"/,
-        "security-key WebAuthn form must carry the server challenge",
-    );
-
-    const webauthn = files["static/pkhtml.js"];
-    includesAll(webauthn, "static/pkhtml.js", [
-        "window.dispatchEvent(new CustomEvent(`kubidm:webauthn-${name}`",
-        'if (!document.querySelector("[data-guide-scene]"))',
-        'dispatchWebauthnEvent("submit")',
-        'dispatchWebauthnEvent("cancelled"',
-    ]);
-
-    assert.doesNotMatch(
-        webauthn,
-        /addEventListener\("load",\s*\(\) => \{\s*passkey_login\(\);\s*\}\)/s,
-        "guided WebAuthn must not be triggered unconditionally on page load",
-    );
-});
-
 test("guided Applications, settings and logout bindings remain present", async () => {
     const files = {
+        "templates/base_htmx.html": await source("templates/base_htmx.html"),
         "templates/apps.html": await source("templates/apps.html"),
         "templates/apps_partial.html": await source("templates/apps_partial.html"),
         "templates/base_htmx_with_nav.html": await source("templates/base_htmx_with_nav.html"),
@@ -97,6 +29,7 @@ test("guided Applications, settings and logout bindings remain present", async (
         "templates/credentials_reset.html": await source("templates/credentials_reset.html"),
     };
 
+    includesAll(files["templates/base_htmx.html"], "templates/base_htmx.html", ["data-guide-motion-config"]);
     includesAll(files["templates/apps.html"], "templates/apps.html", [
         "/pkg/modules/guide_controller.mjs",
         "/pkg/modules/guide_apps.mjs",

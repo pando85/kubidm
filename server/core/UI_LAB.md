@@ -190,44 +190,27 @@ Failure behavior is deterministic with:
 
 Development diagnostics are exposed at:
 
-<!-- deno-fmt-ignore -->
 ```js
-window.__kubidmGuideDiagnostics
-window.__kubidmMockRiveStats
+window.__kubidmGuideDiagnostics;
+window.__kubidmMockRiveStats;
 ```
 
 They are test instrumentation only, never security/account state.
 
 ## Real product integration
 
-### Authentication
+### Sign-in
 
-`static/modules/guide_controller.mjs` consumes semantic `data-guide-*` hooks and data-free WebAuthn lifecycle events. It
-is HTMX-safe and attaches/detaches the renderer as scenes change.
+The sign-in steps were rebuilt without the guide (see [Sign-in steps](#sign-in-steps)). `KUBIDM_GUIDED_UI` does not
+change them any more. The stories of the lab about signing in show the old concept only.
 
-The server-provided mechanism order remains authoritative. The strongest-ranked allowed mechanism may be
-**Recommended**; other allowed mechanisms remain **Works OK**.
-
-Guided WebAuthn teaches before opening native browser/device UI. Once native UI is active, the crab becomes quiet. A
-browser assertion is never treated as authentication success.
-
-### Confirmed Auth -> Applications
-
-Normal login may create a one-shot `sessionStorage` handoff containing only a timestamp. OAuth and reauthentication do
-not create it.
-
-Only an authenticated Applications render may consume it and emit:
-
-```text
-success -> travel -> idle
-```
-
-Applications travel publishes direction/gaze semantics; the Rive rig supplies the actual six-leg lateral gait.
+`static/modules/guide_controller.mjs` attaches the renderer to the pages that still have a guide as their scenes change,
+and is HTMX-safe.
 
 ### Applications
 
-The guide has reserved non-overlapping space. Confirmed login gets the one-shot travel/arrival sequence; direct visits
-remain quiet. Empty application state distinguishes “authenticated, no assigned apps” from auth failure.
+The guide has reserved non-overlapping space. It stays quiet. Empty application state distinguishes “authenticated, no
+assigned apps” from auth failure.
 
 ### Profile and Credentials
 
@@ -259,8 +242,8 @@ Typed guide components live in `src/https/views/guide.rs` with templates under `
 - `SecurityNoticeView`; and
 - `JourneyProgressView`.
 
-Shared styles live in `static/guide.css`; surface-specific layout is separated into auth, Applications, settings, and
-UI-Lab stylesheets.
+Shared styles live in `static/guide.css`; surface-specific layout is separated into Applications, settings, and UI-Lab
+stylesheets.
 
 ## Partials of the redesigned pages
 
@@ -305,17 +288,43 @@ example. The navigation is not part of it yet.
 `crate::https::branding::site()` is the brand of this installation, with or without a domain in scope; in Rust,
 `Band::new` takes it. Never write the name "Kubidm" on a page where the name of the site belongs.
 
-| Partial                | Shows                                                                    |
-| ---------------------- | ------------------------------------------------------------------------ |
-| `kit/brand.html`       | name and logo, in both bands. Needs a variable `brand`                   |
-| `kit/logo.html`        | the logo alone, for pages without a band                                 |
-| `kit/login_intro.html` | `login_heading` and `login_notice`: once, in the first step of a sign-in |
-| `kit/foot_links.html`  | Support, Privacy and Terms, in every footer                              |
+| Partial               | Shows                                                  |
+| --------------------- | ------------------------------------------------------ |
+| `kit/brand.html`      | name and logo, in both bands. Needs a variable `brand` |
+| `kit/logo.html`       | the logo alone, for pages without a band               |
+| `kit/foot_links.html` | Support, Privacy and Terms, in every footer            |
 
 A rebuilt page gets all of it from the band, `kit/foot.html` and the base templates. For colours, use the tokens of
 `static/theme.css`. A brand only replaces those marked "(brand)".
 
 With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show both bands with every kind of name.
+
+## Sign-in steps
+
+`src/https/views/signin.rs` holds the sentences of all steps and `SignInStep`, what a step shows besides its form: whose
+sign-in it is, and which ways out there are. The templates are `login*.html`, and they extend `login_base.html`.
+
+| Piece                    | Shows                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| `greeting()`             | the sentence of the first page: `login_heading`, unless an application waits    |
+| `login.html`             | the username form, and `login_notice` above it                                  |
+| `kit/signin_other.html`  | "Use another method", only for someone who has seen the list of methods         |
+| `kit/signin_who.html`    | "Change account", or the way back for someone who is signed in and confirms it  |
+| `kit/signin_script.html` | `static/signin.js`: the states of the passkey page, and Show/Hide for passwords |
+
+"Use another method" sends the username again, which starts a new sign-in and keeps the request of a waiting
+application. A step knows from the hidden field `chosen` that the list was shown. The field only decides whether the
+link appears.
+
+`static/pkhtml.js` asks for the passkey when the page loads, once at a time, and reports with the events
+`kubidm:webauthn-start`, `-submit`, `-cancelled` and `-error` on the window. `signin.js` shows the elements whose
+`data-on` lists the current state: `ready`, `waiting`, `sending`, `dismissed` or `failed`.
+
+**In a browser with a real authenticator, the passkey page opens its prompt by itself.** Automated tests need a CDP
+virtual authenticator, or a stub of `navigator.credentials`, before the first page load.
+
+If the server no longer has the pending sign-in, `sign_in_gone` in `login.rs` shows the first page again with a notice.
+The notice names no cause, because the server does not know it.
 
 ## Verification workflow
 

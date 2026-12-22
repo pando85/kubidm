@@ -6,8 +6,9 @@
  * to get the user's credentials. Upon successful retrieval, it encodes the assertion
  * response back to Base64 and submits the form with the credential data.
  *
- * Guide lifecycle events deliberately contain no credential material. An assertion
- * being obtained is not authentication success: only the server may determine that.
+ * The lifecycle events (kubidm:webauthn-*) tell signin.js what to show. They deliberately
+ * contain no credential material. An assertion being obtained is not authentication
+ * success: only the server may determine that.
  *
  * @function passkey_login
  * @throws {Error} If the passkey authentication process fails.
@@ -17,7 +18,22 @@ function dispatchWebauthnEvent(name, detail = {}) {
     window.dispatchEvent(new CustomEvent(`kubidm:webauthn-${name}`, { detail }));
 }
 
+// The prompt that is open, if any. The browser allows one at a time.
+let pendingPrompt = null;
+
 function passkey_login() {
+    if (pendingPrompt) return;
+    try {
+        start_passkey_login();
+    } catch (error) {
+        // No WebAuthn in this browser, or not on this page.
+        pendingPrompt = null;
+        console.error(`Failed to start passkey authentication: ${error}`);
+        dispatchWebauthnEvent("error", { reason: error?.name || "Error" });
+    }
+}
+
+function start_passkey_login() {
     let form = document.getElementById("cred-form");
     let credentialRequestOptions = JSON.parse(atob(form.dataset.challenge));
     credentialRequestOptions.publicKey.challenge = Base64.toUint8Array(credentialRequestOptions.publicKey.challenge);
@@ -25,10 +41,15 @@ function passkey_login() {
         listItem.id = Base64.toUint8Array(listItem.id);
     });
 
+    const prompt = new AbortController();
+    const assertionPromise = navigator.credentials.get({
+        publicKey: credentialRequestOptions.publicKey,
+        signal: prompt.signal,
+    });
+    pendingPrompt = prompt;
     dispatchWebauthnEvent("start");
 
-    navigator.credentials
-        .get({ publicKey: credentialRequestOptions.publicKey })
+    assertionPromise
         .then((assertion) => {
             document.getElementById("cred").value = JSON.stringify({
                 id: assertion.id,
@@ -51,13 +72,14 @@ function passkey_login() {
             document.getElementById("cred-form").submit();
         })
         .catch((error) => {
+            pendingPrompt = null;
             const name = error?.name || "Error";
             console.error(`Failed to complete passkey authentication: ${error}`);
 
             if (name === "NotAllowedError" || name === "AbortError") {
                 // WebAuthn intentionally groups user cancellation, timeout, and some
-                // unavailable-credential cases under NotAllowedError. Keep the guide
-                // reaction neutral and do not claim to know which one occurred.
+                // unavailable-credential cases under NotAllowedError. Do not claim to
+                // know which one occurred.
                 dispatchWebauthnEvent("cancelled", { reason: name });
             } else {
                 dispatchWebauthnEvent("error", { reason: name });
@@ -79,13 +101,16 @@ if (seckeyButton) {
     });
 }
 
+document.getElementById("webauthn-cancel")?.addEventListener("click", () => pendingPrompt?.abort());
+
+// Back from a later page: the browser may show this one as it was left.
+addEventListener("pageshow", (event) => {
+    if (event.persisted) pendingPrompt = null;
+});
+
 try {
     addEventListener("load", () => {
-        // Legacy authentication keeps its direct native prompt. Guided mode first
-        // explains the method and lets the user start WebAuthn from the visible CTA.
-        if (!document.querySelector("[data-guide-scene]")) {
-            passkey_login();
-        }
+        passkey_login();
     });
 } catch (error) {
     console.error(`Failed to add load-time event listener for passkey authentication: ${error}`);

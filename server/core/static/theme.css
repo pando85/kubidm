@@ -785,17 +785,6 @@ html:has(.k-savebar) {
 [data-bs-theme="dark"] .k-logo-light {
   display: none;
 }
-/* what the administrator wrote above the first step of signing in */
-.k-login-heading {
-  font-size: var(--k-t4);
-  font-weight: 650;
-  margin: 0 0 0.25rem;
-}
-.k-login-notice {
-  color: var(--k-muted);
-  margin: 0 0 1rem;
-}
-
 .k-card {
   background: var(--k-surface);
   border: 1px solid var(--k-line);
@@ -952,6 +941,7 @@ a.k-state:hover {
 }
 .k-note p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .k-note p + p {
   margin-top: 0.125rem;
@@ -1724,6 +1714,13 @@ body:has(> .k-solo) {
 .k-form form > * + * {
   margin-top: 1.25rem;
 }
+/* nothing stands above the first field when only hidden ones come before it */
+.k-form form > :is(.d-none, [type="hidden"]) + .k-field {
+  margin-top: 0;
+}
+#webauthn-state p[data-on] {
+  padding-bottom: 1rem;
+}
 .k-form .btn-primary {
   width: 100%;
 }
@@ -1742,6 +1739,24 @@ body:has(> .k-solo) {
 .k-alt a {
   display: inline-block;
   padding-block: 0.1875rem;
+}
+/* "Use another method" sends a form, and still reads as a link among links */
+.k-alt button {
+  padding: 0.1875rem 0;
+  border: 0;
+  background: none;
+  color: var(--k-link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+.k-alt button:hover {
+  color: var(--k-text);
+  text-decoration-thickness: 2px;
+}
+.k-alt form > * + *,
+.k-choices form > * + * {
+  margin-top: 0;
 }
 .k-solo .k-foot .k-wrap {
   max-width: none;
@@ -2065,7 +2080,7 @@ body:has(> .k-solo) {
   code {
     overflow-wrap: anywhere;
   }
-  .form-signin:not(.guide-auth-shell) {
+  .form-signin {
     padding-inline: 1rem;
   }
   .table td {
