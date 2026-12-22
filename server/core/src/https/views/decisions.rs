@@ -24,7 +24,7 @@ use axum::{
     Extension,
 };
 use kubidm_proto::v1::{AccessReviewRunSummary, ApprovalDecisionAction};
-use kubidmd_lib::{idm::ClientAuthInfo, server::approval::ApprovalRequestSummary};
+use kubidmd_lib::{prelude::ClientAuthInfo, server::approval::ApprovalRequestSummary};
 use time::OffsetDateTime;
 
 #[derive(Template, WebTemplate)]

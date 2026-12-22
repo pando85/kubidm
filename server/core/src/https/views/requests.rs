@@ -42,7 +42,8 @@ use kubidm_proto::{
     },
 };
 use kubidmd_lib::{
-    idm::{authentication::ReauthRequest, ClientAuthInfo},
+    idm::authentication::ReauthRequest,
+    prelude::ClientAuthInfo,
     server::approval::{ApprovalRequestSummary, ApprovalRequestView},
 };
 use kubidmd_lib_bindings::session::PrivilegeDecision;
@@ -222,7 +223,7 @@ impl Phase {
         let request = &view.summary.request;
         let phase = Phase::of(request);
         match view.jit.as_ref().map(|jit| jit.status) {
-            Some(JitAccessStatus::Pending) | None => {}
+            Some(JitAccessStatus::Pending | JitAccessStatus::Unknown) | None => {}
             Some(JitAccessStatus::Active) => return Phase::Done,
             Some(JitAccessStatus::Ended) => return Phase::Ended,
             Some(JitAccessStatus::Revoked) => return Phase::Revoked,
@@ -1111,15 +1112,15 @@ pub(super) async fn view_request_post(
             kopid.eventid,
         )
         .await;
-    match &result {
-        Ok(())
-        | Err(
-            OperationError::AccessDenied
+    let result = match result {
+        Err(
+            err @ (OperationError::AccessDenied
             | OperationError::AP0003ApprovalNotUsable
-            | OperationError::AP0004ApprovalRequestOutdated,
-        ) => {}
-        Err(err) => return Err(failed(err.clone()).into()),
-    }
+            | OperationError::AP0004ApprovalRequestOutdated),
+        ) => Err(err),
+        Err(err) => return Err(failed(err).into()),
+        Ok(()) => Ok(()),
+    };
 
     // What the page says comes from the state after the decision.
     let after = state

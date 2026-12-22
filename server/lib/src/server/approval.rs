@@ -3368,6 +3368,8 @@ fn approval_request_from_entry(
 
 #[cfg(test)]
 mod tests {
+    mod view;
+
     use super::StoredApprovalDecision;
     use crate::event::{CreateEvent, DeleteEvent};
     use crate::idm::server::IdmServerTransaction;

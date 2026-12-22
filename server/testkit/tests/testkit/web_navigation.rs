@@ -266,7 +266,7 @@ async fn test_web_navigation_counts_decisions(rsclient: &KubidmClient) {
     }
     let html = page(&sessions[APPROVER], "/ui/decisions").await;
     assert!(html.contains("nav_plain asks to join nav_group for a time"));
-    assert!(html.contains(&format!("kubidm jit get {request}")));
+    assert!(html.contains(&format!("href=\"/ui/decisions/request/{request}\"")));
     assert!(!html.contains("nav_reviewed"));
     let html = page(&sessions[REVIEWER], "/ui/decisions").await;
     assert!(html.contains("Review who stays in nav_reviewed"));

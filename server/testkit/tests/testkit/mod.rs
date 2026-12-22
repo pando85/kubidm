@@ -46,5 +46,6 @@ mod web_branding;
 mod web_consent;
 mod web_failure;
 mod web_navigation;
+mod web_requests;
 mod web_signin;
 mod web_theme;
