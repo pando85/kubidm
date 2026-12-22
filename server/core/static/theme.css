@@ -2120,9 +2120,6 @@ body:has(> .k-solo) {
   .table td {
     vertical-align: baseline;
   }
-  #members > li {
-    align-items: center;
-  }
 }
 #settings-window {
   min-width: 0;
