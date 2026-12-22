@@ -1,5 +1,5 @@
 import { expect, test } from "../guide/playwright.mjs";
-import { picture, signIn, totpCode, unlock } from "./steps.mjs";
+import { picture, ready, signIn, totpCode, unlock } from "./steps.mjs";
 
 // Every page and dialog of "My account" and of the pages for people who can't sign in, as a picture.
 // The way there is a test of its own: this person sets up a password, a code, a UNIX password and an
@@ -107,6 +107,7 @@ test("My account, from a first password to a saved change", async ({ page, brows
         await button(page, "Cancel").click();
 
         await button(page, "Set password").click();
+        await ready(page.locator("#new-password"));
         await page.locator("#new-password").pressSequentially("password12345");
         await page.locator("#new-password-check").pressSequentially("passwor");
         await expect(page.locator("#password-validation-feedback .k-err").first()).toBeVisible();
@@ -119,6 +120,7 @@ test("My account, from a first password to a saved change", async ({ page, brows
         await picture(page, "credentials-blocked");
 
         await button(page, "Add authenticator app").click();
+        await ready(page.locator("#new-totp-name"));
         await picture(page, "totp");
         await page.getByText("Can't scan it? Type it in").click();
         secret = await page.locator("#totp-secret").textContent();
@@ -134,6 +136,7 @@ test("My account, from a first password to a saved change", async ({ page, brows
         await expect(page.locator("#password")).toContainText("Pixel 8");
 
         await button(page, "Add SSH key").click();
+        await ready(page.locator("#key-title"));
         await page.locator("#key-title").fill("ines-thinkpad");
         await page.locator("#key-content").fill("not a key");
         await page.locator(".k-step button[type=submit]").click();
@@ -144,7 +147,7 @@ test("My account, from a first password to a saved change", async ({ page, brows
         await expect(page.locator("#ssh-keys")).toContainText("ines-thinkpad");
 
         await button(page, "Set UNIX password").click();
-        await expect(page.locator("#new-password")).toBeVisible();
+        await ready(page.locator("#new-password"));
         await picture(page, "unix");
         await page.locator("#new-password").fill(`${PASSWORD}2`);
         await page.locator("#new-password-check").fill(`${PASSWORD}2`);
