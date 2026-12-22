@@ -159,7 +159,7 @@ removed page by page, as pages are replaced. Branding (U1) can start after pull 
 | 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ✅     | [#726](https://github.com/pando85/kubidm/pull/726) |
 | 5: navigation, apps, section menu                                                                            | count of open decisions                   | 🔄     | [#727](https://github.com/pando85/kubidm/pull/727) |
 | 6: credentials and profile                                                                                   | none                                      | ⏳     |                                                    |
-| 7: people and groups                                                                                         | search, paging, previous and next         | ⏳     |                                                    |
+| 7: people and groups                                                                                         | search, paging, previous and next         | 🔄     | [#728](https://github.com/pando85/kubidm/pull/728) |
 | 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | ⏳     |                                                    |
 | 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | ⏳     |                                                    |
 
@@ -195,12 +195,12 @@ own `instance_display_name` setting.
 ### U3: admin console GA
 
 The admin console (`/ui/admin`) shows only for members with the experimental-features UI hint and has Persons and Groups
-pages. Its OAuth2 page is a list whose create, view and delete links are broken.
+pages. Its OAuth2 page is a list: clients are created, changed and deleted with the command line tool.
 
 | Item                                                  | Backend                                         | Status | PR |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -- |
 | Remove the experimental-features gate                 | ✅                                              | ⏳     |    |
-| Fix the OAuth2 create, view and delete pages          | ✅ upstream OAuth2 API                          | ⏳     |    |
+| Add OAuth2 create, view and delete pages              | ✅ upstream OAuth2 API                          | ⏳     |    |
 | Group view: expiry and temporary grants               | ✅                                              | ⏳     |    |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ⏳     |    |
 | Delegation management                                 | ✅                                              | ⏳     |    |

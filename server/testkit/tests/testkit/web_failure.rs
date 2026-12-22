@@ -56,11 +56,17 @@ async fn test_web_missing_and_error_pages(rsclient: &KubidmClient) {
         .await
         .expect("Failed to set the display name");
 
-    for path in ["/ui/no/such/page", MISSING_PERSON] {
+    for (path, sentence) in [
+        ("/ui/no/such/page", "There is no page at this address</h1>"),
+        (
+            MISSING_PERSON,
+            "There is no person here that <b>you can see</b></h1>",
+        ),
+    ] {
         let (status, content_type, page) = get(rsclient, path, false).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
         assert!(content_type.starts_with("text/html"), "{path}");
-        assert!(page.contains("There is no page at this address</h1>"));
+        assert!(page.contains(sentence), "{path}");
         assert!(page.contains("&#60;b&#62;Quill&#60;/b&#62; &#38; Moor"));
         assert!(!page.contains("<b>Quill"));
 

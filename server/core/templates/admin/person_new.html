@@ -1,0 +1,21 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)Add a person(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="(( Urls::Admin ))">People</a></li><li class="breadcrumb-item active" aria-current="page">Add</li></ol></nav>
+	(% if !may_create %)
+	<div class="k-note">
+		(% include "kit/icons/lock.html" %)
+		<div class="k-min0"><p>Your account has no right to add people. Ask an administrator.</p></div>
+	</div>
+	(% else if !privileged %)
+	(% include "admin/locked.html" %)
+	(% else %)
+	<div class="k-card k-pad k-narrow">
+		(% include "admin/person_new_form.html" %)
+	</div>
+	(% endif %)
+</main>
+(% endblock %)

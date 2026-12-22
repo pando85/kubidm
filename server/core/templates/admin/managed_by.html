@@ -1,0 +1,8 @@
+/* A row of the details: who manages this `record`. */
+(% if let Some(managed_by) = &record.managed_by %)
+<div><dt>Managed by</dt><dd>
+	(%- if let Some(manager) = managed_by -%)
+	(%- if let Some(link) = self::link_of(manager) -%)<a href="(( link ))">(( manager.name ))</a>(%- else -%)(( manager.name ))(%- endif -%)
+	(%- else -%)<span class="k-muted">Nobody in particular</span>(%- endif -%)
+</dd></div>
+(% endif %)

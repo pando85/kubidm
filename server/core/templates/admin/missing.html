@@ -1,0 +1,20 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(% if is_group %)Group(% else %)Person(% endif %) not found(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	<div class="k-card k-empty">
+		(% include "kit/icons/search.html" %)
+		(% if is_group %)
+		<h2>This group is not here for you</h2>
+		<p>It was deleted, or your account has no right to see it. Managing people doesn't include the right to read groups: ask an administrator if you need it.</p>
+		<a class="btn btn-secondary" href="/ui/admin/groups">Show the groups you can see</a>
+		(% else %)
+		<h2>This person is not here for you</h2>
+		<p>They were deleted, or your account has no right to see them. Ask an administrator if you need it.</p>
+		<a class="btn btn-secondary" href="(( Urls::Admin ))">Show the people you can see</a>
+		(% endif %)
+	</div>
+</main>
+(% endblock %)

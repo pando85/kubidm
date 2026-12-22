@@ -1,0 +1,109 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(( name ))(% endblock %)
+
+(% block head %)
+<script
+	src="/pkg/admin.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% endblock %)
+
+(% block main %)
+(% let record = &person %)
+(% let may_delete = person.rights.delete && !person.synced && !person.builtin %)
+<main id="main" class="k-stack" hx-history="false">
+	<div class="k-bar">
+		<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="(( Urls::Admin ))">People</a></li><li class="breadcrumb-item active" aria-current="page">(( name ))</li></ol></nav>
+		(% include "admin/neighbours.html" %)
+	</div>
+	(% if done == Some(Done::Added) %)
+	<div class="k-note ok" role="status">
+		(% include "kit/icons/check.html" %)
+		<div class="k-min0">
+			<p>(( name )) has an account now. To sign in, they need a link to set up their credentials. Create it with the command line tool:</p>
+			<pre class="k-command" tabindex="0"><code>kubidm person credential create-reset-token (( person.row.name ))</code></pre>
+		</div>
+	</div>
+	(% endif %)
+	(% if may_delete && !privileged %)(% include "admin/locked.html" %)(% endif %)
+	<div class="(% if may_delete && privileged || person.synced %)k-with-aside(% else %)k-stack(% endif %)">
+		<div class="k-stack">
+			<section>
+				<div class="k-head"><div><h2>Details</h2></div></div>
+				<div class="k-card"><dl class="k-facts is-2up">
+					<div><dt>Username</dt><dd>(( person.row.name ))</dd></div>
+					(% if let Some(displayname) = &person.row.displayname %)<div><dt>Display name</dt><dd>(( displayname ))</dd></div>(% endif %)
+					<div><dt>Email</dt><dd>
+						(%- if person.mails.is_empty() -%)<span class="k-muted">None</span>(%- endif -%)
+						(%- for mail in &person.mails -%)<div><a href="mailto:(( mail ))">(( mail ))</a>(% if loop.first && person.mails.len() > 1 %) <span class="k-muted">primary</span>(% endif %)</div>(%- endfor -%)
+					</dd></div>
+					(% if let Some(description) = &person.row.description %)<div><dt>Description</dt><dd>(( description ))</dd></div>(% endif %)
+					(% include "admin/managed_by.html" %)
+					(% if let Some(spn) = &person.spn %)<div><dt>Account</dt><dd><span class="k-mono">(( spn ))</span></dd></div>(% endif %)
+					<div><dt>UUID</dt><dd><span class="k-mono k-id">(( person.row.uuid ))</span></dd></div>
+				</dl></div>
+			</section>
+			(% if let Some(groups) = &person.groups %)
+			<section>
+				<div class="k-head"><div><h2>Groups</h2></div></div>
+				<div class="k-card">
+					(% if groups.is_empty() %)
+					<div class="k-empty">
+						(% include "kit/icons/group.html" %)
+						<h3>(( name )) is in no group</h3>
+						<p>Groups decide which apps a person can open. Add people on the page of a group.</p>
+					</div>
+					(% else %)
+					<ul class="k-rows">
+						(% for group in groups %)
+						<li(% if group.entry.is_some() %) class="k-link-row"(% endif %)>
+							<span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span>
+							<div class="k-grow">
+								(%- if let Some(link) = self::link_of(group) -%)<a class="k-cover" href="(( link ))">(( group.name ))</a>(%- else -%)<b>(( group.name ))</b>(%- endif -%)
+								(%- if let Some(description) = self::description_of(group) -%)<small>(( description ))</small>(%- endif -%)
+							</div>
+						</li>
+						(% endfor %)
+					</ul>
+					(% endif %)
+				</div>
+				(% if self.has_closed_groups() %)
+				<p class="k-small k-muted mt-2">Your account has no right to open the groups without a link.</p>
+				(% endif %)
+			</section>
+			(% endif %)
+		</div>
+		(% if may_delete && privileged || person.synced %)
+		<aside class="k-stack" aria-label="Actions">
+			<section class="k-card k-pad">
+				(% if person.synced %)
+				<h2>From an external sync</h2>
+				<p class="k-small k-muted mt-1 mb-0">Change or delete this person where they come from. The next sync brings it here.</p>
+				(% else %)
+				<h2>Delete (( name ))</h2>
+				<p class="k-small k-muted mt-1">They are signed out and lose (( self.loses() )). An administrator can restore them from the recycle bin.</p>
+				<button type="button" class="btn btn-secondary text-danger btn-sm" data-bs-toggle="modal" data-bs-target="#deleteModal">Delete person</button>
+				(% endif %)
+			</section>
+		</aside>
+		(% endif %)
+	</div>
+	(% if may_delete && privileged %)
+	<div class="modal fade" id="deleteModal" tabindex="-1" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-text" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/person/(( person.row.uuid ))/remove" hx-target="#delete-refusal" hx-sync="this:drop">
+				<div class="modal-header"><h2 id="delete-title">Delete (( name ))?</h2></div>
+				<div class="modal-body">
+					<p class="mb-0" id="delete-text">They are signed out everywhere and lose (( self.loses() )). An administrator can restore the account from the recycle bin for 7 days.</p>
+					<div id="delete-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Keep</button>
+					<button type="submit" class="btn btn-danger">Delete person</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% endif %)
+</main>
+(% endblock %)

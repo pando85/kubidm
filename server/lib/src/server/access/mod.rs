@@ -1124,6 +1124,22 @@ pub trait AccessControlsTransaction<'a> {
             })
     }
 
+    /// Kubidm: does `ident` receive a profile that lets them create an entry of `class`? Only to
+    /// decide whether to offer it: creating the entry checks all of it.
+    fn create_class_permission_check(&self, ident: &Identity, class: &EntryClass) -> bool {
+        let memberof = ident.get_memberof();
+        let class: &str = class.into();
+        self.get_create()
+            .iter()
+            .filter(|acs| acs.classes.iter().any(|allowed| allowed.as_str() == class))
+            .any(|acs| match &acs.acp.receiver {
+                AccessControlReceiver::Group(groups) => {
+                    memberof.is_some_and(|memberof| !memberof.is_disjoint(groups))
+                }
+                AccessControlReceiver::EntryManager | AccessControlReceiver::None => false,
+            })
+    }
+
     /// Kubidm: who receives a profile that lets them make a new person, see
     /// [Self::person_create_permission_check].
     fn person_create_receivers(&self) -> Vec<&AccessControlReceiver> {

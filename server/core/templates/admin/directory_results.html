@@ -1,0 +1,71 @@
+/* The content of #directory-results. */
+(% if results.partial %)
+<div class="k-tablehead k-small k-muted"><span>(% if results.is_groups() %)You can see too many groups to search the descriptions too. This looked at names only.(% else %)You can see too many people to search the display names too. This looked at usernames and email addresses only.(% endif %)</span></div>
+(% endif %)
+(% match &results.rows %)
+(% when Rows::Some(rows) %)
+<table class="table">
+	(% if results.is_groups() %)
+	<caption class="visually-hidden">Groups</caption>
+	<thead><tr><th scope="col">Name</th><th scope="col" class="k-col-wide">Description</th><th scope="col" class="text-end">Members</th></tr></thead>
+	<tbody id="groups">
+		(% for row in rows %)
+		<tr>
+			<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span><div class="k-min0"><a class="k-cover" href="/ui/admin/group/(( row.uuid ))/view">(( row.name ))</a></div></div></td>
+			<td class="k-col-wide">(% if let Some(description) = &row.description %)(( description ))(% else %)<span class="k-muted">No description</span>(% endif %)</td>
+			<td class="text-end k-num">(% if let Some(members) = row.members %)(( members ))(% else %)<span class="k-muted">Hidden</span>(% endif %)</td>
+		</tr>
+		(% endfor %)
+	</tbody>
+	(% else %)
+	<caption class="visually-hidden">People</caption>
+	<thead><tr><th scope="col">Name</th><th scope="col" class="k-col-wide">Username</th><th scope="col" class="k-col-wide">Email</th></tr></thead>
+	<tbody id="persons">
+		(% for row in rows %)
+		(% let name = row.displayname.as_ref().unwrap_or(&row.name) %)
+		<tr>
+			<td><div class="k-who">(% include "admin/person_face.html" %)<div class="k-min0"><a class="k-cover" href="/ui/admin/person/(( row.uuid ))/view">(( name ))</a><small class="d-sm-none">(( row.name ))</small></div></div></td>
+			<td class="k-col-wide">(( row.name ))</td>
+			<td class="k-col-wide">(% if let Some(mail) = &row.mail %)(( mail ))(% else %)<span class="k-muted">None</span>(% endif %)</td>
+		</tr>
+		(% endfor %)
+	</tbody>
+	(% endif %)
+</table>
+(% if let Some(pager) = &results.pager %)(% include "kit/pager.html" %)(% endif %)
+(% when Rows::NoMatch %)
+<div class="k-empty">
+	(% include "kit/icons/search.html" %)
+	(% if results.is_groups() %)
+	<h2>No group matches “(( results.query ))”</h2>
+	(% if !results.partial %)<p>We looked at names and descriptions.</p>(% endif %)
+	<a class="btn btn-secondary" href="(( results.path() ))">Show all groups</a>
+	(% else %)
+	<h2>Nobody matches “(( results.query ))”</h2>
+	(% if !results.partial %)<p>We looked at names, usernames and email addresses.</p>(% endif %)
+	<a class="btn btn-secondary" href="(( results.path() ))">Show everyone</a>
+	(% endif %)
+</div>
+(% when Rows::Nothing %)
+<div class="k-empty">
+	(% include "kit/icons/lock.html" %)
+	(% if results.is_groups() %)
+	<h2>There are no groups that you can see</h2>
+	<p>Your account has no right to read groups. Ask an administrator if you need it.</p>
+	(% else %)
+	<h2>There is nobody that you can see</h2>
+	<p>Your account has no right to read other people. Ask an administrator if you need it.</p>
+	(% endif %)
+</div>
+(% when Rows::TooMany %)
+<div class="k-empty">
+	(% include "kit/icons/search.html" %)
+	(% if results.query.is_empty() %)
+	<h2>There are too many to list</h2>
+	<p>Search for a part of a name instead. An administrator can raise the limit for your account in its account policy.</p>
+	(% else %)
+	<h2>Too many match “(( results.query ))”</h2>
+	<p>Enter more of the name.</p>
+	(% endif %)
+</div>
+(% endmatch %)

@@ -19,6 +19,13 @@ After addition, you will see a reverse link from our `demo_user` showing that it
 kubidm person get demo_user --name idm_admin
 ```
 
+In the web interface, **Admin > Groups** lists the groups that you may see. The page of a group shows its direct
+members, and lets you change them if you may. It says why if the members are fixed: a rule decides who is in the group,
+or it comes from an external sync. Built-in groups can't be deleted.
+
+The right to manage people does not include the right to read groups: a member of `idm_people_admins` alone sees the
+names of the groups of a person, but can't open them. Add them to `idm_group_admins` too if they should.
+
 ## Nested Groups
 
 Kubidm supports groups being members of groups, allowing nested groups. These nesting relationships are shown through
