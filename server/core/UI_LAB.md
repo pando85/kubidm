@@ -360,7 +360,11 @@ link appears.
 `data-on` lists the current state: `ready`, `waiting`, `sending`, `dismissed` or `failed`.
 
 **In a browser with a real authenticator, the passkey page opens its prompt by itself.** Automated tests need a CDP
-virtual authenticator, or a stub of `navigator.credentials`, before the first page load.
+virtual authenticator, or a stub of `navigator.credentials`, before the first page load. The tests in `tests/guide` get
+the stub from `tests/guide/playwright.mjs`: import from there, never from `@playwright/test`.
+
+The sign-in pages have no `@view-transition`. The next page would have to ask for it too, or the browser reports an
+uncaught error, and a sign-in step does not know which page comes next.
 
 If the server no longer has the pending sign-in, `sign_in_gone` in `login.rs` shows the first page again with a notice.
 The notice names no cause, because the server does not know it.
@@ -406,8 +410,8 @@ pnpm guide:review:validate visual-review.json
 The complete executable runbook is `tests/guide/README.md`. The authoring/visual quality contract is
 `book/src/developers/designs/rive_production_execution_plan.md`.
 
-The final production gate also includes an authenticated staging check of 20 Profile <-> Credentials HTMX navigation
-cycles because the UI Lab deliberately has no real account/session fixture.
+The final production gate also includes an authenticated staging check of 20 HTMX navigation cycles because the UI Lab
+deliberately has no real account/session fixture.
 
 ## Development workflow
 

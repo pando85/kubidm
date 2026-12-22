@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./playwright.mjs";
 
 const BASE_ORIGIN = new URL(process.env.KUBIDM_UI_BASE_URL || "https://localhost:8443").origin;
 
