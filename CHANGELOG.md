@@ -55,6 +55,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   `0.0.0.0/0`, or IPv4 clients are denied.** Networks of IPv4-mapped addresses, such as `::ffff:10.0.0.0/104`, are read
   as the IPv4 network and keep working
 - `kubidmd domain rename`, `database reindex` and every `db-scan` command exit 1 when they fail. Some failures exited 0
+- The web interface has new colours, sizes and a new font (`/pkg/theme.css`). A custom `/hpkg/override.css` is still
+  loaded last and still wins, but check how it looks: it was written against the old styles
 
 ### Fixed
 
@@ -121,6 +123,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   independent of the requester, and a policy can name the groups it decides on. Upgrade every replica before using it.
   Direct time-bounded grants on these groups stay refused. Approval audit events now carry the decision and the
   operation type
+- Web interface: first step of the redesign. Colours with readable contrast in light and dark, larger controls, a
+  visible keyboard focus, no white flash before a dark page, no animation for people who asked their system for reduced
+  motion, and the font Atkinson Hyperlegible, in which `I`, `l`, `1`, `O` and `0` differ. It is served by Kubidm itself
+  (SIL Open Font License 1.1). Page layout is unchanged for now
 - `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
 - An indexed attribute added by a new version gets its index at the first start, without a manual reindex
 

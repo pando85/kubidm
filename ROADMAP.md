@@ -143,6 +143,26 @@ Rules for every UI item:
 - Template and CSS changes to the login and consent pages are fine. An item that has to change a frozen token format or
   field (UAT, API token, OAuth2 access token) is marked "after upstream token rework" (see [Decisions](#decisions)).
 
+### U0: redesign
+
+The design is approved. It replaces the pages one pull request at a time, so old and new pages live side by side:
+section 8 of `server/core/static/theme.css` holds what only the old ones need, and goes away with the last of them. Fork
+styles live in `theme.css`; upstream's `style.css` stays as it is. The logo does not change. The mascot-guided mode is
+removed page by page, as pages are replaced. Branding (U1) can start after pull request 2: it sets three colours
+(`--k-primary`, `--k-navbar`, `--k-link`) and the text colours that go with them.
+
+| Pull request                                                                                                 | Backend work                              | Status | PR |
+| ------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------ | -- |
+| 1: colours, sizes and font (`theme.css`), colour mode set before the first paint, reduced motion             | none                                      | 🔄     |    |
+| 2: band with one sentence that says what is going on; name, icon and footer partials; error and denied pages | none                                      | ⏳     |    |
+| 3: sign-in steps. The passkey prompt still opens by itself, plus a "Try again" button                        | a "recommended" flag on sign-in methods   | ⏳     |    |
+| 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ⏳     |    |
+| 5: navigation, apps, section menu                                                                            | count of open decisions                   | ⏳     |    |
+| 6: credentials and profile                                                                                   | none                                      | ⏳     |    |
+| 7: people and groups                                                                                         | search, paging, previous and next         | ⏳     |    |
+| 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | ⏳     |    |
+| 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | ⏳     |    |
+
 ### U1: branding and customization
 
 The enterprise must-have. A company sets its logos, favicon, colours, product name, login-page text and links, and its
