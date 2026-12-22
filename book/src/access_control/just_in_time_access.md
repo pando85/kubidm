@@ -213,10 +213,12 @@ person's `memberof`, but not in the `member` attribute of the group.
   membership. A revocation always wins over an approval made at the same time on another server. When the approvals that
   complete a quorum were made on different servers, the membership starts at the next approval sweep (within 10 minutes)
   but its time still counts from the last approval. All servers must know just-in-time access, see below.
-- **Upgrade every server before using it.** On a server that does not support just-in-time access yet, a request that
-  was approved, or a policy that names groups, becomes a conflict entry when it arrives: that server does not grant the
-  membership, and does not get the entry back when it is upgraded later. Replication of everything else goes on. If it
-  happened, [refresh](../repl/administration.md) that server from an upgraded one.
+- **Upgrade every server before using it.** Pre-release and devel builds of one minor series replicate with each other
+  even if their versions differ (an [unsupported](../server_updates.md#replicated-servers) mix). On a server of a build
+  without just-in-time access, such as 1.13.0-rc.1, a request that was approved, or a policy that names groups, becomes
+  a conflict entry when it arrives: that server does not grant the membership, and does not get the entry back when it
+  is upgraded later. Replication of everything else goes on. If it happened, [refresh](../repl/administration.md) that
+  server from an upgraded one.
 - **Disabling an approver** does not end what they already approved. Revoke it.
 
 ## Audit

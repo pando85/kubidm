@@ -93,7 +93,8 @@ Distributions should track the stable branch.
 
 ### Replication
 
-All nodes must be the same version. A topology may contain up to a maximum of 2 nodes.
+All nodes must be the same version. They may differ while you upgrade them: see
+[upgrading replicated servers](server_updates.md#replicated-servers). A topology may contain up to a maximum of 2 nodes.
 
 ### Upgrade Policy
 
@@ -148,8 +149,8 @@ needed by a reconciler rather than relying on release-string assumptions or huma
 operator-facing capabilities should be versioned or discoverable, mutating operations should be idempotent or carry a
 stable operation identity, and progress/failure state should be machine-readable.
 
-External automation should depend on documented semantic interfaces. It should not treat log messages, CLI text,
-process state, or timing as stable proofs of database or replication correctness.
+External automation should depend on documented semantic interfaces. It should not treat log messages, CLI text, process
+state, or timing as stable proofs of database or replication correctness.
 
 Until a particular operator-facing interface is explicitly declared stable, controllers must perform capability/version
 negotiation and should retain a conservative fallback or refuse an operation when the required semantic primitive is not

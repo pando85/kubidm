@@ -8,6 +8,20 @@ instance, and you want to upgrade to 1.7, you must upgrade from 1.5 to 1.6, and 
 
 More details about supported versions of Kubidm can be found in our [support](support.md) page.
 
+## Replicated Servers
+
+Upgrade all nodes of a topology in one go.
+
+- **Patch upgrades** (such as 1.13.0 to 1.13.1) keep replicating while nodes differ.
+- **Minor upgrades** (such as 1.13 to 1.14): nodes on different versions don't exchange changes until all are upgraded.
+  Logouts, disabled accounts and revoked keys don't reach the other nodes in that time, so make urgent ones on every
+  node. If you removed a member from a built-in group by hand in that time, repeat the removal once all nodes are
+  upgraded: the upgrade of another node can add the member back. A node that has failed to apply changes for 20
+  replication intervals (5 minutes by default) answers `/readyz` with 503 until replication works again.
+
+Replication between pre-release or devel builds of different versions is unsupported, and so is replication with Kanidm
+servers.
+
 ## General Update Notes
 
 During some upgrades the Kubidm project must apply new constraints or limits on your data. If we are unable to migrate
