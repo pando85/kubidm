@@ -1,0 +1,25 @@
+/* `problem` is for one field, which gets the focus. */
+(% let name_error = Problem::name(problem) %)
+(% let display_name_error = Problem::display_name(problem) %)
+<form hx-post="/ui/api/admin/person/create" hx-swap="outerHTML" hx-sync="this:drop">
+	<div class="k-field">
+		<label class="form-label" for="name">Username</label>
+		<input class="form-control(% if name_error.is_some() %) is-invalid(% endif %)" id="name" name="name" type="text"
+			autocomplete="off" autocapitalize="none" spellcheck="false" required
+			aria-describedby="(% if name_error.is_some() %)name-err (% endif %)name-help"(% if name_error.is_some() %) aria-invalid="true"(% endif %)(% if display_name_error.is_none() %) autofocus(% endif %)
+			value="(( form.name ))">
+		(% if let Some(error) = name_error %)<p class="k-err" id="name-err">(% include "kit/icons/alert.html" %)<span>(( error ))</span></p>(% endif %)
+		<p class="k-help" id="name-help">Used to sign in. Small letters, numbers, dots, dashes and underscores.</p>
+	</div>
+	<div class="k-field">
+		<label class="form-label" for="display_name">Display name</label>
+		<input class="form-control(% if display_name_error.is_some() %) is-invalid(% endif %)" id="display_name" name="display_name" type="text"
+			autocomplete="off" required
+			aria-describedby="(% if display_name_error.is_some() %)display_name-err (% endif %)display_name-help"(% if display_name_error.is_some() %) aria-invalid="true" autofocus(% endif %)
+			value="(( form.display_name ))">
+		(% if let Some(error) = display_name_error %)<p class="k-err" id="display_name-err">(% include "kit/icons/alert.html" %)<span>(( error ))</span></p>(% endif %)
+		<p class="k-help" id="display_name-help">What colleagues and apps see.</p>
+	</div>
+	<div id="form-refusal" class="k-refusal" role="alert"></div>
+	<div class="k-actions mt-4"><button type="submit" class="btn btn-primary">Add person</button><a class="btn btn-secondary" href="(( Urls::Admin ))">Cancel</a></div>
+</form>

@@ -29,7 +29,7 @@ use askama::Template;
 use askama_web::WebTemplate;
 use axum::{
     extract::{Path, State},
-    http::{header, HeaderMap, StatusCode},
+    http::StatusCode,
     response::{IntoResponse, Redirect, Response},
     Extension, Form,
 };
@@ -49,7 +49,6 @@ use kubidmd_lib::{
 use kubidmd_lib_bindings::session::PrivilegeDecision;
 use serde::Deserialize;
 use time::OffsetDateTime;
-use url::Url;
 use uuid::Uuid;
 
 /// Characters that show nothing, or change how the text around them looks.
@@ -78,7 +77,7 @@ fn visible(text: &str) -> String {
 
 /// The server does not know the time zone of the reader.
 pub(super) fn at(time: OffsetDateTime) -> String {
-    let time = time.to_offset(time::UtcOffset::UTC);
+    let time = time.checked_to_offset(time::UtcOffset::UTC).unwrap_or(time);
     format!(
         "{} {} {}, {:02}:{:02} UTC",
         time.day(),
@@ -944,23 +943,11 @@ fn is_hidden(err: &OperationError) -> bool {
     )
 }
 
-/// Did a page of this site send the form? The session cookie is `SameSite=Lax`, which lets other
-/// hosts below the same domain through. Browsers send one of these headers with every form.
-pub(super) fn is_same_origin(headers: &HeaderMap, origin: &Url) -> bool {
-    match headers.get("sec-fetch-site") {
-        Some(site) => site == "same-origin",
-        None => headers
-            .get(header::ORIGIN)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| value == origin.origin().ascii_serialization()),
-    }
-}
-
 async fn render(
     state: &ServerState,
     kopid: &KOpId,
-    client_auth_info: ClientAuthInfo,
-    domain_info: DomainInfoRead,
+    client_auth_info: &ClientAuthInfo,
+    domain_info: &DomainInfoRead,
     request: Uuid,
     refused: Option<Refused>,
 ) -> axum::response::Result<Response> {
@@ -982,7 +969,7 @@ async fn render(
         StatusCode::OK
     };
     let navbar_ctx =
-        NavbarCtx::with_decisions(&client_auth_info, &domain_info, Page::Request, open.count());
+        NavbarCtx::with_decisions(client_auth_info, domain_info, Page::Request, open.count());
     let page = RequestPage::new(
         navbar_ctx,
         &open,
@@ -991,8 +978,7 @@ async fn render(
         session.privilege_decision(),
         refused,
     );
-    // Going back asks the server again, and does not show the buttons of a decided request.
-    Ok((status, [(header::CACHE_CONTROL, "no-store")], page).into_response())
+    Ok((status, page).into_response())
 }
 
 pub(super) async fn view_request_get(
@@ -1005,7 +991,15 @@ pub(super) async fn view_request_get(
     let Ok(request) = Uuid::parse_str(&request) else {
         return Ok(failure::not_found().await);
     };
-    render(&state, &kopid, client_auth_info, domain_info, request, None).await
+    render(
+        &state,
+        &kopid,
+        &client_auth_info,
+        &domain_info,
+        request,
+        None,
+    )
+    .await
 }
 
 /// Confirm the session, then come back to the request. Nothing is decided on the way.
@@ -1057,19 +1051,15 @@ pub(super) struct DecisionForm {
     comment: String,
 }
 
+/// Only reached through [`super::guard::own_pages_only`].
 pub(super) async fn view_request_post(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     DomainInfo(domain_info): DomainInfo,
     Path(request): Path<String>,
-    headers: HeaderMap,
     Form(form): Form<DecisionForm>,
 ) -> axum::response::Result<Response> {
-    if !is_same_origin(&headers, &state.origin) {
-        warn!("refused a decision that was not sent by a page of this site");
-        return Ok(StatusCode::FORBIDDEN.into_response());
-    }
     let Ok(request) = Uuid::parse_str(&request) else {
         return Ok(failure::not_found().await);
     };
@@ -1092,8 +1082,8 @@ pub(super) async fn view_request_post(
         return render(
             &state,
             &kopid,
-            client_auth_info,
-            domain_info.clone(),
+            &client_auth_info,
+            &domain_info,
             request,
             Some(refused),
         )
@@ -1133,8 +1123,8 @@ pub(super) async fn view_request_post(
             return super::decisions::recorded(
                 &state,
                 &kopid,
-                client_auth_info,
-                domain_info,
+                &client_auth_info,
+                &domain_info,
                 action,
             )
             .await;
@@ -1160,8 +1150,8 @@ pub(super) async fn view_request_post(
     render(
         &state,
         &kopid,
-        client_auth_info,
-        domain_info.clone(),
+        &client_auth_info,
+        &domain_info,
         request,
         Some(refused),
     )
@@ -1590,26 +1580,6 @@ pub(super) mod tests {
         let html = page(&own);
         has(&html, &["This is your own request."]);
         assert!(!html.contains("<form"));
-    }
-
-    #[test]
-    fn only_forms_of_this_site() {
-        let origin = Url::parse("https://idm.example.com:8443/x").expect("a url");
-        for (header, value, ok) in [
-            ("sec-fetch-site", "same-origin", true),
-            ("sec-fetch-site", "same-site", false),
-            ("sec-fetch-site", "cross-site", false),
-            ("sec-fetch-site", "none", false),
-            ("origin", "https://idm.example.com:8443", true),
-            ("origin", "https://idm.example.com", false),
-            ("origin", "https://wiki.example.com", false),
-            ("origin", "null", false),
-            ("referer", "https://idm.example.com:8443/ui", false),
-        ] {
-            let mut headers = HeaderMap::new();
-            headers.insert(header, value.parse().expect("a header"));
-            assert_eq!(is_same_origin(&headers, &origin), ok, "{header} {value}");
-        }
     }
 
     #[test]

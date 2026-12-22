@@ -5,6 +5,7 @@ use kubidm_proto::v1::{
     ApprovalOperationType, ApprovalPattern, ApprovalPolicyCreateRequest,
     ApprovalRequestCreateRequest, ApprovalRequestState, JitAccessRequestCreate, JitAccessStatus,
 };
+use kubidmd_core::config::ServerRole;
 use kubidmd_testkit::{
     ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
     NOT_ADMIN_TEST_PASSWORD,
@@ -29,9 +30,10 @@ struct Web {
 }
 
 /// Where a form was sent from.
-enum From {
+#[derive(Clone, Copy)]
+enum Sender {
     Here,
-    /// Another host, by each of the headers that tell.
+    /// Another host below the same domain, which the browser names in two headers.
     Sibling,
     Elsewhere,
     Unknown,
@@ -67,7 +69,7 @@ impl Web {
         path: &str,
         action: &str,
         comment: &str,
-        from: From,
+        from: Sender,
     ) -> Response {
         let url = session.get_origin().join(path).expect("Invalid url");
         let origin = url.origin().ascii_serialization();
@@ -77,12 +79,12 @@ impl Web {
             .bearer_auth(session.get_token().await.expect("No session"))
             .form(&[("comment", comment), ("action", action)]);
         post = match from {
-            From::Here => post.header("sec-fetch-site", "same-origin"),
-            From::Sibling => post
+            Sender::Here => post.header("sec-fetch-site", "same-origin"),
+            Sender::Sibling => post
                 .header("sec-fetch-site", "same-site")
                 .header(header::ORIGIN, origin),
-            From::Elsewhere => post.header(header::ORIGIN, "https://example.com"),
-            From::Unknown => post,
+            Sender::Elsewhere => post.header(header::ORIGIN, "https://example.com"),
+            Sender::Unknown => post,
         };
         post.send().await.expect("Failed to send the request")
     }
@@ -97,7 +99,7 @@ impl Web {
     ) -> (bool, String) {
         let session = &self.sessions[who];
         let response = self
-            .post_as(session, &path(request), action, comment, From::Here)
+            .post_as(session, &path(request), action, comment, Sender::Here)
             .await;
         if response.status() == StatusCode::SEE_OTHER {
             assert_eq!(response.headers()[header::LOCATION], path(request).as_str());
@@ -227,7 +229,7 @@ fn has(html: &str, texts: &[&str]) {
 
 const FORM: &str = "<form method=\"post\"";
 
-#[kubidmd_testkit::test]
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_request_two_approvals(rsclient: &KubidmClient) {
     let web = Web::setup(rsclient, ApprovalOperationType::GroupMembershipJustInTime).await;
     let evil = EVIL.trim();
@@ -299,7 +301,7 @@ async fn test_web_request_two_approvals(rsclient: &KubidmClient) {
     // Nor can the others who see it.
     for (who, session) in [("requester", &web.sessions[REQUESTER]), ("admin", rsclient)] {
         let response = web
-            .post_as(session, &path(request), "approve", "", From::Here)
+            .post_as(session, &path(request), "approve", "", Sender::Here)
             .await;
         assert_eq!(response.status(), StatusCode::CONFLICT, "{who}");
     }
@@ -344,7 +346,7 @@ async fn test_web_request_two_approvals(rsclient: &KubidmClient) {
     );
 }
 
-#[kubidmd_testkit::test]
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_request_changed_meanwhile(rsclient: &KubidmClient) {
     let web = Web::setup(rsclient, ApprovalOperationType::GroupMembershipJustInTime).await;
 
@@ -400,7 +402,7 @@ async fn test_web_request_changed_meanwhile(rsclient: &KubidmClient) {
     assert_eq!(web.status(request).await, (JitAccessStatus::Cancelled, 1));
 }
 
-#[kubidmd_testkit::test]
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_request_who_may(rsclient: &KubidmClient) {
     let web = Web::setup(rsclient, ApprovalOperationType::GroupMembershipJustInTime).await;
     let request = web.ask("secret reason").await;
@@ -416,14 +418,16 @@ async fn test_web_request_who_may(rsclient: &KubidmClient) {
         assert_eq!(web.page_as(outsider, path).await, expected);
     }
     for path in [&path(request), &missing, &nonsense] {
-        let response = web.post_as(outsider, path, "approve", "", From::Here).await;
+        let response = web
+            .post_as(outsider, path, "approve", "", Sender::Here)
+            .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
     let (status, _) = web.page_as(rsclient, &missing).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     // Forms of other sites, also of one below the same domain, or without a sender.
-    for from in [From::Sibling, From::Elsewhere, From::Unknown] {
+    for from in [Sender::Sibling, Sender::Elsewhere, Sender::Unknown] {
         let response = web
             .post_as(approver, &path(request), "approve", "", from)
             .await;
@@ -431,7 +435,7 @@ async fn test_web_request_who_may(rsclient: &KubidmClient) {
     }
     // Nothing but the two answers, and nothing without a session.
     let response = web
-        .post_as(approver, &path(request), "consume", "", From::Here)
+        .post_as(approver, &path(request), "consume", "", Sender::Here)
         .await;
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let url = rsclient
@@ -456,7 +460,13 @@ async fn test_web_request_who_may(rsclient: &KubidmClient) {
     has(&html, &["secret reason", &format!("href=\"{confirm}\"")]);
     assert!(!html.contains(FORM));
     let response = web
-        .post_as(&unconfirmed, &path(request), "approve", "mine", From::Here)
+        .post_as(
+            &unconfirmed,
+            &path(request),
+            "approve",
+            "mine",
+            Sender::Here,
+        )
         .await;
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let html = response.text().await.expect("Failed to read");
@@ -493,14 +503,17 @@ async fn test_web_request_who_may(rsclient: &KubidmClient) {
         .send()
         .await
         .expect("Failed to send the request");
-    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let caching = response.headers()[header::CACHE_CONTROL]
+        .to_str()
+        .expect("Invalid header");
+    assert!(caching.contains("no-store"));
     let csp = response.headers()[header::CONTENT_SECURITY_POLICY]
         .to_str()
         .expect("Invalid policy");
     assert!(csp.contains("frame-ancestors 'none'") && csp.contains("form-action 'self'"));
 }
 
-#[kubidmd_testkit::test]
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_request_permanent_member(rsclient: &KubidmClient) {
     let web = Web::setup(
         rsclient,
@@ -539,29 +552,15 @@ async fn test_web_request_permanent_member(rsclient: &KubidmClient) {
             "web_manager can do this once, until",
         ],
     );
-    let state = |request: Uuid| async move {
-        web.sessions[MANAGER]
-            .approval_request_get(&request.to_string())
-            .await
-            .expect("Failed to read")
-            .state
-    };
-    assert_eq!(state(request).await, ApprovalRequestState::Approved);
+    let approved = manager
+        .approval_request_get(&request.to_string())
+        .await
+        .expect("Failed to read the request");
+    assert_eq!(approved.state, ApprovalRequestState::Approved);
     manager
         .approval_request_execute(&request.to_string())
         .await
         .expect("Failed to execute");
-    let (status, html) = {
-        let session = signed_in(rsclient, APPROVER_B).await;
-        let http = reqwest::Client::builder().no_proxy().build().expect("http");
-        let response = http
-            .get(rsclient.get_origin().join(&path(request)).expect("url"))
-            .bearer_auth(session.get_token().await.expect("No session"))
-            .send()
-            .await
-            .expect("Failed to send the request");
-        (response.status(), response.text().await.expect("text"))
-    };
-    assert_eq!(status, StatusCode::OK);
+    let html = web.page(APPROVER_B, request).await;
     has(&html, &[" was added to "]);
 }

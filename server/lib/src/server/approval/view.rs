@@ -185,6 +185,24 @@ pub(super) fn approval_request_view_at<'a, T: QueryServerTransactionPrivate<'a>>
     })
 }
 
+/// A summary of the request `entry`, or `None` if `ident` may not read it. `is_reader`: they may, even
+/// if they are not one of its approvers.
+fn approval_readable_summary<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    entry: &EntrySealedCommitted,
+    is_reader: bool,
+    now: OffsetDateTime,
+) -> Result<Option<ApprovalRequestSummary>, OperationError> {
+    let is_approver = approval_is_approver(qs, ident, entry, now)?;
+    if !(is_reader || is_approver) {
+        return Ok(None);
+    }
+    let resolved = approval_request_resolve(qs, entry, now)?;
+    let summary = approval_summary(qs, ident, resolved, is_approver, now);
+    Ok(Some(summary))
+}
+
 /// See `QueryServerReadTransaction::approval_request_history`, as of `now`.
 pub(super) fn approval_request_history_at<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
@@ -212,28 +230,13 @@ pub(super) fn approval_request_history_at<'a, T: QueryServerTransactionPrivate<'
         if (is_own && own == limit) || (!is_own && others == limit) {
             continue;
         }
-        let summary = (|| {
-            let is_approver = approval_is_approver(qs, ident, &entry, now)?;
-            if !(is_own || is_admin || is_approver) {
-                return Ok(None);
-            }
-            let resolved = approval_request_resolve(qs, &entry, now)?;
-            Ok(Some(approval_summary(
-                qs,
-                ident,
-                resolved,
-                is_approver,
-                now,
-            )))
-        })();
-        match summary {
+        match approval_readable_summary(qs, ident, &entry, is_own || is_admin, now) {
             Ok(Some(summary)) if !summary.can_decide => {
                 *(if is_own { &mut own } else { &mut others }) += 1;
                 summaries.push(summary);
             }
             Ok(_) => {}
             Err(err) => {
-                let err: OperationError = err;
                 warn!(?err, request = %entry.get_uuid(), "skipping malformed approval request");
             }
         }

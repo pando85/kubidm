@@ -61,6 +61,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 ### Fixed
 
 - Web interface: when the server refuses a change, the message about it is shown. Before, nothing happened
+- Web interface: a group can be deleted (the button did nothing), and deleting a person that the server refuses no
+  longer looks as if it worked. The entry manager of a group can save its description. Someone who can change a group
+  but not read people can add members without an error
+- Web interface: the group links of a person led members of `idm_people_admins` to "not found". Only groups that you may
+  open have a link, and the page of any other group or person says that you may lack the right to see it
+- Web interface: the OAuth2 page no longer has links and buttons that lead nowhere
 - Web interface: "Admin" stays in the navigation while you change your credentials
 - The experimental guide (`KUBIDM_GUIDED_UI`) no longer freezes the page when part of it changes, such as after saving
   the profile
@@ -115,6 +121,17 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 **Fixed:**
 
+- Web interface: the page that sets up an authenticator app was kept, with its secret, in the storage of the browser
+  (htmx history), where it stayed after signing out. These pages are no longer stored
+- Web interface: browsers are told not to store pages that show secrets or personal data (`Cache-Control: no-store`), as
+  for the API
+- Web interface: credentials whose name has a quotation mark could not be removed
+- Web interface: a credentials page whose time was up did nothing, or showed the apps page inside itself
+- Web interface: `/ui/revoke` without a token was an empty page
+- Web interface: the server refuses changes of credentials, the profile and the Wi-Fi password that do not come from its
+  own pages before it makes them. Before, it made the change and refused afterwards
+- The experimental guide (`KUBIDM_GUIDED_UI`) explains the steps for a passkey, a password and an authenticator app. The
+  texts were hidden again as soon as they appeared
 - Replication: when two replicas created the same system entry, the conflict entry kept for it could be missing on the
   other replicas if the server that recorded it restarted before they replicated
 
@@ -157,6 +174,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   The `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` or the `branding` values of the Helm chart set the
   name, logo, icon, colours, colour mode, sign-in texts and footer links. They win over the display name and image that
   are stored in the domain, which keep working without them. `kubidmd configtest` checks the values
+- Web interface: new pages for people and groups, with search, pages of 50, a link to the next and previous record, and
+  dialogs before deleting or removing. A list shows only what you may see, counts included, and a control that you may
+  not use is absent or says why. Deleting and UUIDs moved from the lists to the page of the person or group
+- Web interface: adding a member to a high privilege group that needs approval explains how to request it, instead of
+  "something went wrong"
 - Web interface: new navigation and apps page. Apps are grouped by their tags (`kubidm system oauth2 set-tags`), and an
   app without an image shows its first letter. "Decisions" appears while access requests or access reviews wait for you,
   with their number, and lists them. "Persons" is now "People", "RADIUS" is "Wi-Fi" and "Enrol Device" is "Add a
@@ -166,6 +188,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   asks, for whom, the group, the time, the reason, the policy, the decisions so far and what is still needed. The same
   rules apply as on the command line, a privileged session included. "Decisions" also lists your own requests and those
   that are over. See [Approval workflows](book/src/access_control/approvals.md#in-the-web-interface)
+- Web interface: new pages for credentials, profile, "Add a device" and Wi-Fi, for reset links, and for account recovery
+  and sign-up. The credentials page says how you can sign in, and names the changes that are not saved. Every removal
+  asks first, and says so when it is the last way to sign in. After 13 minutes the page warns that unsaved changes are
+  lost after 15, and when the time is up it says that they are gone. As before, saving a change of the password or of
+  the authenticator apps signs out the sessions that began with them, and the page now says so first. The UNIX password
+  can now be changed there without removing it first. Saving leads back to the credentials and no longer to the profile.
+  The experimental guide (`KUBIDM_GUIDED_UI`) works on the new pages, and stays off by default
+- Web interface: when the server answers a button with an error, or not at all, a message says so, with an ID for
+  support. Before, nothing happened on most pages
 - Uploaded images, of the domain and of OAuth2 applications, are served with a sandbox content security policy
 - `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
 - An indexed attribute added by a new version gets its index at the first start, without a manual reindex

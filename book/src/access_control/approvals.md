@@ -291,6 +291,8 @@ The flow:
    # refused: HTTP 403, AP0002ApprovalRequired
    ```
 
+   The web interface refuses it too, and shows the commands of the next steps.
+
 3. The person who wants to make the change files a request. The target is the group, and the details are exactly
    `{"member": "<uuid>"}`, the uuid of the entry to add:
 

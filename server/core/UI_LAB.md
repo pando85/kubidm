@@ -31,7 +31,7 @@ The development certificate may need to be accepted by the browser.
 The product experience has an independent deployment-level presentation switch:
 
 ```text
-KUBIDM_GUIDED_UI=off      legacy presentation
+KUBIDM_GUIDED_UI=off      the pages without a guide, the default
 KUBIDM_GUIDED_UI=subtle   compact feedback, proactive teaching reduced
 KUBIDM_GUIDED_UI=full     proactive teaching/recommendations/mascot presence
 ```
@@ -201,8 +201,8 @@ They are test instrumentation only, never security/account state.
 
 ### Sign-in
 
-The sign-in steps were rebuilt without the guide (see [Sign-in steps](#sign-in-steps)). `KUBIDM_GUIDED_UI` does not
-change them any more. The stories of the lab about signing in show the old concept only.
+The sign-in steps have no guide (see [Sign-in steps](#sign-in-steps)), whatever `KUBIDM_GUIDED_UI` says. The stories of
+the lab about signing in show the old concept only.
 
 `static/modules/guide_controller.mjs` attaches the renderer to the pages that still have a guide as their scenes change,
 and is HTMX-safe.
@@ -214,6 +214,24 @@ policy/warnings remain authoritative.
 
 Credential guidance can react to blocking warnings, requirements, passkey enrollment, TOTP/password setup, pending
 edits, and quiet settled state. Progress is factual/non-scoring only.
+
+### Guide markers
+
+With the guide off, a page has no markup, style or script of it: every marker stands inside `guide::guided_ui_enabled()`
+or `guide::guided_ui_full()`, and `guide_product_bindings.test.mjs` checks that.
+
+| Marker                          | Where                                                                                                                                        |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `data-guide-scene="settings"`   | `<main>` of every page of "My account"; `credentials` or `profile` inside it                                                                 |
+| `data-guide-slot`               | the last element of `<main>`: the place of the mascot                                                                                        |
+| `data-guide-state`, `-action`   | the profile form, its review, and `.guide-credential-intro` above the credentials                                                            |
+| `data-guide-policy`, `-primary` | the list of credentials: what the rules want (`ok`, `attention`, `conflict`), and whether there is a password. From `Editor` in `account.rs` |
+| `data-guide-credential-step`    | the card of a step: passkey, password or authenticator app                                                                                   |
+| `data-guide-story-id`           | an explanation that each browser shows once                                                                                                  |
+| `data-guide-target`             | the main button                                                                                                                              |
+
+`static/modules/credential_guide.mjs` reads them after every swap. When a page changes, keep the markers at the matching
+places.
 
 ## Teaching decay and privacy
 
@@ -236,9 +254,10 @@ Shared styles live in `static/guide.css`; surface-specific layout is separated i
 
 ## Partials of the redesigned pages
 
-The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time and removes the mascot from each. Its shared
-pieces are in `templates/kit/` and `src/https/views/band.rs`. A page that has a `.k-band` counts as rebuilt: section 8
-of `static/theme.css` (styles for the older pages) no longer applies to it, except inside `.k-old`.
+The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time. The mascot-guided mode stays, off by
+default, on the pages of "My account" (see [Guide markers](#guide-markers)). Its shared pieces are in `templates/kit/`
+and `src/https/views/band.rs`. A page that has a `.k-band` counts as rebuilt: section 8 of `static/theme.css` (styles
+for the older pages) no longer applies to it, except inside `.k-old`.
 
 **The sentence.** `Band` holds the name and logo of the site, one sentence (the `h1` of the page) and an optional note:
 
@@ -265,7 +284,8 @@ templates escape each part. Never use `|safe` on them. Sentences over 60 charact
 **Facing halves** (before sign-in, errors): extend `kit/page_facing.html`, fill the blocks `title` and `content`, and
 give the view a method `fn band(&self) -> Band`. `templates/login_denied.html` is an example.
 
-**Slim band** (signed in): see [Navigation](#navigation).
+**Slim band** (signed in): see [Navigation](#navigation). `kit/band_slim.html` is the one without a navigation, for a
+reset link: nobody is signed in there.
 
 **Icons:** `(% include "kit/icons/alert.html" %)`. A name that does not exist fails the build.
 
@@ -284,6 +304,15 @@ give the view a method `fn band(&self) -> Band`. `templates/login_denied.html` i
 
 A rebuilt page gets all of it from the band, `kit/foot.html` and the base templates. For colours, use the tokens of
 `static/theme.css`. A brand only replaces those marked "(brand)".
+
+**A question before something is removed:** `hx-confirm`, `data-confirm-title` and `data-confirm-ok` on the form, and
+`kit/confirm_dialog.html` once on the page. `static/account.js` fills in the words as text, so names are safe there.
+
+**Copy:** `(% include "kit/copy_button.html" %)`, with `copy_from` (the id of the element with the text) and
+`copy_what`.
+
+**A request that fails:** nothing to do. `static/swap.js` shows `kit/request_failed.html` for every htmx request that
+gets an error status or no answer, with the ID for support, and the page stays as it is.
 
 With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show both bands with every kind of name.
 
@@ -308,11 +337,36 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
 - `handle_open_decisions` (`src/actors/decisions.rs`) returns what waits: the approval requests and access review runs
   that this person can decide on now. It runs for every full page, and leaves early for people who can't decide on
   anything. `/ui/decisions` lists the same, and what is over.
-- Content that is not rebuilt yet is in `.k-old`, set by `user_settings_partial_base.html` and
-  `admin/admin_partial_base.html`. Section 8 of `static/theme.css` styles it. Remove the class with the last old page.
+- Content that is not rebuilt yet is in `.k-old`, set by `user_settings_partial_base.html`. Section 8 of
+  `static/theme.css` styles it. Remove the class with the last old page.
 - `#toast-container` is in `base_htmx.html`, once. htmx 1.9 ignores the body of an answer with an error status, so the
-  message of a refusal (403) never appeared. `static/swap.js` lets it through if the answer has `HX-Retarget`.
+  message of a refusal (403) never appeared. `static/swap.js` lets it through if the answer has `HX-Retarget`. Other
+  errors also appear if that header names an element by id.
 - If the history of htmx has lost a page, going back loads it again as a whole page (`refreshOnHistoryMiss`).
+
+## People and groups
+
+The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `shared.rs` for what both use. They read through
+`src/actors/directory.rs` and `server/lib/src/server/directory.rs`, and write through the same handlers as the SCIM and
+`/v1` APIs. `persons.rs` only keeps what the profile page uses of upstream's file.
+
+- **Access.** The library reads with the rights of the reader, counts included, and says what they may change. In a
+  session that can only read, these are the rights after unlocking, so that the page can offer `admin/locked.html`. The
+  rights only decide which controls appear: every write is checked again.
+- **Missing or not allowed.** `Visit::missing` answers 404 with the same page for both. The marker `failure::Explained`
+  keeps the general "no page at this address" page away from an answer that explains itself.
+- **Refusals.** `Visit::refuse(place, refusal)` puts a `Refusal` into the element with this id, which is
+  `<div id="…" class="k-refusal" role="alert"></div>` in the form. Add words for an error to `Refusal::from_error`, or
+  to `member_refusal` if it is about members. An error without words shows the operation ID.
+- **Search.** A form that works without scripts. While typing, htmx asks for `admin/directory_results.html` alone, 300
+  ms after the last key, and drops the answer to an older request. A result count goes to `#directory-status` for screen
+  readers.
+- **Pages** of 50 rows: `Pager::of` and `kit/pager.html`.
+- **Limits.** A list beyond the search limits of the session says so and asks for a search.
+- **Dialogs** for deleting and removing are Bootstrap modals with the focus on "Keep". `static/admin.js` fills in who is
+  removed, and moves the focus after the members were replaced.
+- The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
+  `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 
 ## Sign-in steps
 
@@ -336,8 +390,8 @@ link appears.
 `data-on` lists the current state: `ready`, `waiting`, `sending`, `dismissed` or `failed`.
 
 **In a browser with a real authenticator, the passkey page opens its prompt by itself.** Automated tests need a CDP
-virtual authenticator, or a stub of `navigator.credentials`, before the first page load. The tests in `tests/guide` get
-the stub from `tests/guide/playwright.mjs`: import from there, never from `@playwright/test`.
+virtual authenticator, or a stub of `navigator.credentials`, before the first page load. All browser tests here get the
+stub from `tests/guide/playwright.mjs`: import from there, never from `@playwright/test`.
 
 The sign-in pages have no `@view-transition`. The next page would have to ask for it too, or the browser reports an
 uncaught error, and a sign-in step does not know which page comes next.
@@ -355,8 +409,9 @@ The views decide nothing themselves: `can_decide` only chooses whether there are
 - **Text of people** goes through `visible()`, which replaces hidden and direction characters, and into `.k-quote`,
   which keeps line breaks, wraps, and scrolls when it is long. Facts of the server never go into `.k-quote`, except for
   the description of a group, which has its own label.
-- **The form** works without scripts. `is_same_origin()` refuses a form from another origin, also from a sibling
-  subdomain, for which the session cookie is no protection. Use it for every form that htmx does not send.
+- **The form** works without scripts. `own_pages_only` refuses a form from another host, also from one below the same
+  domain, which gets the session cookie too. It accepts the header of htmx, or `Sec-Fetch-Site: same-origin`, which
+  every browser that we support sends with a plain form.
 - **After a decision** the answer is a redirect, so that a reload sends nothing. A refused one is a page with status 409
   and the current state. Not 403, which `failure::refused_page_layer` replaces.
 - **Confirming** goes to `/ui/decisions/request/<uuid>/confirm` and comes back. Nothing is remembered for afterwards.
@@ -379,17 +434,53 @@ The focus is on the sentence and not on Allow, so that pressing Enter once more 
 
 Long lists use `kit/consent_values.html`: the first values, and the others behind "and 12 more".
 
+## My account
+
+`src/https/views/account.rs` has what the pages show, `reset.rs` and `profile.rs` still have the requests behind them.
+
+**Credentials.** `Editor` turns the state of a credential update session into the sentence, the lists and the bar with
+the unsaved changes. The same partial, `credentials_update_partial.html`, is on the credentials page and on the page
+behind a reset link, and it is the answer to every change. Answers replace the sentence too (`hx-swap-oob`).
+
+- The server keeps the changes of a session for 15 minutes and drops them after that. The bar says so,
+  `static/credentials.js` warns 2 minutes before, and the browser asks before the page is left with unsaved changes.
+- `session_gone_layer` answers when the session no longer exists. It replaces the credentials with
+  `credentials_gone.html`, whatever the request was.
+- The steps push `/ui/reset` as their address, never their own. Loading it shows the unsaved changes again.
+- Before the last way to sign in is removed, the question says so (`Editor::is_last_way`). The server decides what may
+  be saved.
+- `<main hx-history="false">` keeps these pages, with their secrets, out of the copies that htmx makes in the storage of
+  the browser. Keep it on every page that can show a secret.
+- `static/credentials.js` replaces upstream's `modules/cred_update.mjs`. When upstream changes that file, port the
+  change. It creates the passkey as soon as the step opens, so the rule about authenticators below holds here too.
+
+**Profile.** Addresses are the hidden and visible fields `emails[]`; the last one can't be removed, because the server
+treats an empty list as "not changed".
+
+**Reset, recovery and sign-up** are facing pages. A reset link that is wrong, used or expired gets one answer on
+purpose: do not tell them apart. `kit/protected_form_head.html` and `kit/protected_form_fields.html` are the parts of a
+form that `csrf.js` protects.
+
 ## Verification workflow
 
 Repo-side deterministic gates:
 
 ```bash
 cd server/core
+pnpm test:ui
 pnpm test:guide
 pnpm test:guide:e2e
 KUBIDM_RIVE_TEST_MODE=mock pnpm guide:performance
 KUBIDM_RIVE_TEST_MODE=mock pnpm guide:evidence
 ```
+
+`pnpm test:browser` opens the pages without the guide, on a server with `KUBIDM_GUIDED_UI=off`. It needs two people who
+can sign in with only a password: `KUBIDM_E2E_TEST_USERNAME` and `_PASSWORD`, and `KUBIDM_E2E_PICTURES_USERNAME` and
+`_PASSWORD`, whose credentials it changes. `seed.mjs` makes the people, groups and access requests of the other tests
+with the API, for which it needs `KUBIDM_E2E_IDM_ADMIN_PASSWORD` and `KUBIDM_E2E_ADMIN_PASSWORD`. Use a new database for
+every run. It writes pictures of every page and dialog to `artifacts/ui/`. The job `guide_browser` in
+`javascript_lint.yml` shows how to create the people, runs both suites, and keeps the pictures of both for 3 days
+(`web-ui-pictures-…`). Compare them with the design after a change of the look.
 
 After the real `kubidm-guide.riv` is committed:
 

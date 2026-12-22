@@ -1,5 +1,6 @@
 #![allow(clippy::result_large_err)]
 use super::{
+    band::Band,
     constants::Urls,
     csrf::{self, CsrfData, CsrfSolution},
 };
@@ -30,11 +31,27 @@ struct SignupDisabledView {
     domain_info: DomainInfoRead,
 }
 
+impl SignupDisabledView {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("You can't create an account ")
+            .strong("yourself")
+    }
+}
+
 #[derive(Template, WebTemplate)]
 #[template(path = "signup_form.html")]
 struct SignupView {
     domain_info: DomainInfoRead,
     csrf: CsrfData,
+}
+
+impl SignupView {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("Create ")
+            .strong("your account")
+    }
 }
 
 #[allow(dead_code)]
@@ -53,12 +70,30 @@ struct SignupComplete {
     domain_info: DomainInfoRead,
 }
 
+impl SignupComplete {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("Check your ")
+            .strong("inbox")
+            .focus()
+    }
+}
+
 #[derive(Template, WebTemplate)]
 #[template(path = "signup_verify.html")]
 struct SignupVerify {
     domain_info: DomainInfoRead,
     username: String,
     display_name: String,
+}
+
+impl SignupVerify {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("Is this ")
+            .strong("right")
+            .text("?")
+    }
 }
 
 pub(crate) async fn view_signup_get(

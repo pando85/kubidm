@@ -6,18 +6,19 @@ use crate::https::{
 use askama::Template;
 use askama_web::WebTemplate;
 use axum::{
-    middleware::from_fn_with_state,
+    middleware::{from_fn, from_fn_with_state},
     response::Redirect,
     routing::{any, get, post},
     Router,
 };
-use axum_htmx::{HxEvent, HxRequestGuardLayer};
+use axum_htmx::HxEvent;
 use constants::Urls;
 use kubidmd_lib::{
     idm::server::DomainInfoRead,
     prelude::{OperationError, Uuid},
 };
 
+mod account;
 mod admin;
 mod apps;
 pub(crate) mod band;
@@ -29,6 +30,7 @@ mod decisions;
 mod enrol;
 mod errors;
 mod failure;
+mod guard;
 pub(crate) mod guide;
 mod login;
 mod navbar;
@@ -118,10 +120,7 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         )
         .route("/apps", get(apps::view_apps_get))
         .route("/decisions", get(decisions::view_decisions_get))
-        .route(
-            "/decisions/request/{uuid}",
-            get(requests::view_request_get).post(requests::view_request_post),
-        )
+        .route("/decisions/request/{uuid}", get(requests::view_request_get))
         .route(
             "/decisions/request/{uuid}/confirm",
             get(requests::view_request_confirm_get),
@@ -149,7 +148,9 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         .route("/profile/diff", get(profile::view_profile_get))
         .route("/radius", get(radius::view_radius_get))
         .route("/unlock", get(login::view_reauth_to_referer_get))
-        .route("/logout", get(login::view_logout_get));
+        .route("/logout", get(login::view_logout_get))
+        // Kubidm: these pages show secrets and personal data.
+        .layer(from_fn(middleware::caching::dont_cache_me));
 
     #[cfg(feature = "dev-oauth2-device-flow")]
     let unguarded_router = unguarded_router.route(
@@ -173,7 +174,8 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
     // The webauthn post is unguarded because it's not a htmx event.
 
     // Anything that is a partial only works if triggered from htmx
-    let guarded_router = Router::new()
+    // Kubidm: the steps of the credentials page.
+    let credentials_router = Router::new()
         .route("/reset/add_totp", post(reset::view_new_totp))
         .route("/reset/add_password", post(reset::view_new_pwd))
         .route("/reset/change_password", post(reset::view_new_pwd))
@@ -183,7 +185,6 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             "/reset/add_ssh_publickey",
             post(reset::view_add_ssh_publickey),
         )
-        .route("/radius/generate", post(radius::view_radius_post))
         .route(
             "/api/check_password_strength",
             post(reset::check_pwd_strength),
@@ -201,6 +202,19 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         )
         .route("/api/cu_cancel", post(reset::cancel_cred_update))
         .route("/api/cu_commit", post(reset::commit))
+        .layer(from_fn_with_state(
+            state.clone(),
+            account::session_gone_layer,
+        ));
+
+    let guarded_router = Router::new()
+        .merge(credentials_router)
+        .route("/radius/generate", post(radius::view_radius_post))
+        // A plain form, which works without scripts.
+        .route(
+            "/decisions/request/{uuid}",
+            post(requests::view_request_post),
+        )
         .route(
             "/api/user_settings/add_email",
             get(profile::view_new_email_entry_partial),
@@ -213,7 +227,9 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             "/api/user_settings/confirm_profile",
             post(profile::view_profile_diff_confirm_save_post),
         )
-        .layer(HxRequestGuardLayer::new("/ui"));
+        // Kubidm: in place of HxRequestGuardLayer, which runs the handler before it refuses.
+        .layer(from_fn(guard::own_pages_only))
+        .layer(from_fn(middleware::caching::dont_cache_me));
 
     let admin_router = admin_router();
     let admin_api_router = admin_api_router();

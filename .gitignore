@@ -50,3 +50,6 @@ scripts/oauth_proxy/envfile
 
 # javascript test things
 node_modules/
+server/core/artifacts/
+server/core/playwright-report/
+server/core/test-results/

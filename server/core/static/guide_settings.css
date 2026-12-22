@@ -55,3 +55,29 @@
     max-height: 4.5rem;
   }
 }
+
+/* On the pages of "My account", which take their colours from static/theme.css. */
+:root {
+  --kubidm-guide-teal: var(--k-link);
+}
+
+.guide-settings-shell {
+  align-content: start;
+}
+
+.k-stack > .crab-dialog {
+  margin: 0;
+}
+
+.k-step > .crab-dialog,
+.guide-credential-intro > .crab-dialog:first-child {
+  margin-top: 0;
+}
+
+.guide-credential-intro > :last-child {
+  margin-bottom: 0;
+}
+
+.guide-progress[hidden] {
+  display: none;
+}

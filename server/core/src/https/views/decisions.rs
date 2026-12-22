@@ -115,8 +115,8 @@ impl DecisionsView {
 async fn render(
     state: &ServerState,
     kopid: &KOpId,
-    client_auth_info: ClientAuthInfo,
-    domain_info: DomainInfoRead,
+    client_auth_info: &ClientAuthInfo,
+    domain_info: &DomainInfoRead,
     news: Option<&'static str>,
 ) -> axum::response::Result<Response> {
     let (open, history) = state
@@ -124,12 +124,8 @@ async fn render(
         .handle_all_decisions(client_auth_info.clone(), kopid.eventid)
         .await
         .map_err(|op_err| HtmxError::new(kopid, op_err, domain_info.clone()))?;
-    let navbar_ctx = NavbarCtx::with_decisions(
-        &client_auth_info,
-        &domain_info,
-        Page::Decisions,
-        open.count(),
-    );
+    let navbar_ctx =
+        NavbarCtx::with_decisions(client_auth_info, domain_info, Page::Decisions, open.count());
     Ok(DecisionsView::new(navbar_ctx, news, &open, &history).into_response())
 }
 
@@ -139,15 +135,15 @@ pub(super) async fn view_decisions_get(
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     DomainInfo(domain_info): DomainInfo,
 ) -> axum::response::Result<Response> {
-    render(&state, &kopid, client_auth_info, domain_info, None).await
+    render(&state, &kopid, &client_auth_info, &domain_info, None).await
 }
 
 /// After a decision on a request that the person can't see any more.
 pub(super) async fn recorded(
     state: &ServerState,
     kopid: &KOpId,
-    client_auth_info: ClientAuthInfo,
-    domain_info: DomainInfoRead,
+    client_auth_info: &ClientAuthInfo,
+    domain_info: &DomainInfoRead,
     action: ApprovalDecisionAction,
 ) -> axum::response::Result<Response> {
     let news = match action {

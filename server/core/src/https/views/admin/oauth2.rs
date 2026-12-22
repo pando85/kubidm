@@ -21,26 +21,19 @@ use axum::{
     response::{IntoResponse, Response},
     Extension,
 };
-use axum_htmx::{HxPushUrl, HxRequest};
 use kubidm_proto::scim_v1::server::ScimEffectiveAccess;
 
+// Kubidm: our own template, with the list only. The links and forms of upstream's template lead to
+// addresses that don't exist.
 #[derive(Template, WebTemplate)]
-#[template(path = "admin/admin_oauth2_view_partial.html")]
-struct OauthViewPartial {
-    resources: Vec<(OAuth2RS, ScimEffectiveAccess)>,
-}
-
-#[derive(Template, WebTemplate)]
-#[template(path = "admin/admin_panel_template.html")]
+#[template(path = "admin/oauth2.html")]
 struct OAuthView {
     navbar_ctx: NavbarCtx,
-    partial: OauthViewPartial,
-    title: String,
+    resources: Vec<(OAuth2RS, ScimEffectiveAccess)>,
 }
 
 pub async fn view_oauth2_get(
     State(state): State<ServerState>,
-    HxRequest(is_htmx): HxRequest,
     Extension(kopid): Extension<KOpId>,
     DomainInfo(domain_info): DomainInfo,
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
@@ -51,27 +44,18 @@ pub async fn view_oauth2_get(
         .await
         .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))?;
 
-    let oauth2s = OauthViewPartial { resources };
-
-    let push_url = HxPushUrl("/ui/admin/oauth2".to_string());
-    Ok(if is_htmx {
-        (push_url, oauth2s).into_response()
-    } else {
-        (
-            push_url,
-            OAuthView {
-                navbar_ctx: NavbarCtx::new(
-                    &state,
-                    &kopid,
-                    &client_auth_info,
-                    domain_info,
-                    Page::OAuth2,
-                )
-                .await,
-                partial: oauth2s,
-                title: "OAuth2".to_string(),
-            },
-        )
-            .into_response()
-    })
+    let navbar_ctx = NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::OAuth2)
+        .await
+        .say(|band| match resources.len() {
+            0 => band.text("You can see ").strong("no OAuth2 clients"),
+            1 => band.strong("1 OAuth2 client").text(" signs people in here"),
+            clients => band
+                .strong(format!("{clients} OAuth2 clients"))
+                .text(" sign people in here"),
+        });
+    Ok(OAuthView {
+        navbar_ctx,
+        resources,
+    }
+    .into_response())
 }

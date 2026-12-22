@@ -1,0 +1,16 @@
+(% if let Some(neighbours) = neighbours %)
+(% let at = &neighbours.position %)
+<nav class="k-pager k-end k-num" aria-label="Records">
+	(% if let Some((uuid, name)) = &at.previous %)
+	<a class="btn btn-link btn-sm" href="(( neighbours.path(uuid) ))" rel="prev" aria-label="Previous: (( name ))">(% include "kit/icons/left.html" %)</a>
+	(% else %)
+	<span class="btn btn-link btn-sm disabled" aria-hidden="true">(% include "kit/icons/left.html" %)</span>
+	(% endif %)
+	<span>(( at.index )) of (( at.total ))</span>
+	(% if let Some((uuid, name)) = &at.next %)
+	<a class="btn btn-link btn-sm" href="(( neighbours.path(uuid) ))" rel="next" aria-label="Next: (( name ))">(% include "kit/icons/right.html" %)</a>
+	(% else %)
+	<span class="btn btn-link btn-sm disabled" aria-hidden="true">(% include "kit/icons/right.html" %)</span>
+	(% endif %)
+</nav>
+(% endif %)

@@ -1,7 +1,7 @@
 (% extends "signup_base.html" %)
 
 (% block content %)
-	<div class="alert alert-info" role="alert">
-		A verification email has been sent to you
-	</div>
+<p>We sent you a message with a link. Open it to finish your account.</p>
+<p class="k-muted">Nothing there after a few minutes? Look in your spam folder. If you already have an account, try to recover it, or ask your administrator.</p>
+<div class="k-actions"><a class="btn btn-primary" href="(( Urls::Login ))">Go to sign in</a></div>
 (% endblock %)

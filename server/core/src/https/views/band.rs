@@ -43,8 +43,13 @@ pub(crate) struct Band {
 #[allow(dead_code)]
 impl Band {
     pub(crate) fn new(domain_info: &DomainInfoRead) -> Self {
+        Self::bare(site_of(domain_info))
+    }
+
+    /// For the sentence alone, without the name and logo of a request.
+    pub(crate) fn bare(brand: Arc<Site>) -> Self {
         Band {
-            brand: site_of(domain_info),
+            brand,
             statement: Vec::new(),
             note: None,
             focus: false,
@@ -110,7 +115,7 @@ impl Band {
 }
 
 /// The initials of the first two words that start with a letter. The domain of an SPN does not count.
-pub(super) fn initials(name: &str) -> Option<String> {
+pub(crate) fn initials(name: &str) -> Option<String> {
     let initials: String = name
         .split('@')
         .next()

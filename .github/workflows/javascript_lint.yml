@@ -28,12 +28,15 @@ jobs:
       - name: Run guide verification tests
         working-directory: server/core
         run: pnpm test:guide
+      - name: Run the tests of the web UI scripts
+        working-directory: server/core
+        run: pnpm test:ui
 
   guide_browser:
     name: Guide browser and Rive verification
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: "sccache"
@@ -105,24 +108,10 @@ jobs:
           done
           echo "All attempts failed"
           exit 1
-      - name: Start debug UI Lab server
-        run: |
-          ./scripts/run_insecure_dev_server.sh \
-            > /tmp/kubidm-guide-server.log 2>&1 &
-          echo $! > /tmp/kubidm-guide-server.pid
-          for attempt in $(seq 1 300); do
-            if curl --fail --silent --show-error --insecure \
-              "https://localhost:8443/ui/_lab?rive=mock" >/dev/null; then
-              exit 0
-            fi
-            if ! kill -0 "$(cat /tmp/kubidm-guide-server.pid)" 2>/dev/null; then
-              cat /tmp/kubidm-guide-server.log
-              exit 1
-            fi
-            sleep 2
-          done
-          cat /tmp/kubidm-guide-server.log
-          exit 1
+      - name: Start the development server without the guide
+        env:
+          KUBIDM_GUIDED_UI: "off"
+        run: server/core/tests/ui/start_server.sh /tmp/kubidm-server.log
       - name: Provision masked normal-person browser fixture
         working-directory: server/daemon
         env:
@@ -152,7 +141,37 @@ jobs:
           echo "::add-mask::$test_password"
           echo "KUBIDM_E2E_TEST_USERNAME=guide_e2e_user" >> "$GITHUB_ENV"
           echo "KUBIDM_E2E_TEST_PASSWORD=$test_password" >> "$GITHUB_ENV"
+
+          # A second person, whose credentials the tests change, and the pages that are off by default.
+          "${KUBIDM[@]}" person create web_ui_pictures "Ines V." -D idm_admin@localhost
+          "${KUBIDM[@]}" person posix set web_ui_pictures -D idm_admin@localhost
+          "${KUBIDM[@]}" group add-members idm_people_self_mail_write web_ui_pictures -D idm_admin@localhost
+          "${KUBIDM[@]}" group add-members idm_people_self_name_write web_ui_pictures -D idm_admin@localhost
+          pictures_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account web_ui_pictures; } 2>&1)"
+          pictures_password="$(printf '%s\n' "$pictures_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
+          echo "::add-mask::$pictures_password"
+          echo "KUBIDM_E2E_PICTURES_USERNAME=web_ui_pictures" >> "$GITHUB_ENV"
+          echo "KUBIDM_E2E_PICTURES_PASSWORD=$pictures_password" >> "$GITHUB_ENV"
+
+          system_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account admin; } 2>&1)"
+          system_password="$(printf '%s\n' "$system_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
+          echo "::add-mask::$system_password"
+          "${KUBIDM[@]}" login -D admin@localhost --password "$system_password"
+          # The tests of people, groups and access requests make their own data with the API.
+          echo "KUBIDM_E2E_IDM_ADMIN_PASSWORD=$admin_password" >> "$GITHUB_ENV"
+          echo "KUBIDM_E2E_ADMIN_PASSWORD=$system_password" >> "$GITHUB_ENV"
+          "${KUBIDM[@]}" system domain set-allow-account-recovery true -D admin@localhost
+          "${KUBIDM[@]}" system feature enable account_signup_feature -D admin@localhost
+      - name: Run the browser tests of the pages without the guide
+        id: pages
+        working-directory: server/core
+        run: pnpm test:browser
+      - name: Start debug UI Lab server
+        # Also after a failure above, so that one run tells everything.
+        if: success() || steps.pages.outcome == 'failure'
+        run: server/core/tests/ui/start_server.sh /tmp/kubidm-guide-server.log
       - name: Run mock browser scenarios, authenticated HTMX stress and CSP gates
+        if: success() || steps.pages.outcome == 'failure'
         working-directory: server/core
         run: pnpm test:guide:e2e
       - name: Run mock performance and leak gate
@@ -191,6 +210,14 @@ jobs:
         env:
           KUBIDM_GUIDE_FULL_MATRIX: 1
         run: pnpm guide:evidence
+      - name: Upload the pictures of the pages
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-ui-pictures-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 3
+          path: server/core/artifacts/ui/
       - name: Upload guide verification artifacts
         if: always()
         uses: actions/upload-artifact@v7
@@ -199,6 +226,8 @@ jobs:
           if-no-files-found: ignore
           path: |
             server/core/artifacts/
+            !server/core/artifacts/ui/
             server/core/playwright-report/
             server/core/test-results/
+            /tmp/kubidm-server.log
             /tmp/kubidm-guide-server.log

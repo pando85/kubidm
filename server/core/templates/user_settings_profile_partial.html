@@ -1,94 +1,92 @@
 (% extends "user_settings_partial_base.html" %)
 
-(% macro string_attr(dispname, name, value, editable, attribute) %)
+(% macro edit_field(id, label, name, value, autocomplete, attribute) %)
 (% if scim_effective_access.search.check(&attribute) %)
-<div class="row g-0 mt-3">
-    <label for="person(( name ))" class="col-12 col-md-3 col-lg-2 col-form-label fw-bold py-0">(( dispname ))</label>
-    <div class="col-12 col-md-8 col-lg-6">
-        (% if scim_effective_access.modify_present.check(&attribute) %)
-        <input class="form-control py-0" id="person(( name ))" name="(( name ))" value="(( value ))">
-        (% else %)
-        <input readonly class="form-control-plaintext py-0" id="person(( name ))" name="(( name ))" value="(( value ))">
-        (% endif %)
-    </div>
+(% let editable = scim_effective_access.modify_present.check(&attribute) %)
+<div class="k-field">
+	<label for="(( id ))" class="form-label">(( label ))</label>
+	<input class="form-control" id="(( id ))" name="(( name ))" type="text" autocomplete="(( autocomplete ))" value="(( value ))"(% if editable %) required(% else %) readonly aria-describedby="(( id ))-help"(% endif %) />
+	(% if !editable %)<p class="k-help" id="(( id ))-help">Only an administrator can change it.</p>(% endif %)
 </div>
+(% else %)
+<input type="hidden" name="(( name ))" value="(( value ))" />
 (% endif %)
 (% endmacro %)
 
 (% block settings_window %)
-
-<form id="user_settings_container" class="needs-validation"
-      hx-post="/ui/api/user_settings/edit_profile"
-      hx-target="#main"
-      hx-swap="outerHTML"
-      hx-validate="true"
-      hx-ext="bs-validation"
-      (% if crate::https::views::guide::guided_ui_enabled() %)data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="(% if rw_active %)idle(% else %)protect(% endif %)" data-guide-action="(% if rw_active %)profile_edit(% else %)profile_readonly(% endif %)"(% endif %)
-      novalidate>
-    (% if crate::https::views::guide::guided_ui_full() && !rw_active %)
-    <section class="crab-dialog" data-variant="orient" data-guide-story-id="profile-unlock">
-        <strong class="crab-dialog-title">Editing is protected</strong>
-        <p>Your profile is currently read-only. Unlocking edit asks you to confirm your identity before allowing changes.</p>
-    </section>
-    (% endif %)
-
-    (% call string_attr("Name", "name", person.name, true, Attribute::Name) %)(% endcall %)
-
-    (% call string_attr("Display Name", "displayname", person.displayname, true, Attribute::DisplayName) %)(% endcall %)
-
-    (% let can_edit_email = rw_active && scim_effective_access.modify_present.check(&Attribute::Mail) %)
-    <div class="mb-2">
-        <div class="mt-3 mb-2 col-12 col-md-11 col-lg-8">
-            <label for="profileEmail" class="fw-bold">Email addresses (% if can_edit_email %)(select primary)(% endif %)</label>
-            (% if can_edit_email %)
-            <a class="cursor-pointer float-end"
-               hx-get="/ui/api/user_settings/add_email"
-               hx-target="#emailAddresses"
-               hx-include="#emailAddresses :last-child .email-index-state"
-               hx-swap="beforeend">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="currentColor" class="bi bi-plus-square"
-                     viewBox="0 0 16 16" width="20" height="20">
-                    <path d="M14 1a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1zM2 0a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V2a2 2 0 0 0-2-2z"></path>
-                    <path d="M8 4a.5.5 0 0 1 .5.5v3h3a.5.5 0 0 1 0 1h-3v3a.5.5 0 0 1-1 0v-3h-3a.5.5 0 0 1 0-1h3v-3A.5.5 0 0 1 8 4"></path>
-                </svg>
-            </a>
-            (% endif %)
-        </div>
-        <div>
-            <div class="row g-0">
-                <div class="col-12 col-md-11 col-lg-8" id="emailAddresses">
-                    (% for (index, email) in person.mails.iter().enumerate() %)
-                    (% let value = email.value.clone() %)
-                    (% let primary = email.primary %)
-                    (% let can_edit = can_edit_email %)
-
-                    (% include "user_settings/form_email_entry_partial.html" %)
-
-                    (% endfor %)
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <div class="pt-4">
-        (% if rw_active %)
-        <button class="btn btn-primary" type="submit" data-guide-target="primary-action">Save</button>
-        (% else %)
-        <a href="/ui/unlock"
-              (% if !rw_possible %)disabled(% endif %)
-          >
-            <button
-              class="btn btn-primary"
-              type="button"
-              data-guide-target="primary-action"
-              (% if !rw_possible %)
-              disabled
-              alt="Your session is read-only and may not make changes."
-              (% endif %)
-              >Unlock Edit 🔒</button>
-        </a>
-        (% endif %)
-    </div>
+(% if saved %)(% include "kit/saved_note.html" %)(% endif %)
+(% let can_edit_email = rw_active && scim_effective_access.modify_present.check(&Attribute::Mail) %)
+(% if rw_active %)
+<form id="user_settings_container" class="k-stack"
+	hx-post="/ui/api/user_settings/edit_profile"
+	hx-target="#main"
+	hx-swap="outerHTML"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="idle" data-guide-action="profile_edit"(% endif %)>
+	<div class="k-card k-pad">
+		<div class="k-grid2">
+			(% call edit_field("persondisplayname", "Display name", "displayname", person.displayname, "name", Attribute::DisplayName) %)(% endcall %)
+			(% call edit_field("personname", "Username", "name", person.name, "username", Attribute::Name) %)(% endcall %)
+		</div>
+	</div>
+	(% if can_edit_email || !person.mails.is_empty() %)
+	<section>
+		<div class="k-head"><div><h2 id="emails-title">Email addresses</h2>(% if can_edit_email %)<p>Apps receive the one that you mark as primary.</p>(% endif %)</div></div>
+		<div class="k-card">
+			(% if can_edit_email %)
+			<ul class="k-rows" id="emailAddresses" aria-labelledby="emails-title">
+				(% for (index, email) in person.mails.iter().enumerate() %)
+				(% let value = email.value.clone() %)
+				(% let primary = email.primary %)
+				(% include "user_settings/form_email_entry_partial.html" %)
+				(% endfor %)
+			</ul>
+			<ul class="k-rows k-rows-more"><li class="k-add">
+				<button type="button" class="btn btn-link btn-sm"
+					hx-get="/ui/api/user_settings/add_email"
+					hx-target="#emailAddresses"
+					hx-include="#emailAddresses > :last-child .email-index-state"
+					hx-swap="beforeend">(% include "kit/icons/plus.html" %)Add email address</button>
+			</li></ul>
+			(% else %)
+			<ul class="k-rows">
+				(% for email in person.mails %)
+				<li>(% include "kit/icons/mail.html" %)<div class="k-grow"><b>(( email.value ))</b>(% if email.primary %)<small>Primary: apps receive this one</small>(% endif %)</div></li>
+				(% endfor %)
+			</ul>
+			(% endif %)
+		</div>
+		(% if !can_edit_email %)<p class="k-help">Only an administrator can change them.</p>(% endif %)
+	</section>
+	(% endif %)
+	<div class="k-actions">
+		<button class="btn btn-primary" type="submit"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-target="primary-action"(% endif %)>Save profile</button>
+		<a class="btn btn-secondary" href="(( Urls::Profile ))">Cancel</a>
+	</div>
 </form>
-
+(% else %)
+(% if crate::https::views::guide::guided_ui_full() %)
+<section class="crab-dialog" data-variant="orient" data-guide-story-id="profile-unlock">
+	<strong class="crab-dialog-title">Editing is protected</strong>
+	<p>Your profile is currently read-only. Unlocking edit asks you to confirm your identity before allowing changes.</p>
+</section>
+(% endif %)
+<div class="k-note"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="protect" data-guide-action="profile_readonly"(% endif %)>
+	(% include "kit/icons/lock.html" %)
+	(% if rw_possible %)
+	<div class="k-min0"><p><b>Locked.</b> Confirm that it is you, then you can edit for a few minutes.</p></div>
+	<a class="btn btn-secondary btn-sm" href="/ui/unlock"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-target="primary-action"(% endif %)>Unlock to edit</a>
+	(% else %)
+	<div class="k-min0"><p><b>Read only.</b> You can look at your profile in this session, but not change it.</p></div>
+	(% endif %)
+</div>
+<div class="k-card">
+	<dl class="k-facts">
+		(% if scim_effective_access.search.check(&Attribute::DisplayName) %)<div><dt>Display name</dt><dd>(( person.displayname ))</dd></div>(% endif %)
+		(% if scim_effective_access.search.check(&Attribute::Name) %)<div><dt>Username</dt><dd>(( person.name ))</dd></div>(% endif %)
+		<div><dt>Account</dt><dd><span class="k-mono">(( person.spn ))</span></dd></div>
+		(% if !person.mails.is_empty() %)
+		<div><dt>Email</dt><dd>(% for email in person.mails %)<div>(( email.value ))(% if email.primary %) <span class="k-muted">(primary)</span>(% endif %)</div>(% endfor %)</dd></div>
+		(% endif %)
+	</dl>
+</div>
+(% endif %)
 (% endblock %)

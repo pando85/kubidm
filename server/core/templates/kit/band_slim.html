@@ -1,0 +1,8 @@
+/* The slim band without a navigation, for a page that needs its whole width but has nobody signed in. */
+(% let brand = &band.brand %)
+<header class="k-band">
+	<div class="k-wrap k-top"><span class="k-brand">(% include "kit/brand.html" %)</span></div>
+	<div class="k-wrap k-say">
+		(% include "kit/statement.html" %)
+	</div>
+</header>
