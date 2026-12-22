@@ -5,6 +5,33 @@ use std::{
     time::SystemTime,
 };
 
+/// Why [`read_capped_body`] returned no body.
+#[derive(Debug)]
+pub(crate) enum ReadCappedBodyError {
+    TooLarge,
+    Transport(reqwest::Error),
+}
+
+/// Read the body of `response`, giving up as soon as it is larger than `limit` bytes. The
+/// limit applies to the decompressed body, whatever `Content-Length` says.
+pub(crate) async fn read_capped_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>, ReadCappedBodyError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(ReadCappedBodyError::Transport)?
+    {
+        if body.len().saturating_add(chunk.len()) > limit {
+            return Err(ReadCappedBodyError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 /// Touch the file at `file_path`: create it when it does not exist, set its access and
 /// modification times to now otherwise. Fails, without ending the process, when it can do
 /// neither, so that a caller inside a running server (the scheduled backup verification)

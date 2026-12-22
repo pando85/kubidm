@@ -209,7 +209,9 @@ the time memberships are patched, whatever the nesting.
   request bodies are never logged.
 - **Transport.** Plain `http` URLs are refused except for loopback hosts, as for OAuth2 client requests; redirects are
   not followed; no proxy is used for loopback; connections time out after 10 s and requests after 30 s. Lists are read
-  100 resources a page.
+  100 resources a page, and a response larger than 64 MiB is refused.
+- **Slow targets.** Targets are served one after the other, so a run over one target is cut short after 10 minutes. What
+  was applied is kept, the run counts as failed, and the retry goes on from there.
 - **Removing a target.** Deleting a target entry, or disabling it, stops the pushes; it does not deprovision what was
   sent. The engine forgets the state of a deleted target.
 

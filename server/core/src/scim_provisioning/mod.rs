@@ -23,14 +23,14 @@ pub(crate) mod metrics;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use self::client::{ScimClient, ScimClientError, ScimResourceType};
+use self::client::{ScimClient, ScimClientError, ScimResourceType, PASS_TIMEOUT};
 use self::metrics::ScimProvisioningMetrics;
 use crate::actors::{QueryServerReadV1, QueryServerWriteV1};
 use crate::CoreAction;
@@ -517,7 +517,7 @@ async fn run_pass(
             0,
         );
     };
-    let client = match ScimClient::new(&target.url, token) {
+    let client = match ScimClient::new(&target.url, token, Instant::now() + PASS_TIMEOUT) {
         Ok(client) => client,
         Err(err) => return failed(err, 0),
     };
