@@ -60,6 +60,7 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- The credential reset page no longer asks for a script that does not exist (`cred_update.js`)
 - IPv4 clients of a dual-stack listener are seen with their IPv4 address, not `::ffff:a.b.c.d`: the source networks of a
   sign-in policy now match them, and audit events show the same address for HTTPS and LDAP
 - Outbound SCIM: responses over 64 MiB are refused, and the operations of a run over one target stop after 10 minutes so
@@ -127,6 +128,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   visible keyboard focus, no white flash before a dark page, no animation for people who asked their system for reduced
   motion, and the font Atkinson Hyperlegible, in which `I`, `l`, `1`, `O` and `0` differ. It is served by Kubidm itself
   (SIL Open Font License 1.1). Page layout is unchanged for now
+- Web interface: the error and denied pages say in one sentence what happened and what to do next. A browser that opens
+  an address that does not exist, or that it may not open, now gets a page instead of an error code or a blank page. The
+  status codes stay the same. Error pages show the operation ID as an ID for support, and no longer the error code,
+  which is in the server log with the same ID
 - `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
 - An indexed attribute added by a new version gets its index at the first start, without a manual reindex
 

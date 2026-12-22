@@ -1224,7 +1224,7 @@ async fn self_federation_authorise(
     (browser, landing_url)
 }
 
-/// The landing `response` is the login denied page, with `reason`, and the browser has
+/// The landing `response` is the login denied page, which says `reason`, and the browser has
 /// no session.
 async fn assert_login_denied(
     rsclient: &KubidmClient,
@@ -1242,7 +1242,7 @@ async fn assert_login_denied(
         .await
         .expect("Failed to read the landing page");
     assert!(
-        body.contains(&format!("Reason: {reason}")),
+        body.contains(reason),
         "expected the denied reason {reason:?}, got: {body}"
     );
     let response = browser
@@ -1353,7 +1353,13 @@ async fn test_oauth2_federation_login_tampered_state(rsclient: &KubidmClient) {
         .send()
         .await
         .expect("Failed to send the landing request");
-    assert_login_denied(rsclient, &browser, response, "invalid oauth2 csrf state").await;
+    assert_login_denied(
+        rsclient,
+        &browser,
+        response,
+        "Reason: invalid oauth2 csrf state",
+    )
+    .await;
 }
 
 /// Kubidm: a federation deleted while the user is at the IdP can no longer complete a
@@ -1437,7 +1443,7 @@ async fn test_oauth2_federation_login_account_expired(rsclient: &KubidmClient) {
         .send()
         .await
         .expect("Failed to send the landing request");
-    assert_login_denied(rsclient, &browser, response, "account expired").await;
+    assert_login_denied(rsclient, &browser, response, "This account has expired").await;
 }
 
 /// Kubidm: an account relinked to another IdP subject while the user is at the IdP can
@@ -1475,5 +1481,11 @@ async fn test_oauth2_federation_login_account_relinked(rsclient: &KubidmClient) 
         .send()
         .await
         .expect("Failed to send the landing request");
-    assert_login_denied(rsclient, &browser, response, "oauth2 account link changed").await;
+    assert_login_denied(
+        rsclient,
+        &browser,
+        response,
+        "Reason: oauth2 account link changed",
+    )
+    .await;
 }

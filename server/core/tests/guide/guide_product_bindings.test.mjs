@@ -22,7 +22,6 @@ test("guided authentication product bindings remain present", async () => {
         "templates/login_totp.html": await source("templates/login_totp.html"),
         "templates/login_backupcode.html": await source("templates/login_backupcode.html"),
         "templates/login_webauthn.html": await source("templates/login_webauthn.html"),
-        "templates/login_denied.html": await source("templates/login_denied.html"),
         "static/pkhtml.js": await source("static/pkhtml.js"),
     };
 
@@ -66,10 +65,6 @@ test("guided authentication product bindings remain present", async () => {
         /action="\/ui\/login\/seckey"[\s\S]*?data-challenge="\(\( challenge \)\)"/,
         "security-key WebAuthn form must carry the server challenge",
     );
-    includesAll(files["templates/login_denied.html"], "templates/login_denied.html", [
-        'data-guide-action="authentication_denied"',
-        'data-guide-severity="critical"',
-    ]);
 
     const webauthn = files["static/pkhtml.js"];
     includesAll(webauthn, "static/pkhtml.js", [

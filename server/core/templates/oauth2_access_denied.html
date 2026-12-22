@@ -1,15 +1,9 @@
-(% extends "base.html" %)
+(% extends "kit/page_facing.html" %)
 
-(% block title %)Access Denied(% endblock %)
+(% block title %)No access(% endblock %)
 
-(% block head %)
+(% block content %)
+<p>Your account may not use this app. If you need it, ask the people who manage it.</p>
+<div class="k-actions"><a class="btn btn-primary" href="(( Urls::Apps ))">Go to my apps</a></div>
+(% include "kit/support_id.html" %)
 (% endblock %)
-
-(% block body %)
-	<h2>Access Denied</h2>
-	<main id="main">
-		<p>If you believe this is an error, please quote the below Operation ID to support persons.</p>
-		<p>Operation ID: (( operation_id ))</p>
-	</main>
-(% endblock %)
-
