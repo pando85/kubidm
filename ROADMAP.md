@@ -195,12 +195,12 @@ own `instance_display_name` setting.
 ### U3: admin console GA
 
 The admin console (`/ui/admin`) shows only for members with the experimental-features UI hint and has Persons and Groups
-pages. Its OAuth2 page is a list whose create, view and delete links are broken.
+pages. Its OAuth2 page is a list: clients are created, changed and deleted with the command line tool.
 
 | Item                                                  | Backend                                         | Status | PR |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -- |
 | Remove the experimental-features gate                 | ✅                                              | ⏳     |    |
-| Fix the OAuth2 create, view and delete pages          | ✅ upstream OAuth2 API                          | ⏳     |    |
+| Add OAuth2 create, view and delete pages              | ✅ upstream OAuth2 API                          | ⏳     |    |
 | Group view: expiry and temporary grants               | ✅                                              | ⏳     |    |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ⏳     |    |
 | Delegation management                                 | ✅                                              | ⏳     |    |

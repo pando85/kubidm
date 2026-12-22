@@ -1,0 +1,4 @@
+/* The answer to a change of members: #group-members, the sentence of the page, and what to say. */
+(% include "admin/group_members.html" %)
+<div hx-swap-oob="innerHTML:.k-band .k-say">(% include "kit/statement.html" %)</div>
+<div hx-swap-oob="innerHTML:#members-status">(( changed.0 ))(( changed.1 ))</div>

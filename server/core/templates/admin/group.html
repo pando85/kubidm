@@ -1,0 +1,118 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(( page.group.row.name ))(% endblock %)
+
+(% block head %)
+<script
+	src="/pkg/admin.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% endblock %)
+
+(% block main %)
+(% let group = &page.group %)
+(% let record = group %)
+<main id="main" class="k-stack" hx-history="false">
+	<div class="k-bar">
+		<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/groups">Groups</a></li><li class="breadcrumb-item active" aria-current="page">(( group.row.name ))</li></ol></nav>
+		(% include "admin/neighbours.html" %)
+	</div>
+	(% if done == Some(Done::Added) %)
+	(% let done_words = "The group was added. It has no members yet." %)
+	(% include "admin/done.html" %)
+	(% else if done == Some(Done::Saved) %)
+	(% let done_words = "Your changes were saved." %)
+	(% include "admin/done.html" %)
+	(% endif %)
+	(% if page.is_locked() %)(% include "admin/locked.html" %)(% endif %)
+	<div class="(% if page.has_aside() %)k-with-aside(% else %)k-stack(% endif %)">
+		<div class="k-stack">
+			<section>
+				<div class="k-head"><div><h2>Details</h2></div>
+					(% if page.can_edit() && page.privileged && !editing %)<a class="btn btn-link btn-sm" href="/ui/admin/group/(( group.row.uuid ))/edit">Edit<span class="visually-hidden"> the details</span></a>(% endif %)
+				</div>
+				(% if editing %)
+				<form class="k-card k-pad" hx-post="/ui/api/admin/group/(( group.row.uuid ))" hx-target="#details-refusal" hx-sync="this:drop">
+					(% if group.rights.name %)
+					<div class="k-field">
+						<label class="form-label" for="groupname">Name</label>
+						<input class="form-control" id="groupname" name="name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus value="(( group.row.name ))">
+					</div>
+					(% endif %)
+					(% if group.rights.description %)
+					<div class="k-field">
+						<label class="form-label" for="groupdescription">Description</label>
+						<input class="form-control" id="groupdescription" name="description" type="text" autocomplete="off" aria-describedby="groupdescription-help"(% if !group.rights.name %) autofocus(% endif %) value="(( group.row.description.as_deref().unwrap_or_default() ))">
+						<p class="k-help" id="groupdescription-help">What members of the group can do.</p>
+					</div>
+					(% endif %)
+					<div id="details-refusal" class="k-refusal" role="alert"></div>
+					<div class="k-actions mt-4"><button type="submit" class="btn btn-primary">Save</button><a class="btn btn-secondary" href="/ui/admin/group/(( group.row.uuid ))/view">Cancel</a></div>
+				</form>
+				(% else %)
+				<div class="k-card"><dl class="k-facts is-2up">
+					<div><dt>Name</dt><dd>(( group.row.name ))</dd></div>
+					<div><dt>Description</dt><dd>(% if let Some(description) = &group.row.description %)(( description ))(% else %)<span class="k-muted">No description</span>(% endif %)</dd></div>
+					(% include "admin/managed_by.html" %)
+					<div><dt>UUID</dt><dd><span class="k-mono k-id">(( group.row.uuid ))</span></dd></div>
+				</dl></div>
+				(% endif %)
+			</section>
+			<section id="group-members">
+				(% include "admin/group_members.html" %)
+			</section>
+			<div id="members-status" class="visually-hidden" role="status"></div>
+		</div>
+		(% if page.has_aside() %)
+		<aside class="k-stack" aria-label="Actions">
+			<section class="k-card k-pad">
+				(% if let Some(reason) = page.fixed_group() %)
+				<h2>This group stays</h2>
+				<p class="k-small k-muted mt-1 mb-0">(( reason ))</p>
+				(% else %)
+				<h2>Delete this group</h2>
+				<p class="k-small k-muted mt-1">Members lose what it gives them. An administrator can restore it from the recycle bin.</p>
+				<button type="button" class="btn btn-secondary text-danger btn-sm" data-bs-toggle="modal" data-bs-target="#deleteModal">Delete group</button>
+				(% endif %)
+			</section>
+		</aside>
+		(% endif %)
+	</div>
+	(% if page.can_delete() %)
+	<div class="modal fade" id="deleteModal" tabindex="-1" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-text" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/group/(( group.row.uuid ))/remove" hx-target="#delete-refusal" hx-sync="this:drop">
+				<div class="modal-header"><h2 id="delete-title">Delete (( group.row.name ))?</h2></div>
+				<div class="modal-body">
+					<p class="mb-0" id="delete-text">Its members lose what it gives them, such as apps. The members themselves stay. An administrator can restore the group from the recycle bin for 7 days.</p>
+					<div id="delete-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Keep</button>
+					<button type="submit" class="btn btn-danger">Delete group</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% endif %)
+	(% if page.can_remove() %)
+	/* One dialog for all rows. admin.js fills in who, from the button that opened it. */
+	<div class="modal fade" id="removeModal" tabindex="-1" role="alertdialog" aria-labelledby="remove-title" aria-describedby="remove-text" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/group/(( group.row.uuid ))/remove_member" hx-target="#group-members" hx-sync="this:drop">
+				<input type="hidden" name="member" value="">
+				<input type="hidden" name="page" value="">
+				<div class="modal-header"><h2 id="remove-title">Remove <span data-member-name>this member</span>?</h2></div>
+				<div class="modal-body">
+					<p class="mb-0" id="remove-text">They lose what (( group.row.name )) gives them, unless another group gives it too. You may not have the right to add them again.</p>
+					<div id="remove-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Keep</button>
+					<button type="submit" class="btn btn-danger">Remove</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% endif %)
+</main>
+(% endblock %)

@@ -61,6 +61,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 ### Fixed
 
 - Web interface: when the server refuses a change, the message about it is shown. Before, nothing happened
+- Web interface: a group can be deleted (the button did nothing), and deleting a person that the server refuses no
+  longer looks as if it worked. The entry manager of a group can save its description. Someone who can change a group
+  but not read people can add members without an error
+- Web interface: the group links of a person led members of `idm_people_admins` to "not found". Only groups that you may
+  open have a link, and the page of any other group or person says that you may lack the right to see it
+- Web interface: the OAuth2 page no longer has links and buttons that lead nowhere
 - Web interface: "Admin" stays in the navigation while you change your credentials
 - Web interface: signing in with a password and a security key works again. After the key confirmed, the page failed
   with HTTP 415
@@ -148,6 +154,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   The `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` or the `branding` values of the Helm chart set the
   name, logo, icon, colours, colour mode, sign-in texts and footer links. They win over the display name and image that
   are stored in the domain, which keep working without them. `kubidmd configtest` checks the values
+- Web interface: new pages for people and groups, with search, pages of 50, a link to the next and previous record, and
+  dialogs before deleting or removing. A list shows only what you may see, counts included, and a control that you may
+  not use is absent or says why. Deleting and UUIDs moved from the lists to the page of the person or group
+- Web interface: adding a member to a high privilege group that needs approval explains how to request it, instead of
+  "something went wrong"
 - Web interface: new navigation and apps page. Apps are grouped by their tags (`kubidm system oauth2 set-tags`), and an
   app without an image shows its first letter. "Decisions" appears while access requests or access reviews wait for you,
   with their number, and lists them with the command to decide. "Persons" is now "People", "RADIUS" is "Wi-Fi" and

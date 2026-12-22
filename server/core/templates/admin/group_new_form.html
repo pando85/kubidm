@@ -1,0 +1,13 @@
+<form hx-post="/ui/api/admin/group/create" hx-swap="outerHTML" hx-sync="this:drop">
+	<div class="k-field">
+		<label class="form-label" for="name">Name</label>
+		<input class="form-control(% if problem.is_some() %) is-invalid(% endif %)" id="name" name="name" type="text"
+			autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus
+			aria-describedby="(% if problem.is_some() %)name-err (% endif %)name-help"(% if problem.is_some() %) aria-invalid="true"(% endif %)
+			value="(( name ))">
+		(% if let Some(error) = &problem %)<p class="k-err" id="name-err">(% include "kit/icons/alert.html" %)<span>(( error ))</span></p>(% endif %)
+		<p class="k-help" id="name-help">Small letters, numbers, dots, dashes and underscores.</p>
+	</div>
+	<div id="form-refusal" class="k-refusal" role="alert"></div>
+	<div class="k-actions mt-4"><button type="submit" class="btn btn-primary">Add group</button><a class="btn btn-secondary" href="/ui/admin/groups">Cancel</a></div>
+</form>

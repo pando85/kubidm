@@ -15,6 +15,25 @@ kubidm person create demo_user "Demonstration User" --name idm_admin
 kubidm person get demo_user --name idm_admin
 ```
 
+In the web interface, **Admin > People** lists the people that you may see and has **Add person**. **Admin** appears for
+members of `idm_ui_enable_experimental_features`. To change something there, you confirm that it is you first. The new
+person has no way to sign in yet: create a link for them with
+`kubidm person credential create-reset-token <username>`.
+
+If you may see more people than the search limits of your session allow (1024 by default), the page asks you to search
+for a part of a name instead of listing everyone. With more than 2048 people, the search looks at usernames and email
+addresses, but not at display names. To raise the limits for some people, put them into a group with an [account policy](account_policy.md):
+
+```bash
+kubidm group create large_lists
+kubidm group account-policy enable large_lists
+kubidm group account-policy limit-search-max-results large_lists 10000
+kubidm group account-policy limit-search-max-filter-test large_lists 20000
+kubidm group add-members large_lists alice
+```
+
+They apply from the next sign-in.
+
 Kubidm allows person accounts to include personally identifying attributes, such as their legal name and email address.
 
 Initially, a person does not have these attributes. If desired, a person may be modified to have these attributes.

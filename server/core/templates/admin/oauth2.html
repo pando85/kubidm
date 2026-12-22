@@ -1,0 +1,35 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)OAuth2(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	<div class="k-note">
+		(% include "kit/icons/terminal.html" %)
+		<div class="k-min0"><p>Add, change and delete OAuth2 clients with the command line tool: <span class="k-mono">kubidm system oauth2</span></p></div>
+	</div>
+	<div class="k-card">
+		(% if resources.is_empty() %)
+		<div class="k-empty">
+			(% include "kit/icons/app.html" %)
+			<h2>There are no OAuth2 clients that you can see</h2>
+			<p>Either there are none, or your account has no right to read them.</p>
+		</div>
+		(% else %)
+		<table class="table">
+			<caption class="visually-hidden">OAuth2 clients</caption>
+			<thead><tr><th scope="col">Name</th><th scope="col" class="k-col-wide">Client ID</th><th scope="col" class="k-col-wide">UUID</th></tr></thead>
+			<tbody id="oauth2">
+				(% for (client, _) in resources %)
+				<tr>
+					<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/app.html" %)</span><div class="k-min0"><span>(( client.display_name ))</span><small class="d-sm-none">(( client.name ))</small></div></div></td>
+					<td class="k-col-wide">(( client.name ))</td>
+					<td class="k-col-wide"><span class="k-mono k-id">(( client.uuid ))</span></td>
+				</tr>
+				(% endfor %)
+			</tbody>
+		</table>
+		(% endif %)
+	</div>
+</main>
+(% endblock %)

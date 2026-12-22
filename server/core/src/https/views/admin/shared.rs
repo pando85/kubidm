@@ -1,0 +1,613 @@
+//! Kubidm: what the pages for people and groups have in common: who reads them, lists with
+//! search and pages, and the words for a refusal.
+
+use crate::https::{
+    extractors::{DomainInfo, DomainInfoRead, VerifiedClientInformation},
+    middleware::KOpId,
+    views::{
+        errors::HtmxError,
+        failure::Explained,
+        navbar::{NavbarCtx, Page},
+        Urls,
+    },
+    ServerState,
+};
+use askama::Template;
+use askama_web::WebTemplate;
+use axum::{
+    extract::{FromRequestParts, Request},
+    http::{request::Parts, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+    Extension,
+};
+use axum_htmx::{HxRedirect, HxReswap, HxRetarget, SwapOption, HX_REQUEST};
+use kubidm_proto::internal::{OperationError, PluginError};
+use kubidmd_lib::{
+    idm::authentication::ClientAuthInfo,
+    prelude::Uuid,
+    server::directory::{
+        DirectoryKind, DirectoryPage, DirectoryPosition, DirectoryRef, DirectoryRow,
+    },
+};
+use serde::Deserialize;
+use url::form_urlencoded;
+
+/// Rows on one page of a list.
+pub(super) const PAGE_SIZE: usize = 50;
+
+/// Where the results of a search go.
+pub(super) const RESULTS: &str = "directory-results";
+
+/// A request of a signed in person.
+pub(crate) struct Visit {
+    pub(super) state: ServerState,
+    pub(super) kopid: KOpId,
+    pub(super) auth: ClientAuthInfo,
+    pub(super) domain_info: DomainInfoRead,
+    /// The session may change something now. If not, the person confirms that it is them first.
+    pub(super) privileged: bool,
+    /// The answer is for a script and not for a browser that opens a page.
+    pub(super) is_htmx: bool,
+}
+
+impl FromRequestParts<ServerState> for Visit {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &ServerState,
+    ) -> Result<Self, Self::Rejection> {
+        let Extension(kopid) = Extension::<KOpId>::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let DomainInfo(domain_info) = DomainInfo::from_request_parts(parts, state)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let VerifiedClientInformation(auth) =
+            VerifiedClientInformation::from_request_parts(parts, state)
+                .await
+                .map_err(IntoResponse::into_response)?;
+        let privileged = auth
+            .pre_validated_session_metadata()
+            .map_err(|err| HtmxError::new(&kopid, err, domain_info.clone()).into_response())?
+            .privileges_active();
+        Ok(Visit {
+            state: state.clone(),
+            kopid,
+            auth,
+            domain_info,
+            privileged,
+            is_htmx: parts.headers.contains_key(HX_REQUEST),
+        })
+    }
+}
+
+impl Visit {
+    pub(super) fn error(&self, err: OperationError) -> Response {
+        HtmxError::new(&self.kopid, err, self.domain_info.clone()).into_response()
+    }
+
+    pub(super) async fn navbar(&self, page: Page) -> NavbarCtx {
+        NavbarCtx::new(
+            &self.state,
+            &self.kopid,
+            &self.auth,
+            self.domain_info.clone(),
+            page,
+        )
+        .await
+    }
+
+    pub(super) async fn may_create(&self, kind: DirectoryKind) -> Result<bool, Response> {
+        self.state
+            .qe_r_ref
+            .handle_directory_may_create(self.auth.clone(), self.kopid.eventid, kind)
+            .await
+            .map_err(|err| self.error(err))
+    }
+
+    /// A person or group that is not there, or that the reader has no right to see. It is the
+    /// same answer for both, so that it does not tell which.
+    pub(super) async fn missing(&self, kind: DirectoryKind) -> Response {
+        if self.is_htmx {
+            return self.error(OperationError::NoMatchingEntries);
+        }
+        let list = match kind {
+            DirectoryKind::People => Page::People,
+            DirectoryKind::Groups => Page::Groups,
+        };
+        let navbar_ctx = self.navbar(list).await.say(|band| {
+            band.text(match kind {
+                DirectoryKind::People => "There is no person here that ",
+                DirectoryKind::Groups => "There is no group here that ",
+            })
+            .strong("you can see")
+        });
+        let view = MissingView {
+            navbar_ctx,
+            is_group: kind == DirectoryKind::Groups,
+        };
+        (StatusCode::NOT_FOUND, Extension(Explained), view).into_response()
+    }
+
+    /// Why a change was refused, for the place with this id on the page.
+    pub(super) fn refuse(&self, place: &str, refusal: Refusal) -> Response {
+        (
+            refusal.status,
+            HxRetarget(format!("#{place}")),
+            HxReswap(SwapOption::InnerHtml),
+            RefusalView {
+                refusal,
+                operation_id: self.kopid.eventid,
+            },
+        )
+            .into_response()
+    }
+}
+
+/// Refuses a change that does not come from one of our own pages: a form on another site can't set
+/// this header. `HxRequestGuardLayer` of `axum_htmx` is not enough, because it runs the handler
+/// first and then replaces its answer.
+pub(super) async fn own_pages_only(request: Request, next: Next) -> Response {
+    if request.headers().contains_key(HX_REQUEST) {
+        next.run(request).await
+    } else {
+        StatusCode::FORBIDDEN.into_response()
+    }
+}
+
+/// The browser opens this page next.
+pub(super) fn go_to(path: String) -> Response {
+    (HxRedirect(path), ()).into_response()
+}
+
+pub(super) fn path_of(kind: DirectoryKind, uuid: &Uuid) -> String {
+    match kind {
+        DirectoryKind::People => format!("/ui/admin/person/{uuid}/view"),
+        DirectoryKind::Groups => format!("/ui/admin/group/{uuid}/view"),
+    }
+}
+
+#[derive(Template, WebTemplate)]
+#[template(path = "admin/missing.html")]
+struct MissingView {
+    navbar_ctx: NavbarCtx,
+    is_group: bool,
+}
+
+/// What was done on the page before this one, in the query of the address.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Done {
+    Added,
+    Saved,
+    Deleted,
+    /// Someone changed the address.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A change that was not made.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Refusal {
+    status: StatusCode,
+    what: String,
+    /// What to do instead.
+    next: Option<String>,
+    /// Commands that do it.
+    commands: Vec<String>,
+    /// The reason is ours. The person needs the id to ask about it.
+    show_id: bool,
+}
+
+impl Refusal {
+    pub(super) fn new(status: StatusCode, what: impl Into<String>) -> Self {
+        Refusal {
+            status,
+            what: what.into(),
+            next: None,
+            commands: Vec::new(),
+            show_id: false,
+        }
+    }
+
+    pub(super) fn next(mut self, next: impl Into<String>) -> Self {
+        self.next = Some(next.into());
+        self
+    }
+
+    pub(super) fn command(mut self, command: impl Into<String>) -> Self {
+        self.commands.push(command.into());
+        self
+    }
+
+    /// For the errors that can come from every change. Nothing was changed in any of them.
+    pub(super) fn from_error(err: &OperationError) -> Self {
+        match err {
+            OperationError::AccessDenied | OperationError::SystemProtectedObject => Refusal::new(
+                StatusCode::FORBIDDEN,
+                "Your account doesn't have the right to do this.",
+            )
+            .next("If you confirmed that it was you a while ago, open this page again and unlock it. Otherwise ask an administrator."),
+            OperationError::NoMatchingEntries => {
+                Refusal::new(StatusCode::NOT_FOUND, "This is not there any more.")
+                    .next("Open the list again.")
+            }
+            OperationError::NotAuthenticated
+            | OperationError::SessionExpired
+            | OperationError::InvalidSessionState => {
+                Refusal::new(StatusCode::UNAUTHORIZED, "Your session has ended.")
+                    .next("Open this page again to sign in.")
+            }
+            OperationError::DG0009DelegationEntryManaged
+            | OperationError::DG0010DelegationDynamicGroup => Refusal::new(
+                StatusCode::BAD_REQUEST,
+                "This would break a delegation of rights.",
+            )
+            .next(err.message().unwrap_or_default()),
+            OperationError::MT0001NodeInMaintenance
+            | OperationError::DatabaseLockAcquisitionTimeout => Refusal::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "This server can't make changes right now.",
+            )
+            .next("Try again in a few minutes."),
+            _ => {
+                let mut refusal = Refusal::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Something went wrong on our side. Nothing was changed.",
+                );
+                refusal.show_id = true;
+                refusal
+            }
+        }
+    }
+}
+
+/// A name in a change that nobody has. The server resolves names, then checks what they refer to.
+pub(super) fn is_unknown_name(err: &OperationError) -> bool {
+    matches!(
+        err,
+        OperationError::NoMatchingEntries
+            | OperationError::InvalidAttribute(_)
+            | OperationError::Plugin(PluginError::ReferentialIntegrity(_))
+    )
+}
+
+#[derive(Template, WebTemplate)]
+#[template(path = "admin/refusal.html")]
+struct RefusalView {
+    refusal: Refusal,
+    operation_id: Uuid,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ListQuery {
+    #[serde(default)]
+    pub(super) q: String,
+    #[serde(default)]
+    page: Option<String>,
+    pub(super) done: Option<Done>,
+}
+
+impl ListQuery {
+    /// An address with something else in it shows the first page.
+    pub(super) fn page(&self) -> usize {
+        self.page
+            .as_deref()
+            .and_then(|page| page.parse().ok())
+            .unwrap_or(1)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Rows {
+    Some(Vec<DirectoryRow>),
+    /// Nothing matches the search.
+    NoMatch,
+    /// The reader can't see any.
+    Nothing,
+    /// More than the limits of the session allow to look at.
+    TooMany,
+}
+
+/// The pages of a list, below it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Pager {
+    pub(super) first: usize,
+    pub(super) last: usize,
+    pub(super) total: usize,
+    pub(super) page: usize,
+    pub(super) pages: usize,
+    pub(super) previous: Option<String>,
+    pub(super) next: Option<String>,
+}
+
+impl Pager {
+    /// `None` if everything is on one page.
+    pub(super) fn of<T>(list: &DirectoryPage<T>, path: &str, query: &str) -> Option<Self> {
+        let link = |page: usize| {
+            let mut link = form_urlencoded::Serializer::new(String::new());
+            link.extend_pairs((!query.is_empty()).then_some(("q", query)));
+            link.append_pair("page", &page.to_string());
+            format!("{path}?{}", link.finish())
+        };
+        (list.pages > 1).then(|| Pager {
+            first: list.before + 1,
+            last: list.before + list.rows.len(),
+            total: list.total,
+            page: list.page,
+            pages: list.pages,
+            previous: (list.page > 1).then(|| link(list.page - 1)),
+            next: (list.page < list.pages).then(|| link(list.page + 1)),
+        })
+    }
+}
+
+/// What a search found, or one page of all.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Results {
+    pub(super) kind: DirectoryKind,
+    pub(super) query: String,
+    pub(super) rows: Rows,
+    pub(super) total: usize,
+    pub(super) pager: Option<Pager>,
+    /// See [`DirectoryPage::partial`].
+    pub(super) partial: bool,
+}
+
+impl Results {
+    pub(super) async fn load(
+        visit: &Visit,
+        kind: DirectoryKind,
+        query: &str,
+        page: usize,
+    ) -> Result<Self, Response> {
+        let query = query.trim().to_string();
+        let found = visit
+            .state
+            .qe_r_ref
+            .handle_directory_list(
+                visit.auth.clone(),
+                visit.kopid.eventid,
+                kind,
+                &query,
+                page,
+                PAGE_SIZE,
+            )
+            .await;
+        match found {
+            Ok(list) => Ok(Self::of(kind, query, list)),
+            Err(OperationError::ResourceLimit) => Ok(Results {
+                kind,
+                query,
+                rows: Rows::TooMany,
+                total: 0,
+                pager: None,
+                partial: false,
+            }),
+            Err(err) => Err(visit.error(err)),
+        }
+    }
+
+    fn of(kind: DirectoryKind, query: String, list: DirectoryPage<DirectoryRow>) -> Self {
+        Results {
+            kind,
+            pager: Pager::of(&list, path_of_list(kind), &query),
+            total: list.total,
+            partial: list.partial,
+            rows: match (list.rows.is_empty(), query.is_empty()) {
+                (false, _) => Rows::Some(list.rows),
+                (true, false) => Rows::NoMatch,
+                (true, true) => Rows::Nothing,
+            },
+            query,
+        }
+    }
+
+    /// How many the reader can see without a search, for the sentence of the page.
+    pub(super) async fn count_all(&self, visit: &Visit) -> Result<Option<usize>, Response> {
+        let all = if self.query.is_empty() {
+            None
+        } else {
+            Some(Self::load(visit, self.kind, "", 1).await?)
+        };
+        let all = all.as_ref().unwrap_or(self);
+        Ok((all.rows != Rows::TooMany).then_some(all.total))
+    }
+
+    pub(super) fn path(&self) -> &'static str {
+        path_of_list(self.kind)
+    }
+
+    pub(super) fn is_groups(&self) -> bool {
+        self.kind == DirectoryKind::Groups
+    }
+
+    pub(super) fn deleted_words(&self) -> &'static str {
+        match self.kind {
+            DirectoryKind::People => "The person was deleted.",
+            DirectoryKind::Groups => "The group was deleted.",
+        }
+    }
+
+    /// What a screen reader says after a search.
+    pub(super) fn spoken(&self) -> String {
+        let what = match (self.kind, self.total) {
+            (DirectoryKind::People, 1) => "1 person",
+            (DirectoryKind::Groups, 1) => "1 group",
+            (DirectoryKind::People, _) => "people",
+            (DirectoryKind::Groups, _) => "groups",
+        };
+        match (&self.rows, self.total) {
+            (Rows::TooMany, _) => format!("Too many {what} to show"),
+            (Rows::NoMatch | Rows::Nothing, _) => format!("No {what} found"),
+            (Rows::Some(_), 1) => format!("{what} found"),
+            (Rows::Some(_), total) => format!("{total} {what} found"),
+        }
+    }
+}
+
+fn path_of_list(kind: DirectoryKind) -> &'static str {
+    match kind {
+        DirectoryKind::People => "/ui/admin/persons",
+        DirectoryKind::Groups => "/ui/admin/groups",
+    }
+}
+
+/// The results alone, for a search while typing.
+#[derive(Template, WebTemplate)]
+#[template(
+    ext = "html",
+    source = "(% include \"admin/directory_results.html\" %)<div id=\"directory-status\" hx-swap-oob=\"innerHTML\">(( results.spoken() ))</div>"
+)]
+pub(super) struct ResultsView {
+    pub(super) results: Results,
+}
+
+/// Both lists.
+#[derive(Template, WebTemplate)]
+#[template(path = "admin/directory.html")]
+pub(super) struct ListView {
+    pub(super) navbar_ctx: NavbarCtx,
+    pub(super) results: Results,
+    pub(super) may_create: bool,
+    pub(super) done: Option<Done>,
+}
+
+/// The links to the records before and after this one.
+pub(super) struct Neighbours {
+    pub(super) position: DirectoryPosition,
+    kind: DirectoryKind,
+}
+
+impl Neighbours {
+    pub(super) fn new(kind: DirectoryKind, position: DirectoryPosition) -> Self {
+        Neighbours { position, kind }
+    }
+
+    pub(super) fn path(&self, uuid: &Uuid) -> String {
+        path_of(self.kind, uuid)
+    }
+}
+
+/// The page of an entry that a record names, if the reader can open it.
+pub(super) fn link_of(entry: &DirectoryRef) -> Option<String> {
+    entry
+        .entry
+        .as_ref()
+        .map(|(kind, _)| path_of(*kind, &entry.uuid))
+}
+
+/// "3 groups", "1 group" or "no groups".
+pub(super) fn count(number: usize, one: &str, many: &str) -> String {
+    match number {
+        0 => format!("no {many}"),
+        1 => format!("1 {one}"),
+        number => format!("{number} {many}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    const EVIL: &str = r#""><script>alert(1)</script>"#;
+
+    fn row(name: &str) -> DirectoryRow {
+        DirectoryRow {
+            uuid: Uuid::from_u128(7),
+            name: name.to_string(),
+            displayname: Some(name.to_string()),
+            mail: Some(name.to_string()),
+            description: Some(name.to_string()),
+            members: Some(3),
+        }
+    }
+
+    fn page(rows: Vec<DirectoryRow>, page: usize, pages: usize) -> DirectoryPage<DirectoryRow> {
+        DirectoryPage {
+            before: (page - 1) * PAGE_SIZE,
+            total: rows.len() + (pages - 1) * PAGE_SIZE,
+            rows,
+            page,
+            pages,
+            partial: false,
+        }
+    }
+
+    #[test]
+    fn names_and_queries_are_escaped() {
+        for kind in [DirectoryKind::People, DirectoryKind::Groups] {
+            for results in [
+                Results::of(kind, EVIL.to_string(), page(vec![row(EVIL)], 2, 3)),
+                Results::of(kind, EVIL.to_string(), page(vec![], 1, 1)),
+            ] {
+                let html = ListView {
+                    navbar_ctx: NavbarCtx::from_parts(
+                        &kubidmd_lib::server::DomainInfo::new_test().read(),
+                        &BTreeSet::new(),
+                        "admin",
+                        Page::People,
+                        0,
+                    ),
+                    results,
+                    may_create: true,
+                    done: None,
+                }
+                .render()
+                .expect("Failed to render");
+                assert!(!html.contains("<script>alert"), "{html}");
+                assert!(!html.contains(r#"value="">"#), "{html}");
+                assert!(html.contains("&#34;&#62;&#60;script&#62;"), "{html}");
+            }
+        }
+    }
+
+    #[test]
+    fn links_keep_the_search() {
+        let list = page(vec![row("ines")], 2, 3);
+        let pager = Pager::of(&list, "/ui/admin/persons", "a&page=9 ü").expect("No pager");
+        assert_eq!(
+            pager.previous.as_deref(),
+            Some("/ui/admin/persons?q=a%26page%3D9+%C3%BC&page=1")
+        );
+        assert_eq!(
+            pager.next.as_deref(),
+            Some("/ui/admin/persons?q=a%26page%3D9+%C3%BC&page=3")
+        );
+        assert_eq!((pager.first, pager.last, pager.total), (51, 51, 101));
+
+        let last = page(vec![row("ines")], 3, 3);
+        let pager = Pager::of(&last, "/ui/admin/groups", "").expect("No pager");
+        assert_eq!(pager.next, None);
+        assert_eq!(pager.previous.as_deref(), Some("/ui/admin/groups?page=2"));
+        assert_eq!(Pager::of(&page(vec![], 1, 1), "/", ""), None);
+    }
+
+    #[test]
+    fn words() {
+        let of = |rows: Vec<DirectoryRow>, query: &str| {
+            Results::of(DirectoryKind::People, query.to_string(), page(rows, 1, 1))
+        };
+        assert_eq!(of(vec![], "x").rows, Rows::NoMatch);
+        assert_eq!(of(vec![], "").rows, Rows::Nothing);
+        assert_eq!(of(vec![], "x").spoken(), "No people found");
+        assert_eq!(of(vec![row("a")], "x").spoken(), "1 person found");
+        assert_eq!(of(vec![row("a"), row("b")], "").spoken(), "2 people found");
+        assert_eq!(count(0, "group", "groups"), "no groups");
+        assert_eq!(count(1, "group", "groups"), "1 group");
+        assert_eq!(count(2, "group", "groups"), "2 groups");
+    }
+
+    #[test]
+    fn unknown_errors_show_the_id() {
+        let known = Refusal::from_error(&OperationError::AccessDenied);
+        assert_eq!(known.status, StatusCode::FORBIDDEN);
+        assert!(!known.show_id);
+        let ours = Refusal::from_error(&OperationError::InvalidState);
+        assert_eq!(ours.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(ours.show_id);
+    }
+}
