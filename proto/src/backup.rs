@@ -9,6 +9,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_with::DeserializeFromStr;
 use sketching::tracing::warn;
+use url::Url;
 use uuid::Uuid;
 
 pub const BACKUP_ENCRYPTION_MAGIC: &[u8] = b"KUBIDM_ENC_BACKUP_V2";
@@ -201,8 +202,32 @@ fn test_encryption_key_source_display() {
             url: "https://vault.example.com/key".to_string()
         }
         .to_string(),
-        "http:https://vault.example.com/key"
+        "http:https://vault.example.com"
     );
+}
+
+#[test]
+fn test_key_endpoint_is_shown_without_its_secrets() {
+    for (url, shown) in [
+        (
+            "https://user:s3cret@vault.example.com:8200/v1/s3cret?token=s3cret#s3cret",
+            "https://vault.example.com:8200",
+        ),
+        (
+            "https://vault.example.com/s3cret",
+            "https://vault.example.com",
+        ),
+        ("http://[::1]:8200/s3cret", "http://[::1]:8200"),
+        ("s3cret", "<not a URL>"),
+        ("data:s3cret", "data:"),
+    ] {
+        assert_eq!(redact_key_endpoint(url), shown);
+        let source = EncryptionKeySource::HttpEndpoint {
+            url: url.to_string(),
+        };
+        assert_eq!(source.to_string(), format!("http:{shown}"));
+        assert!(!format!("{source:?}").contains("s3cret"), "{source:?}");
+    }
 }
 
 #[test]
@@ -962,7 +987,21 @@ impl Display for KeyDerivationParams {
     }
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+/// The part of a key endpoint URL that messages and logs may show: scheme, host and port.
+/// The user information, path and query can carry a token.
+pub fn redact_key_endpoint(url: &str) -> String {
+    let Ok(url) = Url::parse(url) else {
+        return "<not a URL>".to_string();
+    };
+    let scheme = url.scheme();
+    match (url.host_str(), url.port()) {
+        (Some(host), Some(port)) => format!("{scheme}://{host}:{port}"),
+        (Some(host), None) => format!("{scheme}://{host}"),
+        (None, _) => format!("{scheme}:"),
+    }
+}
+
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub enum EncryptionKeySource {
     #[default]
     Passphrase,
@@ -979,8 +1018,16 @@ impl Display for EncryptionKeySource {
         match self {
             EncryptionKeySource::Passphrase => write!(f, "passphrase"),
             EncryptionKeySource::File { path } => write!(f, "file:{}", path),
-            EncryptionKeySource::HttpEndpoint { url } => write!(f, "http:{}", url),
+            EncryptionKeySource::HttpEndpoint { url } => {
+                write!(f, "http:{}", redact_key_endpoint(url))
+            }
         }
+    }
+}
+
+impl std::fmt::Debug for EncryptionKeySource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "EncryptionKeySource({self})")
     }
 }
 

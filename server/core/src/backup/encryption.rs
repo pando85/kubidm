@@ -56,9 +56,9 @@ use crypto_glue::aes256::key_from_slice;
 use crypto_glue::aes256gcm::{Aead, AeadInOut, Aes256Gcm, Aes256GcmNonce, KeyInit, Payload};
 use crypto_glue::traits::Zeroizing;
 use kubidm_proto::backup::{
-    BackupArtifactIdentity, BackupCompression, BackupEncryptionConfig, BackupEncryptionHeader,
-    EncryptionKeySource, KeyDerivationParams, BACKUP_ENCRYPTION_KEY_LEN, BACKUP_ENCRYPTION_MAGIC,
-    BACKUP_ENCRYPTION_NONCE_LEN, BACKUP_ENCRYPTION_SALT_LEN,
+    redact_key_endpoint, BackupArtifactIdentity, BackupCompression, BackupEncryptionConfig,
+    BackupEncryptionHeader, EncryptionKeySource, KeyDerivationParams, BACKUP_ENCRYPTION_KEY_LEN,
+    BACKUP_ENCRYPTION_MAGIC, BACKUP_ENCRYPTION_NONCE_LEN, BACKUP_ENCRYPTION_SALT_LEN,
 };
 use rand::Rng;
 use reqwest::Client;
@@ -363,8 +363,10 @@ fn validate_key_identifier(id: &str) -> Result<(), String> {
 /// the clear, so it is only accepted for a loopback address such as a local secrets agent.
 /// Returns the parsed URL.
 fn validate_key_endpoint(url: &str) -> Result<Url, String> {
-    let parsed = Url::parse(url)
-        .map_err(|err| format!("key_source endpoint '{url}' is not a valid URL: {err}"))?;
+    // The URL can carry a token: the messages name the host only.
+    let parsed =
+        Url::parse(url).map_err(|err| format!("key_source endpoint is not a valid URL: {err}"))?;
+    let shown = redact_key_endpoint(url);
     match parsed.scheme() {
         "https" => Ok(parsed),
         "http" => {
@@ -378,13 +380,13 @@ fn validate_key_endpoint(url: &str) -> Result<Url, String> {
                 Ok(parsed)
             } else {
                 Err(format!(
-                    "key_source endpoint '{url}' must use https; plain http is only accepted \
+                    "key_source endpoint '{shown}' must use https; plain http is only accepted \
                      for a loopback address"
                 ))
             }
         }
         _ => Err(format!(
-            "key_source endpoint '{url}' must use the https scheme"
+            "key_source endpoint '{shown}' must use the https scheme"
         )),
     }
 }
@@ -525,38 +527,37 @@ pub async fn resolve_key_material(
         EncryptionKeySource::HttpEndpoint { url } => {
             let parsed =
                 validate_key_endpoint(url).map_err(BackupEncryptionError::KeySourceError)?;
-            let client = key_endpoint_client(&parsed)
-                .map_err(|e| BackupEncryptionError::HttpError(e.to_string()))?;
-            let mut response = client
-                .get(parsed)
-                .send()
-                .await
-                .map_err(|e| BackupEncryptionError::HttpError(e.to_string()))?;
+            // Neither this URL nor the one reqwest puts into its errors may be shown.
+            let shown = redact_key_endpoint(url);
+            let http_error = |err: reqwest::Error| {
+                BackupEncryptionError::HttpError(format!(
+                    "key endpoint {shown}: {}",
+                    err.without_url()
+                ))
+            };
+            let client = key_endpoint_client(&parsed).map_err(http_error)?;
+            let mut response = client.get(parsed).send().await.map_err(http_error)?;
             // Redirects are not followed, so a 3xx is refused here like any other status
             // that does not deliver the key.
             if !response.status().is_success() {
                 return Err(BackupEncryptionError::HttpError(format!(
-                    "key endpoint {url} answered {}; only a 2xx response carries the key, \
+                    "key endpoint {shown} answered {}; only a 2xx response carries the key, \
                      redirects are not followed",
                     response.status()
                 )));
             }
             let mut key = Zeroizing::new(Vec::new());
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(|e| BackupEncryptionError::HttpError(e.to_string()))?
-            {
+            while let Some(chunk) = response.chunk().await.map_err(http_error)? {
                 if key.len() + chunk.len() > MAX_KEY_ENDPOINT_BODY {
                     return Err(BackupEncryptionError::KeySourceError(format!(
-                        "key endpoint {url} returned more than {MAX_KEY_ENDPOINT_BODY} bytes"
+                        "key endpoint {shown} returned more than {MAX_KEY_ENDPOINT_BODY} bytes"
                     )));
                 }
                 key.extend_from_slice(&chunk);
             }
             if key.is_empty() {
                 return Err(BackupEncryptionError::KeySourceError(format!(
-                    "key endpoint {url} returned an empty body"
+                    "key endpoint {shown} returned an empty body"
                 )));
             }
             Ok(key)
@@ -1996,12 +1997,13 @@ mod tests {
         .is_ok());
         let err = validate_encryption_config(&BackupEncryptionConfig {
             key_source: EncryptionKeySource::HttpEndpoint {
-                url: "not a url".to_string(),
+                url: "vault/s3cret".to_string(),
             },
             ..config(None)
         })
         .unwrap_err();
         assert!(err.contains("not a valid URL"), "{err}");
+        assert!(!err.contains("s3cret"), "{err}");
         let err = validate_encryption_config(&BackupEncryptionConfig {
             key_source: EncryptionKeySource::HttpEndpoint {
                 url: "ftp://vault.example.com/key".to_string(),
@@ -2013,12 +2015,14 @@ mod tests {
         // Plain http would send the key in the clear: only accepted on loopback.
         let err = validate_encryption_config(&BackupEncryptionConfig {
             key_source: EncryptionKeySource::HttpEndpoint {
-                url: "http://vault.example.com/key".to_string(),
+                url: "http://user:s3cret@vault.example.com/s3cret?token=s3cret".to_string(),
             },
             ..config(None)
         })
         .unwrap_err();
         assert!(err.contains("loopback"), "{err}");
+        assert!(err.contains("vault.example.com"), "{err}");
+        assert!(!err.contains("s3cret"), "{err}");
         for url in [
             "http://127.0.0.1:8200/key",
             "http://[::1]:8200/key",
@@ -2078,7 +2082,10 @@ mod tests {
                     }
                     request.extend_from_slice(&buf[..n]);
                 }
-                assert!(request.starts_with(b"GET /backup-key "));
+                assert!(
+                    request.starts_with(b"GET /backup-key ")
+                        || request.starts_with(b"GET /backup-key?")
+                );
                 stream.write_all(&response).await.unwrap();
                 stream.shutdown().await.unwrap();
             }
@@ -2183,6 +2190,33 @@ mod tests {
                 assert!(msg.contains("302") && msg.contains("redirects"), "{msg}")
             }
             other => panic!("expected HttpError, got {:?}", other.map(|_| ())),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_http_key_endpoint_errors_do_not_show_the_url() {
+        let addr = serve_key_endpoint(vec![
+            http_response("403 Forbidden", b""),
+            http_response("200 OK", b""),
+            http_response("200 OK", &vec![1u8; MAX_KEY_ENDPOINT_BODY + 1]),
+            // Fewer bytes than announced: fails while the body is read.
+            b"HTTP/1.1 200 OK\r\ncontent-length: 32\r\nconnection: close\r\n\r\nshort".to_vec(),
+        ])
+        .await;
+        let endpoint = BackupEncryptionConfig {
+            key_source: EncryptionKeySource::HttpEndpoint {
+                url: format!("http://user:s3cret@{addr}/backup-key?token=s3cret"),
+            },
+            ..config(None)
+        };
+        // The last request finds nobody listening.
+        for expected in ["403", "empty body", "more than", "", ""] {
+            let err = resolve_key_material(&endpoint).await.unwrap_err();
+            for text in [err.to_string(), format!("{err:?}")] {
+                assert!(text.contains(expected), "{text}");
+                assert!(text.contains(&addr.to_string()), "{text}");
+                assert!(!text.contains("s3cret"), "{text}");
+            }
         }
     }
 
