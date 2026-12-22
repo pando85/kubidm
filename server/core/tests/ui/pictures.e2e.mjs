@@ -93,7 +93,9 @@ test("My account, from a first password to a saved change", async ({ page, brows
         await page.goto("/ui/update_credentials");
         await picture(page, "credentials-first");
         await button(page, "Delete generated password").click();
+        await expect(dialog(page)).toContainText("Delete the generated password?");
         await expect(dialog(page)).toContainText("This is the only way to sign in to this account.");
+        await expect(dialog(page)).not.toContainText("Your passkeys stay.");
         await picture(page, "dialog-last-way", { wholePage: false });
         await dialog(page).locator("#confirm-ok").click();
         await expect(unsaved(page)).toContainText("You cannot save yet.");
