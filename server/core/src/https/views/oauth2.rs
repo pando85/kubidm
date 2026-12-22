@@ -443,7 +443,7 @@ pub(crate) struct QueryUserCode {
     pub user_code: Option<String>,
 }
 
-#[axum::debug_handler]
+#[axum::debug_handler(state = ServerState)]
 #[cfg(feature = "dev-oauth2-device-flow")]
 pub async fn view_device_get(
     DomainInfo(domain_info): DomainInfo,
