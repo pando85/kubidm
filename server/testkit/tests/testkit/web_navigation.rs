@@ -6,6 +6,7 @@ use kubidm_proto::v1::{
     AccessReviewAction, AccessReviewCreateRequest, AccessReviewMemberDecision,
     ApprovalOperationType, ApprovalPattern, ApprovalPolicyCreateRequest, JitAccessRequestCreate,
 };
+use kubidmd_core::config::ServerRole;
 use kubidmd_testkit::{
     ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
     NOT_ADMIN_TEST_PASSWORD,
@@ -26,10 +27,6 @@ async fn session(rsclient: &KubidmClient, id: &str, password: &str) -> KubidmCli
         .auth_simple_password(id, password)
         .await
         .expect("Failed to login");
-    session
-        .reauth_simple_password(password)
-        .await
-        .expect("Failed to reauth");
     session
 }
 
@@ -78,6 +75,7 @@ async fn entries(session: &KubidmClient) -> Vec<String> {
 }
 
 async fn setup(rsclient: &KubidmClient) -> BTreeMap<&'static str, KubidmClient> {
+    // Built-in accounts have their rights at once, people confirm first.
     let admin = session(rsclient, ADMIN_TEST_USER, ADMIN_TEST_PASSWORD).await;
     rsclient
         .auth_simple_password(IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD)
@@ -98,6 +96,10 @@ async fn setup(rsclient: &KubidmClient) -> BTreeMap<&'static str, KubidmClient> 
         .await
         .expect("Failed to add the people admin");
     rsclient
+        .idm_group_add_members("idm_group_admins", &[PEOPLE_ADMIN])
+        .await
+        .expect("Failed to let the people admin open groups");
+    rsclient
         .idm_group_add_members("idm_ui_enable_experimental_features", &[PEOPLE_ADMIN])
         .await
         .expect("Failed to show the administration");
@@ -112,12 +114,17 @@ async fn setup(rsclient: &KubidmClient) -> BTreeMap<&'static str, KubidmClient> 
 
     let mut sessions = BTreeMap::new();
     for id in EVERYONE {
-        sessions.insert(id, session(rsclient, id, NOT_ADMIN_TEST_PASSWORD).await);
+        let session = session(rsclient, id, NOT_ADMIN_TEST_PASSWORD).await;
+        session
+            .reauth_simple_password(NOT_ADMIN_TEST_PASSWORD)
+            .await
+            .expect("Failed to reauth");
+        sessions.insert(id, session);
     }
     sessions
 }
 
-#[kubidmd_testkit::test]
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_navigation_by_role(rsclient: &KubidmClient) {
     let sessions = setup(rsclient).await;
     for (id, session) in &sessions {
@@ -145,7 +152,7 @@ async fn test_web_navigation_by_role(rsclient: &KubidmClient) {
         .attrs["uuid"][0]
         .clone();
     let group = rsclient
-        .idm_group_get(GROUP)
+        .idm_group_get("idm_all_persons")
         .await
         .expect("Failed to get the group")
         .expect("No such group")
@@ -159,7 +166,7 @@ async fn test_web_navigation_by_role(rsclient: &KubidmClient) {
         ("/ui/admin/groups", "Groups"),
         ("/ui/admin/oauth2", "OAuth2"),
         (&format!("/ui/admin/person/{person}/view"), PLAIN),
-        (&format!("/ui/admin/group/{group}/view"), GROUP),
+        (&format!("/ui/admin/group/{group}/view"), "idm_all_persons"),
     ] {
         let html = page(people_admin, path).await;
         assert!(html.contains(&format!("<title>{title}</title>")), "{path}");
@@ -180,7 +187,7 @@ async fn test_web_navigation_by_role(rsclient: &KubidmClient) {
     assert!(!html.contains(PEOPLE_ADMIN));
 }
 
-#[kubidmd_testkit::test]
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_navigation_counts_decisions(rsclient: &KubidmClient) {
     let sessions = setup(rsclient).await;
     let waiting = |count: usize| {
