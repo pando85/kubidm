@@ -252,7 +252,7 @@ impl OnlineBackupJob {
         // The backup has succeeded: the cleanup only ever logs.
         let (dir, versions, keep) = (dir.to_path_buf(), self.versions, key.to_string());
         if let Err(err) = run_blocking(move || {
-            prune_local_backups(&dir, versions, Some(&keep));
+            prune_local_backups(&dir, versions, Some(&keep), duration_from_epoch_now());
             Ok(())
         })
         .await
@@ -375,9 +375,10 @@ impl OnlineBackupJob {
             }
         }
 
-        prune_s3_backups(&s3_client, self.versions, key).await;
+        let now = duration_from_epoch_now();
+        prune_s3_backups(&s3_client, self.versions, key, now).await;
         for region_client in &region_clients {
-            prune_s3_backups(region_client, self.versions, key).await;
+            prune_s3_backups(region_client, self.versions, key, now).await;
         }
 
         Ok(report)
