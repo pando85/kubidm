@@ -12,10 +12,15 @@
 //! The names of members and of entry managers are shown even if the reader can't open them, as
 //! everywhere: they are part of an attribute that the reader may read.
 
+use crate::plugins::approval_gate::is_high_privilege_group;
+use crate::plugins::memberof::get_valid_time_bounded_members;
 use crate::prelude::*;
 use crate::server::access::{Access, AccessControlsTransaction};
+use crate::server::time_bounded::{active_grant_end, list_time_bounded_members, longest_grant};
+use kubidm_proto::v1::{JitAccessStatus, TimeBoundedMemberGrantState};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 /// How many entries are asked for in one filter.
 const LOOKUP_CHUNK: usize = 32;
@@ -71,7 +76,8 @@ pub struct DirectoryRow {
     pub displayname: Option<String>,
     pub mail: Option<String>,
     pub description: Option<String>,
-    /// The number of direct members of a group.
+    /// The number of direct members that a group has now. In a list it leaves out those who are in
+    /// it through an approved request, which the page of the group has.
     pub members: Option<usize>,
 }
 
@@ -133,6 +139,20 @@ pub struct DirectoryRef {
     pub entry: Option<(DirectoryKind, DirectoryRow)>,
 }
 
+/// How long someone is in a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryTerm {
+    /// Without an end: assigned, or by the rule of the group.
+    Lasting,
+    /// For a time, see `server::time_bounded`.
+    Until(OffsetDateTime),
+    /// For a time that has not started: from, until.
+    Later(OffsetDateTime, OffsetDateTime),
+    /// For a time, through an approved request, see `server::approval::jit`. `None` if the reader
+    /// may not see the request, and so not its end.
+    Approved(Option<OffsetDateTime>),
+}
+
 /// What the reader may do to a record. In a session that can only read, this is what they could
 /// do after confirming that it is them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -142,6 +162,10 @@ pub struct DirectoryRights {
     pub add_members: bool,
     pub remove_members: bool,
     pub delete: bool,
+    /// Make a link with which a person sets up new credentials to sign in with. The server also
+    /// lets those make one who may only change the UNIX password or SSH keys. That does not help
+    /// anyone to sign in here, so it does not count.
+    pub reset_credentials: bool,
 }
 
 /// One person or group.
@@ -154,8 +178,16 @@ pub struct DirectoryRecord {
     pub managed_by: Option<Option<DirectoryRef>>,
     /// The groups that a person is a direct member of.
     pub groups: Option<Vec<DirectoryRef>>,
-    /// The direct members of a group, by uuid. See [`QueryServerReadTransaction::directory_members`].
+    /// The direct members of a group, by uuid, with those whose membership starts later. See
+    /// [`QueryServerReadTransaction::directory_members`].
     pub members: Option<BTreeSet<Uuid>>,
+    /// How long each of `members` is in this group, or how long this person is in each of
+    /// `groups`. What the reader can't know is missing: they need the right to read the members of
+    /// a group.
+    pub terms: BTreeMap<Uuid, DirectoryTerm>,
+    /// The longest membership with an end that this group takes. `None` if it takes none, or if the
+    /// reader may not add members.
+    pub longest_term: Option<time::Duration>,
     pub rights: DirectoryRights,
     /// It comes from an external sync, which owns most of it.
     pub synced: bool,
@@ -173,8 +205,9 @@ fn name_of(entry: &EntrySealedCommitted) -> &str {
         .unwrap_or_default()
 }
 
-/// Members of a dynamic group are in an attribute of their own.
-fn members_of(entry: &EntryReducedCommitted) -> BTreeSet<Uuid> {
+/// Everyone who is in this group without an end. Members of a dynamic group are in an attribute of
+/// their own.
+fn members_of<VALID, STATE>(entry: &Entry<VALID, STATE>) -> BTreeSet<Uuid> {
     [Attribute::Member, Attribute::DynMember]
         .into_iter()
         .filter_map(|attr| entry.get_ava_refer(attr))
@@ -270,26 +303,30 @@ impl QueryServerReadTransaction<'_> {
         page.partial = partial;
         let attrs: &[Attribute] = match kind {
             DirectoryKind::People => &[Attribute::Name, Attribute::DisplayName, Attribute::Mail],
-            DirectoryKind::Groups => &[
-                Attribute::Name,
-                Attribute::Description,
-                Attribute::Member,
-                Attribute::DynMember,
-            ],
+            DirectoryKind::Groups => &[Attribute::Name, Attribute::Description],
         };
         // To tell a group without members from one whose members the reader can't see.
-        let countable = match kind {
-            DirectoryKind::People => BTreeSet::new(),
-            DirectoryKind::Groups => self.directory_readable(ident, &Attribute::Member, &cut)?,
+        let counts: BTreeMap<Uuid, usize> = match kind {
+            DirectoryKind::People => BTreeMap::new(),
+            DirectoryKind::Groups => {
+                let now = self.get_accesscontrols().get_curtime();
+                let countable = self.directory_readable(ident, &Attribute::Member, &cut)?;
+                cut.iter()
+                    .filter(|entry| countable.contains(&entry.get_uuid()))
+                    .map(|entry| {
+                        let mut members = members_of(entry.as_ref());
+                        members.extend(get_valid_time_bounded_members(entry, now));
+                        (entry.get_uuid(), members.len())
+                    })
+                    .collect()
+            }
         };
         page.rows = self
             .directory_reduce(ident, attrs, cut)?
             .iter()
             .map(|entry| {
                 let mut row = row_of(entry);
-                row.members = countable
-                    .contains(&row.uuid)
-                    .then(|| members_of(entry).len());
+                row.members = counts.get(&row.uuid).copied();
                 row
             })
             .collect();
@@ -368,6 +405,7 @@ impl QueryServerReadTransaction<'_> {
             .effective_permission_check(&ident.project_reauthenticated(now), None, &found)?
             .pop()
             .ok_or(OperationError::NoMatchingEntries)?;
+        let longest_term = found.first().and_then(|entry| longest_grant(entry));
 
         let attrs = [
             Attribute::Class,
@@ -391,7 +429,20 @@ impl QueryServerReadTransaction<'_> {
         let is = |class: EntryClass| entry.attribute_equality(Attribute::Class, &class.into());
         let readable = |attr: Attribute| allows(&may_read.search, &attr);
 
-        let members = readable(Attribute::Member).then(|| members_of(&entry));
+        let high_privilege = uuid == UUID_IDM_HIGH_PRIVILEGE
+            || refers(Attribute::MemberOf).contains(&UUID_IDM_HIGH_PRIVILEGE);
+
+        let mut terms = BTreeMap::new();
+        let members = if kind == DirectoryKind::Groups && readable(Attribute::Member) {
+            let lasting = members_of(&entry);
+            terms.extend(lasting.iter().map(|uuid| (*uuid, DirectoryTerm::Lasting)));
+            for (member, term) in self.directory_temporary(ident, uuid, high_privilege, now)? {
+                terms.entry(member).or_insert(term);
+            }
+            Some(terms.keys().copied().collect::<BTreeSet<_>>())
+        } else {
+            None
+        };
         let managed_by = readable(Attribute::EntryManagedBy)
             .then(|| {
                 let manager = entry.get_ava_single_refer(Attribute::EntryManagedBy);
@@ -402,11 +453,21 @@ impl QueryServerReadTransaction<'_> {
         let groups = (kind == DirectoryKind::People && readable(Attribute::DirectMemberOf))
             .then(|| self.directory_refs(ident, &refers(Attribute::DirectMemberOf)))
             .transpose()?;
+        if let Some(groups) = &groups {
+            terms = self.directory_terms(ident, uuid, groups, now)?;
+        }
 
         let changes =
             |attr| allows(&may_write.modify_pres, &attr) && allows(&may_write.modify_rem, &attr);
+        let resets = |attr: Attribute| allows(&may_write.search, &attr) && changes(attr);
+        let add_members = allows(&may_write.modify_pres, &Attribute::Member);
         let mut row = row_of(&entry);
-        row.members = members.as_ref().map(BTreeSet::len);
+        row.members = members.as_ref().map(|_| {
+            terms
+                .values()
+                .filter(|term| !matches!(term, DirectoryTerm::Later(..)))
+                .count()
+        });
         // The primary address first.
         let mut mails: Vec<String> = entry
             .get_ava_iter_mail(Attribute::Mail)
@@ -420,20 +481,162 @@ impl QueryServerReadTransaction<'_> {
             managed_by,
             groups,
             members,
+            terms,
+            longest_term: longest_term.filter(|_| add_members),
             rights: DirectoryRights {
                 name: changes(Attribute::Name),
                 description: changes(Attribute::Description),
-                add_members: allows(&may_write.modify_pres, &Attribute::Member),
+                add_members,
                 remove_members: allows(&may_write.modify_rem, &Attribute::Member),
                 delete: may_write.delete,
+                reset_credentials: kind == DirectoryKind::People
+                    && is(EntryClass::Account)
+                    && [
+                        Attribute::PrimaryCredential,
+                        Attribute::PassKeys,
+                        Attribute::AttestedPasskeys,
+                    ]
+                    .into_iter()
+                    .any(resets),
             },
             synced: is(EntryClass::SyncObject),
             builtin: is(EntryClass::Builtin) || uuid <= UUID_ANONYMOUS,
             dynamic: is(EntryClass::DynGroup),
-            high_privilege: uuid == UUID_IDM_HIGH_PRIVILEGE
-                || refers(Attribute::MemberOf).contains(&UUID_IDM_HIGH_PRIVILEGE),
+            high_privilege,
             row,
         })
+    }
+
+    /// Who is in this group for a time, now or later. Fails if the reader can't read its members.
+    fn directory_temporary(
+        &mut self,
+        ident: &Identity,
+        group: Uuid,
+        high_privilege: bool,
+        now: OffsetDateTime,
+    ) -> Result<Vec<(Uuid, DirectoryTerm)>, OperationError> {
+        let mut found: Vec<_> = list_time_bounded_members(self, ident, group, now)?
+            .into_iter()
+            .filter_map(|grant| {
+                let term = match grant.state? {
+                    TimeBoundedMemberGrantState::Active => DirectoryTerm::Until(grant.valid_until),
+                    TimeBoundedMemberGrantState::Pending => {
+                        DirectoryTerm::Later(grant.valid_from?, grant.valid_until)
+                    }
+                    // These make nobody a member.
+                    TimeBoundedMemberGrantState::Expired
+                    | TimeBoundedMemberGrantState::Suppressed
+                    | TimeBoundedMemberGrantState::Unknown => return None,
+                };
+                Some((grant.member, term))
+            })
+            .collect();
+        if high_privilege {
+            found.extend(
+                self.directory_approved(ident)?
+                    .into_iter()
+                    .filter(|(target, _, _)| *target == group)
+                    .map(|(_, member, until)| (member, DirectoryTerm::Approved(Some(until)))),
+            );
+        }
+        Ok(found)
+    }
+
+    /// The memberships of high privilege groups through approved requests that the reader may see:
+    /// the group, the member and the end.
+    fn directory_approved(
+        &mut self,
+        ident: &Identity,
+    ) -> Result<Vec<(Uuid, Uuid, OffsetDateTime)>, OperationError> {
+        let requests = match self.jit_access_list(ident) {
+            // Only people can read requests.
+            Err(OperationError::AccessDenied) => return Ok(Vec::new()),
+            requests => requests?,
+        };
+        Ok(requests
+            .into_iter()
+            .filter(|request| request.status == JitAccessStatus::Active)
+            .filter_map(|request| Some((request.group?, request.requester?, request.valid_until?)))
+            .collect())
+    }
+
+    /// How long this person is in each of these groups, for those whose members the reader can read.
+    fn directory_terms(
+        &mut self,
+        ident: &Identity,
+        person: Uuid,
+        groups: &[DirectoryRef],
+        now: OffsetDateTime,
+    ) -> Result<BTreeMap<Uuid, DirectoryTerm>, OperationError> {
+        let open: Vec<_> = groups
+            .iter()
+            .filter(|group| group.entry.is_some())
+            .map(|group| f_eq(Attribute::Uuid, PartialValue::Uuid(group.uuid)))
+            .collect();
+        let mut entries = Vec::with_capacity(open.len());
+        for chunk in open.chunks(LOOKUP_CHUNK) {
+            let any_of = f_or(chunk.to_vec());
+            entries.extend(self.directory_all(ident, DirectoryKind::Groups, Some(any_of))?);
+        }
+        let readable = self.directory_readable(ident, &Attribute::Member, &entries)?;
+        entries.retain(|entry| readable.contains(&entry.get_uuid()));
+
+        let approved = if entries
+            .iter()
+            .any(|entry| is_high_privilege_group(entry.as_ref()))
+        {
+            self.directory_approved(ident)?
+        } else {
+            Vec::new()
+        };
+        Ok(entries
+            .iter()
+            .filter_map(|entry| {
+                let group = entry.get_uuid();
+                let term = if members_of(entry.as_ref()).contains(&person) {
+                    DirectoryTerm::Lasting
+                } else if is_high_privilege_group(entry.as_ref()) {
+                    let until = approved
+                        .iter()
+                        .find(|(target, member, _)| *target == group && *member == person)
+                        .map(|(_, _, until)| *until);
+                    DirectoryTerm::Approved(until)
+                } else {
+                    DirectoryTerm::Until(active_grant_end(entry, person, now)?)
+                };
+                Some((group, term))
+            })
+            .collect())
+    }
+
+    /// Whether there is a group that the reader can see and may add members to, after confirming that
+    /// it is them. If there are more groups than the session may look at, the answer is yes, and
+    /// adding someone checks it.
+    #[instrument(level = "debug", skip_all)]
+    pub fn directory_may_add_to_groups(
+        &mut self,
+        ident: &Identity,
+    ) -> Result<bool, OperationError> {
+        let groups = match self.directory_all(ident, DirectoryKind::Groups, None) {
+            Err(OperationError::ResourceLimit) => return Ok(true),
+            groups => groups?,
+        };
+        let access = self.get_accesscontrols();
+        let ident = ident.project_reauthenticated(access.get_curtime());
+        for chunk in groups.chunks(LOOKUP_CHUNK) {
+            let found = access
+                .effective_permission_check(&ident, None, chunk)?
+                .iter()
+                .zip(chunk)
+                .any(|(may, group)| {
+                    allows(&may.modify_pres, &Attribute::Member)
+                        && !group.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
+                });
+            if found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// One page of these entries, by name.
@@ -760,7 +963,8 @@ mod tests {
                 description: true,
                 add_members: true,
                 remove_members: true,
-                delete: true
+                delete: true,
+                reset_credentials: false
             }
         );
         assert!(!record.builtin && !record.synced && !record.dynamic && !record.high_privilege);
@@ -823,5 +1027,128 @@ mod tests {
         assert!(may_create(GROUP_ADMIN, groups));
         assert!(!may_create(GROUP_ADMIN, DirectoryKind::People));
         assert!(!may_create(ADA, groups) && !may_create(ADA, DirectoryKind::People));
+
+        let mut may_add = |uuid| {
+            let ident = reader(&mut txn, uuid);
+            txn.directory_may_add_to_groups(&ident)
+        };
+        // Managing people gives no right to read groups, and reading groups none to change them.
+        for (uuid, expected) in [
+            (GROUP_ADMIN, true),
+            (MANAGER, true),
+            (PEOPLE_ADMIN, false),
+            (ACCESS_ADMIN, false),
+            (ADA, false),
+        ] {
+            assert_eq!(may_add(uuid), Ok(expected), "{uuid}");
+        }
+
+        // Someone's own page, and those of others.
+        let mut may_reset = |uuid, target| {
+            let ident = reader(&mut txn, uuid);
+            txn.directory_record(&ident, DirectoryKind::People, target)
+                .map(|record| record.rights.reset_credentials)
+        };
+        assert_eq!(may_reset(PEOPLE_ADMIN, ADA), Ok(true));
+        assert_eq!(may_reset(ADA, ADA), Ok(true));
+        assert_eq!(
+            may_reset(GROUP_ADMIN, ADA),
+            Err(OperationError::NoMatchingEntries)
+        );
+    }
+
+    #[qs_test]
+    async fn test_directory_terms(server: &QueryServer) {
+        setup(server).await;
+        let ct = duration_from_epoch_now();
+        let now = OffsetDateTime::UNIX_EPOCH + ct;
+        let hours = time::Duration::hours;
+        let groups = DirectoryKind::Groups;
+
+        let mut txn = server.write(ct).await.expect("txn");
+        let admin = Identity::from_impersonate_entry_readwrite(
+            txn.internal_search_uuid(GROUP_ADMIN).expect("entry"),
+        );
+        txn.internal_modify_uuid(
+            GROUP,
+            &ModifyList::new_list(vec![
+                Modify::Present(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+                Modify::Present(Attribute::MaxGrantDuration, Value::Uint32(7200)),
+                Modify::Removed(Attribute::Member, PartialValue::Refer(BEN)),
+            ]),
+        )
+        .expect("modify");
+        for (member, from, until) in [
+            // Also a member without an end, which counts.
+            (ADA, None, now + hours(1)),
+            (BEN, None, now + hours(2)),
+            (MANAGER, Some(now + hours(1)), now + hours(2)),
+        ] {
+            txn.grant_time_bounded_member(&admin, GROUP, member, from, until)
+                .expect("grant");
+        }
+        txn.internal_modify_uuid(
+            UUID_IDM_GROUP_ADMINS,
+            &ModifyList::new_append(Attribute::Member, Value::ReferN(PEOPLE_ADMIN)),
+        )
+        .expect("modify");
+        txn.commit().expect("commit");
+
+        let mut txn = server.read().await.expect("txn");
+        let admin = reader(&mut txn, GROUP_ADMIN);
+        let record = txn.directory_record(&admin, groups, GROUP).expect("group");
+        assert_eq!(
+            record.terms,
+            BTreeMap::from([
+                (ADA, DirectoryTerm::Lasting),
+                (BEN, DirectoryTerm::Until(now + hours(2))),
+                (
+                    MANAGER,
+                    DirectoryTerm::Later(now + hours(1), now + hours(2))
+                ),
+            ])
+        );
+        // Everyone is listed, but only those who are members now count, as in the list.
+        assert_eq!(record.members.map(|members| members.len()), Some(3));
+        assert_eq!(record.row.members, Some(2));
+        let list = txn
+            .directory_list(&admin, groups, "wiki_editors", 1, 50)
+            .expect("list");
+        assert_eq!(list.rows[0].members, Some(2));
+        assert_eq!(record.longest_term, Some(hours(2)));
+
+        // Groups that take none, or not from this reader.
+        for (uuid, group) in [
+            (GROUP_ADMIN, SYNCED),
+            (GROUP_ADMIN, UUID_IDM_ALL_PERSONS),
+            (ACCESS_ADMIN, GROUP),
+            (ACCESS_ADMIN, UUID_IDM_ADMINS),
+        ] {
+            let ident = reader(&mut txn, uuid);
+            let record = txn.directory_record(&ident, groups, group).expect("group");
+            assert_eq!(record.longest_term, None, "{group}");
+        }
+
+        // On the page of a person, for the groups that the reader can read.
+        let both = reader(&mut txn, PEOPLE_ADMIN);
+        let mut term_of = |person| {
+            txn.directory_record(&both, DirectoryKind::People, person)
+                .expect("person")
+                .terms
+                .get(&GROUP)
+                .copied()
+        };
+        assert_eq!(term_of(ADA), Some(DirectoryTerm::Lasting));
+        assert_eq!(term_of(BEN), Some(DirectoryTerm::Until(now + hours(2))));
+        // Not a member yet.
+        assert_eq!(term_of(MANAGER), None);
+        // Someone may know that they are in a group, but not for how long.
+        let ben = reader(&mut txn, BEN);
+        let record = txn
+            .directory_record(&ben, DirectoryKind::People, BEN)
+            .expect("person");
+        let named = record.groups.unwrap_or_default();
+        assert!(named.iter().any(|group| group.uuid == GROUP));
+        assert_eq!(record.terms.get(&GROUP), None);
     }
 }

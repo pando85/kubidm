@@ -128,6 +128,38 @@ fn grant_of(entry: &EntrySealedCommitted, member: Uuid) -> Option<&TimeBoundedMe
         .and_then(|grants| grants.get(&member))
 }
 
+/// When the membership that a grant gives `member` at `now` ends. `None` if no grant makes them
+/// a member now.
+pub(crate) fn active_grant_end(
+    group: &EntrySealedCommitted,
+    member: Uuid,
+    now: OffsetDateTime,
+) -> Option<OffsetDateTime> {
+    grant_of(group, member)
+        .filter(|grant| grant.is_valid_at(now) && !time_bounded_grants_suppressed(group))
+        .map(|grant| grant.valid_until)
+}
+
+/// The cap of `group`, in seconds. With 0 it allows no grant, see the module documentation.
+fn max_grant_secs(group: &EntrySealedCommitted) -> u32 {
+    group
+        .get_ava_single_uint32(Attribute::MaxGrantDuration)
+        .unwrap_or(DEFAULT_MAX_GRANT_DURATION_SECS)
+        .min(MAX_GRANT_DURATION_SECS)
+}
+
+/// The longest grant that can be written on `group`, whoever asks. `None` if it takes none.
+pub(crate) fn longest_grant(group: &EntrySealedCommitted) -> Option<time::Duration> {
+    let is = |class: EntryClass| group.attribute_equality(Attribute::Class, &class.into());
+    let max_secs = max_grant_secs(group);
+    (is(EntryClass::TimeBoundedGrant)
+        // A rule decides who its members are.
+        && !is(EntryClass::DynGroup)
+        && !time_bounded_grants_suppressed(group)
+        && max_secs > 0)
+        .then(|| time::Duration::seconds(i64::from(max_secs)))
+}
+
 /// Whether `grant` makes its member a member of its group at `now`, by the same rules as
 /// `memberof`: within its window, and not on a high privilege group (`suppressed`).
 fn grant_state(
@@ -146,7 +178,7 @@ fn grant_state(
     }
 }
 
-fn list_time_bounded_members<'a, T: QueryServerTransactionPrivate<'a>>(
+pub(crate) fn list_time_bounded_members<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
     group: Uuid,
@@ -325,10 +357,7 @@ impl QueryServerWriteTransaction<'_> {
             ));
         }
 
-        let max_secs = entry
-            .get_ava_single_uint32(Attribute::MaxGrantDuration)
-            .unwrap_or(DEFAULT_MAX_GRANT_DURATION_SECS)
-            .min(MAX_GRANT_DURATION_SECS);
+        let max_secs = max_grant_secs(&entry);
         // A stored cap of 0 (accepted by released versions) allows no grant, see the module
         // documentation.
         if max_secs == 0 {

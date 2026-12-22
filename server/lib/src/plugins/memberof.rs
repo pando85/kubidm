@@ -56,7 +56,7 @@ pub(crate) fn time_bounded_grants_suppressed(group: &EntrySealedCommitted) -> bo
         )
 }
 
-fn get_valid_time_bounded_members(
+pub(crate) fn get_valid_time_bounded_members(
     entry: &Arc<Entry<EntrySealed, EntryCommitted>>,
     now: OffsetDateTime,
 ) -> BTreeSet<Uuid> {
