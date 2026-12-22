@@ -615,17 +615,6 @@ html:has(.k-savebar) {
   max-width: 11rem;
   padding: 0.25rem;
 }
-.k-consent-brand {
-  margin-bottom: 2rem;
-}
-.k-consent-brand .kubidm_logo {
-  width: 4rem;
-  height: 4rem;
-}
-.k-consent-brand .kubidm_logo.is-wide {
-  width: auto;
-  max-width: 11rem;
-}
 .side-menu-item {
   color: var(--k-text);
   padding: 0.5rem 0.75rem;
@@ -827,6 +816,19 @@ html:has(.k-savebar) {
   display: block;
   font-size: var(--k-t2);
   color: var(--k-muted);
+}
+.k-more summary {
+  width: fit-content;
+  padding-block: 0.1875rem;
+  color: var(--k-link);
+  font-size: var(--k-t2);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+.k-more summary:hover {
+  color: var(--k-text);
+  text-decoration-thickness: 2px;
 }
 .k-rows b,
 .k-rows strong {
@@ -2123,7 +2125,7 @@ body:has(> .k-solo) {
     align-items: center;
   }
 }
-/* sign-in, consent, reset and error pages: the logo stands on a white page, as before */
+/* reset, recovery and sign-up pages: the logo stands on a white page, as before */
 body:not(:has(.k-band, .navbar)) {
   background: var(--k-surface);
 }

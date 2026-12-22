@@ -26,18 +26,18 @@ const USER: &str = "signin_user";
 const PASSWORD: &str = "eicieY7ahchaoCh0ahhohs7zeeg8eeTh";
 const USE_ANOTHER_METHOD: &str = "Use another method</button>";
 
-struct Browser {
-    client: reqwest::Client,
-    origin: url::Url,
+pub(super) struct Browser {
+    pub(super) client: reqwest::Client,
+    pub(super) origin: url::Url,
 }
 
-struct Page {
-    headers: HeaderMap,
-    html: String,
+pub(super) struct Page {
+    pub(super) headers: HeaderMap,
+    pub(super) html: String,
 }
 
 impl Browser {
-    fn new(rsclient: &KubidmClient) -> Self {
+    pub(super) fn new(rsclient: &KubidmClient) -> Self {
         Browser {
             client: reqwest::Client::builder()
                 .cookie_store(true)
@@ -62,12 +62,12 @@ impl Browser {
         }
     }
 
-    async fn get(&self, path: &str) -> Page {
+    pub(super) async fn get(&self, path: &str) -> Page {
         let url = self.origin.join(path).expect("Invalid url");
         self.page(self.client.get(url)).await
     }
 
-    async fn post(&self, path: &str, form: &[(&str, &str)]) -> Page {
+    pub(super) async fn post(&self, path: &str, form: &[(&str, &str)]) -> Page {
         let url = self.origin.join(path).expect("Invalid url");
         self.page(self.client.post(url).form(form)).await
     }
@@ -83,11 +83,11 @@ impl Browser {
 }
 
 impl Page {
-    fn has(&self, text: &str) -> bool {
+    pub(super) fn has(&self, text: &str) -> bool {
         self.html.contains(text)
     }
 
-    fn location(&self) -> Option<&str> {
+    pub(super) fn location(&self) -> Option<&str> {
         self.headers.get(LOCATION).and_then(|hv| hv.to_str().ok())
     }
 
