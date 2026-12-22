@@ -53,6 +53,29 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: a node no longer stays in `refresh_required` when a peer that asked for a refresh turns out to be in
   another domain
 
+**Security:**
+
+- **Lost revocations in replication.** When the same account or key object changed on two replicas before they
+  replicated, one replica could permanently miss part of the merged result, while replication reported being in sync. A
+  logged-out session or a revoked key then stayed valid on that replica. A login could be lost the same way: OAuth2
+  `userinfo` returned 401 once the grace window had passed. Merged content now always reaches every replica
+  ([#708](https://github.com/pando85/kubidm/issues/708))
+  - Severity: high with two or more write replicas. Single servers are not affected
+  - Affected: Kubidm versions up to and including v1.13.0-rc.1
+  - What to do: upgrade every replica, because one that is not upgraded can still lose a change. Then check past
+    revocations on every replica, and revoke again on a replica where the session or key is still live. Revoking a key
+    on a replica that already trimmed it fails with `KP0026KeyObjectNoSuchKey`
+  - The upgrade does not repair replicas that already differ, and there it can undo an old revocation: once a replica
+    has trimmed the revoked session or key, the copy that is still live on another replica can spread back to it
+  - Emergency measure for an account: expire it with `kubidm person validity expire-at <account> now`. The expiry
+    replicates reliably also on affected versions, and blocks existing sessions and new logins. Revoke the sessions
+    before you clear the expiry. It does not help with a revoked key: revoke the key again
+
+**Fixed:**
+
+- Replication: when two replicas created the same system entry, the conflict entry kept for it could be missing on the
+  other replicas if the server that recorded it restarted before they replicated
+
 ## [v1.13.0-rc.1] - 2026-12-20
 
 First Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

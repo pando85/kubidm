@@ -4,6 +4,7 @@ use crate::{
     prelude::*,
     server::{is_oauth2_client_provider, ChangeFlag, ServerPhase},
 };
+use idlset::v2::IDLBitRange;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -130,7 +131,12 @@ impl QueryServerWriteTransaction<'_> {
                 // their attribute sets/states per the change state rules.
 
                 // This must create an EntryInvalidCommitted
-                let merge_ent = ctx_ent.merge_state(db_ent.as_ref(), &self.schema, self.trim_cid());
+                let merge_ent = ctx_ent.merge_state(
+                    db_ent.as_ref(),
+                    &self.schema,
+                    self.get_cid(),
+                    self.trim_cid(),
+                );
                 (merge_ent, db_ent)
             })
             .collect();
@@ -188,12 +194,28 @@ impl QueryServerWriteTransaction<'_> {
         //
         // incremental_apply here handles both the creations and the update processes to ensure that
         // everything is updated in a single consistent operation.
+        let created_conflicts = !conflict_create.is_empty();
         self.be_txn
             .incremental_apply(&all_updates_valid, conflict_create)
             .map_err(|e| {
                 admin_error!("betxn create failure {:?}", e);
                 e
             })?;
+
+        // Kubidm: merging may have created changes of our own (see merge_state), and so do the
+        // conflict entries that we created. The entries are already in the RUV, but the change
+        // id must also be recorded as added in this transaction. Otherwise it isn't persisted,
+        // and after a restart we would not supply these changes.
+        let txn_cid = *self.get_cid();
+        if created_conflicts
+            || all_updates_valid
+                .iter()
+                .any(|(ent, _)| ent.get_changestate().contains_tail_cid(&txn_cid))
+        {
+            self.be_txn
+                .get_ruv_write()
+                .insert_change(&txn_cid, IDLBitRange::default())?;
+        }
 
         Plugins::run_post_repl_incremental_conflict(
             self,

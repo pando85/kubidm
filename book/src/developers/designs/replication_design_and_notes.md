@@ -206,20 +206,23 @@ References are classified into categories that determine how they are handled du
 ### Behavior by Operation Mode
 
 **Normal local writes (create/modify)**:
-- Missing authoritative references cause the operation to be rejected with a detailed error identifying the source
-  entry UUID, entry name (if available), the attribute containing the dangling reference, and the missing target UUID.
+
+- Missing authoritative references cause the operation to be rejected with a detailed error identifying the source entry
+  UUID, entry name (if available), the attribute containing the dangling reference, and the missing target UUID.
 - Derived references (always-derived and conditionally-derived for the entry's class) are ignored during validation
   since they are rebuilt by subsequent plugin passes.
 
 **Incremental replication**:
-- Missing authoritative references are silently removed from the affected entries. This allows the database to
-  self-heal as nodes converge. The removal is logged at debug level.
+
+- Missing authoritative references are silently removed from the affected entries. This allows the database to self-heal
+  as nodes converge. The removal is logged at debug level.
 - Derived references are skipped during validation since they are rebuilt by subsequent plugin passes.
-- Conflict entries (entries that could not be merged) have their references cleaned up to prevent group membership
-  from leaking to unintended recipients.
+- Conflict entries (entries that could not be merged) have their references cleaned up to prevent group membership from
+  leaking to unintended recipients.
 - Entries that transition from live to recycled/tombstoned state have their references cleaned up.
 
 **Full replication refresh**:
+
 - Missing references are detected and classified by schema constraints:
   - **Optional (MAY) references**: Silently removed from the affected entries. The entry remains schema-valid after
     removal. A warning is logged identifying the source entry UUID, entry name, attribute, and missing target UUID.
@@ -231,13 +234,13 @@ References are classified into categories that determine how they are handled du
 ### Database Verification
 
 The `verify` operation checks database consistency and reports refint violations. It skips derived references
-(`MemberOf` always; `DynMember` only for `DynGroup` entries) since these are expected to be temporarily inconsistent
-and are rebuilt by plugin passes. Only authoritative references with missing targets are reported as `RefintNotUpheld`
+(`MemberOf` always; `DynMember` only for `DynGroup` entries) since these are expected to be temporarily inconsistent and
+are rebuilt by plugin passes. Only authoritative references with missing targets are reported as `RefintNotUpheld`
 errors.
 
-Verification errors include structured diagnostics: the internal entry ID, the entry's UUID, the entry's name
-(if available), the attribute containing the dangling reference, and the missing target UUID. This enables
-operators to identify and resolve consistency issues without exposing sensitive attribute values.
+Verification errors include structured diagnostics: the internal entry ID, the entry's UUID, the entry's name (if
+available), the attribute containing the dangling reference, and the missing target UUID. This enables operators to
+identify and resolve consistency issues without exposing sensitive attribute values.
 
 ## Tracking Writes - Change State
 
@@ -351,6 +354,93 @@ At time 5 when the increment returns from A to B, the higher cid causes the valu
 content from server A.
 
 This allows all servers to correctly order and merge changes between nodes.
+
+### Merged Attributes and Change Identifiers
+
+> **Invariant:** a merge that adds content is a new change by the server that merged. It must never keep a change ID
+> that another replica has already seen.
+
+Most attributes take the value of the newer side. Some merge both sides instead, through `repl_merge_valueset`: user
+sessions, OAuth2 sessions, internal keys and audit log strings. The merged value can be one that no other replica has.
+
+#### What broke
+
+Until [#708](https://github.com/pando85/kubidm/issues/708) was fixed, a merged value always kept the change ID of the
+newer side. A supplier only sends attributes whose change ID the consumer has not seen. When server B merged its own
+older change into a newer one from server A, the result carried the change ID of A. A had already seen that ID, so B
+never sent the result to A.
+
+Two things made this common. Any modification of an account with sessions marked the sessions as changed, even if none
+was removed. And whether anything was lost depended only on which server pulled first.
+
+The effect on A was permanent, until something wrote the attribute again on B or A was refreshed:
+
+- a login on B was missing, so tokens of that session failed after the grace window
+- a session revoked on B stayed live
+- a key revoked on B stayed valid
+
+#### Why it was dangerous
+
+It failed open and silently. An administrator saw the revocation succeed, both servers reported being in sync, and one
+of them still accepted the session or key. Keys do not expire, so a lost key revocation had no end.
+
+#### The fix
+
+- `merge_newer_valueset` in `server/lib/src/entry.rs` compares the merged value with the value of the newer side. If
+  they differ, the result gets the change ID of the current transaction, as if the content had been written on this
+  server. If they are equal, the ID of the newer side is kept. This is what ends the exchange between servers.
+- Both values are trimmed before they are compared. What one server has already trimmed is not new content.
+- `consumer_incremental_apply_entries` in `server/lib/src/repl/consumer.rs` records the change ID as added to the RUV.
+  Otherwise it is not persisted, unless a plugin happens to record it, and a restart before the other servers pull loses
+  the change again. The same is done for the conflict entries that a server creates.
+- `remove_avas` in `server/lib/src/entry.rs` does nothing for an empty set, so it no longer marks sessions as changed.
+- The session limit in `server/lib/src/valueset/session.rs` breaks ties by session ID, so that all servers keep the same
+  sessions.
+
+No storage or replication format changed.
+
+#### What is tested and what is inferred
+
+The tests are in `server/lib/src/repl/tests.rs`, unless another file is named:
+
+- `test_repl_merge_login_token_exchange_*`, `test_repl_merge_concurrent_logins_*`,
+  `test_repl_merge_session_revoke_vs_edit_*`, `test_repl_merge_session_revoke_vs_login_*` and
+  `test_repl_merge_key_revoke_vs_rotate_*`: nothing is lost in either pull order. Without the fix, all `_b_first`
+  variants fail
+- `test_repl_merge_three_replicas`, `test_repl_merge_with_clock_skew`, `test_repl_merge_at_trim_boundary` and
+  `test_repl_merge_at_session_limit`: servers reach the same state and stop exchanging changes
+- `test_repl_merge_without_new_content_is_not_a_change` and `test_merge_newer_valueset_change_id` (in `entry.rs`): which
+  merges are a change
+- `test_repl_merge_with_new_content_survives_restart` and `test_repl_uuid_conflict_entry_survives_restart`: the change
+  survives a restart
+- `test_repl_account_expiry_vs_login_*`: an account expiry replicates in both pull orders
+- `test_valueset_session_limit_trim_same_issued_at` (in `valueset/session.rs`): ties at the session limit
+
+Inferred from the code, not tested:
+
+- The session tests check the stored state. That a server accepts the tokens of a session that is live in its database
+  follows from `check_user_auth_token_valid`.
+- A server without the fix can still lose content that it merges, so every server must be upgraded.
+- Servers that already differ are not repaired. If one has trimmed a revoked session or key and another still has the
+  live copy, that copy is now new content and spreads back.
+- If clocks differ and an account is at the session limit, servers can keep exchanging changes until the revocation is
+  past the trim time of all of them.
+
+#### When you change this code
+
+When you add an attribute type with a merge strategy:
+
+- The merge must only add content, and must give the same result whichever side is newer, except for content that is
+  equal in effect. Merging the same input again must add nothing. Otherwise the servers never stop exchanging changes.
+- A removal must stay visible as a state, such as "revoked", until the trim window has passed. A value that is just
+  absent comes back with the next merge.
+- Content that a server drops on its own belongs in `trim`, and must be the same content on every server.
+- `equal` must compare everything that has to replicate. A difference it ignores is never sent.
+- Add a test for both pull orders that ends when no changes are left, like the ones above.
+
+When an upstream sync touches `merge_state`, `remove_avas`, `consumer_incremental_apply_entries` or `trim` of the
+session valueset, keep the behaviour described here, also if git reports no conflict. Run
+`cargo test -p kubidmd_lib test_repl_` before you merge the sync.
 
 ### Schema
 

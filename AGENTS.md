@@ -250,6 +250,10 @@ it also gates Renovate automerge of JS tooling).
 - Forgetting to run `make precommit` before pushing
 - Missing spell check fixes (run `make codespell`)
 - Admin-merging without `--match-head-commit` (see [Merge policy](#merge-policy))
+- Letting a replication merge that adds content keep a change ID that another replica has already seen: it silently
+  loses logouts and key revocations (#708). An upstream sync can revert this in `entry.rs`, `repl/consumer.rs` or
+  `valueset/session.rs` without a conflict. See
+  [Merged Attributes and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#merged-attributes-and-change-identifiers)
 
 ## Environment Variables
 

@@ -39,10 +39,8 @@ previous series stops being supported.
 
 ## Upstream Kanidm
 
-Kubidm is a fork of [Kanidm](https://github.com/kanidm/kanidm) and shares much of its code. If a vulnerability also
-affects upstream Kanidm, we coordinate with the Kanidm project and report it upstream through their
-[security policy](https://github.com/kanidm/kanidm/security/policy), and we follow their disclosure timeline. You are
-welcome to report issues in shared code to both projects. Please mention it in your Kubidm report if you already did so.
+Kubidm is a fork of [Kanidm](https://github.com/kanidm/kanidm) and shares much of its code. You are welcome to report
+issues in shared code to both projects. Please mention it in your Kubidm report if you already did so.
 
 ## Verifying Releases
 

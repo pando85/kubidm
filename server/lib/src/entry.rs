@@ -714,6 +714,41 @@ impl<STATE> Entry<EntryIncremental, STATE> {
     }
 }
 
+/// Kubidm: merge both sides of an attribute that changed on two replicas, and choose the change id
+/// of the result.
+///
+/// Suppliers select what they send by change id. If the merge adds content of the older side to
+/// the newer one, then no other replica has the result, so it must not keep the change id of the
+/// newer side: a replica that already saw that change id would never be sent the added content. A
+/// login, a logout or a key revocation would be lost there. In that case the result is a change
+/// that this server makes now, exactly as if the same content had been written here.
+///
+/// If the result is what the newer side has, its change id is kept. This is what ends the exchange:
+/// merges only ever add content, so once a replica has the full result, all others take it as it
+/// is. Content past the trim window or over a size limit does not count as added, because each
+/// replica drops it on its own.
+fn merge_newer_valueset(
+    newer_cid: &Cid,
+    newer: &ValueSet,
+    older: &ValueSet,
+    txn_cid: &Cid,
+    trim_cid: &Cid,
+) -> (Cid, ValueSet) {
+    // Only special attribute types merge. For all others the newer side is the result.
+    let Some(merged) = newer.repl_merge_valueset(older, trim_cid) else {
+        return (*newer_cid, newer.clone());
+    };
+
+    let mut newer_trimmed = newer.clone();
+    newer_trimmed.trim(trim_cid);
+
+    if merged == newer_trimmed {
+        (*newer_cid, merged)
+    } else {
+        (*txn_cid, merged)
+    }
+}
+
 impl Entry<EntryIncremental, EntryNew> {
     fn stub_ecstate(&self) -> EntryChangeState {
         self.valid.ecstate.stub()
@@ -900,10 +935,14 @@ impl Entry<EntryIncremental, EntryNew> {
         }
     }
 
+    /// Merge an incoming entry with the one in our database. `txn_cid` is the change id of
+    /// this transaction. Attributes where the merge creates content that the newer side does
+    /// not have become a change of this server at `txn_cid`, see [`merge_newer_valueset`].
     pub(crate) fn merge_state(
         &self,
         db_ent: &EntrySealedCommitted,
         schema: &dyn SchemaTransaction,
+        txn_cid: &Cid,
         trim_cid: &Cid,
     ) -> EntryIncrementalCommitted {
         use crate::repl::entry::State;
@@ -955,29 +994,18 @@ impl Entry<EntryIncremental, EntryNew> {
                             let take_left = cid_left > cid_right;
 
                             match (self.attrs.get(attr_name), db_ent.attrs.get(attr_name)) {
-                                (Some(vs_left), Some(vs_right)) if take_left => {
-                                    changes.insert(attr_name.clone(), *cid_left);
-                                    if let Some(merged_attr_state) =
-                                        vs_left.repl_merge_valueset(vs_right, trim_cid)
-                                    {
-                                        // NOTE: This is for special attr types that need to merge
-                                        // rather than choose content.
-                                        eattrs.insert(attr_name.clone(), merged_attr_state);
-                                    } else {
-                                        eattrs.insert(attr_name.clone(), vs_left.clone());
-                                    }
-                                }
                                 (Some(vs_left), Some(vs_right)) => {
-                                    changes.insert(attr_name.clone(), *cid_right);
-                                    if let Some(merged_attr_state) =
-                                        vs_right.repl_merge_valueset(vs_left, trim_cid)
-                                    {
-                                        // NOTE: This is for special attr types that need to merge
-                                        // rather than choose content.
-                                        eattrs.insert(attr_name.clone(), merged_attr_state);
+                                    let (cid, vs) = if take_left {
+                                        merge_newer_valueset(
+                                            cid_left, vs_left, vs_right, txn_cid, trim_cid,
+                                        )
                                     } else {
-                                        eattrs.insert(attr_name.clone(), vs_right.clone());
-                                    }
+                                        merge_newer_valueset(
+                                            cid_right, vs_right, vs_left, txn_cid, trim_cid,
+                                        )
+                                    };
+                                    changes.insert(attr_name.clone(), cid);
+                                    eattrs.insert(attr_name.clone(), vs);
                                 }
                                 (Some(vs_left), None) if take_left => {
                                     changes.insert(attr_name.clone(), *cid_left);
@@ -3384,6 +3412,12 @@ where
         attr: A,
         values: &BTreeSet<PartialValue>,
     ) {
+        // Kubidm: removing nothing is not a change. Recording one would make our copy of the
+        // attribute the newest, and other replicas would replace or merge theirs for no reason.
+        if values.is_empty() {
+            return;
+        }
+
         let attr_ref = attr.as_ref();
         self.valid.ecstate.change_ava(&self.valid.cid, attr_ref);
 
@@ -4138,5 +4172,64 @@ mod tests {
             Entry::idx_uuid2rdn_diff(Some(&e1), Some(&e2))
                 == Some(Ok("spn=renameperson@example.com".to_string()))
         );
+    }
+
+    /// Kubidm: a merge is a change of this server if and only if the older side adds content that
+    /// the newer side does not have.
+    #[test]
+    fn test_merge_newer_valueset_change_id() {
+        use crate::value::{KeyStatus, KeyUsage};
+        use crate::valueset::{ValueSetKeyInternal, ValueSetUtf8};
+
+        let key = |id: &str, status: KeyStatus, status_cid: u64| {
+            ValueSetKeyInternal::from_key_iter(std::iter::once((
+                id.to_string().into(),
+                crate::valueset::KeyInternalData {
+                    usage: KeyUsage::JwsEs256,
+                    valid_from: 0,
+                    status,
+                    status_cid: Cid::new_count(status_cid),
+                    der: Vec::new().into(),
+                },
+            )))
+            .expect("Failed to create key valueset")
+        };
+        let newer_cid = Cid::new_count(20);
+        let txn_cid = Cid::new_count(30);
+        let trim_cid = Cid::new_count(5);
+        let merge = |newer: &ValueSet, older: &ValueSet| {
+            super::merge_newer_valueset(&newer_cid, newer, older, &txn_cid, &trim_cid)
+        };
+
+        // The same content, and content that the newer side supersedes.
+        let valid = key("aa", KeyStatus::Valid, 1);
+        let revoked = key("aa", KeyStatus::Revoked, 10);
+        assert_eq!(merge(&valid, &valid), (newer_cid, valid.clone()));
+        assert_eq!(merge(&revoked, &valid), (newer_cid, revoked.clone()));
+        // Revoked on both sides at different times.
+        let revoked_later = key("aa", KeyStatus::Revoked, 11);
+        assert_eq!(
+            merge(&revoked, &revoked_later),
+            (newer_cid, revoked.clone())
+        );
+
+        // The older side adds a revocation, or a key.
+        assert_eq!(merge(&valid, &revoked), (txn_cid, revoked));
+        let (cid, merged) = merge(&valid, &key("bb", KeyStatus::Valid, 1));
+        assert_eq!(cid, txn_cid);
+        assert_eq!(merged.len(), 2);
+
+        // A revoked key past the trim window is dropped by every replica, whichever side has it.
+        let other = key("bb", KeyStatus::Valid, 1);
+        let trimmed = key("aa", KeyStatus::Revoked, 4);
+        assert_eq!(merge(&other, &trimmed), (newer_cid, other.clone()));
+        let mut both = other.clone();
+        both.merge(&trimmed).expect("Failed to merge");
+        assert_eq!(merge(&both, &other), (newer_cid, other));
+
+        // Attributes without a merge strategy take the newer side.
+        let newer: ValueSet = ValueSetUtf8::new("newer".to_string());
+        let older: ValueSet = ValueSetUtf8::new("older".to_string());
+        assert_eq!(merge(&newer, &older), (newer_cid, newer.clone()));
     }
 }

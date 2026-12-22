@@ -7,7 +7,8 @@ use crate::{
         proto::{ConsumerState, ReplIncrementalContext, ReplRuvRange},
         ruv::{RangeDiffStatus, ReplicationUpdateVector, ReplicationUpdateVectorTransaction},
     },
-    value::{AuthType, Session, SessionState},
+    server::keys::KeyProvidersTransaction,
+    value::{AuthType, KeyStatus, OAuth2Session, Session, SessionState},
 };
 use crypto_glue::{traits::DecodePem, x509::Certificate};
 use kubidm_lib_crypto::CryptoPolicy;
@@ -5875,4 +5876,979 @@ async fn test_repl_increment_approval_decisions_union(
         assert_eq!(request.state, ApprovalRequestState::Approved);
         assert_eq!(request.decisions.len(), 2);
     }
+}
+
+// Kubidm: regression tests for #708. Sessions, keys and audit messages are merged when they
+// changed on two replicas, and the result can be a value that no other replica has.
+//
+// The invariant: a merge that adds content is a new change by the server that merged. It must
+// never keep a change id that another replica has already seen.
+//
+// If a test_repl_merge_* test fails, do not adapt the test: replicas can silently and permanently
+// disagree again, and a revoked session or key stays valid on one of them. An upstream sync that
+// resolved a conflict in entry.rs, consumer.rs or valueset/session.rs is a likely cause. See
+// "Merged Attributes and Change Identifiers" in
+// book/src/developers/designs/replication_design_and_notes.md.
+
+/// Which replica pulls first after both were changed.
+#[derive(Debug, Clone, Copy)]
+enum FirstPull {
+    /// B pulls from A, then A from B.
+    BFromA,
+    /// A pulls from B, then B from A.
+    AFromB,
+}
+
+/// `to` pulls once from `from`, like the replication task does, and commits. Returns false if
+/// there was nothing to pull.
+async fn repl_pull(from: &QueryServer, to: &QueryServer, ct: Duration) -> bool {
+    let mut from_txn = from.read().await.unwrap();
+    let mut to_txn = to.write(ct).await.unwrap();
+
+    let state = to_txn
+        .consumer_get_state()
+        .expect("Unable to access RUV range");
+    let changes = from_txn
+        .supplier_provide_changes(state)
+        .expect("Unable to generate supplier changes");
+
+    let changed = match &changes {
+        ReplIncrementalContext::NoChangesAvailable => false,
+        ReplIncrementalContext::V1 { .. } => true,
+        _ => panic!("incremental replication is not possible: {changes:?}"),
+    };
+
+    assert!(matches!(
+        to_txn
+            .consumer_apply_changes(changes)
+            .expect("Unable to apply changes to consumer."),
+        ConsumerState::Ok
+    ));
+    to_txn.commit().expect("Failed to commit");
+    changed
+}
+
+/// Every replica pulls from every other one until there is nothing left to pull. Panics if the
+/// replicas keep exchanging changes.
+async fn repl_settle(servers: &[&QueryServer], ct: Duration) {
+    // Each round has every pair of replicas pull in both directions.
+    let max_rounds = servers.len() + 2;
+    for _ in 0..max_rounds {
+        let mut changed = false;
+        for (i, to) in servers.iter().enumerate() {
+            for (j, from) in servers.iter().enumerate() {
+                if i != j {
+                    changed |= repl_pull(from, to, ct).await;
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+    }
+    panic!("replication did not reach a fixed point in {max_rounds} rounds");
+}
+
+/// Replicate A and B in the given order, until there is nothing left to pull.
+async fn repl_settle_pair(a: &QueryServer, b: &QueryServer, first: FirstPull, ct: Duration) {
+    match first {
+        FirstPull::BFromA => assert!(repl_pull(a, b, ct).await),
+        FirstPull::AFromB => assert!(repl_pull(b, a, ct).await),
+    }
+    match first {
+        FirstPull::BFromA => repl_settle(&[a, b], ct).await,
+        FirstPull::AFromB => repl_settle(&[b, a], ct).await,
+    }
+}
+
+async fn repl_entry(server: &QueryServer, uuid: Uuid) -> std::sync::Arc<EntrySealedCommitted> {
+    server
+        .read()
+        .await
+        .unwrap()
+        .internal_search_all_uuid(uuid)
+        .expect("Unable to access entry.")
+}
+
+async fn repl_modify(server: &QueryServer, ct: Duration, uuid: Uuid, modify: Vec<Modify>) {
+    let mut txn = server.write(ct).await.unwrap();
+    txn.internal_modify_uuid(uuid, &ModifyList::new_list(modify))
+        .expect("Failed to modify entry");
+    txn.commit().expect("Failed to commit");
+}
+
+/// The entry and its change state are the same on every replica.
+async fn assert_repl_entry_equal(servers: &[&QueryServer], uuid: Uuid) {
+    let first = repl_entry(servers[0], uuid).await;
+    for server in &servers[1..] {
+        let other = repl_entry(server, uuid).await;
+        assert_eq!(first, other);
+        assert_eq!(first.get_changestate(), other.get_changestate());
+    }
+}
+
+fn repl_session(account: Uuid, cred_id: Uuid, ct: Duration) -> (Uuid, Modify) {
+    let session_id = Uuid::new_v4();
+    let modify = Modify::Present(
+        Attribute::UserAuthTokenSession,
+        Value::Session(
+            session_id,
+            Session {
+                label: "label".to_string(),
+                state: SessionState::NeverExpires,
+                issued_at: OffsetDateTime::UNIX_EPOCH + ct,
+                issued_by: IdentityId::User(account),
+                cred_id,
+                scope: SessionScope::ReadOnly,
+                type_: AuthType::Passkey,
+                ext_metadata: Default::default(),
+            },
+        ),
+    );
+    (session_id, modify)
+}
+
+fn repl_revoke_session(session_id: Uuid) -> Vec<Modify> {
+    vec![Modify::Removed(
+        Attribute::UserAuthTokenSession,
+        PartialValue::Refer(session_id),
+    )]
+}
+
+/// Some(true) if the session is present and not revoked, Some(false) if it is revoked.
+async fn repl_session_live(server: &QueryServer, account: Uuid, session_id: Uuid) -> Option<bool> {
+    repl_entry(server, account)
+        .await
+        .get_ava_as_session_map(Attribute::UserAuthTokenSession)
+        .and_then(|sessions| sessions.get(&session_id))
+        .map(|session| !matches!(session.state, SessionState::RevokedAt(_)))
+}
+
+/// An account with one session and an OAuth2 client, present on every given server.
+struct ReplSessionSetup {
+    account: Uuid,
+    client: Uuid,
+    cred_id: Uuid,
+    session: Uuid,
+}
+
+async fn repl_session_setup(servers: &[&QueryServer], ct: Duration) -> ReplSessionSetup {
+    let account = Uuid::new_v4();
+    let client = Uuid::new_v4();
+    let cred = Credential::new_password_only(
+        &CryptoPolicy::minimum(),
+        "test_password",
+        OffsetDateTime::UNIX_EPOCH + ct,
+    )
+    .unwrap();
+    let cred_id = cred.uuid;
+    let mut txn = servers[0].write(ct).await.unwrap();
+    txn.internal_create(vec![
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Person.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (Attribute::Name, Value::new_iname("testperson1")),
+            (Attribute::Uuid, Value::Uuid(account)),
+            (Attribute::DisplayName, Value::new_utf8s("testperson1")),
+            (
+                Attribute::PrimaryCredential,
+                Value::Cred("primary".to_string(), cred.clone())
+            )
+        ),
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (
+                Attribute::Class,
+                EntryClass::OAuth2ResourceServer.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::OAuth2ResourceServerBasic.to_value()
+            ),
+            (Attribute::Uuid, Value::Uuid(client)),
+            (Attribute::Name, Value::new_iname("test_resource_server")),
+            (
+                Attribute::DisplayName,
+                Value::new_utf8s("test_resource_server")
+            ),
+            (
+                Attribute::OAuth2RsOriginLanding,
+                Value::new_url_s("https://demo.example.com").unwrap()
+            )
+        ),
+    ])
+    .expect("Failed to create entries");
+    txn.commit().expect("Failed to commit");
+
+    let (session, modify) = repl_session(account, cred_id, ct);
+    repl_modify(servers[0], ct, account, vec![modify]).await;
+
+    for server in &servers[1..] {
+        let mut from_txn = servers[0].read().await.unwrap();
+        let mut to_txn = server.write(ct).await.unwrap();
+        repl_initialise(&mut from_txn, &mut to_txn).expect("Failed to refresh");
+        to_txn.commit().expect("Failed to commit");
+    }
+    repl_settle(servers, ct).await;
+
+    ReplSessionSetup {
+        account,
+        client,
+        cred_id,
+        session,
+    }
+}
+
+/// Login on B, then the OAuth2 token exchange on A, before A pulled the login.
+///
+/// #708: if this fails, A never learns of the login and rejects its tokens after the grace
+/// window.
+async fn repl_login_then_token_exchange(a: &QueryServer, b: &QueryServer, first: FirstPull) {
+    let ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&[b, a], ct).await;
+
+    let ct_login = ct + Duration::from_secs(10);
+    let (login, modify) = repl_session(setup.account, setup.cred_id, ct_login);
+    repl_modify(b, ct_login, setup.account, vec![modify]).await;
+
+    let ct_exchange = ct + Duration::from_secs(20);
+    let oauth2_session = Uuid::new_v4();
+    let modify = Modify::Present(
+        Attribute::OAuth2Session,
+        Value::OAuth2Session(
+            oauth2_session,
+            OAuth2Session {
+                parent: Some(login),
+                state: SessionState::NeverExpires,
+                issued_at: OffsetDateTime::UNIX_EPOCH + ct_exchange,
+                rs_uuid: setup.client,
+            },
+        ),
+    );
+    repl_modify(a, ct_exchange, setup.account, vec![modify]).await;
+
+    repl_settle_pair(a, b, first, ct + Duration::from_secs(30)).await;
+
+    for (name, server) in [("A", a), ("B", b)] {
+        assert_eq!(
+            repl_session_live(server, setup.account, login).await,
+            Some(true),
+            "the login session is missing on {name}"
+        );
+    }
+    assert_repl_entry_equal(&[a, b], setup.account).await;
+
+    // After the grace window a change of the account removes orphaned OAuth2 sessions. This one
+    // is not orphaned.
+    let ct_grace = ct_exchange + AUTH_TOKEN_GRACE_WINDOW + Duration::from_secs(1);
+    repl_modify(
+        a,
+        ct_grace,
+        setup.account,
+        vec![Modify::Purged(Attribute::Description)],
+    )
+    .await;
+    let entry = repl_entry(a, setup.account).await;
+    let session = entry
+        .get_ava_as_oauth2session_map(Attribute::OAuth2Session)
+        .and_then(|sessions| sessions.get(&oauth2_session))
+        .expect("the OAuth2 session is missing");
+    assert_eq!(session.state, SessionState::NeverExpires);
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_login_token_exchange_b_first(a: &QueryServer, b: &QueryServer) {
+    repl_login_then_token_exchange(a, b, FirstPull::BFromA).await
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_login_token_exchange_a_first(a: &QueryServer, b: &QueryServer) {
+    repl_login_then_token_exchange(a, b, FirstPull::AFromB).await
+}
+
+/// A login on each replica.
+async fn repl_concurrent_logins(a: &QueryServer, b: &QueryServer, first: FirstPull) {
+    let ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&[b, a], ct).await;
+
+    let ct_b = ct + Duration::from_secs(10);
+    let (login_b, modify) = repl_session(setup.account, setup.cred_id, ct_b);
+    repl_modify(b, ct_b, setup.account, vec![modify]).await;
+    let ct_a = ct + Duration::from_secs(20);
+    let (login_a, modify) = repl_session(setup.account, setup.cred_id, ct_a);
+    repl_modify(a, ct_a, setup.account, vec![modify]).await;
+
+    repl_settle_pair(a, b, first, ct + Duration::from_secs(30)).await;
+
+    for (name, server) in [("A", a), ("B", b)] {
+        for session in [setup.session, login_a, login_b] {
+            assert_eq!(
+                repl_session_live(server, setup.account, session).await,
+                Some(true),
+                "a session is missing on {name}"
+            );
+        }
+    }
+    assert_repl_entry_equal(&[a, b], setup.account).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_concurrent_logins_b_first(a: &QueryServer, b: &QueryServer) {
+    repl_concurrent_logins(a, b, FirstPull::BFromA).await
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_concurrent_logins_a_first(a: &QueryServer, b: &QueryServer) {
+    repl_concurrent_logins(a, b, FirstPull::AFromB).await
+}
+
+/// A session is revoked on B, then the same account changes on A, before A pulled the
+/// revocation. The change is a new login, or one that does not touch sessions.
+///
+/// #708: if this fails, a logout does not reach A and the session stays valid there.
+async fn repl_session_revocation(a: &QueryServer, b: &QueryServer, first: FirstPull, login: bool) {
+    let ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&[b, a], ct).await;
+
+    repl_modify(
+        b,
+        ct + Duration::from_secs(10),
+        setup.account,
+        repl_revoke_session(setup.session),
+    )
+    .await;
+
+    let ct_a = ct + Duration::from_secs(20);
+    let modify = if login {
+        repl_session(setup.account, setup.cred_id, ct_a).1
+    } else {
+        Modify::Present(Attribute::Description, Value::new_utf8s("changed on A"))
+    };
+    repl_modify(a, ct_a, setup.account, vec![modify]).await;
+
+    repl_settle_pair(a, b, first, ct + Duration::from_secs(30)).await;
+
+    for (name, server) in [("A", a), ("B", b)] {
+        assert_eq!(
+            repl_session_live(server, setup.account, setup.session).await,
+            Some(false),
+            "the session is not revoked on {name}"
+        );
+    }
+    assert_repl_entry_equal(&[a, b], setup.account).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_session_revoke_vs_edit_b_first(a: &QueryServer, b: &QueryServer) {
+    repl_session_revocation(a, b, FirstPull::BFromA, false).await
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_session_revoke_vs_edit_a_first(a: &QueryServer, b: &QueryServer) {
+    repl_session_revocation(a, b, FirstPull::AFromB, false).await
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_session_revoke_vs_login_b_first(a: &QueryServer, b: &QueryServer) {
+    repl_session_revocation(a, b, FirstPull::BFromA, true).await
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_session_revoke_vs_login_a_first(a: &QueryServer, b: &QueryServer) {
+    repl_session_revocation(a, b, FirstPull::AFromB, true).await
+}
+
+/// An account expires on B, then someone logs in on A, before A pulled the expiry. The expiry
+/// replicates in both pull orders, because it has its own change id and doesn't merge. Operators
+/// are told to rely on this when a revocation may be missing on a replica (#708).
+async fn repl_account_expiry(a: &QueryServer, b: &QueryServer, first: FirstPull) {
+    let ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&[b, a], ct).await;
+
+    let ct_expire = ct + Duration::from_secs(10);
+    repl_modify(
+        b,
+        ct_expire,
+        setup.account,
+        vec![Modify::Present(
+            Attribute::AccountExpire,
+            Value::new_datetime_epoch(ct_expire),
+        )],
+    )
+    .await;
+    let ct_a = ct + Duration::from_secs(20);
+    let (_, modify) = repl_session(setup.account, setup.cred_id, ct_a);
+    repl_modify(a, ct_a, setup.account, vec![modify]).await;
+
+    let ct = ct + Duration::from_secs(30);
+    repl_settle_pair(a, b, first, ct).await;
+
+    for (name, server) in [("A", a), ("B", b)] {
+        let entry = repl_entry(server, setup.account).await;
+        let expire = entry.get_ava_single_datetime(Attribute::AccountExpire);
+        assert!(expire.is_some(), "the expiry is missing on {name}");
+        assert!(
+            !crate::idm::account::Account::check_within_valid_time(ct, None, expire.as_ref()),
+            "the account is still valid on {name}"
+        );
+    }
+}
+
+#[qs_pair_test]
+async fn test_repl_account_expiry_vs_login_b_first(a: &QueryServer, b: &QueryServer) {
+    repl_account_expiry(a, b, FirstPull::BFromA).await
+}
+
+#[qs_pair_test]
+async fn test_repl_account_expiry_vs_login_a_first(a: &QueryServer, b: &QueryServer) {
+    repl_account_expiry(a, b, FirstPull::AFromB).await
+}
+
+/// A key is revoked on B, then the key object is rotated on A, before A pulled the revocation.
+///
+/// #708: if this fails, A keeps accepting signatures by a revoked key.
+async fn repl_key_revocation(a: &QueryServer, b: &QueryServer, first: FirstPull) {
+    let ct = duration_from_epoch_now();
+    let key_object = Uuid::new_v4();
+
+    let mut b_txn = b.write(ct).await.unwrap();
+    b_txn
+        .internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::KeyObject.to_value()),
+            (Attribute::Class, EntryClass::KeyObjectJwtEs256.to_value()),
+            (Attribute::Uuid, Value::Uuid(key_object))
+        )])
+        .expect("Unable to create key object");
+    b_txn.commit().expect("Failed to commit");
+
+    let mut b_txn = b.read().await.unwrap();
+    let mut a_txn = a.write(ct).await.unwrap();
+    repl_initialise(&mut b_txn, &mut a_txn).expect("Failed to refresh");
+    a_txn.commit().expect("Failed to commit");
+    drop(b_txn);
+
+    let kid = repl_entry(b, key_object)
+        .await
+        .get_ava_set(Attribute::KeyInternalData)
+        .and_then(|vs| vs.as_key_internal_map())
+        .and_then(|keys| keys.keys().next().cloned())
+        .expect("No key present");
+
+    // A signature by the key, as it would be on a token issued before the revocation.
+    let jws = compact_jwt::jws::JwsBuilder::from(vec![0, 1, 2, 3]).build();
+    let ct_sign = ct + Duration::from_secs(5);
+    let b_txn = b.write(ct_sign).await.unwrap();
+    let signed = b_txn
+        .get_key_providers()
+        .get_key_object(key_object)
+        .expect("No key object")
+        .jws_es256_sign(&jws, ct_sign)
+        .expect("Unable to sign");
+    drop(b_txn);
+
+    repl_modify(
+        b,
+        ct + Duration::from_secs(10),
+        key_object,
+        vec![Modify::Present(
+            Attribute::KeyActionRevoke,
+            Value::HexString(kid.to_string()),
+        )],
+    )
+    .await;
+
+    let ct_a = ct + Duration::from_secs(20);
+    repl_modify(
+        a,
+        ct_a,
+        key_object,
+        vec![Modify::Present(
+            Attribute::KeyActionRotate,
+            Value::new_datetime_epoch(ct_a),
+        )],
+    )
+    .await;
+
+    let ct_pull = ct + Duration::from_secs(30);
+    repl_settle_pair(a, b, first, ct_pull).await;
+
+    for (name, server) in [("A", a), ("B", b)] {
+        let status = repl_entry(server, key_object)
+            .await
+            .get_ava_set(Attribute::KeyInternalData)
+            .and_then(|vs| vs.as_key_internal_map())
+            .and_then(|keys| keys.get(&kid))
+            .map(|key| key.status);
+        assert_eq!(
+            status,
+            Some(KeyStatus::Revoked),
+            "the key is not revoked on {name}"
+        );
+
+        let txn = server.write(ct_pull).await.unwrap();
+        assert!(
+            txn.get_key_providers()
+                .get_key_object(key_object)
+                .expect("No key object")
+                .jws_verify(&signed)
+                .is_err(),
+            "a signature by the revoked key is accepted on {name}"
+        );
+    }
+    assert_repl_entry_equal(&[a, b], key_object).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_key_revoke_vs_rotate_b_first(a: &QueryServer, b: &QueryServer) {
+    repl_key_revocation(a, b, FirstPull::BFromA).await
+}
+
+#[qs_pair_test]
+async fn test_repl_merge_key_revoke_vs_rotate_a_first(a: &QueryServer, b: &QueryServer) {
+    repl_key_revocation(a, b, FirstPull::AFromB).await
+}
+
+async fn repl_server_uuid(server: &QueryServer, ct: Duration) -> Uuid {
+    server.write(ct).await.unwrap().get_server_uuid()
+}
+
+/// The change id of the sessions of this account.
+async fn repl_session_cid(server: &QueryServer, account: Uuid) -> crate::repl::cid::Cid {
+    *repl_entry(server, account)
+        .await
+        .get_changestate()
+        .get_attr_cid(&Attribute::UserAuthTokenSession)
+        .expect("No change id present")
+}
+
+/// A merge that yields what the newer side already has must not create a change, otherwise the
+/// replicas would send each other the same value forever.
+#[qs_pair_test]
+async fn test_repl_merge_without_new_content_is_not_a_change(a: &QueryServer, b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&[b, a], ct).await;
+
+    let ct_b = ct + Duration::from_secs(10);
+    let (login, modify) = repl_session(setup.account, setup.cred_id, ct_b);
+    repl_modify(b, ct_b, setup.account, vec![modify]).await;
+    let cid = repl_session_cid(b, setup.account).await;
+
+    let ct = ct + Duration::from_secs(20);
+    assert!(repl_pull(b, a, ct).await);
+    assert_eq!(repl_session_cid(a, setup.account).await, cid);
+    assert_eq!(repl_session_live(a, setup.account, login).await, Some(true));
+    assert!(!repl_pull(a, b, ct).await);
+    assert!(!repl_pull(b, a, ct).await);
+
+    // Neither is a modify that does not touch the sessions.
+    repl_modify(
+        a,
+        ct + Duration::from_secs(10),
+        setup.account,
+        vec![Modify::Present(
+            Attribute::Description,
+            Value::new_utf8s("changed on A"),
+        )],
+    )
+    .await;
+    assert_eq!(repl_session_cid(a, setup.account).await, cid);
+}
+
+/// Open a server with its database in this directory, like a start of the daemon does.
+async fn repl_open_server(dir: &std::path::Path, ct: Duration) -> QueryServer {
+    use crate::be::{Backend, BackendConfig};
+    use crate::schema::Schema;
+    use kubidm_proto::internal::FsType;
+
+    let schema = Schema::new().expect("Failed to init schema");
+    let idxmeta = {
+        let schema_txn = schema.write();
+        schema_txn.reload_idxmeta()
+    };
+    let config = BackendConfig::new(Some(&dir.join("test.db")), 1, FsType::Generic, Some(2048));
+    let be = Backend::new(config, idxmeta, false).expect("Failed to init BE");
+    let server = QueryServer::new(be, schema, "example.com".to_string(), ct)
+        .expect("Failed to setup Query Server");
+    server
+        .initialise_helper(ct, DOMAIN_TGT_LEVEL)
+        .await
+        .expect("init failed!");
+    server
+}
+
+/// A merge with new content is a change of the replica that merged. A restart of that replica
+/// before the others pull must not forget it. This uses a key object, because for accounts the
+/// plugins that maintain memberships happen to record the change id too.
+///
+/// #708: if this fails, the change id of the merge is not persisted, and a restart loses the
+/// revocation for the other replicas.
+#[qs_pair_test]
+async fn test_repl_merge_with_new_content_survives_restart(a: &QueryServer, _b: &QueryServer) {
+    let dir = tempfile::tempdir().expect("Failed to create a temporary directory");
+    let ct = duration_from_epoch_now();
+    let b = repl_open_server(dir.path(), ct).await;
+    let key_object = Uuid::new_v4();
+
+    let mut b_txn = b.write(ct).await.unwrap();
+    b_txn
+        .internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::KeyObject.to_value()),
+            (Attribute::Class, EntryClass::KeyObjectJwtEs256.to_value()),
+            (Attribute::Uuid, Value::Uuid(key_object))
+        )])
+        .expect("Unable to create key object");
+    b_txn.commit().expect("Failed to commit");
+
+    let mut b_txn = b.read().await.unwrap();
+    let mut a_txn = a.write(ct).await.unwrap();
+    repl_initialise(&mut b_txn, &mut a_txn).expect("Failed to refresh");
+    a_txn.commit().expect("Failed to commit");
+    drop(b_txn);
+    repl_settle(&[a, &b], ct).await;
+
+    let kid = repl_entry(&b, key_object)
+        .await
+        .get_ava_set(Attribute::KeyInternalData)
+        .and_then(|vs| vs.as_key_internal_map())
+        .and_then(|keys| keys.keys().next().cloned())
+        .expect("No key present");
+
+    repl_modify(
+        &b,
+        ct + Duration::from_secs(10),
+        key_object,
+        vec![Modify::Present(
+            Attribute::KeyActionRevoke,
+            Value::HexString(kid.to_string()),
+        )],
+    )
+    .await;
+    let ct_a = ct + Duration::from_secs(20);
+    repl_modify(
+        a,
+        ct_a,
+        key_object,
+        vec![Modify::Present(
+            Attribute::KeyActionRotate,
+            Value::new_datetime_epoch(ct_a),
+        )],
+    )
+    .await;
+
+    assert!(repl_pull(a, &b, ct + Duration::from_secs(30)).await);
+
+    drop(b);
+    let ct = ct + Duration::from_secs(40);
+    let b = repl_open_server(dir.path(), ct).await;
+
+    repl_settle(&[a, &b], ct).await;
+    let status = repl_entry(a, key_object)
+        .await
+        .get_ava_set(Attribute::KeyInternalData)
+        .and_then(|vs| vs.as_key_internal_map())
+        .and_then(|keys| keys.get(&kid))
+        .map(|key| key.status);
+    assert_eq!(status, Some(KeyStatus::Revoked));
+    assert_repl_entry_equal(&[a, &b], key_object).await;
+}
+
+/// The clocks differ, so B has already trimmed a revoked session while A has not. The revoked
+/// session never becomes live again, and the exchange ends.
+#[qs_pair_test]
+async fn test_repl_merge_at_trim_boundary(a: &QueryServer, b: &QueryServer) {
+    let start = duration_from_epoch_now();
+    let setup = repl_session_setup(&[b, a], start).await;
+    repl_modify(
+        b,
+        start + Duration::from_secs(10),
+        setup.account,
+        repl_revoke_session(setup.session),
+    )
+    .await;
+
+    // A change on both within the window, so that neither is lagging later.
+    let ct = start + Duration::from_secs(CHANGELOG_MAX_AGE / 2);
+    for server in [a, b] {
+        repl_modify(
+            server,
+            ct,
+            setup.client,
+            vec![Modify::Purged(Attribute::Description)],
+        )
+        .await;
+        repl_settle(&[a, b], ct).await;
+    }
+
+    // The trim time of A is before the revocation, the one of B is after it.
+    let ct_a = start + Duration::from_secs(CHANGELOG_MAX_AGE + 5);
+    let ct_b = start + Duration::from_secs(CHANGELOG_MAX_AGE + 15);
+    let (login, modify) = repl_session(setup.account, setup.cred_id, ct_b);
+    repl_modify(b, ct_b, setup.account, vec![modify]).await;
+    assert_eq!(
+        repl_session_live(b, setup.account, setup.session).await,
+        None
+    );
+
+    // A adds the revocation that B no longer has. For B that is nothing new.
+    assert!(repl_pull(b, a, ct_a).await);
+    assert_eq!(
+        repl_session_live(a, setup.account, setup.session).await,
+        Some(false)
+    );
+    assert!(repl_pull(a, b, ct_b).await);
+    assert_eq!(
+        repl_session_live(b, setup.account, setup.session).await,
+        None
+    );
+    assert!(!repl_pull(b, a, ct_a).await);
+    assert!(!repl_pull(a, b, ct_b).await);
+
+    // Once A is past the trim time too, it drops the session without a new exchange.
+    let ct = ct_b + Duration::from_secs(10);
+    let (_, modify) = repl_session(setup.account, setup.cred_id, ct);
+    repl_modify(b, ct, setup.account, vec![modify]).await;
+    let cid = repl_session_cid(b, setup.account).await;
+    assert!(repl_pull(b, a, ct).await);
+    assert_eq!(repl_session_cid(a, setup.account).await, cid);
+    assert!(!repl_pull(a, b, ct).await);
+    for server in [a, b] {
+        assert_eq!(
+            repl_session_live(server, setup.account, setup.session).await,
+            None
+        );
+        assert_eq!(
+            repl_session_live(server, setup.account, login).await,
+            Some(true)
+        );
+    }
+    assert_repl_entry_equal(&[a, b], setup.account).await;
+}
+
+/// Together the replicas have more sessions than an account can keep. Both keep the same ones,
+/// the newest, and the exchange ends.
+#[qs_pair_test]
+async fn test_repl_merge_at_session_limit(a: &QueryServer, b: &QueryServer) {
+    const SESSION_LIMIT: usize = 48;
+
+    let ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&[b, a], ct).await;
+
+    let mut logins = Vec::new();
+    for (server, first) in [(b, 0), (a, 1)] {
+        let mut modifies = Vec::new();
+        for i in 0..40 {
+            // The logins of both replicas alternate in time.
+            let ct_login = ct + Duration::from_secs(1 + first + i * 2);
+            let (login, modify) = repl_session(setup.account, setup.cred_id, ct_login);
+            logins.push((ct_login, login));
+            modifies.push(modify);
+        }
+        repl_modify(
+            server,
+            ct + Duration::from_secs(100 + first),
+            setup.account,
+            modifies,
+        )
+        .await;
+    }
+    logins.sort_unstable();
+    let expect: std::collections::BTreeSet<Uuid> = logins
+        .iter()
+        .rev()
+        .take(SESSION_LIMIT)
+        .map(|(_, login)| *login)
+        .collect();
+
+    repl_settle_pair(a, b, FirstPull::BFromA, ct + Duration::from_secs(110)).await;
+
+    for server in [a, b] {
+        let sessions: std::collections::BTreeSet<Uuid> = repl_entry(server, setup.account)
+            .await
+            .get_ava_as_session_map(Attribute::UserAuthTokenSession)
+            .map(|sessions| sessions.keys().copied().collect())
+            .unwrap_or_default();
+        assert_eq!(sessions, expect);
+    }
+    assert_repl_entry_equal(&[a, b], setup.account).await;
+}
+
+/// The clock of A is behind: what it merges gets an older change id than the change it
+/// received. The content must still converge.
+#[qs_pair_test]
+async fn test_repl_merge_with_clock_skew(a: &QueryServer, b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&[b, a], ct).await;
+    // Less than the trim window, which is short in tests.
+    let skew = Duration::from_secs(CHANGELOG_MAX_AGE / 4);
+
+    repl_modify(
+        a,
+        ct + Duration::from_secs(10),
+        setup.account,
+        repl_revoke_session(setup.session),
+    )
+    .await;
+    let ct_b = ct + skew;
+    let (login, modify) = repl_session(setup.account, setup.cred_id, ct_b);
+    repl_modify(b, ct_b, setup.account, vec![modify]).await;
+
+    assert!(repl_pull(b, a, ct + Duration::from_secs(20)).await);
+    let mut quiet = false;
+    for i in 3..8 {
+        let ct = ct + Duration::from_secs(i * 10);
+        let b_changed = repl_pull(a, b, ct + skew).await;
+        let a_changed = repl_pull(b, a, ct).await;
+        quiet = !a_changed && !b_changed;
+        if quiet {
+            break;
+        }
+    }
+    assert!(quiet, "replication did not reach a fixed point");
+
+    for server in [a, b] {
+        assert_eq!(
+            repl_session_live(server, setup.account, setup.session).await,
+            Some(false)
+        );
+        assert_eq!(
+            repl_session_live(server, setup.account, login).await,
+            Some(true)
+        );
+    }
+    assert_repl_entry_equal(&[a, b], setup.account).await;
+}
+
+/// Three replicas change the same account at the same time, then pull from each other in many
+/// different orders. Every change reaches every replica and the exchange ends.
+///
+/// #708: if this fails, replicas can lose merged content, or send each other changes forever.
+#[qs_pair_test]
+async fn test_repl_merge_three_replicas(a: &QueryServer, b: &QueryServer) {
+    let c = &crate::testkit::setup_test(Default::default()).await;
+    let servers = [a, b, c];
+    let mut ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&servers, ct).await;
+
+    let mut uuids = std::collections::BTreeSet::new();
+    for server in servers {
+        uuids.insert(repl_server_uuid(server, ct).await);
+    }
+    assert_eq!(uuids.len(), 3);
+
+    let mut live = vec![setup.session];
+    let mut revoked = vec![];
+    // A fixed pseudo random sequence, so that a failure can be reproduced.
+    let mut rng: u32 = 708;
+    let mut next = |bound: usize| {
+        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        (rng >> 16) as usize % bound
+    };
+
+    for round in 0..12 {
+        // One replica revokes a session, the other two log in, all in a random order.
+        let revoke_on = next(3);
+        let start = next(3);
+        let to_revoke = live.remove(next(live.len()));
+        for i in 0..3 {
+            let on = (start + i) % 3;
+            ct += Duration::from_secs(1);
+            if on == revoke_on {
+                repl_modify(
+                    servers[on],
+                    ct,
+                    setup.account,
+                    repl_revoke_session(to_revoke),
+                )
+                .await;
+                revoked.push(to_revoke);
+            } else {
+                let (login, modify) = repl_session(setup.account, setup.cred_id, ct);
+                repl_modify(servers[on], ct, setup.account, vec![modify]).await;
+                live.push(login);
+            }
+        }
+
+        for _ in 0..next(6) {
+            let to = next(3);
+            let from = (to + 1 + next(2)) % 3;
+            ct += Duration::from_secs(1);
+            repl_pull(servers[from], servers[to], ct).await;
+        }
+
+        ct += Duration::from_secs(1);
+        repl_settle(&servers, ct).await;
+
+        for (i, server) in servers.iter().enumerate() {
+            for session in &live {
+                assert_eq!(
+                    repl_session_live(server, setup.account, *session).await,
+                    Some(true),
+                    "round {round}: a login is missing on replica {i}"
+                );
+            }
+            for session in &revoked {
+                assert_eq!(
+                    repl_session_live(server, setup.account, *session).await,
+                    Some(false),
+                    "round {round}: a session is not revoked on replica {i}"
+                );
+            }
+        }
+        assert_repl_entry_equal(&servers, setup.account).await;
+    }
+}
+
+/// Kubidm: the conflict entry that the origin of a losing entry creates is a change of that
+/// server. A restart before the others pull must not forget it.
+#[qs_pair_test]
+async fn test_repl_uuid_conflict_entry_survives_restart(a: &QueryServer, _b: &QueryServer) {
+    let dir = tempfile::tempdir().expect("Failed to create a temporary directory");
+    let ct = duration_from_epoch_now();
+    let b = repl_open_server(dir.path(), ct).await;
+    let mut b_txn = b.read().await.unwrap();
+    let mut a_txn = a.write(ct).await.unwrap();
+    repl_initialise(&mut b_txn, &mut a_txn).expect("Failed to refresh");
+    a_txn.commit().expect("Failed to commit");
+    drop(b_txn);
+    repl_settle(&[a, &b], ct).await;
+
+    // The same uuid on both. The one of A is older and wins. A system uuid of an entry that has
+    // no memberships: for others, plugins happen to record the change id too.
+    let uuid = uuid!("00000000-0000-0000-0000-ffffff0fff00");
+    assert!(uuid < DYNAMIC_RANGE_MINIMUM_UUID);
+    for (server, secs) in [(a, 10), (&b, 20)] {
+        let mut txn = server.write(ct + Duration::from_secs(secs)).await.unwrap();
+        txn.internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::ExtensibleObject.to_value()),
+            (Attribute::Uuid, Value::Uuid(uuid))
+        )])
+        .expect("Failed to create entry");
+        txn.commit().expect("Failed to commit");
+    }
+
+    let conflicts = async |server: &QueryServer| {
+        server
+            .read()
+            .await
+            .unwrap()
+            .internal_search_conflict_uuid(uuid)
+            .expect("Unable to search conflict entries.")
+            .len()
+    };
+
+    assert!(repl_pull(a, &b, ct + Duration::from_secs(30)).await);
+    assert_eq!(conflicts(&b).await, 1);
+
+    drop(b);
+    let ct = ct + Duration::from_secs(40);
+    let b = repl_open_server(dir.path(), ct).await;
+    assert_eq!(conflicts(&b).await, 1);
+
+    repl_settle(&[a, &b], ct).await;
+    assert_eq!(conflicts(a).await, 1);
 }

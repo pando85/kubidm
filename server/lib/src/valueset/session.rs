@@ -14,7 +14,7 @@ use crate::{
     valueset::{parse_utc, uuid_to_proto_string, DbValueSetV2, ScimResolveStatus, ValueSet},
 };
 use kubidm_proto::scim_v1::server::{ScimApiToken, ScimAuthSession, ScimOAuth2Session};
-use std::collections::{btree_map::Entry as BTreeEntry, BTreeMap};
+use std::collections::{btree_map::Entry as BTreeEntry, BTreeMap, BTreeSet};
 use time::OffsetDateTime;
 
 #[derive(Debug, Clone)]
@@ -291,6 +291,11 @@ impl ValueSetT for ValueSetSession {
             // At this point we will force a number of sessions to be removed. This
             // is replication safe since other replicas will also be performing
             // the same operation on merge, since we trim by session issuance order.
+            //
+            // Kubidm: a revoked session takes a place until it is trimmed above. If clocks
+            // differ, one replica can already have trimmed it while another has not, and they
+            // disagree on the oldest session that still fits. Each merge is then a new change,
+            // until the revocation is past the trim time of both replicas.
 
             // This is a "slow path". This is because we optimise session storage
             // based on fast session lookup, so now we need to actually create an
@@ -302,7 +307,9 @@ impl ValueSetT for ValueSetSession {
                 SESSION_MAXIMUM
             );
 
-            let time_idx: BTreeMap<OffsetDateTime, Uuid> = self
+            // Kubidm: the session id is part of the key, so that all replicas remove the same
+            // sessions when some were issued at the same time.
+            let time_idx: BTreeSet<(OffsetDateTime, Uuid)> = self
                 .map
                 .iter()
                 .map(|(session_id, session)| (session.issued_at, *session_id))
@@ -310,7 +317,7 @@ impl ValueSetT for ValueSetSession {
 
             let to_take = self.map.len() - SESSION_MAXIMUM;
 
-            time_idx.values().take(to_take).for_each(|session_id| {
+            time_idx.iter().take(to_take).for_each(|(_, session_id)| {
                 warn!(?session_id, "force trimmed");
                 self.map.remove(session_id);
             });
@@ -1660,6 +1667,42 @@ mod tests {
         let sessions = vs_a.as_session_map().expect("Unable to access sessions");
 
         assert!(!sessions.contains_key(&zero_uuid));
+    }
+
+    /// Kubidm: the replicas must agree on which sessions are over the limit, also when some were
+    /// issued at the same time.
+    #[test]
+    fn test_valueset_session_limit_trim_same_issued_at() {
+        let zero_cid = Cid::new_zero();
+        let sessions: Vec<_> = (0..(SESSION_MAXIMUM + 4))
+            .map(|_| {
+                (
+                    Uuid::new_v4(),
+                    Session {
+                        state: SessionState::NeverExpires,
+                        label: "hacks".to_string(),
+                        issued_at: OffsetDateTime::UNIX_EPOCH,
+                        issued_by: IdentityId::Internal(UUID_SYSTEM),
+                        cred_id: Uuid::new_v4(),
+                        scope: SessionScope::ReadOnly,
+                        type_: AuthType::Passkey,
+                        ext_metadata: Default::default(),
+                    },
+                )
+            })
+            .collect();
+
+        let vs_a: ValueSet =
+            ValueSetSession::from_iter(sessions.iter().take(SESSION_MAXIMUM).cloned()).unwrap();
+        let vs_b: ValueSet = ValueSetSession::from_iter(sessions.iter().skip(4).cloned()).unwrap();
+
+        let ab = vs_a.repl_merge_valueset(&vs_b, &zero_cid).unwrap();
+        let ba = vs_b.repl_merge_valueset(&vs_a, &zero_cid).unwrap();
+
+        assert_eq!(ab.len(), SESSION_MAXIMUM);
+        assert_eq!(&ab, &ba);
+        // Merging an input again adds nothing.
+        assert_eq!(&ab.repl_merge_valueset(&vs_a, &zero_cid).unwrap(), &ab);
     }
 
     #[test]
