@@ -2056,6 +2056,7 @@ mod tests {
                     pattern: ApprovalPattern::AnyOne,
                     timeout_seconds: 3600,
                     escalation_timeout_seconds: None,
+                    target_groups: vec![],
                 },
             )
             .expect("create policy");
@@ -2970,6 +2971,7 @@ mod tests {
                     pattern: kubidm_proto::v1::ApprovalPattern::All,
                     timeout_seconds: 7200,
                     escalation_timeout_seconds: None,
+                    target_groups: vec![],
                 },
             )
             .expect("create approval policy");

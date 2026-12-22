@@ -42,11 +42,16 @@ kubidm system approval policy delete high_priv_grants
   Another approver must decide, and decisions by a party that reach the server anyway (for example through replication)
   are ignored.
 - An approver who controls the account of a party can't decide either: one who is its entry manager (directly or through
-  a group), who may write its credentials, SSH keys, mail address or entry manager, who may issue a token for the sync
-  account it comes from, or who controls its entry manager. This follows from the access an approver has, not from
-  particular groups. It is checked when the request is created, when the approver decides and when the approval is used,
-  so an approval stops counting if its approver gains such access. An approver who had it when the request was created
-  can't decide on that request later.
+  a group), who may write its credentials, SSH keys, mail address or entry manager, or who may issue a token for the
+  sync account it comes from. This is followed for one step: an approver who controls an account that controls the
+  party, or who may change the members of a group that does, or who may issue a token for the sync account that such an
+  account or group comes from, can't decide either. It follows from the access an approver has, not from particular
+  groups, and access through a just-in-time or time-bounded membership still counts for 7 days after it ended. It is
+  checked when the request is created, when the approver decides and when the approval is used, so an approval stops
+  counting if its approver gains such access.
+- Who can approve a request is settled when it is created. An approver who controlled a party then, or who was not an
+  approver yet, can't decide on that request later. After adding someone to a group of approvers, file the request
+  again.
 
 Members of these built-in groups control accounts in this sense, so they can't approve requests that such an account
 makes, or that add it:
@@ -60,11 +65,18 @@ makes, or that add it:
 | `idm_access_control_admins`, and so `system_admins`                       | high privilege service accounts, whose entry manager they can change  |
 | `domain_admins`, and so `system_admins`                                   | accounts synchronised from a sync account, whose token they can issue |
 
+By the one step, an approver who can change the members of one of these groups, or who controls a member of it, is
+refused too. For example, `idm_access_control_admins` control the service accounts of your own that you add to
+`idm_people_admins`, but not the built-in `idm_admin`.
+
 Name approvers who do not administer accounts, see [Naming independent approvers](#naming-independent-approvers).
 
-**Limit:** the reverse is not refused in general. A requester who may reset the credentials of an approver, without
-being the entry manager of the approver's account, can still have that approver decide on their request. Name approvers
-whose accounts the requesters do not administer.
+**Limits:** the 7 days do not cover a time-bounded membership that was removed or replaced early, nor an ended temporary
+membership of an account that the approver controls.
+
+The reverse is not refused in general, only for [just-in-time access](just_in_time_access.md). A requester who may reset
+the credentials of an approver, without being the entry manager of the approver's account, can still have that approver
+decide on their request. Name approvers whose accounts the requesters do not administer.
 
 ### Naming independent approvers
 
@@ -135,7 +147,9 @@ members of your high privilege groups afterwards, then continue with step 1 abov
 
 ## Requests
 
-Any account with a read-write session may create a request. The requester is the logged in account.
+Any account with a read-write session may create a request. A `group_membership_high_privilege` request also needs the
+right to add members to the group, see [below](#group_membership_high_privilege). The requester is the logged in
+account.
 
 ```bash
 kubidm system approval request create --policy high_priv_grants --operation privilege_grant \
@@ -197,7 +211,8 @@ cancels it. An approved request that has been used to authorise an operation bec
 again.
 
 Disabling a policy, with `kubidm system approval policy disable` or the [break-glass](#break-glass), cancels its
-`pending` and `approved` requests. Enabling it again does not bring them back: file new requests.
+`pending` and `approved` requests, and ends the [just-in-time memberships](just_in_time_access.md) granted under it.
+Enabling it again does not bring them back: file new requests.
 
 Operations on a request or policy in the wrong state (creating a request under a disabled policy or one that does not
 cover the operation, deciding a request that is no longer pending or whose policy is disabled, filling a slot that has
@@ -234,8 +249,8 @@ Not gated:
   relying on it. Creating or enabling a policy that covers `group_membership_high_privilege` logs a warning on the
   server for each dynamic group, or group owned by a sync agreement, that is nested in a high privilege group.
 
-Time-bounded grants are not routed through approvals: they are refused on high privilege groups whether or not the gate
-is enabled.
+Time-bounded grants are refused on high privilege groups whether or not the gate is enabled. Temporary membership of
+these groups goes through [`group_membership_just_in_time`](#group_membership_just_in_time).
 
 The flow:
 
@@ -268,10 +283,15 @@ The flow:
    containing either: their members are decided by a filter or by the sync connector, so approving them would hand
    control over high privilege membership to that filter or connector.
 
-   When the member is a group, the server records its nested members (direct and indirect) on the request, in the
-   operation details as `member_contents`, and shows them to the approvers. That is what is approved: the request can
-   only be executed while the group still contains exactly these entries. Adding anyone to the group (or to a group
-   nested in it) after the request was created makes the request unusable; file a new one.
+   The requester must be allowed to add members to the group by the access controls when they create the request, or it
+   is refused with HTTP 403: nobody else could execute it. A group they may not read is reported as missing, with
+   HTTP 404.
+
+   When the member is a group, it can have at most 500 nested members (direct and indirect), or the request is refused
+   with HTTP 400. The server records them on the request, in the operation details as `member_contents`, and shows them
+   to the approvers. That is what is approved: the request can only be executed while the group still contains exactly
+   these entries. Adding anyone to the group (or to a group nested in it) after the request was created makes the
+   request unusable; file a new one.
 
 4. The approvers decide, as for any request (`kubidm system approval request approve <request uuid>`).
 
@@ -306,6 +326,12 @@ state), the gate stays on, but requests filed under it can not be executed: disa
 
 Creating or enabling a policy that covers an operation type another enabled policy already covers logs a warning on the
 server, and `kubidm system approval policy create` and `enable` print it.
+
+### `group_membership_just_in_time`
+
+An approved request makes its requester a member of a high privilege group for a limited time. There is nothing to
+execute: the approval starts the membership. Approvers must also be independent of the requester, and a policy that
+covers only this operation can name the groups it decides on. See [Just-in-Time Access](just_in_time_access.md).
 
 ### Break-glass
 

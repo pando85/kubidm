@@ -1098,6 +1098,65 @@ pub trait AccessControlsTransaction<'a> {
         Ok(effective_permissions)
     }
 
+    /// Kubidm: may `ident` make a new person, by creating one or by turning another entry
+    /// into one? So may whoever can do this for a sync account: with its token they send
+    /// persons, which are then created by the server and not by them. A profile answers it for all persons at once: its target and its time
+    /// restriction are not considered, so this errs on the side of yes.
+    #[instrument(
+        level = "debug",
+        name = "access::person_create_permission_check",
+        skip_all
+    )]
+    fn person_create_permission_check(&self, ident: &Identity) -> bool {
+        if ident.is_internal() {
+            return true;
+        }
+        let memberof = ident.get_memberof();
+        self.person_create_receivers()
+            .iter()
+            .any(|receiver| match receiver {
+                AccessControlReceiver::Group(groups) => {
+                    memberof.is_some_and(|memberof| !memberof.is_disjoint(groups))
+                }
+                // Of some entry, perhaps.
+                AccessControlReceiver::EntryManager => true,
+                AccessControlReceiver::None => false,
+            })
+    }
+
+    /// Kubidm: who receives a profile that lets them make a new person, see
+    /// [Self::person_create_permission_check].
+    fn person_create_receivers(&self) -> Vec<&AccessControlReceiver> {
+        let makers: [&str; 2] = [EntryClass::Person.into(), EntryClass::SyncAccount.into()];
+        let is_person = |class: &AttrString| makers.contains(&class.as_str());
+        let create = self
+            .get_create()
+            .iter()
+            .filter(|acs| acs.classes.iter().any(is_person))
+            .map(|acs| &acs.acp.receiver);
+        let modify = self
+            .get_modify()
+            .iter()
+            .filter(|acs| acs.pres_classes.iter().any(is_person))
+            .map(|acs| &acs.acp.receiver);
+        create.chain(modify).collect()
+    }
+
+    /// Kubidm: the groups that receive a profile which lets them write one of `attrs` on
+    /// some entry. Which entries is for [Self::effective_permission_check] to say.
+    fn modify_receiver_groups(&self, attrs: &[Attribute]) -> BTreeSet<Uuid> {
+        self.get_modify()
+            .iter()
+            .filter(|acs| acs.presattrs.iter().any(|attr| attrs.contains(attr)))
+            .filter_map(|acs| match &acs.acp.receiver {
+                AccessControlReceiver::Group(groups) => Some(groups),
+                AccessControlReceiver::EntryManager | AccessControlReceiver::None => None,
+            })
+            .flatten()
+            .copied()
+            .collect()
+    }
+
     fn entry_effective_permission_check<'b>(
         &'b self,
         ident: &Identity,

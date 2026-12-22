@@ -26,7 +26,8 @@ replacing an expired grant only needs the right to add members.
 Anyone who may read the members of a group can also list its temporary memberships, including their start and end times.
 
 Temporary memberships of high privilege groups (`idm_high_privilege` and the groups that are members of it, directly or
-through nesting) are refused, even when the group was enabled before it became high privilege.
+through nesting) are refused, even when the group was enabled before it became high privilege. Use
+[just-in-time access](../access_control/just_in_time_access.md) for these: a request that someone else approves.
 
 A group can become high privilege after grants were written on it, for example when it is nested into a high privilege
 group. Its grants then do **not** make their members members of the group while it is high privilege, including grants
@@ -34,7 +35,9 @@ that were already active and grants that start later: they are listed with the s
 listed and revoked. If the group stops being high privilege, the grants that have not ended apply again.
 
 Enabling temporary memberships and setting the maximum grant duration is allowed to members of `idm_group_admins`, for
-groups that are not high privilege. The entry managers of a group can not change its maximum grant duration.
+groups that are not high privilege. The entry managers of such a group can not change its maximum grant duration. For a
+high privilege group it is the other way around: its entry managers set the maximum, which opens the group to
+just-in-time access.
 
 ## Maximum Grant Duration
 
@@ -43,6 +46,9 @@ from the later of now and `valid_from` until `valid_until`. When the group does 
 applies. Grants that would exceed the cap are rejected. A grant may also start at most that long from now, so that a
 grant can not be scheduled to begin long after the person who granted it has lost the right to do so. Setting the
 maximum on an existing group does not change the grants it already holds.
+
+The maximum can not be above 366 days, or 24 hours on a high privilege group. A higher value stored by an older version
+counts as that.
 
 Setting a maximum of 0 is rejected. Older versions accepted it, so a group may still hold a stored maximum of 0 (written
 then, or replicated from such a version): it blocks all new grants on the group until it is changed to a positive number

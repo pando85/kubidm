@@ -10,8 +10,10 @@ use time::OffsetDateTime;
 use super::{
     AuditActor, AuditDetails, AuditEvent, AuditEventType, AuditOutcome, AuditTarget, TargetKind,
 };
+use crate::idm::approval::ApprovalAuditAction;
 use crate::prelude::*;
 use crate::value::TimeBoundedMember;
+use kubidm_proto::v1::{ApprovalDecisionAction, ApprovalOperationType, ApprovalRequestState};
 
 fn rfc3339(time: OffsetDateTime) -> Option<String> {
     time.format(&Rfc3339).ok()
@@ -82,6 +84,103 @@ impl QueryServerWriteTransaction<'_> {
                 extra,
                 ..Default::default()
             });
+        self.audit_on_commit(event);
+    }
+
+    /// Kubidm: report the approval request `request` created by `ident`, with what it asks
+    /// for. The justification of a just-in-time request is free text, so it stays out of the
+    /// audit stream.
+    pub(crate) fn audit_approval_request_created(
+        &mut self,
+        ident: &Identity,
+        policy: &str,
+        request: Uuid,
+        operation_type: &ApprovalOperationType,
+        target: Uuid,
+        operation_details: &BTreeMap<String, String>,
+    ) {
+        let mut event = self
+            .audit_event(
+                AuditEventType::ApprovalAction,
+                AuditActor::from_ident(ident),
+            )
+            .with_target(entry_target(request))
+            .with_details(AuditDetails {
+                action: Some(ApprovalAuditAction::RequestCreated.as_str().to_string()),
+                policy: Some(policy.to_string()),
+                ..Default::default()
+            });
+        let extra = &mut event.details_mut().extra;
+        extra.insert("operation_type".to_string(), operation_type.to_string());
+        if *operation_type == ApprovalOperationType::GroupMembershipJustInTime {
+            extra.insert("group".to_string(), target.to_string());
+            if let Some(duration) = operation_details.get("duration_seconds") {
+                extra.insert("duration_seconds".to_string(), duration.clone());
+            }
+        }
+        self.audit_on_commit(event);
+    }
+
+    /// Kubidm: report the decision `decision` of `ident` on the approval request `request`,
+    /// which moved it to `state`.
+    pub(crate) fn audit_approval_decision(
+        &mut self,
+        ident: &Identity,
+        policy: &str,
+        request: Uuid,
+        decision: ApprovalDecisionAction,
+        state: ApprovalRequestState,
+    ) {
+        let mut event = self
+            .audit_event(
+                AuditEventType::ApprovalAction,
+                AuditActor::from_ident(ident),
+            )
+            .with_target(entry_target(request))
+            .with_details(AuditDetails {
+                action: Some(ApprovalAuditAction::DecisionSubmitted.as_str().to_string()),
+                policy: Some(policy.to_string()),
+                ..Default::default()
+            });
+        let extra = &mut event.details_mut().extra;
+        extra.insert("state".to_string(), state.to_string());
+        extra.insert("decision".to_string(), decision.to_string());
+        self.audit_on_commit(event);
+    }
+
+    /// Kubidm: report that the just-in-time membership granted by the approval request
+    /// `request` started or ended (`event_type`), by `ident` or by the server.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn audit_jit_grant(
+        &mut self,
+        event_type: AuditEventType,
+        ident: Option<&Identity>,
+        request: Uuid,
+        group: Option<Uuid>,
+        member: Option<Uuid>,
+        until: Option<OffsetDateTime>,
+        reason: Option<&str>,
+    ) {
+        let actor = self.audit_actor_of(ident);
+        let mut event = self
+            .audit_event(event_type, actor)
+            .with_target(AuditTarget {
+                kind: TargetKind::Group,
+                uuid: group,
+                name: None,
+            })
+            .with_details(AuditDetails {
+                expires_at: until,
+                ..Default::default()
+            });
+        let extra = &mut event.details_mut().extra;
+        extra.insert("approval_request".to_string(), request.to_string());
+        if let Some(member) = member {
+            extra.insert("member".to_string(), member.to_string());
+        }
+        if let Some(reason) = reason {
+            extra.insert("reason".to_string(), reason.to_string());
+        }
         self.audit_on_commit(event);
     }
 

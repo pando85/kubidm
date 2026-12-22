@@ -2328,6 +2328,7 @@ mod tests {
                     pattern: ApprovalPattern::AnyOne,
                     timeout_seconds: 3600,
                     escalation_timeout_seconds: None,
+                    target_groups: vec![],
                 },
             )
             .expect("create the policy");

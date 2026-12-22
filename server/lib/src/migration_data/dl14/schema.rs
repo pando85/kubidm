@@ -1856,6 +1856,7 @@ pub static SCHEMA_CLASS_APPROVAL_POLICY: LazyLock<SchemaClass> = LazyLock::new(|
         Attribute::BackupApprover,
         Attribute::EscalationTimeout,
         Attribute::ApprovalPolicyEnabled,
+        Attribute::ApprovalPolicyTarget,
     ],
     ..Default::default()
 });
@@ -1978,6 +1979,47 @@ pub static SCHEMA_ATTR_APPROVAL_RECORD_REQUEST: LazyLock<SchemaAttribute> =
         ..Default::default()
     });
 
+/// Kubidm: just-in-time privileged access, see `server::approval::jit`. Written when a
+/// request reaches its approval, and never extended.
+pub static SCHEMA_ATTR_APPROVAL_GRANT_UNTIL: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_APPROVAL_GRANT_UNTIL,
+        name: Attribute::ApprovalGrantUntil,
+        description: "When the membership granted by this approved request ends".to_string(),
+        indexed: true,
+        syntax: SyntaxType::DateTime,
+        ..Default::default()
+    });
+
+/// Kubidm: just-in-time privileged access, see `server::approval::jit`. Once present the
+/// request can never grant anything (again). It is an attribute of its own, that is only
+/// ever added, so that in replication an end always wins over a concurrent approval: a
+/// change of `approval_state` could be overwritten by it.
+pub static SCHEMA_ATTR_APPROVAL_GRANT_ENDED: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_APPROVAL_GRANT_ENDED,
+        name: Attribute::ApprovalGrantEnded,
+        description: "When the membership granted by this approved request was ended".to_string(),
+        indexed: true,
+        syntax: SyntaxType::DateTime,
+        ..Default::default()
+    });
+
+/// Kubidm: the groups that a just-in-time access policy is bound to, see
+/// `server::approval::jit`. Plain uuids rather than references: referential integrity
+/// would empty it when the group is deleted, and a policy that is bound to nothing covers
+/// every group.
+pub static SCHEMA_ATTR_APPROVAL_POLICY_TARGET: LazyLock<SchemaAttribute> =
+    LazyLock::new(|| SchemaAttribute {
+        uuid: UUID_SCHEMA_ATTR_APPROVAL_POLICY_TARGET,
+        name: Attribute::ApprovalPolicyTarget,
+        description: "The uuids of the only groups this just-in-time access policy covers"
+            .to_string(),
+        multivalue: true,
+        syntax: SyntaxType::UuidN,
+        ..Default::default()
+    });
+
 pub static SCHEMA_CLASS_APPROVAL_REQUEST: LazyLock<SchemaClass> = LazyLock::new(|| SchemaClass {
     uuid: UUID_SCHEMA_CLASS_APPROVAL_REQUEST,
     name: EntryClass::ApprovalRequest.into(),
@@ -1997,6 +2039,9 @@ pub static SCHEMA_CLASS_APPROVAL_REQUEST: LazyLock<SchemaClass> = LazyLock::new(
         Attribute::ApprovalEscalationLevel,
         Attribute::ApprovalExpires,
         Attribute::ApprovalOperationDetails,
+        // Just-in-time privileged access.
+        Attribute::ApprovalGrantUntil,
+        Attribute::ApprovalGrantEnded,
     ],
     ..Default::default()
 });

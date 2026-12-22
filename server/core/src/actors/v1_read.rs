@@ -1753,4 +1753,51 @@ impl QueryServerReadV1 {
             .qs_read
             .approval_request_get(&ident, request_uuid)
     }
+
+    #[instrument(
+        level = "info",
+        name = "jit_access_list",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub async fn handle_jit_access_list(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+    ) -> Result<Vec<kubidm_proto::v1::JitAccess>, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .map_err(|e| {
+                error!(?e, "Invalid identity");
+                e
+            })?;
+
+        idms_prox_read.qs_read.jit_access_list(&ident)
+    }
+
+    #[instrument(
+        level = "info",
+        name = "jit_access_get",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub async fn handle_jit_access_get(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        request: Uuid,
+        eventid: Uuid,
+    ) -> Result<kubidm_proto::v1::JitAccess, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .map_err(|e| {
+                error!(?e, "Invalid identity");
+                e
+            })?;
+
+        idms_prox_read.qs_read.jit_access_get(&ident, request)
+    }
 }

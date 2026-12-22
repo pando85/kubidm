@@ -2135,6 +2135,60 @@ impl QueryServerWriteV1 {
 
     #[instrument(
         level = "info",
+        name = "jit_access_request",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub async fn handle_jit_access_request(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        request: kubidm_proto::v1::JitAccessRequestCreate,
+        eventid: Uuid,
+    ) -> Result<kubidm_proto::v1::JitAccess, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .map_err(|e| {
+                error!(?e, "Invalid identity");
+                e
+            })?;
+
+        idms_prox_write
+            .qs_write
+            .jit_access_request(&ident, &request, ct)
+            .and_then(|access| idms_prox_write.commit().map(|_| access))
+    }
+
+    #[instrument(
+        level = "info",
+        name = "jit_access_revoke",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub async fn handle_jit_access_revoke(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        request: Uuid,
+        eventid: Uuid,
+    ) -> Result<(), OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .map_err(|e| {
+                error!(?e, "Invalid identity");
+                e
+            })?;
+
+        idms_prox_write
+            .qs_write
+            .jit_access_revoke(&ident, request)
+            .and_then(|_| idms_prox_write.commit())
+    }
+
+    #[instrument(
+        level = "info",
         name = "delegation_grant",
         skip_all,
         fields(uuid = ?eventid)

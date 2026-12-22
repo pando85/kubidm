@@ -104,9 +104,12 @@ impl QueryServerWriteTransaction<'_> {
     #[instrument(level = "debug", skip_all)]
     /// Recompute memberof for time bounded members whose grant has expired or become
     /// active since memberof was last applied. Returns the number of members updated,
-    /// so that the caller only needs to commit when this is non-zero.
+    /// so that the caller only needs to commit when this is non-zero. Also ends the
+    /// just-in-time memberships whose time is up, and counts them.
     pub fn refresh_time_bounded_memberships(&mut self) -> Result<usize, OperationError> {
+        let ended = self.jit_finalise()?;
         crate::plugins::memberof::refresh_time_bounded_memberships(self)
+            .map(|refreshed| refreshed + ended)
     }
 
     #[instrument(level = "debug", skip_all)]

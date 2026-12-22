@@ -79,6 +79,7 @@ A run shows each member for what it is:
 - a **nested group** is one member. Removing it removes everyone who is a member only through it. Review the nested
   group itself to decide on its members one by one;
 - a **time-bounded** member shows when the membership ends. Removing it revokes the grant;
+- who holds the group through [just-in-time access](just_in_time_access.md) is not shown, as they leave on their own;
 - a member **by rule** of a dynamic group can not be removed: change the rule. The same goes for the members of a group
   that is synchronised from another directory: remove them there;
 - **also through** names the nested groups that make someone a member as well as the direct membership.
@@ -88,13 +89,13 @@ A run shows each member for what it is:
 The outcome is applied by the server about five minutes after the deadline, not when a reviewer decides. Each member
 gets one outcome:
 
-| outcome        | meaning                                                                                   |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| `kept`         | decided to keep, or undecided and the review keeps undecided members                      |
-| `removed`      | no longer a member                                                                        |
-| `still_member` | the direct membership was removed, but a nested group or a rule still makes them a member |
-| `already_gone` | was no longer a direct member                                                             |
-| `not_removed`  | should have been removed, but was not. The run says why                                   |
+| outcome        | meaning                                                                                      |
+| -------------- | -------------------------------------------------------------------------------------------- |
+| `kept`         | decided to keep, or undecided and the review keeps undecided members                         |
+| `removed`      | no longer a member                                                                           |
+| `still_member` | the direct membership was removed, but a nested group, a rule or just-in-time access remains |
+| `already_gone` | was no longer a direct member                                                                |
+| `not_removed`  | should have been removed, but was not. The run says why                                      |
 
 A member that should be removed is not when:
 

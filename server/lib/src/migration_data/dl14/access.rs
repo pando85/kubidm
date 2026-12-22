@@ -2267,6 +2267,42 @@ pub static IDM_ACP_GROUP_TIME_BOUNDED_MANAGE: LazyLock<BuiltinAcp> = LazyLock::n
 }
 });
 
+/// Kubidm: let the entry managers of a high privilege group set the maximum duration of
+/// just-in-time access to it (see `server::approval::jit`), which also allows requesting
+/// it. They already decide who its permanent members are. This never allows direct
+/// time-bounded grants, which are refused on high privilege groups. Installed by Kubidm
+/// extension level 7.
+pub static IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE: LazyLock<BuiltinAcp> = LazyLock::new(|| {
+    BuiltinAcp {
+    classes: vec![
+        EntryClass::Object,
+        EntryClass::AccessControlProfile,
+        EntryClass::AccessControlModify,
+        EntryClass::AccessControlSearch,
+    ],
+    name: "idm_acp_hp_group_max_grant_manage",
+    uuid: UUID_IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE,
+    description: "Builtin IDM Control for setting the maximum duration of just-in-time access to high privilege groups",
+    receiver: BuiltinAcpReceiver::EntryManager,
+    target: BuiltinAcpTarget::Filter(ProtoFilter::And(vec![
+        match_class_filter!(EntryClass::Group),
+        FILTER_HP.clone(),
+        FILTER_ANDNOT_TOMBSTONE_OR_RECYCLED.clone(),
+    ])),
+    search_attrs: vec![
+        Attribute::Class,
+        Attribute::Name,
+        Attribute::Uuid,
+        Attribute::Spn,
+        Attribute::MaxGrantDuration,
+    ],
+    modify_present_attrs: vec![Attribute::Class, Attribute::MaxGrantDuration],
+    modify_removed_attrs: vec![Attribute::Class, Attribute::MaxGrantDuration],
+    modify_classes: vec![EntryClass::TimeBoundedGrant],
+    ..Default::default()
+}
+});
+
 /// Kubidm: let the OAuth2 administrators manage the per-client sign-in policies
 /// (`idm::signin_policy`). Installed by Kubidm extension level 4.
 pub static IDM_ACP_SIGN_IN_POLICY_MANAGE: LazyLock<BuiltinAcp> = LazyLock::new(|| BuiltinAcp {

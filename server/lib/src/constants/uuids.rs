@@ -579,6 +579,13 @@ pub const UUID_SCHEMA_CLASS_ACCESS_REVIEW_DECISION: Uuid =
 pub const UUID_SCHEMA_CLASS_ACCESS_REVIEW_CHANGE: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b5500ab");
 pub const UUID_IDM_ACCESS_REVIEW_ADMINS: Uuid = uuid!("00000000-0000-0000-0000-00004b5500aa");
+// Kubidm: just-in-time privileged access (`server::approval::jit`, extension level 7).
+pub const UUID_SCHEMA_ATTR_APPROVAL_GRANT_UNTIL: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b55004a");
+pub const UUID_SCHEMA_ATTR_APPROVAL_GRANT_ENDED: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b55004b");
+pub const UUID_SCHEMA_ATTR_APPROVAL_POLICY_TARGET: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b55004d");
 // Per-OAuth2-client sign-in policies (`idm::signin_policy`).
 pub const UUID_SCHEMA_ATTR_SIGN_IN_POLICY_CLIENT: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b550040");
@@ -747,6 +754,8 @@ pub const UUID_IDM_ACP_GROUP_TIME_BOUNDED_MANAGE: Uuid =
 pub const UUID_IDM_ACP_DELEGATED_ROLE_READ: Uuid = uuid!("00000000-0000-0000-0000-ffffff4b553c");
 pub const UUID_IDM_ACP_SIGN_IN_POLICY_MANAGE: Uuid = uuid!("00000000-0000-0000-0000-ffffff4b5547");
 pub const UUID_IDM_ACP_DYNGROUP_MANAGE: Uuid = uuid!("00000000-0000-0000-0000-ffffff4b5549");
+pub const UUID_IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE: Uuid =
+    uuid!("00000000-0000-0000-0000-ffffff4b554c");
 
 pub const UUID_IDM_ACP_SELF_DISPLAY_NAME_WRITE: Uuid =
     uuid!("00000000-0000-0000-0000-ffffff000088");

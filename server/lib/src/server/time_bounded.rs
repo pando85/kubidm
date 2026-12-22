@@ -33,9 +33,9 @@
 //!
 //! Grants on high privilege groups (`idm_high_privilege` itself and its direct or nested
 //! members) are refused. Grants are written internally, so they would bypass the approval
-//! gate on high privilege membership (`plugins::approval_gate`), and they are not routed
-//! through approval requests: adding such a member permanently goes through
-//! `approval_request_execute` when the gate is enabled. Grants written before a group
+//! gate on high privilege membership (`plugins::approval_gate`). Temporary membership of
+//! such a group only exists as an approved request (`server::approval::jit`), and adding a
+//! member permanently goes through `approval_request_execute` when the gate is enabled. Grants written before a group
 //! became high privilege grant nothing while it is (see `plugins::memberof`); they are
 //! listed as [`TimeBoundedMemberGrantState::Suppressed`] and can be revoked.
 //!
@@ -52,6 +52,7 @@
 //! such a cap always did, since no window fits in 0 seconds. Grants that already exist on
 //! the group are left as they are, and can be revoked.
 
+use crate::plugins::max_grant_duration::MAX_GRANT_DURATION_SECS;
 use crate::plugins::memberof::time_bounded_grants_suppressed;
 use crate::prelude::*;
 use crate::server::access::{Access, AccessControlsTransaction};
@@ -195,8 +196,8 @@ impl QueryServerReadTransaction<'_> {
         list_time_bounded_members(self, ident, group, OffsetDateTime::UNIX_EPOCH + ct)
     }
 
-    /// Kubidm: whether a time-bounded grant started or expired at or before `ct` without
-    /// memberof reflecting it yet, so that
+    /// Kubidm: whether a time-bounded grant started or expired, or a just-in-time membership
+    /// ended, at or before `ct` without memberof reflecting it yet, so that
     /// [`QueryServerWriteTransaction::refresh_time_bounded_memberships`] has work to do.
     ///
     /// This only reads, so the server can poll it every second and open a write
@@ -205,8 +206,13 @@ impl QueryServerReadTransaction<'_> {
     /// at about a second, instead of the purge interval.
     #[instrument(level = "trace", skip_all)]
     pub fn time_bounded_refresh_needed(&mut self, ct: Duration) -> Result<bool, OperationError> {
-        crate::plugins::memberof::stale_time_bounded_members(self, OffsetDateTime::UNIX_EPOCH + ct)
-            .map(|stale| !stale.members.is_empty())
+        let now = OffsetDateTime::UNIX_EPOCH + ct;
+        Ok(
+            crate::server::approval::jit::jit_finalise_needed(self, now)?
+                || !crate::plugins::memberof::stale_time_bounded_members(self, now)?
+                    .members
+                    .is_empty(),
+        )
     }
 }
 
@@ -321,7 +327,8 @@ impl QueryServerWriteTransaction<'_> {
 
         let max_secs = entry
             .get_ava_single_uint32(Attribute::MaxGrantDuration)
-            .unwrap_or(DEFAULT_MAX_GRANT_DURATION_SECS);
+            .unwrap_or(DEFAULT_MAX_GRANT_DURATION_SECS)
+            .min(MAX_GRANT_DURATION_SECS);
         // A stored cap of 0 (accepted by released versions) allows no grant, see the module
         // documentation.
         if max_secs == 0 {

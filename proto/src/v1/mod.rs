@@ -14,13 +14,16 @@ use uuid::Uuid;
 
 mod auth;
 mod delegation;
+mod jit_access;
 mod message;
 // Kubidm: time-bounded group membership.
 mod access_review;
 mod time_bounded;
 mod unix;
 
-pub use self::{access_review::*, auth::*, delegation::*, message::*, time_bounded::*, unix::*};
+pub use self::{
+    access_review::*, auth::*, delegation::*, jit_access::*, message::*, time_bounded::*, unix::*,
+};
 
 /// The type of Account in use.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, ToSchema)]
@@ -242,6 +245,8 @@ pub enum ApprovalOperationType {
     OAuth2ClientModify,
     ApplicationModify,
     GroupMembershipHighPrivilege,
+    /// Temporary membership of a high privilege group, see `JitAccessRequestCreate`.
+    GroupMembershipJustInTime,
 }
 
 impl fmt::Display for ApprovalOperationType {
@@ -271,6 +276,7 @@ impl ApprovalOperationType {
             ApprovalOperationType::GroupMembershipHighPrivilege => {
                 "group_membership_high_privilege"
             }
+            ApprovalOperationType::GroupMembershipJustInTime => "group_membership_just_in_time",
         }
     }
 }
@@ -299,6 +305,7 @@ impl std::str::FromStr for ApprovalOperationType {
             "group_membership_high_privilege" => {
                 Ok(ApprovalOperationType::GroupMembershipHighPrivilege)
             }
+            "group_membership_just_in_time" => Ok(ApprovalOperationType::GroupMembershipJustInTime),
             _ => Err("invalid approval operation type"),
         }
     }
@@ -452,6 +459,13 @@ pub struct ApprovalPolicy {
     pub timeout_seconds: u32,
     pub escalation_timeout_seconds: Option<u32>,
     pub enabled: bool,
+    /// The groups that this policy covers for just-in-time access. Empty: every group that
+    /// no other policy names. Only for a policy that covers nothing else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_groups: Vec<Uuid>,
+    /// What the server finds wrong with the policy as things are now, as text for people.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -464,6 +478,10 @@ pub struct ApprovalPolicyCreateRequest {
     pub pattern: ApprovalPattern,
     pub timeout_seconds: u32,
     pub escalation_timeout_seconds: Option<u32>,
+    /// The groups that this policy covers for just-in-time access. Empty: every group that
+    /// no other policy names. Only for a policy that covers nothing else.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_groups: Vec<Uuid>,
 }
 
 /// Create an approval request. The requester is the calling identity.
@@ -591,6 +609,7 @@ mod tests {
             ApprovalOperationType::OAuth2ClientModify,
             ApprovalOperationType::ApplicationModify,
             ApprovalOperationType::GroupMembershipHighPrivilege,
+            ApprovalOperationType::GroupMembershipJustInTime,
         ];
         for variant in variants {
             let restored = round_trip(&variant);
@@ -802,6 +821,8 @@ mod tests {
             timeout_seconds: 3600,
             escalation_timeout_seconds: Some(1800),
             enabled: true,
+            target_groups: vec![],
+            warnings: vec![],
         };
         let restored = round_trip(&original);
         assert_eq!(restored.uuid, original.uuid);
@@ -830,6 +851,7 @@ mod tests {
             pattern: ApprovalPattern::All,
             timeout_seconds: 7200,
             escalation_timeout_seconds: None,
+            target_groups: vec![],
         };
         let restored = round_trip(&original);
         assert_eq!(restored.name, original.name);

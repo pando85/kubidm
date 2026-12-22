@@ -22,8 +22,10 @@
 //! on purpose, failing closed: a revived policy would bring back who approves under it
 //! without going through `approval_policy_create`. Create a new policy instead.
 //!
-//! Replication does not run these hooks, so replicated records and requests are applied.
+//! Replication does not run these hooks, so replicated records and requests are applied. It
+//! only runs the one that reports just-in-time memberships which another server ended.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::event::{CreateEvent, DeleteEvent, ModifyEvent};
@@ -119,5 +121,22 @@ impl Plugin for ApprovalProtect {
         de: &DeleteEvent,
     ) -> Result<(), OperationError> {
         Self::check(&de.ident, "delete", cand.iter())
+    }
+
+    #[instrument(
+        level = "debug",
+        name = "approval_protect_post_repl_incremental",
+        skip_all
+    )]
+    fn post_repl_incremental(
+        qs: &mut QueryServerWriteTransaction,
+        pre_cand: &[Arc<EntrySealedCommitted>],
+        cand: &[EntrySealedCommitted],
+        _conflict_uuids: &BTreeSet<Uuid>,
+    ) -> Result<(), OperationError> {
+        for (pre, post) in pre_cand.iter().zip(cand) {
+            qs.jit_audit_replicated_end(pre, Some(post));
+        }
+        Ok(())
     }
 }

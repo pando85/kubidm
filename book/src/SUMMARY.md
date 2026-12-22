@@ -61,6 +61,7 @@
 - [Access Control](access_control/intro.md)
   - [Approval Workflows](access_control/approvals.md)
   - [Access Reviews](access_control/access_reviews.md)
+  - [Just-in-Time Access](access_control/just_in_time_access.md)
   - [Delegated Administration](access_control/delegation.md)
 
 - [Service Integrations](integrations/readme.md)
@@ -118,6 +119,7 @@
   - [Cryptography Key Domains (2024)](developers/designs/cryptography_key_domains.md)
   - [Domain Join - Machine Accounts](developers/designs/domain_join_machine_accounts.md)
   - [Elevated Priv Mode](developers/designs/elevated_priv_mode.md)
+  - [Just-in-Time Access (2026)](developers/designs/just_in_time_access.md)
   - [Node Drain, Replication Fences, and Maintenance Control Plane](developers/designs/node_drain_replication_fences_maintenance.md)
   - [OAuth2 Device Flow](developers/designs/oauth2_device_flow.md)
   - [OAuth2 Refresh Tokens](developers/designs/oauth2_refresh_tokens.md)

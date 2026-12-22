@@ -21,6 +21,10 @@ use crate::{
     plugins::Plugin,
     prelude::*,
     schema::SchemaTransaction,
+    server::approval::jit::{
+        jit_affected_members, jit_entry_ended, jit_entry_grant, jit_granted_groups,
+        jit_live_members, jit_members_by_group,
+    },
     value::{PartialValue, TimeBoundedMember},
 };
 use time::OffsetDateTime;
@@ -31,7 +35,7 @@ pub struct MemberOf;
 /// differences between when memberof was applied and when verify runs.
 const TIME_BOUNDED_VERIFY_GRACE: u64 = PURGE_FREQUENCY;
 
-fn has_time_bounded_member_attr<'a, T: QueryServerTransaction<'a>>(qs: &T) -> bool {
+fn has_time_bounded_member_attr<'a, T: QueryServerTransactionPrivate<'a>>(qs: &T) -> bool {
     qs.get_schema()
         .get_attributes()
         .contains_key(&Attribute::TimeBoundedMemberAttr)
@@ -221,6 +225,8 @@ fn do_group_memberof(
 fn do_leaf_memberof(
     qs: &mut QueryServerWriteTransaction,
     all_affected_uuids: BTreeSet<Uuid>,
+    // Kubidm: the just-in-time members of each group, who are never groups themselves.
+    jit_members: &BTreeMap<Uuid, BTreeSet<Uuid>>,
 ) -> Result<(), OperationError> {
     trace!("---");
 
@@ -270,6 +276,15 @@ fn do_leaf_memberof(
                 Attribute::TimeBoundedMemberAttr,
                 PartialValue::TimeBoundedMember(uuid),
             ));
+        }
+    }
+
+    for (group, members) in jit_members {
+        if members
+            .iter()
+            .any(|member| leaf_entries.contains_key(member))
+        {
+            groups_or.push(f_eq(Attribute::Uuid, PartialValue::Uuid(*group)));
         }
     }
 
@@ -330,6 +345,7 @@ fn do_leaf_memberof(
             .flat_map(|set| set.iter())
             .chain(dynmember_ref.iter().flat_map(|set| set.iter()))
             .chain(time_bounded_valid_members.iter())
+            .chain(jit_members.get(&group_uuid).into_iter().flatten())
             .copied();
 
         for dir_member in dir_members {
@@ -446,6 +462,10 @@ fn apply_memberof(
     // changing.
     let mut all_affected_uuids: BTreeSet<_> = affected_uuids.iter().copied().collect();
 
+    // Kubidm: just-in-time memberships exist on approval requests, not on the groups.
+    let now = qs.get_curtime_odt();
+    let jit_members = jit_members_by_group(qs, now)?;
+
     // While there are still affected uuids.
     while !affected_uuids.is_empty() {
         trace!(?affected_uuids);
@@ -531,6 +551,7 @@ fn apply_memberof(
                 // so we include every grant here.
                 affected_uuids.extend(time_bounded_member_uuids(&pre));
                 affected_uuids.extend(time_bounded_member_uuids(&tgte));
+                affected_uuids.extend(jit_members.get(&guuid).into_iter().flatten());
 
                 // push the entries to pre/cand
                 changes.push((pre, tgte));
@@ -567,7 +588,29 @@ fn apply_memberof(
     }
 
     // ALL GROUP MOS + DMOS ARE NOW STABLE. We can update oul leaf entries as required.
-    do_leaf_memberof(qs, all_affected_uuids)
+    do_leaf_memberof(qs, all_affected_uuids, &jit_members)
+}
+
+/// Kubidm: for each candidate, the groups that were granted to it just in time and that
+/// do not list it in member or dynmember.
+fn jit_only_memberships(
+    qs: &mut QueryServerWriteTransaction,
+    cand: &[EntryInvalidCommitted],
+) -> Result<BTreeMap<Uuid, BTreeSet<Uuid>>, OperationError> {
+    let cand_uuids: BTreeSet<Uuid> = cand.iter().filter_map(|e| e.get_uuid()).collect();
+    let mut granted = jit_granted_groups(qs, &cand_uuids)?;
+    for (member, groups) in granted.iter_mut() {
+        let permanent: BTreeSet<Uuid> = qs
+            .internal_search(filter!(f_or!([
+                f_eq(Attribute::Member, PartialValue::Refer(*member)),
+                f_eq(Attribute::DynMember, PartialValue::Refer(*member))
+            ])))?
+            .iter()
+            .map(|group| group.get_uuid())
+            .collect();
+        groups.retain(|group| !permanent.contains(group));
+    }
+    Ok(granted)
 }
 
 /// For each candidate, the groups where it is a member *only* through a time bounded
@@ -670,7 +713,7 @@ pub(crate) struct StaleTimeBoundedMembers {
 /// [`refresh_time_bounded_memberships`] would recompute. This only reads, so that a read
 /// transaction can cheaply find out whether a refresh is needed: see
 /// [`QueryServerReadTransaction::time_bounded_refresh_needed`].
-pub(crate) fn stale_time_bounded_members<'a, T: QueryServerTransaction<'a>>(
+pub(crate) fn stale_time_bounded_members<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     now: OffsetDateTime,
 ) -> Result<StaleTimeBoundedMembers, OperationError> {
@@ -724,6 +767,18 @@ pub(crate) fn stale_time_bounded_members<'a, T: QueryServerTransaction<'a>>(
                 .entry(grant.uuid)
                 .or_default()
                 .insert(group_uuid, is_member);
+        }
+    }
+
+    // Kubidm: a just-in-time membership decides, whatever a grant of the same member on the
+    // same group (written before it became high privilege) says.
+    for (group_uuid, members) in jit_members_by_group(qs, now)? {
+        for member_uuid in members {
+            decided_by_grant.remove(&(member_uuid, group_uuid));
+            expected
+                .entry(member_uuid)
+                .or_default()
+                .insert(group_uuid, true);
         }
     }
 
@@ -875,7 +930,11 @@ impl Plugin for MemberOf {
         // Revive restores recycled direct memberships as permanent members, so any
         // membership that only exists due to a time bounded grant must not be recorded,
         // else a revive would turn a temporary grant into a permanent membership.
-        let time_bounded_only = time_bounded_only_memberships(qs, cand)?;
+        let mut time_bounded_only = time_bounded_only_memberships(qs, cand)?;
+        // Kubidm: the same goes for just-in-time memberships.
+        for (member, groups) in jit_only_memberships(qs, cand)? {
+            time_bounded_only.entry(member).or_default().extend(groups);
+        }
 
         for entry in cand.iter_mut() {
             if let Some(mut direct_mo_vs) = entry.pop_ava(Attribute::DirectMemberOf) {
@@ -907,6 +966,17 @@ impl Plugin for MemberOf {
         cand: &[Entry<EntrySealed, EntryCommitted>],
         _de: &DeleteEvent,
     ) -> Result<(), OperationError> {
+        // Kubidm: deleting an approval request, decision or policy can end a just-in-time
+        // membership. So does deleting its group, which referential integrity has already
+        // removed from the request, so check them all.
+        let mut jit_affected = jit_affected_members(qs, cand.iter())?;
+        if cand
+            .iter()
+            .any(|e| e.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
+        {
+            jit_affected.extend(jit_live_members(qs)?);
+        }
+
         let affected_uuids = cand
             .iter()
             .filter_map(|e| {
@@ -939,6 +1009,7 @@ impl Plugin for MemberOf {
                     })
                     .flatten(),
             )
+            .chain(jit_affected)
             .collect();
 
         apply_memberof(qs, affected_uuids)
@@ -984,6 +1055,20 @@ impl Plugin for MemberOf {
 
         // Memberships that may be present or absent.
         let mut time_bounded_membership_map: BTreeMap<Uuid, BTreeSet<Uuid>> = Default::default();
+
+        // Kubidm: a just-in-time membership that was not ended may be reflected or not, like
+        // a time bounded grant that ended.
+        for entry in all_cand.iter() {
+            if jit_entry_ended(entry) {
+                continue;
+            }
+            if let Some((group_uuid, member_uuid)) = jit_entry_grant(entry) {
+                time_bounded_membership_map
+                    .entry(member_uuid)
+                    .or_default()
+                    .insert(group_uuid);
+            }
+        }
 
         let pv_class: PartialValue = EntryClass::Group.into();
 
@@ -1135,6 +1220,7 @@ impl MemberOf {
         ident: &Identity,
     ) -> Result<(), OperationError> {
         let dyngroup_change = super::dyngroup::DynGroup::post_create(qs, cand, ident)?;
+        let jit_affected = jit_affected_members(qs, cand.iter())?;
 
         let affected_uuids = cand
             .iter()
@@ -1162,6 +1248,7 @@ impl MemberOf {
                     })
                     .flatten(),
             )
+            .chain(jit_affected)
             .collect();
 
         apply_memberof(qs, affected_uuids)
@@ -1182,10 +1269,17 @@ impl MemberOf {
             force_dyngroup_cand_update,
         )?;
 
+        // Kubidm: the change can start or end just-in-time memberships.
+        let jit_affected = jit_affected_members(
+            qs,
+            pre_cand.iter().map(|pre| pre.as_ref()).chain(cand.iter()),
+        )?;
+
         let mut affected_uuids: BTreeSet<_> = cand
             .iter()
             .map(|post| post.get_uuid())
             .chain(dyngroup_change)
+            .chain(jit_affected)
             .collect();
 
         for (pre, post) in pre_cand.iter().zip(cand.iter()).filter(|(pre, post)| {

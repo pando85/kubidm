@@ -1,0 +1,502 @@
+//! Kubidm: just-in-time privileged access (`server::approval::jit`) across replicas.
+
+use super::{repl_incremental, repl_initialise};
+use crate::audit::{AuditEventType, AuditReceiver};
+use crate::prelude::*;
+use kubidm_proto::v1::{
+    ApprovalDecisionAction, ApprovalDecisionRequest, ApprovalOperationType, ApprovalPattern,
+    ApprovalPolicyCreateRequest, ApprovalRequestState, JitAccessRequestCreate, JitAccessStatus,
+};
+use std::time::Duration;
+
+struct Fixture {
+    ct: Duration,
+    requester: Uuid,
+    approver_a: Uuid,
+    approver_b: Uuid,
+    group: Uuid,
+    /// Pending on both replicas, for 1800 seconds.
+    request: Uuid,
+}
+
+async fn replicate(from: &QueryServer, to: &QueryServer, ct: Duration) {
+    let mut from_txn = from.read().await.unwrap();
+    let mut to_txn = to.write(ct).await.unwrap();
+    repl_incremental(&mut from_txn, &mut to_txn);
+    to_txn.commit().expect("commit");
+}
+
+/// Replicate both ways, starting with `a` to `b`, then once more so both have settled.
+async fn converge(a: &QueryServer, b: &QueryServer, ct: Duration) {
+    replicate(a, b, ct).await;
+    replicate(b, a, ct).await;
+    refresh(a, ct).await;
+    refresh(b, ct).await;
+    replicate(a, b, ct).await;
+    replicate(b, a, ct).await;
+}
+
+async fn refresh(server: &QueryServer, ct: Duration) {
+    let mut txn = server.write(ct).await.unwrap();
+    txn.approval_sweep().expect("sweep");
+    txn.refresh_time_bounded_memberships().expect("refresh");
+    txn.commit().expect("commit");
+}
+
+fn ident(txn: &mut QueryServerWriteTransaction<'_>, uuid: Uuid) -> Identity {
+    Identity::from_impersonate_entry_readwrite(txn.internal_search_uuid(uuid).unwrap())
+}
+
+async fn setup(a: &QueryServer, b: &QueryServer, pattern: ApprovalPattern) -> Fixture {
+    let ct = duration_from_epoch_now();
+    let mut a_txn = a.write(ct).await.unwrap();
+    let mut b_txn = b.read().await.unwrap();
+    repl_initialise(&mut b_txn, &mut a_txn)
+        .and_then(|_| a_txn.commit())
+        .expect("initialise");
+    drop(b_txn);
+
+    let requester = Uuid::new_v4();
+    let approver_a = Uuid::new_v4();
+    let approver_b = Uuid::new_v4();
+    let group = Uuid::new_v4();
+    let mut txn = a.write(ct).await.unwrap();
+    for (uuid, name) in [
+        (requester, "requester"),
+        (approver_a, "approver_a"),
+        (approver_b, "approver_b"),
+    ] {
+        txn.internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (Attribute::Class, EntryClass::Person.to_value()),
+            (Attribute::Name, Value::new_iname(name)),
+            (Attribute::DisplayName, Value::new_utf8s(name)),
+            (Attribute::Uuid, Value::Uuid(uuid))
+        )])
+        .expect("person");
+    }
+    txn.internal_create(vec![entry_init!(
+        (Attribute::Class, EntryClass::Object.to_value()),
+        (Attribute::Class, EntryClass::Group.to_value()),
+        (Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+        (Attribute::Name, Value::new_iname("jit_group")),
+        (Attribute::Uuid, Value::Uuid(group)),
+        (Attribute::MaxGrantDuration, Value::Uint32(3600))
+    )])
+    .expect("group");
+    txn.internal_modify_uuid(
+        UUID_IDM_HIGH_PRIVILEGE,
+        &ModifyList::new_list(
+            [approver_a, approver_b, group]
+                .into_iter()
+                .map(|uuid| Modify::Present(Attribute::Member, Value::ReferN(uuid)))
+                .collect(),
+        ),
+    )
+    .expect("high privilege");
+    let admin = ident(&mut txn, UUID_IDM_ADMIN);
+    txn.approval_policy_create(
+        &admin,
+        &ApprovalPolicyCreateRequest {
+            name: "jit".to_string(),
+            description: None,
+            operation_types: vec![ApprovalOperationType::GroupMembershipJustInTime],
+            approvers: vec![approver_a, approver_b],
+            backup_approvers: vec![],
+            pattern,
+            timeout_seconds: 600,
+            escalation_timeout_seconds: None,
+            target_groups: vec![],
+        },
+    )
+    .expect("policy");
+    let who = ident(&mut txn, requester);
+    let request = txn
+        .jit_access_request(
+            &who,
+            &JitAccessRequestCreate {
+                group: "jit_group".to_string(),
+                duration_seconds: 1800,
+                justification: "why".to_string(),
+            },
+            ct,
+        )
+        .expect("request")
+        .uuid;
+    txn.commit().expect("commit");
+    replicate(a, b, ct).await;
+    Fixture {
+        ct,
+        requester,
+        approver_a,
+        approver_b,
+        group,
+        request,
+    }
+}
+
+async fn decide(
+    server: &QueryServer,
+    f: &Fixture,
+    who: Uuid,
+    action: ApprovalDecisionAction,
+    ct: Duration,
+) {
+    let mut txn = server.write(ct).await.unwrap();
+    let who = ident(&mut txn, who);
+    txn.approval_request_decision(
+        &who,
+        f.request,
+        ApprovalDecisionRequest {
+            action,
+            comment: None,
+        },
+        ct,
+    )
+    .expect("decision");
+    txn.commit().expect("commit");
+}
+
+async fn is_member(server: &QueryServer, f: &Fixture) -> bool {
+    let mut txn = server.read().await.unwrap();
+    txn.internal_search_uuid(f.requester)
+        .unwrap()
+        .attribute_equality(Attribute::MemberOf, &PartialValue::Refer(f.group))
+}
+
+async fn status(server: &QueryServer, f: &Fixture, ct: Duration) -> JitAccessStatus {
+    let mut txn = server.write(ct).await.unwrap();
+    let requester = ident(&mut txn, f.requester);
+    drop(txn);
+    let mut txn = server.read().await.unwrap();
+    txn.jit_access_get(&requester, f.request).unwrap().status
+}
+
+/// Approved on A: B grants the membership once it hears of it, and each ends it by its own
+/// clock while they are partitioned.
+#[qs_pair_test]
+async fn test_repl_jit_expiry_while_partitioned(server_a: &QueryServer, server_b: &QueryServer) {
+    let f = setup(server_a, server_b, ApprovalPattern::AnyOne).await;
+    decide(
+        server_a,
+        &f,
+        f.approver_a,
+        ApprovalDecisionAction::Approve,
+        f.ct,
+    )
+    .await;
+    assert!(is_member(server_a, &f).await);
+    assert!(!is_member(server_b, &f).await);
+    replicate(server_a, server_b, f.ct).await;
+    assert!(is_member(server_b, &f).await);
+
+    let end = f.ct + Duration::from_secs(1800);
+    refresh(server_b, end - Duration::from_secs(1)).await;
+    assert!(is_member(server_b, &f).await);
+    refresh(server_b, end).await;
+    assert!(!is_member(server_b, &f).await);
+    // A has not heard anything, and ends it too.
+    assert!(is_member(server_a, &f).await);
+    refresh(server_a, end).await;
+    assert!(!is_member(server_a, &f).await);
+
+    converge(server_a, server_b, end + Duration::from_secs(1)).await;
+    for server in [server_a, server_b] {
+        assert!(!is_member(server, &f).await);
+        assert_eq!(
+            status(server, &f, end + Duration::from_secs(2)).await,
+            JitAccessStatus::Ended
+        );
+    }
+}
+
+/// Revoked on B while A keeps writing to the request's member: the revocation wins.
+#[qs_pair_test]
+async fn test_repl_jit_revoke_on_other_replica(server_a: &QueryServer, server_b: &QueryServer) {
+    let f = setup(server_a, server_b, ApprovalPattern::AnyOne).await;
+    decide(
+        server_a,
+        &f,
+        f.approver_a,
+        ApprovalDecisionAction::Approve,
+        f.ct,
+    )
+    .await;
+    replicate(server_a, server_b, f.ct).await;
+
+    let ct = f.ct + Duration::from_secs(60);
+    let mut txn = server_b.write(ct).await.unwrap();
+    let who = ident(&mut txn, f.requester);
+    txn.jit_access_revoke(&who, f.request).expect("revoke");
+    txn.commit().expect("commit");
+    assert!(!is_member(server_b, &f).await);
+    assert!(is_member(server_a, &f).await);
+
+    replicate(server_b, server_a, ct).await;
+    assert!(!is_member(server_a, &f).await);
+    converge(server_a, server_b, ct + Duration::from_secs(1)).await;
+    for server in [server_a, server_b] {
+        assert!(!is_member(server, &f).await);
+        assert_eq!(
+            status(server, &f, ct + Duration::from_secs(2)).await,
+            JitAccessStatus::Revoked
+        );
+    }
+}
+
+/// Cancelled on B, then approved on A before it heard: the approval is the later write of
+/// the request's state, and still grants nothing once they have replicated.
+#[qs_pair_test]
+async fn test_repl_jit_cancel_beats_later_approval(server_a: &QueryServer, server_b: &QueryServer) {
+    let f = setup(server_a, server_b, ApprovalPattern::AnyOne).await;
+    let ct = f.ct + Duration::from_secs(10);
+    let mut txn = server_b.write(ct).await.unwrap();
+    let who = ident(&mut txn, f.requester);
+    txn.approval_request_cancel(&who, f.request)
+        .expect("cancel");
+    txn.commit().expect("commit");
+
+    let ct = f.ct + Duration::from_secs(20);
+    decide(
+        server_a,
+        &f,
+        f.approver_a,
+        ApprovalDecisionAction::Approve,
+        ct,
+    )
+    .await;
+    assert!(is_member(server_a, &f).await);
+
+    replicate(server_a, server_b, ct).await;
+    assert!(!is_member(server_b, &f).await);
+    replicate(server_b, server_a, ct).await;
+    assert!(!is_member(server_a, &f).await);
+    converge(server_a, server_b, ct + Duration::from_secs(1)).await;
+    for server in [server_a, server_b] {
+        assert!(!is_member(server, &f).await);
+    }
+}
+
+/// One approver rejects on B, and later approves on A before the rejection arrives. Only the
+/// first decision of an approver counts, so the membership that A started ends.
+#[qs_pair_test]
+async fn test_repl_jit_earlier_rejection(server_a: &QueryServer, server_b: &QueryServer) {
+    let f = setup(server_a, server_b, ApprovalPattern::All).await;
+    decide(
+        server_a,
+        &f,
+        f.approver_a,
+        ApprovalDecisionAction::Approve,
+        f.ct,
+    )
+    .await;
+    replicate(server_a, server_b, f.ct).await;
+    // Approver B rejects on B and, from another session, approves on A.
+    let ct = f.ct + Duration::from_secs(10);
+    decide(
+        server_b,
+        &f,
+        f.approver_b,
+        ApprovalDecisionAction::Reject,
+        ct,
+    )
+    .await;
+    let ct = f.ct + Duration::from_secs(20);
+    decide(
+        server_a,
+        &f,
+        f.approver_b,
+        ApprovalDecisionAction::Approve,
+        ct,
+    )
+    .await;
+    assert!(is_member(server_a, &f).await);
+
+    replicate(server_b, server_a, ct).await;
+    assert!(!is_member(server_a, &f).await);
+    converge(server_a, server_b, ct + Duration::from_secs(1)).await;
+    for server in [server_a, server_b] {
+        assert!(!is_member(server, &f).await);
+        assert_eq!(
+            status(server, &f, ct + Duration::from_secs(2)).await,
+            JitAccessStatus::Rejected
+        );
+    }
+}
+
+/// The quorum is completed by decisions made on different replicas. Neither replica saw it
+/// when deciding, so the sweep starts the membership, with the same end on both.
+#[qs_pair_test]
+async fn test_repl_jit_quorum_across_replicas(server_a: &QueryServer, server_b: &QueryServer) {
+    let f = setup(server_a, server_b, ApprovalPattern::All).await;
+    let decided = f.ct + Duration::from_secs(10);
+    decide(
+        server_a,
+        &f,
+        f.approver_a,
+        ApprovalDecisionAction::Approve,
+        f.ct,
+    )
+    .await;
+    decide(
+        server_b,
+        &f,
+        f.approver_b,
+        ApprovalDecisionAction::Approve,
+        decided,
+    )
+    .await;
+    replicate(server_a, server_b, decided).await;
+    replicate(server_b, server_a, decided).await;
+    assert!(!is_member(server_a, &f).await);
+
+    // Each sweeps at its own time.
+    refresh(server_a, decided + Duration::from_secs(100)).await;
+    refresh(server_b, decided + Duration::from_secs(200)).await;
+    let ct = decided + Duration::from_secs(201);
+    converge(server_a, server_b, ct).await;
+    for server in [server_a, server_b] {
+        assert!(is_member(server, &f).await);
+        let mut txn = server.read().await.unwrap();
+        let entry = txn.internal_search_uuid(f.request).unwrap();
+        assert_eq!(
+            entry.get_ava_single_datetime(Attribute::ApprovalGrantUntil),
+            Some(time::OffsetDateTime::UNIX_EPOCH + decided + Duration::from_secs(1800))
+        );
+    }
+}
+
+/// Approved on A just in time, while B, which did not hear of it, timed the request out. The
+/// approval was valid, so it holds on both.
+#[qs_pair_test]
+async fn test_repl_jit_approval_beats_late_timeout(server_a: &QueryServer, server_b: &QueryServer) {
+    let f = setup(server_a, server_b, ApprovalPattern::AnyOne).await;
+    let ct = f.ct + Duration::from_secs(599);
+    decide(
+        server_a,
+        &f,
+        f.approver_a,
+        ApprovalDecisionAction::Approve,
+        ct,
+    )
+    .await;
+    let ct = f.ct + Duration::from_secs(700);
+    refresh(server_b, ct).await;
+    converge(server_a, server_b, ct + Duration::from_secs(1)).await;
+    for server in [server_a, server_b] {
+        assert!(is_member(server, &f).await);
+        let mut txn = server.read().await.unwrap();
+        let state = txn
+            .approval_request_get(&Identity::from_internal(), f.request)
+            .unwrap()
+            .state;
+        assert_eq!(state, ApprovalRequestState::Approved);
+    }
+}
+
+fn end_events(audit_rx: &mut AuditReceiver) -> Vec<AuditEventType> {
+    audit_rx
+        .drain()
+        .into_iter()
+        .map(|event| event.event_type)
+        .filter(|event| {
+            matches!(
+                event,
+                AuditEventType::GrantExpired | AuditEventType::GrantRevoked
+            )
+        })
+        .collect()
+}
+
+/// Every server reports the end of a membership exactly once, whether it ended it or heard
+/// of it.
+#[qs_pair_test]
+async fn test_repl_jit_end_audited_once(server_a: &QueryServer, server_b: &QueryServer) {
+    let mut audit_a = server_a.take_audit_receiver().expect("audit receiver");
+    let mut audit_b = server_b.take_audit_receiver().expect("audit receiver");
+    let f = setup(server_a, server_b, ApprovalPattern::AnyOne).await;
+    let approve = ApprovalDecisionAction::Approve;
+    decide(server_a, &f, f.approver_a, approve, f.ct).await;
+    converge(server_a, server_b, f.ct).await;
+    assert!(end_events(&mut audit_a).is_empty());
+    assert!(end_events(&mut audit_b).is_empty());
+
+    // Revoked on B.
+    let ct = f.ct + Duration::from_secs(60);
+    let mut txn = server_b.write(ct).await.unwrap();
+    let who = ident(&mut txn, f.requester);
+    txn.jit_access_revoke(&who, f.request).expect("revoke");
+    txn.commit().expect("commit");
+    converge(server_a, server_b, ct + Duration::from_secs(1)).await;
+    converge(server_b, server_a, ct + Duration::from_secs(2)).await;
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(end_events(audit), vec![AuditEventType::GrantRevoked]);
+    }
+
+    // Expired: on both, or on B first.
+    for b_first in [false, true] {
+        let ct = ct + Duration::from_secs(if b_first { 3700 } else { 100 });
+        let mut txn = server_a.write(ct).await.unwrap();
+        let who = ident(&mut txn, f.requester);
+        let request = txn
+            .jit_access_request(
+                &who,
+                &JitAccessRequestCreate {
+                    group: "jit_group".to_string(),
+                    duration_seconds: 1800,
+                    justification: "why".to_string(),
+                },
+                ct,
+            )
+            .expect("request")
+            .uuid;
+        txn.commit().expect("commit");
+        let again = Fixture { request, ..f };
+        decide(server_a, &again, f.approver_a, approve, ct).await;
+        converge(server_a, server_b, ct).await;
+        assert!(is_member(server_b, &again).await);
+
+        let end = ct + Duration::from_secs(1800);
+        refresh(server_b, end).await;
+        if !b_first {
+            refresh(server_a, end).await;
+        }
+        converge(server_b, server_a, end + Duration::from_secs(1)).await;
+        converge(server_a, server_b, end + Duration::from_secs(2)).await;
+        for audit in [&mut audit_a, &mut audit_b] {
+            assert_eq!(end_events(audit), vec![AuditEventType::GrantExpired]);
+        }
+    }
+}
+
+/// So does a server whose content is replaced by a refresh.
+#[qs_pair_test]
+async fn test_repl_jit_end_audited_on_refresh(server_a: &QueryServer, server_b: &QueryServer) {
+    let mut audit_a = server_a.take_audit_receiver().expect("audit receiver");
+    let f = setup(server_a, server_b, ApprovalPattern::AnyOne).await;
+    decide(
+        server_a,
+        &f,
+        f.approver_a,
+        ApprovalDecisionAction::Approve,
+        f.ct,
+    )
+    .await;
+    converge(server_a, server_b, f.ct).await;
+    let ct = f.ct + Duration::from_secs(60);
+    let mut txn = server_b.write(ct).await.unwrap();
+    let who = ident(&mut txn, f.requester);
+    txn.jit_access_revoke(&who, f.request).expect("revoke");
+    txn.commit().expect("commit");
+
+    for expected in [vec![AuditEventType::GrantRevoked], vec![]] {
+        let mut a_txn = server_a.write(ct).await.unwrap();
+        let mut b_txn = server_b.read().await.unwrap();
+        repl_initialise(&mut b_txn, &mut a_txn).expect("refresh");
+        a_txn.commit().expect("commit");
+        drop(b_txn);
+        assert_eq!(end_events(&mut audit_a), expected);
+        assert!(!is_member(server_a, &f).await);
+    }
+}

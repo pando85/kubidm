@@ -261,6 +261,12 @@ impl QueryServer {
             write_txn.reload()?;
         }
 
+        // Kubidm: the fork's schema is in memory, so a new version can index an attribute
+        // that this database has no index table for, without any domain migration that
+        // would reindex. Writing the attribute would then fail. This does not depend on
+        // the extension level, as another replica may already have raised that.
+        write_txn.reindex_if_missing()?;
+
         // Kubidm: apply the fork's persistent extensions. They are versioned by their own
         // marker, never by the upstream domain or patch level: a database converted from
         // upstream at the target domain level runs no domain migration, but must still
@@ -395,6 +401,7 @@ impl QueryServerWriteTransaction<'_> {
                 KUBIDM_EXTENSION_LEVEL_4 => self.kubidm_migrate_extension_level_4()?,
                 KUBIDM_EXTENSION_LEVEL_5 => self.kubidm_migrate_extension_level_5()?,
                 KUBIDM_EXTENSION_LEVEL_6 => self.kubidm_migrate_extension_level_6()?,
+                KUBIDM_EXTENSION_LEVEL_7 => self.kubidm_migrate_extension_level_7()?,
                 _ => {
                     error!(
                         level,
@@ -614,6 +621,17 @@ impl QueryServerWriteTransaction<'_> {
         self.internal_migrate_or_create_batch(
             "kubidm extension level 6 - access review administrators",
             migration_data::dl14::kubidm_extension_level_6_entries()?,
+        )?;
+        self.reload()
+    }
+
+    /// Kubidm extension level 7: just-in-time privileged access. Its schema is in memory;
+    /// this installs the access control profile that lets the entry managers of a high
+    /// privilege group set its maximum grant duration. Idempotent.
+    fn kubidm_migrate_extension_level_7(&mut self) -> Result<(), OperationError> {
+        self.kubidm_migrate_builtin_acp_batch(
+            "kubidm extension level 7 - just-in-time privileged access controls",
+            migration_data::dl14::kubidm_extension_level_7_access_control_profiles(),
         )?;
         self.reload()
     }
@@ -2985,6 +3003,7 @@ mod tests {
                 crate::migration_data::dl14::kubidm_extension_level_6_entries()
                     .expect("failed to build the kubidm extension level 6 entries"),
             )
+            .chain(crate::migration_data::dl14::kubidm_extension_level_7_access_control_profiles())
             .filter_map(|entry| entry.get_uuid())
             .filter(|uuid| *uuid != UUID_IDM_HIGH_PRIVILEGE)
             .collect()
@@ -3613,6 +3632,71 @@ mod tests {
             .internal_search_uuid(UUID_IDM_ACCESS_REVIEW_ADMINS)
             .expect("access review administrators missing");
         assert!(admins.attribute_equality(Attribute::Member, &PartialValue::Refer(UUID_IDM_ADMINS)));
+    }
+
+    /// Upgrade from extension level 6: level 7 installs the access control profile for the
+    /// maximum duration of just-in-time access.
+    #[qs_test]
+    async fn test_kubidm_extension_level_7_from_level_6(server: &QueryServer) {
+        let ct = kubidm_purge_entries(
+            server,
+            duration_from_epoch_now(),
+            &[UUID_IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE],
+        )
+        .await;
+
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_6),
+                ),
+            )
+            .expect("failed to lower the marker");
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        assert!(write_txn
+            .get_accesscontrols()
+            .get_modify()
+            .iter()
+            .any(|acs| acs.acp.uuid() == UUID_IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE));
+    }
+
+    /// A database at the target levels, whose index tables predate an indexed attribute of
+    /// the in-memory schema (here: all of them), is reindexed at start up.
+    #[qs_test]
+    async fn test_kubidm_missing_indexes_created(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .get_be_txn()
+            .danger_purge_idxs()
+            .expect("failed to purge the indexes");
+        assert!(!write_txn
+            .get_be_txn()
+            .missing_idxs()
+            .expect("failed to list the indexes")
+            .is_empty());
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("start up failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        assert!(write_txn
+            .get_be_txn()
+            .missing_idxs()
+            .expect("failed to list the indexes")
+            .is_empty());
     }
 
     /// The parser refuses a profile that still has a retired PIP condition (say, one

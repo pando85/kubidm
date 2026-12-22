@@ -641,6 +641,9 @@ impl QueryServerWriteTransaction<'_> {
             );
         };
 
+        // Kubidm: what this server would otherwise forget to report the end of.
+        let jit_active = self.jit_active_before_refresh();
+
         // == ⚠️  Below this point we begin to make changes! ==
         self.set_phase_bootstrap();
 
@@ -752,6 +755,9 @@ impl QueryServerWriteTransaction<'_> {
 
         // Refresh complete
         self.set_phase(ServerPhase::Running);
+
+        // Kubidm: report the just-in-time memberships that this refresh ended.
+        self.jit_audit_refreshed(&jit_active)?;
 
         Ok(())
     }
