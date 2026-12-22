@@ -248,6 +248,17 @@ impl Editor {
             .collect()
     }
 
+    /// What the rules for this account want, for the guided mode.
+    fn guide_policy(&self) -> &'static str {
+        if self.is_conflict() {
+            "conflict"
+        } else if self.blocked().is_some() || self.passkey_unverified() {
+            "attention"
+        } else {
+            "ok"
+        }
+    }
+
     fn save_within_seconds(&self) -> u64 {
         SAVE_WITHIN_SECONDS
     }
@@ -577,7 +588,11 @@ mod tests {
 
     #[test]
     fn unsaved_changes_are_named_and_can_be_saved() {
-        assert!(!page(status()).contains("k-savebar"));
+        let html = page(status());
+        assert!(!html.contains("k-savebar"));
+        // The guided mode is off unless an administrator asks for it.
+        assert!(!html.contains("guide"), "{html}");
+        assert_eq!(Editor::new(status()).guide_policy(), "ok");
 
         let status = CUStatus {
             passkeys: vec![passkey("iPhone")],
@@ -642,6 +657,9 @@ mod tests {
                 primary_state,
                 ..status()
             };
+            let policy = Editor::new(status.clone()).guide_policy();
+            assert_eq!(policy == "conflict", what == "Contact support.");
+            assert_ne!(policy, "ok");
             let html = page(status.clone());
             assert!(html.contains(what), "{warning:?}: {html}");
             assert!(!html.contains("k-savebar"), "{warning:?}");

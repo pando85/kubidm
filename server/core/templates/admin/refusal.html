@@ -1,0 +1,12 @@
+/* Why a change was not made. The place it goes to is an alert. */
+<div class="k-note bad">
+	(% include "kit/icons/alert.html" %)
+	<div class="k-min0">
+		<p><b>(( refusal.what ))</b></p>
+		(% if let Some(next) = &refusal.next %)<p>(( next ))</p>(% endif %)
+		(% for command in &refusal.commands %)
+		<pre class="k-command" tabindex="0"><code>(( command ))</code></pre>
+		(% endfor %)
+		(% if refusal.show_id %)(% include "kit/support_id.html" %)(% endif %)
+	</div>
+</div>

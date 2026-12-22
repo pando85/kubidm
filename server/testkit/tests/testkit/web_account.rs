@@ -708,3 +708,70 @@ async fn test_web_recovery_and_sign_up(rsclient: &KubidmClient) {
         sent.assert_has_not("nobody@example.com");
     }
 }
+
+/// A form on another site can send the cookies, but not the header that htmx sets. The handler must
+/// not run at all: refusing afterwards would be too late.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_account_changes_only_from_own_pages(rsclient: &KubidmClient) {
+    create_person(rsclient, "guard_user", Some(PASSWORD)).await;
+    rsclient
+        .idm_group_add_members("idm_people_self_name_write", &["guard_user"])
+        .await
+        .expect("Failed to allow it");
+    let browser = Browser::signed_in(rsclient, "guard_user", PASSWORD, true).await;
+    let refused = |path: &'static str, form: &'static [(&'static str, &'static str)]| {
+        let browser = &browser;
+        async move {
+            let answer = browser.post_plain(path, form).await;
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{path}");
+            assert!(!answer.ends_session(), "{path}");
+        }
+    };
+
+    // Changes within the credential update session.
+    browser.get("/ui/update_credentials").await;
+    let passwords = &[
+        ("new_password", OTHER_PASSWORD),
+        ("new_password_check", OTHER_PASSWORD),
+    ];
+    let key = &[("title", "laptop"), ("key", SSH_KEY)];
+    refused("/ui/reset/add_password", passwords).await;
+    refused("/ui/reset/change_password", passwords).await;
+    refused("/ui/reset/set_unixcred", passwords).await;
+    refused("/ui/reset/add_ssh_publickey", key).await;
+    refused("/ui/reset/add_totp", &[]).await;
+    refused("/ui/reset/add_passkey", &[("class", "Any")]).await;
+    refused("/ui/api/delete_alt_creds", &[]).await;
+    let page = browser.get("/ui/reset").await;
+    page.assert_has("You can sign in with a <b>password</b>");
+    page.assert_has_not("k-savebar");
+
+    // Removing, saving and discarding, with a change that waits.
+    browser.post("/ui/reset/add_ssh_publickey", key).await;
+    refused("/ui/api/remove_ssh_publickey", &[("name", "laptop")]).await;
+    refused("/ui/api/cu_commit", &[]).await;
+    refused("/ui/api/cu_cancel", &[]).await;
+    let page = browser.get("/ui/reset").await;
+    page.assert_has("<b>Not saved yet:</b> SSH keys.");
+    page.assert_has("<b>laptop</b>");
+    let another = browser.get("/ui/update_credentials").await;
+    another.assert_has_not("<b>laptop</b>");
+
+    // The Wi-Fi password and the profile are changed at once.
+    refused("/ui/radius/generate", &[]).await;
+    browser
+        .get("/ui/radius")
+        .await
+        .assert_has("No Wi-Fi password yet");
+    let form = &[("display_name", "Someone else")];
+    refused("/ui/api/user_settings/confirm_profile", form).await;
+    let page = browser.get("/ui/profile").await;
+    page.assert_has("see you as <b>guard_user</b>");
+
+    // The same request from the page does change it.
+    browser
+        .post("/ui/api/user_settings/confirm_profile", form)
+        .await;
+    let page = browser.get("/ui/profile").await;
+    page.assert_has("see you as <b>Someone else</b>");
+}

@@ -1,19 +1,261 @@
-# Kubidm web UI
+# Kubidm UI Lab
 
-How the pages of the redesign are built, and the UI Lab, which shows their shared parts.
+The Kubidm UI Lab is a development-only, Storybook-style harness for the mascot-guided identity experience. It uses the
+same Askama, HTMX, Bootstrap, CSS, vanilla JavaScript, routing, CSP, and production guide modules as Kubidm rather than
+introducing a second frontend framework.
 
-## UI Lab
+## Safety
 
-`/ui/_lab/band_slim` and `/ui/_lab/band_facing` exist only when the server is built with debug assertions and runs with
-`KUBIDM_UI_LAB` set. Release builds don't contain them.
+The route has two independent gates:
+
+1. it is compiled only when Rust `debug_assertions` are enabled; and
+2. it is registered only when `KUBIDM_UI_LAB` is present.
+
+Release builds do not contain the route. The lab uses fixture identities and simulated outcomes; it is not an
+authentication endpoint and must not be enabled in production.
+
+## Run the UI Lab
 
 ```bash
-KUBIDM_UI_LAB=1 make run
+KUBIDM_UI_LAB=1 KUBIDM_GUIDED_UI=full make run
 ```
+
+Open:
+
+```text
+https://localhost:8443/ui/_lab
+```
+
+The development certificate may need to be accepted by the browser.
+
+The product experience has an independent deployment-level presentation switch:
+
+```text
+KUBIDM_GUIDED_UI=off      the pages without a guide, the default
+KUBIDM_GUIDED_UI=subtle   compact feedback, proactive teaching reduced
+KUBIDM_GUIDED_UI=full     proactive teaching/recommendations/mascot presence
+```
+
+The switch changes presentation only. It does not alter authentication policy, mechanism ordering, credential
+validation, session issuance, endpoint behavior, or form payloads.
+
+## What the lab covers
+
+The lab contains deterministic stories for:
+
+- first encounter/account identification;
+- method recommendation and valid alternatives;
+- passkey teaching;
+- native WebAuthn pending state;
+- confirmed authentication;
+- Applications travel and settled arrival;
+- password as **Works OK**;
+- WebAuthn cancellation;
+- OAuth destination context;
+- reauthentication;
+- policy-required action;
+- returning experienced user;
+- resilience suggestion;
+- credential progress;
+- journey completion;
+- logout/goodbye;
+- Crab Dialog variants;
+- recommendation taxonomy; and
+- authoritative security notices.
+
+Scenario A follows the real product order:
+
+```text
+identify
+  -> choose
+  -> teach passkey
+  -> native WebAuthn
+  -> server-confirmed success
+  -> Applications travel
+  -> Applications idle
+  -> optional credential improvement
+```
+
+## Review controls
+
+The lab separates four independent concerns:
+
+```text
+theme:       light | dark
+viewport:    desktop | tablet | mobile
+motion:      full | reduced | static
+guide mode:  full | subtle | off
+```
+
+Theme, viewport, motion, and story are linkable through the URL fragment. The operating-system `prefers-reduced-motion`
+setting always overrides a Full motion selection.
+
+A runtime panel records semantic `kubidm:guide-state`, `kubidm:guide-diagnostics`, and WebAuthn lifecycle events.
+
+## Semantic contract
+
+Every story exposes renderer-independent product meaning such as:
+
+```text
+product state
+recommendation
+mascot state
+severity
+motion level
+travel direction / gaze where relevant
+journey stage
+```
+
+The bounded vocabulary lives in `static/modules/guide_contract.mjs`. Stories and product code describe meaning, not
+animation clip or rig names.
+
+## Production renderer boundary
+
+`static/modules/guide_renderer.mjs` owns renderer selection:
+
+```text
+product / policy state
+        -> guidance semantics
+        -> GuideRendererController
+             -> RiveGuideRenderer       full
+             -> StaticGuideRenderer     reduced/static/failure
+```
+
+### Full motion
+
+Full internal character animation is Rive-only. The production runtime path is:
+
+```text
+static/rive/rive.js
+static/rive/rive.wasm
+static/img/guide/kubidm-guide.riv
+```
+
+The web runtime is pinned/self-hosted and the public WASM fallback URL is explicitly disabled. No CDN is part of the
+production renderer.
+
+The real `.riv` contract is defined in:
+
+```text
+static/guide_rive_contract.json
+```
+
+Required identities:
+
+```text
+Artboard:      KubidmGuide
+State Machine: ProductGuide
+View Model:    GuideState
+```
+
+The product communicates through View Models/Data Binding. It does not know animation/bone/transition names.
+
+### Reduced/static/failure
+
+Canonical transparent WebP poses are used for deterministic fallback:
+
+```text
+static/img/guide/
+├── kubidm-identity-glyph.svg
+├── crab-idle.webp
+├── crab-welcome.webp
+├── crab-guide.webp
+├── crab-protect.webp
+├── crab-working.webp
+├── crab-success.webp
+├── crab-warning.webp
+└── crab-goodbye.webp
+```
+
+There are intentionally no `crab-*.svg` poses and no separate travel artwork. Reduced/static modes never instantiate the
+full Rive renderer. Rive/runtime/WASM/asset failure falls back to the same WebPs.
+
+CSS does not implement internal crab motion. Character geometry, claws, legs, gaze, band tail, success motion, and
+travel gait belong to the Rive source.
+
+## Mock Rive modes
+
+Before the real `.riv` exists, the exact production renderer/lifecycle can be tested with an in-memory Data Binding
+runtime:
+
+```text
+/ui/_lab?rive=mock
+```
+
+Failure behavior is deterministic with:
+
+```text
+/ui/_lab?rive=mock-fail
+```
+
+Development diagnostics are exposed at:
+
+```js
+window.__kubidmGuideDiagnostics;
+window.__kubidmMockRiveStats;
+```
+
+They are test instrumentation only, never security/account state.
+
+## Real product integration
+
+### Sign-in
+
+The sign-in steps have no guide (see [Sign-in steps](#sign-in-steps)), whatever `KUBIDM_GUIDED_UI` says. The stories of
+the lab about signing in show the old concept only.
+
+`static/modules/guide_controller.mjs` attaches the renderer to the pages that still have a guide as their scenes change,
+and is HTMX-safe.
+
+### Profile and Credentials
+
+Profile and Credentials share a reserved guide safe zone across HTMX navigation. Existing server-rendered
+policy/warnings remain authoritative.
+
+Credential guidance can react to blocking warnings, requirements, passkey enrollment, TOTP/password setup, pending
+edits, and quiet settled state. Progress is factual/non-scoring only.
+
+### Guide markers
+
+With the guide off, a page has no markup, style or script of it: every marker stands inside `guide::guided_ui_enabled()`
+or `guide::guided_ui_full()`, and `guide_product_bindings.test.mjs` checks that.
+
+| Marker                          | Where                                                                                                                                        |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `data-guide-scene="settings"`   | `<main>` of every page of "My account"; `credentials` or `profile` inside it                                                                 |
+| `data-guide-slot`               | the last element of `<main>`: the place of the mascot                                                                                        |
+| `data-guide-state`, `-action`   | the profile form, its review, and `.guide-credential-intro` above the credentials                                                            |
+| `data-guide-policy`, `-primary` | the list of credentials: what the rules want (`ok`, `attention`, `conflict`), and whether there is a password. From `Editor` in `account.rs` |
+| `data-guide-credential-step`    | the card of a step: passkey, password or authenticator app                                                                                   |
+| `data-guide-story-id`           | an explanation that each browser shows once                                                                                                  |
+| `data-guide-target`             | the main button                                                                                                                              |
+
+`static/modules/credential_guide.mjs` reads them after every swap. When a page changes, keep the markers at the matching
+places.
+
+## Teaching decay and privacy
+
+Teaching familiarity is presentation state, not identity/security state. Local state may store story IDs seen,
+optional-suggestion dismissal metadata, and whether onboarding teaching has completed.
+
+It stores no username/account identifier, credential information, token, policy result, or authentication result and can
+never satisfy policy.
+
+## Reusable Askama primitives
+
+Typed guide components live in `src/https/views/guide.rs` with templates under `templates/guide/`:
+
+- `CrabDialogView`;
+- `RecommendationOptionView`;
+- `SecurityNoticeView`; and
+- `JourneyProgressView`.
+
+Shared styles live in `static/guide.css`; surface-specific layout is separated into settings and UI-Lab stylesheets.
 
 ## Partials of the redesigned pages
 
-The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time. Its shared pieces are in `templates/kit/`
+The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time. The mascot-guided mode stays, off by
+default, on the pages of "My account" (see [Guide markers](#guide-markers)). Its shared pieces are in `templates/kit/`
 and `src/https/views/band.rs`. A page that has a `.k-band` counts as rebuilt: section 8 of `static/theme.css` (styles
 for the older pages) no longer applies to it, except inside `.k-old`.
 
@@ -95,11 +337,36 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
 - `handle_open_decisions` (`src/actors/decisions.rs`) returns what waits: the approval requests and access review runs
   that this person can decide on now. It runs for every full page, and leaves early for people who can't decide on
   anything. `/ui/decisions` lists the same.
-- Content that is not rebuilt yet is in `.k-old`, set by `user_settings_partial_base.html` and
-  `admin/admin_partial_base.html`. Section 8 of `static/theme.css` styles it. Remove the class with the last old page.
+- Content that is not rebuilt yet is in `.k-old`, set by `user_settings_partial_base.html`. Section 8 of
+  `static/theme.css` styles it. Remove the class with the last old page.
 - `#toast-container` is in `base_htmx.html`, once. htmx 1.9 ignores the body of an answer with an error status, so the
-  message of a refusal (403) never appeared. `static/swap.js` lets it through if the answer has `HX-Retarget`.
+  message of a refusal (403) never appeared. `static/swap.js` lets it through if the answer has `HX-Retarget`. Other
+  errors also appear if that header names an element by id.
 - If the history of htmx has lost a page, going back loads it again as a whole page (`refreshOnHistoryMiss`).
+
+## People and groups
+
+The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `shared.rs` for what both use. They read through
+`src/actors/directory.rs` and `server/lib/src/server/directory.rs`, and write through the same handlers as the SCIM and
+`/v1` APIs. `persons.rs` only keeps what the profile page uses of upstream's file.
+
+- **Access.** The library reads with the rights of the reader, counts included, and says what they may change. In a
+  session that can only read, these are the rights after unlocking, so that the page can offer `admin/locked.html`. The
+  rights only decide which controls appear: every write is checked again.
+- **Missing or not allowed.** `Visit::missing` answers 404 with the same page for both. The marker `failure::Explained`
+  keeps the general "no page at this address" page away from an answer that explains itself.
+- **Refusals.** `Visit::refuse(place, refusal)` puts a `Refusal` into the element with this id, which is
+  `<div id="…" class="k-refusal" role="alert"></div>` in the form. Add words for an error to `Refusal::from_error`, or
+  to `member_refusal` if it is about members. An error without words shows the operation ID.
+- **Search.** A form that works without scripts. While typing, htmx asks for `admin/directory_results.html` alone, 300
+  ms after the last key, and drops the answer to an older request. A result count goes to `#directory-status` for screen
+  readers.
+- **Pages** of 50 rows: `Pager::of` and `kit/pager.html`.
+- **Limits.** A list beyond the search limits of the session says so and asks for a search.
+- **Dialogs** for deleting and removing are Bootstrap modals with the focus on "Keep". `static/admin.js` fills in who is
+  removed, and moves the focus after the members were replaced.
+- The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
+  `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 
 ## Sign-in steps
 
@@ -123,8 +390,8 @@ link appears.
 `data-on` lists the current state: `ready`, `waiting`, `sending`, `dismissed` or `failed`.
 
 **In a browser with a real authenticator, the passkey page opens its prompt by itself.** Automated tests need a CDP
-virtual authenticator, or a stub of `navigator.credentials`, before the first page load. The browser tests get the stub
-from `tests/ui/playwright.mjs`: import from there, never from `@playwright/test`.
+virtual authenticator, or a stub of `navigator.credentials`, before the first page load. All browser tests here get the
+stub from `tests/guide/playwright.mjs`: import from there, never from `@playwright/test`.
 
 The sign-in pages have no `@view-transition`. The next page would have to ask for it too, or the browser reports an
 uncaught error, and a sign-in step does not know which page comes next.
@@ -176,19 +443,69 @@ treats an empty list as "not changed".
 purpose: do not tell them apart. `kit/protected_form_head.html` and `kit/protected_form_fields.html` are the parts of a
 form that `csrf.js` protects.
 
-## Checks
+## Verification workflow
+
+Repo-side deterministic gates:
 
 ```bash
 cd server/core
-pnpm exec eslint static tests
-pnpm prettier
 pnpm test:ui
+pnpm test:guide
+pnpm test:guide:e2e
+KUBIDM_RIVE_TEST_MODE=mock pnpm guide:performance
+KUBIDM_RIVE_TEST_MODE=mock pnpm guide:evidence
 ```
 
-`cargo test -p kubidmd_core --lib https` renders the pages in each state, and the `web_*` tests of `server/testkit` send
-what their forms send.
+`pnpm test:browser` opens the pages without the guide, on a server with `KUBIDM_GUIDED_UI=off`. It needs two people who
+can sign in with only a password: `KUBIDM_E2E_TEST_USERNAME` and `_PASSWORD`, and `KUBIDM_E2E_PICTURES_USERNAME` and
+`_PASSWORD`, whose credentials it changes. It writes pictures of every page and dialog to `artifacts/ui/`. The job
+`guide_browser` in `javascript_lint.yml` shows how to create the people, runs both suites, and keeps the pictures of
+both for 3 days (`web-ui-pictures-…`). Compare them with the design after a change of the look.
 
-`pnpm test:browser` opens the pages in Chromium. It needs a running server (`KUBIDM_UI_BASE_URL`, by default
-`https://localhost:8443`) and a person who can sign in with only a password: `KUBIDM_E2E_TEST_USERNAME` and
-`KUBIDM_E2E_TEST_PASSWORD`. The job `web_ui_browser` in `javascript_lint.yml` shows how to create one. The tests change
-a part of a page many times, and fail when something of it stays behind or a script reports an error.
+After the real `kubidm-guide.riv` is committed:
+
+```bash
+KUBIDM_EXPECT_REAL_RIVE=1 pnpm test:guide:e2e
+pnpm guide:performance
+KUBIDM_GUIDE_FULL_MATRIX=1 pnpm guide:evidence
+pnpm guide:review:validate visual-review.json
+```
+
+The complete executable runbook is `tests/guide/README.md`. The authoring/visual quality contract is
+`book/src/developers/designs/rive_production_execution_plan.md`.
+
+The final production gate also includes an authenticated staging check of 20 HTMX navigation cycles because the UI Lab
+deliberately has no real account/session fixture.
+
+## Development workflow
+
+For every new or changed state:
+
+1. identify authoritative product/policy state;
+2. define renderer-independent semantics;
+3. create/update deterministic UI Lab story;
+4. test light/dark and desktop/tablet/mobile;
+5. test full/reduced/static and OS reduced motion;
+6. inspect semantic + Rive diagnostics;
+7. verify Rive failure leaves the task usable;
+8. run deterministic contract/browser/performance gates;
+9. generate evidence;
+10. run independent visual LLM review;
+11. get human approval for canonical silhouette/travel changes; and
+12. fix character geometry/motion in Rive, not with CSS.
+
+## Acceptance checklist
+
+A guided state is ready when:
+
+- the primary task is obvious without animation;
+- recommendation labels match authoritative server/product semantics;
+- valid alternatives are not treated as failures;
+- mascot/dialog content is supplementary and accessible;
+- security warnings remain authoritative normal UI;
+- serious states reduce motion/personality;
+- mobile does not require the mascot to complete the task;
+- reduced/static preserve all information;
+- the mascot never covers controls;
+- no action waits for animation; and
+- success appears only after a confirmed product/server outcome.

@@ -231,8 +231,8 @@ Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python
 `Build kubidmd Docker image`, `Build kubidm Docker image`, `Build radius Docker image`, `compatibility-required`
 (storage/UUID parity and upstream-generated database matrix, `kanidm-compatibility.yml`), `kanidm-image-swap-required`
 (`kanidm-image-swap.yml`: Kanidm 1.12 containers swapped for the Kubidm images, plus the Debian unix package drop-in
-test `scripts/test-unix-drop-in.sh`) and `javascript_lint` (`javascript_lint.yml`: ESLint, Prettier and the tests of the
-web UI scripts; it also gates Renovate automerge of JS tooling).
+test `scripts/test-unix-drop-in.sh`) and `javascript_lint` (`javascript_lint.yml`: ESLint, Prettier and the guide tests;
+it also gates Renovate automerge of JS tooling).
 
 ### Merge policy
 

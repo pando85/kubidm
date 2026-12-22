@@ -4,7 +4,7 @@ import pluginJs from "@eslint/js";
 /** @type {import('eslint').Linter.Config[]} */
 export default [
   {
-    ignores: ["static/external/**"],
+    ignores: ["static/external/**", "static/rive/**"],
   },
   pluginJs.configs.recommended,
   {
@@ -29,17 +29,25 @@ export default [
   {
     // The guard in playwright.mjs keeps passkey prompts away from real authenticators.
     files: ["tests/**/*.mjs"],
-    ignores: ["tests/ui/playwright.mjs", "tests/ui/playwright.config.mjs"],
+    ignores: ["tests/guide/playwright.mjs", "tests/guide/playwright.config.mjs", "tests/ui/playwright.config.mjs"],
     rules: {
       "no-restricted-imports": [
         "error",
         {
           paths: ["@playwright/test", "playwright", "playwright-core"].map((name) => ({
             name,
-            message: "Import from tests/ui/playwright.mjs, which blocks real passkey prompts.",
+            message: "Import from tests/guide/playwright.mjs, which blocks real passkey prompts.",
           })),
         },
       ],
+    },
+  },
+  {
+    files: ["scripts/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        ...globals.node,
+      },
     },
   },
 ];

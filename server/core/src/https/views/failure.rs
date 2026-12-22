@@ -123,6 +123,10 @@ pub(super) async fn not_found() -> Response {
     (StatusCode::NOT_FOUND, "Route not found").into_response()
 }
 
+/// Marks an answer that explains itself. [`refused_page_layer`] leaves it alone.
+#[derive(Clone, Copy)]
+pub(super) struct Explained;
+
 /// Handlers answer 403 and 404 with what htmx or a script needs: a toast, an error code or nothing.
 /// When a browser opens such an address as a page, show a page. The status and the headers stay.
 pub(super) async fn refused_page_layer(
@@ -142,6 +146,7 @@ pub(super) async fn refused_page_layer(
     let response = next.run(request).await;
 
     let not_found = response.status() == StatusCode::NOT_FOUND;
+    let opens_page = opens_page && response.extensions().get::<Explained>().is_none();
     let Some(operation_id) = operation_id
         .filter(|_| opens_page && (not_found || response.status() == StatusCode::FORBIDDEN))
     else {

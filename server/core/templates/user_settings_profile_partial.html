@@ -20,7 +20,7 @@
 <form id="user_settings_container" class="k-stack"
 	hx-post="/ui/api/user_settings/edit_profile"
 	hx-target="#main"
-	hx-swap="outerHTML">
+	hx-swap="outerHTML"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="idle" data-guide-action="profile_edit"(% endif %)>
 	<div class="k-card k-pad">
 		<div class="k-grid2">
 			(% call edit_field("persondisplayname", "Display name", "displayname", person.displayname, "name", Attribute::DisplayName) %)(% endcall %)
@@ -59,16 +59,22 @@
 	</section>
 	(% endif %)
 	<div class="k-actions">
-		<button class="btn btn-primary" type="submit">Save profile</button>
+		<button class="btn btn-primary" type="submit"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-target="primary-action"(% endif %)>Save profile</button>
 		<a class="btn btn-secondary" href="(( Urls::Profile ))">Cancel</a>
 	</div>
 </form>
 (% else %)
-<div class="k-note">
+(% if crate::https::views::guide::guided_ui_full() %)
+<section class="crab-dialog" data-variant="orient" data-guide-story-id="profile-unlock">
+	<strong class="crab-dialog-title">Editing is protected</strong>
+	<p>Your profile is currently read-only. Unlocking edit asks you to confirm your identity before allowing changes.</p>
+</section>
+(% endif %)
+<div class="k-note"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="protect" data-guide-action="profile_readonly"(% endif %)>
 	(% include "kit/icons/lock.html" %)
 	(% if rw_possible %)
 	<div class="k-min0"><p><b>Locked.</b> Confirm that it is you, then you can edit for a few minutes.</p></div>
-	<a class="btn btn-secondary btn-sm" href="/ui/unlock">Unlock to edit</a>
+	<a class="btn btn-secondary btn-sm" href="/ui/unlock"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-target="primary-action"(% endif %)>Unlock to edit</a>
 	(% else %)
 	<div class="k-min0"><p><b>Read only.</b> You can look at your profile in this session, but not change it.</p></div>
 	(% endif %)

@@ -64,7 +64,6 @@ mod manifest;
 pub(crate) mod middleware;
 mod oauth2;
 mod oauth2_client_http;
-mod retired;
 pub(crate) mod trace;
 mod v1;
 mod v1_access_review;
@@ -214,7 +213,6 @@ pub(crate) async fn create_https_server(
     let js_checksums = match config.role {
         ServerRole::WriteReplicaNoUI => String::new(),
         ServerRole::WriteReplica | ServerRole::ReadOnlyReplica => {
-            retired::warn_retired_settings();
             let all_js_files = get_js_files(config.role)?;
             // set up the CSP headers
             // script-src 'self'

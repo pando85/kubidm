@@ -11,7 +11,7 @@ use axum::{
     routing::{any, get, post},
     Router,
 };
-use axum_htmx::{HxEvent, HxRequestGuardLayer};
+use axum_htmx::HxEvent;
 use constants::Urls;
 use kubidmd_lib::{
     idm::server::DomainInfoRead,
@@ -30,6 +30,8 @@ mod decisions;
 mod enrol;
 mod errors;
 mod failure;
+mod guard;
+pub(crate) mod guide;
 mod login;
 mod navbar;
 mod oauth2;
@@ -151,10 +153,12 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
     );
 
     // The UI Lab is deliberately absent from release builds and must also be
-    // explicitly enabled in debug builds. It only shows made up names.
+    // explicitly enabled in debug builds. It contains fixture states and must
+    // never become a production or authenticated-account surface.
     #[cfg(debug_assertions)]
     let unguarded_router = if std::env::var_os("KUBIDM_UI_LAB").is_some() {
         unguarded_router
+            .route("/_lab", get(ui_lab::view_lab_get))
             .route("/_lab/band_slim", get(ui_lab::view_band_slim_get))
             .route("/_lab/band_facing", get(ui_lab::view_band_facing_get))
     } else {
@@ -212,8 +216,9 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             "/api/user_settings/confirm_profile",
             post(profile::view_profile_diff_confirm_save_post),
         )
-        .layer(from_fn(middleware::caching::dont_cache_me))
-        .layer(HxRequestGuardLayer::new("/ui"));
+        // Kubidm: in place of HxRequestGuardLayer, which runs the handler before it refuses.
+        .layer(from_fn(guard::own_pages_only))
+        .layer(from_fn(middleware::caching::dont_cache_me));
 
     let admin_router = admin_router();
     let admin_api_router = admin_api_router();

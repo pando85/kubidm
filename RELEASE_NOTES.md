@@ -85,7 +85,7 @@ Features that Kubidm adds on top of Kanidm:
   a maintenance control plane.
 - Consistent referential integrity handling and diagnostics for dangling references.
 - A Helm chart (`charts/kubidm`) for Kubernetes deployments.
-- Kubidm branding.
+- Kubidm branding and a guided web UI experience.
 
 ## Earlier releases
 

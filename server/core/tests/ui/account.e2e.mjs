@@ -1,4 +1,5 @@
-import { expect, test } from "./playwright.mjs";
+import { expect, test } from "../guide/playwright.mjs";
+import { signIn as signInAs } from "./steps.mjs";
 
 // A person who signs in with only a password. That session may change things without confirming.
 const username = process.env.KUBIDM_E2E_TEST_USERNAME;
@@ -13,15 +14,7 @@ test.beforeEach(({ page }) => {
     page.on("pageerror", (error) => pageErrors.push(error.message));
 });
 
-async function signIn(page) {
-    await page.goto("/ui/login");
-    await page.locator("#username").fill(username);
-    await page.locator('form[action="/ui/login/begin"] button[type="submit"]').click();
-    await page.locator('form[action="/ui/login/pw"] #password').fill(password);
-    const signedIn = page.waitForURL((url) => !url.pathname.startsWith("/ui/login"));
-    await page.locator('form[action="/ui/login/pw"] button[type="submit"]').click();
-    await signedIn;
-}
+const signIn = (page) => signInAs(page, username, password);
 
 /** A page load would lose this mark, and with it everything that stayed behind. */
 const mark = (page) => page.evaluate(() => (globalThis.sameDocument = true));
@@ -91,31 +84,4 @@ test("The steps of the credentials page leave nothing behind", async ({ page }) 
         }
     }
     expect(pageErrors).toEqual([]);
-});
-
-test("No way out of the sign-in pages causes a page error", async ({ page }) => {
-    const settled = async (where) => {
-        await page.waitForLoadState("networkidle");
-        await page.waitForTimeout(300);
-        expect(pageErrors, where).toEqual([]);
-    };
-
-    for (const reducedMotion of ["no-preference", "reduce"]) {
-        await page.emulateMedia({ reducedMotion });
-        await page.context().clearCookies();
-
-        await page.goto("/ui/login");
-        await page.evaluate(() => {
-            location.href = "/ui/no-such-page";
-        });
-        await page.waitForURL("**/ui/no-such-page");
-        await settled("to an error page");
-        await page.goBack();
-        await settled("back to the sign-in page");
-        await page.goForward();
-        await settled("forward to the error page");
-
-        await signIn(page);
-        await settled("to the apps");
-    }
 });

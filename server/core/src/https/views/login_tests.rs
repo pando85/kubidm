@@ -130,6 +130,9 @@ fn every_page_has_one_heading_and_one_form() {
         assert_eq!(forms, if action.ends_with("choose") { 2 } else { 1 });
         let focused = html.split_whitespace().filter(|w| *w == "autofocus");
         assert_eq!(focused.count(), 1, "{action}");
+        // Nothing of the guided mode is left, whatever the setting.
+        assert!(!html.contains("data-guide"), "{action}");
+        assert!(!html.contains("crab"), "{action}");
     }
 }
 

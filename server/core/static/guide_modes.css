@@ -1,0 +1,4 @@
+[data-guide-mode="subtle"] .guide-credential-intro .crab-dialog,
+[data-guide-mode="subtle"] [data-guide-credential-dialog] {
+  display: none;
+}

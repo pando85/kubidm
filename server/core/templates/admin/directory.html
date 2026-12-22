@@ -1,0 +1,32 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(% if results.is_groups() %)Groups(% else %)People(% endif %)(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack" hx-history="false">
+	(% if done == Some(Done::Deleted) %)
+	(% let done_words = results.deleted_words() %)
+	(% include "admin/done.html" %)
+	(% endif %)
+	<div class="k-bar">
+		<form class="k-find" role="search" method="get" action="(( results.path() ))"
+			hx-get="(( results.path() ))" hx-target="#directory-results"
+			hx-trigger="input changed delay:300ms from:#directory-search, submit" hx-sync="this:replace"
+			hx-replace-url="true">
+			(% include "kit/icons/search.html" %)
+			<label class="visually-hidden" for="directory-search">(% if results.is_groups() %)Find a group(% else %)Find a person(% endif %)</label>
+			<input class="form-control form-control-sm" id="directory-search" type="search" name="q"
+				placeholder="(% if results.is_groups() %)Name or description(% else %)Name, username or email(% endif %)"
+				autocomplete="off" value="(( results.query ))">
+			<span class="k-searching" aria-hidden="true">Searching…</span>
+		</form>
+		(% if may_create %)
+		<div class="k-end"><a class="btn btn-primary btn-sm" href="(% if results.is_groups() %)/ui/admin/group/new(% else %)/ui/admin/person/new(% endif %)">(% include "kit/icons/plus.html" %)(% if results.is_groups() %)Add group(% else %)Add person(% endif %)</a></div>
+		(% endif %)
+	</div>
+	<div id="directory-status" class="visually-hidden" role="status"></div>
+	<div id="directory-results" class="k-card">
+		(% include "admin/directory_results.html" %)
+	</div>
+</main>
+(% endblock %)

@@ -13,8 +13,6 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 **Behaviour changes operators must know:**
 
-- The experimental guided mode of the web interface, with the mascot, is removed. `KUBIDM_GUIDED_UI` and
-  `KUBIDM_GUIDED_MOTION` have no effect, and the server warns in its log when they are set
 - Dynamic group rules: creating or changing a rule needs read access to every attribute it refers to, on every entry it
   matches and on every account and group you can look up that holds one of those attributes. Otherwise the write fails
   and names the attributes. A rule on `mail`, for example, now needs `idm_people_pii_read`. Stored rules keep working,
@@ -63,7 +61,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 ### Fixed
 
 - Web interface: when the server refuses a change, the message about it is shown. Before, nothing happened
+- Web interface: a group can be deleted (the button did nothing), and deleting a person that the server refuses no
+  longer looks as if it worked. The entry manager of a group can save its description. Someone who can change a group
+  but not read people can add members without an error
+- Web interface: the group links of a person led members of `idm_people_admins` to "not found". Only groups that you may
+  open have a link, and the page of any other group or person says that you may lack the right to see it
+- Web interface: the OAuth2 page no longer has links and buttons that lead nowhere
 - Web interface: "Admin" stays in the navigation while you change your credentials
+- The experimental guide (`KUBIDM_GUIDED_UI`) no longer freezes the page when part of it changes, such as after saving
+  the profile
 - Web interface: signing in with a password and a security key works again. After the key confirmed, the page failed
   with HTTP 415
 - Signing in with a passkey or security key that counts its uses no longer ends other sessions of the account that
@@ -122,6 +128,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Web interface: credentials whose name has a quotation mark could not be removed
 - Web interface: a credentials page whose time was up did nothing, or showed the apps page inside itself
 - Web interface: `/ui/revoke` without a token was an empty page
+- Web interface: the server refuses changes of credentials, the profile and the Wi-Fi password that do not come from its
+  own pages before it makes them. Before, it made the change and refused afterwards
+- The experimental guide (`KUBIDM_GUIDED_UI`) explains the steps for a passkey, a password and an authenticator app. The
+  texts were hidden again as soon as they appeared
 - Replication: when two replicas created the same system entry, the conflict entry kept for it could be missing on the
   other replicas if the server that recorded it restarted before they replicated
 
@@ -151,7 +161,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Web interface: new sign-in pages. Each step says in one sentence what is going on. When a passkey prompt is closed or
   fails, "Try again" opens it again and "Use another method" goes back to the list. The strongest method is marked as
   recommended, passwords can be shown, and a pending sign-in that the server no longer has, usually because it took too
-  long, starts again with a notice and no longer with an error page
+  long, starts again with a notice and no longer with an error page. The experimental guide (`KUBIDM_GUIDED_UI`) no
+  longer appears on these pages
 - Web interface: new consent page. It shows the image of the application, where the browser goes next, who is signed in,
   and everything the application receives, with the current values. The old page listed the email address and SSH keys
   at most, and said that an application without them has no access to personal information, although it always receives
@@ -163,16 +174,23 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   The `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` or the `branding` values of the Helm chart set the
   name, logo, icon, colours, colour mode, sign-in texts and footer links. They win over the display name and image that
   are stored in the domain, which keep working without them. `kubidmd configtest` checks the values
+- Web interface: new pages for people and groups, with search, pages of 50, a link to the next and previous record, and
+  dialogs before deleting or removing. A list shows only what you may see, counts included, and a control that you may
+  not use is absent or says why. Deleting and UUIDs moved from the lists to the page of the person or group
+- Web interface: adding a member to a high privilege group that needs approval explains how to request it, instead of
+  "something went wrong"
 - Web interface: new navigation and apps page. Apps are grouped by their tags (`kubidm system oauth2 set-tags`), and an
   app without an image shows its first letter. "Decisions" appears while access requests or access reviews wait for you,
   with their number, and lists them with the command to decide. "Persons" is now "People", "RADIUS" is "Wi-Fi" and
-  "Enrol Device" is "Add a device". All addresses stay the same. The page works without scripts, signing out included
+  "Enrol Device" is "Add a device". All addresses stay the same. The page works without scripts, signing out included.
+  The experimental guide (`KUBIDM_GUIDED_UI`) no longer appears on the apps page and when signing out
 - Web interface: new pages for credentials, profile, "Add a device" and Wi-Fi, for reset links, and for account recovery
   and sign-up. The credentials page says how you can sign in, and names the changes that are not saved. Every removal
   asks first, and says so when it is the last way to sign in. After 13 minutes the page warns that unsaved changes are
   lost after 15, and when the time is up it says that they are gone. As before, saving a change of the password or of
   the authenticator apps signs out the sessions that began with them, and the page now says so first. The UNIX password
-  can now be changed there without removing it first. Saving leads back to the credentials and no longer to the profile
+  can now be changed there without removing it first. Saving leads back to the credentials and no longer to the profile.
+  The experimental guide (`KUBIDM_GUIDED_UI`) works on the new pages, and stays off by default
 - Web interface: when the server answers a button with an error, or not at all, a message says so, with an ID for
   support. Before, nothing happened on most pages
 - Uploaded images, of the domain and of OAuth2 applications, are served with a sandbox content security policy

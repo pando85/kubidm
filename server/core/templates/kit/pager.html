@@ -1,0 +1,17 @@
+/* The pages of a list, below it. `pager` is a `views::admin::shared::Pager`. */
+<div class="k-tablefoot">
+	<span class="k-num">(( pager.first )) to (( pager.last )) of (( pager.total ))</span>
+	<nav class="k-pager k-end k-num" aria-label="Pages">
+		(% if let Some(link) = &pager.previous %)
+		<a class="btn btn-link btn-sm" href="(( link ))" rel="prev" aria-label="Previous: page (( pager.page - 1 ))">(% include "kit/icons/left.html" %)</a>
+		(% else %)
+		<span class="btn btn-link btn-sm disabled" aria-hidden="true">(% include "kit/icons/left.html" %)</span>
+		(% endif %)
+		<span>Page (( pager.page )) of (( pager.pages ))</span>
+		(% if let Some(link) = &pager.next %)
+		<a class="btn btn-link btn-sm" href="(( link ))" rel="next" aria-label="Next: page (( pager.page + 1 ))">(% include "kit/icons/right.html" %)</a>
+		(% else %)
+		<span class="btn btn-link btn-sm disabled" aria-hidden="true">(% include "kit/icons/right.html" %)</span>
+		(% endif %)
+	</nav>
+</div>

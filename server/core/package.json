@@ -21,9 +21,16 @@
     "prettier": "^3.8.3"
   },
   "scripts": {
-    "prettier": "prettier --ignore-path 'prettier-ignore' ./static ./tests --check",
-    "prettier:fix": "prettier --ignore-path 'prettier-ignore' ./static ./tests --write",
+    "prettier": "prettier --ignore-path 'prettier-ignore' ./static ./tests ./scripts --check",
+    "prettier:fix": "prettier --ignore-path 'prettier-ignore' ./static ./tests ./scripts --write",
     "test:ui": "node --test tests/ui/*.test.mjs",
-    "test:browser": "playwright test -c tests/ui/playwright.config.mjs"
+    "test:browser": "playwright test -c tests/ui/playwright.config.mjs",
+    "test:guide": "node --test tests/guide/*.test.mjs",
+    "test:guide:e2e": "playwright test -c tests/guide/playwright.config.mjs",
+    "guide:evidence": "node tests/guide/capture_evidence.mjs",
+    "guide:performance": "node tests/guide/measure_performance.mjs",
+    "guide:review:validate": "node tests/guide/validate_visual_review.mjs",
+    "guide:release:validate": "node tests/guide/validate_release_readiness.mjs",
+    "vendor:rive": "node scripts/vendor_rive.mjs"
   }
 }

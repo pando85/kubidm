@@ -21,24 +21,30 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Run ESLint
         working-directory: server/core
-        run: pnpm exec eslint static tests --no-warn-ignored
+        run: pnpm exec eslint static tests scripts --no-warn-ignored
       - name: Run Prettier check
         working-directory: server/core
         run: pnpm run prettier
+      - name: Run guide verification tests
+        working-directory: server/core
+        run: pnpm test:guide
       - name: Run the tests of the web UI scripts
         working-directory: server/core
         run: pnpm test:ui
-  web_ui_browser:
-    name: Web UI browser tests
+
+  guide_browser:
+    name: Guide browser and Rive verification
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: "sccache"
       CARGO_INCREMENTAL: 0
       CARGO_TERM_COLOR: always
       KUBIDM_BUILD_PROFILE: developer
+      KUBIDM_UI_LAB: 1
+      KUBIDM_GUIDED_UI: full
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -93,7 +99,7 @@ jobs:
           # Retry logic for transient network failures during apt install
           for i in 1 2 3; do
             echo "Attempt $i of 3..."
-            if pnpm exec playwright install --with-deps chromium; then
+            if pnpm exec playwright install --with-deps chromium firefox webkit; then
               echo "Installation successful on attempt $i"
               exit 0
             fi
@@ -102,25 +108,11 @@ jobs:
           done
           echo "All attempts failed"
           exit 1
-      - name: Start the development server
-        run: |
-          ./scripts/run_insecure_dev_server.sh \
-            > /tmp/kubidm-server.log 2>&1 &
-          echo $! > /tmp/kubidm-server.pid
-          for attempt in $(seq 1 300); do
-            if curl --fail --silent --show-error --insecure \
-              "https://localhost:8443/ui/login" >/dev/null; then
-              exit 0
-            fi
-            if ! kill -0 "$(cat /tmp/kubidm-server.pid)" 2>/dev/null; then
-              cat /tmp/kubidm-server.log
-              exit 1
-            fi
-            sleep 2
-          done
-          cat /tmp/kubidm-server.log
-          exit 1
-      - name: Create a person for the tests
+      - name: Start the development server without the guide
+        env:
+          KUBIDM_GUIDED_UI: "off"
+        run: server/core/tests/ui/start_server.sh /tmp/kubidm-server.log
+      - name: Provision masked normal-person browser fixture
         working-directory: server/daemon
         env:
           KUBIDM_CONFIG: ../../scripts/insecure_server.toml
@@ -130,35 +122,109 @@ jobs:
           admin_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account idm_admin; } 2>&1)"
           admin_password="$(printf '%s\n' "$admin_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
           if test -z "$admin_password"; then
-            echo "Unable to recover idm_admin" >&2
+            echo "Unable to recover idm_admin for browser fixture provisioning" >&2
             exit 1
           fi
           echo "::add-mask::$admin_password"
 
           KUBIDM=(cargo run --manifest-path ../../Cargo.toml --bin kubidm --)
           "${KUBIDM[@]}" login -D idm_admin@localhost --password "$admin_password"
-          "${KUBIDM[@]}" person create web_ui_user "Web UI User" -D idm_admin@localhost
-          "${KUBIDM[@]}" group add-members idm_ui_enable_experimental_features web_ui_user -D idm_admin@localhost
+          "${KUBIDM[@]}" person create guide_e2e_user "Guide E2E User" -D idm_admin@localhost
+          "${KUBIDM[@]}" group add-members idm_ui_enable_experimental_features guide_e2e_user -D idm_admin@localhost
 
-          user_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account web_ui_user; } 2>&1)"
+          user_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account guide_e2e_user; } 2>&1)"
           test_password="$(printf '%s\n' "$user_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
           if test -z "$test_password"; then
-            echo "Unable to recover the password of the test person" >&2
+            echo "Unable to recover normal-person browser fixture password" >&2
             exit 1
           fi
           echo "::add-mask::$test_password"
-          echo "KUBIDM_E2E_TEST_USERNAME=web_ui_user" >> "$GITHUB_ENV"
+          echo "KUBIDM_E2E_TEST_USERNAME=guide_e2e_user" >> "$GITHUB_ENV"
           echo "KUBIDM_E2E_TEST_PASSWORD=$test_password" >> "$GITHUB_ENV"
-      - name: Run the browser tests
+
+          # A second person, whose credentials the tests change, and the pages that are off by default.
+          "${KUBIDM[@]}" person create web_ui_pictures "Ines V." -D idm_admin@localhost
+          "${KUBIDM[@]}" person posix set web_ui_pictures -D idm_admin@localhost
+          "${KUBIDM[@]}" group add-members idm_people_self_mail_write web_ui_pictures -D idm_admin@localhost
+          "${KUBIDM[@]}" group add-members idm_people_self_name_write web_ui_pictures -D idm_admin@localhost
+          pictures_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account web_ui_pictures; } 2>&1)"
+          pictures_password="$(printf '%s\n' "$pictures_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
+          echo "::add-mask::$pictures_password"
+          echo "KUBIDM_E2E_PICTURES_USERNAME=web_ui_pictures" >> "$GITHUB_ENV"
+          echo "KUBIDM_E2E_PICTURES_PASSWORD=$pictures_password" >> "$GITHUB_ENV"
+
+          system_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account admin; } 2>&1)"
+          system_password="$(printf '%s\n' "$system_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
+          echo "::add-mask::$system_password"
+          "${KUBIDM[@]}" login -D admin@localhost --password "$system_password"
+          "${KUBIDM[@]}" system domain set-allow-account-recovery true -D admin@localhost
+          "${KUBIDM[@]}" system feature enable account_signup_feature -D admin@localhost
+      - name: Run the browser tests of the pages without the guide
+        id: pages
         working-directory: server/core
         run: pnpm test:browser
-      - name: Upload the report
-        if: failure()
+      - name: Start debug UI Lab server
+        # Also after a failure above, so that one run tells everything.
+        if: success() || steps.pages.outcome == 'failure'
+        run: server/core/tests/ui/start_server.sh /tmp/kubidm-guide-server.log
+      - name: Run mock browser scenarios, authenticated HTMX stress and CSP gates
+        if: success() || steps.pages.outcome == 'failure'
+        working-directory: server/core
+        run: pnpm test:guide:e2e
+      - name: Run mock performance and leak gate
+        working-directory: server/core
+        env:
+          KUBIDM_RIVE_TEST_MODE: mock
+        run: pnpm guide:performance
+      - name: Generate mock visual evidence smoke bundle
+        working-directory: server/core
+        env:
+          KUBIDM_RIVE_TEST_MODE: mock
+        run: pnpm guide:evidence
+      - name: Detect production Rive asset
+        id: rive_asset
+        working-directory: server/core
+        run: |
+          if test -s static/img/guide/kubidm-guide.riv; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "Production Rive asset is not present; real-runtime gates remain pending." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run real Rive browser, contract and failure gates
+        if: steps.rive_asset.outputs.present == 'true'
+        working-directory: server/core
+        env:
+          KUBIDM_EXPECT_REAL_RIVE: 1
+        run: pnpm test:guide:e2e
+      - name: Run real Rive performance and leak gate
+        if: steps.rive_asset.outputs.present == 'true'
+        working-directory: server/core
+        run: pnpm guide:performance
+      - name: Generate full production visual evidence matrix
+        if: steps.rive_asset.outputs.present == 'true'
+        working-directory: server/core
+        env:
+          KUBIDM_GUIDE_FULL_MATRIX: 1
+        run: pnpm guide:evidence
+      - name: Upload the pictures of the pages
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: web-ui-browser-${{ github.run_id }}-${{ github.run_attempt }}
+          name: web-ui-pictures-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 3
+          path: server/core/artifacts/ui/
+      - name: Upload guide verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: guide-verification-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: ignore
           path: |
+            server/core/artifacts/
+            !server/core/artifacts/ui/
             server/core/playwright-report/
             server/core/test-results/
             /tmp/kubidm-server.log
+            /tmp/kubidm-guide-server.log

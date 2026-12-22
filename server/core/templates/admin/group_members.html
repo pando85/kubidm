@@ -1,0 +1,56 @@
+/* The content of #group-members. A change of members replaces it. */
+<div class="k-head"><h2 id="members-title" tabindex="-1">Direct members</h2></div>
+<div class="k-card">
+	(% if page.can_add() %)
+	<form class="k-tablehead" hx-post="/ui/api/admin/group/(( page.group.row.uuid ))/add_member" hx-target="#group-members" hx-sync="this:drop">
+		<label class="visually-hidden" for="add-member-input">Name of the person or group to add</label>
+		<input class="form-control form-control-sm" id="add-member-input" name="member" placeholder="Name of a person or group" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+		<input type="hidden" name="page" value="(( page.members_page() ))">
+		<button type="submit" class="btn btn-secondary btn-sm" id="add-member-button">Add member</button>
+		<div id="add-member-refusal" class="k-refusal" role="alert"></div>
+	</form>
+	(% endif %)
+	(% if let Some(reason) = page.fixed_members() %)
+	<div class="k-tablehead k-small k-muted"><span>(( reason ))</span></div>
+	(% endif %)
+	(% match &page.members %)
+	(% when None %)
+	<div class="k-empty">
+		(% include "kit/icons/lock.html" %)
+		<h3>You can't see who is in this group</h3>
+		<p>Your account has no right to read its members.</p>
+	</div>
+	(% when Some with (members) %)
+	(% if members.rows.is_empty() %)
+	<div class="k-empty">
+		(% include "kit/icons/group.html" %)
+		<h3>Nobody is in this group</h3>
+		<p>(% if page.can_add() %)Add a person or another group above. (% endif %)Nobody can use what this group gives until then.</p>
+	</div>
+	(% else %)
+	<table class="table k-table-stack k-table-pair">
+		<caption class="visually-hidden">Direct members</caption>
+		<thead class="visually-hidden"><tr><th scope="col">Member</th>(% if page.can_remove() %)<th scope="col">Action</th>(% endif %)</tr></thead>
+		<tbody id="members">
+			(% for member in &members.rows %)
+			(% let name = self::shown_name(member) %)
+			<tr>
+				<td><div class="k-who">
+					(%- if self::is_group(member) -%)<span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span>(%- else -%)(% include "admin/person_face.html" %)(%- endif -%)
+					<div class="k-min0">
+						(%- if let Some(link) = self::link_of(member) -%)<a class="k-cover" href="(( link ))">(( name ))</a>(%- else -%)<span>(( name ))</span>(%- endif -%)
+						(%- if name != member.name %) <small class="is-inline">(( member.name ))</small>(% endif -%)
+						(%- if self::is_group(member) %) <small class="is-inline">group</small>(% endif -%)
+					</div>
+				</div></td>
+				(% if page.can_remove() %)
+				<td class="k-act"><button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#removeModal" data-member="(( member.uuid ))" data-name="(( name ))" data-page="(( members.page ))">Remove<span class="visually-hidden"> (( name ))</span></button></td>
+				(% endif %)
+			</tr>
+			(% endfor %)
+		</tbody>
+	</table>
+	(% if let Some(pager) = &members.pager %)(% include "kit/pager.html" %)(% endif %)
+	(% endif %)
+	(% endmatch %)
+</div>

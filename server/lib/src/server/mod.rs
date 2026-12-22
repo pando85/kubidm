@@ -70,6 +70,8 @@ pub mod create;
 // Kubidm: template driven delegated administration.
 pub mod delegation;
 pub mod delete;
+// Kubidm: lists and records for the web interface.
+pub mod directory;
 #[cfg(test)]
 mod extension_level_guard;
 pub mod identity;
@@ -510,7 +512,11 @@ pub trait QueryServerTransactionPublic<'a> {
 
         let res = self.get_be_txn().search(lims, &vfr).map_err(|e| {
             admin_error!(?e, "backend failure");
-            OperationError::Backend
+            match e {
+                // Kubidm: the caller can ask for less.
+                OperationError::ResourceLimit => e,
+                _ => OperationError::Backend,
+            }
         })?;
 
         // Apply ACP before we let the plugins "have at it".
