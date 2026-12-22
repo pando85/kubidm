@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 include!("../opt/kubidm.rs");
 
+mod access_review;
 mod approval;
 mod common;
 mod delegation;
@@ -244,6 +245,7 @@ impl KubidmClientParser {
             KubidmClientOpt::ServiceAccount { commands } => commands.exec(self).await,
             KubidmClientOpt::Group { commands } => commands.exec(self).await,
             KubidmClientOpt::Delegation { commands } => commands.exec(self).await,
+            KubidmClientOpt::AccessReview { commands } => commands.exec(self).await,
             KubidmClientOpt::Graph(gops) => gops.exec(self).await,
             KubidmClientOpt::System { commands } => commands.exec(self).await,
             KubidmClientOpt::Schema {

@@ -529,3 +529,18 @@ pub static BUILTIN_GROUP_DYNGROUP_ADMINS: LazyLock<BuiltinGroup> = LazyLock::new
     members: vec![UUID_IDM_ADMINS],
     ..Default::default()
 });
+
+// Kubidm: access reviews (extension level 6)
+
+/// Members may define and cancel access reviews and read every review, see
+/// `server::access_review`. Defining a review of a group also needs the right to remove its
+/// members.
+pub static BUILTIN_GROUP_ACCESS_REVIEW_ADMINS: LazyLock<BuiltinGroup> =
+    LazyLock::new(|| BuiltinGroup {
+        name: "idm_access_review_admins",
+        description: "Builtin Access Review Administration Group.",
+        uuid: UUID_IDM_ACCESS_REVIEW_ADMINS,
+        entry_managed_by: Some(UUID_IDM_ADMINS),
+        members: vec![UUID_IDM_ADMINS],
+        ..Default::default()
+    });

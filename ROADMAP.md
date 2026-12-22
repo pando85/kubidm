@@ -40,7 +40,7 @@ Next, in order:
 3. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
    2027-02-01.
 
-The next free fork extension level is 6 (`KUBIDM_EXTENSION_TGT_LEVEL` is 5).
+The next free fork extension level is 7 (`KUBIDM_EXTENSION_TGT_LEVEL` is 6).
 
 ## Decisions
 
@@ -92,7 +92,7 @@ These are settled. Do not reopen them without the project owner.
 | Outbound SCIM provisioning: pushes computed membership changes (dynamic groups, time-bounded expiry, disable/expiry), sends nested groups, uses the UUID as `id`/`externalId`, deprovisions with `active=false`, runs a periodic full reconcile | ✅     | [#669](https://github.com/pando85/kubidm/pull/669), [#675](https://github.com/pando85/kubidm/pull/675) |
 | SCIM-to-OpenFGA adapter: a small connector that turns SCIM into OpenFGA tuples                                                                                                                                                                  | ✅     | [#677](https://github.com/pando85/kubidm/pull/677)                                                     |
 | Just-in-time privileged access, built on approvals plus time-bounded grants                                                                                                                                                                     | ⏳     |                                                                                                        |
-| Access reviews                                                                                                                                                                                                                                  | ⏳     |                                                                                                        |
+| Access reviews                                                                                                                                                                                                                                  | ✅     | [#715](https://github.com/pando85/kubidm/pull/715)                                                     |
 
 ## Phase 4: upstream token rework
 

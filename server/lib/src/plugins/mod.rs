@@ -13,6 +13,7 @@ use std::{
     sync::Arc,
 };
 
+mod access_review;
 mod approval;
 pub(crate) mod approval_gate;
 mod attrunique;
@@ -265,6 +266,7 @@ impl Plugins {
     ) -> Result<(), OperationError> {
         base::Base::pre_create_transform(qs, cand, ce)?;
         approval::ApprovalProtect::pre_create_transform(qs, cand, ce)?;
+        access_review::AccessReviewProtect::pre_create_transform(qs, cand, ce)?;
         approval_gate::ApprovalGate::pre_create_transform(qs, cand, ce)?;
         valuedeny::ValueDeny::pre_create_transform(qs, cand, ce)?;
         max_grant_duration::MaxGrantDuration::pre_create_transform(qs, cand, ce)?;
@@ -325,6 +327,7 @@ impl Plugins {
     ) -> Result<(), OperationError> {
         base::Base::pre_modify(qs, pre_cand, cand, me)?;
         approval::ApprovalProtect::pre_modify(qs, pre_cand, cand, me)?;
+        access_review::AccessReviewProtect::pre_modify(qs, pre_cand, cand, me)?;
         approval_gate::ApprovalGate::pre_modify(qs, pre_cand, cand, me)?;
         valuedeny::ValueDeny::pre_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_modify(qs, pre_cand, cand, me)?;
@@ -359,7 +362,8 @@ impl Plugins {
         spn::Spn::post_modify(qs, pre_cand, cand, me)?;
         memberof::MemberOf::post_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::post_modify(qs, pre_cand, cand, me)?;
-        delegation_guard::DelegationGuard::post_modify(qs, pre_cand, cand, me)
+        delegation_guard::DelegationGuard::post_modify(qs, pre_cand, cand, me)?;
+        access_review::AccessReviewProtect::post_modify(qs, pre_cand, cand, me)
     }
 
     #[instrument(level = "debug", name = "plugins::run_pre_batch_modify", skip_all)]
@@ -371,6 +375,7 @@ impl Plugins {
     ) -> Result<(), OperationError> {
         base::Base::pre_batch_modify(qs, pre_cand, cand, me)?;
         approval::ApprovalProtect::pre_batch_modify(qs, pre_cand, cand, me)?;
+        access_review::AccessReviewProtect::pre_batch_modify(qs, pre_cand, cand, me)?;
         approval_gate::ApprovalGate::pre_batch_modify(qs, pre_cand, cand, me)?;
         valuedeny::ValueDeny::pre_batch_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_batch_modify(qs, pre_cand, cand, me)?;
@@ -405,7 +410,8 @@ impl Plugins {
         spn::Spn::post_batch_modify(qs, pre_cand, cand, me)?;
         memberof::MemberOf::post_batch_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::post_batch_modify(qs, pre_cand, cand, me)?;
-        delegation_guard::DelegationGuard::post_batch_modify(qs, pre_cand, cand, me)
+        delegation_guard::DelegationGuard::post_batch_modify(qs, pre_cand, cand, me)?;
+        access_review::AccessReviewProtect::post_batch_modify(qs, pre_cand, cand, me)
     }
 
     #[instrument(level = "debug", name = "plugins::run_build_memorials", skip_all)]
@@ -425,6 +431,7 @@ impl Plugins {
         de: &DeleteEvent,
     ) -> Result<(), OperationError> {
         approval::ApprovalProtect::pre_delete(qs, cand, de)?;
+        access_review::AccessReviewProtect::pre_delete(qs, cand, de)?;
         memberof::MemberOf::pre_delete(qs, cand, de)
     }
 
@@ -434,6 +441,8 @@ impl Plugins {
         cand: &[Entry<EntrySealed, EntryCommitted>],
         de: &DeleteEvent,
     ) -> Result<(), OperationError> {
+        // Before refint, which removes the deleted entries from their groups.
+        access_review::AccessReviewProtect::post_delete(qs, cand, de)?;
         refint::ReferentialIntegrity::post_delete(qs, cand, de)?;
         memberof::MemberOf::post_delete(qs, cand, de)
     }

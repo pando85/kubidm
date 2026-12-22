@@ -2,6 +2,8 @@
 //! the access of the caller themselves (approvals, delegations, time-bounded grants). The
 //! internal writes are not reported as entry changes, so each feature reports what it did.
 
+use std::collections::BTreeMap;
+
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
@@ -57,6 +59,29 @@ impl QueryServerWriteTransaction<'_> {
                 .extra
                 .insert("state".to_string(), state.to_string());
         }
+        self.audit_on_commit(event);
+    }
+
+    /// Kubidm: report the access review `action` of `ident` (`None` for the server) on the
+    /// review or run `target` of the review named `review`.
+    pub(crate) fn audit_access_review(
+        &mut self,
+        ident: Option<&Identity>,
+        action: &str,
+        review: &str,
+        target: Uuid,
+        extra: BTreeMap<String, String>,
+    ) {
+        let actor = self.audit_actor_of(ident);
+        let event = self
+            .audit_event(AuditEventType::AccessReviewAction, actor)
+            .with_target(entry_target(target))
+            .with_details(AuditDetails {
+                action: Some(action.to_string()),
+                policy: Some(review.to_string()),
+                extra,
+                ..Default::default()
+            });
         self.audit_on_commit(event);
     }
 

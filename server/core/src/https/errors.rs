@@ -112,6 +112,11 @@ impl IntoResponse for WebError {
                     // can not be used in its current state.
                     OperationError::AP0003ApprovalNotUsable
                     | OperationError::AP0004ApprovalRequestOutdated => (StatusCode::CONFLICT, None),
+                    // Kubidm: access reviews.
+                    OperationError::AR0001AccessReviewNotOpen => (StatusCode::CONFLICT, None),
+                    OperationError::AR0002AccessReviewOwnMembership => {
+                        (StatusCode::FORBIDDEN, None)
+                    }
 
                     OperationError::NoMatchingEntries => (StatusCode::NOT_FOUND, None),
                     OperationError::PasswordQuality(_)
@@ -245,6 +250,26 @@ mod tests {
         ] {
             let response = WebError::OperationError(err).into_response();
             assert_eq!(response.status(), StatusCode::CONFLICT);
+        }
+    }
+
+    #[test]
+    fn test_access_review_error_responses() {
+        use super::*;
+        use axum::response::IntoResponse;
+
+        for (error, status) in [
+            (
+                OperationError::AR0001AccessReviewNotOpen,
+                StatusCode::CONFLICT,
+            ),
+            (
+                OperationError::AR0002AccessReviewOwnMembership,
+                StatusCode::FORBIDDEN,
+            ),
+        ] {
+            let response = WebError::OperationError(error).into_response();
+            assert_eq!(response.status(), status);
         }
     }
 }

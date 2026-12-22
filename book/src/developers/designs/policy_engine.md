@@ -261,8 +261,9 @@ already been merged.
 | 3     | Outbound SCIM provisioning (not part of this design).              | #669               |
 | 4     | Sign-in policies: install `idm_acp_sign_in_policy_manage`.         | 2                  |
 | 5     | Dynamic groups: install `idm_dyngroup_admins` and its ACP.         | 3                  |
+| 6     | Access reviews: install `idm_access_review_admins`.                | access reviews     |
 
-**The next free level is 6.**
+**The next free level is 7.**
 
 Each level is tested on a fresh database, on an upgrade from the previous level, on an upstream Kanidm 1.12 database,
 and against a future level, which is refused.

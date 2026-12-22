@@ -394,6 +394,7 @@ impl QueryServerWriteTransaction<'_> {
                 KUBIDM_EXTENSION_LEVEL_3 => self.kubidm_migrate_extension_level_3()?,
                 KUBIDM_EXTENSION_LEVEL_4 => self.kubidm_migrate_extension_level_4()?,
                 KUBIDM_EXTENSION_LEVEL_5 => self.kubidm_migrate_extension_level_5()?,
+                KUBIDM_EXTENSION_LEVEL_6 => self.kubidm_migrate_extension_level_6()?,
                 _ => {
                     error!(
                         level,
@@ -603,6 +604,16 @@ impl QueryServerWriteTransaction<'_> {
         self.kubidm_migrate_builtin_acp_batch(
             "kubidm extension level 5 - dynamic group access controls",
             migration_data::dl14::kubidm_extension_level_5_access_control_profiles(),
+        )?;
+        self.reload()
+    }
+
+    /// Kubidm extension level 6: access reviews. Installs `idm_access_review_admins` and adds
+    /// it to `idm_high_privilege`. Idempotent.
+    fn kubidm_migrate_extension_level_6(&mut self) -> Result<(), OperationError> {
+        self.internal_migrate_or_create_batch(
+            "kubidm extension level 6 - access review administrators",
+            migration_data::dl14::kubidm_extension_level_6_entries()?,
         )?;
         self.reload()
     }
@@ -2970,6 +2981,10 @@ mod tests {
                 crate::migration_data::dl14::kubidm_extension_level_5_entries()
                     .expect("failed to build the kubidm extension level 5 entries"),
             )
+            .chain(
+                crate::migration_data::dl14::kubidm_extension_level_6_entries()
+                    .expect("failed to build the kubidm extension level 6 entries"),
+            )
             .filter_map(|entry| entry.get_uuid())
             .filter(|uuid| *uuid != UUID_IDM_HIGH_PRIVILEGE)
             .collect()
@@ -3065,6 +3080,10 @@ mod tests {
         assert!(high_privilege.attribute_equality(
             Attribute::Member,
             &PartialValue::Refer(UUID_IDM_DYNGROUP_ADMINS)
+        ));
+        assert!(high_privilege.attribute_equality(
+            Attribute::Member,
+            &PartialValue::Refer(UUID_IDM_ACCESS_REVIEW_ADMINS)
         ));
         assert!(kubidm_acp_manage_extended(write_txn));
         assert!(kubidm_pip_grants_absent(write_txn));
@@ -3559,6 +3578,41 @@ mod tests {
             .get_create()
             .iter()
             .any(|acs| acs.acp.uuid() == UUID_IDM_ACP_DYNGROUP_MANAGE));
+    }
+
+    /// Upgrade from extension level 5: level 6 installs the access review administrators (in
+    /// `idm_high_privilege`).
+    #[qs_test]
+    async fn test_kubidm_extension_level_6_from_level_5(server: &QueryServer) {
+        let ct = kubidm_purge_entries(
+            server,
+            duration_from_epoch_now(),
+            &[UUID_IDM_ACCESS_REVIEW_ADMINS],
+        )
+        .await;
+
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_5),
+                ),
+            )
+            .expect("failed to lower the marker");
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        let admins = write_txn
+            .internal_search_uuid(UUID_IDM_ACCESS_REVIEW_ADMINS)
+            .expect("access review administrators missing");
+        assert!(admins.attribute_equality(Attribute::Member, &PartialValue::Refer(UUID_IDM_ADMINS)));
     }
 
     /// The parser refuses a profile that still has a retired PIP condition (say, one

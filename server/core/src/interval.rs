@@ -58,6 +58,15 @@ impl IntervalActor {
                 server
                     .handle_approval_sweep_event(ApprovalSweepEvent::new())
                     .await;
+                if let Err(err) = server
+                    .handle_access_review_sweep_at(duration_from_epoch_now())
+                    .await
+                {
+                    warn!(
+                        ?err,
+                        "Unable to run the access review tasks, will retry later"
+                    );
+                }
 
                 tokio::select! {
                     Ok(action) = rx.recv() => {

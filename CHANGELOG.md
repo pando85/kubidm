@@ -96,6 +96,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: when two replicas created the same system entry, the conflict entry kept for it could be missing on the
   other replicas if the server that recorded it restarted before they replicated
 
+### Added
+
+- Access reviews (`kubidm access-review`): reviewers decide, once or periodically, who stays a member of a group, and
+  the server removes the others after the deadline. Reviews are defined by the new built-in group
+  `idm_access_review_admins` (by default the members of `idm_admins`). Installed by Kubidm extension level 6
+
 ## [v1.13.0-rc.1] - 2026-12-20
 
 First Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
