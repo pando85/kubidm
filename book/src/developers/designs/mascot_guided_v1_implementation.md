@@ -1,12 +1,16 @@
 # Mascot-Guided Identity Experience — v1 Implementation Baseline
 
-This document records the implementation decisions locked for the first production-capable Kubidm Guide System. It supplements the architecture, mascot, guided-journey, authentication UI, and [Production Rive Execution Plan](rive_production_execution_plan.md).
+This document records the implementation decisions locked for the first production-capable Kubidm Guide System. It
+supplements the architecture, mascot, guided-journey, authentication UI, and
+[Production Rive Execution Plan](rive_production_execution_plan.md).
 
-Where an earlier document describes one of these items as provisional or future work, this baseline and the Rive execution plan are the newer decisions.
+Where an earlier document describes one of these items as provisional or future work, this baseline and the Rive
+execution plan are the newer decisions.
 
 ## Status
 
-The product/guidance integration and production web-renderer infrastructure are implemented behind deployment controls. The existing authentication, credential-policy, session, OAuth/OIDC, and protocol behavior remains authoritative.
+The product/guidance integration and production web-renderer infrastructure are implemented behind deployment controls.
+The existing authentication, credential-policy, session, OAuth/OIDC, and protocol behavior remains authoritative.
 
 The production rendering architecture is:
 
@@ -19,9 +23,12 @@ server/account policy
              -> StaticGuideRenderer     reduced/static/load failure
 ```
 
-Full-motion character animation belongs exclusively to the Rive rig. WebP artwork is a deterministic accessibility/failure fallback; CSS does not implement internal crab animation.
+Full-motion character animation belongs exclusively to the Rive rig. WebP artwork is a deterministic
+accessibility/failure fallback; CSS does not implement internal crab animation.
 
-The repository side is complete enough to accept and verify the final Rive-authored `kubidm-guide.riv`. The Rive animation system is not production-complete until that real asset passes the contract, browser, performance, accessibility, visual-review, and human-approval gates defined in the execution plan.
+The repository side is complete enough to accept and verify the final Rive-authored `kubidm-guide.riv`. The Rive
+animation system is not production-complete until that real asset passes the contract, browser, performance,
+accessibility, visual-review, and human-approval gates defined in the execution plan.
 
 Animation never decides policy, authentication success, credential validity, or navigation.
 
@@ -29,7 +36,9 @@ Animation never decides policy, authentication success, credential validity, or 
 
 The badge is no longer provisional for v1.
 
-`server/core/static/img/guide/kubidm-identity-glyph.svg` is the compact vector representation of the dark badge worn on the Kubidm Identity Band. Its geometry follows the approved mascot artwork rather than introducing a generic lock or unrelated identity icon.
+`server/core/static/img/guide/kubidm-identity-glyph.svg` is the compact vector representation of the dark badge worn on
+the Kubidm Identity Band. Its geometry follows the approved mascot artwork rather than introducing a generic lock or
+unrelated identity icon.
 
 ## Canonical mascot assets
 
@@ -64,7 +73,8 @@ The character remains the locked shell-less B1-derived model:
 - permanent dark-teal Kubidm Identity Band with pale stripe and side knot/tail; and
 - dark identity badge centered on the band.
 
-All fallback pose artwork comes from the same approved canonical pose sheet. There are intentionally no `crab-*.svg` pose files and no separate `crab-travel` asset. Travel is a state of the same Rive character, not a ninth drawing.
+All fallback pose artwork comes from the same approved canonical pose sheet. There are intentionally no `crab-*.svg`
+pose files and no separate `crab-travel` asset. Travel is a state of the same Rive character, not a ninth drawing.
 
 ## Production Rive contract
 
@@ -117,9 +127,11 @@ server/core/static/rive/LICENSE
 server/core/static/rive/VERSION.json
 ```
 
-`VERSION.json` records package/version, immutable upstream `gitHead`, license source, and SHA-256 values for JS/WASM/LICENSE. `pnpm vendor:rive` reproduces the vendored runtime.
+`VERSION.json` records package/version, immutable upstream `gitHead`, license source, and SHA-256 values for
+JS/WASM/LICENSE. `pnpm vendor:rive` reproduces the vendored runtime.
 
-No production CDN request is allowed. Kubidm explicitly configures the local WASM URL and disables the runtime's public WASM fallback URL. Runtime/WASM/`.riv` failure degrades to the static guide rather than blocking identity workflows.
+No production CDN request is allowed. Kubidm explicitly configures the local WASM URL and disables the runtime's public
+WASM fallback URL. Runtime/WASM/`.riv` failure degrades to the static guide rather than blocking identity workflows.
 
 ## Renderer policy
 
@@ -155,7 +167,8 @@ full     proactive coach, teaching, stories, recommendations, mascot presence
 
 Backward-compatible truthy values map to `full`; false-like values map to `off`; unknown values fail closed to `off`.
 
-The switch affects presentation only. It does not alter server policy, allowed mechanisms, credential validation, session issuance, or endpoint behavior.
+The switch affects presentation only. It does not alter server policy, allowed mechanisms, credential validation,
+session issuance, or endpoint behavior.
 
 ## Motion rollout
 
@@ -168,13 +181,16 @@ reduced   deterministic still fallback
 static    deterministic still fallback
 ```
 
-`prefers-reduced-motion: reduce` always prevents the full Rive renderer even when deployment configuration permits it. Motion is never required to understand or complete a workflow.
+`prefers-reduced-motion: reduce` always prevents the full Rive renderer even when deployment configuration permits it.
+Motion is never required to understand or complete a workflow.
 
 ## Teaching familiarity and decay
 
-Teaching familiarity is local presentation state, not account/security state. The browser may remember only story identifiers seen, optional-suggestion dismissal counts/timestamps, and whether onboarding teaching has completed.
+Teaching familiarity is local presentation state, not account/security state. The browser may remember only story
+identifiers seen, optional-suggestion dismissal counts/timestamps, and whether onboarding teaching has completed.
 
-It stores no usernames, account identifiers, credentials, tokens, policy decisions, or authentication results. This state may make Kubidm quieter; it can never satisfy security policy or change an authentication decision.
+It stores no usernames, account identifiers, credentials, tokens, policy decisions, or authentication results. This
+state may make Kubidm quieter; it can never satisfy security policy or change an authentication decision.
 
 ## Production journey coverage
 
@@ -193,13 +209,15 @@ The v1 product integration covers the primary experience surfaces.
 
 ### Confirmed authentication -> Applications
 
-Normal login records only a short-lived pending-attempt timestamp in `sessionStorage`; OAuth and reauthentication are excluded. Only an authenticated Applications render may consume it and emit:
+Normal login records only a short-lived pending-attempt timestamp in `sessionStorage`; OAuth and reauthentication are
+excluded. Only an authenticated Applications render may consume it and emit:
 
 ```text
 success -> travel -> idle
 ```
 
-Travel carries explicit direction/gaze semantics to Rive. Client-side WebAuthn assertion is never treated as successful authentication.
+Travel carries explicit direction/gaze semantics to Rive. Client-side WebAuthn assertion is never treated as successful
+authentication.
 
 ### Applications
 
@@ -231,7 +249,9 @@ Travel carries explicit direction/gaze semantics to Rive. Client-side WebAuthn a
 
 ## UI Lab and verification harness
 
-The debug-only `/ui/_lab` is the deterministic review harness. It supports canonical journey stories, all mascot semantic states, Applications travel/settle, light/dark, desktop/tablet/mobile, full/reduced/static motion, full/subtle/off presentation, semantic event trace, and Rive diagnostics.
+The debug-only `/ui/_lab` is the deterministic review harness. It supports canonical journey stories, all mascot
+semantic states, Applications travel/settle, light/dark, desktop/tablet/mobile, full/reduced/static motion,
+full/subtle/off presentation, semantic event trace, and Rive diagnostics.
 
 Two deterministic runtime modes support development before the real `.riv` exists:
 
@@ -251,9 +271,12 @@ pnpm guide:review:validate <review.json>
 pnpm vendor:rive
 ```
 
-The harness verifies runtime/contract drift, vendored hashes/license, WebP fallback integrity, no pose SVGs/CSS character keyframes, local-only WASM behavior, semantic bindings, reduced/static behavior, load failure, 100 transitions, real `.riv`/WASM failure gates, performance/memory, visual evidence, and independent review thresholds.
+The harness verifies runtime/contract drift, vendored hashes/license, WebP fallback integrity, no pose SVGs/CSS
+character keyframes, local-only WASM behavior, semantic bindings, reduced/static behavior, load failure, 100
+transitions, real `.riv`/WASM failure gates, performance/memory, visual evidence, and independent review thresholds.
 
-The final staging pass additionally requires 20 authenticated Profile <-> Credentials HTMX cycles because UI Lab deliberately has no real authenticated session fixture.
+The final staging pass additionally requires 20 authenticated Profile <-> Credentials HTMX cycles because UI Lab
+deliberately has no real authenticated session fixture.
 
 See `server/core/tests/guide/README.md` for executable commands.
 
@@ -276,8 +299,13 @@ The v1 implementation preserves these non-negotiable rules:
 
 ## Remaining external deliverable
 
-The only irreplaceable authoring work outside this repository environment is creation of the real `kubidm-guide.riv` in a Rive-capable environment, followed by the mandatory feedback loop in the Rive execution plan.
+The only irreplaceable authoring work outside this repository environment is creation of the real `kubidm-guide.riv` in
+a Rive-capable environment, followed by the mandatory feedback loop in the Rive execution plan.
 
-The external author must not rewrite product semantics or runtime integration. It must produce the canonical vector/rig/state machine/View Model/animations, especially the real six-leg lateral gait, then return the `.riv` for the repository's existing gates.
+The external author must not rewrite product semantics or runtime integration. It must produce the canonical
+vector/rig/state machine/View Model/animations, especially the real six-leg lateral gait, then return the `.riv` for the
+repository's existing gates.
 
-The PR may be marked ready only after the real asset passes automated contract/browser/performance/accessibility/security gates, independent LLM visual review, and human approval for canonical silhouette and travel gait.
+The PR may be marked ready only after the real asset passes automated
+contract/browser/performance/accessibility/security gates, independent LLM visual review, and human approval for
+canonical silhouette and travel gait.

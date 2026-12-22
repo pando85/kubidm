@@ -5,15 +5,19 @@
 - **Related architecture:** [Mascot-Guided Product Experience](mascot_guided_product_experience.md)
 - **Related mascot system:** [Mascot and Motion Design System](mascot_design_system.md)
 - **Related product journey:** [Guided Identity Journey](guided_identity_journey.md)
-- **Scope:** canonical authentication shell, credential-setup surfaces, responsive behaviour, teaching surfaces, recommendation presentation, and the first interactive prototype scenarios
+- **Scope:** canonical authentication shell, credential-setup surfaces, responsive behaviour, teaching surfaces,
+  recommendation presentation, and the first interactive prototype scenarios
 
 ## Purpose
 
 This document turns the mascot, motion, and guided-journey decisions into a concrete Kubidm UI system.
 
-The goal is not to build a standalone onboarding application. The goal is to redesign the existing Kubidm authentication and credential-management surfaces so that the crab can proactively teach, recommend, guide, celebrate confirmed progress, and become quiet when the user no longer needs help.
+The goal is not to build a standalone onboarding application. The goal is to redesign the existing Kubidm authentication
+and credential-management surfaces so that the crab can proactively teach, recommend, guide, celebrate confirmed
+progress, and become quiet when the user no longer needs help.
 
-The UI must preserve the current server-authoritative authentication model and remain usable without mascot animation, without teaching content, and without JavaScript animation support.
+The UI must preserve the current server-authoritative authentication model and remain usable without mascot animation,
+without teaching content, and without JavaScript animation support.
 
 The canonical experience is:
 
@@ -50,7 +54,8 @@ Existing concepts that remain valid include:
 - credential reset/update pages; and
 - the existing credential-update partial as the authoritative credential-management surface.
 
-The redesign changes hierarchy, presentation, guidance, and progressive teaching. It does not require authentication protocol or route changes as a prerequisite.
+The redesign changes hierarchy, presentation, guidance, and progressive teaching. It does not require authentication
+protocol or route changes as a prerequisite.
 
 ## Design objective
 
@@ -79,7 +84,8 @@ The authentication UI distinguishes three identities.
 
 These identities must not be visually conflated.
 
-A tenant logo does not replace the Kubidm product identity. An OAuth application logo does not replace the tenant identity.
+A tenant logo does not replace the Kubidm product identity. An OAuth application logo does not replace the tenant
+identity.
 
 ### Desktop composition
 
@@ -107,7 +113,8 @@ task zone:    approximately 65%
 
 This is a composition guideline rather than a hard layout constraint.
 
-The product zone uses the deep-navy brand foundation. The task zone is the focused interaction surface and may be light or dark according to the active theme.
+The product zone uses the deep-navy brand foundation. The task zone is the focused interaction surface and may be light
+or dark according to the active theme.
 
 The product zone must not become a marketing page. Repeated authentication is a utility workflow.
 
@@ -115,7 +122,8 @@ Acceptable persistent copy is short, for example:
 
 > Identity that guides every step.
 
-Long feature checklists such as "Passwordless / Privacy-first / Open source" are not part of the normal daily login surface.
+Long feature checklists such as "Passwordless / Privacy-first / Open source" are not part of the normal daily login
+surface.
 
 ### Tablet composition
 
@@ -148,7 +156,8 @@ Mobile uses a single-column task surface.
 
 There is no permanent split-screen product panel on narrow mobile layouts.
 
-The mascot is smaller and more episodic on mobile. It should appear for teaching, meaningful state changes, and relevant recommendations rather than permanently consuming a large percentage of the viewport.
+The mascot is smaller and more episodic on mobile. It should appear for teaching, meaningful state changes, and relevant
+recommendations rather than permanently consuming a large percentage of the viewport.
 
 ## Mascot safe zone
 
@@ -173,7 +182,8 @@ If insufficient space exists, the mascot yields space before the form does.
 
 ## Canonical UI primitives
 
-The first prototype should treat the following as reusable product components even if the initial implementation uses Askama partials and Bootstrap classes rather than a component framework.
+The first prototype should treat the following as reusable product components even if the initial implementation uses
+Askama partials and Bootstrap classes rather than a component framework.
 
 ### `AuthenticationShell`
 
@@ -297,7 +307,8 @@ Possible state example:
 [dot]   Recovery ready
 ```
 
-The exact milestones shown depend on policy and available capabilities. A user must not be shown an impossible target as though it were incomplete work.
+The exact milestones shown depend on policy and available capabilities. A user must not be shown an impossible target as
+though it were incomplete work.
 
 ### `StoryCard`
 
@@ -328,7 +339,8 @@ Used for:
 - server failures; and
 - destructive actions.
 
-The crab may become Guardian/Warning/Security mode next to a `SecurityNotice`, but the notice stands on its own without the mascot.
+The crab may become Guardian/Warning/Security mode next to a `SecurityNotice`, but the notice stands on its own without
+the mascot.
 
 ## Colour semantics
 
@@ -436,7 +448,8 @@ Passkey story baseline:
 
 > Passkeys are designed to work with the correct site, which makes phishing much harder.
 
-Avoid the inaccurate blanket statement that every passkey permanently stays on one physical device. Syncable passkeys may be securely synchronized by a platform credential provider.
+Avoid the inaccurate blanket statement that every passkey permanently stays on one physical device. Syncable passkeys
+may be securely synchronized by a platform credential provider.
 
 Story completion returns directly to the user's intended action.
 
@@ -470,7 +483,8 @@ For TOTP:
 
 For backup code:
 
-- communicate that it is a recovery/backup path rather than a normal preferred daily method when that is accurate for the current flow;
+- communicate that it is a recovery/backup path rather than a normal preferred daily method when that is accurate for
+  the current flow;
 - keep the input and submission path straightforward.
 
 ### Screen 5: Confirmed success
@@ -498,7 +512,8 @@ No points, XP, streaks, or arbitrary score changes are shown.
 
 ### Screen 6: Resilience recommendation
 
-After the primary task is complete, the product may recommend a resilience step when it is genuinely useful and policy/capability data supports it.
+After the primary task is complete, the product may recommend a resilience step when it is genuinely useful and
+policy/capability data supports it.
 
 Example:
 
@@ -554,7 +569,8 @@ It must not hide important existing policy state merely to make the journey look
 
 ### Screen 8: Complete
 
-Completion means the user has reached the applicable recommended configuration for the current policy/capability context, not that they achieved a universal maximum-security score.
+Completion means the user has reached the applicable recommended configuration for the current policy/capability
+context, not that they achieved a universal maximum-security score.
 
 Example:
 
@@ -695,7 +711,8 @@ Acceptance points:
 
 ## OAuth context
 
-OAuth login should make the application destination part of the page hierarchy rather than a generic informational banner.
+OAuth login should make the application destination part of the page hierarchy rather than a generic informational
+banner.
 
 Example:
 
@@ -746,7 +763,8 @@ Teaching goal:
 
 > Recovery is the route you use when your normal sign-in methods are unavailable.
 
-Recovery workflows should use a calmer Guardian tone and reduced gamification because the user may already be in a stressful situation.
+Recovery workflows should use a calmer Guardian tone and reduced gamification because the user may already be in a
+stressful situation.
 
 ## Failure and error behaviour
 
@@ -833,7 +851,8 @@ Both themes are first-class.
 - teal action controls require contrast validation;
 - semantic warnings/errors must remain visually distinct from orange mascot colour.
 
-The mascot artwork may need theme-specific outline/shadow treatment, but its identity colours should not fundamentally change between themes.
+The mascot artwork may need theme-specific outline/shadow treatment, but its identity colours should not fundamentally
+change between themes.
 
 ## Motion modes
 
@@ -882,7 +901,8 @@ The prototype must support:
 - touch targets appropriate for mobile; and
 - authentication completion without the mascot runtime.
 
-The animated crab is normally decorative from an accessibility-tree perspective when its information is duplicated by normal UI.
+The animated crab is normally decorative from an accessibility-tree perspective when its information is duplicated by
+normal UI.
 
 Crab Dialog content is real UI content and therefore must be accessible when present.
 
@@ -1070,7 +1090,8 @@ The canonical prototype is successful when:
 
 ## Design decisions locked by this baseline
 
-- Authentication uses a reusable product/tenant/task hierarchy rather than treating tenant branding as the product identity.
+- Authentication uses a reusable product/tenant/task hierarchy rather than treating tenant branding as the product
+  identity.
 - Desktop provides a Kubidm product zone and a focused authentication task zone.
 - Mobile collapses to a single-column task-first layout.
 - The mascot has a non-overlapping safe zone and yields space before essential UI.
@@ -1102,6 +1123,9 @@ The following remain implementation/design follow-ups:
 
 ## Next milestone
 
-Build the first interactive prototype for the five canonical scenarios, beginning with **Scenario A: new user with passkey recommended**.
+Build the first interactive prototype for the five canonical scenarios, beginning with **Scenario A: new user with
+passkey recommended**.
 
-The first prototype should prove the product interaction and information hierarchy with static mascot states before full animation is required. Once the static flow is correct, attach the Rive state machine and validate the same journey in full, reduced, and static modes.
+The first prototype should prove the product interaction and information hierarchy with static mascot states before full
+animation is required. Once the static flow is correct, attach the Rive state machine and validate the same journey in
+full, reduced, and static modes.

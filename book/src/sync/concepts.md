@@ -78,14 +78,16 @@ The sync tool can run "indefinitely" if you wish for Kubidm to always import dat
 
 ## Legacy Credential Portal
 
-If you are using kubidm in parallel with another IDM system, you may wish to link to a legacy web interface for users to manage their credentials. This is possible by configuring the credential portal URL for a specific sync account.
+If you are using kubidm in parallel with another IDM system, you may wish to link to a legacy web interface for users to
+manage their credentials. This is possible by configuring the credential portal URL for a specific sync account.
 
 ```bash
 kubidm system sync set-credential-portal <sync account name> <url>
 kubidm system sync set-credential-portal ipasync https://legacy.example.com/credentials
 ```
 
-This will add a link to the specified URL on the `Profile -> Credentials` page for all person accounts that are synchronised from the specified sync account.
+This will add a link to the specified URL on the `Profile -> Credentials` page for all person accounts that are
+synchronised from the specified sync account.
 
 Use to get the currently configured credential portal URL for a sync account:
 
@@ -127,7 +129,6 @@ To check the currently yielded attributes for a sync account:
 kubidm system sync get-yield-attributes <sync account name>
 kubidm system sync get-yield-attributes ipasync
 ```
-
 
 ## Finalising the Sync Account
 

@@ -3,15 +3,20 @@
 - **Status:** Design baseline
 - **Date:** 2026-07-26
 - **Related ADR:** [Mascot-Guided Product Experience](mascot_guided_product_experience.md)
-- **Scope:** Kubidm mascot identity, character construction, pose language, motion grammar, authentication storyboard, and Rive-facing motion contract
+- **Scope:** Kubidm mascot identity, character construction, pose language, motion grammar, authentication storyboard,
+  and Rive-facing motion contract
 
 ## Purpose
 
-This document records the visual and interaction decisions made during the first Kubidm mascot design phase. The related ADR defines the architectural boundary and implementation strategy; this document defines what the approved character and motion system are intended to look and behave like.
+This document records the visual and interaction decisions made during the first Kubidm mascot design phase. The related
+ADR defines the architectural boundary and implementation strategy; this document defines what the approved character
+and motion system are intended to look and behave like.
 
-The mascot is not decorative artwork placed on top of the product. It is a state-aware visual representation of Kubidm that accompanies users through identity workflows while preserving the authority of the normal UI.
+The mascot is not decorative artwork placed on top of the product. It is a state-aware visual representation of Kubidm
+that accompanies users through identity workflows while preserving the authority of the normal UI.
 
-This document intentionally distinguishes between **locked design decisions** and **open design work**. Implementation should not silently change locked characteristics without updating this design specification.
+This document intentionally distinguishes between **locked design decisions** and **open design work**. Implementation
+should not silently change locked characteristics without updating this design specification.
 
 ## Brand concept
 
@@ -51,15 +56,15 @@ The character should feel competent before it feels charming.
 
 Target qualities:
 
-| Quality | Direction |
-| --- | --- |
-| Trustworthy | Very high |
-| Friendly | High |
-| Technical | Moderately high |
-| Playful | Moderate |
-| Cute | Controlled |
-| Serious | Available when context requires it |
-| Corporate stiffness | Low |
+| Quality             | Direction                          |
+| ------------------- | ---------------------------------- |
+| Trustworthy         | Very high                          |
+| Friendly            | High                               |
+| Technical           | Moderately high                    |
+| Playful             | Moderate                           |
+| Cute                | Controlled                         |
+| Serious             | Available when context requires it |
+| Corporate stiffness | Low                                |
 
 The intended impression is closer to a friendly and competent infrastructure engineer than a cartoon assistant.
 
@@ -67,7 +72,8 @@ The intended impression is closer to a friendly and competent infrastructure eng
 
 ### Base model
 
-The approved direction derives from the first **Sailor Band** concept, refined into a cleaner vector-friendly character suitable for rigging and repeated daily use.
+The approved direction derives from the first **Sailor Band** concept, refined into a cleaner vector-friendly character
+suitable for rigging and repeated daily use.
 
 The canonical model is the refined B1 direction.
 
@@ -89,15 +95,18 @@ The following characteristics are locked:
 - central identity badge; and
 - clean vector construction suitable for small-size rendering and rigging.
 
-The mascot should remain recognisable primarily by silhouette, band, eyes, claws, and movement rather than by surface detail.
+The mascot should remain recognisable primarily by silhouette, band, eyes, claws, and movement rather than by surface
+detail.
 
 ### No secondary shell
 
 Explorations with a mint/teal external back shell were rejected.
 
-The canonical model uses the orange rounded body as the crab's carapace/body shape. There is no separate decorative shell covering the back or upper body.
+The canonical model uses the orange rounded body as the crab's carapace/body shape. There is no separate decorative
+shell covering the back or upper body.
 
-This decision keeps the silhouette cleaner, preserves the friendly B1 character, reduces rigging complexity, and prevents the character from appearing armoured or turtle-like.
+This decision keeps the silhouette cleaner, preserves the friendly B1 character, reduces rigging complexity, and
+prevents the character from appearing armoured or turtle-like.
 
 ### Claw roles
 
@@ -126,17 +135,20 @@ The guardian claw is the primary protection/security claw. It is used for:
 - stop/attention posture; and
 - security-sensitive confirmation.
 
-A small size difference is acceptable, but the asymmetry should remain subtle rather than making the character look anatomically distorted.
+A small size difference is acceptable, but the asymmetry should remain subtle rather than making the character look
+anatomically distorted.
 
 ### Eyes and face
 
 The face remains deliberately simple.
 
-The eyes carry most of the expression. The final construction should avoid exaggerated toy-like proportions while remaining friendly and legible at UI sizes.
+The eyes carry most of the expression. The final construction should avoid exaggerated toy-like proportions while
+remaining friendly and legible at UI sizes.
 
 The mouth uses a small vocabulary rather than many cartoon expressions.
 
-The character should not depend on facial detail alone to communicate system state; posture, gaze, claws, stillness, and the identity badge are equally important.
+The character should not depend on facial detail alone to communicate system state; posture, gaze, claws, stillness, and
+the identity badge are equally important.
 
 ## Kubidm Identity Band
 
@@ -153,7 +165,8 @@ The band:
 - terminates in a tied tail; and
 - remains present across canonical poses.
 
-The tied tail is an important motion element. It provides restrained secondary movement when the character travels, settles, or changes behavioural mode.
+The tied tail is an important motion element. It provides restrained secondary movement when the character travels,
+settles, or changes behavioural mode.
 
 ### Tail behaviour by personality mode
 
@@ -188,11 +201,13 @@ A future design phase must define a canonical Kubidm identity glyph that can wor
 - a security confirmation mark; and
 - a documentation/brand symbol.
 
-The full crab mascot and the compact product glyph should be related but must not be forced to serve the same size/use cases.
+The full crab mascot and the compact product glyph should be related but must not be forced to serve the same size/use
+cases.
 
 ## Working colour palette
 
-The existing Kubidm palette remains the foundation. The current design exploration adds teal and cyan roles around that base.
+The existing Kubidm palette remains the foundation. The current design exploration adds teal and cyan roles around that
+base.
 
 Working tokens:
 
@@ -206,7 +221,8 @@ Warm Gray   #ccaba5
 White       #ffffff
 ```
 
-The exact teal and cyan values remain subject to final accessibility, dark-theme, and contrast validation before becoming application-wide CSS tokens.
+The exact teal and cyan values remain subject to final accessibility, dark-theme, and contrast validation before
+becoming application-wide CSS tokens.
 
 ### Colour semantics
 
@@ -240,16 +256,16 @@ Cyan is not a general decorative glow. It should indicate that Kubidm is activel
 
 Eight core poses form the canonical pose language.
 
-| Pose | Meaning | Typical use |
-| --- | --- | --- |
-| Idle | Kubidm is present and available | Applications, profile, waiting |
-| Welcome | Start of a journey | Login, onboarding entry |
-| Guide / Point | A next action or target deserves attention | Passkey CTA, app selection |
-| Working / Inspect | Kubidm is processing or checking | Authentication, validation |
-| Protect | A security-sensitive operation is active | Passkeys, credentials, reauthentication |
-| Success | A confirmed operation completed | Login, save, passkey registration |
-| Warning | User attention is required | Policy issue, unsaved state, recoverable problem |
-| Goodbye | The journey is ending | Logout |
+| Pose              | Meaning                                    | Typical use                                      |
+| ----------------- | ------------------------------------------ | ------------------------------------------------ |
+| Idle              | Kubidm is present and available            | Applications, profile, waiting                   |
+| Welcome           | Start of a journey                         | Login, onboarding entry                          |
+| Guide / Point     | A next action or target deserves attention | Passkey CTA, app selection                       |
+| Working / Inspect | Kubidm is processing or checking           | Authentication, validation                       |
+| Protect           | A security-sensitive operation is active   | Passkeys, credentials, reauthentication          |
+| Success           | A confirmed operation completed            | Login, save, passkey registration                |
+| Warning           | User attention is required                 | Policy issue, unsaved state, recoverable problem |
+| Goodbye           | The journey is ending                      | Logout                                           |
 
 These poses should be reusable across workflows rather than duplicated as route-specific artwork.
 
@@ -308,11 +324,13 @@ The character should point once and then relax rather than repeatedly calling fo
 
 Working indicates processing or waiting.
 
-The mascot remains calm. Activity is represented primarily through a restrained cyan identity/system signal while the character watches or inspects it.
+The mascot remains calm. Activity is represented primarily through a restrained cyan identity/system signal while the
+character watches or inspects it.
 
 Avoid generic frantic spinner behaviour.
 
-During native WebAuthn or OS dialogs, the mascot becomes quieter because the operating-system interface is the user's primary focus.
+During native WebAuthn or OS dialogs, the mascot becomes quieter because the operating-system interface is the user's
+primary focus.
 
 ### Protect
 
@@ -465,7 +483,8 @@ Login -> Applications -> Profile -> Credentials -> Logout
 
 Sideways travel visually communicates progression from one identity context to another.
 
-Cross-page scenes should be choreographed so an exit on one page and entry on the next feel like the same character continuing its journey.
+Cross-page scenes should be choreographed so an exit on one page and entry on the next feel like the same character
+continuing its journey.
 
 ### Gaze means attention
 
@@ -500,21 +519,23 @@ The guardian claw moving toward centre/front represents a security/protection po
 
 ### Stillness means importance
 
-Reduced movement communicates seriousness. Warning and security-critical states deliberately remove animation rather than adding more dramatic motion.
+Reduced movement communicates seriousness. Warning and security-critical states deliberately remove animation rather
+than adding more dramatic motion.
 
 ## Motion timing system
 
 Five timing classes are defined.
 
-| Token | Duration | Intended use |
-| --- | ---: | --- |
-| `instant` | 120 ms | Eye direction, tiny reactions |
-| `quick` | 220 ms | State acknowledgements |
-| `normal` | 350 ms | Pose changes |
-| `expressive` | 600 ms | Welcome, success |
-| `journey` | 800-1200 ms | Enter, exit, travel |
+| Token        |    Duration | Intended use                  |
+| ------------ | ----------: | ----------------------------- |
+| `instant`    |      120 ms | Eye direction, tiny reactions |
+| `quick`      |      220 ms | State acknowledgements        |
+| `normal`     |      350 ms | Pose changes                  |
+| `expressive` |      600 ms | Welcome, success              |
+| `journey`    | 800-1200 ms | Enter, exit, travel           |
 
-These durations are initial production targets and may be tuned during the Rive prototype, but changes should preserve their relative hierarchy.
+These durations are initial production targets and may be tuned during the Rive prototype, but changes should preserve
+their relative hierarchy.
 
 ### Easing families
 
@@ -565,7 +586,8 @@ Sequence:
 
 Target total duration: approximately **450 ms**.
 
-The pose may hold for approximately 700-1000 ms before partially relaxing. It should not repeat the pointing gesture continuously.
+The pose may hold for approximately 700-1000 ms before partially relaxing. It should not repeat the pointing gesture
+continuously.
 
 ### `guide -> protect`
 
@@ -616,7 +638,8 @@ Sequence:
 
 Target total duration for major success: approximately **650 ms**.
 
-Optional cyan accents are limited to a small number of subtle sparks. Do not use confetti for standard identity operations.
+Optional cyan accents are limited to a small number of subtle sparks. Do not use confetti for standard identity
+operations.
 
 ### `success.small`
 
@@ -833,9 +856,11 @@ After confirmed authentication:
 
 State: **Travel -> Idle**.
 
-The crab looks toward the direction of the next context, walks sideways out of the authentication scene, enters the application portal with matching movement, looks briefly toward the application grid, and settles into Idle.
+The crab looks toward the direction of the next context, walks sideways out of the authentication scene, enters the
+application portal with matching movement, looks briefly toward the application grid, and settles into Idle.
 
-The intended illusion is that the character travelled with the user rather than disappearing and being replaced by another animation.
+The intended illusion is that the character travelled with the user rather than disappearing and being replaced by
+another animation.
 
 ## Rive state-machine design baseline
 
@@ -882,7 +907,8 @@ ANY -> STATIC
 ANY -> EXIT
 ```
 
-The exact Rive implementation may use nested state machines or blend logic, but the browser-facing semantic contract should preserve these meanings.
+The exact Rive implementation may use nested state machines or blend logic, but the browser-facing semantic contract
+should preserve these meanings.
 
 ## Proposed Rive-facing inputs
 
@@ -1058,7 +1084,8 @@ Design rules:
 - allow high-frequency users to experience mostly ambient feedback;
 - do not delay real actions to complete animation.
 
-A future product decision may introduce familiarity levels, but the underlying motion system should already work when most expressive animations are suppressed.
+A future product decision may introduce familiarity levels, but the underlying motion system should already work when
+most expressive animations are suppressed.
 
 ## Placement principles already established
 
@@ -1078,7 +1105,8 @@ Exact desktop, tablet, and mobile placement remains part of the forthcoming prod
 
 ## Brand distinctness
 
-The character may share the high-level idea of a friendly crab with Rust community culture, but the Kubidm mascot must remain an original design.
+The character may share the high-level idea of a friendly crab with Rust community culture, but the Kubidm mascot must
+remain an original design.
 
 Distinctive Kubidm elements include:
 
@@ -1124,4 +1152,5 @@ The first UI design set should cover:
 - reduced-motion placement; and
 - mascot-disabled/static presentation.
 
-This phase must design the actual product around the mascot rather than altering the mascot again without a specific product requirement.
+This phase must design the actual product around the mascot rather than altering the mascot again without a specific
+product requirement.
