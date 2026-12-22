@@ -2095,7 +2095,7 @@ impl<'a> BackendWriteTransaction<'a> {
     }
 
     #[allow(dead_code)]
-    fn missing_idxs(&mut self) -> Result<Vec<(Attribute, IndexType)>, OperationError> {
+    pub(crate) fn missing_idxs(&mut self) -> Result<Vec<(Attribute, IndexType)>, OperationError> {
         let idx_table_list = self.get_idlayer().list_idxs()?;
 
         // Turn the vec to a real set
@@ -2219,7 +2219,7 @@ impl<'a> BackendWriteTransaction<'a> {
     ///
     /// It should only be called internally by the backend in limited and
     /// specific situations.
-    fn danger_purge_idxs(&mut self) -> Result<(), OperationError> {
+    pub(crate) fn danger_purge_idxs(&mut self) -> Result<(), OperationError> {
         self.get_idlayer().danger_purge_idxs()
     }
 

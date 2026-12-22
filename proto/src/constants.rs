@@ -284,6 +284,9 @@ pub const ATTR_ACCESS_REVIEW_PARENT: &str = "access_review_parent";
 pub const ATTR_ACCESS_REVIEW_SNAPSHOT: &str = "access_review_snapshot";
 pub const ATTR_ACCESS_REVIEW_RESULT: &str = "access_review_result";
 pub const ATTR_ACCESS_REVIEW_RECORD: &str = "access_review_record";
+pub const ATTR_APPROVAL_GRANT_UNTIL: &str = "approval_grant_until";
+pub const ATTR_APPROVAL_GRANT_ENDED: &str = "approval_grant_ended";
+pub const ATTR_APPROVAL_POLICY_TARGET: &str = "approval_policy_target";
 /// Kubidm: the level of the fork extension migrations applied to this database.
 pub const ATTR_KUBIDM_EXTENSION_LEVEL: &str = "kubidm_extension_level";
 // Kubidm: outbound SCIM provisioning targets.

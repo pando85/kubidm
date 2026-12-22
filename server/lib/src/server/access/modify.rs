@@ -525,6 +525,17 @@ fn modify_protected_entry_attrs<'a>(uuid: Uuid, classes: &BTreeSet<String>) -> A
         constrain_attrs.extend(ACP_CONDITION_ATTRS);
     }
 
+    // Kubidm: the maximum duration of temporary access to a built-in group, and the class
+    // that allows setting it. No other class of the group may change.
+    let mut constrain_classes = None;
+    if classes.contains(EntryClass::Group.into())
+        && !classes.contains(EntryClass::DynGroup.into())
+        && !classes.contains(EntryClass::Recycled.into())
+    {
+        constrain_attrs.extend([Attribute::Class, Attribute::MaxGrantDuration]);
+        constrain_classes = Some(BTreeSet::from([EntryClass::TimeBoundedGrant.into()]));
+    }
+
     // If we don't constrain the attributes at all, we have to deny the change
     // from proceeding.
     if constrain_attrs.is_empty() {
@@ -534,8 +545,8 @@ fn modify_protected_entry_attrs<'a>(uuid: Uuid, classes: &BTreeSet<String>) -> A
         AccessModResult::Constrain {
             pres_attr: constrain_attrs.clone(),
             rem_attr: constrain_attrs,
-            pres_cls: None,
-            rem_cls: None,
+            pres_cls: constrain_classes.clone(),
+            rem_cls: constrain_classes,
         }
     }
 }

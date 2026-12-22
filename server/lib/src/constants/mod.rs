@@ -179,8 +179,13 @@ pub const KUBIDM_EXTENSION_LEVEL_5: KubidmExtensionLevel = 5;
 /// `idm_high_privilege`. Their schema is in memory.
 pub const KUBIDM_EXTENSION_LEVEL_6: KubidmExtensionLevel = 6;
 
+/// Just-in-time privileged access (`server::approval::jit`): installs the access control
+/// profile that lets the entry managers of a high privilege group set its maximum grant
+/// duration. The schema is in memory.
+pub const KUBIDM_EXTENSION_LEVEL_7: KubidmExtensionLevel = 7;
+
 /// The extension level this build migrates databases to.
-pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_6;
+pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_7;
 
 // The minimum supported domain functional level (for replication)
 pub const DOMAIN_MINIMUM_REPLICATION_LEVEL: DomainVersion = DOMAIN_TGT_LEVEL;

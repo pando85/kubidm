@@ -993,6 +993,9 @@ pub(crate) fn kubidm_schema_attributes() -> Vec<SchemaAttribute> {
             &dl14::SCHEMA_ATTR_APPROVAL_OPERATION_DETAILS,
             &dl14::SCHEMA_ATTR_APPROVAL_QUORUM_SNAPSHOT,
             &dl14::SCHEMA_ATTR_APPROVAL_RECORD_REQUEST,
+            &dl14::SCHEMA_ATTR_APPROVAL_GRANT_UNTIL,
+            &dl14::SCHEMA_ATTR_APPROVAL_GRANT_ENDED,
+            &dl14::SCHEMA_ATTR_APPROVAL_POLICY_TARGET,
             // Outbound SCIM provisioning
             &dl14::SCHEMA_ATTR_SCIM_TARGET_URL,
             &dl14::SCHEMA_ATTR_SCIM_TARGET_BEARER_TOKEN,

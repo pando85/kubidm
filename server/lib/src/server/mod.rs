@@ -3408,6 +3408,16 @@ impl<'a> QueryServerWriteTransaction<'a> {
             .insert(ChangeFlag::DOMAIN | ChangeFlag::SYSTEM_CONFIG);
     }
 
+    /// Kubidm: reindex if an indexed attribute of the current schema has no index table.
+    pub(crate) fn reindex_if_missing(&mut self) -> Result<(), OperationError> {
+        let missing = self.be_txn.missing_idxs()?;
+        if missing.is_empty() {
+            return Ok(());
+        }
+        info!(count = missing.len(), "indexes are missing, reindexing");
+        self.reindex(false)
+    }
+
     pub(crate) fn upgrade_reindex(&mut self, v: i64) -> Result<(), OperationError> {
         self.be_txn.upgrade_reindex(v)
     }

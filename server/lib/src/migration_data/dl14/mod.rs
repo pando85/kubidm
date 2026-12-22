@@ -465,6 +465,12 @@ pub(crate) fn kubidm_extension_level_6_entries() -> Result<Vec<EntryInitNew>, Op
     ])
 }
 
+/// Kubidm extension level 7: the access control profile for the maximum duration of
+/// just-in-time access to high privilege groups.
+pub(crate) fn kubidm_extension_level_7_access_control_profiles() -> Vec<EntryInitNew> {
+    vec![IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE.clone().into()]
+}
+
 /// Kubidm: the fork's changes to upstream built-in access control profiles, applied to the
 /// shipped definition before it is migrated (see
 /// `QueryServerWriteTransaction::kubidm_migrate_builtin_acp_batch`), at every level that
