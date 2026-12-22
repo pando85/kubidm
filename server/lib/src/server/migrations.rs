@@ -394,6 +394,7 @@ impl QueryServerWriteTransaction<'_> {
                 KUBIDM_EXTENSION_LEVEL_3 => self.kubidm_migrate_extension_level_3()?,
                 KUBIDM_EXTENSION_LEVEL_4 => self.kubidm_migrate_extension_level_4()?,
                 KUBIDM_EXTENSION_LEVEL_5 => self.kubidm_migrate_extension_level_5()?,
+                KUBIDM_EXTENSION_LEVEL_6 => self.kubidm_migrate_extension_level_6()?,
                 _ => {
                     error!(
                         level,
@@ -603,6 +604,17 @@ impl QueryServerWriteTransaction<'_> {
         self.kubidm_migrate_builtin_acp_batch(
             "kubidm extension level 5 - dynamic group access controls",
             migration_data::dl14::kubidm_extension_level_5_access_control_profiles(),
+        )?;
+        self.reload()
+    }
+
+    /// Kubidm extension level 6: branding settings. Their schema is in memory; this
+    /// installs the access control profile that lets `domain_admins` manage them.
+    /// Idempotent.
+    fn kubidm_migrate_extension_level_6(&mut self) -> Result<(), OperationError> {
+        self.kubidm_migrate_builtin_acp_batch(
+            "kubidm extension level 6 - branding access controls",
+            migration_data::dl14::kubidm_extension_level_6_access_control_profiles(),
         )?;
         self.reload()
     }
@@ -1158,6 +1170,7 @@ impl QueryServerWriteTransaction<'_> {
         // overrides win.
         all_attrs.extend(crate::schema::kubidm_schema_attributes());
         all_classes.extend(crate::schema::kubidm_schema_classes());
+        crate::branding::extend_schema_classes(&mut all_classes);
 
         self.schema.extend_in_memory(all_attrs, all_classes)
     }
@@ -1297,6 +1310,7 @@ impl QueryServerWriteTransaction<'_> {
         // overrides win.
         all_attrs.extend(crate::schema::kubidm_schema_attributes());
         all_classes.extend(crate::schema::kubidm_schema_classes());
+        crate::branding::extend_schema_classes(&mut all_classes);
 
         self.schema.extend_in_memory(all_attrs, all_classes)
     }
@@ -1514,6 +1528,7 @@ impl QueryServerWriteTransaction<'_> {
         // overrides win.
         all_attrs.extend(crate::schema::kubidm_schema_attributes());
         all_classes.extend(crate::schema::kubidm_schema_classes());
+        crate::branding::extend_schema_classes(&mut all_classes);
 
         self.schema.extend_in_memory(all_attrs, all_classes)
     }
@@ -2963,6 +2978,7 @@ mod tests {
             )
             .chain(crate::migration_data::dl14::kubidm_scim_provisioning_access_control_profiles())
             .chain(crate::migration_data::dl14::kubidm_extension_level_4_access_control_profiles())
+            .chain(crate::migration_data::dl14::kubidm_extension_level_6_access_control_profiles())
             // The profile before its receiver group: purging the group first would leave
             // the profile without a receiver.
             .chain(crate::migration_data::dl14::kubidm_extension_level_5_access_control_profiles())
@@ -3559,6 +3575,55 @@ mod tests {
             .get_create()
             .iter()
             .any(|acs| acs.acp.uuid() == UUID_IDM_ACP_DYNGROUP_MANAGE));
+    }
+
+    /// Upgrade from extension level 5: level 6 installs the branding access control profile,
+    /// and leaves the domain entry's upstream display name alone.
+    #[qs_test]
+    async fn test_kubidm_extension_level_6_from_level_5(server: &QueryServer) {
+        let ct = kubidm_purge_entries(
+            server,
+            duration_from_epoch_now(),
+            &[UUID_IDM_ACP_BRANDING_MANAGE],
+        )
+        .await;
+
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .set_domain_display_name("Example idm.example.com")
+            .expect("failed to set the display name");
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_5),
+                ),
+            )
+            .expect("failed to lower the marker");
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        assert!(write_txn
+            .get_accesscontrols()
+            .get_modify()
+            .iter()
+            .any(|acs| acs.acp.uuid() == UUID_IDM_ACP_BRANDING_MANAGE));
+        assert_eq!(
+            write_txn.get_domain_display_name(),
+            "Example idm.example.com"
+        );
+        let domain = write_txn
+            .internal_search_uuid(UUID_DOMAIN_INFO)
+            .expect("domain entry missing");
+        assert!(crate::branding::attributes()
+            .iter()
+            .all(|attr| !domain.attribute_pres(attr)));
     }
 
     /// The parser refuses a profile that still has a retired PIP condition (say, one

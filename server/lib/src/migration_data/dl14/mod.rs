@@ -450,6 +450,11 @@ pub(crate) fn kubidm_extension_level_5_access_control_profiles() -> Vec<EntryIni
     vec![IDM_ACP_DYNGROUP_MANAGE.clone().into()]
 }
 
+/// Kubidm extension level 6: the access control profile for the branding settings.
+pub(crate) fn kubidm_extension_level_6_access_control_profiles() -> Vec<EntryInitNew> {
+    vec![IDM_ACP_BRANDING_MANAGE.clone().into()]
+}
+
 /// Kubidm: the fork's changes to upstream built-in access control profiles, applied to the
 /// shipped definition before it is migrated (see
 /// `QueryServerWriteTransaction::kubidm_migrate_builtin_acp_batch`), at every level that

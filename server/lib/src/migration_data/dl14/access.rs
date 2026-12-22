@@ -2491,3 +2491,30 @@ pub static IDM_ACP_DYNGROUP_MANAGE: LazyLock<BuiltinAcp> = LazyLock::new(|| Buil
     ],
     ..Default::default()
 });
+
+/// Kubidm: lets `domain_admins` manage the fork's branding settings of the domain entry
+/// (`crate::branding`). The upstream `idm_acp_domain_admin` already grants the display name
+/// and the image. Installed by Kubidm extension level 6.
+pub static IDM_ACP_BRANDING_MANAGE: LazyLock<BuiltinAcp> = LazyLock::new(|| BuiltinAcp {
+    classes: vec![
+        EntryClass::Object,
+        EntryClass::AccessControlProfile,
+        EntryClass::AccessControlModify,
+        EntryClass::AccessControlSearch,
+    ],
+    name: "idm_acp_branding_manage",
+    uuid: UUID_IDM_ACP_BRANDING_MANAGE,
+    description: "Builtin IDM Control for managing the branding settings of the domain",
+    receiver: BuiltinAcpReceiver::Group(vec![UUID_DOMAIN_ADMINS]),
+    target: BuiltinAcpTarget::Filter(ProtoFilter::And(vec![
+        ProtoFilter::Eq(
+            Attribute::Uuid.to_string(),
+            STR_UUID_DOMAIN_INFO.to_string(),
+        ),
+        FILTER_ANDNOT_TOMBSTONE_OR_RECYCLED.clone(),
+    ])),
+    search_attrs: crate::branding::attributes(),
+    modify_removed_attrs: crate::branding::attributes(),
+    modify_present_attrs: crate::branding::attributes(),
+    ..Default::default()
+});

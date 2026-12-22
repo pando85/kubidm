@@ -35,6 +35,7 @@ pub mod macros;
 
 pub mod audit;
 pub mod be;
+pub mod branding;
 pub mod constants;
 pub mod credential;
 pub mod entry;

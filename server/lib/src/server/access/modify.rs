@@ -477,6 +477,8 @@ fn modify_protected_entry_attrs<'a>(uuid: Uuid, classes: &BTreeSet<String>) -> A
             Attribute::DomainAllowEasterEggs,
             Attribute::DomainAllowAccountRecovery,
         ]);
+        // Kubidm: the branding settings.
+        constrain_attrs.extend(crate::branding::attributes());
     }
 
     if classes.contains(EntryClass::Account.into()) {

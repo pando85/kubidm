@@ -1012,6 +1012,7 @@ pub(crate) fn kubidm_schema_attributes() -> Vec<SchemaAttribute> {
         .map(|attr| SchemaAttribute::clone(attr)),
     );
     attrs.extend(crate::idm::signin_policy::schema_attributes());
+    attrs.extend(crate::branding::schema_attributes());
 
     attrs
 }
