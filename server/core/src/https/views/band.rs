@@ -4,35 +4,12 @@
 //! Sentences contain names that users and applications chose. They are kept as separate parts,
 //! and the templates in `templates/kit/` escape each one.
 
+use crate::{branding::Site, https::branding::site_of};
 use kubidmd_lib::idm::server::DomainInfoRead;
-use std::borrow::Cow;
+use std::{borrow::Cow, sync::Arc};
 
 /// Longer sentences get a smaller font on the facing halves.
 const LONG_STATEMENT_CHARS: usize = 60;
-
-/// The name and logo of this site. Everything that sets them for the rebuilt pages is here and in
-/// `templates/kit/brand.html`.
-#[derive(Debug, Clone)]
-pub(crate) struct Brand {
-    pub(crate) name: String,
-    pub(crate) logo: String,
-}
-
-impl Brand {
-    fn new(domain_info: &DomainInfoRead) -> Self {
-        Brand {
-            name: domain_info.display_name().to_string(),
-            logo: if domain_info.has_custom_image() {
-                "/ui/images/domain".to_string()
-            } else {
-                format!(
-                    "/pkg/img/logo-square.svg?v={}",
-                    crate::https::cache_buster::get_cache_buster_key()
-                )
-            },
-        }
-    }
-}
 
 /// What stands before a name in a sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +32,8 @@ pub(crate) enum Part {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Band {
-    pub(crate) brand: Brand,
+    /// The name and logo of this site, shown by `templates/kit/brand.html`.
+    pub(crate) brand: Arc<Site>,
     pub(crate) statement: Vec<Part>,
     pub(crate) note: Option<Cow<'static, str>>,
     pub(crate) focus: bool,
@@ -66,7 +44,7 @@ pub(crate) struct Band {
 impl Band {
     pub(crate) fn new(domain_info: &DomainInfoRead) -> Self {
         Band {
-            brand: Brand::new(domain_info),
+            brand: site_of(domain_info),
             statement: Vec::new(),
             note: None,
             focus: false,

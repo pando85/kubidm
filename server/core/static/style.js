@@ -2,7 +2,10 @@
  From https://getbootstrap.com/docs/5.3/customize/color-modes/#javascript
 */
 function getPreferredTheme() {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    return (
+        document.documentElement.dataset.kColorMode ??
+        (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+    );
 }
 
 /**  Sets the theme.

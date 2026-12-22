@@ -301,7 +301,19 @@ example. The navigation is not part of it yet.
 
 **Support ID:** `(% include "kit/support_id.html" %)`, with `operation_id` in scope.
 
-**Name and logo** are set only in `Brand` (`band.rs`) and `kit/brand.html`.
+**Branding** comes from `src/branding.rs`, which checks the `[branding]` settings. In a template,
+`crate::https::branding::site()` is the brand of this installation, with or without a domain in scope; in Rust,
+`Band::new` takes it. Never write the name "Kubidm" on a page where the name of the site belongs.
+
+| Partial                | Shows                                                                    |
+| ---------------------- | ------------------------------------------------------------------------ |
+| `kit/brand.html`       | name and logo, in both bands. Needs a variable `brand`                   |
+| `kit/logo.html`        | the logo alone, for pages without a band                                 |
+| `kit/login_intro.html` | `login_heading` and `login_notice`: once, in the first step of a sign-in |
+| `kit/foot_links.html`  | Support, Privacy and Terms, in every footer                              |
+
+A rebuilt page gets all of it from the band, `kit/foot.html` and the base templates. For colours, use the tokens of
+`static/theme.css`. A brand only replaces those marked "(brand)".
 
 With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show both bands with every kind of name.
 

@@ -7,6 +7,7 @@
 
 (% block body %)
 <main id="main" class="flex-shrink-0 form-signin m-auto">
+	<div class="k-consent-brand">(% include "kit/logo.html" %)</div>
 	<h2 class="h3 mb-3 fw-normal">Consent to Proceed to (( client_name ))</h2>
 	(% if pii_scopes.is_empty() %)
 		<div>

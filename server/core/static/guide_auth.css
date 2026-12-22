@@ -19,8 +19,8 @@
   min-width: 0;
   padding: clamp(1.5rem, 4vw, 3.25rem);
   overflow: hidden;
-  background: var(--kubidm-deep-navy);
-  color: var(--kubidm-white);
+  background: var(--k-navbar);
+  color: var(--k-on-navbar);
 }
 
 .guide-auth-product-brand {
@@ -31,11 +31,6 @@
   font-size: 1.05rem;
   font-weight: 800;
   letter-spacing: 0.02em;
-}
-
-.guide-auth-product-mark {
-  width: 2.25rem;
-  height: 2.25rem;
 }
 
 .guide-auth-product-copy {
@@ -54,7 +49,7 @@
 .guide-auth-product-copy p {
   max-width: 20rem;
   margin: 0;
-  color: rgb(255 255 255 / 72%);
+  color: var(--k-band-text);
   font-size: 0.95rem;
   line-height: 1.6;
 }
@@ -80,6 +75,10 @@
   width: 5.5rem;
   height: 5.5rem;
   object-fit: contain;
+}
+
+.guide-auth-tenant-brand .kubidm_logo.is-wide {
+  width: 14rem;
 }
 
 .guide-auth-tenant-brand h2 {

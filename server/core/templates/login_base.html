@@ -20,13 +20,9 @@
       data-guide-scene="auth"
       data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)"
       data-guide-auth-arrival="(% if display_ctx.reauth.is_some() %)reauth(% else if display_ctx.oauth2.is_some() %)oauth2(% else %)applications(% endif %)">
-    <aside class="guide-auth-product-zone" aria-label="Kubidm">
-        <div class="guide-auth-product-brand">
-            <img class="guide-auth-product-mark"
-                 src="/pkg/img/logo-square.svg?v=((crate::https::cache_buster::get_cache_buster_key()))"
-                 alt="" />
-            <span>Kubidm</span>
-        </div>
+    (% let brand = crate::https::branding::site_of(&display_ctx.domain_info) %)
+    <aside class="guide-auth-product-zone" aria-label="(( brand.name ))">
+        <div class="guide-auth-product-brand">(% include "kit/brand.html" %)</div>
 
         <div class="guide-auth-product-copy">
             <h1>Identity that guides every step.</h1>
@@ -42,12 +38,10 @@
     <section class="guide-auth-task-zone">
         <div class="guide-auth-card">
             <header class="guide-auth-tenant-brand">
-                (% if display_ctx.domain_info.image().is_some() %)
-                <img src="/ui/images/domain"
-                     alt="(( display_ctx.domain_info.display_name() ))"
-                     class="kubidm_logo" />
+                (% if crate::https::branding::site().has_own_logo %)
+                (% include "kit/logo.html" %)
                 (% endif %)
-                <h2>(( display_ctx.domain_info.display_name() ))</h2>
+                <h2>(( crate::https::branding::site_of(&display_ctx.domain_info).name ))</h2>
             </header>
 
             (% if let Some(reauth) = display_ctx.reauth %)
@@ -57,7 +51,7 @@
             (% if crate::https::views::guide::guided_ui_full() %)
             <section class="crab-dialog" data-variant="orient" data-guide-story-id="reauth-context">
                 <strong class="crab-dialog-title">Why another check?</strong>
-                <p>You’re already signed in, but this action is sensitive enough to verify your identity again. The requested action remains blocked until Kubidm confirms it.</p>
+                <p>You’re already signed in, but this action is sensitive enough to verify your identity again. The requested action remains blocked until your identity is confirmed.</p>
             </section>
             (% endif %)
             (% else if let Some(oauth2) = display_ctx.oauth2 %)
@@ -67,7 +61,7 @@
             (% if crate::https::views::guide::guided_ui_full() %)
             <section class="crab-dialog" data-variant="orient" data-guide-story-id="oauth-context">
                 <strong class="crab-dialog-title">Two identities, one hand-off</strong>
-                <p>(( display_ctx.domain_info.display_name() )) verifies who you are here. After that, Kubidm returns the result to (( oauth2.client_name )) so the application can decide what you may access.</p>
+                <p>(( crate::https::branding::site_of(&display_ctx.domain_info).name )) verifies who you are here. It then returns the result to (( oauth2.client_name )) so the application can decide what you may access.</p>
             </section>
             (% endif %)
             (% endif %)
@@ -75,15 +69,8 @@
             <div class="guide-auth-content">
 (% else %)
 <main id="main" class="form-signin m-auto align-items-center d-flex flex-column">
-	(% if display_ctx.domain_info.image().is_some() %)
-	<img src="/ui/images/domain"
-		alt="(( display_ctx.domain_info.display_name() ))" class="kubidm_logo" />
-	(% else %)
-	<img
-		src="/pkg/img/logo-square.svg?v=((crate::https::cache_buster::get_cache_buster_key()))"
-		alt="(( display_ctx.domain_info.display_name() ))" class="kubidm_logo" />
-	(% endif %)
-	<h3>(( display_ctx.domain_info.display_name() ))</h3>
+	(% include "kit/logo.html" %)
+	<h3>(( crate::https::branding::site_of(&display_ctx.domain_info).name ))</h3>
 	(% if let Some(reauth) = display_ctx.reauth %)
 	<div class="alert alert-info" role="alert">
 		Reauthenticating as (( reauth.username )) to access (( reauth.purpose ))

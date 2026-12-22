@@ -1,15 +1,10 @@
 <nav hx-boost="false" class="navbar bg-body-tertiary navbar-expand-md mb-4">
     <div class="container-lg">
         <a class="navbar-brand d-flex align-items-center" href="/ui/apps">
-            (% if navbar_ctx.domain_info.image().is_some() %)
-            <img src="/ui/images/domain"
-                alt="(( navbar_ctx.domain_info.display_name() ))" width="auto" height="40" class="navbar-toggler-img" />
-            (% else %)
-            <img
-                src="/pkg/img/logo.svg?v=((crate::https::cache_buster::get_cache_buster_key()))"
-                alt="(( navbar_ctx.domain_info.display_name() ))" width="auto" height="40" class="navbar-toggler-img" />
+            (% include "kit/logo.html" %)
+            (% if !crate::https::branding::site().logo_is_wide %)
+            <div class="ps-2">(( crate::https::branding::site_of(&navbar_ctx.domain_info).name ))</div>
             (% endif %)
-            <div class="ps-2">(( navbar_ctx.domain_info.display_name() ))</div>
         </a>
 
         <!-- this shows a button on mobile devices to open the menu-->

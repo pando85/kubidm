@@ -413,7 +413,6 @@ pub async fn view_consent_post(
 #[cfg(feature = "dev-oauth2-device-flow")]
 #[template(path = "oauth2_device_login.html")]
 pub struct Oauth2DeviceLoginView {
-    domain_custom_image: bool,
     title: String,
     user_code: String,
 }
@@ -434,7 +433,6 @@ pub async fn view_device_get(
 ) -> Result<Oauth2DeviceLoginView, (StatusCode, String)> {
     // TODO: if we have a valid auth session and the user code is valid, prompt the user to allow the session to start
     Ok(Oauth2DeviceLoginView {
-        domain_custom_image: state.qe_r_ref.domain_info_read().has_custom_image(),
         title: "Device Login".to_string(),
         user_code: user_code.user_code.unwrap_or("".to_string()),
     })

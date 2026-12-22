@@ -1,0 +1,4 @@
+/* The words of the administrator above the first step of signing in. */
+(%- let site = crate::https::branding::site() -%)
+(% if let Some(heading) = &site.login_heading %)<p class="k-login-heading">(( heading ))</p>(% endif %)
+(% if let Some(notice) = &site.login_notice %)<p class="k-login-notice">(( notice ))</p>(% endif %)
