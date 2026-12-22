@@ -21,7 +21,25 @@ export default [
     languageOptions: {
       globals: {
         ...globals.node,
+        // Playwright page callbacks are authored in these files but execute in the browser.
+        ...globals.browser,
       },
+    },
+  },
+  {
+    // The guard in playwright.mjs keeps passkey prompts away from real authenticators.
+    files: ["tests/**/*.mjs"],
+    ignores: ["tests/ui/playwright.mjs", "tests/ui/playwright.config.mjs"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: ["@playwright/test", "playwright", "playwright-core"].map((name) => ({
+            name,
+            message: "Import from tests/ui/playwright.mjs, which blocks real passkey prompts.",
+          })),
+        },
+      ],
     },
   },
 ];

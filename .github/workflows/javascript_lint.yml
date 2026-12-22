@@ -28,3 +28,137 @@ jobs:
       - name: Run the tests of the web UI scripts
         working-directory: server/core
         run: pnpm test:ui
+  web_ui_browser:
+    name: Web UI browser tests
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: "sccache"
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
+      KUBIDM_BUILD_PROFILE: developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        continue-on-error: true
+      - name: Fallback if sccache unavailable
+        run: |
+          sccache_available=true
+          if ! command -v sccache &>/dev/null; then
+            sccache_available=false
+          else
+            # Test if sccache can actually start its server
+            if ! sccache --start-server 2>&1; then
+              echo "sccache --start-server failed"
+              sccache_available=false
+            fi
+          fi
+
+          if [ "$sccache_available" = false ]; then
+            echo "sccache not available or not working, disabling RUSTC_WRAPPER"
+            echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+          fi
+      - name: Install server dependencies
+        run: |
+          # Retry logic for transient network failures during apt install
+          for i in 1 2 3; do
+            echo "Attempt $i of 3..."
+            if sudo apt-get update && sudo apt-get install -y \
+              libpam0g-dev \
+              libudev-dev \
+              libssl-dev \
+              libsystemd-dev; then
+              echo "Installation successful on attempt $i"
+              exit 0
+            fi
+            echo "Attempt $i failed, waiting before retry..."
+            sleep 10
+          done
+          echo "All attempts failed"
+          exit 1
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12
+      - name: Install Javascript dependencies
+        working-directory: server/core
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright browsers
+        working-directory: server/core
+        run: |
+          # Retry logic for transient network failures during apt install
+          for i in 1 2 3; do
+            echo "Attempt $i of 3..."
+            if pnpm exec playwright install --with-deps chromium; then
+              echo "Installation successful on attempt $i"
+              exit 0
+            fi
+            echo "Attempt $i failed, waiting before retry..."
+            sleep 10
+          done
+          echo "All attempts failed"
+          exit 1
+      - name: Start the development server
+        run: |
+          ./scripts/run_insecure_dev_server.sh \
+            > /tmp/kubidm-server.log 2>&1 &
+          echo $! > /tmp/kubidm-server.pid
+          for attempt in $(seq 1 300); do
+            if curl --fail --silent --show-error --insecure \
+              "https://localhost:8443/ui/login" >/dev/null; then
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/kubidm-server.pid)" 2>/dev/null; then
+              cat /tmp/kubidm-server.log
+              exit 1
+            fi
+            sleep 2
+          done
+          cat /tmp/kubidm-server.log
+          exit 1
+      - name: Create a person for the tests
+        working-directory: server/daemon
+        env:
+          KUBIDM_CONFIG: ../../scripts/insecure_server.toml
+          KUBIDM_URL: https://localhost:8443
+          KUBIDM_CA_PATH: /tmp/kubidm/chain.pem
+        run: |
+          admin_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account idm_admin; } 2>&1)"
+          admin_password="$(printf '%s\n' "$admin_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
+          if test -z "$admin_password"; then
+            echo "Unable to recover idm_admin " >&2
+            exit 1
+          fi
+          echo "::add-mask::$admin_password"
+
+          KUBIDM=(cargo run --manifest-path ../../Cargo.toml --bin kubidm --)
+          "${KUBIDM[@]}" login -D idm_admin@localhost --password "$admin_password"
+          "${KUBIDM[@]}" person create web_ui_user "Web UI User" -D idm_admin@localhost
+          "${KUBIDM[@]}" group add-members idm_ui_enable_experimental_features web_ui_user -D idm_admin@localhost
+
+          user_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account web_ui_user; } 2>&1)"
+          test_password="$(printf '%s\n' "$user_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
+          if test -z "$test_password"; then
+            echo "Unable to recover the password of the test person" >&2
+            exit 1
+          fi
+          echo "::add-mask::$test_password"
+          echo "KUBIDM_E2E_TEST_USERNAME=web_ui_user" >> "$GITHUB_ENV"
+          echo "KUBIDM_E2E_TEST_PASSWORD=$test_password" >> "$GITHUB_ENV"
+      - name: Run the browser tests
+        working-directory: server/core
+        run: pnpm test:browser
+      - name: Upload the report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-ui-browser-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          path: |
+            server/core/playwright-report/
+            server/core/test-results/
+            /tmp/kubidm-server.log

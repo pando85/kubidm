@@ -123,7 +123,11 @@ link appears.
 `data-on` lists the current state: `ready`, `waiting`, `sending`, `dismissed` or `failed`.
 
 **In a browser with a real authenticator, the passkey page opens its prompt by itself.** Automated tests need a CDP
-virtual authenticator, or a stub of `navigator.credentials`, before the first page load.
+virtual authenticator, or a stub of `navigator.credentials`, before the first page load. The browser tests get
+the stub from `tests/ui/playwright.mjs`: import from there, never from `@playwright/test`.
+
+The sign-in pages have no `@view-transition`. The next page would have to ask for it too, or the browser reports an
+uncaught error, and a sign-in step does not know which page comes next.
 
 If the server no longer has the pending sign-in, `sign_in_gone` in `login.rs` shows the first page again with a notice.
 The notice names no cause, because the server does not know it.
@@ -183,3 +187,8 @@ pnpm test:ui
 
 `cargo test -p kubidmd_core --lib https` renders the pages in each state, and the `web_*` tests of `server/testkit` send
 what their forms send.
+
+`pnpm test:browser` opens the pages in Chromium. It needs a running server (`KUBIDM_UI_BASE_URL`, by default
+`https://localhost:8443`) and a person who can sign in with only a password: `KUBIDM_E2E_TEST_USERNAME` and
+`KUBIDM_E2E_TEST_PASSWORD`. The job `web_ui_browser` in `javascript_lint.yml` shows how to create one. The tests change a
+part of a page many times, and fail when something of it stays behind or a script reports an error.

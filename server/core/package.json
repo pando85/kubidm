@@ -15,6 +15,7 @@
   "homepage": "https://github.com/pando85/kubidm",
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.66.1",
     "eslint": "^10.3.0",
     "globals": "^17.6.0",
     "prettier": "^3.8.3"
@@ -22,6 +23,7 @@
   "scripts": {
     "prettier": "prettier --ignore-path 'prettier-ignore' ./static ./tests --check",
     "prettier:fix": "prettier --ignore-path 'prettier-ignore' ./static ./tests --write",
-    "test:ui": "node --test tests/ui/*.test.mjs"
+    "test:ui": "node --test tests/ui/*.test.mjs",
+    "test:browser": "playwright test -c tests/ui/playwright.config.mjs"
   }
 }
