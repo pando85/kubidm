@@ -1803,37 +1803,49 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
             commands: DbCommands::Reindex,
         } => {
             info!("Running in reindex mode ...");
-            reindex_server_core(&config).await;
+            if !reindex_server_core(&config).await {
+                return ExitCode::FAILURE;
+            }
         }
         KubidmdOpt::DbScan {
             commands: DbScanOpt::ListIndexes,
         } => {
             info!("👀 db scan - list indexes");
-            dbscan_list_indexes_core(&config);
+            if !dbscan_list_indexes_core(&config) {
+                return ExitCode::FAILURE;
+            }
         }
         KubidmdOpt::DbScan {
             commands: DbScanOpt::ListId2Entry,
         } => {
             info!("👀 db scan - list id2entry");
-            dbscan_list_id2entry_core(&config);
+            if !dbscan_list_id2entry_core(&config) {
+                return ExitCode::FAILURE;
+            }
         }
         KubidmdOpt::DbScan {
             commands: DbScanOpt::ListIndexAnalysis,
         } => {
             info!("👀 db scan - list index analysis");
-            dbscan_list_index_analysis_core(&config);
+            if !dbscan_list_index_analysis_core(&config) {
+                return ExitCode::FAILURE;
+            }
         }
         KubidmdOpt::DbScan {
             commands: DbScanOpt::ListIndex(dopt),
         } => {
             info!("👀 db scan - list index content - {}", dopt.index_name);
-            dbscan_list_index_core(&config, dopt.index_name.as_str());
+            if !dbscan_list_index_core(&config, dopt.index_name.as_str()) {
+                return ExitCode::FAILURE;
+            }
         }
         KubidmdOpt::DbScan {
             commands: DbScanOpt::GetId2Entry(dopt),
         } => {
             info!("👀 db scan - get id2 entry - {}", dopt.id);
-            dbscan_get_id2entry_core(&config, dopt.id);
+            if !dbscan_get_id2entry_core(&config, dopt.id) {
+                return ExitCode::FAILURE;
+            }
         }
 
         KubidmdOpt::DbScan {
@@ -1849,7 +1861,9 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
             commands: DbScanOpt::ListQuarantined,
         } => {
             info!("☣️  db scan - list quarantined");
-            dbscan_list_quarantined_core(&config);
+            if !dbscan_list_quarantined_core(&config) {
+                return ExitCode::FAILURE;
+            }
         }
 
         KubidmdOpt::DbScan {
@@ -1865,7 +1879,9 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
             commands: DomainSettingsCmds::Change,
         } => {
             info!("Running in domain name change mode ... this may take a long time ...");
-            domain_rename_core(&config).await;
+            if !domain_rename_core(&config).await {
+                return ExitCode::FAILURE;
+            }
         }
 
         KubidmdOpt::DomainSettings {

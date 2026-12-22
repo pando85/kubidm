@@ -249,11 +249,6 @@ async fn setup_qs(
 
 macro_rules! dbscan_setup_be {
     (
-        $config:expr
-    ) => {
-        dbscan_setup_be!($config, ())
-    };
-    (
         $config:expr, $failed:expr
     ) => {{
         let schema = match Schema::new() {
@@ -274,13 +269,14 @@ macro_rules! dbscan_setup_be {
     }};
 }
 
-pub fn dbscan_list_indexes_core(config: &Configuration) {
-    let be = dbscan_setup_be!(config);
+/// `db-scan list-indexes`. Returns false when the indexes could not be read.
+pub fn dbscan_list_indexes_core(config: &Configuration) -> bool {
+    let be = dbscan_setup_be!(config, false);
     let mut be_rotxn = match be.read() {
         Ok(txn) => txn,
         Err(err) => {
             error!(?err, "Unable to proceed, backend read transaction failure.");
-            return;
+            return false;
         }
     };
 
@@ -289,21 +285,24 @@ pub fn dbscan_list_indexes_core(config: &Configuration) {
             idx_list.sort_unstable();
             idx_list.iter().for_each(|idx_name| {
                 println!("{idx_name}");
-            })
+            });
+            true
         }
         Err(e) => {
             error!("Failed to retrieve index list: {:?}", e);
+            false
         }
-    };
+    }
 }
 
-pub fn dbscan_list_id2entry_core(config: &Configuration) {
-    let be = dbscan_setup_be!(config);
+/// `db-scan list-id2entry`. Returns false when the entries could not be read.
+pub fn dbscan_list_id2entry_core(config: &Configuration) -> bool {
+    let be = dbscan_setup_be!(config, false);
     let mut be_rotxn = match be.read() {
         Ok(txn) => txn,
         Err(err) => {
             error!(?err, "Unable to proceed, backend read transaction failure.");
-            return;
+            return false;
         }
     };
 
@@ -312,26 +311,31 @@ pub fn dbscan_list_id2entry_core(config: &Configuration) {
             id_list.sort_unstable_by_key(|k| k.0);
             id_list.iter().for_each(|(id, value)| {
                 println!("{id:>8}: {value}");
-            })
+            });
+            true
         }
         Err(e) => {
             error!("Failed to retrieve id2entry list: {:?}", e);
+            false
         }
-    };
+    }
 }
 
-pub fn dbscan_list_index_analysis_core(config: &Configuration) {
-    let _be = dbscan_setup_be!(config);
+/// `db-scan list-index-analysis`. Returns false when the database could not be opened.
+pub fn dbscan_list_index_analysis_core(config: &Configuration) -> bool {
+    let _be = dbscan_setup_be!(config, false);
     // TBD in after slopes merge.
+    true
 }
 
-pub fn dbscan_list_index_core(config: &Configuration, index_name: &str) {
-    let be = dbscan_setup_be!(config);
+/// `db-scan list-index`. Returns false when the index could not be read.
+pub fn dbscan_list_index_core(config: &Configuration, index_name: &str) -> bool {
+    let be = dbscan_setup_be!(config, false);
     let mut be_rotxn = match be.read() {
         Ok(txn) => txn,
         Err(err) => {
             error!(?err, "Unable to proceed, backend read transaction failure.");
-            return;
+            return false;
         }
     };
 
@@ -340,30 +344,37 @@ pub fn dbscan_list_index_core(config: &Configuration, index_name: &str) {
             idx_list.sort_unstable_by(|a, b| a.0.cmp(&b.0));
             idx_list.iter().for_each(|(key, value)| {
                 println!("{key:>50}: {value:?}");
-            })
+            });
+            true
         }
         Err(e) => {
             error!("Failed to retrieve index list: {:?}", e);
+            false
         }
-    };
+    }
 }
 
-pub fn dbscan_get_id2entry_core(config: &Configuration, id: u64) {
-    let be = dbscan_setup_be!(config);
+/// `db-scan get-id2entry`. Returns false when the entry could not be read.
+pub fn dbscan_get_id2entry_core(config: &Configuration, id: u64) -> bool {
+    let be = dbscan_setup_be!(config, false);
     let mut be_rotxn = match be.read() {
         Ok(txn) => txn,
         Err(err) => {
             error!(?err, "Unable to proceed, backend read transaction failure.");
-            return;
+            return false;
         }
     };
 
     match be_rotxn.get_id2entry(id) {
-        Ok((id, value)) => println!("{id:>8}: {value}"),
+        Ok((id, value)) => {
+            println!("{id:>8}: {value}");
+            true
+        }
         Err(e) => {
             error!("Failed to retrieve id2entry value: {:?}", e);
+            false
         }
-    };
+    }
 }
 
 /// `db-scan quarantine-id2entry`. Returns false when the entry was not quarantined.
@@ -449,13 +460,14 @@ async fn commit_dbscan_change(
     }
 }
 
-pub fn dbscan_list_quarantined_core(config: &Configuration) {
-    let be = dbscan_setup_be!(config);
+/// `db-scan list-quarantined`. Returns false when the entries could not be read.
+pub fn dbscan_list_quarantined_core(config: &Configuration) -> bool {
+    let be = dbscan_setup_be!(config, false);
     let mut be_rotxn = match be.read() {
         Ok(txn) => txn,
         Err(err) => {
             error!(?err, "Unable to proceed, backend read transaction failure.");
-            return;
+            return false;
         }
     };
 
@@ -464,12 +476,14 @@ pub fn dbscan_list_quarantined_core(config: &Configuration) {
             id_list.sort_unstable_by_key(|k| k.0);
             id_list.iter().for_each(|(id, value)| {
                 println!("{id:>8}: {value}");
-            })
+            });
+            true
         }
         Err(e) => {
             error!("Failed to retrieve id2entry list: {:?}", e);
+            false
         }
-    };
+    }
 }
 
 /// `db-scan restore-quarantined`. Returns false when the entry was not restored.
@@ -497,13 +511,14 @@ pub async fn dbscan_restore_quarantined_core(config: &Configuration, id: u64) ->
     true
 }
 
-pub async fn reindex_server_core(config: &Configuration) {
+/// `database reindex`. Returns false when the database was not reindexed.
+pub async fn reindex_server_core(config: &Configuration) -> bool {
     // First, we provide the in-memory schema so that core attrs are indexed correctly.
     let schema = match Schema::new() {
         Ok(s) => s,
         Err(e) => {
             error!("Failed to setup in memory schema: {:?}", e);
-            std::process::exit(1);
+            return false;
         }
     };
 
@@ -512,15 +527,16 @@ pub async fn reindex_server_core(config: &Configuration) {
         Ok(be) => be,
         Err(e) => {
             error!("Failed to setup BE: {:?}", e);
-            return;
+            return false;
         }
     };
 
     if reindex_inner(be, schema, config).await.is_err() {
-        std::process::exit(1);
+        return false;
     }
 
     info!("✅ Reindex Success!");
+    true
 }
 
 async fn reindex_inner(
@@ -596,12 +612,13 @@ pub fn vacuum_server_core(config: &Configuration) {
     };
 }
 
-pub async fn domain_rename_core(config: &Configuration) {
+/// `domain rename`. Returns false when the domain does not have the configured name.
+pub async fn domain_rename_core(config: &Configuration) -> bool {
     let schema = match Schema::new() {
         Ok(s) => s,
         Err(e) => {
             eprintln!("Failed to setup in memory schema: {e:?}");
-            std::process::exit(1);
+            return false;
         }
     };
 
@@ -610,7 +627,7 @@ pub async fn domain_rename_core(config: &Configuration) {
         Ok(be) => be,
         Err(e) => {
             error!("Failed to setup BE: {:?}", e);
-            return;
+            return false;
         }
     };
 
@@ -619,7 +636,7 @@ pub async fn domain_rename_core(config: &Configuration) {
         Ok(t) => t,
         Err(e) => {
             error!("Unable to setup query server -> {:?}", e);
-            return;
+            return false;
         }
     };
 
@@ -631,7 +648,7 @@ pub async fn domain_rename_core(config: &Configuration) {
             admin_info!(?old_domain_name, ?new_domain_name);
             if old_domain_name == new_domain_name {
                 admin_info!("Domain name not changing, stopping.");
-                return;
+                return true;
             }
             admin_debug!(
                 "Domain name is changing from {:?} to {:?}",
@@ -641,25 +658,28 @@ pub async fn domain_rename_core(config: &Configuration) {
         }
         Err(e) => {
             admin_error!("Failed to query domain name, quitting! -> {:?}", e);
-            return;
+            return false;
         }
     }
 
     let Ok(mut qs_write) = qs.write(duration_from_epoch_now()).await else {
         error!("Unable to acquire write transaction");
-        return;
+        return false;
     };
     let r = qs_write
         .danger_domain_rename(new_domain_name)
         .and_then(|_| qs_write.commit());
 
     match r {
-        Ok(_) => info!("Domain Rename Success!"),
+        Ok(_) => {
+            info!("Domain Rename Success!");
+            true
+        }
         Err(e) => {
             error!("Domain Rename Failed - Rollback has occurred: {:?}", e);
-            std::process::exit(1);
+            false
         }
-    };
+    }
 }
 
 /// Open the in-memory schema and the backend described by `config` without starting a
