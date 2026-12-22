@@ -159,7 +159,7 @@ removed page by page, as pages are replaced. Branding (U1) can start after pull 
 | 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ✅     | [#726](https://github.com/pando85/kubidm/pull/726) |
 | 5: navigation, apps, section menu                                                                            | count of open decisions                   | 🔄     | [#727](https://github.com/pando85/kubidm/pull/727) |
 | 6: credentials and profile                                                                                   | none                                      | ⏳     |                                                    |
-| 7: people and groups                                                                                         | search, paging, previous and next         | ⏳     |                                                    |
+| 7: people and groups                                                                                         | search, paging, previous and next         | 🔄     | [#728](https://github.com/pando85/kubidm/pull/728) |
 | 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | ⏳     |                                                    |
 | 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | ⏳     |                                                    |
 

@@ -308,7 +308,8 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
 - `handle_open_decisions` (`src/actors/decisions.rs`) returns what waits: the approval requests and access review runs
   that this person can decide on now. It runs for every full page, and leaves early for people who can't decide on
   anything. `/ui/decisions` lists the same.
-- Content that is not rebuilt yet is in `.k-old`, set by `user_settings_partial_base.html`. Section 8 of `static/theme.css` styles it. Remove the class with the last old page.
+- Content that is not rebuilt yet is in `.k-old`, set by `user_settings_partial_base.html`. Section 8 of
+  `static/theme.css` styles it. Remove the class with the last old page.
 - `#toast-container` is in `base_htmx.html`, once. htmx 1.9 ignores the body of an answer with an error status, so the
   message of a refusal (403) never appeared. `static/swap.js` lets it through if the answer has `HX-Retarget`. Other
   errors also appear if that header names an element by id.
@@ -328,15 +329,15 @@ The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `shared.
 - **Refusals.** `Visit::refuse(place, refusal)` puts a `Refusal` into the element with this id, which is
   `<div id="…" class="k-refusal" role="alert"></div>` in the form. Add words for an error to `Refusal::from_error`, or
   to `member_refusal` if it is about members. An error without words shows the operation ID.
-- **Search.** A form that works without scripts. While typing, htmx asks for `admin/directory_results.html` alone,
-  300 ms after the last key, and drops the answer to an older request. A result count goes to `#directory-status` for
-  screen readers.
+- **Search.** A form that works without scripts. While typing, htmx asks for `admin/directory_results.html` alone, 300
+  ms after the last key, and drops the answer to an older request. A result count goes to `#directory-status` for screen
+  readers.
 - **Pages** of 50 rows: `Pager::of` and `kit/pager.html`.
 - **Limits.** A list beyond the search limits of the session says so and asks for a search.
 - **Dialogs** for deleting and removing are Bootstrap modals with the focus on "Keep". `static/admin.js` fills in who is
   removed, and moves the focus after the members were replaced.
-- The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set. `own_pages_only`
-  checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
+- The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
+  `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 
 ## Sign-in steps
 
