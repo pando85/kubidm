@@ -30,14 +30,13 @@ In progress, in parallel:
 - Delegated administration follow-ups ([#521](https://github.com/pando85/kubidm/issues/521)): finished by
   [#711](https://github.com/pando85/kubidm/pull/711).
 - Phase 3 remainder: just-in-time privileged access and access reviews.
-- Branding settings, the backend prerequisite of UI roadmap U1.
+- Branding from the configuration (UI roadmap U1).
 - The operations backlog.
 
 Next, in order:
 
 1. After access reviews, the Phase 4 items that are no longer frozen (see [Phase 4](#phase-4-upstream-token-rework)).
-2. UI roadmap U1 (branding), once the branding settings land.
-3. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
+2. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
    2027-02-01.
 
 The next free fork extension level is 8 (`KUBIDM_EXTENSION_TGT_LEVEL` is 7). Stable patch releases never add one, see
@@ -166,25 +165,23 @@ removed page by page, as pages are replaced. Branding (U1) can start after pull 
 
 ### U1: branding and customization
 
-The enterprise must-have. A company sets its logos, favicon, colours, product name, login-page text and links, and its
-legal and support links, through the API, CLI, `server.toml` and Helm.
+One brand per installation, for internal use: name, logo, favicon, colours, colour mode, sign-in texts and footer links.
+It is part of the server configuration (`[branding]` in `server.toml`, `KUBIDM_BRANDING_*`, Helm values, image files
+from one mounted directory), so it can live in Git. The configuration wins over the domain display name and image that
+are stored in the database, which keep working. There is no write API, no database attribute and no custom HTML or
+JavaScript. See [Customising](book/src/customising.md#branding).
 
-What exists today: upstream's domain display name (`kubidm system domain set-displayname`) and domain image
-(`kubidm system domain set-image`, served at `/ui/images/domain`) already replace the name and logo on the login,
-navbar, reauth, error, recover, signup and credential-reset pages. OAuth2 apps have images
-(`kubidm system oauth2 set-image`), shown only in the apps list. Still hard-coded: the `- Kubidm` page-title suffix, the
-favicon and touch icons (`/pkg/img`), `theme-color`, the device-login logo's alt text, and the mail sender's name (its
-own `instance_display_name` setting). Colours are fixed `--kubidm-*` CSS variables in `style.css`. Light/dark follows
-the OS through Bootstrap's `data-bs-theme` and cannot be forced. `/pkg/override.css` is an empty stylesheet loaded last.
-Neither `server.toml` nor the Helm chart has any theming setting.
+Still the stored name, on purpose or for later: passkey prompts, authenticator apps, and the mail sender, which has its
+own `instance_display_name` setting.
 
-| Item                                                                                                                                                                                                                                              | Backend                           | Status | PR |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------ | -- |
-| U1a: use the domain display name and logo everywhere: page titles, favicon and touch icons, `theme-color`, the device-login page, and the mail sender's default name                                                                              | ✅ upstream domain name and image | ⏳     |    |
-| U1b: brand colours through CSS variables (primary, accent, navbar, links), with light and dark values and a forced light, dark or auto mode                                                                                                       | ⚠️ branding settings              | ⏳     |    |
-| U1c: login-page heading and notice text, plus support, privacy and terms links on the login page, footer and error pages                                                                                                                          | ⚠️ branding settings              | ⏳     |    |
-| U1d: optional custom CSS served in place of the empty `/pkg/override.css`. The CSP allows same-origin and inline styles, but images only from `'self'` and `data:` and fonts only from `'self'`, so assets are uploaded, not linked. No custom JS | ⚠️ branding settings              | ⏳     |    |
-| U1e: show the OAuth2 app's image and display name on the consent page                                                                                                                                                                             | ✅ upstream OAuth2 app images     | ⏳     |    |
+| Item                                                                                                                                         | Backend                       | Status | PR                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------ | ------------------------------------------------- |
+| U1a: name and logo on every page, favicon and touch icon, `theme-color`, web app manifest                                                    | configuration                 | 🔄     | [723](https://github.com/pando85/kubidm/pull/723) |
+| U1b: three colours (primary, navbar, link) for light and dark, with computed text colours and contrast warnings; a forced light or dark mode | configuration                 | 🔄     | [723](https://github.com/pando85/kubidm/pull/723) |
+| U1c: sign-in heading and notice; Support, Privacy and Terms links in the footer                                                              | configuration                 | 🔄     | [723](https://github.com/pando85/kubidm/pull/723) |
+| U1d: theme directory with a stylesheet, fonts and images, only if the settings are not enough. `/hpkg/override.css` keeps working until then | configuration                 | ⏳     |                                                   |
+| U1e: show the OAuth2 app's image and display name on the consent page (UI redesign, pull request 4)                                          | ✅ upstream OAuth2 app images | ⏳     |                                                   |
+| U1f: texts in other languages, `[branding.text.<language>]`, together with the translation of the web UI                                     | configuration                 | ⏳     |                                                   |
 
 ### U2: end-user essentials
 

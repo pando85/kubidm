@@ -284,7 +284,18 @@ example. The navigation is not part of it yet.
 
 **Support ID:** `(% include "kit/support_id.html" %)`, with `operation_id` in scope.
 
-**Name and logo** are set only in `Brand` (`band.rs`) and `kit/brand.html`.
+**Branding** comes from `src/branding.rs`, which checks the `[branding]` settings. In a template,
+`crate::https::branding::site()` is the brand of this installation, with or without a domain in scope; in Rust,
+`Band::new` takes it. Never write the name "Kubidm" on a page where the name of the site belongs.
+
+| Partial               | Shows                                                  |
+| --------------------- | ------------------------------------------------------ |
+| `kit/brand.html`      | name and logo, in both bands. Needs a variable `brand` |
+| `kit/logo.html`       | the logo alone, for pages without a band               |
+| `kit/foot_links.html` | Support, Privacy and Terms, in every footer            |
+
+A rebuilt page gets all of it from the band, `kit/foot.html` and the base templates. For colours, use the tokens of
+`static/theme.css`. A brand only replaces those marked "(brand)".
 
 With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show both bands with every kind of name.
 
@@ -295,8 +306,8 @@ sign-in it is, and which ways out there are. The templates are `login*.html`, an
 
 | Piece                    | Shows                                                                           |
 | ------------------------ | ------------------------------------------------------------------------------- |
-| `greeting()`             | the sentence of the first page. An operator's own heading belongs here          |
-| `login.html`             | the username form. A comment marks the place for an operator's own notice       |
+| `greeting()`             | the sentence of the first page: `login_heading`, unless an application waits    |
+| `login.html`             | the username form, and `login_notice` above it                                  |
 | `kit/signin_other.html`  | "Use another method", only for someone who has seen the list of methods         |
 | `kit/signin_who.html`    | "Change account", or the way back for someone who is signed in and confirms it  |
 | `kit/signin_script.html` | `static/signin.js`: the states of the passkey page, and Show/Hide for passwords |

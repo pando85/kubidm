@@ -3,11 +3,7 @@
 (% block body %)
 <main id="main" class="flex-shrink-0 form-signin">
     <center>
-        (% if domain_custom_image %)
-        <img src="/ui/images/domain" alt="Kubidm" class="kubidm_logo" />
-        (% else %)
-        <img src="/pkg/img/logo-square.svg" alt="Kubidm" class="kubidm_logo" />
-        (% endif %)
+        (% include "kit/logo.html" %)
         <br />
         <label for="user_code" class="form-label">Please enter the code
             provided to log in!</label>

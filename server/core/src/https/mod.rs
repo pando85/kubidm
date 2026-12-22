@@ -1,6 +1,7 @@
 use self::{extractors::ClientConnInfo, javascript::*};
 use crate::{
     actors::{QueryServerReadV1, QueryServerWriteV1},
+    branding::Branding,
     config::{AddressSet, Configuration, HttpVersions, ServerRole, TcpAddressInfo},
     tcp::process_client_addr,
     CoreAction,
@@ -53,6 +54,7 @@ const HTTPS_CLIENT_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
 
 mod apidocs;
 pub(crate) mod authorization;
+pub(crate) mod branding;
 pub(crate) mod cache_buster;
 pub(crate) mod errors;
 mod extractors;
@@ -95,6 +97,8 @@ pub struct ServerState {
     pub(crate) logging_pipeline: LoggerType,
     /// Kubidm: shared HTTP client for OAuth2 client provider (federation) requests.
     pub(crate) oauth2_client_http: oauth2_client_http::OAuth2ClientHttp,
+    /// Kubidm: the look of the web UI, from the configuration.
+    pub(crate) branding: Arc<Branding>,
 }
 
 impl ServerState {
@@ -195,7 +199,8 @@ async fn handler_404() -> Response {
     (StatusCode::NOT_FOUND, "Route not found").into_response()
 }
 
-pub async fn create_https_server(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn create_https_server(
     config: Configuration,
     status_ref: &'static StatusActor,
     qe_w_ref: &'static QueryServerWriteV1,
@@ -204,6 +209,7 @@ pub async fn create_https_server(
     maybe_tls_acceptor: Option<TlsAcceptor>,
     tls_acceptor_reload_tx: &broadcast::Sender<TlsAcceptor>,
     metrics_endpoint: Option<generic::MetricsEndpoint>,
+    branding: Arc<Branding>,
 ) -> Result<Vec<task::JoinHandle<()>>, ()> {
     let js_checksums = match config.role {
         ServerRole::WriteReplicaNoUI => String::new(),
@@ -320,6 +326,7 @@ pub async fn create_https_server(
         secure_cookies: config.integration_test_config.is_none(),
         logging_pipeline,
         oauth2_client_http,
+        branding,
     };
 
     let static_routes = match config.role {
@@ -333,7 +340,17 @@ pub async fn create_https_server(
                 .layer(middleware::compression::new())
                 .layer(from_fn(middleware::caching::cache_me_short))
                 .route("/", get(|| async { Redirect::to("/ui") }))
-                .nest("/ui", views::view_router(state.clone()))
+                .merge(
+                    // Kubidm: sets its own, longer cache time.
+                    Router::new()
+                        .route("/ui/branding/{name}", get(branding::asset_get)) // skip_route_check
+                        .layer(middleware::compression::new()),
+                )
+                .nest(
+                    "/ui",
+                    views::view_router(state.clone())
+                        .layer(from_fn_with_state(state.clone(), branding::site_layer)),
+                )
             // Can't compress on anything that changes
         }
         ServerRole::WriteReplicaNoUI => Router::new(),

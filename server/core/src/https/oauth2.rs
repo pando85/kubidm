@@ -1,14 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{errors::WebError, middleware::KOpId, ServerState};
-use crate::https::extractors::{AuthorisationHeaders, VerifiedClientInformation};
+use crate::https::{
+    branding::IMAGE_CSP,
+    extractors::{AuthorisationHeaders, VerifiedClientInformation},
+};
 use axum::{
     body::Body,
     extract::{Path, Query, State},
     http::{
         header::{
-            ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_TYPE, LOCATION,
-            WWW_AUTHENTICATE,
+            ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_SECURITY_POLICY,
+            CONTENT_TYPE, LOCATION, WWW_AUTHENTICATE,
         },
         HeaderValue, StatusCode,
     },
@@ -82,7 +85,10 @@ pub(crate) async fn oauth2_image_get(
     match res {
         Ok(Some(image)) => (
             StatusCode::OK,
-            [(CONTENT_TYPE, image.filetype.as_content_type_str())],
+            [
+                (CONTENT_TYPE, image.filetype.as_content_type_str()),
+                (CONTENT_SECURITY_POLICY, IMAGE_CSP),
+            ],
             image.contents,
         )
             .into_response(),

@@ -163,6 +163,10 @@ pub struct KubidmdCli {
     )]
     pub audit_webhook_authorization_file: Option<std::path::PathBuf>,
 
+    // Kubidm: the look of the web UI, overriding the [branding] section of server.toml.
+    #[clap(flatten)]
+    pub branding: crate::branding::BrandingConfig,
+
     // backup things
     #[clap(
         env = "KUBIDM_ONLINE_BACKUP_PATH",
@@ -221,6 +225,7 @@ mod tests {
             replication_origin: None,
             replication_bindaddress: None,
             replication_task_poll_interval: None,
+            branding: Default::default(),
             audit_log: None,
             audit_json_path: None,
             audit_otlp: None,

@@ -9,6 +9,7 @@ use kubidm_proto::backup::{
     BackupCompression, BackupEncryptionConfig, ReplicationConfig, S3Config, S3EncryptionAlgorithm,
     WalArchiveConfig,
 };
+use kubidm_proto::branding::BrandingConfig;
 pub use kubidm_proto::config::ServerRole;
 use kubidm_proto::constants::DEFAULT_SERVER_ADDRESS;
 use kubidm_proto::internal::FsType;
@@ -583,6 +584,10 @@ pub struct ServerConfig {
     #[serde(default)]
     audit: Option<AuditConfig>,
 
+    /// Kubidm: the look of the web UI, see [BrandingConfig].
+    #[serde(default)]
+    branding: BrandingConfig,
+
     /// Trust the X-Forwarded-For header for client IP address. Defaults to false if unset.
     trust_x_forward_for: Option<bool>,
 
@@ -681,6 +686,8 @@ pub struct ServerConfigV2 {
     online_backup: Option<OnlineBackup>,
     #[serde(default)]
     audit: Option<AuditConfig>,
+    #[serde(default)]
+    branding: BrandingConfig,
 
     http_server_versions: Option<HttpVersions>,
     http_client_address_info: Option<HttpAddressInfo>,
@@ -749,6 +756,8 @@ pub struct Configuration {
     pub online_backup: Option<OnlineBackup>,
     /// Kubidm: the audit event sinks.
     pub audit: AuditConfig,
+    /// Kubidm: the look of the web UI, as configured. It is checked when the server starts.
+    pub branding: BrandingConfig,
     pub domain: String,
     pub origin: Url,
     pub role: ServerRole,
@@ -787,6 +796,7 @@ impl Configuration {
             tls_client_ca: None,
             online_backup: None,
             audit: None,
+            branding: BrandingConfig::default(),
             domain: None,
             origin: None,
             log_level: None,
@@ -816,6 +826,7 @@ impl Configuration {
             integration_test_config: None,
             online_backup: None,
             audit: AuditConfig::default(),
+            branding: BrandingConfig::default(),
             domain: "idm.example.com".to_string(),
             origin: Url::from_str("https://idm.example.com")
                 .expect("Failed to parse built-in string as URL"),
@@ -961,6 +972,7 @@ pub struct ConfigurationBuilder {
     tls_client_ca: Option<PathBuf>,
     online_backup: Option<OnlineBackup>,
     audit: Option<AuditConfig>,
+    branding: BrandingConfig,
     domain: Option<String>,
     origin: Option<Url>,
     role: Option<ServerRole>,
@@ -1083,6 +1095,7 @@ impl ConfigurationBuilder {
 
         // backup things
         self.add_audit_cli_config(cli_config);
+        self.branding.override_with(&cli_config.branding);
 
         if let Some(online_backup_path) = &cli_config.online_backup_path {
             if let Some(backup) = &mut self.online_backup {
@@ -1253,6 +1266,8 @@ impl ConfigurationBuilder {
             self.audit = config.audit;
         }
 
+        self.branding.override_with(&config.branding);
+
         if config.repl_config.is_some() {
             self.repl_config = config.repl_config;
         }
@@ -1349,6 +1364,8 @@ impl ConfigurationBuilder {
             self.audit = config.audit;
         }
 
+        self.branding.override_with(&config.branding);
+
         if config.repl_config.is_some() {
             self.repl_config = config.repl_config;
         }
@@ -1391,6 +1408,7 @@ impl ConfigurationBuilder {
             tls_client_ca,
             mut online_backup,
             audit,
+            branding,
             domain,
             origin,
             role,
@@ -1480,6 +1498,7 @@ impl ConfigurationBuilder {
             tls_config,
             online_backup,
             audit,
+            branding,
             domain,
             origin,
             role,
@@ -1549,6 +1568,7 @@ schedule = "@daily"
             replication_origin: None,
             replication_bindaddress: None,
             replication_task_poll_interval: None,
+            branding: Default::default(),
             audit_log: None,
             audit_json_path: None,
             audit_otlp: None,
@@ -1597,6 +1617,48 @@ schedule = "@daily"
                 ServerConfigVersion::V2 { values },
             )))
             .finish()
+    }
+
+    #[test]
+    fn branding_section_and_env_overrides() {
+        let config = build_from_toml(BASE_V2_CONFIG).expect("config");
+        assert_eq!(config.branding, BrandingConfig::default());
+
+        // Both versions of the file have the section. The values are checked by the server and by
+        // configtest, so that a wrong colour never stops a database restore.
+        let section = "\n[branding]\ndisplay_name = \"File\"\nprimary_color = \"red\"\n";
+        let legacy = BASE_V2_CONFIG.replace("version = \"2\"\n", "");
+        let legacy: ServerConfig =
+            toml::from_str(&format!("{legacy}{section}")).expect("must parse");
+        assert_eq!(legacy.branding.display_name.as_deref(), Some("File"));
+        let config = build_from_toml(&format!("{BASE_V2_CONFIG}{section}")).expect("config");
+        assert_eq!(config.branding, legacy.branding);
+
+        let mut builder = Configuration::build();
+        builder.branding = config.branding;
+        builder.branding.override_with(&BrandingConfig {
+            display_name: Some("Environment".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(
+            builder.branding.display_name.as_deref(),
+            Some("Environment")
+        );
+        assert_eq!(builder.branding.primary_color.as_deref(), Some("red"));
+
+        for (section, expected) in [
+            ("[branding]\nprimary_colour = \"#aabbcc\"", "primary_colour"),
+            ("[branding]\naccent_color = \"#aabbcc\"", "accent_color"),
+            ("[branding]\ncustom_css = \"a{}\"", "custom_css"),
+            (
+                "[branding.text.de]\nlogin_heading = \"Hallo\"",
+                "branding.text is reserved",
+            ),
+        ] {
+            let err = toml::from_str::<ServerConfigV2>(&format!("{BASE_V2_CONFIG}\n{section}\n"))
+                .expect_err("must be refused");
+            assert!(err.to_string().contains(expected), "{err}");
+        }
     }
 
     #[test]
@@ -1650,6 +1712,7 @@ schedule = "@daily"
             replication_origin: None,
             replication_bindaddress: None,
             replication_task_poll_interval: None,
+            branding: Default::default(),
             audit_log: Some(true),
             audit_json_path: Some(PathBuf::from("-")),
             audit_otlp: None,
