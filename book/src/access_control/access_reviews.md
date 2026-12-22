@@ -167,8 +167,10 @@ If replication is interrupted:
 
 > [!WARNING]
 >
-> **One server that is not upgraded can erase the reviews on all servers.** Upgrade every server of a topology before
-> defining the first review. A server of an older version can not read reviews, runs and decisions, and moves its copies
-> to its recycle bin. When it empties that, after a week, they are deleted on all servers: open runs and future ones are
-> lost without a notice, and nobody is removed. Upgrading that server later does not reliably prevent this, so check
-> `kubidm access-review list` and define missing reviews again.
+> **One server that is not upgraded can erase the reviews on all servers.** This concerns pre-release and devel builds:
+> those of one minor series replicate with each other even if their versions differ (an
+> [unsupported](../server_updates.md#replicated-servers) mix). Upgrade every server of a topology before defining the
+> first review. A server of a build without access reviews, such as 1.13.0-rc.1, can not read reviews, runs and
+> decisions, and moves its copies to its recycle bin. When it empties that, after a week, they are deleted on all
+> servers: open runs and future ones are lost without a notice, and nobody is removed. Upgrading that server later does
+> not reliably prevent this, so check `kubidm access-review list` and define missing reviews again.

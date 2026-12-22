@@ -144,6 +144,11 @@ pub const DOMAIN_MIN_REMIGRATION_LEVEL: DomainVersion = DOMAIN_PREVIOUS_TGT_LEVE
  * Never change what a released level does: add a new level instead, and make every
  * level idempotent, since a database may have run any part of it through a domain
  * migration already.
+ *
+ * Release rule: any new fork attribute, class or stored value variant needs a level, and a
+ * patch release of a stable MAJOR.MINOR series never raises the level or adds stored data
+ * an earlier patch release can't read. See "Release Workflow" in AGENTS.md for why; the
+ * guard is `server::extension_level_guard`.
  */
 pub type KubidmExtensionLevel = u32;
 

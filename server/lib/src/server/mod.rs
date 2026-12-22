@@ -70,6 +70,8 @@ pub mod create;
 // Kubidm: template driven delegated administration.
 pub mod delegation;
 pub mod delete;
+#[cfg(test)]
+mod extension_level_guard;
 pub mod identity;
 pub(crate) mod keys;
 pub(crate) mod migrations;

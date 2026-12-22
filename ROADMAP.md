@@ -40,7 +40,8 @@ Next, in order:
 3. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
    2027-02-01.
 
-The next free fork extension level is 7 (`KUBIDM_EXTENSION_TGT_LEVEL` is 6).
+The next free fork extension level is 8 (`KUBIDM_EXTENSION_TGT_LEVEL` is 7). Stable patch releases never add one, see
+[AGENTS.md](AGENTS.md#release-workflow).
 
 ## Decisions
 
@@ -261,6 +262,7 @@ pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 | Merge upstream sync PRs within 48 h                                                                                                                                                                                                                                                                                                           | ⏳     |                                                    |
 | helm-kind stays a non-required CI job (owner decision, 2026-12-22). Prerequisite for revisiting it: a gate job that always reports, since the job is path filtered                                                                                                                                                                            | 🧊     |                                                    |
 | CI: master checks run one at a time per workflow; a newer push replaces the queued run (#680, #689)                                                                                                                                                                                                                                           | ✅     | [#689](https://github.com/pando85/kubidm/pull/689) |
+| Release rule: stable patch releases add no extension level or stored data; snapshot guard and upgrade docs                                                                                                                                                                                                                                    | ✅     | [#720](https://github.com/pando85/kubidm/pull/720) |
 | CI: skip docs-only changes                                                                                                                                                                                                                                                                                                                    | ⏳     |                                                    |
 | Writes refused during maintenance return 503 (`MT0001NodeInMaintenance`), not 500                                                                                                                                                                                                                                                             | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Casing mismatch: `/readyz` says `Fenced` but `/maintenance` says `fenced`                                                                                                                                                                                                                                                                     | ⏳     |                                                    |

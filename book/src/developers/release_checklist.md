@@ -33,6 +33,8 @@ cargo install  --force \
 
 - [ ] upgrade crypto policy values if required (see `libs/crypto/src/lib.rs` -> `CryptoPolicy`)
 - [ ] check for breaking db entry changes.
+- [ ] patch release: no new extension level and no new stored data (`scripts/check-extension-level.py`, rule in
+      `AGENTS.md`).
 
 ### Administration
 

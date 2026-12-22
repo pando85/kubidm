@@ -29,7 +29,8 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
    kubidmd database verify-backup -c /etc/kubidm/server.toml -l full /var/lib/kubidm/pre-upgrade.json.gz
    ```
 
-2. **Replicated deployments**: upgrade every node in the same window. All nodes must run the same version.
+2. **Replicated deployments**: upgrade every node in the same window. All nodes must run the same version. Read what
+   [does not replicate meanwhile](../server_updates.md#replicated-servers).
 3. **Stop** the server (`systemctl stop kubidmd`), install the new binary, then check the configuration with it:
 
    ```bash
