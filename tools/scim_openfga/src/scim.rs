@@ -1043,17 +1043,19 @@ mod tests {
 
     #[test]
     fn full_sync_ids_must_be_uuids() {
+        fn id(external_id: Option<&str>, id: Option<&str>) -> Option<String> {
+            full_sync_id(external_id, id).ok()
+        }
+
         let uuid = Uuid::new_v4();
         let text = uuid.to_string();
         // Any notation of the UUID gives the same id, and the externalId comes first.
-        let id = |external_id, id| full_sync_id(external_id, id).ok();
-        assert_eq!(id(Some(&text.to_uppercase()), None), Some(text.clone()));
+        let upper = text.to_uppercase();
+        let other = Uuid::new_v4().to_string();
+        assert_eq!(id(Some(&upper), None), Some(text.clone()));
         assert_eq!(id(None, Some(&text)), Some(text.clone()));
         assert_eq!(id(Some("employee-7"), Some(&text)), Some(text.clone()));
-        assert_eq!(
-            id(Some(&text), Some(&Uuid::new_v4().to_string())),
-            Some(text)
-        );
+        assert_eq!(id(Some(&text), Some(&other)), Some(text.clone()));
         assert!(id(None, None).is_some_and(|id| Uuid::parse_str(&id).is_ok()));
 
         for refused in ["alice", "*", "group:admins#member", ""] {

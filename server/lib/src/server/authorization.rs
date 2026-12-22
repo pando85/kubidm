@@ -1255,7 +1255,7 @@ mod pdp_tests {
             AuthorizationDecision::Deny
         );
         assert_eq!(
-            make_batch_authorization_decision(&mut qs_read, &ident, &[at_max.clone()])
+            make_batch_authorization_decision(&mut qs_read, &ident, std::slice::from_ref(&at_max))
                 .expect("batch")
                 .len(),
             1
