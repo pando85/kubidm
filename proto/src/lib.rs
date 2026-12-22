@@ -18,6 +18,7 @@
 #![deny(clippy::trivially_copy_pass_by_ref)]
 
 pub mod backup;
+pub mod branding;
 pub mod cli;
 pub mod compat;
 pub mod constants;

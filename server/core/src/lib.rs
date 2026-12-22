@@ -33,6 +33,7 @@ mod actors;
 pub mod admin;
 pub mod audit;
 pub mod backup;
+mod branding;
 pub mod config;
 mod crypto;
 mod https;
@@ -60,6 +61,7 @@ use crate::{
         pitr::{self, BaseLocation, PitrArchive, PitrError, PitrSettings, PitrSyncReport},
         verify::{BackupVerifyJob, BackupVerifyRun},
     },
+    branding::Branding,
     config::{Configuration, OnlineBackup, ServerRole},
     interval::IntervalActor,
     repl::ReplicationServerHandles,
@@ -1312,6 +1314,20 @@ pub async fn create_server_core(
         }
     };
 
+    // Kubidm: before anything is written, and also in a config test.
+    let branding = match Branding::load(&config.branding) {
+        Ok((branding, warnings)) => {
+            for warning in warnings {
+                warn!("{warning}");
+            }
+            Arc::new(branding)
+        }
+        Err(err) => {
+            error!("Invalid configuration: {err}");
+            return Err(());
+        }
+    };
+
     let schema = match Schema::new() {
         Ok(s) => s,
         Err(e) => {
@@ -1462,6 +1478,8 @@ pub async fn create_server_core(
     // Start the read query server with the given be path: future config
     let server_read_ref = QueryServerReadV1::start_static(idms_arc.clone(), ldap_arc.clone());
 
+    branding.log_hidden(&server_read_ref.domain_info_read(), config.role);
+
     // Create the server async write entry point.
     let server_write_ref = QueryServerWriteV1::start_static(idms_arc.clone());
 
@@ -1481,6 +1499,7 @@ pub async fn create_server_core(
             server_write_ref,
             idms_arc,
             maybe_tls_acceptor,
+            branding,
             pitr_archive.clone(),
             backup_metrics.clone(),
             backup_verify.clone(),
@@ -1540,6 +1559,8 @@ async fn launch_server_tasks(
     idms_arc: Arc<IdmServer>,
 
     maybe_tls_acceptor: Option<TlsAcceptor>,
+
+    branding: Arc<Branding>,
 
     pitr_archive: Option<Arc<PitrArchive>>,
     backup_metrics: Arc<BackupMetrics>,
@@ -1944,6 +1965,7 @@ async fn launch_server_tasks(
         maybe_tls_acceptor,
         &tls_acceptor_reload_tx,
         metrics_endpoint,
+        branding,
     )
     .await
     .inspect_err(|err| {
