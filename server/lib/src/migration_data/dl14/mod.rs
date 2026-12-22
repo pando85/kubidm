@@ -450,6 +450,21 @@ pub(crate) fn kubidm_extension_level_5_access_control_profiles() -> Vec<EntryIni
     vec![IDM_ACP_DYNGROUP_MANAGE.clone().into()]
 }
 
+/// Kubidm extension level 6: the administrators of access reviews, a member of
+/// `idm_high_privilege` (a partial entry, as for level 5).
+pub(crate) fn kubidm_extension_level_6_entries() -> Result<Vec<EntryInitNew>, OperationError> {
+    Ok(vec![
+        BUILTIN_GROUP_ACCESS_REVIEW_ADMINS.clone().try_into()?,
+        entry_init!(
+            (Attribute::Uuid, Value::Uuid(UUID_IDM_HIGH_PRIVILEGE)),
+            (
+                Attribute::Member,
+                Value::ReferN(UUID_IDM_ACCESS_REVIEW_ADMINS)
+            )
+        ),
+    ])
+}
+
 /// Kubidm: the fork's changes to upstream built-in access control profiles, applied to the
 /// shipped definition before it is migrated (see
 /// `QueryServerWriteTransaction::kubidm_migrate_builtin_acp_batch`), at every level that

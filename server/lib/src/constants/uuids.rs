@@ -558,6 +558,27 @@ pub const UUID_SCHEMA_ATTR_SCIM_TARGET_RECONCILE_REQUEST: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b55008f");
 // Kubidm: administrator-managed rule-based (dynamic) groups (extension level 5).
 pub const UUID_IDM_DYNGROUP_ADMINS: Uuid = uuid!("00000000-0000-0000-0000-00004b550048");
+// Kubidm access reviews (extension level 6). Allocated from 0xa0 so that the block does not
+// collide with allocations of parallel work in the lower ranges.
+pub const UUID_SCHEMA_ATTR_ACCESS_REVIEW_CONFIG: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b5500a0");
+pub const UUID_SCHEMA_ATTR_ACCESS_REVIEW_NEXT: Uuid = uuid!("00000000-0000-0000-0000-ffff4b5500a1");
+pub const UUID_SCHEMA_ATTR_ACCESS_REVIEW_LEAD: Uuid = uuid!("00000000-0000-0000-0000-ffff4b5500a2");
+pub const UUID_SCHEMA_ATTR_ACCESS_REVIEW_PARENT: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b5500a3");
+pub const UUID_SCHEMA_ATTR_ACCESS_REVIEW_SNAPSHOT: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b5500a4");
+pub const UUID_SCHEMA_ATTR_ACCESS_REVIEW_RESULT: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b5500a5");
+pub const UUID_SCHEMA_ATTR_ACCESS_REVIEW_RECORD: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b5500a6");
+pub const UUID_SCHEMA_CLASS_ACCESS_REVIEW: Uuid = uuid!("00000000-0000-0000-0000-ffff4b5500a7");
+pub const UUID_SCHEMA_CLASS_ACCESS_REVIEW_RUN: Uuid = uuid!("00000000-0000-0000-0000-ffff4b5500a8");
+pub const UUID_SCHEMA_CLASS_ACCESS_REVIEW_DECISION: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b5500a9");
+pub const UUID_SCHEMA_CLASS_ACCESS_REVIEW_CHANGE: Uuid =
+    uuid!("00000000-0000-0000-0000-ffff4b5500ab");
+pub const UUID_IDM_ACCESS_REVIEW_ADMINS: Uuid = uuid!("00000000-0000-0000-0000-00004b5500aa");
 // Per-OAuth2-client sign-in policies (`idm::signin_policy`).
 pub const UUID_SCHEMA_ATTR_SIGN_IN_POLICY_CLIENT: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b550040");
