@@ -1,12 +1,11 @@
 # Guided Web UI (Experimental)
 
-Kubidm has an experimental guided presentation of the web UI: a mascot that explains the credential
-setup, applications and profile pages as users go through them. It is off by default. The sign-in
-pages have no guide.
+Kubidm has an experimental guided presentation of the web UI: a mascot that explains the credential setup, applications
+and profile pages as users go through them. It is off by default. The sign-in pages have no guide.
 
-The guided UI changes presentation only. It does not change which sign-in methods are offered, how
-credentials are checked, how sessions are issued, or what any endpoint does. It is experimental: its
-look and wording may change between releases.
+The guided UI changes presentation only. It does not change which sign-in methods are offered, how credentials are
+checked, how sessions are issued, or what any endpoint does. It is experimental: its look and wording may change between
+releases.
 
 ## Turning it on
 
@@ -35,9 +34,8 @@ How much the mascot may move, when the guided UI is on. Values are not case sens
 | `reduced`                      | Still artwork, no animation.                                |
 | `static`                       | Still artwork, no animation.                                |
 
-When the variable is unset, or set to a value not listed here, it is `auto`. A device that asks for
-reduced motion (`prefers-reduced-motion`) never gets the animation. Nothing in the UI depends on the
-animation.
+When the variable is unset, or set to a value not listed here, it is `auto`. A device that asks for reduced motion
+(`prefers-reduced-motion`) never gets the animation. Nothing in the UI depends on the animation.
 
 ## Examples
 

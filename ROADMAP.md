@@ -2,9 +2,8 @@
 
 Last updated: 2026-12-22
 
-This file is the source of truth for planned work. Every PR that starts, advances, finishes or
-defers an item updates that item's row (status and PR link) in the same PR. Change only the rows you
-own.
+This file is the source of truth for planned work. Every PR that starts, advances, finishes or defers an item updates
+that item's row (status and PR link) in the same PR. Change only the rows you own.
 
 Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ won't do
 
@@ -13,38 +12,36 @@ Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ 
 State of merged `master` on 2026-12-22. The last upstream sync is from 2026-12-21
 ([#707](https://github.com/pando85/kubidm/pull/707)).
 
-No maintainer decisions are open. Two were settled on 2026-12-22, see the
-[operations backlog](#operations-backlog-): the helm-kind CI job stays non-required for now, and
-read-only `db-scan` commands keep refusing to run next to the server.
+No maintainer decisions are open. Two were settled on 2026-12-22, see the [operations backlog](#operations-backlog-):
+the helm-kind CI job stays non-required for now, and read-only `db-scan` commands keep refusing to run next to the
+server.
 
-The Forkline bot does not touch PRs: every PR carries the `no-merge-conflict-fix` and
-`no-ci-auto-fix` labels, and Renovate adds them itself
-([#698](https://github.com/pando85/kubidm/pull/698)).
+The Forkline bot does not touch PRs: every PR carries the `no-merge-conflict-fix` and `no-ci-auto-fix` labels, and
+Renovate adds them itself ([#698](https://github.com/pando85/kubidm/pull/698)).
 
-Release path: v1.13.0-rc.1 is released ([#694](https://github.com/pando85/kubidm/pull/694)): tag
-`v1.13.0-rc.1`, a GitHub pre-release and the multi-arch (`linux/amd64`, `linux/arm64`) images
-`ghcr.io/pando85/{kubidmd,kubidm,kubidm-tools,radius}:1.13.0-rc.1`. The `1.13` and `latest` tags
-were not moved. Next, soak the rc. Then cut stable 1.13.0, which publishes `1.13` and `latest`, once
-upstream Kanidm finalises its 1.13 storage series.
+Release path: v1.13.0-rc.1 is released ([#694](https://github.com/pando85/kubidm/pull/694)): tag `v1.13.0-rc.1`, a
+GitHub pre-release and the multi-arch (`linux/amd64`, `linux/arm64`) images
+`ghcr.io/pando85/{kubidmd,kubidm,kubidm-tools,radius}:1.13.0-rc.1`. The `1.13` and `latest` tags were not moved. Next,
+soak the rc. Then cut stable 1.13.0, which publishes `1.13` and `latest`, once upstream Kanidm finalises its 1.13
+storage series.
 
 In progress, in parallel:
 
-- Delegated administration follow-ups ([#521](https://github.com/pando85/kubidm/issues/521)):
-  finished by [#711](https://github.com/pando85/kubidm/pull/711).
+- Delegated administration follow-ups ([#521](https://github.com/pando85/kubidm/issues/521)): finished by
+  [#711](https://github.com/pando85/kubidm/pull/711).
 - Phase 3 remainder: just-in-time privileged access and access reviews.
 - Branding settings, the backend prerequisite of UI roadmap U1.
 - The operations backlog.
 
 Next, in order:
 
-1. After access reviews, the Phase 4 items that are no longer frozen (see
-   [Phase 4](#phase-4-upstream-token-rework)).
+1. After access reviews, the Phase 4 items that are no longer frozen (see [Phase 4](#phase-4-upstream-token-rework)).
 2. UI roadmap U1 (branding), once the branding settings land.
-3. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream
-   schedules 1.13.0 for 2027-02-01.
+3. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
+   2027-02-01.
 
-The next free fork extension level is 8 (`KUBIDM_EXTENSION_TGT_LEVEL` is 7). Stable patch releases
-never add one, see [AGENTS.md](AGENTS.md#release-workflow).
+The next free fork extension level is 8 (`KUBIDM_EXTENSION_TGT_LEVEL` is 7). Stable patch releases never add one, see
+[AGENTS.md](AGENTS.md#release-workflow).
 
 ## Decisions
 
@@ -100,19 +97,18 @@ These are settled. Do not reopen them without the project owner.
 
 ## Phase 4: upstream token rework
 
-Upstream is moving UAT, API tokens and OAuth2 access tokens to opaque AES-256-GCM tokens with RFC
-7662 introspection; token exchange comes later. State on 2026-12-22:
+Upstream is moving UAT, API tokens and OAuth2 access tokens to opaque AES-256-GCM tokens with RFC 7662 introspection;
+token exchange comes later. State on 2026-12-22:
 
-- Merged upstream and in our `master` as of the 2026-12-21 sync: RFC 9068 JWT access tokens
-  deprecated ([upstream #4744](https://github.com/kanidm/kanidm/pull/4744)), ML-DSA SSH keys
-  ([upstream #4771](https://github.com/kanidm/kanidm/pull/4771)), ID token signing algorithm
-  selection ([upstream #4780](https://github.com/kanidm/kanidm/pull/4780),
+- Merged upstream and in our `master` as of the 2026-12-21 sync: RFC 9068 JWT access tokens deprecated
+  ([upstream #4744](https://github.com/kanidm/kanidm/pull/4744)), ML-DSA SSH keys
+  ([upstream #4771](https://github.com/kanidm/kanidm/pull/4771)), ID token signing algorithm selection
+  ([upstream #4780](https://github.com/kanidm/kanidm/pull/4780),
   [upstream #4791](https://github.com/kanidm/kanidm/pull/4791)) and the groundwork for opaque tokens
   ([upstream #4793](https://github.com/kanidm/kanidm/pull/4793)).
 - Not changed yet: the UAT and API token formats.
 
-The freeze is reviewed when upstream cuts its 1.13 branch, about 2027-01-25 (1.13.0 is scheduled for
-2027-02-01).
+The freeze is reviewed when upstream cuts its 1.13 branch, about 2027-01-25 (1.13.0 is scheduled for 2027-02-01).
 
 Queued after access reviews (no longer frozen):
 
@@ -130,34 +126,31 @@ Still frozen:
 | DPoP / sender-constrained tokens                                                          | 🧊     |    |
 | Kubernetes and GitHub workload token federation (RFC 8693; upstream plans token exchange) | 🧊     |    |
 
-Done: `acp_reauth_max_age` needed no new session fields
-([#664](https://github.com/pando85/kubidm/pull/664)).
+Done: `acp_reauth_max_age` needed no new session fields ([#664](https://github.com/pando85/kubidm/pull/664)).
 
 ## UI roadmap ⏳
 
-The web UI is Askama, HTMX and Bootstrap (`server/core/templates`, `server/core/static`,
-`server/core/src/https/views`). None of the fork's IAM features has a UI yet. The mascot-guided mode
-(`KUBIDM_GUIDED_UI`) stays experimental and is not on this roadmap.
+The web UI is Askama, HTMX and Bootstrap (`server/core/templates`, `server/core/static`, `server/core/src/https/views`).
+None of the fork's IAM features has a UI yet. The mascot-guided mode (`KUBIDM_GUIDED_UI`) stays experimental and is not
+on this roadmap.
 
-The Backend column says whether the item can start now: ✅ the API is ready, ⚠️ an API or CLI must
-land first (see [Backend prerequisites for the UI](#backend-prerequisites-for-the-ui)).
+The Backend column says whether the item can start now: ✅ the API is ready, ⚠️ an API or CLI must land first (see
+[Backend prerequisites for the UI](#backend-prerequisites-for-the-ui)).
 
 Rules for every UI item:
 
-- Branding must not break the drop-in contract or upstream storage formats. New domain attributes go
-  through the fork UUID registry and an extension level. Upstream attributes keep their meaning.
-- Template and CSS changes to the login and consent pages are fine. An item that has to change a
-  frozen token format or field (UAT, API token, OAuth2 access token) is marked "after upstream token
-  rework" (see [Decisions](#decisions)).
+- Branding must not break the drop-in contract or upstream storage formats. New domain attributes go through the fork
+  UUID registry and an extension level. Upstream attributes keep their meaning.
+- Template and CSS changes to the login and consent pages are fine. An item that has to change a frozen token format or
+  field (UAT, API token, OAuth2 access token) is marked "after upstream token rework" (see [Decisions](#decisions)).
 
 ### U0: redesign
 
-The design is approved. It replaces the pages one pull request at a time, so old and new pages live
-side by side: section 8 of `server/core/static/theme.css` holds what only the old ones need, and
-goes away with the last of them. Fork styles live in `theme.css`; upstream's `style.css` stays as it
-is. The logo does not change. The mascot-guided mode is removed page by page, as pages are replaced.
-Branding (U1) can start after pull request 2: it sets three colours (`--k-primary`, `--k-navbar`,
-`--k-link`) and the text colours that go with them.
+The design is approved. It replaces the pages one pull request at a time, so old and new pages live side by side:
+section 8 of `server/core/static/theme.css` holds what only the old ones need, and goes away with the last of them. Fork
+styles live in `theme.css`; upstream's `style.css` stays as it is. The logo does not change. The mascot-guided mode is
+removed page by page, as pages are replaced. Branding (U1) can start after pull request 2: it sets three colours
+(`--k-primary`, `--k-navbar`, `--k-link`) and the text colours that go with them.
 
 | Pull request                                                                                                 | Backend work                              | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------ | -------------------------------------------------- |
@@ -173,19 +166,17 @@ Branding (U1) can start after pull request 2: it sets three colours (`--k-primar
 
 ### U1: branding and customization
 
-The enterprise must-have. A company sets its logos, favicon, colours, product name, login-page text
-and links, and its legal and support links, through the API, CLI, `server.toml` and Helm.
+The enterprise must-have. A company sets its logos, favicon, colours, product name, login-page text and links, and its
+legal and support links, through the API, CLI, `server.toml` and Helm.
 
-What exists today: upstream's domain display name (`kubidm system domain set-displayname`) and
-domain image (`kubidm system domain set-image`, served at `/ui/images/domain`) already replace the
-name and logo on the login, navbar, reauth, error, recover, signup and credential-reset pages.
-OAuth2 apps have images (`kubidm system oauth2 set-image`), shown only in the apps list. Still
-hard-coded: the `- Kubidm` page-title suffix, the favicon and touch icons (`/pkg/img`),
-`theme-color`, the device-login logo's alt text, and the mail sender's name (its own
-`instance_display_name` setting). Colours are fixed `--kubidm-*` CSS variables in `style.css`.
-Light/dark follows the OS through Bootstrap's `data-bs-theme` and cannot be forced.
-`/pkg/override.css` is an empty stylesheet loaded last. Neither `server.toml` nor the Helm chart has
-any theming setting.
+What exists today: upstream's domain display name (`kubidm system domain set-displayname`) and domain image
+(`kubidm system domain set-image`, served at `/ui/images/domain`) already replace the name and logo on the login,
+navbar, reauth, error, recover, signup and credential-reset pages. OAuth2 apps have images
+(`kubidm system oauth2 set-image`), shown only in the apps list. Still hard-coded: the `- Kubidm` page-title suffix, the
+favicon and touch icons (`/pkg/img`), `theme-color`, the device-login logo's alt text, and the mail sender's name (its
+own `instance_display_name` setting). Colours are fixed `--kubidm-*` CSS variables in `style.css`. Light/dark follows
+the OS through Bootstrap's `data-bs-theme` and cannot be forced. `/pkg/override.css` is an empty stylesheet loaded last.
+Neither `server.toml` nor the Helm chart has any theming setting.
 
 | Item                                                                                                                                                                                                                                              | Backend                           | Status | PR |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------ | -- |
@@ -206,9 +197,8 @@ any theming setting.
 
 ### U3: admin console GA
 
-The admin console (`/ui/admin`) shows only for members with the experimental-features UI hint and
-has Persons and Groups pages. Its OAuth2 page is a list whose create, view and delete links are
-broken.
+The admin console (`/ui/admin`) shows only for members with the experimental-features UI hint and has Persons and Groups
+pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 
 | Item                                                  | Backend                                         | Status | PR |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -- |

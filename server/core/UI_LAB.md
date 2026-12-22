@@ -1,8 +1,8 @@
 # Kubidm UI Lab
 
-The Kubidm UI Lab is a development-only, Storybook-style harness for the mascot-guided identity
-experience. It uses the same Askama, HTMX, Bootstrap, CSS, vanilla JavaScript, routing, CSP, and
-production guide modules as Kubidm rather than introducing a second frontend framework.
+The Kubidm UI Lab is a development-only, Storybook-style harness for the mascot-guided identity experience. It uses the
+same Askama, HTMX, Bootstrap, CSS, vanilla JavaScript, routing, CSP, and production guide modules as Kubidm rather than
+introducing a second frontend framework.
 
 ## Safety
 
@@ -11,8 +11,8 @@ The route has two independent gates:
 1. it is compiled only when Rust `debug_assertions` are enabled; and
 2. it is registered only when `KUBIDM_UI_LAB` is present.
 
-Release builds do not contain the route. The lab uses fixture identities and simulated outcomes; it
-is not an authentication endpoint and must not be enabled in production.
+Release builds do not contain the route. The lab uses fixture identities and simulated outcomes; it is not an
+authentication endpoint and must not be enabled in production.
 
 ## Run the UI Lab
 
@@ -36,8 +36,8 @@ KUBIDM_GUIDED_UI=subtle   compact feedback, proactive teaching reduced
 KUBIDM_GUIDED_UI=full     proactive teaching/recommendations/mascot presence
 ```
 
-The switch changes presentation only. It does not alter authentication policy, mechanism ordering,
-credential validation, session issuance, endpoint behavior, or form payloads.
+The switch changes presentation only. It does not alter authentication policy, mechanism ordering, credential
+validation, session issuance, endpoint behavior, or form payloads.
 
 ## What the lab covers
 
@@ -87,11 +87,10 @@ motion:      full | reduced | static
 guide mode:  full | subtle | off
 ```
 
-Theme, viewport, motion, and story are linkable through the URL fragment. The operating-system
-`prefers-reduced-motion` setting always overrides a Full motion selection.
+Theme, viewport, motion, and story are linkable through the URL fragment. The operating-system `prefers-reduced-motion`
+setting always overrides a Full motion selection.
 
-A runtime panel records semantic `kubidm:guide-state`, `kubidm:guide-diagnostics`, and WebAuthn
-lifecycle events.
+A runtime panel records semantic `kubidm:guide-state`, `kubidm:guide-diagnostics`, and WebAuthn lifecycle events.
 
 ## Semantic contract
 
@@ -107,8 +106,8 @@ travel direction / gaze where relevant
 journey stage
 ```
 
-The bounded vocabulary lives in `static/modules/guide_contract.mjs`. Stories and product code
-describe meaning, not animation clip or rig names.
+The bounded vocabulary lives in `static/modules/guide_contract.mjs`. Stories and product code describe meaning, not
+animation clip or rig names.
 
 ## Production renderer boundary
 
@@ -132,8 +131,8 @@ static/rive/rive.wasm
 static/img/guide/kubidm-guide.riv
 ```
 
-The web runtime is pinned/self-hosted and the public WASM fallback URL is explicitly disabled. No
-CDN is part of the production renderer.
+The web runtime is pinned/self-hosted and the public WASM fallback URL is explicitly disabled. No CDN is part of the
+production renderer.
 
 The real `.riv` contract is defined in:
 
@@ -149,8 +148,7 @@ State Machine: ProductGuide
 View Model:    GuideState
 ```
 
-The product communicates through View Models/Data Binding. It does not know
-animation/bone/transition names.
+The product communicates through View Models/Data Binding. It does not know animation/bone/transition names.
 
 ### Reduced/static/failure
 
@@ -169,17 +167,16 @@ static/img/guide/
 └── crab-goodbye.webp
 ```
 
-There are intentionally no `crab-*.svg` poses and no separate travel artwork. Reduced/static modes
-never instantiate the full Rive renderer. Rive/runtime/WASM/asset failure falls back to the same
-WebPs.
+There are intentionally no `crab-*.svg` poses and no separate travel artwork. Reduced/static modes never instantiate the
+full Rive renderer. Rive/runtime/WASM/asset failure falls back to the same WebPs.
 
-CSS does not implement internal crab motion. Character geometry, claws, legs, gaze, band tail,
-success motion, and travel gait belong to the Rive source.
+CSS does not implement internal crab motion. Character geometry, claws, legs, gaze, band tail, success motion, and
+travel gait belong to the Rive source.
 
 ## Mock Rive modes
 
-Before the real `.riv` exists, the exact production renderer/lifecycle can be tested with an
-in-memory Data Binding runtime:
+Before the real `.riv` exists, the exact production renderer/lifecycle can be tested with an in-memory Data Binding
+runtime:
 
 ```text
 /ui/_lab?rive=mock
@@ -204,38 +201,37 @@ They are test instrumentation only, never security/account state.
 
 ### Sign-in
 
-The sign-in steps were rebuilt without the guide (see [Sign-in steps](#sign-in-steps)).
-`KUBIDM_GUIDED_UI` does not change them any more. The stories of the lab about signing in show the
-old concept only.
+The sign-in steps were rebuilt without the guide (see [Sign-in steps](#sign-in-steps)). `KUBIDM_GUIDED_UI` does not
+change them any more. The stories of the lab about signing in show the old concept only.
 
-`static/modules/guide_controller.mjs` attaches the renderer to the pages that still have a guide as
-their scenes change, and is HTMX-safe.
+`static/modules/guide_controller.mjs` attaches the renderer to the pages that still have a guide as their scenes change,
+and is HTMX-safe.
 
 ### Applications
 
-The guide has reserved non-overlapping space. It stays quiet. Empty application state distinguishes
-“authenticated, no assigned apps” from auth failure.
+The guide has reserved non-overlapping space. It stays quiet. Empty application state distinguishes “authenticated, no
+assigned apps” from auth failure.
 
 ### Profile and Credentials
 
-Profile and Credentials share a reserved guide safe zone across HTMX navigation. Existing
-server-rendered policy/warnings remain authoritative.
+Profile and Credentials share a reserved guide safe zone across HTMX navigation. Existing server-rendered
+policy/warnings remain authoritative.
 
-Credential guidance can react to blocking warnings, requirements, passkey enrollment, TOTP/password
-setup, pending edits, and quiet settled state. Progress is factual/non-scoring only.
+Credential guidance can react to blocking warnings, requirements, passkey enrollment, TOTP/password setup, pending
+edits, and quiet settled state. Progress is factual/non-scoring only.
 
 ### Logout
 
-Opening sign-out confirmation emits `goodbye`; cancelling restores the previous state. Confirming
-logout never waits for animation. Static fallback uses `crab-goodbye.webp`.
+Opening sign-out confirmation emits `goodbye`; cancelling restores the previous state. Confirming logout never waits for
+animation. Static fallback uses `crab-goodbye.webp`.
 
 ## Teaching decay and privacy
 
-Teaching familiarity is presentation state, not identity/security state. Local state may store story
-IDs seen, optional-suggestion dismissal metadata, and whether onboarding teaching has completed.
+Teaching familiarity is presentation state, not identity/security state. Local state may store story IDs seen,
+optional-suggestion dismissal metadata, and whether onboarding teaching has completed.
 
-It stores no username/account identifier, credential information, token, policy result, or
-authentication result and can never satisfy policy.
+It stores no username/account identifier, credential information, token, policy result, or authentication result and can
+never satisfy policy.
 
 ## Reusable Askama primitives
 
@@ -246,18 +242,16 @@ Typed guide components live in `src/https/views/guide.rs` with templates under `
 - `SecurityNoticeView`; and
 - `JourneyProgressView`.
 
-Shared styles live in `static/guide.css`; surface-specific layout is separated into Applications,
-settings, and UI-Lab stylesheets.
+Shared styles live in `static/guide.css`; surface-specific layout is separated into Applications, settings, and UI-Lab
+stylesheets.
 
 ## Partials of the redesigned pages
 
-The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time and removes the mascot
-from each. Its shared pieces are in `templates/kit/` and `src/https/views/band.rs`. A page that has
-a `.k-band` counts as rebuilt: section 8 of `static/theme.css` (styles for the older pages) no
-longer applies to it.
+The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time and removes the mascot from each. Its shared
+pieces are in `templates/kit/` and `src/https/views/band.rs`. A page that has a `.k-band` counts as rebuilt: section 8
+of `static/theme.css` (styles for the older pages) no longer applies to it.
 
-**The sentence.** `Band` holds the name and logo of the site, one sentence (the `h1` of the page)
-and an optional note:
+**The sentence.** `Band` holds the name and logo of the site, one sentence (the `h1` of the page) and an optional note:
 
 ```rust
 Band::new(&domain_info)
@@ -276,18 +270,15 @@ Band::new(&domain_info)
 | `.note(words)`      | one line below the sentence                                                    |
 | `.focus()`          | moves the focus to the sentence, for pages that appear without being asked for |
 
-Give every name its own call and never put one into `text` with `format!`: names come from users and
-applications. The templates escape each part. Never use `|safe` on them. Sentences over 60
-characters get a smaller font by themselves.
+Give every name its own call and never put one into `text` with `format!`: names come from users and applications. The
+templates escape each part. Never use `|safe` on them. Sentences over 60 characters get a smaller font by themselves.
 
-**Facing halves** (before sign-in, errors): extend `kit/page_facing.html`, fill the blocks `title`
-and `content`, and give the view a method `fn band(&self) -> Band`. `templates/login_denied.html` is
-an example.
+**Facing halves** (before sign-in, errors): extend `kit/page_facing.html`, fill the blocks `title` and `content`, and
+give the view a method `fn band(&self) -> Band`. `templates/login_denied.html` is an example.
 
-**Slim band** (signed in): with a variable or field `band` in scope,
-`(% include "kit/band_slim.html" %)`. Put `(% include "kit/foot.html" %)` in the block `footer` of
-the base template. `templates/kit/example_slim.html` is an example. The navigation is not part of it
-yet.
+**Slim band** (signed in): with a variable or field `band` in scope, `(% include "kit/band_slim.html" %)`. Put
+`(% include "kit/foot.html" %)` in the block `footer` of the base template. `templates/kit/example_slim.html` is an
+example. The navigation is not part of it yet.
 
 **Icons:** `(% include "kit/icons/alert.html" %)`. A name that does not exist fails the build.
 
@@ -295,14 +286,12 @@ yet.
 
 **Name and logo** are set only in `Brand` (`band.rs`) and `kit/brand.html`.
 
-With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show both bands with every
-kind of name.
+With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show both bands with every kind of name.
 
 ## Sign-in steps
 
-`src/https/views/signin.rs` holds the sentences of all steps and `SignInStep`, what a step shows
-besides its form: whose sign-in it is, and which ways out there are. The templates are
-`login*.html`, and they extend `login_base.html`.
+`src/https/views/signin.rs` holds the sentences of all steps and `SignInStep`, what a step shows besides its form: whose
+sign-in it is, and which ways out there are. The templates are `login*.html`, and they extend `login_base.html`.
 
 | Piece                    | Shows                                                                           |
 | ------------------------ | ------------------------------------------------------------------------------- |
@@ -312,18 +301,16 @@ besides its form: whose sign-in it is, and which ways out there are. The templat
 | `kit/signin_who.html`    | "Change account", or the way back for someone who is signed in and confirms it  |
 | `kit/signin_script.html` | `static/signin.js`: the states of the passkey page, and Show/Hide for passwords |
 
-"Use another method" sends the username again, which starts a new sign-in and keeps the request of a
-waiting application. A step knows from the hidden field `chosen` that the list was shown. The field
-only decides whether the link appears.
+"Use another method" sends the username again, which starts a new sign-in and keeps the request of a waiting
+application. A step knows from the hidden field `chosen` that the list was shown. The field only decides whether the
+link appears.
 
-`static/pkhtml.js` asks for the passkey when the page loads, once at a time, and reports with the
-events `kubidm:webauthn-start`, `-submit`, `-cancelled` and `-error` on the window. `signin.js`
-shows the elements whose `data-on` lists the current state: `ready`, `waiting`, `sending`,
-`dismissed` or `failed`.
+`static/pkhtml.js` asks for the passkey when the page loads, once at a time, and reports with the events
+`kubidm:webauthn-start`, `-submit`, `-cancelled` and `-error` on the window. `signin.js` shows the elements whose
+`data-on` lists the current state: `ready`, `waiting`, `sending`, `dismissed` or `failed`.
 
-**In a browser with a real authenticator, the passkey page opens its prompt by itself.** Automated
-tests need a CDP virtual authenticator, or a stub of `navigator.credentials`, before the first page
-load.
+**In a browser with a real authenticator, the passkey page opens its prompt by itself.** Automated tests need a CDP
+virtual authenticator, or a stub of `navigator.credentials`, before the first page load.
 
 ## Verification workflow
 
@@ -349,8 +336,8 @@ pnpm guide:review:validate visual-review.json
 The complete executable runbook is `tests/guide/README.md`. The authoring/visual quality contract is
 `book/src/developers/designs/rive_production_execution_plan.md`.
 
-The final production gate also includes an authenticated staging check of 20 Profile <-> Credentials
-HTMX navigation cycles because the UI Lab deliberately has no real account/session fixture.
+The final production gate also includes an authenticated staging check of 20 Profile <-> Credentials HTMX navigation
+cycles because the UI Lab deliberately has no real account/session fixture.
 
 ## Development workflow
 
