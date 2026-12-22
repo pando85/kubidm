@@ -43,9 +43,9 @@ impl IntoResponse for UnrecoverableErrorView {
     }
 }
 
-/// The sign-in was not finished in time. Unlike the other reasons it does not come from
+/// The server does not know the pending sign-in, for whatever reason. Unlike the other reasons it does not come from
 /// `kubidmd_lib`.
-pub(super) const SIGN_IN_TIMED_OUT: &str = "sign-in timed out";
+pub(super) const SIGN_IN_GONE: &str = "sign-in gone";
 
 /// Why a sign-in ended, and what to do now.
 pub(super) struct Denial {
@@ -79,9 +79,11 @@ impl Denial {
                 "What you signed in with is no longer allowed for this account.",
                 "Ask your administrator for a link to set up something new.",
             ),
-            "oauth2 session expired" | SIGN_IN_TIMED_OUT => {
-                ("Signing in took too long.", "Start again.")
-            }
+            "oauth2 session expired" => ("Signing in took too long.", "Start again."),
+            SIGN_IN_GONE => (
+                "We could not continue.",
+                "It may have taken too long. Start again.",
+            ),
             _ => {
                 return Denial {
                     what: format!("Reason: {reason}"),
@@ -234,5 +236,10 @@ mod tests {
 
         let unknown = Denial::new(EVIL);
         assert_eq!(unknown.what, format!("Reason: {EVIL}"));
+
+        // We don't know why it is gone, and don't claim to.
+        let gone = Denial::new(SIGN_IN_GONE);
+        assert_eq!(gone.what, "We could not continue.");
+        assert_ne!(gone.what, Denial::new("oauth2 session expired").what);
     }
 }

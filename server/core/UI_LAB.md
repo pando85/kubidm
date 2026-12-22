@@ -312,6 +312,9 @@ link appears.
 **In a browser with a real authenticator, the passkey page opens its prompt by itself.** Automated tests need a CDP
 virtual authenticator, or a stub of `navigator.credentials`, before the first page load.
 
+If the server no longer has the pending sign-in, `sign_in_gone` in `login.rs` shows the first page again with a notice.
+The notice names no cause, because the server does not know it.
+
 ## Verification workflow
 
 Repo-side deterministic gates:

@@ -2,7 +2,7 @@ use super::{
     band::Band,
     constants::Urls,
     cookies, empty_string_as_none,
-    failure::{Denial, SIGN_IN_TIMED_OUT},
+    failure::{Denial, SIGN_IN_GONE},
     signin::{method_text, Ask, SignInStep},
     UnrecoverableErrorView,
 };
@@ -75,8 +75,8 @@ pub enum ReauthPurpose {
 pub enum LoginError {
     InvalidUsername,
     SessionExpired,
-    // Kubidm: the sign-in was not finished in time.
-    TimedOut,
+    // Kubidm: this server does not know the pending sign-in, see `sign_in_gone`.
+    Gone,
 }
 
 impl fmt::Display for LoginError {
@@ -84,9 +84,9 @@ impl fmt::Display for LoginError {
         match self {
             Self::InvalidUsername => write!(f, "No account has this username. Check the spelling."),
             Self::SessionExpired => write!(f, "Your session has ended. Please sign in again."),
-            Self::TimedOut => write!(
+            Self::Gone => write!(
                 f,
-                "That took longer than 5 minutes, so we stopped it. Please start again."
+                "We could not continue this sign-in. It may have taken too long. Please start again."
             ),
         }
     }
@@ -686,8 +686,8 @@ pub async fn view_login_mech_choose_post(
                 .into_response(),
             }
         }
-        // Kubidm: it ran out of time.
-        Err(OperationError::InvalidSessionState) => timed_out(
+        // Kubidm: this server does not know the pending sign-in.
+        Err(OperationError::InvalidSessionState) => sign_in_gone(
             display_ctx,
             session_context,
             &client_auth_info,
@@ -932,8 +932,10 @@ pub async fn view_login_oauth2_landing(
     .await
 }
 
-/// Kubidm: the sign-in is gone, as it was not finished in time. Offer to start again.
-fn timed_out(
+/// Kubidm: this server does not know the pending sign-in. It keeps them in memory and drops them after
+/// a while, but we can't tell that this is the cause, so the page does not claim it. Offer to start
+/// again.
+fn sign_in_gone(
     mut display_ctx: LoginDisplayCtx,
     session_context: SessionContext,
     client_auth_info: &ClientAuthInfo,
@@ -944,13 +946,13 @@ fn timed_out(
         // They only confirm who they are, and stay signed in.
         return LoginDeniedView {
             display_ctx,
-            reason: SIGN_IN_TIMED_OUT.to_string(),
+            reason: SIGN_IN_GONE.to_string(),
             operation_id,
             signed_in,
         }
         .into_response();
     }
-    display_ctx.error = Some(LoginError::TimedOut);
+    display_ctx.error = Some(LoginError::Gone);
     LoginView {
         display_ctx,
         username: session_context.username,
@@ -1014,8 +1016,8 @@ async fn credential_step(
                 .into_response(),
             }
         }
-        // Kubidm: it ran out of time.
-        Err(OperationError::InvalidSessionState) => timed_out(
+        // Kubidm: this server does not know the pending sign-in.
+        Err(OperationError::InvalidSessionState) => sign_in_gone(
             display_ctx,
             session_context,
             &client_auth_info,

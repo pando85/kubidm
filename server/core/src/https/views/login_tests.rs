@@ -297,7 +297,7 @@ fn unknown_username_is_tied_to_the_field() {
 fn ended_sessions_are_not_an_error_of_the_field() {
     for (error, text) in [
         (LoginError::SessionExpired, "Your session has ended."),
-        (LoginError::TimedOut, "That took longer than 5 minutes"),
+        (LoginError::Gone, "We could not continue this sign-in."),
     ] {
         let html = login_page(
             LoginDisplayCtx {
@@ -313,7 +313,7 @@ fn ended_sessions_are_not_an_error_of_the_field() {
 }
 
 #[tokio::test]
-async fn timed_out_sign_in_starts_again() {
+async fn a_sign_in_that_is_gone_starts_again() {
     let page = |response: Response| async {
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
@@ -326,8 +326,14 @@ async fn timed_out_sign_in_starts_again() {
         ..Default::default()
     };
     let client = ClientAuthInfo::new(Source::Internal, None, None, None, None);
-    let html = page(timed_out(ctx(), session_context, &client, Uuid::new_v4())).await;
-    assert!(html.contains("That took longer than 5 minutes"));
+    let html = page(sign_in_gone(
+        ctx(),
+        session_context,
+        &client,
+        Uuid::new_v4(),
+    ))
+    .await;
+    assert!(html.contains("We could not continue this sign-in."));
     assert_has(&html, "username", &[r#"value="ines.varga""#]);
     assert_has(&html, "remember_me_check", &["checked"]);
 }
