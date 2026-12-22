@@ -32,9 +32,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   cancelled. Members of `idm_admins`, `idm_unix_admins` and `idm_radius_service_admins` control all people and service
   accounts in this sense, `idm_people_admins` all people, and `idm_access_control_admins` (so also `system_admins`) high
   privilege service accounts. On a new installation nobody can approve until you name a high privilege person without
-  account administration rights. The approvers of a policy can't be changed: if they are all in `idm_admins`, disable
-  the policy, make another approver high privilege and create a new policy. See
-  [Approval Workflows](book/src/access_control/approvals.md#naming-independent-approvers)
+  account administration rights. The approvers of a policy can't be changed: if they are all in `idm_admins`, replace
+  the policy. See [Approval Workflows](book/src/access_control/approvals.md#naming-independent-approvers)
 - Delegated administration: while a delegation exists, its receiver group, its scope group and the groups nested in them
   can't be given an entry manager that is not high privilege (`DG0009DelegationEntryManaged`), nor a dynamic group or a
   group with such an entry manager as a member (`DG0010DelegationDynamicGroup`, `DG0009DelegationEntryManaged`).
@@ -86,10 +85,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     high privilege, and a request from an account that may add members to the group. Servers with no enabled approval
     policy for `group_membership_high_privilege` don't rely on this check
   - Affected: v1.13.0-rc.1
-  - What to do: upgrade all replicas, because one that is not upgraded still accepts and uses such approvals. Disable
-    the approval policies or pause approvals until then. File open requests again. Then review the high privilege
-    memberships that were added through approvals (`kubidm system approval request list --state consumed`), and remove
-    those that a second, independent person does not confirm. The upgrade does not change existing memberships
+  - What to do: upgrade all replicas, because one that is not upgraded still accepts and uses such approvals. Until
+    then, pause approvals: nobody approves or executes a request. Don't disable the approval policies for this, because
+    members can then be added with no approval at all. File open requests again after the upgrade. Then review the high
+    privilege memberships that were added through approvals (`kubidm system approval request list --state consumed`),
+    and remove those that a second, independent person does not confirm. The upgrade does not change existing
+    memberships
 
 **Fixed:**
 

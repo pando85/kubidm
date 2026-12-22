@@ -80,34 +80,56 @@ kubidm group add-members idm_high_privilege <person>
 Direct membership of `idm_high_privilege` protects the account and lets the person be an approver. It grants no
 administration rights.
 
-The approvers of an existing policy can't be changed. If all of them administer accounts, every request is refused with
-`AP0001ApprovalQuorumUnreachable`, and a new approver can't be made high privilege either while the policy is enabled.
-Replace the policy:
+### Replacing a policy without independent approvers
 
-1. As an approval admin, disable it. This turns the gate off and cancels its open requests:
+The approvers of an existing policy can't be changed. If all of them administer accounts, for example because the policy
+names only members of `idm_admins`, every request is refused with `AP0001ApprovalQuorumUnreachable`. Replace the policy.
 
-   ```bash
-   kubidm system approval policy disable high_priv_members
-   ```
+**If an independent high privilege person already exists**, create the new policy before you disable the old one. The
+gate then stays on throughout:
 
-2. Make the independent approver high privilege, with the command above.
-
-3. As an approval admin, create a policy under a new name, which turns the gate on again, and delete the old one:
+1. As an approval admin, create a second policy that names the independent person:
 
    ```bash
    kubidm system approval policy create high_priv_members_2 \
      --operation-type group_membership_high_privilege \
      --approver <person uuid> --pattern any_one --timeout 86400
+   ```
+
+   It prints a warning that both policies cover the operation. That is expected until step 3.
+
+2. Check that it works: file a request for a member you want to add under the new policy, have it approved and execute
+   it.
+
+3. As an approval admin, delete the old policy:
+
+   ```bash
    kubidm system approval policy delete high_priv_members
    ```
 
-High privilege members can be added without an approval between steps 1 and 3, so do them in one go.
+**If no such person exists yet**, there is a short gap without a gate. Nobody can be made high privilege while the old
+policy is enabled: the direct addition needs an approval, and nobody can give it. Log in both accounts below with a
+privileged session first, then run the three commands directly after each other:
+
+```bash
+# as an approval admin: the gate is OFF from here, and open requests are cancelled
+kubidm system approval policy disable high_priv_members --name idm_admin
+# as a member of idm_access_control_admins
+kubidm group add-members idm_high_privilege <person> --name admin
+# as an approval admin: the gate is on again
+kubidm system approval policy enable high_priv_members --name idm_admin
+```
+
+Until the last command, whoever may add members to a high privilege group can do so without any approval. Check the
+members of your high privilege groups afterwards, then continue with step 1 above.
 
 ### Upgrading from 1.13.0-rc.1
 
 - The rules on independent approvers only protect you once **all** replicas are upgraded: a replica that is not still
-  accepts decisions and executes requests without them. Disable the policies, or pause approvals, until then. Disabling
-  a policy also turns its gate off.
+  accepts decisions and executes requests without them. Pause approvals until then: nobody approves or executes a
+  request.
+- **Don't disable the policies for this.** That turns the gate off, and members can then be added to high privilege
+  groups with no approval at all.
 - Requests that were open before the upgrade can't be decided or executed: this fails with HTTP 409 and
   `AP0004ApprovalRequestOutdated`. File them again. They can still be read and cancelled, and pending ones expire.
 
