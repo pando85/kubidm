@@ -27,6 +27,8 @@ use super::store::{PitrStore, SegmentKeys};
 use super::{blocking, PitrError, PitrLocation, PitrSettings};
 use crate::backup::cli::RestoreStatus;
 use crate::backup::encryption::{is_encrypted_artifact, read_encryption_header, MAX_HEADER_LEN};
+use crate::backup::restore::RestoreError;
+use crate::backup::BackupOpenError;
 use crate::config::Configuration;
 
 /// What the operator asked `recover` to reach.
@@ -1071,7 +1073,7 @@ pub async fn pitr_recover_server_core(
             ?err,
             "Recovery failed; the database at {db_path} was not changed"
         );
-        PitrError::Operation(err)
+        base_restore_error(&plan.base.key, err)
     })?;
     drop(base);
     let apply = committed.outcome.apply.clone();
@@ -1135,6 +1137,34 @@ pub async fn pitr_recover_server_core(
         apply,
         archive,
     })
+}
+
+/// Why the base backup `key` could not be restored: a base that the configured key does not
+/// open is an encryption error, like a segment is, and not a problem of the database.
+fn base_restore_error(key: &str, err: RestoreError) -> PitrError {
+    match err {
+        RestoreError::Operation(err) => PitrError::Operation(err),
+        RestoreError::Open(BackupOpenError::Io { path, source }) => {
+            PitrError::Io(std::io::Error::new(
+                source.kind(),
+                format!("base backup {key} at {path}: {source}"),
+            ))
+        }
+        RestoreError::Open(
+            err @ (BackupOpenError::EncryptedWithoutKey { .. }
+            | BackupOpenError::KeyUnavailable { .. }
+            | BackupOpenError::Decrypt(_)),
+        ) => PitrError::Encryption(format!("base backup {key}: {err}")),
+        RestoreError::Open(err @ BackupOpenError::NotEncrypted) => {
+            PitrError::NotRecoverable(format!(
+                "base backup {key}: {err}. If you trust where it comes from, run the command \
+                 again with --allow-unencrypted"
+            ))
+        }
+        RestoreError::Open(err @ BackupOpenError::PlainUnderEncryptedName { .. }) => {
+            PitrError::NotRecoverable(format!("base backup {key}: {err}"))
+        }
+    }
 }
 
 /// The steps of a recovery after its commit: reindex, boot and verify the database
@@ -1890,6 +1920,69 @@ mod tests {
             .map(|r| r.entry_id)
             .collect();
         assert_eq!(ids, vec![150, 350]);
+    }
+
+    #[test]
+    fn test_base_restore_error_names_the_base_and_the_cause() {
+        use crate::backup::BackupEncryptionError;
+
+        let key = "backup-2024-01-01T00:00:00Z.json.gz.enc";
+        let encryption_errors = [
+            BackupOpenError::EncryptedWithoutKey {
+                key_identifier: "old-key".to_string(),
+            },
+            BackupOpenError::KeyUnavailable {
+                key_identifier: "old-key".to_string(),
+                source: BackupEncryptionError::KeySourceError("no file".to_string()),
+            },
+            BackupOpenError::Decrypt(BackupEncryptionError::DecryptionFailed {
+                artifact_key: "old-key".to_string(),
+                configured_key: "new-key".to_string(),
+            }),
+        ];
+        for err in encryption_errors {
+            match base_restore_error(key, RestoreError::Open(err)) {
+                PitrError::Encryption(msg) => {
+                    assert!(msg.contains(key) && msg.contains("old-key"), "{msg}")
+                }
+                other => panic!("expected an encryption error, got {other:?}"),
+            }
+        }
+
+        match base_restore_error(key, RestoreError::Open(BackupOpenError::NotEncrypted)) {
+            PitrError::NotRecoverable(msg) => {
+                assert!(
+                    msg.contains(key) && msg.contains("--allow-unencrypted"),
+                    "{msg}"
+                )
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        // A replaced artifact is not something to allow.
+        let replaced = BackupOpenError::PlainUnderEncryptedName {
+            name: key.to_string(),
+        };
+        match base_restore_error(key, RestoreError::Open(replaced)) {
+            PitrError::NotRecoverable(msg) => assert!(!msg.contains("--allow"), "{msg}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        let missing = BackupOpenError::Io {
+            path: "/backups/base".to_string(),
+            source: std::io::ErrorKind::NotFound.into(),
+        };
+        assert!(matches!(
+            base_restore_error(key, RestoreError::Open(missing)),
+            PitrError::Io(err) if err.kind() == std::io::ErrorKind::NotFound
+        ));
+        // Errors of the database stay what they are, and other callers see what they saw.
+        assert!(matches!(
+            base_restore_error(key, OperationError::SerdeJsonError.into()),
+            PitrError::Operation(OperationError::SerdeJsonError)
+        ));
+        assert_eq!(
+            OperationError::from(RestoreError::Open(BackupOpenError::NotEncrypted)),
+            OperationError::FsError
+        );
     }
 
     fn opened(settings: &PitrSettings, manifest: PitrManifest) -> OpenedArchive {
