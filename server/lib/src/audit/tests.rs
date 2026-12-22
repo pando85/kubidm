@@ -263,7 +263,14 @@ fn drop_warnings_are_rate_limited() {
         assert_eq!(warnings.dropped(Duration::from_secs(seconds)), None);
     }
     assert_eq!(warnings.dropped(Duration::from_secs(61)), Some(59));
+    assert!(!warnings.pending());
     assert_eq!(warnings.dropped(Duration::from_secs(62)), None);
+    // No other drop follows: an event that is queued later reports the last one.
+    assert!(warnings.pending());
+    assert_eq!(warnings.due(Duration::from_secs(120)), None);
+    assert_eq!(warnings.due(Duration::from_secs(121)), Some(1));
+    assert!(!warnings.pending());
+    assert_eq!(warnings.due(Duration::from_secs(300)), None);
 }
 
 #[test]

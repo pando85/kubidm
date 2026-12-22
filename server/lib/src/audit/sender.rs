@@ -39,6 +39,19 @@ impl DropWarnings {
     /// events dropped since the last one, this one included.
     pub(super) fn dropped(&self, elapsed: Duration) -> Option<u64> {
         self.unreported.fetch_add(1, Ordering::Relaxed);
+        self.due(elapsed)
+    }
+
+    /// Whether dropped events were not reported yet.
+    pub(super) fn pending(&self) -> bool {
+        self.unreported.load(Ordering::Relaxed) > 0
+    }
+
+    /// The events dropped since the last warning, when there are any and a warning is due.
+    pub(super) fn due(&self, elapsed: Duration) -> Option<u64> {
+        if !self.pending() {
+            return None;
+        }
         let now_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
         let next_ms = self.next_ms.load(Ordering::Relaxed);
         let interval_ms = u64::try_from(DROP_WARNING_INTERVAL.as_millis()).unwrap_or(u64::MAX);
@@ -117,6 +130,16 @@ impl AuditSender {
         match self.tx.try_send(event) {
             Ok(()) => {
                 self.metrics.queued.fetch_add(1, Ordering::Relaxed);
+                // The queue has room again: report the last drops, which no other drop will.
+                if self.drop_warnings.pending() {
+                    let elapsed = self.drop_warnings.start.elapsed();
+                    if let Some(dropped) = self.drop_warnings.due(elapsed) {
+                        warn!(
+                            dropped,
+                            "audit queue was full, events dropped since the last warning"
+                        );
+                    }
+                }
             }
             Err(TrySendError::Full(event)) => {
                 self.metrics.queue_dropped.fetch_add(1, Ordering::Relaxed);
