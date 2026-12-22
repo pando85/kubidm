@@ -8,7 +8,7 @@
 
 use futures::{SinkExt, StreamExt};
 use kubidm_client::{ClientError, KubidmClient, StatusCode};
-use kubidm_proto::internal::OperationError;
+use kubidm_proto::{internal::OperationError, v1::AuthMech};
 use kubidmd_core::{
     admin::{
         AdminTaskRequest, AdminTaskResponse, ClientCodec, MaintenanceErrorCode,
@@ -175,6 +175,17 @@ fn test_maintenance_drain_verify_resume() {
         let (status, body) = get_json(rsclient, "/readyz").await;
         assert_eq!(status, 200, "{body}");
 
+        // A login that has begun, but not finished, when the node is drained.
+        let begun = rsclient.new_session().expect("Unable to create a client");
+        begun
+            .auth_step_init(ADMIN_TEST_USER)
+            .await
+            .expect("Unable to start a login");
+        begun
+            .auth_step_begin(AuthMech::Password)
+            .await
+            .expect("Unable to begin a login");
+
         let operation_id = Uuid::new_v4();
         let fence = drain(&socket, operation_id).await;
         assert_eq!(maintenance_state(), MaintenanceState::Fenced);
@@ -211,7 +222,24 @@ fn test_maintenance_drain_verify_resume() {
         // A login would start a session that this node can't record. A session that exists
         // keeps reading, and can't be given privileges again.
         assert_refused_in_maintenance(login(rsclient).await);
+        assert_refused_in_maintenance(
+            begun
+                .auth_step_password(ADMIN_TEST_PASSWORD)
+                .await
+                .map(|_| ()),
+        );
         assert_refused_in_maintenance(rsclient.reauth_simple_password(ADMIN_TEST_PASSWORD).await);
+        // Anonymous sessions are not recorded. The Unix resolver depends on them.
+        let anonymous = rsclient.new_session().expect("Unable to create a client");
+        anonymous
+            .auth_anonymous()
+            .await
+            .expect("A drained node must accept anonymous logins");
+        anonymous
+            .whoami()
+            .await
+            .expect("Unable to use the anonymous session")
+            .expect("The anonymous session is not valid");
         assert!(rsclient
             .idm_group_get("before_drain")
             .await

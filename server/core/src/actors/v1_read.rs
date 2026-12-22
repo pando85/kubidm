@@ -48,12 +48,12 @@ use super::QueryServerReadV1;
 
 // ===========================================================
 
-/// Kubidm: a node in maintenance starts no session, and grants no privileges to one. The
-/// session would be returned to the client, but its record is a write that this node
-/// refuses, so no other node would know the session, nor could it be listed or revoked.
-/// Maintenance is ended over the admin socket (`kubidmd maintenance resume`), which needs
-/// no login.
-fn check_login_allowed() -> Result<(), OperationError> {
+/// Kubidm: a node in maintenance starts no session that has to be recorded, and grants no
+/// privileges to one. The session would be returned to the client, but its record is a write
+/// that this node refuses, so no other node would know the session, nor could it be listed or
+/// revoked. Anonymous sessions have no record, so the callers let them through. Maintenance
+/// is ended over the admin socket (`kubidmd maintenance resume`), which needs no login.
+fn check_session_recordable() -> Result<(), OperationError> {
     let state = maintenance_state();
     if state.is_serving() {
         Ok(())
@@ -122,8 +122,6 @@ impl QueryServerReadV1 {
         eventid: Uuid,
         client_auth_info: ClientAuthInfo,
     ) -> Result<AuthResult, OperationError> {
-        check_login_allowed()?;
-
         // This is probably the first function that really implements logic
         // "on top" of the db server concept. In this case we check if
         // the credentials provided is sufficient to say if someone is
@@ -144,6 +142,11 @@ impl QueryServerReadV1 {
         // It's important to do this before to ensure that timeouts on
         // the session are enforced.
         idm_auth.expire_auth_sessions(ct).await;
+
+        // Checked at every step: a login that began before the maintenance can't finish.
+        if !idm_auth.auth_is_anonymous(&ae).await {
+            check_session_recordable()?;
+        }
 
         // Generally things like auth denied are in Ok() msgs
         // so true errors should always trigger a rollback.
@@ -173,7 +176,7 @@ impl QueryServerReadV1 {
         reauth_req: ReauthRequest,
         eventid: Uuid,
     ) -> Result<AuthResult, OperationError> {
-        check_login_allowed()?;
+        check_session_recordable()?;
 
         let ct = duration_from_epoch_now();
         let mut idm_auth = self.idms.auth().await?;

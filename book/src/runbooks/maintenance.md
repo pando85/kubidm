@@ -12,8 +12,8 @@ maintenance.
   node is not `serving`, including `kubidmd recover-account`, which prints `Error - you should inspect the logs.` and
   logs `error during recover-account | err: MT0001NodeInMaintenance`.
 - Logins and re-authentication on that node fail with the same error, because the node can't record the session. Log in
-  through another node. Sessions that exist keep reading, and LDAP, RADIUS and Unix (PAM) logins, which create no
-  session, still work. Ending maintenance needs no login.
+  through another node. Sessions that exist keep reading, and anonymous logins, LDAP binds, RADIUS and Unix (PAM and SSH
+  keys) logins still work, because they record no session. Ending maintenance needs no login.
 
 ## Check
 

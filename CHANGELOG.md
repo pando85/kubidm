@@ -51,13 +51,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - A node drained for maintenance refuses changes with HTTP 503 and `MT0001NodeInMaintenance`, and an overloaded one
   answers HTTP 503. Both were HTTP 500, and the first one `InvalidState`
 - A node drained for maintenance also refuses logins and re-authentication, with the same error: it can't record the
-  session. Existing sessions keep reading, and LDAP, RADIUS and Unix logins still work. Maintenance is ended with
-  `kubidmd maintenance resume`, which needs no login. With a single node, nobody can log in while it is drained
+  session. Existing sessions keep reading, and anonymous logins, LDAP binds, RADIUS and Unix logins still work, because
+  they record no session. Maintenance is ended with `kubidmd maintenance resume`, which needs no login. With a single
+  node, nobody can log in to the web interface or the CLI while it is drained
 - Dynamic groups: temporary memberships of a dynamic group are refused, and those already stored no longer make anyone a
   member (they are listed as `suppressed`, and can be revoked). **Check for them before the upgrade** if you used them
 - Dynamic groups: a rule can have at most 128 terms, and can't depend on the membership it produces, directly or through
-  other groups. Stored rules keep working and are logged. A stored rule that can't be evaluated, or a stored membership
-  of a dynamic group in a built-in group, no longer blocks unrelated changes
+  other groups, nor test only whether `memberof` is present. Stored rules keep working and are logged. A stored rule
+  that can't be evaluated, or a stored membership of a dynamic group in a built-in group, no longer blocks unrelated
+  changes
 - Approvals: a policy needs a timeout between 1 second and 366 days. Requests under a stored policy with a timeout of 0,
   which never expired, now expire 30 days after they were created: **those older than that expire with the upgrade**,
   and just-in-time access that was approved later than that ends. A requester can have at most 100 undecided requests
