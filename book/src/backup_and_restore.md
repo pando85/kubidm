@@ -40,12 +40,12 @@ In addition, every online and manual backup is structurally verified immediately
 checks as `kubidmd database verify-backup --level structural`: the artifact is read back, parsed, and checked for
 entries and for the server version that wrote it. A gzip backup that expands to more than 256 MiB and to more than 200
 times its compressed size is refused, here and by every restore, so that a small file can not use up the memory. A real
-backup expands 5 to 20 times. A backup without compression has no such limit. It is opened the way a restore opens it, so its name counts: a plain
-backup must carry the compression suffix of the compression it was written with (`.json.gz` for gzip, `.json` without
-compression), and only an encrypted backup may end in `.enc`. `kubidmd database backup` refuses a destination whose name
-contradicts the configured compression or encryption before it writes anything. It exits non-zero on every failure,
-including a destination that already exists and a database that can not be opened, so a scheduled job never mistakes a
-backup that was not written for a success.
+backup expands 5 to 20 times. A backup without compression has no such limit. The artifact is opened the way a restore
+opens it, so its name counts: a plain backup must carry the compression suffix of the compression it was written with
+(`.json.gz` for gzip, `.json` without compression), and only an encrypted backup may end in `.enc`.
+`kubidmd database backup` refuses a destination whose name contradicts the configured compression or encryption before
+it writes anything. It exits non-zero on every failure, including a destination that already exists and a database that
+can not be opened, so a scheduled job never mistakes a backup that was not written for a success.
 
 A local artifact is first written to a hidden `.<name>.partial` file next to its destination, synced to disk and
 verified there, and only then renamed to its final name, so a backup name never holds a partially written backup, even
@@ -374,9 +374,9 @@ derivation and never as the cipher key itself.
   The endpoint is called every time a backup is made or restored, and with point-in-time recovery also at every WAL
   archive run that has segments to archive and at every `recover`, so it has to be reachable from the server and from
   the host that restores. The URL must use `https`; plain `http` is only accepted for a loopback address such as a local
-  secrets agent, because it would send the secret in the clear. Messages and logs only show the scheme, host and port
-  of the URL. The request never goes through a proxy (`HTTP_PROXY`,
-  `HTTPS_PROXY` and `ALL_PROXY` are ignored) and redirects are not followed: any answer but a `2xx` fails.
+  secrets agent, because it would send the secret in the clear. Messages and logs only show the scheme, host and port of
+  the URL. The request never goes through a proxy (`HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` are ignored) and
+  redirects are not followed: any answer but a `2xx` fails.
 
 At startup, and in `kubidmd configtest`, the key source is checked to be usable: the passphrase file or environment
 variable is present and not empty, the key file exists and is readable, the URL is a well formed `https` URL, or `http`
