@@ -439,12 +439,12 @@ fn test_cli_local_backups_recovery_and_restore_exit_codes() {
         // While one of a backup and a restore of a database runs, the other is refused.
         let lock = std::fs::File::create(cli_dir.join("latest.restore-lock"))
             .expect("Failed to open the restore lock");
-        let backup_path = cli_dir.join("manual.json").display().to_string();
+        let backup_path = cli_dir.join("manual.json.gz").display().to_string();
         let base_path = base.display().to_string();
         lock.lock().expect("Failed to take the restore lock");
         for args in [
-            ["database", "backup", &backup_path],
-            ["scripting", "backup", &backup_path],
+            ["database", "backup", backup_path.as_str()],
+            ["scripting", "backup", backup_path.as_str()],
         ] {
             kubidmd(&latest, &args).await.expect_code(1);
         }

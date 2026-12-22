@@ -38,7 +38,9 @@ investigation and potentially manual intervention to resolve the underlying data
 
 In addition, every online and manual backup is structurally verified immediately after it is written, with the same
 checks as `kubidmd database verify-backup --level structural`: the artifact is read back, parsed, and checked for
-entries and for the server version that wrote it. It is opened the way a restore opens it, so its name counts: a plain
+entries and for the server version that wrote it. A gzip backup that expands to more than 256 MiB and to more than 200
+times its compressed size is refused, here and by every restore, so that a small file can not use up the memory. A real
+backup expands 5 to 20 times. A backup without compression has no such limit. It is opened the way a restore opens it, so its name counts: a plain
 backup must carry the compression suffix of the compression it was written with (`.json.gz` for gzip, `.json` without
 compression), and only an encrypted backup may end in `.enc`. `kubidmd database backup` refuses a destination whose name
 contradicts the configured compression or encryption before it writes anything. It exits non-zero on every failure,
@@ -114,6 +116,12 @@ name. No other object under the prefix is ever deleted, and neither is the backu
 must be at least 1; the server and `kubidmd configtest` reject `versions = 0`, also when it is given as
 `--online-backup-versions`.
 
+A backup whose name is dated more than 5 minutes after the server's clock is left out: it does not count towards
+`versions`, and it is never deleted. Every run logs a warning with its name. Such a name means that the clock was wrong,
+or that something else writes to the location: delete the backup yourself when it is not one of yours. Retention goes by
+the names, so whoever can write to a location can still affect which backups are kept there. Use a bucket with
+versioning or object lock when that matters.
+
 #### Large Backups
 
 Backups larger than 100 MiB are uploaded in 10 MiB parts. An upload that fails, or that is interrupted by a shutdown, is
@@ -126,6 +134,9 @@ them.
 When `endpoint` is set, objects are addressed in path style (`<endpoint>/<bucket>/<key>`), as MinIO, Ceph RGW and most
 other S3-compatible services expect. A `region` is still required for request signing; any value such as `us-east-1`
 works for services that do not use regions.
+
+Use an `https://` endpoint. With plain `http://` the signed requests, any session token and the backups travel
+unencrypted, whatever the credentials come from; the server and `kubidmd configtest` log a warning.
 
 #### Listing Backups
 
@@ -363,7 +374,8 @@ derivation and never as the cipher key itself.
   The endpoint is called every time a backup is made or restored, and with point-in-time recovery also at every WAL
   archive run that has segments to archive and at every `recover`, so it has to be reachable from the server and from
   the host that restores. The URL must use `https`; plain `http` is only accepted for a loopback address such as a local
-  secrets agent, because it would send the secret in the clear. The request never goes through a proxy (`HTTP_PROXY`,
+  secrets agent, because it would send the secret in the clear. Messages and logs only show the scheme, host and port
+  of the URL. The request never goes through a proxy (`HTTP_PROXY`,
   `HTTPS_PROXY` and `ALL_PROXY` are ignored) and redirects are not followed: any answer but a `2xx` fails.
 
 At startup, and in `kubidmd configtest`, the key source is checked to be usable: the passphrase file or environment
@@ -638,6 +650,12 @@ admin socket (such as `recover-account`, `domain show` or `domain raise`) and th
 and may run next to the server. The lock file stays on disk when the process exits; an unheld lock file is harmless and
 must not be deleted while a process may still hold it.
 
+A second lock, on the `.restore-lock` file next to the database, keeps a backup and an offline restore apart.
+`database backup` and `scripting backup` share it, so they still run next to each other and to the server. `restore`,
+`restore-s3` and `recover` (without `--dry-run`) hold it alone. A backup that finds a restore running, or a restore that
+finds a backup running, exits 1 without changing anything. When a backup can not open the lock file, for example on a
+read-only file system, it logs a warning and runs.
+
 `recover` does not need the stopped server to start first, which a damaged database may not allow: it closes the open
 segment from its journal itself, as the next start would, and replays it. Without the database it can not tell whether
 the server committed anything after the last commit the journal holds, so `--latest` stops there; the next start of a
@@ -705,7 +723,9 @@ kubidmd database pitr-list -c /data/server.toml
 prints the base backups with their watermarks, the segments with their CID ranges and record counts (marking the
 segments still only in the local WAL directory, and the key identifier of encrypted segments), any gaps and abandoned
 history, and the recoverable window. It does not open the database, so it can run while the server is running, and it
-needs no encryption key, since the manifest is not encrypted. It exits non-zero when nothing is recoverable yet.
+needs no encryption key, since the manifest is not encrypted. With encryption enabled, the `Manifest:` line says whether
+the manifest is [authenticated](#the-sealed-manifest); this needs the key on a host that did not write the manifest, and
+without it the line says so and the listing goes on. It exits non-zero when nothing is recoverable yet.
 `--region <name>` lists a replication region's copy instead.
 
 A server only restores base backups written by its own version series. After an upgrade, the bases taken before it are
@@ -831,6 +851,33 @@ time after the rotation needs the previous key for the base backup and the new k
 points before the rotation with the previous key, and points from the first base backup taken with the new key on with
 the new key.
 
+#### The Sealed Manifest
+
+`pitr-manifest.json` is not encrypted, but it decides what a recovery replays. With `[online_backup.encryption]` enabled
+the server therefore seals it with the backup key: the `seal` field holds the SHA-256 of the rest of the manifest,
+encrypted like a segment. A changed manifest no longer matches its seal. The server also keeps the checksums of the
+manifests it wrote last in `pitr-manifest.sealed.json` in its WAL directory. With them it recognises its own manifests
+after a key rotation, and notices a manifest that lost its seal.
+
+- **The first start after an upgrade, or after encryption was enabled**, finds a manifest without a seal. The server
+  logs a warning, uses the manifest and seals it. If you see this warning at any other time, check who changed the
+  archive.
+- **A manifest that was changed, or that lost its seal** after this server sealed it, is refused with an error at every
+  archive run. Nothing is archived meanwhile: the segments stay in the WAL directory. Check who can write to the
+  archive, then put back the last version the server wrote, for example from the versions of the bucket.
+- **`recover`** refuses a manifest that is not sealed with the configured key. `--allow-unencrypted` accepts it, as it
+  does for plain backups and segments: use it only for an archive you trust, such as one written by a server older than
+  1.13.0-rc.2. The recovery then seals the manifest. On the host that wrote the manifest, a recovery with the previous
+  key also works without the flag.
+- **The manifest of a region** that is not authentic is never merged into the primary's. It is written again from it.
+- **After going back to a version that does not seal the manifest** (1.13.0-rc.1) and upgrading again, the server
+  refuses the manifest that the older version wrote. Delete `pitr-manifest.sealed.json` from the WAL directory to accept
+  it.
+
+Without encryption there is no key to seal with, and the manifest is used as it is. The seal does not tell an older
+manifest of the same archive, put back together with its seal, from the current one. Bucket versioning or object lock
+protects from that.
+
 #### The WAL Archive and Replication
 
 When the S3 location the archive is uploaded to has an enabled replication section (`[online_backup.s3.replication]`
@@ -846,7 +893,7 @@ every archive run mirrors the archive to every region of that section, after its
    run and does not keep the region's manifest from being written; a segment the primary lacks is never copied;
 2. the region's `pitr-manifest.json` is written: the primary's manifest, plus whatever only the region still records (so
    that a region keeps the history a primary that lost its archive no longer has). A region manifest that can not be
-   read, or does not match its checksum, is written again from the primary's;
+   read, does not match its checksum or is not [authentic](#the-sealed-manifest), is written again from the primary's;
 3. the region applies the archive retention rules to its own copy: base backups it no longer holds drop out of its
    index, and segments older than `retention_days` that its oldest remaining base backup does not need, and that the
    primary no longer lists, are deleted.
@@ -887,7 +934,7 @@ from a backup of another domain), run `kubidmd refresh-replication-consumer` on 
 | Online backup                             | `online_backup.path` and/or `[online_backup.s3]`    | yes (`.enc`)                                | S3 copy, by `[online_backup.s3.replication]` | `restore`, `restore-s3 [--region]` |
 | Manual backup (`kubidmd database backup`) | the path given                                      | yes                                         | no                                           | `restore`; `recover` as a base     |
 | WAL segment                               | `wal/` of the archive's S3 location, or the WAL dir | yes (`.enc`)                                | when the archive's S3 location replicates    | `recover [--region]`               |
-| `pitr-manifest.json`                      | next to the segments                                | no (holds no directory content)             | with the segments                            | read by `pitr-list` and `recover`  |
+| `pitr-manifest.json`                      | next to the segments                                | no, but [sealed](#the-sealed-manifest)      | with the segments                            | read by `pitr-list` and `recover`  |
 | `.metadata.json` sidecars                 | next to every S3 object but the manifest            | no (checksum, size, key identifier)         | with their object                            | checked by every download          |
 
 Every combination is supported. Things to keep in mind when combining them:

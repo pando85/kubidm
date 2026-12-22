@@ -54,12 +54,28 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   listener, which are now seen with their IPv4 address. **If a policy uses `::/0` to allow every client, add
   `0.0.0.0/0`, or IPv4 clients are denied.** Networks of IPv4-mapped addresses, such as `::ffff:10.0.0.0/104`, are read
   as the IPv4 network and keep working
+- Point-in-time recovery with backup encryption: the archive manifest is sealed with the backup key. The first start
+  seals the existing manifest and logs one warning. `recover` refuses a manifest without a valid seal, such as the one
+  of a server that was not upgraded, unless you pass `--allow-unencrypted`. After going back to 1.13.0-rc.1 and
+  upgrading again, delete `pitr-manifest.sealed.json` from the WAL directory. See
+  [The Sealed Manifest](book/src/backup_and_restore.md#the-sealed-manifest)
+- `database backup` and `scripting backup` exit 1 while an offline `restore`, `restore-s3` or `recover` of the same
+  database runs, and those exit 1 while a backup runs. Backups still run next to the server
+- Backup retention no longer counts or deletes backups dated more than 5 minutes in the future, and warns about them
+- Helm chart: `ingress.enabled` with `config.onlineBackup.metrics.enabled` and no `metrics.tokenSecret.name` is refused,
+  because the Ingress would serve `/metrics` to everyone. Set a token, or
+  `config.onlineBackup.metrics.allowUnauthenticatedIngress: true` to keep it as it was
 - `kubidmd domain rename`, `database reindex` and every `db-scan` command exit 1 when they fail. Some failures exited 0
 - The web interface has new colours, sizes and a new font (`/pkg/theme.css`). A custom `/hpkg/override.css` is still
   loaded last and still wins, but check how it looks: it was written against the old styles
 
 ### Fixed
 
+- Backups: a gzip backup that expands without bound is refused (over 256 MiB and over 200 times its compressed size)
+- Backups: errors and logs show only the scheme, host and port of the key endpoint, never the rest of its URL. The
+  warning about a plain `http://` S3 endpoint no longer depends on static credentials
+- `kubidmd database recover`: a base backup that the configured key does not open is reported as an encryption error
+  with the name of the backup and of its key, not as a database error (`FsError`)
 - Web interface: when the server refuses a change, the message about it is shown. Before, nothing happened
 - Web interface: a group can be deleted (the button did nothing), and deleting a person that the server refuses no
   longer looks as if it worked. The entry manager of a group can save its description. Someone who can change a group
@@ -173,6 +189,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   with their number, and lists them with the command to decide. "Persons" is now "People", "RADIUS" is "Wi-Fi" and
   "Enrol Device" is "Add a device". All addresses stay the same. The page works without scripts, signing out included.
   The experimental guide (`KUBIDM_GUIDED_UI`) no longer appears on the apps page and when signing out
+- Helm chart: `config.onlineBackup.encryption` encrypts the backups with a passphrase or key from a Secret, and
+  `networkPolicy` limits who can connect to the server. Both are off by default. The pod of `helm test` no longer gets a
+  service account token
 - Uploaded images, of the domain and of OAuth2 applications, are served with a sandbox content security policy
 - `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
 - An indexed attribute added by a new version gets its index at the first start, without a manual reindex
