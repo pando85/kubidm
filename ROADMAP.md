@@ -151,17 +151,17 @@ styles live in `theme.css`; upstream's `style.css` stays as it is. The logo does
 removed page by page, as pages are replaced. Branding (U1) can start after pull request 2: it sets three colours
 (`--k-primary`, `--k-navbar`, `--k-link`) and the text colours that go with them.
 
-| Pull request                                                                                                 | Backend work                              | Status | PR |
-| ------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------ | -- |
-| 1: colours, sizes and font (`theme.css`), colour mode set before the first paint, reduced motion             | none                                      | 🔄     |    |
-| 2: band with one sentence that says what is going on; name, icon and footer partials; error and denied pages | none                                      | ⏳     |    |
-| 3: sign-in steps. The passkey prompt still opens by itself, plus a "Try again" button                        | a "recommended" flag on sign-in methods   | ⏳     |    |
-| 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ⏳     |    |
-| 5: navigation, apps, section menu                                                                            | count of open decisions                   | ⏳     |    |
-| 6: credentials and profile                                                                                   | none                                      | ⏳     |    |
-| 7: people and groups                                                                                         | search, paging, previous and next         | ⏳     |    |
-| 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | ⏳     |    |
-| 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | ⏳     |    |
+| Pull request                                                                                                 | Backend work                              | Status | PR                                                 |
+| ------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------ | -------------------------------------------------- |
+| 1: colours, sizes and font (`theme.css`), colour mode set before the first paint, reduced motion             | none                                      | 🔄     | [#719](https://github.com/pando85/kubidm/pull/719) |
+| 2: band with one sentence that says what is going on; name, icon and footer partials; error and denied pages | none                                      | ⏳     |                                                    |
+| 3: sign-in steps. The passkey prompt still opens by itself, plus a "Try again" button                        | a "recommended" flag on sign-in methods   | ⏳     |                                                    |
+| 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ⏳     |                                                    |
+| 5: navigation, apps, section menu                                                                            | count of open decisions                   | ⏳     |                                                    |
+| 6: credentials and profile                                                                                   | none                                      | ⏳     |                                                    |
+| 7: people and groups                                                                                         | search, paging, previous and next         | ⏳     |                                                    |
+| 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | ⏳     |                                                    |
+| 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | ⏳     |                                                    |
 
 ### U1: branding and customization
 
