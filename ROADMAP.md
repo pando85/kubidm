@@ -205,17 +205,17 @@ pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 
 ### Backend prerequisites for the UI
 
-| Item                                                                                                                                                       | Unblocks      | Status | PR |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------ | -- |
-| Branding settings: fork domain attributes (UUID registry, extension level) with API, CLI and SDK, and `server.toml` and Helm values as deployment defaults | U1b, U1c, U1d | ⏳     |    |
-| Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                        | U2, U3        | ⏳     |    |
-| Public list of enabled federation providers for the login page                                                                                             | U2            | ⏳     |    |
-| Sign-in denial reasons carried in the authorise response                                                                                                   | U2            | ⏳     |    |
-| CLI and SDK for ACP conditions (today raw API only)                                                                                                        | U5            | ⏳     |    |
-| Dedicated REST routes for sign-in policies and dynamic groups (optional; today `/v1/raw` and generic attributes)                                           | U3, U5        | ⏳     |    |
-| Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand)        | U4            | ⏳     |    |
-| Audit sink status API (today metrics only)                                                                                                                 | U4            | ⏳     |    |
-| Structured replication-health endpoint (today only in the `/readyz` body)                                                                                  | U4            | ⏳     |    |
+| Item                                                                                                                                                       | Unblocks      | Status | PR                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------ | -------------------------------------------------- |
+| Branding settings: fork domain attributes (UUID registry, extension level) with API, CLI and SDK, and `server.toml` and Helm values as deployment defaults | U1b, U1c, U1d | ✅     | [#713](https://github.com/pando85/kubidm/pull/713) |
+| Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                        | U2, U3        | ⏳     |                                                    |
+| Public list of enabled federation providers for the login page                                                                                             | U2            | ⏳     |                                                    |
+| Sign-in denial reasons carried in the authorise response                                                                                                   | U2            | ⏳     |                                                    |
+| CLI and SDK for ACP conditions (today raw API only)                                                                                                        | U5            | ⏳     |                                                    |
+| Dedicated REST routes for sign-in policies and dynamic groups (optional; today `/v1/raw` and generic attributes)                                           | U3, U5        | ⏳     |                                                    |
+| Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand)        | U4            | ⏳     |                                                    |
+| Audit sink status API (today metrics only)                                                                                                                 | U4            | ⏳     |                                                    |
+| Structured replication-health endpoint (today only in the `/readyz` body)                                                                                  | U4            | ⏳     |                                                    |
 
 ## Operations backlog ⏳
 
