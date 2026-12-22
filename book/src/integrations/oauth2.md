@@ -543,6 +543,34 @@ WebFinger document for that client instead.
 [webfinger-oidc]: https://datatracker.ietf.org/doc/html/rfc7033#section-3.1
 [webfinger-rel]: https://datatracker.ietf.org/doc/html/rfc7033#section-4.3
 
+## Consent page
+
+The first time someone opens an application, and again when its scopes change, Kubidm asks whether the application may
+know who they are. The page shows the application with its [image](../customising.md), the account that is signed in,
+where the browser goes next, and what the application receives:
+
+| Row                             | Shown when                                                              |
+| ------------------------------- | ----------------------------------------------------------------------- |
+| Name and username               | Always                                                                  |
+| Account ID and time of sign-in  | Always. With the scope `profile`, also when the account last changed    |
+| Access while you are away       | Always: every application gets a refresh token                          |
+| Email address                   | The scope `email` is granted                                            |
+| Groups                          | One of the scopes `groups`, `groups_uuid`, `groups_name`, `groups_spn`  |
+| Public SSH keys                 | The scope `ssh_publickeys` is granted                                   |
+| Other data, with the claim name | A [claim map](custom_claims.md) applies to the account                  |
+| Other permissions               | Any other scope is granted, including one from a supplemental scope map |
+
+The scope `openid` does not change the list: without it there is no ID token, but the userinfo endpoint still answers.
+
+The list shows the values at that moment. Later the application receives the current ones. Kubidm asks again when the
+granted scopes change, but not when you add or change a claim map.
+
+**Cancel** goes back to the redirect URI of the request with `error=access_denied` and the `state`, in the response mode
+of the request ([RFC 6749 4.1.2.1][rfc6749s4121]). Nothing is issued or stored, so the next visit asks again. The page
+is valid for five minutes. After that, both buttons show an error page.
+
+[rfc6749s4121]: https://www.rfc-editor.org/rfc/rfc6749#section-4.1.2.1
+
 ## Disabling the consent prompt in enterprise environments
 
 By default Kubidm will present the user with a consent prompt when they first authorize an app or when the requested
