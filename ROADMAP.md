@@ -1,6 +1,6 @@
 # Kubidm roadmap
 
-Last updated: 2026-12-20
+Last updated: 2026-12-22
 
 This file is the source of truth for planned work. Every PR that starts, advances, finishes or defers an item updates
 that item's row (status and PR link) in the same PR. Change only the rows you own.
@@ -9,12 +9,14 @@ Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ 
 
 ## Next up
 
-State of merged `master` on 2026-12-20, when work paused. Work resumes around 2026-12-22.
+State of merged `master` on 2026-12-22. The last upstream sync is from 2026-12-21
+([#707](https://github.com/pando85/kubidm/pull/707)).
 
-No maintainer decisions are pending. The README feature table is merged
-([#684](https://github.com/pando85/kubidm/pull/684)). The Forkline bot no longer touches PRs: every PR carries the
-`no-merge-conflict-fix` and `no-ci-auto-fix` labels, and Renovate adds them itself
-([#698](https://github.com/pando85/kubidm/pull/698)).
+Two maintainer decisions are open, both in the [operations backlog](#operations-backlog-): whether the helm-kind CI job
+becomes required, and whether read-only `db-scan` commands may run next to the server.
+
+The Forkline bot does not touch PRs: every PR carries the `no-merge-conflict-fix` and `no-ci-auto-fix` labels, and
+Renovate adds them itself ([#698](https://github.com/pando85/kubidm/pull/698)).
 
 Release path: v1.13.0-rc.1 is released ([#694](https://github.com/pando85/kubidm/pull/694)): tag `v1.13.0-rc.1`, a
 GitHub pre-release and the multi-arch (`linux/amd64`, `linux/arm64`) images
@@ -22,12 +24,19 @@ GitHub pre-release and the multi-arch (`linux/amd64`, `linux/arm64`) images
 soak the rc. Then cut stable 1.13.0, which publishes `1.13` and `latest`, once upstream Kanidm finalises its 1.13
 storage series.
 
-Next work, in order:
+In progress, in parallel:
 
-1. Phase 3 remainder: just-in-time privileged access, then access reviews.
-2. UI roadmap U1 (branding), starting with its backend prerequisite (branding settings).
-3. The operations backlog.
-4. Phase 4 stays frozen until upstream's PQC token rework lands.
+- Delegated administration follow-ups ([#521](https://github.com/pando85/kubidm/issues/521)).
+- Phase 3 remainder: just-in-time privileged access and access reviews.
+- Branding settings, the backend prerequisite of UI roadmap U1.
+- The operations backlog.
+
+Next, in order:
+
+1. After access reviews, the Phase 4 items that are no longer frozen (see [Phase 4](#phase-4-upstream-token-rework)).
+2. UI roadmap U1 (branding), once the branding settings land.
+3. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
+   2027-02-01.
 
 The next free fork extension level is 6 (`KUBIDM_EXTENSION_TGT_LEVEL` is 5).
 
@@ -35,14 +44,14 @@ The next free fork extension level is 6 (`KUBIDM_EXTENSION_TGT_LEVEL` is 5).
 
 These are settled. Do not reopen them without the project owner.
 
-| Decision                     | Detail                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No SAML                      | Never.                                                                                                                                                                                                                                                                                                                                                                                                  |
-| No AuthZEN / general PDP     | `/v1/authorize` stays as is. Application authorization belongs to OpenFGA, OPA or Cedar. Kubidm is their identity source, through OIDC claims and outbound SCIM.                                                                                                                                                                                                                                        |
-| Kanidm drop-in compatibility | Mandatory. See the [storage compatibility contract](book/src/kanidm-compatibility.md) and [Migrating from Kanidm](book/src/migrating-from-kanidm.md).                                                                                                                                                                                                                                                   |
-| Fork-only features may break | Kubidm has no production users yet, so fork-only features may change incompatibly, through the extension marker and the UUID registry.                                                                                                                                                                                                                                                                  |
-| Benchmark                    | Microsoft Entra, the workforce IAM leader as of late 2026.                                                                                                                                                                                                                                                                                                                                              |
-| Leave upstream's rework zone | Do not modify code that upstream is about to rework in the [Kanidm PQC token rework](https://fy.blackhats.net.au/blog/2026-12-10-kanidm-pqc/): UAT, API tokens and OAuth2 access tokens become opaque AES-256-GCM tokens with RFC 7662 introspection, RFC 9068 JWT access tokens are deprecated, ML-DSA SSH keys arrive in 1.13 and token exchange comes later. Items that depend on it are in Phase 4. |
+| Decision                     | Detail                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No SAML                      | Never.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| No AuthZEN / general PDP     | `/v1/authorize` stays as is. Application authorization belongs to OpenFGA, OPA or Cedar. Kubidm is their identity source, through OIDC claims and outbound SCIM.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Kanidm drop-in compatibility | Mandatory. See the [storage compatibility contract](book/src/kanidm-compatibility.md) and [Migrating from Kanidm](book/src/migrating-from-kanidm.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Fork-only features may break | Kubidm has no production users yet, so fork-only features may change incompatibly, through the extension marker and the UUID registry.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Benchmark                    | Microsoft Entra, the workforce IAM leader as of late 2026.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Leave upstream's rework zone | Narrowed by the owner on 2026-12-22. Frozen until upstream's [Kanidm PQC token rework](https://fy.blackhats.net.au/blog/2026-12-10-kanidm-pqc/) reaches them: UAT, API token and OAuth2 access token formats and fields, DPoP, and workload token federation. No longer frozen, queued after access reviews: sign-in policy re-evaluation at refresh and at the token endpoint without a format change, the SSF transmitter as long as it stays away from UAT internals, and `acr`/`amr` on ID tokens only. The freeze is reviewed when upstream cuts its 1.13 branch, about 2027-01-25. See [Phase 4](#phase-4-upstream-token-rework). |
 
 ## Phase 0: Kanidm drop-in compatibility ✅
 
@@ -83,16 +92,38 @@ These are settled. Do not reopen them without the project owner.
 | Just-in-time privileged access, built on approvals plus time-bounded grants                                                                                                                                                                     | ⏳     |                                                                                                        |
 | Access reviews                                                                                                                                                                                                                                  | ⏳     |                                                                                                        |
 
-## Phase 4: deferred until the upstream token rework lands 🧊
+## Phase 4: upstream token rework
+
+Upstream is moving UAT, API tokens and OAuth2 access tokens to opaque AES-256-GCM tokens with RFC 7662 introspection;
+token exchange comes later. State on 2026-12-22:
+
+- Merged upstream and in our `master` as of the 2026-12-21 sync: RFC 9068 JWT access tokens deprecated
+  ([upstream #4744](https://github.com/kanidm/kanidm/pull/4744)), ML-DSA SSH keys
+  ([upstream #4771](https://github.com/kanidm/kanidm/pull/4771)), ID token signing algorithm selection
+  ([upstream #4780](https://github.com/kanidm/kanidm/pull/4780),
+  [upstream #4791](https://github.com/kanidm/kanidm/pull/4791)) and the groundwork for opaque tokens
+  ([upstream #4793](https://github.com/kanidm/kanidm/pull/4793)).
+- Not changed yet: the UAT and API token formats.
+
+The freeze is reviewed when upstream cuts its 1.13 branch, about 2027-01-25 (1.13.0 is scheduled for 2027-02-01).
+
+Queued after access reviews (no longer frozen):
+
+| Item                                                                                           | Status | PR |
+| ---------------------------------------------------------------------------------------------- | ------ | -- |
+| Sign-in policy re-evaluation at refresh and at the token endpoint, with no token format change | ⏳     |    |
+| `acr` and `amr` on ID tokens only                                                              | ⏳     |    |
+| Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |    |
+
+Still frozen:
 
 | Item                                                                                      | Status | PR |
 | ----------------------------------------------------------------------------------------- | ------ | -- |
-| Sign-in policy re-evaluation at refresh and at the token endpoint                         | 🧊     |    |
 | `acr`, `amr` and `auth_time` on access tokens                                             | 🧊     |    |
 | DPoP / sender-constrained tokens                                                          | 🧊     |    |
 | Kubernetes and GitHub workload token federation (RFC 8693; upstream plans token exchange) | 🧊     |    |
-| Shared Signals (SSF/CAEP/RISC) transmitter                                                | 🧊     |    |
-| `acp_reauth_max_age`: done in #664, no new session fields needed                          | ✅     |    |
+
+Done: `acp_reauth_max_age` needed no new session fields ([#664](https://github.com/pando85/kubidm/pull/664)).
 
 ## UI roadmap ⏳
 
@@ -107,8 +138,8 @@ Rules for every UI item:
 
 - Branding must not break the drop-in contract or upstream storage formats. New domain attributes go through the fork
   UUID registry and an extension level. Upstream attributes keep their meaning.
-- Template and CSS changes to the login and consent pages are fine. An item that has to change OAuth2 token or session
-  code is marked "after upstream token rework" (see Decisions).
+- Template and CSS changes to the login and consent pages are fine. An item that has to change a frozen token format or
+  field (UAT, API token, OAuth2 access token) is marked "after upstream token rework" (see [Decisions](#decisions)).
 
 ### U1: branding and customization
 
@@ -136,7 +167,7 @@ Neither `server.toml` nor the Helm chart has any theming setting.
 
 | Item                                                                                                                                                                                                                                                                        | Backend                                                                     | Status | PR |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------ | -- |
-| "Sign in with {IdP}" buttons on the login page. After upstream token rework if the login-flow change touches session issuance                                                                                                                                               | ⚠️ federation is API only; needs a public provider list and login-flow work | ⏳     |    |
+| "Sign in with {IdP}" buttons on the login page. After upstream token rework if the login-flow change needs a new token format or field                                                                                                                                      | ⚠️ federation is API only; needs a public provider list and login-flow work | ⏳     |    |
 | Approvals inbox: approve or reject with a comment, plus a "my requests" view                                                                                                                                                                                                | ✅ (#683)                                                                   | ⏳     |    |
 | "My access" page: my groups, time-bounded expiry and pending requests                                                                                                                                                                                                       | ✅ mostly; check that users can read their own expiry                       | ⏳     |    |
 | Sign-in policy denied page with the reason. Today #668 returns a bare `AccessDenied` and only logs the reasons (`source_cidr`, `time_window`, `invalid_policy`). Strength and auth-age failures already ask the user to sign in again: offer "sign in with a passkey" there | ⚠️ denial reasons in the authorise response                                 | ⏳     |    |
