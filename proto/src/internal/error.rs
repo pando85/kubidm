@@ -42,6 +42,15 @@ pub enum ConsistencyError {
     SchemaUuidNotUnique(Uuid),
     QueryServerSearchFailure,
     EntryUuidCorrupt(u64),
+    /// Kubidm: a stored entry can not be loaded. The row id changes with a restore, the uuid
+    /// and name do not; they are given when they could be read from the raw entry.
+    EntryCorrupt {
+        entry_id: u64,
+        entry_uuid: Option<Uuid>,
+        entry_name: Option<String>,
+        /// The attribute at fault and the kind of error, never a value.
+        reason: String,
+    },
     UuidIndexCorrupt(String),
     UuidNotUnique(String),
     RefintNotUpheld {

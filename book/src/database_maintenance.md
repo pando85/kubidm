@@ -85,4 +85,8 @@ docker run --rm -i -t -v kubidmd:/data \
 docker start <container name>
 ```
 
+An entry that can not be loaded is reported as `EntryCorrupt`, with its UUID and name when they can be read, and the
+attribute at fault. The row id (`entry_id`) is the one `kubidmd db-scan get-id2entry` and `quarantine-id2entry` take; it
+changes when a backup is restored, the UUID does not.
+
 If you have errors, please contact the project to help support you to resolve these.

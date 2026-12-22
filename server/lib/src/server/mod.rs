@@ -2530,7 +2530,16 @@ impl QueryServer {
             })
             .is_err()
         {
-            return vec![Err(ConsistencyError::Unknown)];
+            // Kubidm: an entry the reload needs may not load. Name it if that is the cause.
+            let corrupt = match self.read().await {
+                Ok(mut r_txn) => r_txn.get_be_txn().corrupt_entries(),
+                Err(_) => Vec::with_capacity(0),
+            };
+            return if corrupt.is_empty() {
+                vec![Err(ConsistencyError::Unknown)]
+            } else {
+                corrupt
+            };
         };
 
         match self.read().await {
@@ -3639,6 +3648,40 @@ mod tests {
         JsonValue, ScimEntryGetQuery, ScimFilter,
     };
     use std::num::NonZeroU64;
+
+    /// Kubidm: the verification names the entries that can not be loaded, both an ordinary
+    /// one and one the server needs to start. Not a `qs_test`: those must end consistent.
+    #[tokio::test]
+    async fn test_verify_names_corrupt_entries() {
+        for (uuid, name) in [(UUID_ADMIN, "admin"), (UUID_DOMAIN_INFO, "domain_local")] {
+            let server = crate::testkit::setup_test(Default::default()).await;
+            assert!(server.verify().await.is_empty());
+
+            let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+            let entry_id = server_txn.get_be_txn().corrupt_stored_entry(uuid).unwrap();
+            server_txn.commit().unwrap();
+
+            let errors = server.verify().await;
+            let [Err(ConsistencyError::EntryCorrupt {
+                entry_id: found_id,
+                entry_uuid,
+                entry_name,
+                reason,
+            })] = errors.as_slice()
+            else {
+                panic!("The corrupt entry must be the only error: {errors:?}");
+            };
+            assert_eq!(*found_id, entry_id);
+            assert_eq!(*entry_uuid, Some(uuid));
+            assert_eq!(entry_name.as_deref(), Some(name));
+            assert!(
+                reason.contains(Attribute::AccountExpire.as_str()),
+                "{reason}"
+            );
+            // Never the stored value.
+            assert!(!reason.contains("not a date"), "{reason}");
+        }
+    }
 
     #[qs_test]
     async fn test_name_to_uuid(server: &QueryServer) {
