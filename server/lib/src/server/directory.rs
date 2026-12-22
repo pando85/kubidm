@@ -195,7 +195,8 @@ pub struct DirectoryRecord {
     pub builtin: bool,
     /// A rule decides who the members are.
     pub dynamic: bool,
-    /// As far as the reader can see.
+    /// As far as the reader can see. Those who may add members always know: adding one may need
+    /// approval.
     pub high_privilege: bool,
 }
 
@@ -405,7 +406,11 @@ impl QueryServerReadTransaction<'_> {
             .effective_permission_check(&ident.project_reauthenticated(now), None, &found)?
             .pop()
             .ok_or(OperationError::NoMatchingEntries)?;
+        let add_members = allows(&may_write.modify_pres, &Attribute::Member);
         let longest_term = found.first().and_then(|entry| longest_grant(entry));
+        let is_gated = found
+            .first()
+            .is_some_and(|entry| is_high_privilege_group(entry.as_ref()));
 
         let attrs = [
             Attribute::Class,
@@ -430,6 +435,7 @@ impl QueryServerReadTransaction<'_> {
         let readable = |attr: Attribute| allows(&may_read.search, &attr);
 
         let high_privilege = uuid == UUID_IDM_HIGH_PRIVILEGE
+            || (add_members && is_gated)
             || refers(Attribute::MemberOf).contains(&UUID_IDM_HIGH_PRIVILEGE);
 
         let mut terms = BTreeMap::new();
@@ -460,7 +466,6 @@ impl QueryServerReadTransaction<'_> {
         let changes =
             |attr| allows(&may_write.modify_pres, &attr) && allows(&may_write.modify_rem, &attr);
         let resets = |attr: Attribute| allows(&may_write.search, &attr) && changes(attr);
-        let add_members = allows(&may_write.modify_pres, &Attribute::Member);
         let mut row = row_of(&entry);
         row.members = members.as_ref().map(|_| {
             terms
@@ -1088,8 +1093,8 @@ mod tests {
                 .expect("grant");
         }
         txn.internal_modify_uuid(
-            UUID_IDM_GROUP_ADMINS,
-            &ModifyList::new_append(Attribute::Member, Value::ReferN(PEOPLE_ADMIN)),
+            UUID_IDM_PEOPLE_ADMINS,
+            &ModifyList::new_append(Attribute::Member, Value::ReferN(GROUP_ADMIN)),
         )
         .expect("modify");
         txn.commit().expect("commit");
@@ -1130,9 +1135,8 @@ mod tests {
         }
 
         // On the page of a person, for the groups that the reader can read.
-        let both = reader(&mut txn, PEOPLE_ADMIN);
         let mut term_of = |person| {
-            txn.directory_record(&both, DirectoryKind::People, person)
+            txn.directory_record(&admin, DirectoryKind::People, person)
                 .expect("person")
                 .terms
                 .get(&GROUP)
@@ -1142,10 +1146,10 @@ mod tests {
         assert_eq!(term_of(BEN), Some(DirectoryTerm::Until(now + hours(2))));
         // Not a member yet.
         assert_eq!(term_of(MANAGER), None);
-        // Someone may know that they are in a group, but not for how long.
-        let ben = reader(&mut txn, BEN);
+        // Someone may see that a person is in a group, but not for how long.
+        let people_admin = reader(&mut txn, PEOPLE_ADMIN);
         let record = txn
-            .directory_record(&ben, DirectoryKind::People, BEN)
+            .directory_record(&people_admin, DirectoryKind::People, BEN)
             .expect("person");
         let named = record.groups.unwrap_or_default();
         assert!(named.iter().any(|group| group.uuid == GROUP));

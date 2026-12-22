@@ -7,6 +7,7 @@ use kubidmd_testkit::{
     ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
     NOT_ADMIN_TEST_PASSWORD,
 };
+use time::{Duration, OffsetDateTime};
 
 const PLAIN: &str = "dir_plain";
 const PEOPLE_ADMIN: &str = "dir_people_admin";
@@ -16,6 +17,7 @@ const SERVICE_DESK: &str = "dir_service_desk";
 const SYSTEM_ADMIN: &str = "dir_system_admin";
 const GROUP: &str = "dir_group";
 const HP_GROUP: &str = "dir_hp_group";
+const ENDLESS_GROUP: &str = "dir_endless_group";
 
 const EVIL: &str = r#""><script>alert(1)</script>"#;
 
@@ -23,6 +25,7 @@ struct Answer {
     status: StatusCode,
     retarget: String,
     redirect: String,
+    caching: String,
     html: String,
 }
 
@@ -51,6 +54,7 @@ impl Visitor {
             status: response.status(),
             retarget: header("HX-Retarget"),
             redirect: header("HX-Redirect"),
+            caching: header("Cache-Control"),
             html: response.text().await.expect("Failed to read"),
         }
     }
@@ -65,6 +69,12 @@ impl Visitor {
         let answer = self.open(path).await;
         assert_eq!(answer.status, StatusCode::OK, "{path}");
         answer.html
+    }
+
+    /// The way another site can send a form: without the header that only our own scripts can set.
+    async fn forge(&self, path: &str, form: &[(&str, &str)]) -> Answer {
+        let url = self.session.make_url(&format!("/ui/api/admin{path}"));
+        self.send(self.browser.post(url).form(form)).await
     }
 
     async fn post(&self, path: &str, form: &[(&str, &str)]) -> Answer {
@@ -140,6 +150,28 @@ async fn login_idm_admin(rsclient: &KubidmClient) {
         .auth_simple_password(IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD)
         .await
         .expect("Failed to login as idm_admin");
+}
+
+/// The current time. Allowed as the server under test runs on the wall clock.
+#[allow(clippy::disallowed_methods)]
+fn now() -> OffsetDateTime {
+    OffsetDateTime::now_utc()
+}
+
+/// The value of a date field, this many days from now.
+fn day(days: i64) -> String {
+    (now() + Duration::days(days)).date().to_string()
+}
+
+/// The ends of the memberships of a group that have one, as days.
+async fn ends(rsclient: &KubidmClient, group: &str) -> Vec<String> {
+    rsclient
+        .idm_group_time_bounded_member_list(group)
+        .await
+        .expect("Failed to list the grants")
+        .iter()
+        .map(|grant| grant.valid_until.date().to_string())
+        .collect()
 }
 
 async fn is_member(rsclient: &KubidmClient, group: &str, member: &str) -> bool {
@@ -246,14 +278,18 @@ async fn test_web_directory_by_role(rsclient: &KubidmClient) {
     assert!(html.contains("name=\"description\"") && !html.contains("name=\"name\""));
 
     // The service desk helps people sign in. It can't change or delete them here.
+    let html = service_desk.page(&person).await;
+    assert!(html.contains("href=\"/ui/unlock\"") && !html.contains("/reset_link"));
     service_desk.unlock().await;
     let html = service_desk.page(&person).await;
+    assert!(html.contains("/reset_link") && !html.contains("/add_group"));
     assert!(html.contains(PLAIN));
     assert!(!html.contains("deleteModal") && !html.contains("href=\"/ui/unlock\""));
 
     system_admin.unlock().await;
     let html = system_admin.page(&person).await;
     assert!(html.contains("deleteModal") && html.contains(&group));
+    assert!(html.contains("/reset_link") && html.contains("/add_group"));
     let html = system_admin.page(&group).await;
     assert!(html.contains("deleteModal") && html.contains(&person));
     let manager_page = format!(
@@ -318,10 +354,8 @@ async fn test_web_directory_changes(rsclient: &KubidmClient) {
 
     // Without the header that only our own scripts can set, nothing happens.
     let forged = admin
-        .browser
-        .post(admin.session.make_url("/ui/api/admin/group/create"))
-        .form(&[("name", "dir_forged")]);
-    let forged = admin.send(forged).await;
+        .forge("/group/create", &[("name", "dir_forged")])
+        .await;
     assert_eq!(forged.status, StatusCode::FORBIDDEN);
     let html = admin.page("/ui/admin/groups?q=dir_forged").await;
     assert!(html.contains("No group matches"));
@@ -332,7 +366,7 @@ async fn test_web_directory_changes(rsclient: &KubidmClient) {
     let (path, _) = added.redirect.split_once('?').expect("No redirect");
     assert_eq!(added.redirect, format!("{path}?done=added"));
     let html = admin.page(&added.redirect).await;
-    assert!(html.contains("create-reset-token dir_ada"));
+    assert!(html.contains("Create it on this page") && html.contains("/reset_link"));
     assert!(!html.contains("<script>alert"));
     let again = admin.post("/person/create", &form).await;
     assert_eq!(again.status, StatusCode::OK);
@@ -410,6 +444,190 @@ async fn test_web_directory_changes(rsclient: &KubidmClient) {
 }
 
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_directory_membership_ends(rsclient: &KubidmClient) {
+    login_idm_admin(rsclient).await;
+    let admin = visitor(
+        rsclient,
+        SYSTEM_ADMIN,
+        &["idm_people_admins", "idm_group_admins"],
+    )
+    .await;
+    rsclient
+        .idm_person_account_create(PLAIN, EVIL)
+        .await
+        .expect("Failed to create person");
+    for group in [GROUP, ENDLESS_GROUP] {
+        rsclient
+            .idm_group_create(group, None)
+            .await
+            .expect("Failed to create the group");
+    }
+    rsclient
+        .idm_group_time_bounded_enable(GROUP, Some(14 * 86_400))
+        .await
+        .expect("Failed to allow end dates");
+    let person = person_uuid(rsclient, PLAIN).await;
+    let group = group_uuid(rsclient, GROUP).await;
+    let person_page = format!("/ui/admin/person/{person}/view");
+    let group_page = format!("/ui/admin/group/{group}/view");
+    let join = format!("/person/{person}/add_group");
+    let add = format!("/group/{group}/add_member");
+    let remove = format!("/group/{group}/remove_member");
+
+    // Not before confirming that it is them, and not from another site.
+    let soon = day(3);
+    for form in [
+        vec![("group", GROUP)],
+        vec![("group", GROUP), ("until", soon.as_str())],
+    ] {
+        let answer = admin.post(&join, &form).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN);
+        assert_eq!(answer.retarget, "#add-group-refusal");
+    }
+    admin.unlock().await;
+    let forged = admin.forge(&join, &[("group", GROUP)]).await;
+    assert_eq!(forged.status, StatusCode::FORBIDDEN);
+    assert!(!is_member(rsclient, GROUP, PLAIN).await);
+    assert!(ends(rsclient, GROUP).await.is_empty());
+
+    // The page offers the date where the group takes one.
+    let html = admin.page(&group_page).await;
+    assert!(html.contains("id=\"add-member-until\""));
+    let endless = group_uuid(rsclient, ENDLESS_GROUP).await;
+    let html = admin.page(&format!("/ui/admin/group/{endless}/view")).await;
+    assert!(html.contains("/add_member") && !html.contains("add-member-until"));
+
+    // From the page of the person, with an end.
+    let answer = admin
+        .post(&join, &[("group", GROUP), ("until", &soon)])
+        .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(answer.html.contains("One membership ends on "));
+    assert!(answer
+        .html
+        .contains(&format!("was added to {GROUP} until ")));
+    assert!(!answer.html.contains("<script>alert"));
+    assert_eq!(ends(rsclient, GROUP).await, [soon.as_str()]);
+    let html = admin.page(&person_page).await;
+    assert!(html.contains("One membership ends on ") && html.contains(&group_page));
+
+    // From the page of the group. The new end replaces the old one.
+    let later = day(5);
+    let answer = admin
+        .post(&add, &[("member", PLAIN), ("until", &later)])
+        .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(answer.html.contains("has <b>1 member</b>"));
+    assert!(answer.html.contains("1 membership has an end date."));
+    assert_eq!(ends(rsclient, GROUP).await, [later.as_str()]);
+
+    // What the group or the server does not take.
+    let (past, too_late) = (day(-2), day(16));
+    for (wanted, until, status, words) in [
+        (GROUP, past.as_str(), StatusCode::BAD_REQUEST, "in the past"),
+        (
+            GROUP,
+            too_late.as_str(),
+            StatusCode::BAD_REQUEST,
+            " at most.",
+        ),
+        (GROUP, "soon", StatusCode::BAD_REQUEST, "not a day"),
+        (
+            ENDLESS_GROUP,
+            soon.as_str(),
+            StatusCode::BAD_REQUEST,
+            "kubidm group enable-temporary",
+        ),
+        (
+            "idm_all_persons",
+            "",
+            StatusCode::BAD_REQUEST,
+            "A rule decides who is in",
+        ),
+        ("idm_admins", "", StatusCode::FORBIDDEN, "have the right"),
+        ("no_such_group", "", StatusCode::NOT_FOUND, "No group has"),
+        // This is a person.
+        (PLAIN, "", StatusCode::NOT_FOUND, "No group has"),
+        (" ", "", StatusCode::BAD_REQUEST, "Enter the name"),
+    ] {
+        let answer = admin
+            .post(&join, &[("group", wanted), ("until", until)])
+            .await;
+        assert_eq!(answer.status, status, "{wanted} {until}");
+        assert_eq!(answer.retarget, "#add-group-refusal", "{wanted} {until}");
+        assert!(answer.html.contains(words), "{wanted} {until}");
+    }
+    assert_eq!(ends(rsclient, GROUP).await, [later.as_str()]);
+
+    // Removing takes away both kinds.
+    let answer = admin.post(&remove, &[("member", &person)]).await;
+    assert!(answer.html.contains("Nobody is in this group"));
+    assert!(ends(rsclient, GROUP).await.is_empty());
+    let answer = admin.post(&join, &[("group", GROUP), ("until", "")]).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(answer.html.contains("No end date"));
+    assert!(is_member(rsclient, GROUP, PLAIN).await);
+    let answer = admin.post(&join, &[("group", GROUP)]).await;
+    assert_eq!(answer.status, StatusCode::CONFLICT);
+    assert!(answer.html.contains("is already a member of"));
+    rsclient
+        .idm_group_time_bounded_member_grant(GROUP, PLAIN, None, now() + Duration::hours(1))
+        .await
+        .expect("Failed to grant");
+    let answer = admin.post(&remove, &[("member", &person)]).await;
+    assert!(answer.html.contains("Nobody is in this group"));
+    assert!(!is_member(rsclient, GROUP, PLAIN).await);
+    assert!(ends(rsclient, GROUP).await.is_empty());
+}
+
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_directory_reset_link(rsclient: &KubidmClient) {
+    login_idm_admin(rsclient).await;
+    let plain = visitor(rsclient, PLAIN, &[]).await;
+    let service_desk = visitor(rsclient, SERVICE_DESK, &["idm_service_desk"]).await;
+    let person = person_uuid(rsclient, PLAIN).await;
+    let person_page = format!("/ui/admin/person/{person}/view");
+    let path = format!("/person/{person}/reset_link");
+
+    // Not before confirming that it is them, not from another site, and not for everyone.
+    let locked = service_desk.post(&path, &[]).await;
+    service_desk.unlock().await;
+    let forged = service_desk.forge(&path, &[]).await;
+    plain.unlock().await;
+    let desk = person_uuid(rsclient, SERVICE_DESK).await;
+    let other = plain.post(&format!("/person/{desk}/reset_link"), &[]).await;
+    for (answer, status) in [
+        (&locked, StatusCode::FORBIDDEN),
+        (&forged, StatusCode::FORBIDDEN),
+        (&other, StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(answer.status, status);
+        assert!(!answer.html.contains("token="));
+    }
+    assert_eq!(locked.retarget, "#reset-refusal");
+
+    let answer = service_desk.post(&path, &[]).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(answer.caching.contains("no-store"), "{}", answer.caching);
+    assert!(answer.html.contains("can take over the account"));
+    let (_, token) = answer
+        .html
+        .split_once("/ui/reset?token=")
+        .expect("No link in the answer");
+    let (token, _) = token.split_once('<').expect("No end of the link");
+
+    // It is shown once, and it works.
+    let again = service_desk.open(&person_page).await;
+    assert!(!again.html.contains(token));
+    assert!(again.caching.contains("no-store"));
+    let (_, status) = rsclient
+        .idm_account_credential_update_exchange(token.to_string())
+        .await
+        .expect("The link does not work");
+    assert!(status.spn.starts_with(&format!("{PLAIN}@")));
+}
+
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_directory_high_privilege(rsclient: &KubidmClient) {
     login_idm_admin(rsclient).await;
     let manager = visitor(rsclient, MANAGER, &[]).await;
@@ -457,6 +675,18 @@ async fn test_web_directory_high_privilege(rsclient: &KubidmClient) {
         assert!(answer.html.contains(words), "{words}");
     }
     assert!(!answer.html.contains("AP0002"));
+    // With an end date it is the other kind of request.
+    let answer = manager
+        .post(
+            &format!("/group/{group}/add_member"),
+            &[("member", PLAIN), ("until", &day(1))],
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    assert!(answer
+        .html
+        .contains("This group needs an approved request."));
+    assert!(answer.html.contains("kubidm jit request"));
     assert!(!is_member(rsclient, HP_GROUP, PLAIN).await);
 }
 
