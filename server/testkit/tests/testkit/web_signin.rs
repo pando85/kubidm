@@ -1,19 +1,25 @@
 //! Kubidm: the sign-in steps of the web interface, driven with plain forms like a browser without
 //! scripts.
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use super::backup_common::{config_with_db, run};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine as _,
+};
 use kubidm_client::{KubidmClient, StatusCode};
 use kubidm_proto::{
     internal::{CURegState, COOKIE_AUTH_SESSION_ID, COOKIE_BEARER_TOKEN, COOKIE_USERNAME},
-    webauthn::RequestChallengeResponse,
+    webauthn::{PublicKeyCredential, RequestChallengeResponse},
 };
-use kubidmd_core::config::ServerRole;
+use kubidmd_core::config::{Configuration, ServerRole};
 use kubidmd_lib::credential::totp::Totp;
 use kubidmd_testkit::{
-    ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
+    setup_async_test, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD,
+    IDM_ADMIN_TEST_USER,
 };
 use reqwest::header::{HeaderMap, LOCATION, SET_COOKIE};
-use std::time::SystemTime;
+use serde_json::{json, Value};
+use std::{path::Path, time::SystemTime};
 use webauthn_authenticator_rs::{softpasskey::SoftPasskey, WebauthnAuthenticator};
 
 const USER: &str = "signin_user";
@@ -93,6 +99,21 @@ impl Page {
             .any(|cookie| cookie.starts_with(&format!("{name}=")) && !cookie.contains("Max-Age=0"))
     }
 
+    /// What the form of a passkey or security key page asks the browser to sign.
+    fn challenge(&self) -> RequestChallengeResponse {
+        let (_, challenge) = self
+            .html
+            .split_once("data-challenge=\"")
+            .expect("No challenge");
+        let (challenge, _) = challenge.split_once('"').expect("Broken page");
+        let challenge = challenge
+            .replace("&#61;", "=")
+            .replace("&#43;", "+")
+            .replace("&#47;", "/");
+        serde_json::from_slice(&STANDARD.decode(challenge).expect("Not base64"))
+            .expect("Invalid challenge")
+    }
+
     /// The text without what differs from one request to the next.
     fn text_for(&self, username: &str) -> String {
         let html = self.html.replace(username, "USERNAME");
@@ -114,6 +135,25 @@ fn code(totp: &Totp) -> String {
         .do_totp_duration_from_epoch(&now)
         .expect("Failed to make a code");
     format!("{code:06}")
+}
+
+/// The value of the `cred` field, as `pkhtml.js` writes it.
+fn as_posted(assertion: &PublicKeyCredential) -> String {
+    let encode = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
+    let response = &assertion.response;
+    json!({
+        "id": assertion.id,
+        "rawId": encode(&assertion.raw_id),
+        "type": assertion.type_,
+        "response": {
+            "authenticatorData": encode(&response.authenticator_data),
+            "clientDataJSON": encode(&response.client_data_json),
+            "signature": encode(&response.signature),
+            // An empty text when the key gives none, which is usual for security keys.
+            "userHandle": encode(response.user_handle.as_deref().unwrap_or_default()),
+        },
+    })
+    .to_string()
 }
 
 /// A person with a password, an authenticator app, a backup code and a passkey.
@@ -254,22 +294,10 @@ async fn test_web_signin_methods(rsclient: &KubidmClient) {
     browser.begin(USER).await;
     let page = browser.choose("passkey").await;
     assert!(page.has("Confirm with your passkey that you are "));
-    let (_, challenge) = page
-        .html
-        .split_once("data-challenge=\"")
-        .expect("No challenge");
-    let (challenge, _) = challenge.split_once('"').expect("Broken page");
-    let challenge = challenge
-        .replace("&#61;", "=")
-        .replace("&#43;", "+")
-        .replace("&#47;", "/");
-    let challenge: RequestChallengeResponse =
-        serde_json::from_slice(&STANDARD.decode(challenge).expect("Not base64"))
-            .expect("Invalid challenge");
     let assertion = passkey
-        .do_authentication(browser.origin.clone(), challenge)
+        .do_authentication(browser.origin.clone(), page.challenge())
         .expect("Failed to use the passkey");
-    let assertion = serde_json::to_string(&assertion).expect("Failed to encode");
+    let assertion = as_posted(&assertion);
     let page = browser
         .post("/ui/login/passkey", &[("cred", &assertion)])
         .await;
@@ -281,6 +309,114 @@ async fn test_web_signin_methods(rsclient: &KubidmClient) {
     assert!(page.has(&format!("{USER}</span></h1>")));
     assert!(page.has("You can make changes for the next few minutes."));
     assert!(!page.has("Change account"));
+}
+
+/// Turn the passkey of the test user into a security key of the password. Security keys can't be
+/// enrolled any more, but accounts from older versions have them. Both are stored the same way,
+/// but a security key does not verify the user.
+fn passkey_to_security_key(db_path: &Path) {
+    let conn = rusqlite::Connection::open(db_path).expect("Failed to open the database");
+    let entries: Vec<(i64, Vec<u8>)> = conn
+        .prepare("SELECT id, data FROM id2entry")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .expect("Failed to read the entries");
+    let mut changed = 0;
+    for (id, data) in entries {
+        let mut entry: Value = serde_json::from_slice(&data).expect("An entry is JSON");
+        let Some(attrs) = entry
+            .pointer_mut("/ent/V3/attrs")
+            .and_then(Value::as_object_mut)
+        else {
+            continue;
+        };
+        let Some(passkeys) = attrs.remove("passkeys") else {
+            continue;
+        };
+        let mut key = passkeys.pointer("/PK/0/V4/k").expect("No passkey").clone();
+        key["cred"]["user_verified"] = json!(false);
+        key["cred"]["registration_policy"] = json!("preferred");
+        *attrs
+            .get_mut("primary_credential")
+            .and_then(|cred| cred.pointer_mut("/CR/0/d/webauthn"))
+            .expect("No password with a second factor") = json!([["key", key]]);
+        conn.execute(
+            "UPDATE id2entry SET data = ?2 WHERE id = ?1",
+            rusqlite::params![id, serde_json::to_vec(&entry).expect("Failed to encode")],
+        )
+        .expect("Failed to store the entry");
+        changed += 1;
+    }
+    assert_eq!(changed, 1);
+}
+
+/// Password and security key. The session lives on after another sign-in with the key.
+#[test]
+fn test_web_signin_security_key() {
+    run(async {
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let db_path = workdir.path().join("signin.db");
+        let config = || Configuration {
+            role: ServerRole::WriteReplica,
+            ..config_with_db(&db_path)
+        };
+        let mut env = setup_async_test(config()).await;
+        let (_, _, mut key) = create_user(&env.rsclient).await;
+        env.core_handle.shutdown().await;
+        passkey_to_security_key(&db_path);
+        let mut env = setup_async_test(config()).await;
+
+        let mut browsers = Vec::new();
+        for _ in 0..2 {
+            let browser = Browser::new(&env.rsclient);
+            let page = browser.begin(USER).await;
+            assert!(page.has(r#"value="passwordsecuritykey""#), "{}", page.html);
+            let page = browser.choose("passwordsecuritykey").await;
+            assert!(page.has(r#"action="/ui/login/seckey""#));
+            assert!(page.has(r#"name="cred""#));
+            let assertion = key
+                .do_authentication(browser.origin.clone(), page.challenge())
+                .expect("Failed to use the security key");
+            let page = browser
+                .post("/ui/login/seckey", &[("cred", &as_posted(&assertion))])
+                .await;
+            assert!(page.has("Now the password for "), "{}", page.html);
+            let page = browser
+                .post("/ui/login/pw", &[("password", PASSWORD)])
+                .await;
+            assert_eq!(page.location(), Some("/ui/apps"));
+            assert!(page.sets_cookie(COOKIE_BEARER_TOKEN));
+            browsers.push(browser);
+        }
+
+        // Something that is not an answer of a key is refused, without a sign-in.
+        let browser = Browser::new(&env.rsclient);
+        browser.begin(USER).await;
+        browser.choose("passwordsecuritykey").await;
+        let url = browser
+            .origin
+            .join("/ui/login/seckey")
+            .expect("Invalid url");
+        let response = browser
+            .client
+            .post(url)
+            .form(&[("cred", "{}")])
+            .send()
+            .await
+            .expect("Failed to send the request");
+        assert_ne!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert!(!response.headers().contains_key(LOCATION));
+
+        // Both sessions are recorded, and still valid.
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        for browser in &browsers {
+            let page = browser.get("/ui/apps").await;
+            assert_eq!(page.location(), None);
+        }
+        env.core_handle.shutdown().await;
+    });
 }
 
 /// What someone who is not signed in learns about an account: the same as ever.

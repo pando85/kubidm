@@ -19,7 +19,7 @@ use axum::{
     extract::{Query, State},
     http::HeaderMap,
     response::{IntoResponse, Redirect, Response},
-    Extension, Form, Json,
+    Extension, Form,
 };
 use axum_extra::extract::cookie::{CookieJar, SameSite};
 use base64::{engine::general_purpose, Engine as _};
@@ -890,19 +890,29 @@ pub async fn view_login_seckey_post(
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     DomainInfo(domain_info): DomainInfo,
     jar: CookieJar,
-    Json(assertion): Json<Box<PublicKeyCredential>>,
+    // Kubidm: pkhtml.js submits the same form for a security key as for a passkey, not JSON.
+    Form(assertion): Form<JsonedPublicKeyCredential>,
 ) -> Response {
-    let auth_cred = AuthCredential::SecurityKey(assertion);
-    credential_step(
-        state,
-        kopid,
-        jar,
-        client_auth_info,
-        auth_cred,
-        domain_info,
-        false,
-    )
-    .await
+    let result = serde_json::from_str::<Box<PublicKeyCredential>>(assertion.cred.as_str());
+    match result {
+        Ok(pkc) => {
+            let auth_cred = AuthCredential::SecurityKey(pkc);
+            credential_step(
+                state,
+                kopid,
+                jar,
+                client_auth_info,
+                auth_cred,
+                domain_info,
+                false,
+            )
+            .await
+        }
+        Err(e) => {
+            error!(err = ?e, "Unable to deserialize credential submission");
+            HtmxError::new(&kopid, OperationError::SerdeJsonError, domain_info).into_response()
+        }
+    }
 }
 
 #[derive(Deserialize)]
