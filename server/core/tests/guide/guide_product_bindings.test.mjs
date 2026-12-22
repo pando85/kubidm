@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 
 async function source(relativePath) {
@@ -84,4 +84,15 @@ test("guided credential-enrolment subflows keep semantic steps and primary actio
         'data-guide-story-id="totp-basics"',
         'data-guide-target="primary-action"',
     ]);
+});
+
+test("no page fades into the next one", async () => {
+    // Both pages would have to ask for it. A sign-in page can't know what comes next, and the
+    // browser reports an uncaught error if that page doesn't.
+    for (const directory of ["templates", "static"]) {
+        const files = await readdir(new URL(`../../${directory}`, import.meta.url), { recursive: true });
+        for (const file of files.filter((name) => /\.(html|css)$/.test(name))) {
+            assert.doesNotMatch(await source(`${directory}/${file}`), /@view-transition/, `${directory}/${file}`);
+        }
+    }
 });

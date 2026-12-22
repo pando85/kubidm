@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./playwright.mjs";
 import { readFile } from "node:fs/promises";
 
 const contract = JSON.parse(await readFile(new URL("../../static/guide_rive_contract.json", import.meta.url), "utf8"));

@@ -62,6 +62,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 - Web interface: when the server refuses a change, the message about it is shown. Before, nothing happened
 - Web interface: "Admin" stays in the navigation while you change your credentials
+- The experimental guide (`KUBIDM_GUIDED_UI`) no longer freezes the page when part of it changes, such as after saving
+  the profile
 - Web interface: signing in with a password and a security key works again. After the key confirmed, the page failed
   with HTTP 415
 - Signing in with a passkey or security key that counts its uses no longer ends other sessions of the account that

@@ -101,7 +101,9 @@ function observeScene() {
 }
 
 function syncScene() {
-    const nextScene = document.querySelector("[data-guide-scene]");
+    // Not on the document element: publish() copies the state there, and to observe the copy as
+    // well would never end.
+    const nextScene = document.body.querySelector("[data-guide-scene]");
     if (nextScene === sceneRoot) {
         publish();
         return;

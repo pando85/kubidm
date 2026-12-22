@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./playwright.mjs";
 
 const profiles = [
     ["desktop", { width: 1440, height: 900 }],

@@ -23,6 +23,10 @@ KUBIDM_UI_LAB=1 KUBIDM_GUIDED_UI=full make run
 
 The default test URL is `https://localhost:8443`. Override it with `KUBIDM_UI_BASE_URL`.
 
+Import `test`, `expect` and the browsers from `playwright.mjs` in this directory, never from `@playwright/test`. The
+sign-in page asks for a passkey by itself, and `playwright.mjs` keeps that prompt away from the authenticator of the
+person who runs the tests. ESLint checks this.
+
 ## Fast repo-side gates
 
 These require no `.riv` asset and no Rive Editor:
@@ -45,7 +49,9 @@ The browser suite uses `?rive=mock` by default and verifies:
 - deterministic renderer failure activates static fallback;
 - product controls remain usable after Rive failure;
 - 100 story transitions do not accumulate active Rive instances;
-- 20 authenticated Profile <-> Credentials HTMX cycles do not duplicate guide slots/canvases;
+- 20 authenticated HTMX cycles between the profile form and its review do not duplicate guide slots/canvases;
+- no way out of the sign-in pages causes an uncaught page error;
+- no page of the tests can open a real passkey prompt;
 - semantic state and renderer state remain aligned;
 - local runtime/WASM/contract assets are served with expected MIME types; and
 - the Rive runtime's public WASM fallback URL is explicitly disabled.

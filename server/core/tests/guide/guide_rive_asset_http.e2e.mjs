@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./playwright.mjs";
 
 test("production .riv is served as a non-empty same-origin binary asset", async ({ request }) => {
     test.skip(process.env.KUBIDM_EXPECT_REAL_RIVE !== "1", "Run after kubidm-guide.riv is exported");

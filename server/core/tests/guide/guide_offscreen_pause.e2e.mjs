@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./playwright.mjs";
 
 test("Rive pauses offscreen and resumes when the guide becomes visible", async ({ page }) => {
     await page.goto("/ui/_lab?rive=mock#story=returning&theme=light&viewport=desktop&motion=full");

@@ -1,4 +1,4 @@
-import { chromium } from "@playwright/test";
+import { chromium } from "./playwright.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./playwright.mjs";
 
 async function taskTabOrder(page, url, waitForReady) {
     await page.goto(url);
