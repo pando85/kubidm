@@ -669,7 +669,7 @@ impl OperationError {
             Self::DG0006DelegationAlreadyExists => Some("This delegation already exists, revoke it first to change it".into()),
             Self::DG0007DelegationScopeIsReceiver => Some("The scope group of a delegation can not be the receiver group of a delegation, nor nested in one".into()),
             Self::DG0008DelegationInvalidFilter => Some("The delegation scope filter is invalid: it may not use self, and every entry it refers to must exist".into()),
-            Self::DG0009DelegationEntryManaged => Some("The receiver group, the scope group or a group nested in the scope has an entry manager that is not high privilege: entry managers of these groups bypass the delegation scope, remove them first".into()),
+            Self::DG0009DelegationEntryManaged => Some("The receiver group or the scope group of a delegation, or a group nested in them, has or would get an entry manager that is not high privilege: entry managers of these groups bypass the delegation scope, remove the entry manager or revoke the delegation first".into()),
             Self::DG0011DelegationNotRevivable => Some("A revoked delegation can not be revived from the recycle bin, grant it again".into()),
             Self::DG0010DelegationDynamicGroup => Some("A delegation receiver or scope can not be a dynamic group, nor have one nested in it".into()),
             Self::MT0001NodeInMaintenance => Some("This server is in maintenance and does not accept changes. Try again later, or use another server.".into()),

@@ -26,6 +26,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   request, the member it adds and that member's recorded nested members. An approver whose account a party manages can't
   decide either, and decisions by a party are ignored. A request that only a party could approve is refused when it is
   created (`AP0001ApprovalQuorumUnreachable`)
+- Delegated administration: while a delegation exists, its receiver group, its scope group and the groups nested in them
+  can't be given an entry manager that is not high privilege (`DG0009DelegationEntryManaged`), nor a dynamic group or a
+  group with such an entry manager as a member (`DG0010DelegationDynamicGroup`, `DG0009DelegationEntryManaged`).
+  Previously this was only reported as drift. Replicated changes and SCIM synchronisations are still applied, and
+  reported as drift
 - A node drained for maintenance refuses changes with HTTP 503 and `MT0001NodeInMaintenance`, and an overloaded one
   answers HTTP 503. Both were HTTP 500, and the first one `InvalidState`
 - Sign-in policies: `::/0` and other IPv6 source networks wider than `/96` no longer match IPv4 clients of a dual-stack

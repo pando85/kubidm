@@ -27,7 +27,8 @@ storage series.
 
 In progress, in parallel:
 
-- Delegated administration follow-ups ([#521](https://github.com/pando85/kubidm/issues/521)).
+- Delegated administration follow-ups ([#521](https://github.com/pando85/kubidm/issues/521)): finished by
+  [#711](https://github.com/pando85/kubidm/pull/711).
 - Phase 3 remainder: just-in-time privileged access and access reviews.
 - Branding settings, the backend prerequisite of UI roadmap U1.
 - The operations backlog.
@@ -286,6 +287,7 @@ pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 | Security review: PITR manifest is not authenticated; MAC it with the backup key                                                                                                                                                                                                                                                               | ⏳     |                                                    |
 | Security review: Helm, encryption values, `/metrics` via ingress without a token, NetworkPolicy, test pod SA token                                                                                                                                                                                                                            | ⏳     |                                                    |
 | Security review: `/v1/authorize` has no per-request cap on attributes                                                                                                                                                                                                                                                                         | ⏳     |                                                    |
+| Credential reset tokens stay valid after their target gains authority (left over from #521): consider an authorization check at commit                                                                                                                                                                                                        | ⏳     |                                                    |
 | Security review: a dyngroup rule can only refer to attributes its author can read (checked when the rule is written)                                                                                                                                                                                                                          | ✅     | [#699](https://github.com/pando85/kubidm/pull/699) |
 | Security review: high privilege accounts can't sign in through a federation nor be linked to one                                                                                                                                                                                                                                              | ✅     | [#699](https://github.com/pando85/kubidm/pull/699) |
 | Security review: approvers can't decide on a request that adds them (or a group they are in)                                                                                                                                                                                                                                                  | ✅     | [#699](https://github.com/pando85/kubidm/pull/699) |
