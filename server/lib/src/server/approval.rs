@@ -117,6 +117,20 @@ const APPROVAL_MAX_NESTED_MEMBERS: usize = 500;
 #[cfg(test)]
 const APPROVAL_MAX_NESTED_MEMBERS: usize = 20;
 
+/// The most undecided requests one requester may have at a time. Each one takes the attention
+/// of its approvers, and the server evaluates it on every listing and sweep. A person has a
+/// few at a time: this leaves room for a service account that files requests for others.
+const APPROVAL_MAX_OPEN_REQUESTS: usize = 100;
+
+/// The longest timeout (in seconds) that a new policy may set: 366 days, a full year.
+const APPROVAL_MAX_TIMEOUT_SECONDS: u32 = 366 * 24 * 60 * 60;
+
+/// The timeout (in seconds) of requests under a stored policy with a timeout of 0, which
+/// released versions accepted, and of stored requests that such a policy left without an
+/// expiry: 30 days. They would never expire otherwise, so an approval could be used long
+/// after the reason for it is gone.
+const APPROVAL_FALLBACK_TIMEOUT_SECONDS: u32 = 30 * 24 * 60 * 60;
+
 /// Only the internal system identity bypasses the approval authorisation checks. Other
 /// internal roles (migration, account request, message queue) have no business here.
 fn approval_ident_is_system(ident: &Identity) -> bool {
@@ -1361,6 +1375,12 @@ impl QueryServerWriteTransaction<'_> {
             request.approvers.iter().chain(&request.backup_approvers),
         )?;
         self.jit_policy_targets_validate(&request.operation_types, &request.target_groups)?;
+        if !(1..=APPROVAL_MAX_TIMEOUT_SECONDS).contains(&request.timeout_seconds) {
+            return Err(OperationError::InvalidAttribute(format!(
+                "the timeout of an approval policy must be between 1 and \
+                 {APPROVAL_MAX_TIMEOUT_SECONDS} seconds: every request must expire"
+            )));
+        }
 
         let uuid = Uuid::new_v4();
 
@@ -1655,8 +1675,7 @@ impl QueryServerWriteTransaction<'_> {
 
     /// Kubidm: cancel the open (pending, escalated or approved) requests filed under the
     /// policy `policy_uuid`, when it is disabled. Otherwise re-enabling the policy would make
-    /// approvals given before it was disabled usable again, possibly much later (they never
-    /// expire with a timeout of 0). This also ends the just-in-time memberships they grant.
+    /// approvals given before it was disabled usable again, possibly much later. This also ends the just-in-time memberships they grant.
     /// Returns the number of requests cancelled.
     fn approval_cancel_open_requests(
         &mut self,
@@ -1697,6 +1716,54 @@ impl QueryServerWriteTransaction<'_> {
             );
         }
         Ok(open.len())
+    }
+
+    /// Refuse a new request from a requester who already has
+    /// [APPROVAL_MAX_OPEN_REQUESTS] undecided ones. Requests that expired but were not swept
+    /// yet don't count. The system itself is not limited.
+    fn approval_check_open_requests(
+        &mut self,
+        ident: &Identity,
+        ct: Duration,
+    ) -> Result<(), OperationError> {
+        if ident.is_internal() {
+            return Ok(());
+        }
+        let now = OffsetDateTime::UNIX_EPOCH + ct;
+        let open = self
+            .internal_search(filter!(f_and!([
+                f_eq(Attribute::Class, EntryClass::ApprovalRequest.into()),
+                f_eq(
+                    Attribute::ApprovalRequestor,
+                    PartialValue::Refer(ident.get_uuid())
+                ),
+                f_or!([
+                    f_eq(
+                        Attribute::ApprovalState,
+                        PartialValue::new_iutf8(ApprovalRequestState::Pending.as_str())
+                    ),
+                    f_eq(
+                        Attribute::ApprovalState,
+                        PartialValue::new_iutf8(ApprovalRequestState::Escalated.as_str())
+                    )
+                ])
+            ])))?
+            .iter()
+            .filter(|entry| {
+                // A malformed request counts: nothing removes it either.
+                approval_request_created_at(entry)
+                    .map(|created_at| approval_request_expires_at(entry, created_at) > now)
+                    .unwrap_or(true)
+            })
+            .count();
+        if open >= APPROVAL_MAX_OPEN_REQUESTS {
+            security_access!(ident = %ident, open, "denied - too many undecided approval requests");
+            return Err(OperationError::InvalidAttribute(format!(
+                "you already have {open} undecided approval requests, and can have at most \
+                 {APPROVAL_MAX_OPEN_REQUESTS}: wait for decisions or cancel some of them"
+            )));
+        }
+        Ok(())
     }
 
     /// Record whether each of `members` is a group, for the snapshot of a new request.
@@ -1844,6 +1911,7 @@ impl QueryServerWriteTransaction<'_> {
             error!(policy = %policy.name, %operation_type, "approval policy does not cover this operation type");
             return Err(OperationError::AP0003ApprovalNotUsable);
         }
+        self.approval_check_open_requests(ident, ct)?;
 
         // Kubidm: operations that can be executed (`approval_request_execute`) define the
         // target and details they need. Validate them now, rather than when the approval
@@ -1963,12 +2031,17 @@ impl QueryServerWriteTransaction<'_> {
             Value::new_utf8(snapshot_json),
         );
 
-        if policy.timeout_seconds > 0 {
-            let expires = OffsetDateTime::UNIX_EPOCH
-                + ct
-                + Duration::from_secs(u64::from(policy.timeout_seconds));
-            entry.add_ava(Attribute::ApprovalExpires, Value::DateTime(expires));
-        }
+        let timeout_seconds = if policy.timeout_seconds == 0 {
+            warn!(
+                policy = %policy.name,
+                "approval policy has a timeout of 0, which is no longer accepted: its requests expire after {APPROVAL_FALLBACK_TIMEOUT_SECONDS} seconds. Create it again with a timeout"
+            );
+            APPROVAL_FALLBACK_TIMEOUT_SECONDS
+        } else {
+            policy.timeout_seconds
+        };
+        let expires = now + Duration::from_secs(u64::from(timeout_seconds));
+        entry.add_ava(Attribute::ApprovalExpires, Value::DateTime(expires));
 
         if !operation_details.is_empty() {
             let details = serde_json::to_string(operation_details).map_err(|err| {
@@ -3318,6 +3391,22 @@ fn approval_request_created_at(
         .ok_or(OperationError::MissingAttribute(Attribute::CreatedAtCid))
 }
 
+/// When the request expires. Requests filed under a policy with a timeout of 0 were stored
+/// without an expiry by released versions: these expire a fixed time after their creation,
+/// see [APPROVAL_FALLBACK_TIMEOUT_SECONDS].
+fn approval_request_expires_at(
+    entry: &Entry<EntrySealed, EntryCommitted>,
+    created_at: OffsetDateTime,
+) -> OffsetDateTime {
+    entry
+        .get_ava_single_datetime(Attribute::ApprovalExpires)
+        .unwrap_or_else(|| {
+            created_at.saturating_add(time::Duration::seconds(i64::from(
+                APPROVAL_FALLBACK_TIMEOUT_SECONDS,
+            )))
+        })
+}
+
 /// The request as stored. Its `state` is the stored state, the caller replaces it with the
 /// effective state.
 fn approval_request_from_entry(
@@ -3335,7 +3424,7 @@ fn approval_request_from_entry(
 
     let created_at = approval_request_created_at(entry)?;
 
-    let expires_at = entry.get_ava_single_datetime(Attribute::ApprovalExpires);
+    let expires_at = Some(approval_request_expires_at(entry, created_at));
 
     let state = approval_request_state(entry)?;
 
@@ -4762,6 +4851,108 @@ mod tests {
             ApprovalRequestState::Expired
         );
         write_txn.commit().expect("failed to commit");
+    }
+
+    /// Kubidm: every request expires. A policy without a timeout, or with one above the
+    /// maximum, is refused, and what such a policy left in the database still expires.
+    #[qs_test]
+    async fn test_approval_timeout_required(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        let idm_admin = identity(&mut write_txn, UUID_IDM_ADMIN);
+        let a = create_person(&mut write_txn, "approver_a");
+        let mut policy = policy_request("timeout", ApprovalPattern::AnyOne, vec![a]);
+        for refused in [0, super::APPROVAL_MAX_TIMEOUT_SECONDS + 1, u32::MAX] {
+            policy.timeout_seconds = refused;
+            assert!(matches!(
+                write_txn.approval_policy_create_hp(&idm_admin, &policy),
+                Err(OperationError::InvalidAttribute(_))
+            ));
+        }
+        policy.timeout_seconds = super::APPROVAL_MAX_TIMEOUT_SECONDS;
+        write_txn
+            .approval_policy_create_hp(&idm_admin, &policy)
+            .expect("the maximum timeout was refused");
+
+        // A stored policy with a timeout of 0, and a request without an expiry.
+        let policy_uuid = find_policy_uuid(&mut write_txn, "timeout");
+        write_txn
+            .internal_modify_uuid(
+                policy_uuid,
+                &ModifyList::new_purge_and_set(Attribute::ApprovalTimeout, Value::Uint32(0)),
+            )
+            .expect("failed to store a timeout of 0");
+        let fallback = Duration::from_secs(super::APPROVAL_FALLBACK_TIMEOUT_SECONDS.into());
+        let expires = OffsetDateTime::UNIX_EPOCH + ct + fallback;
+        let request = create_request(&mut write_txn, UUID_ANONYMOUS, "timeout", ct).unwrap();
+        assert_eq!(
+            read_request(&mut write_txn, request).expires_at,
+            Some(expires)
+        );
+        let stored = create_request(&mut write_txn, UUID_ANONYMOUS, "timeout", ct).unwrap();
+        write_txn
+            .internal_modify_uuid(stored, &ModifyList::new_purge(Attribute::ApprovalExpires))
+            .expect("failed to remove the expiry");
+        let created = read_request(&mut write_txn, stored).created_at;
+        assert_eq!(
+            read_request(&mut write_txn, stored).expires_at,
+            Some(created + fallback)
+        );
+        write_txn.commit().expect("failed to commit");
+
+        let mut write_txn = server.write(ct + fallback / 2).await.unwrap();
+        assert_eq!(write_txn.approval_sweep(), Ok(0));
+        drop(write_txn);
+        let mut write_txn = server
+            .write(ct + fallback + Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert_eq!(write_txn.approval_sweep(), Ok(2));
+        assert_eq!(
+            read_request(&mut write_txn, stored).state,
+            ApprovalRequestState::Expired
+        );
+        write_txn.commit().expect("failed to commit");
+    }
+
+    /// Kubidm: a requester can have a limited number of undecided requests. Decided and
+    /// expired ones don't count, and other requesters are not affected.
+    #[qs_test]
+    async fn test_approval_open_requests_limit(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        let a = create_person(&mut write_txn, "approver_a");
+        let requester = create_person(&mut write_txn, "requester");
+        create_policy(&mut write_txn, "limited", ApprovalPattern::AnyOne, vec![a]);
+
+        let mut last = None;
+        for _ in 0..super::APPROVAL_MAX_OPEN_REQUESTS {
+            last = Some(
+                create_request(&mut write_txn, requester, "limited", ct)
+                    .expect("a request within the limit was refused"),
+            );
+        }
+        let refused = create_request(&mut write_txn, requester, "limited", ct);
+        assert!(
+            matches!(&refused, Err(OperationError::InvalidAttribute(msg)) if msg.contains("undecided")),
+            "{refused:?}"
+        );
+        create_request(&mut write_txn, UUID_ANONYMOUS, "limited", ct)
+            .expect("another requester was refused");
+
+        // A decision makes room for one more.
+        let last = last.expect("no request");
+        decide_as(&mut write_txn, a, last, reject(), ct).expect("failed to reject");
+        create_request(&mut write_txn, requester, "limited", ct)
+            .expect("a decided request still counts");
+        assert!(create_request(&mut write_txn, requester, "limited", ct).is_err());
+        write_txn.commit().expect("failed to commit");
+
+        // So does the expiry, before the sweep records it.
+        let ct_expired = ct + Duration::from_secs(3601);
+        let mut write_txn = server.write(ct_expired).await.unwrap();
+        create_request(&mut write_txn, requester, "limited", ct_expired)
+            .expect("an expired request still counts");
     }
 
     /// The delayed actions still expire and escalate single requests.
