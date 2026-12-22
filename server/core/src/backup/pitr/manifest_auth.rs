@@ -294,13 +294,26 @@ fn open_seal(encryptor: &BackupEncryptor, seal: &str) -> Result<Vec<u8>, String>
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_util::{fast_encryption, manifest};
+    use super::super::test_util::{base, fast_encryption, segment};
     use super::super::{BaseLocation, PitrLocation};
     use super::*;
     use kubidm_proto::backup::WalArchiveConfig;
+    use kubidmd_lib::repl::wal::segment_file_name;
     use std::path::Path;
+    use uuid::Uuid;
 
     const NOW: Duration = Duration::from_secs(1000);
+
+    /// A manifest with the names a server gives, since a store refuses to load any other.
+    fn manifest() -> PitrManifest {
+        let mut manifest = PitrManifest::new(Uuid::nil());
+        manifest.add_base_backup(base("backup-2024-01-01T00:00:00Z.json.gz", 100));
+        for (start, end) in [(110, 200), (210, 450)] {
+            let id = segment_file_name(Uuid::nil(), Duration::from_secs(start));
+            manifest.add_segment(segment(&id, start, end));
+        }
+        manifest
+    }
 
     /// The settings of a host with its WAL directory at `<dir>/<host>`, for the archive at
     /// `<dir>/archive`, with the passphrase `passphrase`.
