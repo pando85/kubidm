@@ -50,6 +50,25 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   reported as drift
 - A node drained for maintenance refuses changes with HTTP 503 and `MT0001NodeInMaintenance`, and an overloaded one
   answers HTTP 503. Both were HTTP 500, and the first one `InvalidState`
+- A node drained for maintenance also refuses logins and re-authentication, with the same error: it can't record the
+  session. Existing sessions keep reading, and LDAP, RADIUS and Unix logins still work. Maintenance is ended with
+  `kubidmd maintenance resume`, which needs no login. With a single node, nobody can log in while it is drained
+- Dynamic groups: temporary memberships of a dynamic group are refused, and those already stored no longer make anyone a
+  member (they are listed as `suppressed`, and can be revoked). **Check for them before the upgrade** if you used them
+- Dynamic groups: a rule can have at most 128 terms, and can't depend on the membership it produces, directly or through
+  other groups. Stored rules keep working and are logged. A stored rule that can't be evaluated, or a stored membership
+  of a dynamic group in a built-in group, no longer blocks unrelated changes
+- Approvals: a policy needs a timeout between 1 second and 366 days. Requests under a stored policy with a timeout of 0,
+  which never expired, now expire 30 days after they were created: **those older than that expire with the upgrade**,
+  and just-in-time access that was approved later than that ends. A requester can have at most 100 undecided requests
+  (HTTP 400)
+- OAuth2 federation: the client secret can be written but not read or searched for, not even by
+  `idm_oauth2_client_admins` or a custom access control profile. Keep your own copy if a tool compares it
+- OAuth2 federation: an `id_token` that the IdP issued more than 15 minutes ago is refused, even if it has not expired
+- `/v1/authorize` refuses a request that names more than 256 attributes, and `/v1/authorize/batch` a batch with such a
+  request
+- `kubidm-scim-openfga`: a full sync refuses users and groups whose `externalId` and `id` are both not UUIDs (HTTP 400),
+  and such entries in the state file are dropped with a warning. Kubidm always sends UUIDs
 - Sign-in policies: `::/0` and other IPv6 source networks wider than `/96` no longer match IPv4 clients of a dual-stack
   listener, which are now seen with their IPv4 address. **If a policy uses `::/0` to allow every client, add
   `0.0.0.0/0`, or IPv4 clients are denied.** Networks of IPv4-mapped addresses, such as `::ffff:10.0.0.0/104`, are read

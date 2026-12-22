@@ -113,7 +113,8 @@ On a node that is not ready for another reason, the message of that reason is fo
 ```
 
 While a node is drained for maintenance it reports not ready even though its replication and database are healthy, so
-that it is removed from the Service endpoints until the maintenance operation is resumed.
+that it is removed from the Service endpoints until the maintenance operation is resumed. A client that still reaches it
+can read, but changes and logins are refused with HTTP 503 (`MT0001NodeInMaintenance`).
 
 **Use for:** Kubernetes `readinessProbe`
 

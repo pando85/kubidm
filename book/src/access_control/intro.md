@@ -37,6 +37,9 @@ They apply to search, create, modify and delete. When re-authenticating would gr
 `ReauthRequired` rather than denying it. `acp_reauth_max_age` measures from the authentication time that the session
 already records, the issue time of the session token.
 
+One `/v1/authorize` request can name at most 256 attributes, and one `/v1/authorize/batch` call can hold at most 100
+requests.
+
 Members of `idm_access_control_admins` can read and change these attributes through `idm_acp_acp_manage`, including on
 the built-in profiles, whose receivers, targets and rights stay locked. The conditions only narrow when a profile
 applies, so restricting a built-in profile can take rights away but never add them. The exception is

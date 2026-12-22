@@ -11,6 +11,9 @@ maintenance.
 - Changes on that node fail with HTTP 503 and `MT0001NodeInMaintenance`. Every write transaction is refused while the
   node is not `serving`, including `kubidmd recover-account`, which prints `Error - you should inspect the logs.` and
   logs `error during recover-account | err: MT0001NodeInMaintenance`.
+- Logins and re-authentication on that node fail with the same error, because the node can't record the session. Log in
+  through another node. Sessions that exist keep reading, and LDAP, RADIUS and Unix (PAM) logins, which create no
+  session, still work. Ending maintenance needs no login.
 
 ## Check
 

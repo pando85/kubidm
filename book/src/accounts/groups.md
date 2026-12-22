@@ -89,10 +89,24 @@ Safety rules:
 - A dynamic group can't be a member of a built-in group, directly or through nested groups. A rule can never grant a
   built-in privilege such as `idm_admins`. Nest it into groups you created, and use those groups in your own access
   controls.
-- A domain can hold at most 100 dynamic groups. Every write re-evaluates the rules, so prefer indexed attributes such as
-  `class`, `name` and `memberof`.
+- A rule can't depend on the membership that it produces. It can't refer, with `memberof` or `directmemberof`, to its
+  own group, to a group that contains it, or to another dynamic group whose rule depends on it. A change that would
+  create such a loop is refused, also when you add a member to a group or rename one. A dynamic group is never a member
+  of itself through its own rule.
+- A domain can hold at most 100 dynamic groups, and a rule can have at most 128 terms (each comparison, `and`, `or` and
+  `andnot` counts as one). Every write re-evaluates the rules, so prefer indexed attributes such as `class`, `name` and
+  `memberof`.
+- Dynamic groups can't have [temporary members](time_bounded_membership.md).
 - Built-in dynamic groups such as `idm_all_persons` can't be changed or deleted.
 - A group can't change between ordinary and dynamic. Create a new group instead.
+
+Rules and memberships that an older version accepted keep working and block no other change. The server logs a warning
+about each one that these rules would refuse now, whenever someone changes a group. The rule of such a group can only be
+changed to one that is allowed.
+
+An attribute that a rule refers to can't be deleted from the schema. If the server still finds a stored rule that it
+can't evaluate, for example after replication, it logs `The rule of a dynamic group can't be evaluated`. The group then
+keeps the members it has, and gains and loses none, until you set its rule again.
 
 Group administrators and the entry manager of a dynamic group can rename, describe or delete it like any other group,
 but only `idm_dyngroup_admins` can set its rule.
