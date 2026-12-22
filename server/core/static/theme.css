@@ -1685,11 +1685,8 @@ body {
   padding-inline: 0;
 }
 /* more rows of the list above, which htmx adds to */
-.k-rows:not(:empty) + .k-rows-more {
+.k-rows:has(> li) + .k-rows-more {
   border-top: 1px solid var(--k-line);
-}
-.k-rows:empty + .k-rows-more {
-  border-top: 0;
 }
 .k-grid2 {
   display: grid;

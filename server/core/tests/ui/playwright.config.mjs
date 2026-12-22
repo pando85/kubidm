@@ -11,6 +11,8 @@ export default defineConfig({
         : "line",
     outputDir: "../../test-results",
     use: {
+        actionTimeout: 15_000,
+        navigationTimeout: 30_000,
         ...devices["Desktop Chrome"],
         baseURL: process.env.KUBIDM_UI_BASE_URL || "https://localhost:8443",
         ignoreHTTPSErrors: true,

@@ -559,14 +559,15 @@ async fn test_web_profile(rsclient: &KubidmClient) {
         r#"name="displayname" type="text" autocomplete="name" value="profile_user" required"#,
     );
     page.assert_has(r#"<input type="hidden" name="emails[]" value="one@example.com" />"#);
-    let row = browser
-        .send(
-            browser
-                .client
-                .get(browser.url("/ui/api/user_settings/add_email?email_index=0"))
-                .header("HX-Request", "true"),
-        )
-        .await;
+    let add_email = |query: &'static str| {
+        let path = format!("/ui/api/user_settings/add_email{query}");
+        let request = browser.client.get(browser.url(&path));
+        browser.send(request.header("HX-Request", "true"))
+    };
+    // The first address has no address before it to count from.
+    let row = add_email("").await;
+    row.assert_has(r#"name="email_index" value="0""#);
+    let row = add_email("?email_index=0").await;
     row.assert_has(r#"name="email_index" value="1""#);
     row.assert_has(r#"<label class="form-label" for="email-1">New address</label>"#);
 

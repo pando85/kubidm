@@ -925,7 +925,7 @@ pub(crate) async fn view_self_reset_get(
     let cu_resp = get_cu_response(
         credentials_nav(&state, &kopid, &client_auth_info, &domain_info).await,
         &client_auth_info,
-        domain_info,
+        &domain_info,
         cu_status,
         saved.is_set(),
     );
@@ -1164,7 +1164,13 @@ pub(crate) async fn view_reset_get(
         };
 
         // CU Session cookie is okay
-        let cu_resp = get_cu_response(navbar_ctx, &client_auth_info, domain_info, cu_status, false);
+        let cu_resp = get_cu_response(
+            navbar_ctx,
+            &client_auth_info,
+            &domain_info,
+            cu_status,
+            false,
+        );
 
         Ok(cu_resp)
     } else if let Some(token) = params.token {
@@ -1175,8 +1181,13 @@ pub(crate) async fn view_reset_get(
             .await
         {
             Ok((cu_session_token, cu_status)) => {
-                let cu_resp =
-                    get_cu_response(navbar_ctx, &client_auth_info, domain_info, cu_status, false);
+                let cu_resp = get_cu_response(
+                    navbar_ctx,
+                    &client_auth_info,
+                    &domain_info,
+                    cu_status,
+                    false,
+                );
 
                 jar = add_cu_cookie(jar, &state, cu_session_token);
                 Ok((jar, cu_resp).into_response())
@@ -1283,7 +1294,7 @@ async fn credentials_nav(
 fn get_cu_response(
     navbar_ctx: Option<NavbarCtx>,
     client_auth_info: &ClientAuthInfo,
-    domain_info: DomainInfoRead,
+    domain_info: &DomainInfoRead,
     cu_status: CUStatus,
     saved: bool,
 ) -> Response {
@@ -1296,7 +1307,7 @@ fn get_cu_response(
     } else {
         (
             HxPushUrl(Urls::CredReset.to_string()),
-            ResetPage::new(&domain_info, cu_status),
+            ResetPage::new(domain_info, cu_status),
         )
             .into_response()
     }

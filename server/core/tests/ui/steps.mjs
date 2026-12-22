@@ -43,7 +43,7 @@ export async function unlock(page, password, secret) {
         await page.goto("/ui/profile");
         await page.getByRole("link", { name: "Unlock to edit" }).click();
         await expect(page.locator("#login")).toBeVisible({ timeout: 1000 });
-    }).toPass();
+    }).toPass({ timeout: 30_000 });
     await confirm(page, password, secret);
 }
 
