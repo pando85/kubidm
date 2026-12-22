@@ -5,6 +5,9 @@
 {{- $backup := .Values.config.onlineBackup }}
 {{- $s3Secret := and $backup.s3.enabled $backup.s3.credentials.existingSecret }}
 {{- $metricsTokenSecret := and $backup.metrics.enabled $backup.metrics.tokenSecret.name }}
+{{- /* Absent with `helm upgrade --reuse-values` from a chart version without branding. */}}
+{{- $branding := .Values.branding | default dict }}
+{{- $brandingImages := $branding.images | default dict }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -80,6 +83,19 @@ spec:
                   key: {{ $backup.s3.credentials.sessionTokenKey }}
                   optional: true
             {{- end }}
+            {{- /* displayName becomes KUBIDM_BRANDING_DISPLAY_NAME. A $ is doubled, or Kubernetes would expand $(NAME). */}}
+            {{- range $name, $value := omit $branding "images" }}
+            {{- with $value }}
+            - name: KUBIDM_BRANDING_{{ $name | snakecase | upper }}
+              value: {{ . | replace "$" "$$" | quote }}
+            {{- end }}
+            {{- end }}
+            {{- range $name, $file := omit $brandingImages "existingConfigMap" }}
+            {{- with $file }}
+            - name: KUBIDM_BRANDING_{{ $name | snakecase | upper }}
+              value: {{ printf "/branding/%s" . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -132,6 +148,11 @@ spec:
               mountPath: /metrics-token
               readOnly: true
             {{- end }}
+            {{- if $brandingImages.existingConfigMap }}
+            - name: branding
+              mountPath: /branding
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -161,6 +182,12 @@ spec:
             items:
               - key: {{ $backup.metrics.tokenSecret.key }}
                 path: token
+        {{- end }}
+        {{- with $brandingImages.existingConfigMap }}
+        - name: branding
+          configMap:
+            name: {{ . }}
+            defaultMode: 0440
         {{- end }}
         {{- if not .Values.persistence.enabled }}
         - name: data

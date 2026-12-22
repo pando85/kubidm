@@ -1,0 +1,129 @@
+suite: branding
+templates:
+  - templates/statefulset.yaml
+  - templates/configmap.yaml
+release:
+  name: kubidm
+  namespace: idm
+tests:
+  - it: sets nothing by default
+    template: templates/statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: KUBIDM_CONFIG
+              value: /config/server.toml
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: branding, mountPath: /branding, readOnly: true }
+
+  - it: passes every setting and mounts the images
+    template: templates/statefulset.yaml
+    values:
+      - ../ci/branding-values.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 17
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_DISPLAY_NAME, value: "Quillmoor Works" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_COLOR_MODE, value: "auto" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_PRIMARY_COLOR, value: "#5a2380" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_PRIMARY_COLOR_DARK, value: "#bd92e3" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_NAVBAR_COLOR, value: "#35134d" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_NAVBAR_COLOR_DARK, value: "#35174b" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_LINK_COLOR, value: "#5b2482" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_LINK_COLOR_DARK, value: "#cbaaf0" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_LOGIN_HEADING, value: "Welcome to \"Quillmoor\"" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_LOGIN_NOTICE, value: "Authorised use only. Activity is logged & reviewed." }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_SUPPORT_URL, value: "https://help.example.com/login?from=idm&lang=en" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_PRIVACY_URL, value: "https://example.com/privacy" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_TERMS_URL, value: "https://example.com/terms" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_LOGO, value: "/branding/logo.svg" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_LOGO_DARK, value: "/branding/logo-dark.svg" }
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_FAVICON, value: "/branding/favicon.svg" }
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: branding, mountPath: /branding, readOnly: true }
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: branding
+            configMap: { name: kubidm-branding, defaultMode: 0440 }
+
+  - it: applies to a configuration stored in the volume
+    template: templates/statefulset.yaml
+    set:
+      config.fromPersistentVolume: true
+      branding.primaryColor: "#5a2380"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_PRIMARY_COLOR, value: "#5a2380" }
+
+  - it: requires a ConfigMap for the images
+    template: templates/statefulset.yaml
+    set:
+      branding.images.logo: logo.svg
+    asserts:
+      - failedTemplate:
+          errorMessage: branding.images.logo, logoDark and favicon require branding.images.existingConfigMap
+
+  - it: escapes the variable references of Kubernetes
+    template: templates/statefulset.yaml
+    set:
+      branding.loginNotice: Pay $5 to $(KUBIDM_CONFIG)
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: { name: KUBIDM_BRANDING_LOGIN_NOTICE, value: Pay $$5 to $$(KUBIDM_CONFIG) }
+
+  - it: renders without branding values, as with --reuse-values from an older chart
+    template: templates/statefulset.yaml
+    set:
+      branding: null
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: KUBIDM_CONFIG
+              value: /config/server.toml
+
+  - it: refuses values that the server would refuse
+    template: templates/statefulset.yaml
+    set:
+      branding.linkColor: red
+    asserts:
+      - failedTemplate: {}
