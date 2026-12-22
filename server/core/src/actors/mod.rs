@@ -43,6 +43,7 @@ impl QueryServerWriteV1 {
 }
 
 pub mod access_review;
+pub mod consent;
 pub mod internal;
 pub mod models;
 pub mod read_action;

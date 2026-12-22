@@ -801,6 +801,19 @@ html:has(.k-savebar) {
   font-size: var(--k-t2);
   color: var(--k-muted);
 }
+.k-more summary {
+  width: fit-content;
+  padding-block: 0.1875rem;
+  color: var(--k-link);
+  font-size: var(--k-t2);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+.k-more summary:hover {
+  color: var(--k-text);
+  text-decoration-thickness: 2px;
+}
 .k-rows b,
 .k-rows strong {
   font-weight: 600;

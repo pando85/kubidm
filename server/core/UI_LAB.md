@@ -315,6 +315,23 @@ virtual authenticator, or a stub of `navigator.credentials`, before the first pa
 If the server no longer has the pending sign-in, `sign_in_gone` in `login.rs` shows the first page again with a notice.
 The notice names no cause, because the server does not know it.
 
+## Consent page
+
+`src/https/views/consent.rs` holds the page and Cancel, `oauth2_consent_request.html` is the template, and Allow is
+still `view_consent_post` in `oauth2.rs`.
+
+**The list of released data** comes from `kubidmd_lib::idm::oauth2::consent`, which calls the functions that fill the ID
+token and the userinfo response. A claim or scope that the page does not know is shown by its name. After a change to
+those functions, for example in an upstream sync, `test_web_consent_lists_what_is_released` compares the page with real
+tokens, and fails for a claim that it does not know.
+
+**One form, two buttons.** Both send only the consent token. Cancel has its own `formaction`, `/ui/oauth2/cancel`, so it
+works without scripts. Take the address to go back to from the token only, never from the request.
+
+The focus is on the sentence and not on Allow, so that pressing Enter once more after signing in allows nothing.
+
+Long lists use `kit/consent_values.html`: the first values, and the others behind "and 12 more".
+
 ## Verification workflow
 
 Repo-side deterministic gates:

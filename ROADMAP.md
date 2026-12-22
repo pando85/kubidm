@@ -157,7 +157,7 @@ removed page by page, as pages are replaced. Branding (U1) can start after pull 
 | 1: colours, sizes and font (`theme.css`), colour mode set before the first paint, reduced motion             | none                                      | 🔄     | [#719](https://github.com/pando85/kubidm/pull/719) |
 | 2: band with one sentence that says what is going on; name, icon and footer partials; error and denied pages | none                                      | 🔄     | [#721](https://github.com/pando85/kubidm/pull/721) |
 | 3: sign-in steps. The passkey prompt still opens by itself, plus a "Try again" button                        | none                                      | 🔄     | [#724](https://github.com/pando85/kubidm/pull/724) |
-| 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ⏳     |                                                    |
+| 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | 🔄     |                                                    |
 | 5: navigation, apps, section menu                                                                            | count of open decisions                   | ⏳     |                                                    |
 | 6: credentials and profile                                                                                   | none                                      | ⏳     |                                                    |
 | 7: people and groups                                                                                         | search, paging, previous and next         | ⏳     |                                                    |
@@ -184,7 +184,7 @@ Neither `server.toml` nor the Helm chart has any theming setting.
 | U1b: brand colours through CSS variables (primary, accent, navbar, links), with light and dark values and a forced light, dark or auto mode                                                                                                       | ⚠️ branding settings              | ⏳     |    |
 | U1c: login-page heading and notice text, plus support, privacy and terms links on the login page, footer and error pages                                                                                                                          | ⚠️ branding settings              | ⏳     |    |
 | U1d: optional custom CSS served in place of the empty `/pkg/override.css`. The CSP allows same-origin and inline styles, but images only from `'self'` and `data:` and fonts only from `'self'`, so assets are uploaded, not linked. No custom JS | ⚠️ branding settings              | ⏳     |    |
-| U1e: show the OAuth2 app's image and display name on the consent page                                                                                                                                                                             | ✅ upstream OAuth2 app images     | ⏳     |    |
+| U1e: show the OAuth2 app's image and display name on the consent page                                                                                                                                                                             | ✅ upstream OAuth2 app images     | 🔄     |    |
 
 ### U2: end-user essentials
 

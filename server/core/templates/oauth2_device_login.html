@@ -1,35 +1,21 @@
-(% extends "base.html" %)
+(% extends "kit/page_facing.html" %)
 
-(% block body %)
-<main id="main" class="flex-shrink-0 form-signin">
-    <center>
-        (% if domain_custom_image %)
-        <img src="/ui/images/domain" alt="Kubidm" class="kubidm_logo" />
-        (% else %)
-        <img src="/pkg/img/logo-square.svg" alt="Kubidm" class="kubidm_logo" />
-        (% endif %)
-        <br />
-        <label for="user_code" class="form-label">Please enter the code
-            provided to log in!</label>
-        <form id="login" action="/ui/oauth2/device" method="post">
-            <div class="input-group mb-3">
-                <input
-                    autofocus=true
-                    class="autofocus form-control"
-                    id="user_code"
-                    name="user_code"
-                    type="text"
-                    autocomplete
-                    value="(( user_code ))"
-                    required=true />
+(% block title %)Device login(% endblock %)
 
-            </div>
-            <div class="input-group mb-3 justify-content-md-center">
-                <button
-                    type="submit"
-                    class="btn btn-primary">Continue</button>
-            </div>
-        </form>
-    </center>
-</main>
+(% block content %)
+<form id="login" action="/ui/oauth2/device" method="post">
+	<div class="k-field">
+		<label for="user_code" class="form-label">Code</label>
+		<input
+			autofocus
+			class="form-control k-code"
+			id="user_code"
+			name="user_code"
+			type="text"
+			autocomplete="off"
+			value="(( user_code ))"
+			required />
+	</div>
+	<button type="submit" class="btn btn-primary">Continue</button>
+</form>
 (% endblock %)

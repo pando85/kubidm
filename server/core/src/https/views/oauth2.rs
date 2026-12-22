@@ -1,5 +1,6 @@
 use super::{
     band::Band,
+    consent::ConsentView,
     constants::Urls,
     cookies,
     login::{LoginDisplayCtx, Oauth2Ctx},
@@ -32,20 +33,9 @@ use kubidmd_lib::{
     prelude::*,
 };
 use serde::Deserialize;
-use std::collections::BTreeSet;
 
 #[cfg(feature = "dev-oauth2-device-flow")]
 use axum::http::StatusCode;
-
-#[derive(Template, WebTemplate)]
-#[template(path = "oauth2_consent_request.html")]
-struct ConsentRequestView {
-    client_name: String,
-    // scopes: BTreeSet<String>,
-    pii_scopes: BTreeSet<String>,
-    consent_token: String,
-    redirect: Option<String>,
-}
 
 #[derive(Template, WebTemplate)]
 #[template(path = "oauth2_access_denied.html")]
@@ -171,23 +161,46 @@ async fn oauth2_auth_req(
                 .into_response()
         }
         Ok(AuthoriseResponse::ConsentRequested {
-            client_name,
-            scopes: _,
-            pii_scopes,
+            client_name: _,
+            scopes,
+            pii_scopes: _,
             consent_token,
         }) => {
-            // We can just render the form now, the consent token has everything we need.
-            (
-                jar,
-                ConsentRequestView {
-                    client_name,
-                    // scopes,
-                    pii_scopes,
-                    consent_token,
-                    redirect: None,
-                },
-            )
-                .into_response()
+            // Kubidm: the consent token has everything we need to proceed, the details are what
+            // we tell the user about it.
+            match state
+                .qe_r_ref
+                .handle_oauth2_consent_details(
+                    client_auth_info,
+                    &auth_req.client_id,
+                    &auth_req.redirect_uri,
+                    &scopes,
+                    kopid.eventid,
+                )
+                .await
+            {
+                Ok(details) => (
+                    jar,
+                    ConsentView {
+                        domain_info,
+                        details,
+                        consent_token,
+                    },
+                )
+                    .into_response(),
+                Err(err) => {
+                    error!(?err, eventid = ?kopid.eventid, "Unable to describe a consent request");
+                    (
+                        jar,
+                        UnrecoverableErrorView {
+                            err_code: OperationError::InvalidState,
+                            operation_id: kopid.eventid,
+                            domain_info,
+                        },
+                    )
+                        .into_response()
+                }
+            }
         }
         Ok(AuthoriseResponse::ReauthenticationRequired { client_name }) => {
             // Sign the auth req and hide it in our cookie - we'll come back for
@@ -413,9 +426,15 @@ pub async fn view_consent_post(
 #[cfg(feature = "dev-oauth2-device-flow")]
 #[template(path = "oauth2_device_login.html")]
 pub struct Oauth2DeviceLoginView {
-    domain_custom_image: bool,
-    title: String,
+    domain_info: DomainInfoRead,
     user_code: String,
+}
+
+#[cfg(feature = "dev-oauth2-device-flow")]
+impl Oauth2DeviceLoginView {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info).text("Enter the code from your other device")
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -427,15 +446,12 @@ pub(crate) struct QueryUserCode {
 #[axum::debug_handler]
 #[cfg(feature = "dev-oauth2-device-flow")]
 pub async fn view_device_get(
-    State(state): State<ServerState>,
-    Extension(_kopid): Extension<KOpId>,
-    VerifiedClientInformation(_client_auth_info): VerifiedClientInformation,
+    DomainInfo(domain_info): DomainInfo,
     Query(user_code): Query<QueryUserCode>,
 ) -> Result<Oauth2DeviceLoginView, (StatusCode, String)> {
     // TODO: if we have a valid auth session and the user code is valid, prompt the user to allow the session to start
     Ok(Oauth2DeviceLoginView {
-        domain_custom_image: state.qe_r_ref.domain_info_read().has_custom_image(),
-        title: "Device Login".to_string(),
+        domain_info,
         user_code: user_code.user_code.unwrap_or("".to_string()),
     })
 }
