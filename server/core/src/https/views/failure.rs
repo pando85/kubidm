@@ -43,6 +43,10 @@ impl IntoResponse for UnrecoverableErrorView {
     }
 }
 
+/// The sign-in was not finished in time. Unlike the other reasons it does not come from
+/// `kubidmd_lib`.
+pub(super) const SIGN_IN_TIMED_OUT: &str = "sign-in timed out";
+
 /// Why a sign-in ended, and what to do now.
 pub(super) struct Denial {
     pub(super) what: String,
@@ -75,7 +79,9 @@ impl Denial {
                 "What you signed in with is no longer allowed for this account.",
                 "Ask your administrator for a link to set up something new.",
             ),
-            "oauth2 session expired" => ("Signing in took too long.", "Start again."),
+            "oauth2 session expired" | SIGN_IN_TIMED_OUT => {
+                ("Signing in took too long.", "Start again.")
+            }
             _ => {
                 return Denial {
                     what: format!("Reason: {reason}"),

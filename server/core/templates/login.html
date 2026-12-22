@@ -1,76 +1,58 @@
 (% extends "login_base.html" %)
 
 (% block logincontainer %)
-<div data-guide-state="(% if display_ctx.error.is_some() %)warning(% else if username.is_empty() %)welcome(% else %)idle(% endif %)"
-     data-guide-action="(% if display_ctx.error.is_some() %)identify_error(% else %)identify(% endif %)"
-     (% if display_ctx.error.is_some() %)data-guide-severity="caution"(% endif %)>
-(% if let Some(error) = display_ctx.error %)
-	<div class="alert alert-danger" role="alert" data-guide-severity="caution">
-		(( error ))
-	</div>
+/* A notice that an operator sets goes here, as a k-note. */
+(% if let Some(error) = self.notice() %)
+<div class="k-note wait" role="alert">
+	(% include "kit/icons/clock.html" %)
+	<div class="k-min0"><p>(( error ))</p></div>
+</div>
 (% endif %)
-
-(% if crate::https::views::guide::guided_ui_enabled() %)
-    (% if username.is_empty() && display_ctx.error.is_none() %)
-    <h3>Welcome</h3>
-    <section class="crab-dialog"
-             data-variant="orient"
-             data-guide-new-only
-             data-guide-story-id="welcome-orientation">
-        <p>Hi. I’ll help you sign in, explain security choices when they matter, and stay quiet when they don’t.</p>
-    </section>
-    (% else if display_ctx.error.is_none() %)
-    <h3>Welcome back</h3>
-    <p class="text-body-secondary">Continue with your remembered username, or change it below.</p>
-    (% endif %)
-(% endif %)
-
-<label for="username" class="form-label">Username</label>
 <form id="login" action="/ui/login/begin" method="post">
-	<div class="input-group mb-3">
+	<div class="k-field">
+		<label for="username" class="form-label">Username</label>
 		<input
-			autofocus=true
-			class="autofocus form-control"
+			autofocus
+			class="form-control(% if self.field_error().is_some() %) is-invalid(% endif %)"
 			id="username"
 			name="username"
 			type="text"
 			autocomplete="username"
+			autocapitalize="off"
+			spellcheck="false"
 			value="(( username ))"
-			required=true
+			(% if self.field_error().is_some() %)aria-invalid="true" aria-describedby="username-error"(% endif %)
+			required
 		/>
+		(% if let Some(error) = self.field_error() %)
+		<p class="k-err" id="username-error" role="alert">(% include "kit/icons/alert.html" %)<span>(( error ))</span></p>
+		(% endif %)
 	</div>
 
 	<input class="d-none" id="password" name="password" type="password" autocomplete="current-password" value="" />
 	<input class="d-none" id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" value="" />
 
-	<div class="mb-3 form-check form-switch">
+	<div class="form-check">
 		<input
 			type="checkbox"
 			name="remember_me"
 			class="form-check-input"
-			role="switch"
 			id="remember_me_check"
 			value="1"
 			(% if remember_me %)checked(% endif %)
 		/>
-		<label class="form-check-label" for="remember_me_check">Remember My Username</label>
+		<label class="form-check-label" for="remember_me_check">Remember my username on this device</label>
 	</div>
-	<div class="input-group mb-3 justify-content-md-center">
-		<button type="submit" class="btn btn-primary(% if crate::https::views::guide::guided_ui_enabled() %) w-100(% endif %)">(% if crate::https::views::guide::guided_ui_enabled() %)Continue(% else %)Begin(% endif %)</button>
-	</div>
-
-	(% if display_ctx.domain_info.allow_account_recovery() -%)
-	<div class="input-group mb-3 justify-content-md-center">
-		<a href="(( Urls::Recover ))">Recover Account</a>
-	</div>
-	(% endif -%)
-
-	(% if display_ctx.domain_info.allow_account_signup() -%)
-	<div class="input-group mb-3 justify-content-md-center">
-		<a href="(( Urls::Signup ))">Create a New Account</a>
-	</div>
-	(% endif -%)
-
+	<button type="submit" class="btn btn-primary">Continue</button>
 </form>
-</div>
+(% if display_ctx.domain_info.allow_account_recovery() || display_ctx.domain_info.allow_account_signup() %)
+<ul class="k-alt">
+	(% if display_ctx.domain_info.allow_account_recovery() %)
+	<li><a href="(( Urls::Recover ))">I can't sign in</a></li>
+	(% endif %)
+	(% if display_ctx.domain_info.allow_account_signup() %)
+	<li><a href="(( Urls::Signup ))">Create an account</a></li>
+	(% endif %)
+</ul>
+(% endif %)
 (% endblock %)

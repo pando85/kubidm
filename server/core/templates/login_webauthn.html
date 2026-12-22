@@ -1,87 +1,66 @@
 (% extends "login_base.html" %)
 
+(% block title %)(% if passkey %)Use your passkey(% else %)Use your security key(% endif %)(% endblock %)
+
 (% block logincontainer %)
 <script
-    src="/pkg/external/base64.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
-    async></script>
+	src="/pkg/external/base64.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	async></script>
 <script
-    src="/pkg/pkhtml.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
-    defer></script>
+	src="/pkg/pkhtml.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% include "kit/signin_script.html" %)
 
-<div class="justify-content-center"
-     data-guide-state="guide"
-     data-guide-action="webauthn_ready">
-    (% if crate::https::views::guide::guided_ui_enabled() %)
-        (% if passkey %)
-        <h3>Use your passkey</h3>
-        <section class="crab-dialog"
-                 data-variant="teach"
-                 data-guide-story-id="passkey-basics">
-            <p>Your browser or device will ask you to approve this sign-in. The private key is not sent to Kubidm, and the credential is bound to the correct site.</p>
-        </section>
-        <details class="guide-story"
-                 data-guide-story-id="passkey-phishing"
-                 data-guide-repeat="always">
-            <summary>Why is this harder to phish?</summary>
-            <div class="guide-story-body">
-                <p>Kubidm and your authenticator prove the sign-in with a cryptographic challenge tied to this site. There is no reusable passkey secret for a fake page to ask you to type.</p>
-            </div>
-        </details>
-        (% else %)
-        <h3>Use your security key</h3>
-        <section class="crab-dialog"
-                 data-variant="teach"
-                 data-guide-story-id="security-key-basics">
-            <p>Your browser will ask you to approve this sign-in with your hardware security key. The key proves possession without sending its private key to Kubidm.</p>
-        </section>
-        <details class="guide-story"
-                 data-guide-story-id="security-key-flow"
-                 data-guide-repeat="always">
-            <summary>What happens when I continue?</summary>
-            <div class="guide-story-body">
-                <p>The browser asks the security key to answer a challenge for this site. You may need to touch the key or complete its local verification step.</p>
-            </div>
-        </details>
-        (% endif %)
-    (% endif %)
-
-    (% if passkey %)
-    <form
-        id="cred-form"
-        action="/ui/login/passkey"
-        method="POST"
-        data-challenge="(( challenge ))"
-        >
-        <input hidden="hidden" name="cred" id="cred">
-        <button hx-disable
-                type="button"
-                autofocus
-                class="btn btn-primary(% if crate::https::views::guide::guided_ui_enabled() %) w-100(% endif %)"
-                id="start-passkey-button"
-                data-guide-target="primary-action">Use Passkey</button>
-    </form>
-    (% else %)
-    <form
-        id="cred-form"
-        action="/ui/login/seckey"
-        method="POST"
-        data-challenge="(( challenge ))">
-        <input hidden="hidden" name="cred" id="cred">
-        <button hx-disable
-                type="button"
-                autofocus
-                class="btn btn-primary(% if crate::https::views::guide::guided_ui_enabled() %) w-100(% endif %)"
-                id="start-seckey-button"
-                data-guide-target="primary-action">Use Security Key</button>
-    </form>
-    (% endif %)
-
-    (% if crate::https::views::guide::guided_ui_enabled() %)
-    <div class="guide-status"
-         data-guide-status
-         role="status"
-         aria-live="polite"></div>
-    (% endif %)
+/* signin.js shows the parts whose data-on names the state: ready, waiting, sending, dismissed or failed. */
+<div id="webauthn-state">
+	<p data-on="ready">
+		(% if step.unlocks(display_ctx) %)You can make changes for the next few minutes. After that we ask again.
+		(% else if passkey %)Your browser will ask for your fingerprint, face, PIN or security key.
+		(% else %)Your browser will ask you to touch your security key.(% endif %)
+	</p>
+	<div role="status">
+		<p data-on="waiting" hidden>Follow the prompt from your browser or security key.</p>
+		<p data-on="sending" hidden>Your device confirmed it. One moment.</p>
+	</div>
+	<div role="alert">
+		<div class="k-note bad" data-on="dismissed failed" hidden>
+			(% include "kit/icons/alert.html" %)
+			<div class="k-min0">
+				<div data-on="dismissed" hidden>
+					<p><b>Your device did not confirm the (% if passkey %)passkey(% else %)security key(% endif %).</b></p>
+					<p>The prompt was closed or ran out of time. Try again(% if step.other_method %), or use another method(% endif %).</p>
+				</div>
+				<div data-on="failed" hidden>
+					<p><b>Your browser could not use a (% if passkey %)passkey(% else %)security key(% endif %) here.</b></p>
+					<p>Try again, or use another browser(% if step.other_method %) or another method(% endif %).</p>
+				</div>
+			</div>
+		</div>
+	</div>
 </div>
-
+<noscript><p>This step needs JavaScript. Turn it on in your browser, then load this page again.</p></noscript>
+<form
+	id="cred-form"
+	action="(% if passkey %)/ui/login/passkey(% else %)/ui/login/seckey(% endif %)"
+	method="POST"
+	data-challenge="(( challenge ))">
+	<button hx-disable
+		type="button"
+		autofocus
+		class="btn btn-primary"
+		id="(% if passkey %)start-passkey-button(% else %)start-seckey-button(% endif %)">
+		<span class="k-spin" aria-hidden="true" data-on="waiting sending" hidden></span>
+		<span class="d-inline-flex" data-on="ready dismissed failed">(% if passkey %)(% include "kit/icons/passkey.html" %)(% else %)(% include "kit/icons/usb.html" %)(% endif %)</span>
+		<span data-on="ready">(% if passkey %)Use passkey(% else %)Use security key(% endif %)</span>
+		<span data-on="waiting" hidden>Waiting for your device</span>
+		<span data-on="sending" hidden>Checking</span>
+		<span data-on="dismissed failed" hidden>Try again</span>
+	</button>
+	<input hidden="hidden" name="cred" id="cred">
+</form>
+<ul class="k-alt">
+	<li data-on="waiting" hidden><button type="button" id="webauthn-cancel">Cancel</button></li>
+	(% include "kit/signin_other.html" %)
+	(% include "kit/signin_who.html" %)
+</ul>
 (% endblock %)

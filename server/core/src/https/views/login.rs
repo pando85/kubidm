@@ -1,5 +1,9 @@
 use super::{
-    band::Band, constants::Urls, cookies, empty_string_as_none, failure::Denial,
+    band::Band,
+    constants::Urls,
+    cookies, empty_string_as_none,
+    failure::{Denial, SIGN_IN_TIMED_OUT},
+    signin::{method_text, Ask, SignInStep},
     UnrecoverableErrorView,
 };
 use crate::https::{
@@ -55,6 +59,10 @@ struct SessionContext {
 
     #[serde(rename = "a", default, skip_serializing_if = "Option::is_none")]
     after_auth_loc: Option<String>,
+
+    // Kubidm: this step was chosen from a list. It stays out of the cookie.
+    #[serde(skip)]
+    chosen: bool,
 }
 
 #[derive(Clone)]
@@ -63,25 +71,23 @@ pub enum ReauthPurpose {
     OAuth2 { client_name: String },
 }
 
-impl fmt::Display for ReauthPurpose {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ProfileSettings => write!(f, "Profile and Settings"),
-            Self::OAuth2 { client_name } => write!(f, "OAuth2 - {}", client_name),
-        }
-    }
-}
 #[derive(Clone)]
 pub enum LoginError {
     InvalidUsername,
     SessionExpired,
+    // Kubidm: the sign-in was not finished in time.
+    TimedOut,
 }
 
 impl fmt::Display for LoginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidUsername => write!(f, "Invalid username"),
-            Self::SessionExpired => write!(f, "Session Expired"),
+            Self::InvalidUsername => write!(f, "No account has this username. Check the spelling."),
+            Self::SessionExpired => write!(f, "Your session has ended. Please sign in again."),
+            Self::TimedOut => write!(
+                f,
+                "That took longer than 5 minutes, so we stopped it. Please start again."
+            ),
         }
     }
 }
@@ -106,14 +112,16 @@ pub struct LoginDisplayCtx {
 
 #[derive(Template, WebTemplate)]
 #[template(path = "login.html")]
-struct LoginView {
-    display_ctx: LoginDisplayCtx,
-    username: String,
-    remember_me: bool,
+pub(super) struct LoginView {
+    pub(super) display_ctx: LoginDisplayCtx,
+    pub(super) username: String,
+    pub(super) remember_me: bool,
 }
 
 pub struct Mech<'a> {
     name: AuthMech,
+    title: &'static str,
+    help: &'static str,
     value: &'a str,
     autofocus: bool,
 }
@@ -122,20 +130,24 @@ pub struct Mech<'a> {
 #[template(path = "login_mech_choose.html")]
 struct LoginMechView<'a> {
     display_ctx: LoginDisplayCtx,
+    step: SignInStep,
     mechs: Vec<Mech<'a>>,
 }
 
 #[derive(Default)]
-enum LoginTotpError {
+pub(super) enum LoginTotpError {
     #[default]
     None,
-    Syntax,
+    Syntax {
+        typed: String,
+    },
 }
 
 #[derive(Template, WebTemplate)]
 #[template(path = "login_totp.html")]
 struct LoginTotpView {
     display_ctx: LoginDisplayCtx,
+    step: SignInStep,
     totp: String,
     errors: LoginTotpError,
 }
@@ -144,6 +156,7 @@ struct LoginTotpView {
 #[template(path = "login_password.html")]
 struct LoginPasswordView {
     display_ctx: LoginDisplayCtx,
+    step: SignInStep,
     password: String,
 }
 
@@ -151,12 +164,14 @@ struct LoginPasswordView {
 #[template(path = "login_backupcode.html")]
 struct LoginBackupCodeView {
     display_ctx: LoginDisplayCtx,
+    step: SignInStep,
 }
 
 #[derive(Template, WebTemplate)]
 #[template(path = "login_webauthn.html")]
 struct LoginWebauthnView {
     display_ctx: LoginDisplayCtx,
+    step: SignInStep,
     // Control if we are rendering in security key or passkey mode.
     passkey: bool,
     // chal: RequestChallengeResponse,
@@ -171,6 +186,41 @@ struct LoginDeniedView {
     operation_id: Uuid,
     // Kubidm: someone who confirms who they are stays signed in when that fails.
     signed_in: bool,
+}
+
+impl LoginMechView<'_> {
+    fn band(&self) -> Band {
+        self.step.band(&self.display_ctx, Ask::Method)
+    }
+}
+
+impl LoginTotpView {
+    fn band(&self) -> Band {
+        self.step.band(&self.display_ctx, Ask::Code)
+    }
+}
+
+impl LoginPasswordView {
+    fn band(&self) -> Band {
+        self.step.band(&self.display_ctx, Ask::Password)
+    }
+}
+
+impl LoginBackupCodeView {
+    fn band(&self) -> Band {
+        self.step.band(&self.display_ctx, Ask::BackupCode)
+    }
+}
+
+impl LoginWebauthnView {
+    fn band(&self) -> Band {
+        let ask = if self.passkey {
+            Ask::Passkey
+        } else {
+            Ask::SecurityKey
+        };
+        self.step.band(&self.display_ctx, ask)
+    }
 }
 
 impl LoginDeniedView {
@@ -296,6 +346,7 @@ pub async fn view_reauth_get(
                         totp: None,
                         remember_me: false,
                         after_auth_loc: Some(return_location.to_string()),
+                        chosen: false,
                     };
 
                     match view_login_step(
@@ -517,6 +568,7 @@ pub async fn view_login_begin_post(
         totp,
         remember_me,
         after_auth_loc: None,
+        chosen: false,
     };
 
     let mut display_ctx = LoginDisplayCtx {
@@ -584,9 +636,10 @@ pub async fn view_login_mech_choose_post(
     jar: CookieJar,
     Form(login_mech_form): Form<LoginMechForm>,
 ) -> Response {
-    let session_context =
+    let mut session_context =
         cookies::get_signed::<SessionContext>(&state, &jar, COOKIE_AUTH_SESSION_ID)
             .unwrap_or_default();
+    session_context.chosen = true;
 
     debug!("Session ID: {:?}", session_context.id);
 
@@ -633,6 +686,13 @@ pub async fn view_login_mech_choose_post(
                 .into_response(),
             }
         }
+        // Kubidm: it ran out of time.
+        Err(OperationError::InvalidSessionState) => timed_out(
+            display_ctx,
+            session_context,
+            &client_auth_info,
+            kopid.eventid,
+        ),
         // Probably needs to be way nicer on login, especially something like no matching users ...
         Err(err_code) => UnrecoverableErrorView {
             err_code,
@@ -648,6 +708,9 @@ pub struct LoginTotpForm {
     #[serde(default, deserialize_with = "empty_string_as_none")]
     password: Option<String>,
     totp: String,
+    // Kubidm: the method was chosen from a list, see SignInStep.
+    #[serde(default)]
+    chosen: Option<u8>,
 }
 
 pub async fn view_login_totp_post(
@@ -658,6 +721,7 @@ pub async fn view_login_totp_post(
     mut jar: CookieJar,
     Form(login_totp_form): Form<LoginTotpForm>,
 ) -> Response {
+    let chosen = login_totp_form.chosen.is_some();
     // trim leading and trailing white space.
     let totp = match u32::from_str(login_totp_form.totp.trim()) {
         Ok(val) => val,
@@ -668,11 +732,23 @@ pub async fn view_login_totp_post(
                 reauth: None,
                 error: None,
             };
+            let session_context =
+                cookies::get_signed::<SessionContext>(&state, &jar, COOKIE_AUTH_SESSION_ID)
+                    .unwrap_or_default();
+            let step = SignInStep::new(
+                &display_ctx,
+                &session_context.username,
+                &client_auth_info,
+                &jar,
+            )
+            .choice(chosen, session_context.remember_me);
+            let typed = login_totp_form.totp.trim().to_string();
             // If not an int, we need to re-render with an error
             return LoginTotpView {
                 display_ctx,
-                totp: String::default(),
-                errors: LoginTotpError::Syntax,
+                step,
+                totp: typed.clone(),
+                errors: LoginTotpError::Syntax { typed },
             }
             .into_response();
         }
@@ -704,7 +780,16 @@ pub async fn view_login_totp_post(
     }
 
     let auth_cred = AuthCredential::Totp(totp);
-    credential_step(state, kopid, jar, client_auth_info, auth_cred, domain_info).await
+    credential_step(
+        state,
+        kopid,
+        jar,
+        client_auth_info,
+        auth_cred,
+        domain_info,
+        chosen,
+    )
+    .await
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -721,12 +806,24 @@ pub async fn view_login_pw_post(
     Form(login_pw_form): Form<LoginPwForm>,
 ) -> Response {
     let auth_cred = AuthCredential::Password(login_pw_form.password);
-    credential_step(state, kopid, jar, client_auth_info, auth_cred, domain_info).await
+    credential_step(
+        state,
+        kopid,
+        jar,
+        client_auth_info,
+        auth_cred,
+        domain_info,
+        false,
+    )
+    .await
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct LoginBackupCodeForm {
     backupcode: String,
+    // Kubidm: as in LoginTotpForm.
+    #[serde(default)]
+    chosen: Option<u8>,
 }
 
 pub async fn view_login_backupcode_post(
@@ -740,7 +837,16 @@ pub async fn view_login_backupcode_post(
     // People (like me) may copy-paste the bc with whitespace that causes issues. Trim it now.
     let trimmed = login_bc_form.backupcode.trim().to_string();
     let auth_cred = AuthCredential::BackupCode(trimmed);
-    credential_step(state, kopid, jar, client_auth_info, auth_cred, domain_info).await
+    credential_step(
+        state,
+        kopid,
+        jar,
+        client_auth_info,
+        auth_cred,
+        domain_info,
+        login_bc_form.chosen.is_some(),
+    )
+    .await
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -760,7 +866,16 @@ pub async fn view_login_passkey_post(
     match result {
         Ok(pkc) => {
             let auth_cred = AuthCredential::Passkey(pkc);
-            credential_step(state, kopid, jar, client_auth_info, auth_cred, domain_info).await
+            credential_step(
+                state,
+                kopid,
+                jar,
+                client_auth_info,
+                auth_cred,
+                domain_info,
+                false,
+            )
+            .await
         }
         Err(e) => {
             error!(err = ?e, "Unable to deserialize credential submission");
@@ -778,7 +893,16 @@ pub async fn view_login_seckey_post(
     Json(assertion): Json<Box<PublicKeyCredential>>,
 ) -> Response {
     let auth_cred = AuthCredential::SecurityKey(assertion);
-    credential_step(state, kopid, jar, client_auth_info, auth_cred, domain_info).await
+    credential_step(
+        state,
+        kopid,
+        jar,
+        client_auth_info,
+        auth_cred,
+        domain_info,
+        false,
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -803,8 +927,36 @@ pub async fn view_login_oauth2_landing(
         client_auth_info,
         auth_cred,
         domain_info,
+        false,
     )
     .await
+}
+
+/// Kubidm: the sign-in is gone, as it was not finished in time. Offer to start again.
+fn timed_out(
+    mut display_ctx: LoginDisplayCtx,
+    session_context: SessionContext,
+    client_auth_info: &ClientAuthInfo,
+    operation_id: Uuid,
+) -> Response {
+    let signed_in = client_auth_info.pre_validated_session_metadata().is_ok();
+    if signed_in && session_context.username.is_empty() {
+        // They only confirm who they are, and stay signed in.
+        return LoginDeniedView {
+            display_ctx,
+            reason: SIGN_IN_TIMED_OUT.to_string(),
+            operation_id,
+            signed_in,
+        }
+        .into_response();
+    }
+    display_ctx.error = Some(LoginError::TimedOut);
+    LoginView {
+        display_ctx,
+        username: session_context.username,
+        remember_me: session_context.remember_me,
+    }
+    .into_response()
 }
 
 async fn credential_step(
@@ -814,10 +966,12 @@ async fn credential_step(
     client_auth_info: ClientAuthInfo,
     auth_cred: AuthCredential,
     domain_info: DomainInfoRead,
+    chosen: bool,
 ) -> Response {
-    let session_context =
+    let mut session_context =
         cookies::get_signed::<SessionContext>(&state, &jar, COOKIE_AUTH_SESSION_ID)
             .unwrap_or_default();
+    session_context.chosen = chosen;
 
     let display_ctx = LoginDisplayCtx {
         domain_info: domain_info.clone(),
@@ -860,6 +1014,13 @@ async fn credential_step(
                 .into_response(),
             }
         }
+        // Kubidm: it ran out of time.
+        Err(OperationError::InvalidSessionState) => timed_out(
+            display_ctx,
+            session_context,
+            &client_auth_info,
+            kopid.eventid,
+        ),
         // Probably needs to be way nicer on login, especially something like no matching users ...
         Err(err_code) => UnrecoverableErrorView {
             err_code,
@@ -886,6 +1047,13 @@ async fn view_login_step(
         sessionid,
     } = auth_result;
     session_context.id = Some(sessionid);
+    let step = SignInStep::new(
+        &display_ctx,
+        &session_context.username,
+        &client_auth_info,
+        &jar,
+    )
+    .choice(session_context.chosen, session_context.remember_me);
 
     // This lets us break out the loop in case of a fault. Take that halting problem!
     // Kubidm: a federation login takes up to five steps (the token exchange, the JWKS, a
@@ -952,6 +1120,8 @@ async fn view_login_step(
                             .enumerate()
                             .map(|(i, m)| Mech {
                                 value: m.to_value(),
+                                title: method_text(&m).0,
+                                help: method_text(&m).1,
                                 name: m,
                                 // Auto focus the first item, it's the strongest
                                 // mechanism and the one we should optimise for.
@@ -959,7 +1129,12 @@ async fn view_login_step(
                             })
                             .collect();
 
-                        LoginMechView { display_ctx, mechs }.into_response()
+                        LoginMechView {
+                            display_ctx,
+                            step,
+                            mechs,
+                        }
+                        .into_response()
                     }
                 };
                 // break acts as return in a loop.
@@ -988,17 +1163,19 @@ async fn view_login_step(
                         match auth_allowed {
                             AuthAllowed::Totp => LoginTotpView {
                                 display_ctx,
+                                step,
                                 totp: session_context.totp.clone().unwrap_or_default(),
                                 errors: LoginTotpError::default(),
                             }
                             .into_response(),
                             AuthAllowed::Password => LoginPasswordView {
                                 display_ctx,
+                                step,
                                 password: session_context.password.clone().unwrap_or_default(),
                             }
                             .into_response(),
                             AuthAllowed::BackupCode => {
-                                LoginBackupCodeView { display_ctx }.into_response()
+                                LoginBackupCodeView { display_ctx, step }.into_response()
                             }
                             AuthAllowed::SecurityKey(chal) => {
                                 let chal_json = serde_json::to_vec(&chal)
@@ -1006,6 +1183,7 @@ async fn view_login_step(
                                     .map_err(|_| OperationError::SerdeJsonError)?;
                                 LoginWebauthnView {
                                     display_ctx,
+                                    step,
                                     passkey: false,
                                     challenge: chal_json,
                                 }
@@ -1017,6 +1195,7 @@ async fn view_login_step(
                                     .map_err(|_| OperationError::SerdeJsonError)?;
                                 LoginWebauthnView {
                                     display_ctx,
+                                    step,
                                     passkey: true,
                                     challenge: chal_json,
                                 }
@@ -1230,3 +1409,8 @@ fn add_session_cookie(
         })
         .ok_or(OperationError::InvalidSessionState)
 }
+
+// Kubidm: the pages of the sign-in steps.
+#[cfg(test)]
+#[path = "login_tests.rs"]
+mod tests;
