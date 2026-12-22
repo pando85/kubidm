@@ -36,6 +36,7 @@ use kubidmd_lib::{
         server::{DomainInfoRead, IdmServerTransaction},
         serviceaccount::ListApiTokenEvent,
     },
+    maintenance::maintenance_state,
     prelude::*,
 };
 use ldap3_proto::simple::*;
@@ -46,6 +47,21 @@ use uuid::Uuid;
 use super::QueryServerReadV1;
 
 // ===========================================================
+
+/// Kubidm: a node in maintenance starts no session, and grants no privileges to one. The
+/// session would be returned to the client, but its record is a write that this node
+/// refuses, so no other node would know the session, nor could it be listed or revoked.
+/// Maintenance is ended over the admin socket (`kubidmd maintenance resume`), which needs
+/// no login.
+fn check_login_allowed() -> Result<(), OperationError> {
+    let state = maintenance_state();
+    if state.is_serving() {
+        Ok(())
+    } else {
+        security_info!(?state, "login refused, the node is in maintenance");
+        Err(OperationError::MT0001NodeInMaintenance)
+    }
+}
 
 impl QueryServerReadV1 {
     // The server only receives "Message" structures, which
@@ -106,6 +122,8 @@ impl QueryServerReadV1 {
         eventid: Uuid,
         client_auth_info: ClientAuthInfo,
     ) -> Result<AuthResult, OperationError> {
+        check_login_allowed()?;
+
         // This is probably the first function that really implements logic
         // "on top" of the db server concept. In this case we check if
         // the credentials provided is sufficient to say if someone is
@@ -155,6 +173,8 @@ impl QueryServerReadV1 {
         reauth_req: ReauthRequest,
         eventid: Uuid,
     ) -> Result<AuthResult, OperationError> {
+        check_login_allowed()?;
+
         let ct = duration_from_epoch_now();
         let mut idm_auth = self.idms.auth().await?;
         security_info!("Begin reauth event");

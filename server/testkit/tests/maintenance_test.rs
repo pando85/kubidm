@@ -20,7 +20,10 @@ use kubidmd_lib::maintenance::{
     maintenance_state, set_maintenance_error, set_maintenance_state, FenceSatisfaction,
     MaintenanceState,
 };
-use kubidmd_testkit::{login_put_admin_idm_admins, setup_async_test, AsyncTestEnvironment};
+use kubidmd_testkit::{
+    login_put_admin_idm_admins, setup_async_test, AsyncTestEnvironment, ADMIN_TEST_PASSWORD,
+    ADMIN_TEST_USER,
+};
 use std::{
     future::Future,
     path::{Path, PathBuf},
@@ -119,15 +122,24 @@ async fn get_json(rsclient: &KubidmClient, path: &str) -> (u16, serde_json::Valu
     (status, body)
 }
 
-fn assert_write_refused(result: Result<(), ClientError>) {
+fn assert_refused_in_maintenance(result: Result<(), ClientError>) {
     match result {
         Err(ClientError::Http(
             StatusCode::SERVICE_UNAVAILABLE,
             Some(OperationError::MT0001NodeInMaintenance),
             _,
         )) => {}
-        other => panic!("A write to a drained node must be refused: {other:?}"),
+        other => panic!("A drained node must refuse this: {other:?}"),
     }
+}
+
+/// A login on its own session, so that the session of `rsclient` is kept.
+async fn login(rsclient: &KubidmClient) -> Result<(), ClientError> {
+    rsclient
+        .new_session()
+        .expect("Unable to create a client")
+        .auth_simple_password(ADMIN_TEST_USER, ADMIN_TEST_PASSWORD)
+        .await
 }
 
 /// Drain, write refused, not ready, run verify, resume: writes work and the node is ready
@@ -195,7 +207,11 @@ fn test_maintenance_drain_verify_resume() {
         let (status, body) = get_json(rsclient, "/maintenance").await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["state"], "fenced");
-        assert_write_refused(rsclient.idm_group_create("while_drained", None).await);
+        assert_refused_in_maintenance(rsclient.idm_group_create("while_drained", None).await);
+        // A login would start a session that this node can't record. A session that exists
+        // keeps reading, and can't be given privileges again.
+        assert_refused_in_maintenance(login(rsclient).await);
+        assert_refused_in_maintenance(rsclient.reauth_simple_password(ADMIN_TEST_PASSWORD).await);
         assert!(rsclient
             .idm_group_get("before_drain")
             .await
@@ -243,7 +259,7 @@ fn test_maintenance_drain_verify_resume() {
         assert_eq!(maintenance_state(), MaintenanceState::Fenced);
         let (status, body) = get_json(rsclient, "/readyz").await;
         assert_eq!(status, 503, "{body}");
-        assert_write_refused(rsclient.idm_group_create("while_drained", None).await);
+        assert_refused_in_maintenance(rsclient.idm_group_create("while_drained", None).await);
 
         // The local sync-until of the owner releases and re-takes its fence, and is satisfied.
         match admin(
@@ -262,7 +278,7 @@ fn test_maintenance_drain_verify_resume() {
             other => panic!("Unexpected sync-until response: {}", describe(&other)),
         }
         assert_eq!(maintenance_state(), MaintenanceState::Fenced);
-        assert_write_refused(rsclient.idm_group_create("while_drained", None).await);
+        assert_refused_in_maintenance(rsclient.idm_group_create("while_drained", None).await);
 
         resume(&socket, operation_id).await;
         // A repeated resume is an idempotent success.
@@ -274,6 +290,9 @@ fn test_maintenance_drain_verify_resume() {
         assert_eq!(body["serving_ready"], "ready");
         let (_, body) = get_json(rsclient, "/maintenance").await;
         assert_eq!(body["state"], "serving");
+        login(rsclient)
+            .await
+            .expect("A resumed node must accept logins");
         rsclient
             .idm_group_create("after_resume", None)
             .await
@@ -376,7 +395,7 @@ fn test_maintenance_drain_refuses_queued_writer() {
             other => panic!("Unexpected run response: {}", describe(&other)),
         }
         assert_eq!(maintenance_state(), MaintenanceState::Fenced);
-        assert_write_refused(env.rsclient.idm_group_create("while_drained", None).await);
+        assert_refused_in_maintenance(env.rsclient.idm_group_create("while_drained", None).await);
 
         resume(&socket, operation_id).await;
         env.rsclient
