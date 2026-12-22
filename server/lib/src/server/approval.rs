@@ -1675,8 +1675,8 @@ impl QueryServerWriteTransaction<'_> {
 
     /// Kubidm: cancel the open (pending, escalated or approved) requests filed under the
     /// policy `policy_uuid`, when it is disabled. Otherwise re-enabling the policy would make
-    /// approvals given before it was disabled usable again, possibly much later. This also ends the just-in-time memberships they grant.
-    /// Returns the number of requests cancelled.
+    /// approvals given before it was disabled usable again, possibly much later. This also
+    /// ends the just-in-time memberships they grant. Returns the number of requests cancelled.
     fn approval_cancel_open_requests(
         &mut self,
         policy_uuid: Uuid,
