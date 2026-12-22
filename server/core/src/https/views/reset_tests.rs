@@ -176,3 +176,15 @@ fn revoke_form_escapes_the_code() {
     assert!(html.contains(r#"<form action="/ui/revoke" method="post">"#));
     assert!(html.contains(r#"type="hidden" name="token""#));
 }
+
+#[test]
+fn ssh_key_step_starts_empty() {
+    let html = render(&AddSshPublicKeyPartial {
+        key_title: None,
+        title_error: None,
+        key_value: None,
+        key_error: None,
+    });
+    assert!(!html.contains("role=\"alert\""));
+    assert!(element(&html, "key-title").contains("autofocus"));
+}

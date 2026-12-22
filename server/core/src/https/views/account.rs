@@ -11,7 +11,7 @@ use crate::https::{
 use askama::Template;
 use askama_web::WebTemplate;
 use axum::{
-    extract::{Request, State},
+    extract::{FromRequestParts, Request, State},
     http::{HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Redirect, Response},
@@ -331,6 +331,19 @@ pub(super) fn after_session(signed_in: &ClientAuthInfo, saved: bool) -> String {
     format!("{page}{}", if saved { "?saved" } else { "" })
 }
 
+/// Why an SSH key was not accepted, in words for the page.
+pub(super) fn ssh_key_error(err: &OperationError) -> String {
+    match err {
+        OperationError::InvalidLabel => {
+            "Use up to 64 letters and digits. Spaces and @ _ - . work too, but not at the start."
+        }
+        OperationError::DuplicateLabel => "You already have a key with this name. Choose another.",
+        OperationError::DuplicateKey => "This key is already in your list.",
+        _ => "This is not an SSH public key.",
+    }
+    .to_string()
+}
+
 /// Sends the browser on, from a script or from a plain form or link.
 pub(super) fn go_to(is_htmx: bool, location: &str) -> Response {
     if is_htmx {
@@ -352,12 +365,14 @@ struct GonePartial {
 pub(super) async fn session_gone_layer(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
-    VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     jar: CookieJar,
     request: Request,
     next: Next,
 ) -> Response {
-    let mut response = next.run(request).await;
+    // Who asks can be read only once from a request, and the request itself needs it.
+    let (parts, body) = request.into_parts();
+    let mut same_parts = parts.clone();
+    let mut response = next.run(Request::from_parts(parts, body)).await;
     if response.status().is_success() || response.status() == StatusCode::UNPROCESSABLE_ENTITY {
         // These addresses are steps, not pages. Loading this one again shows the unsaved changes.
         if let Some(address) = response.headers_mut().get_mut(HX_PUSH_URL) {
@@ -387,11 +402,15 @@ pub(super) async fn session_gone_layer(
         return response;
     }
 
-    let is_signed_in = state
-        .qe_r_ref
-        .handle_auth_valid(client_auth_info, kopid.eventid)
-        .await
-        .is_ok();
+    let is_signed_in =
+        match VerifiedClientInformation::from_request_parts(&mut same_parts, &state).await {
+            Ok(VerifiedClientInformation(client_auth_info)) => state
+                .qe_r_ref
+                .handle_auth_valid(client_auth_info, kopid.eventid)
+                .await
+                .is_ok(),
+            Err(_) => false,
+        };
     (
         cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, &state),
         HxRetarget(EDITOR.to_string()),

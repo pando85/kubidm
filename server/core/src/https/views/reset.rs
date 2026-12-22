@@ -1057,7 +1057,7 @@ pub(crate) async fn view_add_ssh_publickey(
                     key_title: Some(new_key.title),
                     title_error: None,
                     key_value: Some(new_key.key),
-                    key_error: Some("Key cannot be parsed".to_string()),
+                    key_error: Some("This is not an SSH public key.".to_string()),
                 },)
                     .into_response());
             }
@@ -1075,14 +1075,14 @@ pub(crate) async fn view_add_ssh_publickey(
             Ok(cu_status) => return Ok(get_cu_partial_response(cu_status)),
             Err(e @ (OperationError::InvalidLabel | OperationError::DuplicateLabel)) => (
                 AddSshPublicKeyError {
-                    title: Some(e.to_string()),
+                    title: Some(account::ssh_key_error(&e)),
                     key: None,
                 },
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
             Err(e @ OperationError::DuplicateKey) => (
                 AddSshPublicKeyError {
-                    key: Some(e.to_string()),
+                    key: Some(account::ssh_key_error(&e)),
                     title: None,
                 },
                 StatusCode::UNPROCESSABLE_ENTITY,

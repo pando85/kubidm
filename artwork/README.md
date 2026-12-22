@@ -22,4 +22,3 @@ applies to the newly created T1.1 identity.
 - [Horizontal Kubidm logo](brand/horizontal.svg)
 - [Brand usage guide](brand/README.md)
 - [Brand tokens](brand-tokens.json)
-

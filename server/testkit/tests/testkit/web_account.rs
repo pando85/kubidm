@@ -275,25 +275,25 @@ async fn test_web_account_changes_every_credential(rsclient: &KubidmClient) {
     let step = browser.post("/ui/reset/add_totp", &[]).await;
     assert_eq!(step.header(HX_PUSH_URL), "/ui/reset");
     let secret = text_of(&step.html, "totp-secret").to_string();
-    let add = |name, code: String, ignore: &'static str| {
+    let add = |name: &'static str, code: String, use_sha1: bool| {
         let browser = &browser;
         async move {
             let form = [
                 ("name", name),
-                ("checkTOTPCode", &code),
-                ("ignoreBrokenApp", ignore),
+                ("checkTOTPCode", code.as_str()),
+                ("ignoreBrokenApp", if use_sha1 { "true" } else { "false" }),
             ];
             browser.post("/ui/api/add_totp", &form).await
         }
     };
     let good = || code(&secret, TotpAlgo::Sha256);
-    add(" ", good(), "false").await.assert_has("Enter a name.");
-    let wrong = add(NAME, "no code".to_string(), "false").await;
+    add(" ", good(), false).await.assert_has("Enter a name.");
+    let wrong = add(NAME, "no code".to_string(), false).await;
     wrong.assert_has("This code is wrong or no longer valid.");
     wrong.assert_has_not(&secret);
-    let sha1 = add(NAME, code(&secret, TotpAlgo::Sha1), "false").await;
+    let sha1 = add(NAME, code(&secret, TotpAlgo::Sha1), false).await;
     sha1.assert_has("Use SHA1 anyway");
-    let added = add(NAME, String::new(), "true").await;
+    let added = add(NAME, String::new(), true).await;
     added.assert_has(&format!(
         "<b>{NAME_ESCAPED}</b><small>Authenticator app</small>"
     ));
@@ -301,11 +301,9 @@ async fn test_web_account_changes_every_credential(rsclient: &KubidmClient) {
     let step = browser.post("/ui/reset/add_totp", &[]).await;
     let secret = text_of(&step.html, "totp-secret").to_string();
     let good = code(&secret, TotpAlgo::Sha256);
-    let taken = add(NAME, good.clone(), "false").await;
+    let taken = add(NAME, good.clone(), false).await;
     taken.assert_has(&format!("{NAME_ESCAPED} is taken or can't be used."));
-    add("second", good, "false")
-        .await
-        .assert_has("<b>second</b>");
+    add("second", good, false).await.assert_has("<b>second</b>");
     let removed = browser.post("/ui/api/remove_totp", &[("name", NAME)]).await;
     removed.assert_has_not(NAME_ESCAPED);
     removed.assert_has("<b>second</b>");
@@ -361,12 +359,9 @@ async fn test_web_account_changes_every_credential(rsclient: &KubidmClient) {
         Some(CredentialDetailType::Password)
     ));
     let saved = browser.post("/ui/api/cu_commit", &[]).await;
-    assert_eq!(saved.header(HX_LOCATION), "/ui/update_credentials?saved");
+    // This session began with the old password, so it ended.
+    assert_eq!(saved.header(HX_LOCATION), "/ui/login");
     assert!(saved.ends_session());
-    let page = browser.get("/ui/update_credentials?saved").await;
-    page.assert_has("Your changes are saved.");
-    page.assert_has("You can sign in with a <b>password and code</b>");
-    page.assert_has_not("k-savebar");
     assert!(matches!(
         primary(rsclient, "account_user").await,
         Some(CredentialDetailType::PasswordMfa(names, _, _)) if names == ["second"]
@@ -378,6 +373,17 @@ async fn test_web_account_discard_and_last_credential(rsclient: &KubidmClient) {
     create_person(rsclient, "discard_user", Some(PASSWORD)).await;
     let browser = Browser::signed_in(rsclient, "discard_user", PASSWORD, true).await;
     browser.get("/ui/update_credentials").await;
+
+    // Saving something else keeps the session, and leads back here.
+    let form = [("title", "laptop"), ("key", SSH_KEY)];
+    browser.post("/ui/reset/add_ssh_publickey", &form).await;
+    let saved = browser.post("/ui/api/cu_commit", &[]).await;
+    assert_eq!(saved.header(HX_LOCATION), "/ui/update_credentials?saved");
+    assert!(saved.ends_session());
+    let page = browser.get("/ui/update_credentials?saved").await;
+    page.assert_has("Your changes are saved.");
+    page.assert_has("<b>laptop</b>");
+    page.assert_has_not("k-savebar");
 
     // Without any way to sign in, nothing can be saved.
     let removed = browser.post("/ui/api/delete_alt_creds", &[]).await;
@@ -668,7 +674,7 @@ async fn test_web_recovery_and_sign_up(rsclient: &KubidmClient) {
         .await
         .expect("Failed to allow recovery");
     rsclient
-        .idm_domain_set_allow_account_signup(true)
+        .idm_feature_enable("account_signup_feature")
         .await
         .expect("Failed to allow sign-up");
 

@@ -6,7 +6,7 @@ use crate::https::{
 use askama::Template;
 use askama_web::WebTemplate;
 use axum::{
-    middleware::from_fn_with_state,
+    middleware::{from_fn, from_fn_with_state},
     response::Redirect,
     routing::{any, get, post},
     Router,
@@ -140,7 +140,9 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         .route("/profile/diff", get(profile::view_profile_get))
         .route("/radius", get(radius::view_radius_get))
         .route("/unlock", get(login::view_reauth_to_referer_get))
-        .route("/logout", get(login::view_logout_get));
+        .route("/logout", get(login::view_logout_get))
+        // Kubidm: these pages show secrets and personal data.
+        .layer(from_fn(middleware::caching::dont_cache_me));
 
     #[cfg(feature = "dev-oauth2-device-flow")]
     let unguarded_router = unguarded_router.route(
@@ -210,6 +212,7 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             "/api/user_settings/confirm_profile",
             post(profile::view_profile_diff_confirm_save_post),
         )
+        .layer(from_fn(middleware::caching::dont_cache_me))
         .layer(HxRequestGuardLayer::new("/ui"));
 
     let admin_router = admin_router();

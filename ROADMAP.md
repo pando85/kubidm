@@ -130,8 +130,7 @@ Done: `acp_reauth_max_age` needed no new session fields ([#664](https://github.c
 ## UI roadmap ⏳
 
 The web UI is Askama, HTMX and Bootstrap (`server/core/templates`, `server/core/static`, `server/core/src/https/views`).
-None of the fork's IAM features has a UI yet. The mascot-guided mode (`KUBIDM_GUIDED_UI`) stays experimental and is not
-on this roadmap.
+None of the fork's IAM features has a UI yet. The mascot-guided mode (`KUBIDM_GUIDED_UI`) is removed.
 
 The Backend column says whether the item can start now: ✅ the API is ready, ⚠️ an API or CLI must land first (see
 [Backend prerequisites for the UI](#backend-prerequisites-for-the-ui)).
@@ -147,9 +146,9 @@ Rules for every UI item:
 
 The design is approved. It replaces the pages one pull request at a time, so old and new pages live side by side:
 section 8 of `server/core/static/theme.css` holds what only the old ones need, and goes away with the last of them. Fork
-styles live in `theme.css`; upstream's `style.css` stays as it is. The logo does not change. The mascot-guided mode is
-removed page by page, as pages are replaced. Branding (U1) can start after pull request 2: it sets three colours
-(`--k-primary`, `--k-navbar`, `--k-link`) and the text colours that go with them.
+styles live in `theme.css`; upstream's `style.css` stays as it is. The logo does not change. Branding (U1) can start
+after pull request 2: it sets three colours (`--k-primary`, `--k-navbar`, `--k-link`) and the text colours that go with
+them.
 
 | Pull request                                                                                                 | Backend work                              | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------ | -------------------------------------------------- |
@@ -158,7 +157,7 @@ removed page by page, as pages are replaced. Branding (U1) can start after pull 
 | 3: sign-in steps. The passkey prompt still opens by itself, plus a "Try again" button                        | none                                      | ✅     | [#724](https://github.com/pando85/kubidm/pull/724) |
 | 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ✅     | [#726](https://github.com/pando85/kubidm/pull/726) |
 | 5: navigation, apps, section menu                                                                            | count of open decisions                   | 🔄     | [#727](https://github.com/pando85/kubidm/pull/727) |
-| 6: credentials and profile                                                                                   | none                                      | ⏳     |                                                    |
+| 6: credentials, profile, devices, Wi-Fi, reset link, recovery and sign-up; mascot-guided mode removed        | none                                      | 🔄     |                                                    |
 | 7: people and groups                                                                                         | search, paging, previous and next         | ⏳     |                                                    |
 | 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | ⏳     |                                                    |
 | 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | ⏳     |                                                    |
