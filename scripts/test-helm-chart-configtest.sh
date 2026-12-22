@@ -7,8 +7,8 @@
 # filesystem, the generated server.toml at /config (or, for value sets that bring
 # their own configuration, ci/upstream-server.toml at /config or /data/server.toml),
 # a certificate at /tls when the StatefulSet mounts one, the metrics token at
-# /metrics-token and the branding images at /branding when mounted, and every
-# literal environment variable of the pod.
+# /metrics-token, the backup encryption secret at /backup-encryption and the branding
+# images at /branding when mounted, and every literal environment variable of the pod.
 #
 #   KUBIDM_SERVER_IMAGE  image to test (default ghcr.io/pando85/kubidmd:devel)
 #   CHART                chart directory (default charts/kubidm)
@@ -84,6 +84,12 @@ for values in "${CHART}"/ci/*-values.yaml; do
         echo "configtest-metrics-token" >"${run_dir}/metrics-token/token"
         chmod 0444 "${run_dir}/metrics-token/token"
         args+=(--mount "type=bind,src=${run_dir}/metrics-token,dst=/metrics-token,readonly")
+    fi
+    if mounted /backup-encryption; then
+        mkdir -p "${run_dir}/backup-encryption"
+        echo "configtest backup encryption secret" >"${run_dir}/backup-encryption/secret"
+        chmod 0444 "${run_dir}/backup-encryption/secret"
+        args+=(--mount "type=bind,src=${run_dir}/backup-encryption,dst=/backup-encryption,readonly")
     fi
     if mounted /branding; then
         mkdir -p "${run_dir}/branding"

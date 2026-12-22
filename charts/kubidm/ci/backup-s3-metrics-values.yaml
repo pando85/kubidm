@@ -1,5 +1,5 @@
-# Generated server.toml with every first-class section: S3 backups, the bearer-protected metrics endpoint, LDAP and
-# top-level plus table settings through config.extra.
+# Generated server.toml with every first-class section: encrypted S3 backups, the bearer-protected metrics endpoint
+# behind an Ingress, LDAP and top-level plus table settings through config.extra.
 domain: idm.example.net
 origin: https://idm.example.net:8443
 ldap:
@@ -19,6 +19,11 @@ config:
       storageClass: STANDARD_IA
       credentials:
         existingSecret: kubidm-s3
+    encryption:
+      enabled: true
+      secret:
+        name: kubidm-backup-encryption
+      keyIdentifier: ci-2026
     metrics:
       enabled: true
       tokenSecret:
@@ -28,6 +33,10 @@ config:
 
     [http_client_address_info]
     x-forward-for = ["10.0.0.0/8"]
+ingress:
+  enabled: true
+networkPolicy:
+  enabled: true
 env:
   - name: KANIDM_LOG_LEVEL
     value: info

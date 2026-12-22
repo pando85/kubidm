@@ -1,0 +1,21 @@
+suite: metrics behind the Ingress
+templates:
+  - templates/configmap.yaml
+set:
+  ingress.enabled: true
+  config.onlineBackup.metrics.enabled: true
+tests:
+  - it: accepts metrics with a token
+    set:
+      config.onlineBackup.metrics.tokenSecret.name: metrics
+    asserts:
+      - matchRegex:
+          path: data["server.toml"]
+          pattern: 'metrics_token_file = "/metrics-token/token"\n$'
+  - it: accepts metrics without a token when the operator says so
+    set:
+      config.onlineBackup.metrics.allowUnauthenticatedIngress: true
+    asserts:
+      - matchRegex:
+          path: data["server.toml"]
+          pattern: 'metrics_endpoint = true\n$'
