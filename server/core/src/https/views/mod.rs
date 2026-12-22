@@ -21,6 +21,7 @@ use kubidmd_lib::{
 mod admin;
 mod apps;
 pub(crate) mod band;
+pub(crate) mod consent;
 pub(crate) mod constants;
 mod cookies;
 mod csrf;
@@ -65,6 +66,7 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
     let unguarded_csp_router = Router::new()
         .route("/oauth2/resume", get(oauth2::view_resume_get))
         .route("/oauth2/consent", post(oauth2::view_consent_post))
+        .route("/oauth2/cancel", post(consent::view_cancel_post))
         .route("/oauth2", get(oauth2::view_index_get))
         // The login routes are htmx-free to make them simpler, which means
         // they need manual guarding for direct get requests which can occur

@@ -1,0 +1,4 @@
+<small>(( values.first ))</small>
+(% if let Some((count, more)) = values.more %)
+<details class="k-more"><summary>and (( count )) more</summary><small>(( more ))</small></details>
+(% endif %)

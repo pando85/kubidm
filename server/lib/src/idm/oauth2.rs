@@ -61,6 +61,7 @@ use url::{Host, Origin, Url};
 use utoipa::ToSchema;
 
 mod audit;
+pub mod consent;
 
 const TOKEN_EXCHANGE_SUBJECT_TOKEN_TYPE_ACCESS: &str = OAUTH2_TOKEN_TYPE_ACCESS_TOKEN;
 
@@ -423,18 +424,29 @@ impl AuthoriseReject {
     pub fn build_redirect_uri(&self) -> Url {
         let mut redirect_uri = self.redirect_uri.clone();
 
-        // Always clear query and fragment, regardless of the response mode
-        redirect_uri.set_query(None);
+        // Always clear the fragment per RFC
         redirect_uri.set_fragment(None);
 
-        // We can't set query pairs on fragments, only query.
-        let encoded = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("error", self.error.as_ref())
-            .finish();
+        // Kubidm: return the state, and keep the query of the redirect uri, as when permission
+        // was granted.
+        let mut params = vec![("error", self.error.as_ref())];
+        if let Some(state) = self.state.as_ref() {
+            params.push(("state", state));
+        }
 
         match self.response_mode {
-            SupportedResponseMode::Query => redirect_uri.set_query(Some(&encoded)),
-            SupportedResponseMode::Fragment => redirect_uri.set_fragment(Some(&encoded)),
+            SupportedResponseMode::Query => {
+                redirect_uri.query_pairs_mut().extend_pairs(params);
+            }
+            SupportedResponseMode::Fragment => {
+                redirect_uri.set_query(None);
+
+                // We can't set query pairs on fragments, only query.
+                let encoded = url::form_urlencoded::Serializer::new(String::new())
+                    .extend_pairs(params)
+                    .finish();
+                redirect_uri.set_fragment(Some(&encoded))
+            }
         }
 
         redirect_uri
@@ -5677,7 +5689,7 @@ mod tests {
                 .expect("Unable to process uat")
         };
 
-        let idms_prox_read = idms.proxy_read().await.unwrap();
+        let mut idms_prox_read = idms.proxy_read().await.unwrap();
         let redirect_uri = Url::parse("https://demo.example.com/oauth2/result").unwrap();
 
         let pkce_secret = PkceS256Secret::default();
@@ -5700,6 +5712,25 @@ mod tests {
             .expect("Failed to perform OAuth2 reject");
 
         assert_eq!(reject_success.redirect_uri, redirect_uri);
+
+        // Kubidm: the state is returned, nothing is stored, and the next request asks again.
+        assert_eq!(reject_success.state.as_deref(), Some("123"));
+        assert!(idms_prox_read
+            .qs_read
+            .internal_search_uuid(UUID_TESTPERSON_1)
+            .expect("Failed to read the account")
+            .get_ava_set(Attribute::OAuth2ConsentScopeMap)
+            .is_none());
+        assert!(matches!(
+            good_authorisation_request!(
+                idms_prox_read,
+                &ident,
+                ct,
+                pkce_secret.to_request(),
+                OAUTH2_SCOPE_OPENID.to_string()
+            ),
+            AuthoriseResponse::ConsentRequested { .. }
+        ));
 
         // Too much time past to reject
         let past_ct = Duration::from_secs(TEST_CURRENT_TIME + 301);
