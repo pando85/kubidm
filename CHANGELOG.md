@@ -26,6 +26,23 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   request, the member it adds and that member's recorded nested members. An approver whose account a party manages can't
   decide either, and decisions by a party are ignored. A request that only a party could approve is refused when it is
   created (`AP0001ApprovalQuorumUnreachable`)
+- A node drained for maintenance refuses changes with HTTP 503 and `MT0001NodeInMaintenance`, and an overloaded one
+  answers HTTP 503. Both were HTTP 500, and the first one `InvalidState`
+- `kubidmd domain rename`, `database reindex` and every `db-scan` command exit 1 when they fail. Some failures exited 0
+
+### Fixed
+
+- IPv4 clients of a dual-stack listener are seen with their IPv4 address, not `::ffff:a.b.c.d`: the source networks of a
+  sign-in policy now match them, and audit events show the same address for HTTPS and LDAP
+- Outbound SCIM: responses over 64 MiB are refused, and a run over one slow target is cut short after 10 minutes so that
+  the other targets are served
+- Audit: a full queue is logged once a minute with the number of dropped events, not once per event; at most 8 MiB of an
+  Elasticsearch bulk response is read
+- The trace logs of attribute values redact OAuth2 client secrets and SCIM bearer tokens
+- `kubidmd database verify` reports an entry that can not be loaded with its UUID, name and attribute (`EntryCorrupt`)
+  instead of `Unknown`
+- Replication: a node no longer stays in `refresh_required` when a peer that asked for a refresh turns out to be in
+  another domain
 
 ## [v1.13.0-rc.1] - 2026-12-20
 
