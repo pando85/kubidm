@@ -1,0 +1,8 @@
+(%- let site = crate::https::branding::site() -%)
+(%- if site.has_links() -%)
+<ul class="k-foot-links">
+	(% if let Some(url) = &site.support_url %)<li><a href="(( url ))">Support</a></li>(% endif %)
+	(% if let Some(url) = &site.privacy_url %)<li><a href="(( url ))">Privacy</a></li>(% endif %)
+	(% if let Some(url) = &site.terms_url %)<li><a href="(( url ))">Terms</a></li>(% endif %)
+</ul>
+(%- endif -%)

@@ -1,8 +1,14 @@
 use super::{apidocs::response_schema::DefaultApiResponse, errors::WebError, ServerState};
-use crate::https::extractors::{DomainInfo, VerifiedClientInformation};
+use crate::https::{
+    branding::IMAGE_CSP,
+    extractors::{DomainInfo, VerifiedClientInformation},
+};
 use axum::{
     extract::State,
-    http::{header::CONTENT_TYPE, StatusCode},
+    http::{
+        header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE},
+        StatusCode,
+    },
     response::{IntoResponse, Response},
     Json,
 };
@@ -13,7 +19,10 @@ pub(crate) async fn image_get(DomainInfo(domain_info): DomainInfo) -> Response {
     match domain_info.image() {
         Some(image) => (
             StatusCode::OK,
-            [(CONTENT_TYPE, image.filetype.as_content_type_str())],
+            [
+                (CONTENT_TYPE, image.filetype.as_content_type_str()),
+                (CONTENT_SECURITY_POLICY, IMAGE_CSP),
+            ],
             image.contents.clone(),
         )
             .into_response(),

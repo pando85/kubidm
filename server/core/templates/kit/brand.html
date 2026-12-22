@@ -1,1 +1,7 @@
-<span class="k-plate"><img src="(( band.brand.logo ))" alt=""></span><span class="k-brand-name">(( band.brand.name ))</span>
+<span class="k-plate(% if brand.logo_is_wide %) is-wide(% endif %)">
+	(%- if let Some(dark) = &brand.logo_dark -%)
+	<img src="(( brand.logo ))" alt="" class="k-logo-light"><img src="(( dark ))" alt="" class="k-logo-dark">
+	(%- else -%)
+	<img src="(( brand.logo ))" alt="">
+	(%- endif -%)
+</span><span class="k-brand-name">(( brand.name ))</span>

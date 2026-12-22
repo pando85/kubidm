@@ -1,8 +1,9 @@
+(%- let site = crate::https::branding::site() -%)
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en"(% if let Some(mode) = site.color_mode.forced() %) data-bs-theme="(( mode ))" data-k-color-mode="(( mode ))"(% endif %)>
 	<head>
 		<meta charset="utf-8" />
-		<meta name="theme-color" content="white" />
+		(% if site.theme_colors.is_none() %)<meta name="theme-color" content="white" />(% endif %)
 		<meta name="viewport" content="width=device-width" />
 		<!-- https://htmx.org/docs/#response-handling -->
 		<meta name="htmx-config" content='{
@@ -13,7 +14,7 @@
 		}'
 	    />
 
-		<title>(% block title %)(( title )) - Kubidm(% endblock %)</title>
+		<title>(% block title %)(( title )) - (( crate::https::branding::site().name ))(% endblock %)</title>
 
 		(% include "base_icons.html" %)
 
@@ -35,6 +36,7 @@
 			href="/pkg/style.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
 		<link rel="stylesheet"
 			href="/pkg/theme.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
+		(% if let Some(stylesheet) = &site.stylesheet %)<link rel="stylesheet" href="(( stylesheet ))" />(% endif %)
 		<link rel="stylesheet"
 			href="/pkg/override.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
 
@@ -46,6 +48,7 @@
 		(% block footer %)
 		<footer class="footer mt-auto py-3 bg-body-tertiary text-end">
 			<div class="container">
+				(% include "kit/foot_links.html" %)
 				<span title="Kubidm ((crate::KUBIDM_PKG_VERSION))" class="text-muted">Powered by <a
 						href="https://github.com/pando85/kubidm">Kubidm</a></span>
 			</div>

@@ -49,6 +49,7 @@ futures-util = { workspace = true }
 haproxy-protocol = { workspace = true, features = ["tokio"] }
 hyper = { workspace = true }
 hyper-util = { workspace = true }
+image = { workspace = true }
 kubidm_proto = { workspace = true }
 kubidm_utils_users = { workspace = true }
 kubidmd_lib = { workspace = true }

@@ -4695,6 +4695,7 @@ dependencies = [
  "hex",
  "hyper",
  "hyper-util",
+ "image",
  "kubidm_build_profiles",
  "kubidm_lib_crypto",
  "kubidm_lib_file_permissions",

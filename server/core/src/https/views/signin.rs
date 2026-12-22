@@ -8,6 +8,7 @@ use super::{
 use axum_extra::extract::cookie::CookieJar;
 use kubidm_proto::{internal::COOKIE_OAUTH2_REQ, v1::AuthMech};
 use kubidmd_lib::prelude::ClientAuthInfo;
+use std::borrow::Cow;
 
 /// What a step asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,8 +139,9 @@ fn short_name(spn: &str) -> &str {
     spn.split_once('@').map_or(spn, |(name, _)| name)
 }
 
-/// The sentence of the page that asks for the username. A heading that an operator sets goes here,
-/// in place of the last one; a notice goes into `templates/login.html`, above the form.
+/// The sentence of the page that asks for the username. The heading of the branding settings
+/// takes the place of the last one, but never of the name of a waiting application: people need to
+/// see where they are going. The notice of the settings is in `templates/login.html`.
 fn greeting(display_ctx: &LoginDisplayCtx) -> Band {
     let band = Band::new(&display_ctx.domain_info);
     match &display_ctx.oauth2 {
@@ -147,7 +149,10 @@ fn greeting(display_ctx: &LoginDisplayCtx) -> Band {
         Some(oauth2) => band
             .text("Sign in to continue to ")
             .app(oauth2.client_name.clone(), None),
-        None => band.text("Sign in to continue"),
+        None => {
+            let heading = band.brand.login_heading.clone();
+            band.text(heading.map_or("Sign in to continue".into(), Cow::Owned))
+        }
     }
 }
 

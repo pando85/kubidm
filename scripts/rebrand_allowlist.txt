@@ -64,6 +64,9 @@ kanidm[-_]hsm[-_]crypto
 ^README\.md$	upstream Kanidm project
 ^README\.md$	maintaining Kanidm
 ^README\.md$	\[Kanidm LDAP bindings\]
+# The resource kind of the external Kaniop operator.
+^book/src/customising\.md$	(`Kanidm` resource|kind: Kanidm)
+
 # Design note comparing against upstream and the external Kaniop operator.
 ^book/src/developers/designs/node_drain_replication_fences_maintenance\.md$	Upstream Kanidm
 ^book/src/developers/designs/node_drain_replication_fences_maintenance\.md$	inherits Kanidm's

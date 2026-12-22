@@ -151,3 +151,11 @@ schedule = "00 22 * * *"
 #   at the beginning and the year at the end)
 #   Number of backups to keep (default 7)
 # versions = 7
+
+#   The name, logo, colours and links of the web interface.
+#   See https://pando85.github.io/kubidm/master/customising.html#branding
+# [branding]
+# display_name = "Example ID"
+# logo = "/branding/logo.svg"
+# primary_color = "#0a5c36"
+# support_url = "https://help.example.com"
