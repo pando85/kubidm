@@ -165,6 +165,7 @@ pub(crate) fn get_js_files(role: ServerRole) -> Result<Vec<JavaScriptFile>, ()> 
             "csrf.js",
             "pkhtml.js",
             "style.js",
+            "theme.js",
         ];
 
         for filepath in filelist {
