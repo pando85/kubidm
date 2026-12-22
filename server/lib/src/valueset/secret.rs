@@ -4,10 +4,20 @@ use crate::{
     valueset::{DbValueSetV2, ScimResolveStatus, ValueSet},
 };
 use smolset::SmolSet;
+use std::fmt;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ValueSetSecret {
     set: SmolSet<[String; 1]>,
+}
+
+// Value sets are written to the logs at trace level, the secrets must not be.
+impl fmt::Debug for ValueSetSecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ValueSetSecret")
+            .field("len", &self.set.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ValueSetSecret {
@@ -41,7 +51,7 @@ impl ValueSetSecret {
 impl ValueSetT for ValueSetSecret {
     fn insert_checked(&mut self, value: Value) -> Result<bool, OperationError> {
         match value {
-            Value::SecretValue(u) => Ok(self.set.insert(u)),
+            Value::SecretValue(u) => Ok(self.set.insert(u.into_inner())),
             _ => {
                 debug_assert!(false);
                 Err(OperationError::InvalidValueState)
@@ -110,7 +120,12 @@ impl ValueSetT for ValueSetSecret {
     }
 
     fn to_value_iter(&self) -> Box<dyn Iterator<Item = Value> + '_> {
-        Box::new(self.set.iter().cloned().map(Value::SecretValue))
+        Box::new(
+            self.set
+                .iter()
+                .cloned()
+                .map(|secret| Value::SecretValue(secret.into())),
+        )
     }
 
     fn equal(&self, other: &ValueSet) -> bool {
@@ -153,5 +168,28 @@ mod tests {
         let vs: ValueSet = ValueSetSecret::new("super secret special awesome value".to_string());
 
         assert!(vs.to_scim_value().is_none());
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::ValueSetSecret;
+    use crate::{prelude::*, valueset::ValueSet};
+
+    #[test]
+    fn debug_output_has_no_secret() {
+        const SECRET: &str = "correct-horse-battery";
+        let value = Value::new_secret_str(SECRET);
+        assert_eq!(value.get_secret_str(), Some(SECRET));
+        let value_set: ValueSet = ValueSetSecret::new(SECRET.to_string());
+        for output in [
+            format!("{value:?}"),
+            format!("{value:#?}"),
+            format!("{value_set:?}"),
+            format!("{:?}", value_set.to_value_iter().collect::<Vec<_>>()),
+        ] {
+            assert!(output.contains("Secret"), "{output}");
+            assert!(!output.contains(SECRET), "{output}");
+        }
     }
 }

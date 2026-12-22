@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 
 use super::config::{AuditConfig, AuditJsonConfig, AuditWebhookConfig, WebhookFormat};
 use super::metrics::{AuditDispatchMetrics, SinkCounters};
-use super::webhook::{encode_batch, QueuedEvent, WebhookSink};
+use super::webhook::{encode_batch, QueuedEvent, WebhookSink, MAX_BULK_RESPONSE_BYTES};
 use super::{AuditDispatcher, SINK_JSON, SINK_WEBHOOK};
 
 fn event(event_type: AuditEventType, outcome: AuditOutcome) -> QueuedEvent {
@@ -269,6 +269,41 @@ async fn webhook_gives_up_after_bounded_retries() {
     }
     assert_eq!(counters.failed_total(), 1);
     assert_eq!(counters.emitted_total(), 0);
+}
+
+/// Send one event to a bulk endpoint that answers `response`, and return the counters.
+async fn bulk_delivery(response: String) -> Arc<SinkCounters> {
+    let app = Router::new().route("/_bulk", post(move || async move { response }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let mut config =
+        AuditWebhookConfig::new(url::Url::parse(&format!("http://{addr}/_bulk")).expect("url"));
+    config.format = WebhookFormat::ElasticBulk;
+    config.flush_interval_ms = 10;
+    let counters = Arc::new(SinkCounters::default());
+    let mut sink = WebhookSink::start(&config, None, counters.clone()).expect("start");
+    sink.send(&event(AuditEventType::AuthFailed, AuditOutcome::Failure));
+    if let Some(task) = sink.shutdown() {
+        task.await.expect("join");
+    }
+    counters
+}
+
+#[tokio::test]
+async fn bulk_responses_are_checked_up_to_a_limit() {
+    let counters = bulk_delivery(r#"{"errors":false}"#.to_string()).await;
+    assert_eq!((counters.emitted_total(), counters.failed_total()), (1, 0));
+    let counters = bulk_delivery(r#"{"errors":true}"#.to_string()).await;
+    assert_eq!((counters.emitted_total(), counters.failed_total()), (0, 1));
+    // Not read to the end: the request itself succeeded.
+    let padding = " ".repeat(MAX_BULK_RESPONSE_BYTES);
+    let counters = bulk_delivery(format!(r#"{padding}{{"errors":true}}"#)).await;
+    assert_eq!((counters.emitted_total(), counters.failed_total()), (1, 0));
 }
 
 #[tokio::test]

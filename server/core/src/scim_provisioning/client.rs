@@ -10,6 +10,7 @@ use serde::Serialize;
 use url::Url;
 use uuid::Uuid;
 
+use crate::utils::{read_capped_body, ReadCappedBodyError};
 use kubidm_proto::scim_v1::provisioning::{
     ScimErrorResponse, ScimGroupResource, ScimListResponse, ScimPatchRequest, ScimUserResource,
 };
@@ -17,11 +18,18 @@ use kubidm_proto::scim_v1::SCIM_CONTENT_TYPE;
 use kubidmd_lib::server::scim_provisioning::ScimBearerToken;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest a request may take, its response included.
+pub(crate) const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
+/// The largest response accepted, after decompression: a page of large groups fits.
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+/// The largest error response parsed for its detail.
+const MAX_ERROR_RESPONSE_BYTES: usize = 64 * 1024;
 /// Resources asked for per page when listing.
 const PAGE_SIZE: u64 = 100;
 /// The most resources listed of one type, to bound the memory a target can take.
 const MAX_LISTED: usize = 1_000_000;
+/// The most pages read of one listing. A target may return pages smaller than asked for.
+const MAX_PAGES: usize = 10_000;
 /// The most of an error response kept in a status message.
 const MAX_ERROR_DETAIL: usize = 256;
 
@@ -92,6 +100,7 @@ pub(crate) struct ScimClient {
     http: reqwest::Client,
     base: Url,
     authorization: HeaderValue,
+    max_response_bytes: usize,
 }
 
 impl ScimClient {
@@ -141,6 +150,7 @@ impl ScimClient {
             http,
             base,
             authorization,
+            max_response_bytes: MAX_RESPONSE_BYTES,
         })
     }
 
@@ -191,7 +201,10 @@ impl ScimClient {
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.trim().parse::<u64>().ok())
                 .map(Duration::from_secs);
-            let body = response.bytes().await.unwrap_or_default();
+            // Without a readable detail, the status says enough.
+            let body = read_capped_body(response, MAX_ERROR_RESPONSE_BYTES)
+                .await
+                .unwrap_or_default();
             let message = serde_json::from_slice::<ScimErrorResponse>(&body)
                 .ok()
                 .and_then(|error| error.detail)
@@ -211,10 +224,17 @@ impl ScimClient {
         if status == StatusCode::NO_CONTENT {
             return Ok(None);
         }
-        let body = response
-            .bytes()
+        let body = read_capped_body(response, self.max_response_bytes)
             .await
-            .map_err(|err| ScimClientError::local(format!("unable to read the response: {err}")))?;
+            .map_err(|err| match err {
+                ReadCappedBodyError::TooLarge => ScimClientError::local(format!(
+                    "the response is larger than {} bytes",
+                    self.max_response_bytes
+                )),
+                ReadCappedBodyError::Transport(err) => {
+                    ScimClientError::local(format!("unable to read the response: {err}"))
+                }
+            })?;
         if body.is_empty() {
             return Ok(None);
         }
@@ -230,7 +250,7 @@ impl ScimClient {
     ) -> Result<Vec<R>, ScimClientError> {
         let mut resources = Vec::new();
         let mut start_index: u64 = 1;
-        loop {
+        for _ in 0..MAX_PAGES {
             let mut url = self.url(kind, None)?;
             url.query_pairs_mut()
                 .append_pair("startIndex", &start_index.to_string())
@@ -249,6 +269,9 @@ impl ScimClient {
                 return Err(ScimClientError::local("too many resources"));
             }
         }
+        Err(ScimClientError::local(format!(
+            "the listing has more than {MAX_PAGES} pages"
+        )))
     }
 
     /// The `id` of the resource of `kind` whose `externalId` is `uuid`, if any.
@@ -346,6 +369,57 @@ mod tests {
 
     fn token() -> ScimBearerToken {
         ScimBearerToken::new("tok".to_string())
+    }
+
+    /// A target that answers every request with `status` and `body`.
+    async fn target(status: u16, body: String) -> Url {
+        let status = axum::http::StatusCode::from_u16(status).expect("status");
+        let app = axum::Router::new().fallback(move || async move { (status, body) });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Url::parse(&format!("http://{addr}/scim/v2")).expect("url")
+    }
+
+    #[tokio::test]
+    async fn oversized_responses_are_refused() {
+        let page = r#"{"totalResults":0,"Resources":[]}"#;
+        let url = target(200, page.to_string()).await;
+        let mut client = ScimClient::new(&url, &token()).expect("client");
+        client.max_response_bytes = page.len();
+        assert_eq!(client.list_users().await.expect("list").len(), 0);
+
+        client.max_response_bytes = page.len() - 1;
+        let err = client.list_users().await.expect_err("too large");
+        assert_eq!(err.status, None);
+        assert!(err.message.contains("larger than"), "{err}");
+    }
+
+    /// A target whose listing never ends is given up.
+    #[tokio::test]
+    async fn endless_listings_are_refused() {
+        let page = r#"{"totalResults":9999999,"Resources":[{}]}"#;
+        let url = target(200, page.to_string()).await;
+        let client = ScimClient::new(&url, &token()).expect("client");
+        let err = client
+            .list::<serde_json::Value>(ScimResourceType::Users)
+            .await
+            .expect_err("endless");
+        assert!(err.message.contains("pages"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn oversized_error_details_are_ignored() {
+        let detail = "x".repeat(MAX_ERROR_RESPONSE_BYTES);
+        let url = target(400, format!(r#"{{"detail":"{detail}"}}"#)).await;
+        let client = ScimClient::new(&url, &token()).expect("client");
+        let err = client.list_users().await.expect_err("refused");
+        assert_eq!(err.status, Some(400));
+        assert_eq!(err.message, "Bad Request");
     }
 
     #[test]

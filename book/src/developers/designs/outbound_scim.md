@@ -209,7 +209,13 @@ the time memberships are patched, whatever the nesting.
   request bodies are never logged.
 - **Transport.** Plain `http` URLs are refused except for loopback hosts, as for OAuth2 client requests; redirects are
   not followed; no proxy is used for loopback; connections time out after 10 s and requests after 30 s. Lists are read
-  100 resources a page.
+  100 resources a page, and a response larger than 64 MiB is refused.
+- **Slow targets.** Targets are served one after the other, so the operations of a run stop after 10 minutes: none is
+  started with less than a request timeout left, and one that was started is not cut short. The run is reported as
+  failed, and the next one follows without backoff once the other targets had their turn. It goes on from the recorded
+  snapshot, without listing the target again. The listing of a full reconcile is not part of the 10 minutes, as it would
+  have to start over: it is bounded by the request timeout, 10 000 pages and 1 000 000 resources of each type. The other
+  targets wait while a slow target is listed.
 - **Removing a target.** Deleting a target entry, or disabling it, stops the pushes; it does not deprovision what was
   sent. The engine forgets the state of a deleted target.
 

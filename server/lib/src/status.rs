@@ -571,6 +571,12 @@ impl ReplicationStateTracker {
             if let Some(peer) = tracking.peers.get_mut(peer_url) {
                 peer.connected = true;
                 peer.foreign_domain = peer_is_foreign;
+                if peer_is_foreign {
+                    // The peer may have asked for a refresh just before, while this node was
+                    // refreshed from another one. Nothing will refresh from a foreign peer,
+                    // so nothing else would ever clear its request.
+                    peer.refresh_required = false;
+                }
             }
             !peer_is_foreign
         })
@@ -1376,6 +1382,32 @@ mod tests {
             &tracker,
             T0 + 21,
             ReplicationState::Healthy,
+            ServingReadiness::Ready,
+        );
+    }
+
+    #[test]
+    fn test_domain_mismatch_clears_the_refresh_request_of_a_foreign_peer() {
+        // A fresh replica: both peers are out of its domain. While it is refreshed from
+        // peer 1, the answer of peer 2 is still being handled.
+        let tracker = replicated(&[PEER_1, PEER_2], false);
+        assert!(tracker.notify_replication_domain_mismatch(PEER_2, T0 + 1));
+        tracker.notify_replication_refresh_started();
+        tracker.notify_replication_refresh_success(PEER_1, T0 + 2);
+        tracker.notify_replication_refresh_required(PEER_2);
+        assert_state(
+            &tracker,
+            T0 + 2,
+            ReplicationState::RefreshRequired,
+            ServingReadiness::NotReady,
+        );
+
+        // The next answer shows that peer 2 is the one out of the domain.
+        assert!(!tracker.notify_replication_domain_mismatch(PEER_2, T0 + 3));
+        assert_state(
+            &tracker,
+            T0 + 3,
+            ReplicationState::Degraded,
             ServingReadiness::Ready,
         );
     }

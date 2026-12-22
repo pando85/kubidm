@@ -4,12 +4,71 @@
 use super::AuditEvent;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, error::TrySendError};
 use uuid::Uuid;
 
 /// How many events may wait for the dispatcher. When it is full, new events are dropped
 /// and counted in [`AuditMetrics::queue_dropped`], the request is never slowed down.
 pub const AUDIT_QUEUE_CAPACITY: usize = 16 * 1024;
+
+/// A full queue is reported in the log at most this often: a flood of events must not turn
+/// into a flood of log lines.
+const DROP_WARNING_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Decides when the events dropped by a full queue are reported. Never blocks.
+#[derive(Debug)]
+pub(super) struct DropWarnings {
+    start: Instant,
+    /// The time of the next warning, in milliseconds after `start`.
+    next_ms: AtomicU64,
+    /// The events dropped since the last warning.
+    unreported: AtomicU64,
+}
+
+impl DropWarnings {
+    pub(super) fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            next_ms: AtomicU64::new(0),
+            unreported: AtomicU64::new(0),
+        }
+    }
+
+    /// Count a dropped event, `elapsed` after the start. When a warning is due, returns the
+    /// events dropped since the last one, this one included.
+    pub(super) fn dropped(&self, elapsed: Duration) -> Option<u64> {
+        self.unreported.fetch_add(1, Ordering::Relaxed);
+        self.due(elapsed)
+    }
+
+    /// Whether dropped events were not reported yet.
+    pub(super) fn pending(&self) -> bool {
+        self.unreported.load(Ordering::Relaxed) > 0
+    }
+
+    /// The events dropped since the last warning, when there are any and a warning is due.
+    pub(super) fn due(&self, elapsed: Duration) -> Option<u64> {
+        if !self.pending() {
+            return None;
+        }
+        let now_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
+        let next_ms = self.next_ms.load(Ordering::Relaxed);
+        let interval_ms = u64::try_from(DROP_WARNING_INTERVAL.as_millis()).unwrap_or(u64::MAX);
+        // Of the threads that find a warning due, one gets to write it.
+        (now_ms >= next_ms
+            && self
+                .next_ms
+                .compare_exchange(
+                    next_ms,
+                    now_ms.saturating_add(interval_ms),
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                )
+                .is_ok())
+        .then(|| self.unreported.swap(0, Ordering::Relaxed))
+    }
+}
 
 /// The counters of the emitting side of the audit stream.
 #[derive(Debug, Default)]
@@ -36,6 +95,7 @@ pub struct AuditSender {
     tx: mpsc::Sender<AuditEvent>,
     node_id: Option<Uuid>,
     metrics: Arc<AuditMetrics>,
+    drop_warnings: Arc<DropWarnings>,
 }
 
 /// Receives the events of an [`AuditSender`].
@@ -55,6 +115,7 @@ impl AuditSender {
                 tx,
                 node_id,
                 metrics: metrics.clone(),
+                drop_warnings: Arc::new(DropWarnings::new()),
             },
             AuditReceiver { rx, metrics },
         )
@@ -69,10 +130,27 @@ impl AuditSender {
         match self.tx.try_send(event) {
             Ok(()) => {
                 self.metrics.queued.fetch_add(1, Ordering::Relaxed);
+                // The queue has room again: report the last drops, which no other drop will.
+                if self.drop_warnings.pending() {
+                    let elapsed = self.drop_warnings.start.elapsed();
+                    if let Some(dropped) = self.drop_warnings.due(elapsed) {
+                        warn!(
+                            dropped,
+                            "audit queue was full, events dropped since the last warning"
+                        );
+                    }
+                }
             }
             Err(TrySendError::Full(event)) => {
                 self.metrics.queue_dropped.fetch_add(1, Ordering::Relaxed);
-                warn!(event_type = %event.event_type, "audit queue is full, event dropped");
+                let elapsed = self.drop_warnings.start.elapsed();
+                if let Some(dropped) = self.drop_warnings.dropped(elapsed) {
+                    warn!(
+                        dropped,
+                        event_type = %event.event_type,
+                        "audit queue is full, events dropped since the last warning"
+                    );
+                }
             }
             Err(TrySendError::Closed(event)) => {
                 self.metrics.queue_dropped.fetch_add(1, Ordering::Relaxed);

@@ -141,6 +141,12 @@ impl IntoResponse for WebError {
                         (StatusCode::BAD_REQUEST, None)
                     }
                     OperationError::DG0006DelegationAlreadyExists => (StatusCode::CONFLICT, None),
+                    // Kubidm: nothing is wrong with the request, this node can not serve it
+                    // now: it is drained for maintenance, or too busy to start a transaction.
+                    OperationError::MT0001NodeInMaintenance
+                    | OperationError::DatabaseLockAcquisitionTimeout => {
+                        (StatusCode::SERVICE_UNAVAILABLE, None)
+                    }
                     _ => (StatusCode::INTERNAL_SERVER_ERROR, None),
                 };
 
@@ -166,6 +172,20 @@ mod tests {
             WebError::OperationError(OperationError::AttributeUniqueness(vec![Attribute::Uuid]));
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn test_unavailable_error_responses() {
+        use super::*;
+        use axum::response::IntoResponse;
+
+        for err in [
+            OperationError::MT0001NodeInMaintenance,
+            OperationError::DatabaseLockAcquisitionTimeout,
+        ] {
+            let response = WebError::OperationError(err).into_response();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        }
     }
 
     #[test]

@@ -42,6 +42,15 @@ pub enum ConsistencyError {
     SchemaUuidNotUnique(Uuid),
     QueryServerSearchFailure,
     EntryUuidCorrupt(u64),
+    /// Kubidm: a stored entry can not be loaded. The row id changes with a restore, the uuid
+    /// and name do not; they are given when they could be read from the raw entry.
+    EntryCorrupt {
+        entry_id: u64,
+        entry_uuid: Option<Uuid>,
+        entry_name: Option<String>,
+        /// The attribute at fault and the kind of error, never a value.
+        reason: String,
+    },
     UuidIndexCorrupt(String),
     UuidNotUnique(String),
     RefintNotUpheld {
@@ -201,6 +210,10 @@ pub enum OperationError {
     DG0009DelegationEntryManaged,
     DG0010DelegationDynamicGroup,
     DG0011DelegationNotRevivable,
+
+    // Kubidm Maintenance Errors
+    // The node is drained for maintenance and refuses writes.
+    MT0001NodeInMaintenance,
 
     // Credential Update Errors
     CU0001WebauthnAttestationNotTrusted,
@@ -659,6 +672,7 @@ impl OperationError {
             Self::DG0009DelegationEntryManaged => Some("The receiver group or the scope group of a delegation, or a group nested in them, has or would get an entry manager that is not high privilege: entry managers of these groups bypass the delegation scope, remove the entry manager or revoke the delegation first".into()),
             Self::DG0011DelegationNotRevivable => Some("A revoked delegation can not be revived from the recycle bin, grant it again".into()),
             Self::DG0010DelegationDynamicGroup => Some("A delegation receiver or scope can not be a dynamic group, nor have one nested in it".into()),
+            Self::MT0001NodeInMaintenance => Some("This server is in maintenance and does not accept changes. Try again later, or use another server.".into()),
             Self::LD0001AnonymousNotAllowed => Some("Anonymous is not allowed to access LDAP with this method.".into()),
             Self::MG0001InvalidReMigrationLevel => None,
             Self::MG0002RaiseDomainLevelExceedsMaximum => None,
