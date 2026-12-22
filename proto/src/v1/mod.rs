@@ -16,10 +16,11 @@ mod auth;
 mod delegation;
 mod message;
 // Kubidm: time-bounded group membership.
+mod access_review;
 mod time_bounded;
 mod unix;
 
-pub use self::{auth::*, delegation::*, message::*, time_bounded::*, unix::*};
+pub use self::{access_review::*, auth::*, delegation::*, message::*, time_bounded::*, unix::*};
 
 /// The type of Account in use.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, ToSchema)]

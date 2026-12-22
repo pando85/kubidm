@@ -175,8 +175,12 @@ pub const KUBIDM_EXTENSION_LEVEL_4: KubidmExtensionLevel = 4;
 /// member of `idm_high_privilege`) and the access control profile that lets it manage them.
 pub const KUBIDM_EXTENSION_LEVEL_5: KubidmExtensionLevel = 5;
 
+/// Access reviews (`server::access_review`): installs `idm_access_review_admins`, a member of
+/// `idm_high_privilege`. Their schema is in memory.
+pub const KUBIDM_EXTENSION_LEVEL_6: KubidmExtensionLevel = 6;
+
 /// The extension level this build migrates databases to.
-pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_5;
+pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_6;
 
 // The minimum supported domain functional level (for replication)
 pub const DOMAIN_MINIMUM_REPLICATION_LEVEL: DomainVersion = DOMAIN_TGT_LEVEL;

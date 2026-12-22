@@ -1138,6 +1138,15 @@ impl CoreHandle {
             .await
     }
 
+    /// Kubidm: close and start the access review runs due at `ct`, as the interval task does.
+    /// This exists so tests can drive them without waiting for the interval.
+    #[doc(hidden)]
+    pub async fn access_review_sweep_at(&self, ct: Duration) -> Result<usize, OperationError> {
+        self.server_write_ref
+            .handle_access_review_sweep_at(ct)
+            .await
+    }
+
     /// Release the lock the WAL archiver holds on its WAL directory, as the operating system
     /// does when the process dies. This exists so tests can simulate a crash by leaking a
     /// running server and then run `recover`, or start another server, on its WAL directory.

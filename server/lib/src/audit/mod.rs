@@ -125,6 +125,9 @@ audit_event_types! {
     // Approval and delegation.
     /// An approval workflow action. `details.action` names it.
     ApprovalAction => "approval.action",
+    /// An access review was defined or deleted, or a run of one started, was decided on,
+    /// closed, applied or cancelled. `details.action` names it.
+    AccessReviewAction => "access_review.action",
     /// A delegation was granted.
     DelegationGranted => "delegation.granted",
     /// A delegation was revoked.

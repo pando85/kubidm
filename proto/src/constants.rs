@@ -276,6 +276,14 @@ pub const ATTR_APPROVAL_EXPIRES: &str = "approval_expires";
 pub const ATTR_APPROVAL_OPERATION_DETAILS: &str = "approval_operation_details";
 pub const ATTR_APPROVAL_QUORUM_SNAPSHOT: &str = "approval_quorum_snapshot";
 pub const ATTR_APPROVAL_RECORD_REQUEST: &str = "approval_record_request";
+// Kubidm: access reviews.
+pub const ATTR_ACCESS_REVIEW_CONFIG: &str = "access_review_config";
+pub const ATTR_ACCESS_REVIEW_NEXT: &str = "access_review_next";
+pub const ATTR_ACCESS_REVIEW_LEAD: &str = "access_review_lead";
+pub const ATTR_ACCESS_REVIEW_PARENT: &str = "access_review_parent";
+pub const ATTR_ACCESS_REVIEW_SNAPSHOT: &str = "access_review_snapshot";
+pub const ATTR_ACCESS_REVIEW_RESULT: &str = "access_review_result";
+pub const ATTR_ACCESS_REVIEW_RECORD: &str = "access_review_record";
 /// Kubidm: the level of the fork extension migrations applied to this database.
 pub const ATTR_KUBIDM_EXTENSION_LEVEL: &str = "kubidm_extension_level";
 // Kubidm: outbound SCIM provisioning targets.
@@ -470,6 +478,11 @@ pub const ENTRYCLASS_KEY_OBJECT_INTERNAL: &str = "key_object_internal";
 pub const ENTRYCLASS_APPROVAL_POLICY: &str = "approval_policy";
 pub const ENTRYCLASS_APPROVAL_REQUEST: &str = "approval_request";
 pub const ENTRYCLASS_APPROVAL_DECISION_RECORD: &str = "approval_decision_record";
+/// Kubidm: the definition of an access review, one run of it, and one submission of decisions.
+pub const ENTRYCLASS_ACCESS_REVIEW: &str = "access_review";
+pub const ENTRYCLASS_ACCESS_REVIEW_RUN: &str = "access_review_run";
+pub const ENTRYCLASS_ACCESS_REVIEW_DECISION: &str = "access_review_decision";
+pub const ENTRYCLASS_ACCESS_REVIEW_CHANGE: &str = "access_review_change";
 pub const ENTRYCLASS_KUBIDM_EXTENSION_INFO: &str = "kubidm_extension_info";
 /// Kubidm: an outbound SCIM provisioning target.
 pub const ENTRYCLASS_SCIM_PROVISIONING_TARGET: &str = "scim_provisioning_target";

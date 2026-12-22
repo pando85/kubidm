@@ -64,6 +64,7 @@ mod oauth2;
 mod oauth2_client_http;
 pub(crate) mod trace;
 mod v1;
+mod v1_access_review;
 mod v1_domain;
 mod v1_oauth2;
 mod v1_oauth2_federation;

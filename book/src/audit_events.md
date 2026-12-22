@@ -151,6 +151,7 @@ sink's data accordingly.
 | `access.denied`               | Access control refused a create, modify or delete. `details.action`                                                                       |
 | `policy.decision`             | A sign-in policy decided on an authentication                                                                                             |
 | `approval.action`             | An approval policy or request changed. `details.action`, `details.policy`                                                                 |
+| `access_review.action`        | An [access review](access_control/access_reviews.md) was defined, decided on or closed. `details.action`, `policy` (its name)             |
 | `delegation.granted`          | A delegated administration grant was created                                                                                              |
 | `delegation.revoked`          | A delegated administration grant was removed                                                                                              |
 | `grant.scheduled`             | A time-bounded group membership was granted from a future time                                                                            |

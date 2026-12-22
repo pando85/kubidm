@@ -2008,6 +2008,101 @@ pub enum ApprovalOpt {
 }
 
 #[derive(Debug, Args, Clone)]
+pub struct AccessReviewCreateOpt {
+    /// The name of the review
+    #[clap(name = "name")]
+    pub name: String,
+    /// The group (name, spn or uuid) whose members are reviewed
+    #[clap(long)]
+    pub group: String,
+    /// A reviewer (name, spn or uuid): a person, or a group whose members review. Repeat for more
+    #[clap(long = "reviewer", required = true)]
+    pub reviewers: Vec<String>,
+    /// How many days reviewers have to decide
+    #[clap(long, default_value_t = 14, value_parser = clap::value_parser!(u32).range(1..=366))]
+    pub duration_days: u32,
+    /// Start a new run this many days after the previous one started. Runs once if not set
+    #[clap(long, value_parser = clap::value_parser!(u32).range(2..=732))]
+    pub repeat_days: Option<u32>,
+    /// When the first run starts (RFC 3339, e.g. 2027-01-01T09:00:00Z). Starts now if not set
+    #[clap(long)]
+    pub start: Option<String>,
+    /// What happens to members nobody decided on by the deadline
+    #[clap(long, value_parser = ["keep", "remove"], default_value = "keep")]
+    pub undecided: String,
+    #[clap(long)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct AccessReviewNamedOpt {
+    /// The name or uuid of the review
+    #[clap(name = "name")]
+    pub name: String,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct AccessReviewRunNamedOpt {
+    /// The uuid of the run
+    #[clap(name = "run")]
+    pub run: uuid::Uuid,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct AccessReviewDecideOpt {
+    /// The uuid of the run
+    #[clap(name = "run")]
+    pub run: uuid::Uuid,
+    /// The members (name, spn or uuid) to decide on
+    #[clap(name = "members", required = true)]
+    pub members: Vec<String>,
+    /// Why, recorded with the decision
+    #[clap(long)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Subcommand, Clone)]
+pub enum AccessReviewRunOpt {
+    /// List the runs you review. Review administrators see every run
+    #[clap(name = "list")]
+    List,
+    /// Show the members of a run, with the decisions and the outcome
+    #[clap(name = "get")]
+    Get(AccessReviewRunNamedOpt),
+    /// Decide that members stay in the group
+    #[clap(name = "keep")]
+    Keep(AccessReviewDecideOpt),
+    /// Decide that members are removed from the group. They are removed after the deadline
+    #[clap(name = "remove")]
+    Remove(AccessReviewDecideOpt),
+    /// Cancel an open run. No member is removed
+    #[clap(name = "cancel")]
+    Cancel(AccessReviewRunNamedOpt),
+}
+
+#[derive(Debug, Subcommand, Clone)]
+pub enum AccessReviewOpt {
+    /// List the reviews
+    #[clap(name = "list")]
+    List,
+    /// Show a review and its runs
+    #[clap(name = "get")]
+    Get(AccessReviewNamedOpt),
+    /// Define a review of the members of a group
+    #[clap(name = "create")]
+    Create(AccessReviewCreateOpt),
+    /// Delete a review and cancel its open run. Finished runs are kept for a year
+    #[clap(name = "delete")]
+    Delete(AccessReviewNamedOpt),
+    /// Review: list, show and decide on runs
+    #[clap(name = "run")]
+    Run {
+        #[clap(subcommand)]
+        commands: AccessReviewRunOpt,
+    },
+}
+
+#[derive(Debug, Args, Clone)]
 pub struct DelegationGrantOpt {
     /// The template to grant: helpdesk, user_admin or group_admin
     #[clap(long)]
@@ -2080,6 +2175,12 @@ pub enum KubidmClientOpt {
     Delegation {
         #[clap(subcommand)]
         commands: DelegationOpt,
+    },
+    /// Review periodically who is a member of a group
+    #[clap(name = "access-review")]
+    AccessReview {
+        #[clap(subcommand)]
+        commands: AccessReviewOpt,
     },
     /// Actions to manage and view service accounts
     #[clap(name = "service-account")]

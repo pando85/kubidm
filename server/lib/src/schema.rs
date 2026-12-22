@@ -1012,6 +1012,7 @@ pub(crate) fn kubidm_schema_attributes() -> Vec<SchemaAttribute> {
         .map(|attr| SchemaAttribute::clone(attr)),
     );
     attrs.extend(crate::idm::signin_policy::schema_attributes());
+    attrs.extend(crate::server::access_review::schema_attributes());
 
     attrs
 }
@@ -1024,6 +1025,8 @@ pub(crate) fn kubidm_schema_classes() -> Vec<SchemaClass> {
     // attributes such as `OAuth2ClientId`, so it can only be loaded together with a full
     // domain level schema and is not part of the bootstrap schema.
     classes.push(crate::migration_data::dl14::schema::SCHEMA_CLASS_OAUTH2_FEDERATION.clone());
+    // Runs and decision records have the upstream `DeleteAfter`.
+    classes.extend(crate::server::access_review::schema_classes());
     classes
 }
 
