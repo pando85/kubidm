@@ -1,7 +1,10 @@
 //! Kubidm: the band of the signed in pages, with the navigation and the section menu.
 
 use super::band::Band;
-use crate::https::{extractors::DomainInfoRead, middleware::KOpId, ServerState};
+use crate::{
+    actors::decisions::OpenDecisions,
+    https::{extractors::DomainInfoRead, middleware::KOpId, ServerState},
+};
 use kubidm_proto::internal::UiHint;
 use kubidmd_lib::idm::authentication::ClientAuthInfo;
 use std::collections::BTreeSet;
@@ -13,6 +16,9 @@ pub(crate) enum Page {
     Decisions,
     /// One access request.
     Request,
+    Reviews,
+    /// One access review.
+    Review,
     Credentials,
     Profile,
     EnrolDevice,
@@ -38,7 +44,7 @@ pub(crate) enum Section {
 impl Section {
     /// Does it have a section menu? See `templates/kit/section_menu.html`.
     pub(crate) fn has_menu(&self) -> bool {
-        matches!(self, Section::Account | Section::Admin)
+        matches!(self, Section::Decisions | Section::Account | Section::Admin)
     }
 }
 
@@ -46,7 +52,7 @@ impl Page {
     pub(crate) fn section(&self) -> Section {
         match self {
             Page::Apps => Section::Apps,
-            Page::Decisions | Page::Request => Section::Decisions,
+            Page::Decisions | Page::Request | Page::Reviews | Page::Review => Section::Decisions,
             Page::Credentials | Page::Profile | Page::EnrolDevice | Page::Radius => {
                 Section::Account
             }
@@ -62,6 +68,8 @@ impl Page {
             Page::Apps => "Apps",
             Page::Decisions => "Decisions",
             Page::Request => "Access request",
+            Page::Reviews => "Access reviews",
+            Page::Review => "Access review",
             Page::Credentials => "Credentials",
             Page::Profile => "Profile",
             Page::EnrolDevice => "Add a device",
@@ -77,7 +85,10 @@ impl Page {
     /// page, `true` on the page of one of its records.
     fn current_in(&self, list: &Page) -> Option<&'static str> {
         match (self, list) {
-            (Page::Person(_), Page::People) | (Page::Group(_), Page::Groups) => Some("true"),
+            (Page::Person(_), Page::People)
+            | (Page::Group(_), Page::Groups)
+            | (Page::Request, Page::Decisions)
+            | (Page::Review, Page::Reviews) => Some("true"),
             _ => (self == list).then_some("page"),
         }
     }
@@ -94,6 +105,8 @@ impl Page {
             Page::Apps
             | Page::Decisions
             | Page::Request
+            | Page::Reviews
+            | Page::Review
             | Page::People
             | Page::Groups
             | Page::OAuth2 => band.strong(self.title().to_string()),
@@ -109,6 +122,8 @@ pub(crate) struct NavbarCtx {
     pub(crate) is_admin: bool,
     /// How many decisions wait for this person.
     pub(crate) decisions: usize,
+    /// How many of them are access reviews.
+    pub(crate) reviews: usize,
 }
 
 impl NavbarCtx {
@@ -120,30 +135,31 @@ impl NavbarCtx {
         domain_info: DomainInfoRead,
         page: Page,
     ) -> NavbarCtx {
-        let decisions = state
+        let open = state
             .qe_r_ref
             .handle_open_decisions(client_auth_info.clone(), kopid.eventid)
             .await
-            .map(|open| open.count())
-            .unwrap_or_else(|err| {
-                warn!(?err, "Unable to count the open decisions");
-                0
-            });
-        Self::with_decisions(client_auth_info, &domain_info, page, decisions)
+            .inspect_err(|err| warn!(?err, "Unable to count the open decisions"))
+            .ok();
+        Self::with_decisions(client_auth_info, &domain_info, page, open.as_ref())
     }
 
     pub(crate) fn with_decisions(
         client_auth_info: &ClientAuthInfo,
         domain_info: &DomainInfoRead,
         page: Page,
-        decisions: usize,
+        open: Option<&OpenDecisions>,
     ) -> NavbarCtx {
         // Every page with a navigation has a valid session. Without one, show the least.
         let (ui_hints, spn) = match client_auth_info.pre_validated_session_metadata() {
             Ok(session) => (session.ui_hints.clone(), session.spn.clone()),
             Err(_) => Default::default(),
         };
-        Self::from_parts(domain_info, &ui_hints, &spn, page, decisions)
+        let decisions = open.map_or(0, OpenDecisions::count);
+        NavbarCtx {
+            reviews: open.map_or(0, |open| open.reviews.len()),
+            ..Self::from_parts(domain_info, &ui_hints, &spn, page, decisions)
+        }
     }
 
     pub(super) fn from_parts(
@@ -159,6 +175,7 @@ impl NavbarCtx {
             username: spn.split('@').next().unwrap_or_default().to_string(),
             is_admin: ui_hints.contains(&UiHint::ExperimentalFeatures),
             decisions,
+            reviews: 0,
         }
     }
 
@@ -260,7 +277,7 @@ mod tests {
         assert!(!approver.contains(">Admin<"));
 
         // Still there on its own pages, but without a number.
-        for own in [Page::Decisions, Page::Request] {
+        for own in [Page::Decisions, Page::Request, Page::Reviews, Page::Review] {
             let done = page(own, false, 0);
             assert!(done.contains(r#"href="/ui/decisions""#));
             assert!(!done.contains("k-count"));
@@ -272,8 +289,26 @@ mod tests {
         let mark = |value: &str, href: &str| vec![(value.to_string(), href.to_string())];
         for (at, main, section) in [
             (Page::Apps, ("page", "/ui/apps"), None),
-            (Page::Decisions, ("page", "/ui/decisions"), None),
-            (Page::Request, ("true", "/ui/decisions"), None),
+            (
+                Page::Decisions,
+                ("page", "/ui/decisions"),
+                Some(("page", "/ui/decisions")),
+            ),
+            (
+                Page::Request,
+                ("true", "/ui/decisions"),
+                Some(("true", "/ui/decisions")),
+            ),
+            (
+                Page::Reviews,
+                ("true", "/ui/decisions"),
+                Some(("page", "/ui/decisions/reviews")),
+            ),
+            (
+                Page::Review,
+                ("true", "/ui/decisions"),
+                Some(("true", "/ui/decisions/reviews")),
+            ),
             (
                 Page::Credentials,
                 ("true", "/ui/profile"),
@@ -325,6 +360,32 @@ mod tests {
                 ),
                 None => assert!(!html.contains("aria-label=\"Section\""), "{at:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn the_menu_counts_requests_and_reviews() {
+        let html = Example {
+            navbar_ctx: NavbarCtx {
+                reviews: 1,
+                ..NavbarCtx::from_parts(
+                    &kubidmd_lib::server::DomainInfo::new_test().read(),
+                    &BTreeSet::new(),
+                    "ines.varga@idm.example.com",
+                    Page::Decisions,
+                    3,
+                )
+            },
+            title: "Example",
+        }
+        .render()
+        .expect("Failed to render");
+        for text in [
+            r#"Decisions <span class="k-count">3</span>"#,
+            r#"Requests <span class="k-count">2</span>"#,
+            r#"Reviews <span class="k-count">1</span>"#,
+        ] {
+            assert!(html.contains(text), "{text}");
         }
     }
 

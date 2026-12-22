@@ -192,3 +192,68 @@ export async function accessRequests(request) {
     await decide("marta.lindqvist", requests.person, "approve", "Checked with HR, fine for the January starters.");
     return { secrets, requests, decide };
 }
+
+/**
+ * Reviewers, and the reviews that wait for them. `secrets` has those of the two people who can sign
+ * in, `runs` the ids of the runs by group.
+ */
+export async function accessReviews(request) {
+    const { idmAdmin } = await administrators(request);
+    const names = [
+        ["freya.holm", "Freya Holm"],
+        ["mateo.ruiz", "Mateo Ruiz"],
+        ["aoife.brennan", "Aoife Brennan"],
+        ["chidi.eze", "Chidi Eze"],
+        ["emeka.obi", "Emeka Obi"],
+        ["kaveh.moradi", "Kaveh Moradi"],
+        ["nils.berger", "Nils Berger"],
+        ["bartholomew-christopher.featherstonehaugh", "Bartholomew-Christopher Featherstonehaugh"],
+    ];
+    for (const [name, displayname] of names) await createPerson(idmAdmin, name, displayname);
+    const secrets = {};
+    for (const name of ["freya.holm", "mateo.ruiz"]) secrets[name] = await setCredentials(idmAdmin, name);
+
+    await createGroup(idmAdmin, "network_ops");
+    await idmAdmin.addMembers("network_ops", ["nils.berger", "kaveh.moradi"]);
+    await createGroup(idmAdmin, "vpn_users");
+    await idmAdmin.addMembers("vpn_users", [
+        ...names.map(([name]) => name).filter((name) => name !== "mateo.ruiz" && name !== "chidi.eze"),
+        "network_ops",
+    ]);
+    await idmAdmin.post("/v1/group/vpn_users/_attr/class", ["time_bounded_grant"]);
+    await idmAdmin.post("/v1/group/vpn_users/_time_bounded_member", {
+        member: "chidi.eze",
+        valid_until: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+    });
+    await createGroup(idmAdmin, "contractors");
+    await idmAdmin.addMembers("contractors", ["emeka.obi"]);
+
+    for (const [name, group, days] of [
+        ["vpn_quarterly", "vpn_users", 6],
+        ["contractors_monthly", "contractors", 20],
+    ]) {
+        await idmAdmin.post("/v1/access_review/definition", {
+            name,
+            group,
+            reviewers: ["freya.holm", "mateo.ruiz"],
+            duration_secs: days * 86_400,
+        });
+    }
+    const runs = Object.fromEntries(
+        (await idmAdmin.get("/v1/access_review/run")).map((run) => [run.group.spn.split("@")[0], run.uuid]),
+    );
+    const mateo = await signInWithApi(request, "mateo.ruiz", secrets["mateo.ruiz"]);
+    /** What the other reviewer decides with the API. */
+    const decide = (group, member, action, reason) =>
+        mateo.post(`/v1/access_review/run/${runs[group]}/_decision`, { decisions: [{ member, action, reason }] });
+    const cancel = (group) => idmAdmin.post(`/v1/access_review/run/${runs[group]}/_cancel`);
+
+    await decide("vpn_users", "aoife.brennan", "keep");
+    await decide(
+        "vpn_users",
+        "kaveh.moradi",
+        "remove",
+        `Left the team. <b>Really</b> https://example.com/ \u202eyllaer\u202c ${"W".repeat(120)}`,
+    );
+    return { secrets, runs, decide, cancel };
+}

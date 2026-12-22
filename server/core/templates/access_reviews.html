@@ -1,0 +1,40 @@
+(% extends "base_htmx_with_nav.html" %)
+(% block title %)Access reviews(% endblock %)
+
+(% macro run_rows(rows) %)
+<div class="k-card">
+	<ul class="k-rows">
+		(% for row in rows %)
+		<li class="k-link-row">
+			<span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span>
+			<div class="k-grow"><a class="k-cover" href="(( row.href ))">(( row.group ))</a><small>(( row.detail ))</small></div>
+			(% let label = &row.state %)(% include "kit/state.html" %)
+		</li>
+		(% endfor %)
+	</ul>
+</div>
+(% endmacro %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	(% if open.is_empty() && over.is_empty() %)
+	<div class="k-card k-empty">
+		(% include "kit/icons/review.html" %)
+		<h2>There is no review for you</h2>
+		<p>When you are asked who should still be in a group, the review appears here.</p>
+	</div>
+	(% endif %)
+	(% if !open.is_empty() %)
+	<section>
+		<div class="k-head"><div><h2>Open</h2><p>Reviewers decide who should still be in these groups.</p></div></div>
+		(% call run_rows(open) %)(% endcall %)
+	</section>
+	(% endif %)
+	(% if !over.is_empty() %)
+	<section>
+		<div class="k-head"><div><h2>Closed</h2><p>The newest ones.</p></div></div>
+		(% call run_rows(over) %)(% endcall %)
+	</section>
+	(% endif %)
+</main>
+(% endblock %)

@@ -41,6 +41,7 @@ mod reauth;
 mod recover;
 mod requests;
 mod reset;
+mod reviews;
 mod signin;
 mod signup;
 #[cfg(debug_assertions)]
@@ -124,6 +125,12 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         .route(
             "/decisions/request/{uuid}/confirm",
             get(requests::view_request_confirm_get),
+        )
+        .route("/decisions/reviews", get(reviews::view_reviews_get))
+        .route("/decisions/review/{uuid}", get(reviews::view_review_get))
+        .route(
+            "/decisions/review/{uuid}/confirm",
+            get(reviews::view_review_confirm_get),
         )
         .route("/enrol", get(enrol::view_enrol_get))
         .route("/reset", get(reset::view_reset_get))
@@ -210,11 +217,12 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
     let guarded_router = Router::new()
         .merge(credentials_router)
         .route("/radius/generate", post(radius::view_radius_post))
-        // A plain form, which works without scripts.
+        // Plain forms, which work without scripts.
         .route(
             "/decisions/request/{uuid}",
             post(requests::view_request_post),
         )
+        .route("/decisions/review/{uuid}", post(reviews::view_review_post))
         .route(
             "/api/user_settings/add_email",
             get(profile::view_new_email_entry_partial),

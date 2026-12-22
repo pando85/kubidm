@@ -416,7 +416,7 @@ fn a_confirmation_says_what_it_is_for() {
             Urls::Profile,
         ),
         (
-            ReauthPurpose::Decision,
+            ReauthPurpose::Decision("an access request"),
             ["Confirm that you are still ", "decide on an access request"],
             Urls::Decisions,
         ),

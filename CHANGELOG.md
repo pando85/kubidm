@@ -188,6 +188,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   asks, for whom, the group, the time, the reason, the policy, the decisions so far and what is still needed. The same
   rules apply as on the command line, a privileged session included. "Decisions" also lists your own requests and those
   that are over. See [Approval workflows](book/src/access_control/approvals.md#in-the-web-interface)
+- Web interface: decide in access reviews in the browser, under "Decisions" and "Reviews". Choose who stays and who is
+  removed for several members, and save them together. If another reviewer decided on one of them in the meantime,
+  nothing is saved, and the page shows what they decided. Reviews that are over show what became of each member. See
+  [Access reviews](book/src/access_control/access_reviews.md#in-the-web-interface)
 - Web interface: new pages for credentials, profile, "Add a device" and Wi-Fi, for reset links, and for account recovery
   and sign-up. The credentials page says how you can sign in, and names the changes that are not saved. Every removal
   asks first, and says so when it is the last way to sign in. After 13 minutes the page warns that unsaved changes are

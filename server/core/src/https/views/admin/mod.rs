@@ -12,6 +12,7 @@ pub(crate) mod oauth2;
 pub(crate) mod people;
 pub(crate) mod persons;
 mod shared;
+pub(super) use shared::Pager;
 
 pub fn admin_router() -> Router<ServerState> {
     let unguarded_router = Router::new()

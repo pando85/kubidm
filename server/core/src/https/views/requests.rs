@@ -62,7 +62,7 @@ fn is_deceptive(c: char) -> bool {
 }
 
 /// What somebody wrote, with a sign in the place of each deceptive character. Lines are kept.
-fn visible(text: &str) -> String {
+pub(super) fn visible(text: &str) -> String {
     text.replace("\r\n", "\n")
         .trim()
         .chars()
@@ -88,7 +88,7 @@ pub(super) fn at(time: OffsetDateTime) -> String {
     )
 }
 
-fn count(count: usize, unit: &str) -> String {
+pub(super) fn count(count: usize, unit: &str) -> String {
     format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
@@ -271,7 +271,7 @@ pub(super) struct Label {
 }
 
 impl Label {
-    fn new(class: &'static str, words: impl Into<String>) -> Self {
+    pub(super) fn new(class: &'static str, words: impl Into<String>) -> Self {
         Label {
             class,
             words: words.into(),
@@ -385,13 +385,13 @@ struct Decided {
 }
 
 /// Something that the reader has to know first.
-struct Message {
-    class: &'static str,
-    lines: Vec<String>,
+pub(super) struct Message {
+    pub(super) class: &'static str,
+    pub(super) lines: Vec<String>,
 }
 
 /// What the reader can do.
-enum Way {
+pub(super) enum Way {
     Decide,
     /// The session has to be confirmed first.
     Confirm,
@@ -419,6 +419,17 @@ struct RequestPage {
     previous: Option<(String, String)>,
     next: Option<(String, String)>,
     position: Option<String>,
+}
+
+impl Way {
+    pub(super) fn new(can_decide: bool, privilege: PrivilegeDecision) -> Self {
+        match privilege {
+            _ if !can_decide => Way::None,
+            PrivilegeDecision::Proceed => Way::Decide,
+            PrivilegeDecision::ReauthRequired => Way::Confirm,
+            PrivilegeDecision::ReadOnly => Way::ReadOnly,
+        }
+    }
 }
 
 /// Why a decision was not recorded.
@@ -916,12 +927,7 @@ impl RequestPage {
             }),
             written,
             facts: shown.facts(),
-            way: match privilege {
-                _ if !view.summary.can_decide => Way::None,
-                PrivilegeDecision::Proceed => Way::Decide,
-                PrivilegeDecision::ReauthRequired => Way::Confirm,
-                PrivilegeDecision::ReadOnly => Way::ReadOnly,
-            },
+            way: Way::new(view.summary.can_decide, privilege),
             comment: refused
                 .and_then(|refused| refused.comment)
                 .unwrap_or_default(),
@@ -936,7 +942,7 @@ impl RequestPage {
 }
 
 /// Somebody who may not see a request gets the same answer as for one that does not exist.
-fn is_hidden(err: &OperationError) -> bool {
+pub(super) fn is_hidden(err: &OperationError) -> bool {
     matches!(
         err,
         OperationError::AccessDenied | OperationError::NoMatchingEntries
@@ -969,7 +975,7 @@ async fn render(
         StatusCode::OK
     };
     let navbar_ctx =
-        NavbarCtx::with_decisions(client_auth_info, domain_info, Page::Request, open.count());
+        NavbarCtx::with_decisions(client_auth_info, domain_info, Page::Request, Some(&open));
     let page = RequestPage::new(
         navbar_ctx,
         &open,
@@ -1002,7 +1008,46 @@ pub(super) async fn view_request_get(
     .await
 }
 
-/// Confirm the session, then come back to the request. Nothing is decided on the way.
+/// Confirm the session, then go back to the page at `back`. Nothing is decided on the way.
+pub(super) async fn confirm(
+    state: ServerState,
+    kopid: KOpId,
+    client_auth_info: ClientAuthInfo,
+    domain_info: DomainInfoRead,
+    jar: CookieJar,
+    back: &str,
+    what: &'static str,
+) -> axum::response::Result<Response> {
+    let session = client_auth_info
+        .pre_validated_session_metadata()
+        .map_err(|err| HtmxError::new(&kopid, err, domain_info.clone()))?;
+    match session.privilege_decision() {
+        PrivilegeDecision::Proceed => Ok(Redirect::to(back).into_response()),
+        PrivilegeDecision::ReadOnly => render_readonly(domain_info, session, kopid).await,
+        PrivilegeDecision::ReauthRequired => {
+            let display_ctx = LoginDisplayCtx {
+                domain_info,
+                oauth2: None,
+                reauth: Some(Reauth {
+                    username: session.spn.clone(),
+                    purpose: ReauthPurpose::Decision(what),
+                }),
+                error: None,
+            };
+            Ok(view_reauth_get(
+                state,
+                client_auth_info,
+                kopid,
+                jar,
+                back,
+                display_ctx,
+                ReauthRequest::GrantReadWrite,
+            )
+            .await)
+        }
+    }
+}
+
 pub(super) async fn view_request_confirm_get(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
@@ -1014,34 +1059,16 @@ pub(super) async fn view_request_confirm_get(
     let Ok(request) = Uuid::parse_str(&request) else {
         return Ok(failure::not_found().await);
     };
-    let session = client_auth_info
-        .pre_validated_session_metadata()
-        .map_err(|err| HtmxError::new(&kopid, err, domain_info.clone()))?;
-    match session.privilege_decision() {
-        PrivilegeDecision::Proceed => Ok(Redirect::to(&path(request)).into_response()),
-        PrivilegeDecision::ReadOnly => render_readonly(domain_info, session, kopid).await,
-        PrivilegeDecision::ReauthRequired => {
-            let display_ctx = LoginDisplayCtx {
-                domain_info,
-                oauth2: None,
-                reauth: Some(Reauth {
-                    username: session.spn.clone(),
-                    purpose: ReauthPurpose::Decision,
-                }),
-                error: None,
-            };
-            Ok(view_reauth_get(
-                state,
-                client_auth_info,
-                kopid,
-                jar,
-                &path(request),
-                display_ctx,
-                ReauthRequest::GrantReadWrite,
-            )
-            .await)
-        }
-    }
+    confirm(
+        state,
+        kopid,
+        client_auth_info,
+        domain_info,
+        jar,
+        &path(request),
+        "an access request",
+    )
+    .await
 }
 
 #[derive(Deserialize)]

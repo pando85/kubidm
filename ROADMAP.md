@@ -162,7 +162,7 @@ with them.
 | 6: credentials, profile, devices, Wi-Fi, reset link, recovery and sign-up, with the guided mode on request   | none                                      | 🔄     | [#729](https://github.com/pando85/kubidm/pull/729) |
 | 7: people and groups                                                                                         | search, paging, previous and next         | ✅     | [#728](https://github.com/pando85/kubidm/pull/728) |
 | 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | 🔄     |                                                    |
-| 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | ⏳     |                                                    |
+| 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | 🔄     |                                                    |
 
 ### U1: branding and customization
 

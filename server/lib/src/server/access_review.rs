@@ -104,6 +104,10 @@ use std::collections::{btree_map, BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use time::{OffsetDateTime, UtcOffset};
 
+mod view;
+
+pub use view::{AccessReviewChoice, AccessReviewRunRow, AccessReviewRunView, AccessReviewSaved};
+
 const HOUR: Duration = Duration::from_secs(3600);
 
 /// The most direct members a reviewed group may have.
@@ -554,6 +558,13 @@ fn is_reviewer(ident: &Identity, head: &RunHead) -> bool {
     reviewer_person(ident).is_some_and(|person| may_review(&person, head))
 }
 
+/// May `ident` read the run `entry`?
+fn may_read_run(ident: &Identity, entry: &EntrySealedCommitted) -> bool {
+    is_admin(ident)
+        || required::<RunHead>(entry, &Attribute::AccessReviewConfig)
+            .is_ok_and(|head| is_reviewer(ident, &head))
+}
+
 fn account_active(entry: &EntrySealedCommitted, now: OffsetDateTime) -> bool {
     let ct = Duration::try_from(now - OffsetDateTime::UNIX_EPOCH).unwrap_or(Duration::ZERO);
     Account::check_within_valid_time(
@@ -786,13 +797,9 @@ fn list_runs<'a, T: QueryServerTransactionPrivate<'a>>(
     filter: Filter<FilterInvalid>,
     now: OffsetDateTime,
 ) -> Result<Vec<AccessReviewRunSummary>, OperationError> {
-    let admin = is_admin(ident);
     let mut runs = Vec::new();
     for entry in qs.internal_search(filter)? {
-        if !admin
-            && !required::<RunHead>(&entry, &Attribute::AccessReviewConfig)
-                .is_ok_and(|head| is_reviewer(ident, &head))
-        {
+        if !may_read_run(ident, &entry) {
             continue;
         }
         let Ok(snapshot) = required::<Snapshot>(&entry, &Attribute::AccessReviewSnapshot) else {
@@ -1372,15 +1379,12 @@ impl QueryServerWriteTransaction<'_> {
         self.access_review_cancel(Some(ident), &entry, "cancelled by an administrator")
     }
 
-    /// Kubidm: record the decisions of the reviewer `ident` in the open run `run`. All of them
-    /// are recorded, or none.
-    #[instrument(level = "debug", skip_all)]
-    pub fn access_review_decide(
+    /// The open run `run`, for the reviewer `ident` to decide in. Refuses everybody else.
+    fn access_review_open_run(
         &mut self,
         ident: &Identity,
         run: Uuid,
-        request: &AccessReviewDecisionRequest,
-    ) -> Result<(), OperationError> {
+    ) -> Result<(Arc<EntrySealedCommitted>, RunHead, Snapshot), OperationError> {
         let now = self.get_curtime_odt();
 
         // Someone who is not a reviewer learns nothing, not even whether the run exists.
@@ -1405,6 +1409,20 @@ impl QueryServerWriteTransaction<'_> {
         if entry.get_ava_set(Attribute::AccessReviewResult).is_some() || now >= snapshot.deadline {
             return Err(OperationError::AR0001AccessReviewNotOpen);
         }
+        Ok((person, head, snapshot))
+    }
+
+    /// Kubidm: record the decisions of the reviewer `ident` in the open run `run`. All of them
+    /// are recorded, or none.
+    #[instrument(level = "debug", skip_all)]
+    pub fn access_review_decide(
+        &mut self,
+        ident: &Identity,
+        run: Uuid,
+        request: &AccessReviewDecisionRequest,
+    ) -> Result<(), OperationError> {
+        let now = self.get_curtime_odt();
+        let (person, head, snapshot) = self.access_review_open_run(ident, run)?;
 
         if request.decisions.is_empty() || request.decisions.len() > MAX_DECISIONS {
             return Err(invalid(format!(
