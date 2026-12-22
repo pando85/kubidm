@@ -217,7 +217,10 @@ async fn test_web_directory_by_role(rsclient: &KubidmClient) {
     // A session that can only read has a way to unlock and no controls.
     for (visitor, path) in [(&people_admin, &person), (&group_admin, &group)] {
         let html = visitor.page(path).await;
-        assert!(html.contains("href=\"/ui/unlock\""), "{path}");
+        assert!(
+            html.contains("href=\"/ui/unlock\" referrerpolicy=\"same-origin\""),
+            "{path}"
+        );
         assert!(!html.contains("hx-post"), "{path}");
         visitor.unlock().await;
         let html = visitor.page(path).await;
