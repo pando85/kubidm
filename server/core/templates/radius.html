@@ -1,9 +1,5 @@
 (% extends "user_settings_partial_base.html" %)
 
-(% block selected_setting_group %)
-RADIUS
-(% endblock %)
-
 (% block settings_window %)
 <div id="radiusUpdateDynamicSection">
     <div>
@@ -12,7 +8,7 @@ RADIUS
         <p>
             <button type="button" class="btn btn-primary"
                 hx-post="/ui/radius/generate"
-                hx-target="div#main">
+                hx-target="#main" hx-swap="outerHTML">
                 Regenerate RADIUS password
             </button>
         </p>
@@ -21,7 +17,7 @@ RADIUS
         <p>
             <button type="button" class="btn btn-primary"
                 hx-post="/ui/radius/generate"
-                hx-target="div#main">
+                hx-target="#main" hx-swap="outerHTML">
                 Generate RADIUS password
             </button>
         </p>

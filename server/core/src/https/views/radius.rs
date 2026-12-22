@@ -1,8 +1,8 @@
 #![allow(clippy::result_large_err)]
 
 use super::{
-    constants::{ProfileMenuItems, Urls},
-    navbar::NavbarCtx,
+    constants::Urls,
+    navbar::{NavbarCtx, Page},
 };
 use crate::https::{
     extractors::{DomainInfo, VerifiedClientInformation},
@@ -34,7 +34,6 @@ pub(crate) struct ProfileView {
 #[derive(Template, Clone, WebTemplate)]
 #[template(path = "radius.html")]
 pub(crate) struct RadiusPartialView {
-    menu_active_item: ProfileMenuItems,
     radius_password: Option<String>,
 }
 
@@ -79,11 +78,9 @@ pub(crate) async fn view_radius_get(
         .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))?;
 
     Ok(ProfileView {
-        navbar_ctx: NavbarCtx::new(domain_info, &session_md.ui_hints),
-        profile_partial: RadiusPartialView {
-            menu_active_item: ProfileMenuItems::Radius,
-            radius_password,
-        },
+        navbar_ctx: NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Radius)
+            .await,
+        profile_partial: RadiusPartialView { radius_password },
     }
     .into_response())
 }
@@ -107,7 +104,6 @@ pub(crate) async fn view_radius_post(
         .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))?;
 
     Ok(RadiusPartialView {
-        menu_active_item: ProfileMenuItems::Radius,
         radius_password: Some(radius_password),
     }
     .into_response())

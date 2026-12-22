@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./playwright.mjs";
 
 test("guided UI CSP remains self-hosted and worker-free", async ({ request }) => {
     const response = await request.get("/ui/_lab?rive=mock");

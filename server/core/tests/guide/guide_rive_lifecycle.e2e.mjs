@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./playwright.mjs";
 
 async function stats(page) {
     return page.evaluate(() => globalThis.__kubidmMockRiveStats);

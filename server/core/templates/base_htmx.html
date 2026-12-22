@@ -8,6 +8,7 @@
 		<!-- https://htmx.org/docs/#response-handling -->
 		<meta name="htmx-config" content='{
 	        "includeIndicatorStyles": false,
+			"refreshOnHistoryMiss": true,
 			"responseHandling": [
 			    { "code": "403", "swap": true }
 			]
@@ -32,6 +33,9 @@
 		<script
 			src="/pkg/style.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
 			defer></script>
+		<script
+			src="/pkg/swap.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+			defer></script>
 		<link rel="stylesheet"
 			href="/pkg/style.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
 		<link rel="stylesheet"
@@ -45,6 +49,7 @@
 	<body hx-boost="false" class="flex-column d-flex h-100"
 		(% if crate::https::views::guide::guided_ui_enabled() %)data-guide-motion-config="(( crate::https::views::guide::guided_motion_mode() ))"(% endif %)>
 		(% block body %)(% endblock %)
+		<div id="toast-container" class="toast-container position-fixed bottom-0 end-0 p-3"></div>
 		(% block footer %)
 		<footer class="footer mt-auto py-3 bg-body-tertiary text-end">
 			<div class="container">

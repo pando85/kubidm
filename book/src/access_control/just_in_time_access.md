@@ -100,6 +100,8 @@ kubidm jit cancel <request uuid>
 kubidm jit revoke <request uuid>
 ```
 
+Approvers also see waiting requests in the web interface, under **Decisions**.
+
 - The request needs a justification, which the approvers see.
 - The duration is capped to the maximum of the group, and to 24 hours, when the request is made, so approvers see the
   time they approve. They can not change it. If the maximum was lowered since, the lower one applies.

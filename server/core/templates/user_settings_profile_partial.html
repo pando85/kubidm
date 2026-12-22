@@ -1,9 +1,5 @@
 (% extends "user_settings_partial_base.html" %)
 
-(% block selected_setting_group %)
-Profile
-(% endblock %)
-
 (% macro string_attr(dispname, name, value, editable, attribute) %)
 (% if scim_effective_access.search.check(&attribute) %)
 <div class="row g-0 mt-3">

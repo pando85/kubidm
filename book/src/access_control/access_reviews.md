@@ -53,6 +53,9 @@ member manages. Another review administrator must do it.
 Every occurrence of a review is a _run_. When it starts, it records the direct members of the group at that time. Kubidm
 does not notify reviewers yet: tell them when a run starts.
 
+In the web interface, **Decisions** appears in the navigation while a run waits for you, and lists it. Deciding needs
+the command line tool.
+
 ```bash
 kubidm access-review run list
 kubidm access-review run get <run>

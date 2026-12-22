@@ -1752,6 +1752,30 @@ async fn test_access_review_conflict_of_interest(server: &QueryServer) {
     }
     decide(&mut txn, f.rita, run, keep, &[f.alice, f.bob]).expect("rita");
     decide(&mut txn, f.rob, run, keep, &[erin, nested, f.bob]).expect("rob");
+
+    // What waits for them agrees: carol is left for both, and then only the group that
+    // neither may decide on.
+    let ct = duration_from_epoch_now();
+    let waiting = |txn: &mut QueryServerWriteTransaction<'_>, who: Uuid, ct: Duration| {
+        let ident = ident_of(txn, who);
+        runs_to_decide(txn, &ident, OffsetDateTime::UNIX_EPOCH + ct)
+            .expect("to decide")
+            .into_iter()
+            .map(|run| run.uuid)
+            .collect::<Vec<_>>()
+    };
+    for reviewer in [f.rita, f.rob] {
+        assert_eq!(waiting(&mut txn, reviewer, ct), vec![run]);
+        assert!(waiting(&mut txn, reviewer, ct + 2 * WEEK).is_empty());
+    }
+    // boss sees every run as a review administrator, and decides on none.
+    for other in [f.boss, f.bob] {
+        assert!(waiting(&mut txn, other, ct).is_empty());
+    }
+    decide(&mut txn, f.rob, run, keep, &[f.carol]).expect("rob");
+    for reviewer in [f.rita, f.rob] {
+        assert!(waiting(&mut txn, reviewer, ct).is_empty());
+    }
 }
 
 #[qs_test]

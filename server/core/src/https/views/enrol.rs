@@ -1,11 +1,13 @@
 #![allow(clippy::result_large_err)]
 
-use super::{constants::Urls, navbar::NavbarCtx};
+use super::{
+    constants::Urls,
+    navbar::{NavbarCtx, Page},
+};
 use crate::https::{
     extractors::{DomainInfo, VerifiedClientInformation},
     middleware::KOpId,
     views::{
-        constants::ProfileMenuItems,
         errors::HtmxError,
         login::ReauthPurpose,
         reauth::{render_readonly, render_reauth},
@@ -35,7 +37,6 @@ struct ProfileView {
 #[derive(Template, WebTemplate)]
 #[template(path = "enrol_device.html")]
 pub(crate) struct EnrolDeviceView {
-    menu_active_item: ProfileMenuItems,
     secret: String,
     qr_code_svg: String,
     uri: Url,
@@ -99,10 +100,16 @@ pub(crate) async fn view_enrol_get(
     };
 
     Ok(ProfileView {
-        navbar_ctx: NavbarCtx::new(domain_info, &session_md.ui_hints),
+        navbar_ctx: NavbarCtx::new(
+            &state,
+            &kopid,
+            &client_auth_info,
+            domain_info,
+            Page::EnrolDevice,
+        )
+        .await,
 
         profile_partial: EnrolDeviceView {
-            menu_active_item: ProfileMenuItems::EnrolDevice,
             qr_code_svg,
             secret,
             uri,

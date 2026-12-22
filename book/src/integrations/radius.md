@@ -58,7 +58,7 @@ RADIUS usage with a service account you _may_ need to use EAP-TLS or some other 
 ## Account Credential Configuration
 
 For an account to use RADIUS they must first generate a RADIUS secret unique to that account. By default, all accounts
-can self-create this secret.
+can self-create this secret, also in the web interface under **My account > Wi-Fi**.
 
 ```bash
 kubidm person radius generate-secret --name william william

@@ -631,7 +631,7 @@ pub(super) fn jit_policy_warnings<'a, T: QueryServerTransactionPrivate<'a>>(
     Ok(warnings)
 }
 
-fn jit_spn<'a, T: QueryServerTransactionPrivate<'a>>(
+pub(super) fn jit_spn<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     uuid: Option<Uuid>,
 ) -> Option<String> {

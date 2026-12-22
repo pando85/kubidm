@@ -1,4 +1,4 @@
-import { chromium, firefox, webkit } from "@playwright/test";
+import { chromium, firefox, webkit } from "./playwright.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 

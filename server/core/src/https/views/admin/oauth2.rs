@@ -5,7 +5,11 @@ use crate::{
     https::{
         extractors::{DomainInfo, VerifiedClientInformation},
         middleware::KOpId,
-        views::{errors::HtmxError, navbar::NavbarCtx, Urls},
+        views::{
+            errors::HtmxError,
+            navbar::{NavbarCtx, Page},
+            Urls,
+        },
         ServerState,
     },
 };
@@ -49,10 +53,6 @@ pub async fn view_oauth2_get(
 
     let oauth2s = OauthViewPartial { resources };
 
-    let session_md = client_auth_info
-        .pre_validated_session_metadata()
-        .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))?;
-
     let push_url = HxPushUrl("/ui/admin/oauth2".to_string());
     Ok(if is_htmx {
         (push_url, oauth2s).into_response()
@@ -60,7 +60,14 @@ pub async fn view_oauth2_get(
         (
             push_url,
             OAuthView {
-                navbar_ctx: NavbarCtx::new(domain_info, &session_md.ui_hints),
+                navbar_ctx: NavbarCtx::new(
+                    &state,
+                    &kopid,
+                    &client_auth_info,
+                    domain_info,
+                    Page::OAuth2,
+                )
+                .await,
                 partial: oauth2s,
                 title: "OAuth2".to_string(),
             },

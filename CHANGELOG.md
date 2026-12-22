@@ -60,6 +60,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- Web interface: when the server refuses a change, the message about it is shown. Before, nothing happened
+- Web interface: "Admin" stays in the navigation while you change your credentials
+- The experimental guide (`KUBIDM_GUIDED_UI`) no longer freezes the page when part of it changes, such as after saving
+  the profile
 - Web interface: signing in with a password and a security key works again. After the key confirmed, the page failed
   with HTTP 415
 - Signing in with a passkey or security key that counts its uses no longer ends other sessions of the account that
@@ -153,6 +157,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   The `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` or the `branding` values of the Helm chart set the
   name, logo, icon, colours, colour mode, sign-in texts and footer links. They win over the display name and image that
   are stored in the domain, which keep working without them. `kubidmd configtest` checks the values
+- Web interface: new navigation and apps page. Apps are grouped by their tags (`kubidm system oauth2 set-tags`), and an
+  app without an image shows its first letter. "Decisions" appears while access requests or access reviews wait for you,
+  with their number, and lists them with the command to decide. "Persons" is now "People", "RADIUS" is "Wi-Fi" and
+  "Enrol Device" is "Add a device". All addresses stay the same. The page works without scripts, signing out included.
+  The experimental guide (`KUBIDM_GUIDED_UI`) no longer appears on the apps page and when signing out
 - Uploaded images, of the domain and of OAuth2 applications, are served with a sandbox content security policy
 - `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
 - An indexed attribute added by a new version gets its index at the first start, without a manual reindex

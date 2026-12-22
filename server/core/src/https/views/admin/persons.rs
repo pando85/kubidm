@@ -4,7 +4,11 @@ use crate::https::{
     errors::WebError,
     extractors::{DomainInfo, VerifiedClientInformation},
     middleware::KOpId,
-    views::{errors::HtmxError, navbar::NavbarCtx, ErrorToastPartial, Urls},
+    views::{
+        errors::HtmxError,
+        navbar::{NavbarCtx, Page},
+        ErrorToastPartial, Urls,
+    },
     ServerState,
 };
 use askama::Template;
@@ -79,14 +83,11 @@ pub(crate) async fn view_person_view_get(
     DomainInfo(domain_info): DomainInfo,
 ) -> axum::response::Result<Response> {
     let (person, scim_effective_access) =
-        get_person_info(uuid, state, &kopid, client_auth_info.clone()).await?;
+        get_person_info(uuid, state.clone(), &kopid, client_auth_info.clone()).await?;
     let person_partial = PersonViewPartial {
         person: person.clone(),
         scim_effective_access,
     };
-    let session_md = client_auth_info
-        .pre_validated_session_metadata()
-        .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))?;
     let push_url = HxPushUrl(format!("/ui/admin/person/{uuid}/view"));
     Ok(if is_htmx {
         (push_url, person_partial).into_response()
@@ -95,8 +96,15 @@ pub(crate) async fn view_person_view_get(
             push_url,
             PersonView {
                 partial: person_partial,
-                navbar_ctx: NavbarCtx::new(domain_info, &session_md.ui_hints),
-                title: format!("Person - {}", person.spn),
+                navbar_ctx: NavbarCtx::new(
+                    &state,
+                    &kopid,
+                    &client_auth_info,
+                    domain_info,
+                    Page::Person(person.displayname.clone()),
+                )
+                .await,
+                title: person.displayname,
             },
         )
             .into_response()
@@ -258,11 +266,8 @@ pub(crate) async fn view_persons_get(
     DomainInfo(domain_info): DomainInfo,
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
 ) -> axum::response::Result<Response> {
-    let persons = get_persons_info(state, &kopid, client_auth_info.clone()).await?;
+    let persons = get_persons_info(state.clone(), &kopid, client_auth_info.clone()).await?;
     let persons_partial = PersonsPartialView { persons };
-    let session_md = client_auth_info
-        .pre_validated_session_metadata()
-        .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))?;
     let push_url = HxPushUrl("/ui/admin/persons".to_string());
     Ok(if is_htmx {
         (push_url, persons_partial).into_response()
@@ -270,9 +275,16 @@ pub(crate) async fn view_persons_get(
         (
             push_url,
             PersonsView {
-                navbar_ctx: NavbarCtx::new(domain_info, &session_md.ui_hints),
+                navbar_ctx: NavbarCtx::new(
+                    &state,
+                    &kopid,
+                    &client_auth_info,
+                    domain_info,
+                    Page::People,
+                )
+                .await,
                 partial: persons_partial,
-                title: "Persons".to_string(),
+                title: "People".to_string(),
             },
         )
             .into_response()

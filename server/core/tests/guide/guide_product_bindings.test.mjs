@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 
 async function source(relativePath) {
@@ -12,13 +12,9 @@ function includesAll(text, path, expected) {
     }
 }
 
-test("guided Applications, settings and logout bindings remain present", async () => {
+test("guided settings bindings remain present", async () => {
     const files = {
         "templates/base_htmx.html": await source("templates/base_htmx.html"),
-        "templates/apps.html": await source("templates/apps.html"),
-        "templates/apps_partial.html": await source("templates/apps_partial.html"),
-        "templates/base_htmx_with_nav.html": await source("templates/base_htmx_with_nav.html"),
-        "templates/signout_modal.html": await source("templates/signout_modal.html"),
         "templates/user_settings.html": await source("templates/user_settings.html"),
         "templates/user_settings_partial_base.html": await source("templates/user_settings_partial_base.html"),
         "templates/user_settings_profile_partial.html": await source("templates/user_settings_profile_partial.html"),
@@ -30,21 +26,6 @@ test("guided Applications, settings and logout bindings remain present", async (
     };
 
     includesAll(files["templates/base_htmx.html"], "templates/base_htmx.html", ["data-guide-motion-config"]);
-    includesAll(files["templates/apps.html"], "templates/apps.html", [
-        "/pkg/modules/guide_controller.mjs",
-        "/pkg/modules/guide_apps.mjs",
-    ]);
-    includesAll(files["templates/apps_partial.html"], "templates/apps_partial.html", [
-        'data-guide-scene="applications"',
-        "applications_empty",
-        "data-guide-slot",
-    ]);
-    includesAll(files["templates/base_htmx_with_nav.html"], "templates/base_htmx_with_nav.html", [
-        "/pkg/modules/guide_logout.mjs",
-    ]);
-    includesAll(files["templates/signout_modal.html"], "templates/signout_modal.html", [
-        "/pkg/img/guide/crab-goodbye.webp",
-    ]);
     includesAll(files["templates/user_settings.html"], "templates/user_settings.html", [
         "/pkg/modules/guide_controller.mjs",
         "/pkg/modules/credential_guide.mjs",
@@ -103,4 +84,15 @@ test("guided credential-enrolment subflows keep semantic steps and primary actio
         'data-guide-story-id="totp-basics"',
         'data-guide-target="primary-action"',
     ]);
+});
+
+test("no page fades into the next one", async () => {
+    // Both pages would have to ask for it. A sign-in page can't know what comes next, and the
+    // browser reports an uncaught error if that page doesn't.
+    for (const directory of ["templates", "static"]) {
+        const files = await readdir(new URL(`../../${directory}`, import.meta.url), { recursive: true });
+        for (const file of files.filter((name) => /\.(html|css)$/.test(name))) {
+            assert.doesNotMatch(await source(`${directory}/${file}`), /@view-transition/, `${directory}/${file}`);
+        }
+    }
 });

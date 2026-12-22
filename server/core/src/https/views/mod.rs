@@ -25,6 +25,7 @@ pub(crate) mod consent;
 pub(crate) mod constants;
 mod cookies;
 mod csrf;
+mod decisions;
 mod enrol;
 mod errors;
 mod failure;
@@ -115,6 +116,7 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             get(|| async { Redirect::permanent(Urls::Login.as_ref()) }),
         )
         .route("/apps", get(apps::view_apps_get))
+        .route("/decisions", get(decisions::view_decisions_get))
         .route("/enrol", get(enrol::view_enrol_get))
         .route("/reset", get(reset::view_reset_get))
         .route(

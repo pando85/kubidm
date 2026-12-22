@@ -126,7 +126,10 @@ fn initials(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::https::views::Urls;
+    use crate::https::views::{
+        navbar::{NavbarCtx, Page},
+        Urls,
+    };
     use askama::Template;
 
     #[derive(Template)]
@@ -136,9 +139,23 @@ mod tests {
     }
 
     #[derive(Template)]
-    #[template(path = "kit/band_slim.html")]
+    #[template(path = "navbar.html")]
     struct Slim {
-        band: Band,
+        navbar_ctx: NavbarCtx,
+    }
+
+    fn slim(band: Band) -> Slim {
+        let domain_info = kubidmd_lib::server::DomainInfo::new_test().read();
+        Slim {
+            navbar_ctx: NavbarCtx::from_parts(
+                &domain_info,
+                &Default::default(),
+                "ines.varga",
+                Page::Apps,
+                0,
+            )
+            .say(|_| band),
+        }
     }
 
     fn band() -> Band {
@@ -158,7 +175,7 @@ mod tests {
             .note(evil);
         for html in [
             Facing { band: band.clone() }.render().expect("render"),
-            Slim { band }.render().expect("render"),
+            slim(band).render().expect("render"),
         ] {
             assert!(!html.contains("<i>"), "{html}");
             assert!(!html.contains("<img src=x"), "{html}");

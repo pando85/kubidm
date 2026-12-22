@@ -138,8 +138,8 @@ The Backend column says whether the item can start now: ✅ the API is ready, �
 
 Rules for every UI item:
 
-- Branding must not break the drop-in contract or upstream storage formats. New domain attributes go through the fork
-  UUID registry and an extension level. Upstream attributes keep their meaning.
+- No item may break the drop-in contract or upstream storage formats. New attributes go through the fork UUID registry
+  and an extension level. Upstream attributes keep their meaning.
 - Template and CSS changes to the login and consent pages are fine. An item that has to change a frozen token format or
   field (UAT, API token, OAuth2 access token) is marked "after upstream token rework" (see [Decisions](#decisions)).
 
@@ -153,11 +153,11 @@ removed page by page, as pages are replaced. Branding (U1) can start after pull 
 
 | Pull request                                                                                                 | Backend work                              | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------ | -------------------------------------------------- |
-| 1: colours, sizes and font (`theme.css`), colour mode set before the first paint, reduced motion             | none                                      | 🔄     | [#719](https://github.com/pando85/kubidm/pull/719) |
-| 2: band with one sentence that says what is going on; name, icon and footer partials; error and denied pages | none                                      | 🔄     | [#721](https://github.com/pando85/kubidm/pull/721) |
-| 3: sign-in steps. The passkey prompt still opens by itself, plus a "Try again" button                        | none                                      | 🔄     | [#724](https://github.com/pando85/kubidm/pull/724) |
-| 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | 🔄     | [#726](https://github.com/pando85/kubidm/pull/726) |
-| 5: navigation, apps, section menu                                                                            | count of open decisions                   | ⏳     |                                                    |
+| 1: colours, sizes and font (`theme.css`), colour mode set before the first paint, reduced motion             | none                                      | ✅     | [#719](https://github.com/pando85/kubidm/pull/719) |
+| 2: band with one sentence that says what is going on; name, icon and footer partials; error and denied pages | none                                      | ✅     | [#721](https://github.com/pando85/kubidm/pull/721) |
+| 3: sign-in steps. The passkey prompt still opens by itself, plus a "Try again" button                        | none                                      | ✅     | [#724](https://github.com/pando85/kubidm/pull/724) |
+| 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ✅     | [#726](https://github.com/pando85/kubidm/pull/726) |
+| 5: navigation, apps, section menu                                                                            | count of open decisions                   | 🔄     | [#727](https://github.com/pando85/kubidm/pull/727) |
 | 6: credentials and profile                                                                                   | none                                      | ⏳     |                                                    |
 | 7: people and groups                                                                                         | search, paging, previous and next         | ⏳     |                                                    |
 | 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | ⏳     |                                                    |
@@ -176,11 +176,11 @@ own `instance_display_name` setting.
 
 | Item                                                                                                                                         | Backend                       | Status | PR                                                |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------ | ------------------------------------------------- |
-| U1a: name and logo on every page, favicon and touch icon, `theme-color`, web app manifest                                                    | configuration                 | 🔄     | [723](https://github.com/pando85/kubidm/pull/723) |
-| U1b: three colours (primary, navbar, link) for light and dark, with computed text colours and contrast warnings; a forced light or dark mode | configuration                 | 🔄     | [723](https://github.com/pando85/kubidm/pull/723) |
-| U1c: sign-in heading and notice; Support, Privacy and Terms links in the footer                                                              | configuration                 | 🔄     | [723](https://github.com/pando85/kubidm/pull/723) |
+| U1a: name and logo on every page, favicon and touch icon, `theme-color`, web app manifest                                                    | configuration                 | ✅     | [723](https://github.com/pando85/kubidm/pull/723) |
+| U1b: three colours (primary, navbar, link) for light and dark, with computed text colours and contrast warnings; a forced light or dark mode | configuration                 | ✅     | [723](https://github.com/pando85/kubidm/pull/723) |
+| U1c: sign-in heading and notice; Support, Privacy and Terms links in the footer                                                              | configuration                 | ✅     | [723](https://github.com/pando85/kubidm/pull/723) |
 | U1d: theme directory with a stylesheet, fonts and images, only if the settings are not enough. `/hpkg/override.css` keeps working until then | configuration                 | ⏳     |                                                   |
-| U1e: show the OAuth2 app's image and display name on the consent page (UI redesign, pull request 4)                                          | ✅ upstream OAuth2 app images | 🔄     | [726](https://github.com/pando85/kubidm/pull/726) |
+| U1e: show the OAuth2 app's image and display name on the consent page (UI redesign, pull request 4)                                          | ✅ upstream OAuth2 app images | ✅     | [726](https://github.com/pando85/kubidm/pull/726) |
 | U1f: texts in other languages, `[branding.text.<language>]`, together with the translation of the web UI                                     | configuration                 | ⏳     |                                                   |
 
 ### U2: end-user essentials
@@ -225,17 +225,16 @@ pages. Its OAuth2 page is a list whose create, view and delete links are broken.
 
 ### Backend prerequisites for the UI
 
-| Item                                                                                                                                                       | Unblocks      | Status | PR |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | ------ | -- |
-| Branding settings: fork domain attributes (UUID registry, extension level) with API, CLI and SDK, and `server.toml` and Helm values as deployment defaults | U1b, U1c, U1d | ⏳     |    |
-| Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                        | U2, U3        | ⏳     |    |
-| Public list of enabled federation providers for the login page                                                                                             | U2            | ⏳     |    |
-| Sign-in denial reasons carried in the authorise response                                                                                                   | U2            | ⏳     |    |
-| CLI and SDK for ACP conditions (today raw API only)                                                                                                        | U5            | ⏳     |    |
-| Dedicated REST routes for sign-in policies and dynamic groups (optional; today `/v1/raw` and generic attributes)                                           | U3, U5        | ⏳     |    |
-| Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand)        | U4            | ⏳     |    |
-| Audit sink status API (today metrics only)                                                                                                                 | U4            | ⏳     |    |
-| Structured replication-health endpoint (today only in the `/readyz` body)                                                                                  | U4            | ⏳     |    |
+| Item                                                                                                                                                | Unblocks | Status | PR |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ | -- |
+| Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                 | U2, U3   | ⏳     |    |
+| Public list of enabled federation providers for the login page                                                                                      | U2       | ⏳     |    |
+| Sign-in denial reasons carried in the authorise response                                                                                            | U2       | ⏳     |    |
+| CLI and SDK for ACP conditions (today raw API only)                                                                                                 | U5       | ⏳     |    |
+| Dedicated REST routes for sign-in policies and dynamic groups (optional; today `/v1/raw` and generic attributes)                                    | U3, U5   | ⏳     |    |
+| Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand) | U4       | ⏳     |    |
+| Audit sink status API (today metrics only)                                                                                                          | U4       | ⏳     |    |
+| Structured replication-health endpoint (today only in the `/readyz` body)                                                                           | U4       | ⏳     |    |
 
 ## Operations backlog ⏳
 

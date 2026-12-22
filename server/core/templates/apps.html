@@ -1,25 +1,25 @@
 (% extends "base_htmx_with_nav.html" %)
-(% block title %)Applications(% endblock %)
-
-(% block head %)
-(% if crate::https::views::guide::guided_ui_enabled() %)
-<link rel="stylesheet"
-      href="/pkg/guide.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
-<link rel="stylesheet"
-      href="/pkg/guide_apps.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
-<script type="module"
-        src="/pkg/modules/guide_controller.mjs?v=((crate::https::cache_buster::get_cache_buster_key()))"></script>
-<script type="module"
-        src="/pkg/modules/guide_apps.mjs?v=((crate::https::cache_buster::get_cache_buster_key()))"></script>
-(% endif %)
-(% endblock %)
+(% block title %)Apps(% endblock %)
 
 (% block main %)
-	<main class="container-lg">
-		<h2>Applications</h2>
-		<hr />
-		<div id="app-results" aria-live="polite">
-			(( apps_partial|safe ))
-		</div>
-	</main>
+<main id="main" class="k-stack">
+	(% if let Some(query) = query %)
+	<div class="k-bar">
+		<form class="k-find" role="search" method="get" action="(( Urls::Apps ))"
+			hx-get="(( Urls::Apps ))" hx-target="#app-results"
+			hx-trigger="input delay:250ms, submit" hx-sync="this:replace">
+			(% include "kit/icons/search.html" %)
+			<label class="visually-hidden" for="app-search">Find an app</label>
+			<input class="form-control" id="app-search" type="search" name="q"
+				placeholder="Find an app" autocomplete="off" value="(( query ))">
+		</form>
+		(% if navbar_ctx.decisions > 0 %)
+		<p class="mb-0 k-end"><a class="k-state wait" href="(( Urls::Decisions ))">(% include "kit/icons/inbox.html" %)(( navbar_ctx.waiting_words() ))</a></p>
+		(% endif %)
+	</div>
+	(% endif %)
+	<div id="app-results" class="k-stack" aria-live="polite">
+		(( apps_partial|safe ))
+	</div>
+</main>
 (% endblock %)

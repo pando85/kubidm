@@ -25,7 +25,7 @@ function bindSuggestion(node) {
     node.hidden = !eligible || !shouldShowSuggestion(suggestionId);
 }
 
-export function syncGuideExperience(scene = document.querySelector("[data-guide-scene]")) {
+export function syncGuideExperience(scene = document.body.querySelector("[data-guide-scene]")) {
     if (!(scene instanceof HTMLElement)) return;
 
     scene.dataset.guideExperience = guideExperienceLevel();

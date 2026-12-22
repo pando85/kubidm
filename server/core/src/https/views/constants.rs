@@ -1,15 +1,3 @@
-use serde::{Deserialize, Serialize};
-
-#[derive(PartialEq, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum ProfileMenuItems {
-    UserProfile,
-    Credentials,
-    EnrolDevice,
-    UnixPassword,
-    Radius,
-}
-
 // pub(crate) enum UiMessage {
 //     UnlockEdit,
 // }
@@ -37,6 +25,8 @@ pub(crate) enum Urls {
     Recover,
     Signup,
     Admin,
+    Decisions,
+    Logout,
 }
 
 impl AsRef<str> for Urls {
@@ -56,6 +46,8 @@ impl AsRef<str> for Urls {
             Self::Recover => "/ui/recover",
             Self::Signup => "/ui/signup",
             Self::Admin => "/ui/admin/persons",
+            Self::Decisions => "/ui/decisions",
+            Self::Logout => "/ui/logout",
         }
     }
 }

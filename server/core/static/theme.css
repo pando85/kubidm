@@ -1,6 +1,6 @@
 /* Kubidm theme. Load order: bootstrap.min.css, style.css, theme.css, branding.css, override.css.
    1 Fonts   2 Tokens   3 Base   4 Bootstrap mapping   5 Components   6 Frames   7 Motion and print
-   8 Pages not rebuilt yet: delete it when every page has a .k-band.
+   8 Older content: delete it when no page is without a .k-band and nothing has .k-old.
    Bootstrap 5.3.3 stays; sections 3 and 4 alone already restyle markup that has no k- class.
    Everything new is prefixed k-. A brand only sets the tokens marked (brand). */
 
@@ -579,23 +579,6 @@ html:has(.k-savebar) {
 .toast.bg-body-tertiary {
   color: var(--k-text);
 } /* the commit bar of the credentials page */
-/* pages that still use the old navbar */
-.navbar {
-  --bs-navbar-toggler-border-color: color-mix(
-    in oklab,
-    var(--k-on-navbar) 65%,
-    var(--k-navbar)
-  );
-
-  background: var(--k-navbar) !important;
-  --bs-navbar-color: var(--k-on-navbar);
-  --bs-navbar-hover-color: var(--k-on-navbar);
-  --bs-navbar-brand-color: var(--k-on-navbar);
-  --bs-navbar-brand-hover-color: var(--k-on-navbar);
-}
-.navbar :focus-visible {
-  outline-color: var(--k-on-navbar) !important;
-}
 .kubidm_logo {
   background: var(--k-plate);
   border-radius: var(--k-r2);
@@ -609,25 +592,6 @@ html:has(.k-savebar) {
   height: 6rem;
   padding: 0.5rem 0.75rem;
 }
-.navbar-brand .kubidm_logo {
-  width: auto;
-  height: 2.5rem;
-  max-width: 11rem;
-  padding: 0.25rem;
-}
-.side-menu-item {
-  color: var(--k-text);
-  padding: 0.5rem 0.75rem;
-  text-decoration: none;
-}
-.side-menu-item:hover {
-  background: var(--k-sunken);
-}
-.side-menu-item.active {
-  background: var(--k-sunken);
-  font-weight: 600;
-}
-
 /* 5 Components --------------------------------------------------------------------------------- */
 .k-skip {
   position: absolute;
@@ -662,6 +626,7 @@ html:has(.k-savebar) {
   color: var(--k-on-navbar);
 }
 /* focused by the page itself so that it is read out; it is not a control */
+main:focus-visible,
 .k-say h1:focus-visible {
   outline: none !important;
 }
@@ -1108,6 +1073,10 @@ form + form > .k-choice {
 .k-find .form-control {
   padding-left: 2.5rem;
 }
+/* style.css still has the width it had in the old navigation bar */
+#app-search {
+  max-width: none;
+}
 
 .k-apps {
   display: grid;
@@ -1155,6 +1124,13 @@ form + form > .k-choice {
   font-weight: 700;
   background: var(--k-sunken);
   color: var(--k-muted);
+}
+img.k-app-icon {
+  object-fit: contain;
+  background: none;
+}
+.k-measure {
+  max-width: 46rem;
 }
 
 /* Keep or remove: a radio pair that looks like one control */
@@ -2064,9 +2040,9 @@ body:has(> .k-solo) {
 }
 
 /* 8 Pages not rebuilt yet ---------------------------------------------------------------------- */
-/* A rebuilt page says what it is about in .k-band. The others still carry their title in a heading.
+/* Pages without .k-band, and older content inside the new navigation, which is in .k-old.
    :where() keeps these rules as weak as the ones above, so the class rules of guide.css and ui_lab.css still win. */
-:where(body:not(:has(.k-band))) {
+:where(body:not(:has(.k-band)), .k-old) {
   h2,
   h2.h3 {
     font-size: 1.5rem;
@@ -2099,33 +2075,33 @@ body:has(> .k-solo) {
   #members > li {
     align-items: center;
   }
-  #settings-window {
-    min-width: 0;
-  }
-  #settings-window svg {
-    max-width: 100%;
-  }
+}
+#settings-window {
+  min-width: 0;
+}
+#settings-window svg {
+  max-width: 100%;
 }
 @media (max-width: 62rem) {
   /* wide tables scroll inside the page; the padding keeps focus rings visible */
-  :where(body:not(:has(.k-band))) #settings-window:has(> table) {
+  #settings-window:has(> table) {
     overflow-x: auto;
     margin-inline: -0.375rem;
     padding-inline: 0.375rem;
   }
 }
 @media (max-width: 40rem) {
-  :where(body:not(:has(.k-band))) .table :is(th, td) {
+  :where(body:not(:has(.k-band)), .k-old) .table :is(th, td) {
     padding-inline: 0.5rem;
   }
 }
 @media (min-width: 48rem) {
-  :where(body:not(:has(.k-band)))
+  :where(body:not(:has(.k-band)), .k-old)
     .row:has(> .col-form-label + div > .form-control) {
     align-items: center;
   }
 }
 /* reset, recovery and sign-up pages: the logo stands on a white page, as before */
-body:not(:has(.k-band, .navbar)) {
+body:not(:has(.k-band)) {
   background: var(--k-surface);
 }

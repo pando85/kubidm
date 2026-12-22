@@ -1,0 +1,21 @@
+(% macro entry(page, href) %)<li><a href="(( href ))"(% if let Some(current) = navbar_ctx.current_page(page) %) aria-current="(( current ))"(% endif %)>(% endmacro %)
+(% match navbar_ctx.page.section() %)
+(% when crate::https::views::navbar::Section::Account %)
+<nav aria-label="Section">
+	<ul class="k-side">
+		(% call entry(crate::https::views::navbar::Page::Credentials, Urls::UpdateCredentials) %)(% endcall %)(% include "kit/icons/key.html" %)Credentials</a></li>
+		(% call entry(crate::https::views::navbar::Page::Profile, Urls::Profile) %)(% endcall %)(% include "kit/icons/person.html" %)Profile</a></li>
+		(% call entry(crate::https::views::navbar::Page::EnrolDevice, Urls::EnrolDevice) %)(% endcall %)(% include "kit/icons/device.html" %)Add a device</a></li>
+		(% call entry(crate::https::views::navbar::Page::Radius, Urls::Radius) %)(% endcall %)(% include "kit/icons/wifi.html" %)Wi-Fi</a></li>
+	</ul>
+</nav>
+(% when crate::https::views::navbar::Section::Admin %)
+<nav aria-label="Section">
+	<ul class="k-side">
+		(% call entry(crate::https::views::navbar::Page::People, Urls::Admin) %)(% endcall %)(% include "kit/icons/person.html" %)People</a></li>
+		(% call entry(crate::https::views::navbar::Page::Groups, "/ui/admin/groups") %)(% endcall %)(% include "kit/icons/group.html" %)Groups</a></li>
+		(% call entry(crate::https::views::navbar::Page::OAuth2, "/ui/admin/oauth2") %)(% endcall %)(% include "kit/icons/app.html" %)OAuth2</a></li>
+	</ul>
+</nav>
+(% when _ %)
+(% endmatch %)
