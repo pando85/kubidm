@@ -2,7 +2,8 @@
 
 (function () {
     // The passkey and security key steps: pkhtml.js says what happens, the page shows it.
-    const startButton = document.getElementById("start-passkey-button") || document.getElementById("start-seckey-button");
+    const startButton =
+        document.getElementById("start-passkey-button") || document.getElementById("start-seckey-button");
 
     function show(state) {
         document.querySelectorAll("[data-on]").forEach((node) => {

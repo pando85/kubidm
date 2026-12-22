@@ -132,6 +132,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   an address that does not exist, or that it may not open, now gets a page instead of an error code or a blank page. The
   status codes stay the same. Error pages show the operation ID as an ID for support, and no longer the error code,
   which is in the server log with the same ID
+- Web interface: new sign-in pages. Each step says in one sentence what is going on. When a passkey prompt is closed or
+  fails, "Try again" opens it again and "Use another method" goes back to the list. The strongest method is marked as
+  recommended, passwords can be shown, and a sign-in that took longer than 5 minutes starts again with a notice, no
+  longer with an error page. The experimental guide (`KUBIDM_GUIDED_UI`) no longer appears on these pages
 - `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
 - An indexed attribute added by a new version gets its index at the first start, without a manual reindex
 
