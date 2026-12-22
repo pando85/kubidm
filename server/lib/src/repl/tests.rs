@@ -1,6 +1,9 @@
 use crate::{
     be::BackendTransaction,
-    credential::Credential,
+    credential::{
+        tests::{auth_result, webauthn_credential},
+        Credential,
+    },
     prelude::*,
     repl::{
         entry::State,
@@ -14,6 +17,7 @@ use crypto_glue::{traits::DecodePem, x509::Certificate};
 use kubidm_lib_crypto::CryptoPolicy;
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
+use webauthn_rs_core::proto::Credential as WebauthnCredential;
 
 mod jit_access;
 
@@ -3626,6 +3630,85 @@ async fn test_repl_increment_session_new(server_a: &QueryServer, server_b: &Quer
 
     server_a_txn.commit().expect("Failed to commit");
     drop(server_b_txn);
+}
+
+/// Kubidm: the update of a security key counter keeps the id of the credential, and credentials
+/// with the same id and keys compare as equal. The new counter must still replicate.
+#[qs_pair_test]
+async fn test_repl_increment_security_key_counter(server_a: &QueryServer, server_b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let t_uuid = Uuid::new_v4();
+    let key = webauthn_credential(&[1; 16], 4);
+    let result = auth_result(&key.cred_id, 5);
+    let cred = Credential::new_password_only(
+        &CryptoPolicy::minimum(),
+        "test_password",
+        OffsetDateTime::UNIX_EPOCH + ct,
+    )
+    .and_then(|cred| cred.append_securitykey("key".to_string(), key.into()))
+    .expect("Failed to create the credential");
+    let updated = cred
+        .update_webauthn_properties(&result)
+        .expect("Failed to update the credential")
+        .expect("No update");
+    assert_eq!(cred, updated);
+
+    let mut server_b_txn = server_b.write(ct).await.unwrap();
+    server_b_txn
+        .internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Person.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (Attribute::Name, Value::new_iname("testperson1")),
+            (Attribute::Uuid, Value::Uuid(t_uuid)),
+            (Attribute::DisplayName, Value::new_utf8s("testperson1")),
+            (
+                Attribute::PrimaryCredential,
+                Value::new_credential("primary", cred.clone())
+            )
+        )])
+        .expect("Failed to create the account");
+    server_b_txn.commit().expect("Failed to commit");
+
+    let mut server_a_txn = server_a.write(ct).await.unwrap();
+    let mut server_b_txn = server_b.read().await.unwrap();
+    repl_initialise(&mut server_b_txn, &mut server_a_txn).expect("Failed to initialise");
+    server_a_txn.commit().expect("Failed to commit");
+    drop(server_b_txn);
+
+    let ct = ct + Duration::from_secs(1);
+    let mut server_a_txn = server_a.write(ct).await.unwrap();
+    server_a_txn
+        .internal_modify_uuid(
+            t_uuid,
+            &ModifyList::new_purge_and_set(
+                Attribute::PrimaryCredential,
+                Value::new_credential("primary", updated.clone()),
+            ),
+        )
+        .expect("Failed to store the counter");
+    server_a_txn.commit().expect("Failed to commit");
+
+    let mut server_a_txn = server_a.read().await.unwrap();
+    let mut server_b_txn = server_b.write(ct).await.unwrap();
+    repl_incremental(&mut server_a_txn, &mut server_b_txn);
+    server_b_txn.commit().expect("Failed to commit");
+    drop(server_a_txn);
+
+    for server in [server_a, server_b] {
+        let entry = server
+            .read()
+            .await
+            .unwrap()
+            .internal_search_uuid(t_uuid)
+            .expect("Unable to access entry.");
+        let stored = entry
+            .get_ava_single_credential(Attribute::PrimaryCredential)
+            .expect("No credential");
+        assert_eq!(stored.uuid, updated.uuid);
+        let keys = stored.securitykey_ref().expect("No security keys");
+        assert_eq!(WebauthnCredential::from(keys["key"].clone()).counter, 5);
+    }
 }
 
 /// Test the process of refreshing a consumer once it has entered a lag state.

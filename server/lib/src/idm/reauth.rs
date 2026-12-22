@@ -183,20 +183,23 @@ impl IdmServerAuthTransaction<'_> {
 #[cfg(test)]
 mod tests {
     use crate::{
-        credential::totp::Totp,
+        credential::{totp::Totp, Credential},
         idm::{
-            authentication::{AuthState, ReauthRequest},
+            authentication::{AuthCredential, AuthState, ReauthRequest},
             credupdatesession::{InitCredentialUpdateEvent, MfaRegStateStatus},
-            delayed::DelayedAction,
-            event::{AuthEvent, AuthResult},
+            delayed::{DelayedAction, WebauthnCounterIncrement},
+            event::{AuthEvent, AuthEventStep, AuthEventStepCred, AuthResult},
             server::IdmServerTransaction,
         },
         prelude::*,
+        repl::entry::State,
     };
     use compact_jwt::JwsCompact;
     use kubidm_proto::v1::{AuthAllowed, AuthIssueSession, AuthMech};
     use uuid::uuid;
     use webauthn_authenticator_rs::{softpasskey::SoftPasskey, WebauthnAuthenticator};
+    use webauthn_rs::prelude::SecurityKey;
+    use webauthn_rs_core::proto::{Credential as WebauthnCredential, UserVerificationPolicy};
 
     const TESTPERSON_UUID: Uuid = uuid!("cf231fea-1a8f-4410-a520-fd9b1a379c86");
 
@@ -753,5 +756,305 @@ mod tests {
                 .await
                 .is_none()
         );
+    }
+
+    // Kubidm: a WebAuthn sign-in updates the counter that is stored for the key. That is not a
+    // change of the credential by its owner, so it must not end sessions.
+
+    async fn testperson_primary(idms: &IdmServer) -> (Credential, Cid) {
+        let mut idms_prox_read = idms.proxy_read().await.unwrap();
+        let entry = idms_prox_read
+            .qs_read
+            .internal_search_uuid(TESTPERSON_UUID)
+            .expect("Failed to read the account");
+        let cred = entry
+            .get_ava_single_credential(Attribute::PrimaryCredential)
+            .expect("No primary credential")
+            .clone();
+        let changed_at = match entry.get_changestate().current() {
+            State::Live { changes, .. } => changes
+                .get(&Attribute::PrimaryCredential)
+                .copied()
+                .expect("No change id"),
+            State::Tombstone { .. } => unreachable!(),
+        };
+        (cred, changed_at)
+    }
+
+    fn security_key_counter(cred: &Credential) -> u32 {
+        let keys = cred.securitykey_ref().expect("No security keys");
+        let key = keys.get("key").expect("No such security key");
+        WebauthnCredential::from(key.clone()).counter
+    }
+
+    /// Whether the server still accepts the session of this token, long after the time in which
+    /// a session that is not recorded yet is accepted.
+    async fn session_is_valid(idms: &IdmServer, ct: Duration, token: &JwsCompact) -> bool {
+        idms.proxy_read()
+            .await
+            .unwrap()
+            .validate_client_auth_info_to_ident(
+                token.clone().into(),
+                ct + AUTH_TOKEN_GRACE_WINDOW + Duration::from_secs(1),
+            )
+            .is_ok()
+    }
+
+    /// Password + security key. Security keys can't be enrolled any more, but accounts from older
+    /// versions have them: enroll a passkey, and store it as a security key.
+    async fn setup_testaccount_security_key(
+        idms: &IdmServer,
+        ct: Duration,
+    ) -> (String, SoftPasskey) {
+        let (pw, _totp) = setup_testaccount_password_totp(idms, ct).await;
+        let wa = setup_testaccount_passkey(idms, ct).await;
+
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        let entry = idms_prox_write
+            .qs_write
+            .internal_search_uuid(TESTPERSON_UUID)
+            .expect("Failed to read the account");
+        let (_label, passkey) = entry
+            .get_ava_passkeys(Attribute::PassKeys)
+            .and_then(|passkeys| passkeys.values().next())
+            .expect("No passkey");
+        // A security key does not verify the user: the password does.
+        let mut key = WebauthnCredential::from(passkey.clone());
+        key.user_verified = false;
+        key.registration_policy = UserVerificationPolicy::Preferred;
+        let cred = entry
+            .get_ava_single_credential(Attribute::PrimaryCredential)
+            .expect("No primary credential")
+            .append_securitykey("key".to_string(), SecurityKey::from(key))
+            .expect("Failed to add the security key");
+        idms_prox_write
+            .qs_write
+            .internal_modify_uuid(
+                TESTPERSON_UUID,
+                &ModifyList::new_list(vec![
+                    Modify::Purged(Attribute::PassKeys),
+                    Modify::Purged(Attribute::PrimaryCredential),
+                    Modify::Present(
+                        Attribute::PrimaryCredential,
+                        Value::new_credential("primary", cred),
+                    ),
+                ]),
+            )
+            .expect("Failed to store the security key");
+        idms_prox_write.commit().expect("Failed to commit txn");
+
+        (pw, wa)
+    }
+
+    /// Sign in with password + security key and return the token. `None` if the key is refused.
+    /// The delayed actions run in the order in which the server queued them.
+    async fn auth_password_security_key(
+        idms: &IdmServer,
+        ct: Duration,
+        pw: &str,
+        wa: &mut SoftPasskey,
+        idms_delayed: &mut IdmServerDelayed,
+    ) -> Option<JwsCompact> {
+        let mut idms_auth = idms.auth().await.unwrap();
+        let origin = idms_auth.get_origin().clone();
+        let source = || Source::Internal.into();
+
+        let AuthResult { sessionid, .. } = idms_auth
+            .auth(&AuthEvent::named_init("testperson"), ct, source())
+            .await
+            .expect("Failed to start");
+
+        let begin = AuthEvent::begin_mech(sessionid, AuthMech::PasswordSecurityKey);
+        let AuthResult { state, .. } = idms_auth
+            .auth(&begin, ct, source())
+            .await
+            .expect("Failed to choose the method");
+        let challenge = match state {
+            AuthState::Continue(mut allowed) => match allowed.pop() {
+                Some(AuthAllowed::SecurityKey(challenge)) => challenge,
+                _ => unreachable!(),
+            },
+            _ => unreachable!(),
+        };
+        let resp = wa
+            .do_authentication(origin, challenge)
+            .expect("Failed to use the security key");
+
+        let key_step = AuthEvent {
+            ident: None,
+            step: AuthEventStep::Cred(AuthEventStepCred {
+                sessionid,
+                cred: AuthCredential::SecurityKey(Box::new(resp)),
+            }),
+        };
+        let AuthResult { state, .. } = idms_auth
+            .auth(&key_step, ct, source())
+            .await
+            .expect("Failed to send the security key");
+        if !matches!(state, AuthState::Continue(_)) {
+            return None;
+        }
+
+        let pw_step = AuthEvent::cred_step_password(sessionid, pw);
+        let AuthResult { state, .. } = idms_auth
+            .auth(&pw_step, ct, source())
+            .await
+            .expect("Failed to send the password");
+        idms_auth.commit().expect("Must not fail");
+        let AuthState::Success(token, AuthIssueSession::Token) = state else {
+            unreachable!()
+        };
+
+        let da = idms_delayed.try_recv().expect("invalid");
+        assert!(matches!(da, DelayedAction::WebauthnCounterIncrement(_)));
+        idms.delayed_action(ct, da).await.expect("Failed to update");
+        let da = idms_delayed.try_recv().expect("invalid");
+        assert!(matches!(da, DelayedAction::AuthSessionRecord(_)));
+        idms.delayed_action(ct, da).await.expect("Failed to record");
+
+        Some(*token)
+    }
+
+    #[idm_test]
+    async fn test_idm_webauthn_counter_passkey_keeps_other_sessions(
+        idms: &IdmServer,
+        idms_delayed: &mut IdmServerDelayed,
+    ) {
+        let ct = duration_from_epoch_now();
+        setup_testaccount(idms, ct).await;
+        let (pw, totp) = setup_testaccount_password_totp(idms, ct).await;
+        let mut passkey = setup_testaccount_passkey(idms, ct).await;
+
+        let totp_token = auth_password_totp(idms, ct, &pw, &totp, idms_delayed)
+            .await
+            .expect("Failed to sign in with password and code");
+        assert!(session_is_valid(idms, ct, &totp_token).await);
+        let (before, changed_before) = testperson_primary(idms).await;
+
+        let passkey_token = auth_passkey(idms, ct, &mut passkey, idms_delayed)
+            .await
+            .expect("Failed to sign in with the passkey");
+
+        assert!(session_is_valid(idms, ct, &passkey_token).await);
+        assert!(session_is_valid(idms, ct, &totp_token).await);
+
+        // The passkey is not part of the primary credential, which is not even written.
+        let (after, changed_after) = testperson_primary(idms).await;
+        assert_eq!(before.uuid, after.uuid);
+        assert_eq!(changed_before, changed_after);
+    }
+
+    #[idm_test(audit = 1)]
+    async fn test_idm_webauthn_counter_security_key_keeps_sessions(
+        idms: &IdmServer,
+        idms_delayed: &mut IdmServerDelayed,
+        idms_audit: &mut IdmServerAudit,
+    ) {
+        let ct = duration_from_epoch_now();
+        setup_testaccount(idms, ct).await;
+        let (pw, mut wa) = setup_testaccount_security_key(idms, ct).await;
+        let (before, _) = testperson_primary(idms).await;
+
+        let first = auth_password_security_key(idms, ct, &pw, &mut wa, idms_delayed)
+            .await
+            .expect("Failed to sign in");
+        assert!(session_is_valid(idms, ct, &first).await);
+        assert_eq!(security_key_counter(&testperson_primary(idms).await.0), 1);
+
+        let second = auth_password_security_key(idms, ct, &pw, &mut wa, idms_delayed)
+            .await
+            .expect("Failed to sign in again");
+        assert!(session_is_valid(idms, ct, &second).await);
+        assert!(session_is_valid(idms, ct, &first).await);
+
+        // The id stays, and the counter is stored even though the credential has the same id.
+        let (after, _) = testperson_primary(idms).await;
+        assert_eq!(before.uuid, after.uuid);
+        assert_eq!(security_key_counter(&after), 2);
+
+        // Both sessions can still be confirmed with the credential they started with.
+        for token in [&first, &second] {
+            let ident = token_to_ident(idms, ct, token.clone().into()).await;
+            let mut idms_auth = idms.auth().await.unwrap();
+            let AuthResult { state, .. } = idms_auth
+                .reauth_init(
+                    ident,
+                    AuthIssueSession::Token,
+                    ct,
+                    Source::Internal.into(),
+                    ReauthRequest::GrantReadWrite,
+                )
+                .await
+                .expect("Failed to start reauth.");
+            assert!(matches!(state, AuthState::Continue(_)));
+        }
+
+        // A key whose counter is behind the stored one is refused: it may be a copy.
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        let ahead = crate::credential::tests::auth_result(
+            after.securitykey_ref().expect("No security keys")["key"].cred_id(),
+            100,
+        );
+        idms_prox_write
+            .process_webauthncounterinc(&WebauthnCounterIncrement {
+                target_uuid: TESTPERSON_UUID,
+                auth_result: ahead,
+            })
+            .expect("Failed to update the counter");
+        idms_prox_write.commit().expect("Failed to commit txn");
+        assert!(
+            auth_password_security_key(idms, ct, &pw, &mut wa, idms_delayed)
+                .await
+                .is_none()
+        );
+        assert!(idms_audit
+            .next_event_of(crate::audit::AuditEventType::AuthFailed)
+            .is_some());
+        assert_eq!(security_key_counter(&testperson_primary(idms).await.0), 100);
+    }
+
+    #[idm_test]
+    async fn test_idm_webauthn_counter_credential_change_still_revokes(
+        idms: &IdmServer,
+        idms_delayed: &mut IdmServerDelayed,
+    ) {
+        let ct = duration_from_epoch_now();
+        setup_testaccount(idms, ct).await;
+        let (pw, mut wa) = setup_testaccount_security_key(idms, ct).await;
+        let token = auth_password_security_key(idms, ct, &pw, &mut wa, idms_delayed)
+            .await
+            .expect("Failed to sign in");
+        assert!(session_is_valid(idms, ct, &token).await);
+        let (before, _) = testperson_primary(idms).await;
+
+        // The owner sets another password.
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        let testperson = idms_prox_write
+            .qs_write
+            .internal_search_uuid(TESTPERSON_UUID)
+            .expect("Failed to read the account");
+        let (cust, _) = idms_prox_write
+            .init_credential_update(
+                &InitCredentialUpdateEvent::new_impersonate_entry(testperson),
+                ct,
+            )
+            .expect("Failed to begin credential update.");
+        idms_prox_write.commit().expect("Failed to commit txn");
+        let cutxn = idms.cred_update_transaction().await.unwrap();
+        cutxn
+            .credential_primary_set_password(&cust, ct, &crate::utils::password_from_random())
+            .expect("Failed to set the password");
+        drop(cutxn);
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        idms_prox_write
+            .commit_credential_update(&cust, ct)
+            .expect("Failed to commit credential update.");
+        idms_prox_write.commit().expect("Failed to commit txn");
+
+        let (after, _) = testperson_primary(idms).await;
+        assert_ne!(before.uuid, after.uuid);
+        // The counter of the key survives the change.
+        assert_eq!(security_key_counter(&after), 1);
+        assert!(!session_is_valid(idms, ct, &token).await);
     }
 }
