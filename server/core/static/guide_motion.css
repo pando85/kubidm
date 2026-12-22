@@ -26,8 +26,7 @@
 }
 
 [data-guide-mode="subtle"] .crab-dialog[data-variant="orient"],
-[data-guide-mode="subtle"] .crab-dialog[data-variant="teach"],
-[data-guide-mode="subtle"] .guide-story {
+[data-guide-mode="subtle"] .crab-dialog[data-variant="teach"] {
   display: none;
 }
 

@@ -1,26 +1,31 @@
 (% extends "login_base.html" %)
 
+(% block title %)Backup code(% endblock %)
+
 (% block logincontainer %)
-<div data-guide-state="protect" data-guide-action="backup_code">
-<label for="Backup Code" class="form-label">Backup Code</label>
 <form id="login" action="/ui/login/backup_code" method="post">
-	<div class="input-group mb-3">
+	(% if step.other_method %)<input type="hidden" name="chosen" value="1" />(% endif %)
+	<div class="k-field">
+		<label for="backupcode" class="form-label">Backup code</label>
 		<input
-			autofocus=true
-			class="autofocus form-control"
+			autofocus
+			class="form-control k-code"
 			id="backupcode"
 			name="backupcode"
-			type="password"
+			type="text"
+			autocomplete="off"
+			autocapitalize="off"
+			spellcheck="false"
 			value=""
-			required=true
+			aria-describedby="backupcode-help"
+			required
 		/>
+		<p class="k-help" id="backupcode-help">Each code works once. Capital and small letters matter.</p>
 	</div>
-	<div class="input-group mb-3 justify-content-md-center">
-		<button
-			type="submit"
-			class="btn btn-primary"
-		>Submit</button>
-	</div>
+	<button type="submit" class="btn btn-primary">Continue</button>
 </form>
-</div>
+<ul class="k-alt">
+	(% include "kit/signin_other.html" %)
+	(% include "kit/signin_who.html" %)
+</ul>
 (% endblock %)

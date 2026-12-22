@@ -1,0 +1,11 @@
+(% if step.other_method && !step.confirming %)
+(% if let Some(who) = step.who %)
+<li>
+	<form action="/ui/login/begin" method="post">
+		<input type="hidden" name="username" value="(( who ))" />
+		(% if step.remember_me %)<input type="hidden" name="remember_me" value="1" />(% endif %)
+		<button type="submit">Use another method</button>
+	</form>
+</li>
+(% endif %)
+(% endif %)

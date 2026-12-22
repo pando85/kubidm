@@ -1,17 +1,8 @@
 import "./guide_experience.mjs";
 import { MascotState, MotionLevel, Recommendation, Severity, normaliseGuideState } from "./guide_contract.mjs";
-import { clearAuthenticationAttempt, markAuthenticationAttempt } from "./guide_handoff.mjs";
 import { createGuideRenderer } from "./guide_renderer.mjs";
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-const AUTH_CREDENTIAL_PATHS = new Set([
-    "/ui/login/begin",
-    "/ui/login/passkey",
-    "/ui/login/seckey",
-    "/ui/login/pw",
-    "/ui/login/totp",
-    "/ui/login/backup_code",
-]);
 
 let sceneRoot = null;
 let renderer = null;
@@ -33,21 +24,6 @@ function currentMotionLevel() {
 
 function semanticNode() {
     return sceneRoot?.querySelector("[data-guide-state]") || sceneRoot;
-}
-
-function statusNode() {
-    return sceneRoot?.querySelector("[data-guide-status]") || null;
-}
-
-function setStatus(text, severity = Severity.NEUTRAL) {
-    const node = statusNode();
-    if (!node) return;
-    node.textContent = text;
-    node.dataset.severity = severity;
-}
-
-function tracksApplicationsArrival() {
-    return sceneRoot?.dataset.guideScene === "auth" && sceneRoot.dataset.guideAuthArrival === "applications";
 }
 
 function readState(overrides = {}) {
@@ -91,14 +67,6 @@ function clearDocumentState() {
 function publish(overrides = {}) {
     const state = readState(overrides);
     if (!state || !sceneRoot) return null;
-
-    if (
-        state.productState === "authentication_denied" ||
-        state.productState === "identify" ||
-        state.productState === "identify_error"
-    ) {
-        clearAuthenticationAttempt();
-    }
 
     document.documentElement.dataset.guideScene = sceneRoot.dataset.guideScene || "unknown";
     document.documentElement.dataset.guideState = state.mascotState;
@@ -149,71 +117,9 @@ function syncScene() {
         return;
     }
 
-    if (sceneRoot.dataset.guideScene === "auth" && !tracksApplicationsArrival()) {
-        clearAuthenticationAttempt();
-    }
-
     observeScene();
     publish();
 }
-
-function maybeMarkFormAuthentication(form) {
-    if (!(form instanceof HTMLFormElement) || !tracksApplicationsArrival()) return;
-
-    let path;
-    try {
-        path = new URL(form.action, window.location.href).pathname;
-    } catch {
-        return;
-    }
-
-    if (AUTH_CREDENTIAL_PATHS.has(path)) markAuthenticationAttempt();
-}
-
-window.addEventListener("kubidm:webauthn-start", () => {
-    syncScene();
-    setStatus("Waiting for your browser or device…");
-    publish({
-        productState: "webauthn_pending",
-        mascotState: MascotState.WORKING,
-        severity: Severity.NEUTRAL,
-    });
-});
-
-window.addEventListener("kubidm:webauthn-submit", () => {
-    if (tracksApplicationsArrival()) markAuthenticationAttempt();
-    syncScene();
-    setStatus("Checking your identity…");
-    publish({
-        productState: "webauthn_submitting",
-        mascotState: MascotState.WORKING,
-        severity: Severity.NEUTRAL,
-    });
-});
-
-window.addEventListener("kubidm:webauthn-cancelled", () => {
-    clearAuthenticationAttempt();
-    syncScene();
-    setStatus("That request did not complete. You can try again when you are ready.");
-    publish({
-        productState: "webauthn_interrupted",
-        mascotState: MascotState.GUIDE,
-        severity: Severity.NEUTRAL,
-    });
-});
-
-window.addEventListener("kubidm:webauthn-error", () => {
-    clearAuthenticationAttempt();
-    syncScene();
-    setStatus("The browser could not complete this request. Try again.", Severity.CAUTION);
-    publish({
-        productState: "webauthn_error",
-        mascotState: MascotState.WARNING,
-        severity: Severity.CAUTION,
-    });
-});
-
-document.body.addEventListener("submit", (event) => maybeMarkFormAuthentication(event.target), true);
 
 document.body.addEventListener("htmx:beforeRequest", () => {
     publish({ mascotState: MascotState.WORKING });
@@ -222,7 +128,6 @@ document.body.addEventListener("htmx:beforeRequest", () => {
 document.body.addEventListener("htmx:afterSettle", () => syncScene());
 document.body.addEventListener("htmx:responseError", () => {
     syncScene();
-    setStatus("The request could not be completed. Try again.", Severity.CAUTION);
     publish({ mascotState: MascotState.WARNING, severity: Severity.CAUTION });
 });
 

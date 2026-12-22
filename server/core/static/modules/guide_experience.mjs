@@ -7,29 +7,13 @@ import {
     shouldTeachStory,
 } from "./guide_preferences.mjs";
 
-const boundDetails = new WeakSet();
-
-function bindStory(node, experience) {
+function bindStory(node) {
     const storyId = node.dataset.guideStoryId;
     if (!storyId) return;
 
-    if (node.hasAttribute("data-guide-new-only") && experience !== "new") {
-        node.hidden = true;
-        return;
-    }
-
-    const shouldShow = shouldTeachStory(storyId) || node.dataset.guideRepeat === "always";
+    const shouldShow = shouldTeachStory(storyId);
     node.hidden = !shouldShow;
     if (!shouldShow) return;
-
-    if (node instanceof HTMLDetailsElement) {
-        if (boundDetails.has(node)) return;
-        boundDetails.add(node);
-        node.addEventListener("toggle", () => {
-            if (node.open) markStorySeen(storyId);
-        });
-        return;
-    }
 
     markStorySeen(storyId);
 }
@@ -44,14 +28,9 @@ function bindSuggestion(node) {
 export function syncGuideExperience(scene = document.querySelector("[data-guide-scene]")) {
     if (!(scene instanceof HTMLElement)) return;
 
-    const experience = guideExperienceLevel();
-    scene.dataset.guideExperience = experience;
+    scene.dataset.guideExperience = guideExperienceLevel();
 
-    scene.querySelectorAll("[data-guide-new-only]").forEach((node) => {
-        node.hidden = experience !== "new";
-    });
-
-    scene.querySelectorAll("[data-guide-story-id]").forEach((node) => bindStory(node, experience));
+    scene.querySelectorAll("[data-guide-story-id]").forEach(bindStory);
     scene.querySelectorAll("[data-guide-suggestion-id]").forEach(bindSuggestion);
 }
 

@@ -91,7 +91,7 @@ How Kubidm compares with upstream Kanidm 1.12, the project it is forked from.
 
 No SAML, by design: Kubidm is OpenID Connect only.
 
-The guided, mascot-led sign-in and credentials experience is experimental and off by default. Turn it on with
+The guided, mascot-led credentials experience is experimental and off by default. Turn it on with
 `KUBIDM_GUIDED_UI=subtle` or `KUBIDM_GUIDED_UI=full`. It changes how the web UI looks and explains each step, not how
 authentication works. See [Guided Web UI](https://pando85.github.io/kubidm/master/guided_web_ui.html).
 
