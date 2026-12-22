@@ -69,6 +69,8 @@ kanidm[-_]hsm[-_]crypto
 ^book/src/developers/designs/node_drain_replication_fences_maintenance\.md$	inherits Kanidm's
 ^book/src/developers/designs/node_drain_replication_fences_maintenance\.md$	fallback for Kanidm
 ^book/src/developers/designs/node_drain_replication_fences_maintenance\.md$	KanidmMaintenance
+# Operators are told that replication with upstream servers is unsupported.
+^book/src/server_updates\.md$	replication with Kanidm
 
 # --- Artwork attribution -------------------------------------------------------
 # Historical attribution for original Kanidm artwork and maintainers.

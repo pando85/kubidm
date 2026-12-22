@@ -6,7 +6,7 @@
 //!
 //! - `fork`: what the fork adds to the upstream schema and stored values. A change needs a
 //!   new level, which `scripts/check-extension-level.py` enforces.
-//! - `upstream`: the stored value variants shared with Kanidm, which may change without a
+//! - `upstream`: the stored value variants shared with upstream, which may change without a
 //!   level. `scripts/check-storage-contract.py` checks them against the upstream source.
 
 use crate::migration_data::{dl_1_13 as upstream_dl, system};
@@ -254,7 +254,10 @@ fn differences(list: &str, recorded: &BTreeSet<String>, code: &BTreeSet<String>)
 
 #[qs_test]
 async fn test_kubidm_extension_level_snapshot(server: &QueryServer) {
-    let read_txn = server.read().await.expect("Failed to start read transaction");
+    let read_txn = server
+        .read()
+        .await
+        .expect("Failed to start read transaction");
     let code = current(read_txn.get_schema());
 
     if std::env::var_os(UPDATE_ENV).is_some() {
