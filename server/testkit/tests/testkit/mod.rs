@@ -44,5 +44,6 @@ mod time_bounded;
 mod unix;
 mod web_branding;
 mod web_failure;
+mod web_navigation;
 mod web_signin;
 mod web_theme;

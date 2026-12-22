@@ -1,0 +1,29 @@
+(% extends "base_htmx_with_nav.html" %)
+(% block title %)Decisions(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	(% if rows.is_empty() %)
+	<div class="k-card k-empty">
+		(% include "kit/icons/inbox.html" %)
+		<h2>Nothing is waiting for you</h2>
+		<p>Access requests and access reviews that you can decide on appear here.</p>
+	</div>
+	(% else %)
+	<section>
+		<div class="k-head"><div><h2>Waiting for you</h2><p>Use the command line tool to look at them and to decide.</p></div></div>
+		<div class="k-card">
+			<ul class="k-rows">
+				(% for row in rows %)
+				<li>
+					(% if row.is_review %)(% include "kit/icons/review.html" %)(% else %)(% include "kit/icons/inbox.html" %)(% endif %)
+					<div class="k-grow"><b>(( row.what ))</b><small>(( row.detail ))</small><small class="k-mono">(( row.command ))</small></div>
+					(% if let Some(left) = row.left %)<span class="k-state wait">(% include "kit/icons/clock.html" %)(( left ))</span>(% endif %)
+				</li>
+				(% endfor %)
+			</ul>
+		</div>
+	</section>
+	(% endif %)
+</main>
+(% endblock %)

@@ -207,11 +207,6 @@ change them any more. The stories of the lab about signing in show the old conce
 `static/modules/guide_controller.mjs` attaches the renderer to the pages that still have a guide as their scenes change,
 and is HTMX-safe.
 
-### Applications
-
-The guide has reserved non-overlapping space. It stays quiet. Empty application state distinguishes “authenticated, no
-assigned apps” from auth failure.
-
 ### Profile and Credentials
 
 Profile and Credentials share a reserved guide safe zone across HTMX navigation. Existing server-rendered
@@ -219,11 +214,6 @@ policy/warnings remain authoritative.
 
 Credential guidance can react to blocking warnings, requirements, passkey enrollment, TOTP/password setup, pending
 edits, and quiet settled state. Progress is factual/non-scoring only.
-
-### Logout
-
-Opening sign-out confirmation emits `goodbye`; cancelling restores the previous state. Confirming logout never waits for
-animation. Static fallback uses `crab-goodbye.webp`.
 
 ## Teaching decay and privacy
 
@@ -242,14 +232,13 @@ Typed guide components live in `src/https/views/guide.rs` with templates under `
 - `SecurityNoticeView`; and
 - `JourneyProgressView`.
 
-Shared styles live in `static/guide.css`; surface-specific layout is separated into Applications, settings, and UI-Lab
-stylesheets.
+Shared styles live in `static/guide.css`; surface-specific layout is separated into settings and UI-Lab stylesheets.
 
 ## Partials of the redesigned pages
 
 The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time and removes the mascot from each. Its shared
 pieces are in `templates/kit/` and `src/https/views/band.rs`. A page that has a `.k-band` counts as rebuilt: section 8
-of `static/theme.css` (styles for the older pages) no longer applies to it.
+of `static/theme.css` (styles for the older pages) no longer applies to it, except inside `.k-old`.
 
 **The sentence.** `Band` holds the name and logo of the site, one sentence (the `h1` of the page) and an optional note:
 
@@ -276,9 +265,7 @@ templates escape each part. Never use `|safe` on them. Sentences over 60 charact
 **Facing halves** (before sign-in, errors): extend `kit/page_facing.html`, fill the blocks `title` and `content`, and
 give the view a method `fn band(&self) -> Band`. `templates/login_denied.html` is an example.
 
-**Slim band** (signed in): with a variable or field `band` in scope, `(% include "kit/band_slim.html" %)`. Put
-`(% include "kit/foot.html" %)` in the block `footer` of the base template. `templates/kit/example_slim.html` is an
-example. The navigation is not part of it yet.
+**Slim band** (signed in): see [Navigation](#navigation).
 
 **Icons:** `(% include "kit/icons/alert.html" %)`. A name that does not exist fails the build.
 
@@ -293,11 +280,39 @@ example. The navigation is not part of it yet.
 | `kit/brand.html`      | name and logo, in both bands. Needs a variable `brand` |
 | `kit/logo.html`       | the logo alone, for pages without a band               |
 | `kit/foot_links.html` | Support, Privacy and Terms, in every footer            |
+| `kit/powered.html`    | "Powered by Kubidm", in every footer                   |
 
 A rebuilt page gets all of it from the band, `kit/foot.html` and the base templates. For colours, use the tokens of
 `static/theme.css`. A brand only replaces those marked "(brand)".
 
 With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show both bands with every kind of name.
+
+## Navigation
+
+`base_htmx_with_nav.html` is the frame of every signed in page: the skip link, the band with the navigation
+(`navbar.html`), the section menu (`kit/section_menu.html`), the footer and the sign-out dialog. A page fills the block
+`main` with one `<main id="main" class="k-stack">` and has a field `navbar_ctx`:
+
+```rust
+NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
+    .await
+    .say(|band| band.strong("12 groups"))
+```
+
+- `Page` in `src/https/views/navbar.rs` lists the pages. It decides which entries are marked with `aria-current`, the
+  title, the section menu and the sentence of a page that does not call `say`.
+- Navigation and section menu are outside `main`, so a partial for htmx has only `main`. After a swap that replaces it,
+  `static/swap.js` moves the focus there.
+- "Admin" is shown to members of `idm_ui_enable_experimental_features`. "Decisions" is shown while something waits for
+  the person, and on its own page. This only hides entries: each page still has to check what its reader may see.
+- `handle_open_decisions` (`src/actors/decisions.rs`) returns what waits: the approval requests and access review runs
+  that this person can decide on now. It runs for every full page, and leaves early for people who can't decide on
+  anything. `/ui/decisions` lists the same.
+- Content that is not rebuilt yet is in `.k-old`, set by `user_settings_partial_base.html` and
+  `admin/admin_partial_base.html`. Section 8 of `static/theme.css` styles it. Remove the class with the last old page.
+- `#toast-container` is in `base_htmx.html`, once. htmx 1.9 ignores the body of an answer with an error status, so the
+  message of a refusal (403) never appeared. `static/swap.js` lets it through if the answer has `HX-Retarget`.
+- If the history of htmx has lost a page, going back loads it again as a whole page (`refreshOnHistoryMiss`).
 
 ## Sign-in steps
 

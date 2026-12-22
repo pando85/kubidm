@@ -371,8 +371,6 @@ pub(crate) struct Site {
     pub(crate) logo: String,
     /// Shown instead of `logo` in dark mode.
     pub(crate) logo_dark: Option<String>,
-    /// Configured or stored, not the built-in one.
-    pub(crate) has_own_logo: bool,
     /// At least twice as wide as high: such a logo carries the name already.
     pub(crate) logo_is_wide: bool,
     pub(crate) favicon: Option<Picture>,
@@ -417,7 +415,6 @@ impl Site {
                 .clone()
                 .unwrap_or_else(|| "Kubidm".to_string()),
             logo,
-            has_own_logo: branding.logo.is_some() || image.is_some(),
             logo_dark: dark.map(|dark| dark.url.clone()),
             logo_is_wide: wide && dark.is_none_or(|dark| dark.wide),
             favicon: branding.favicon.clone(),

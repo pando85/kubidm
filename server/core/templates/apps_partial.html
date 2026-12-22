@@ -1,39 +1,54 @@
-<main class="container-lg(% if crate::https::views::guide::guided_ui_enabled() %) guide-applications-scene(% endif %)"
-      (% if crate::https::views::guide::guided_ui_enabled() %)data-guide-scene="applications" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="(% if apps.is_empty() %)guide(% else %)idle(% endif %)" data-guide-action="(% if apps.is_empty() %)applications_empty(% else %)applications(% endif %)" data-guide-severity="neutral"(% endif %)>
-	(% if !has_linked_apps %)
-	<p>No linked applications available</p>
-	(% else if apps.is_empty() %)
-	<p>No applications match your search.</p>
-	(% else %)
-	<div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 g-3">
-		(% for app in apps %)
-		<div class="col-md-3">
-			<div class="card text-center">
-				(% match app %)
-				(% when AppLink::Oauth2 with { name, display_name, redirect_url, has_image, tags: _ }
-				%)
-				<a href="(( redirect_url ))" target="_blank" rel="noopener" class="link-emphasis stretched-link mt-2">
-					(% if has_image %)
-					<img src="/ui/images/oauth2/(( name ))" class="oauth2-img"
-						alt="((display_name)) icon" id="(( name ))">
-					(% else %)
-					<img
-						src="/pkg/img/icon-oauth2.svg?v=((crate::https::cache_buster::get_cache_buster_key()))"
-						class="oauth2-img" alt="missing-icon icon" id="(( name ))">
-					(% endif %)
-				</a>
-				<label for="(( name ))">(( display_name ))</label>
-				(% endmatch %)
-			</div>
-		</div>
-		(% endfor %)
+(% if !has_linked_apps %)
+<section>
+	<div class="k-head"><h2>While you wait</h2></div>
+	<div class="k-card k-measure">
+		<ul class="k-rows">
+			<li>
+				(% include "kit/icons/passkey.html" %)
+				<div class="k-grow"><b>Add a second passkey</b><small>You keep access if you lose a device.</small></div>
+				<a class="btn btn-secondary btn-sm" href="(( Urls::UpdateCredentials ))">Go to credentials</a>
+			</li>
+			<li>
+				(% include "kit/icons/app.html" %)
+				<div class="k-grow"><b>Expected to see an app here?</b><small>Tell your administrator which one, and your username: (( username )).</small></div>
+				(% if let Some(url) = &crate::https::branding::site().support_url %)
+				<a class="btn btn-secondary btn-sm" href="(( url ))">Contact support</a>
+				(% endif %)
+			</li>
+		</ul>
 	</div>
+</section>
+(% else if groups.is_empty() %)
+<div class="k-card k-empty">
+	(% include "kit/icons/search.html" %)
+	<h2>No app has that name</h2>
+	<p>Check the spelling. If an app is missing, ask your administrator for access.</p>
+</div>
+(% else %)
+(% for group in groups %)
+<section>
+	(% if let Some(name) = group.name %)
+	<div class="k-head"><h2>(( name ))</h2></div>
 	(% endif %)
-
-	(% if crate::https::views::guide::guided_ui_enabled() %)
-	<div class="guide-applications-slot"
-	     data-guide-slot
-	     aria-hidden="true"
-	     hidden></div>
-	(% endif %)
-</main>
+	<ul class="k-apps">
+		(% for app in group.apps %)
+		<li>
+			<div class="k-card k-app">
+				(% if app.has_image %)
+				<img class="k-app-icon" src="/ui/images/oauth2/(( app.name ))" alt="">
+				(% else if let Some(letter) = app.letter %)
+				<span class="k-app-icon" aria-hidden="true">(( letter ))</span>
+				(% else %)
+				<span class="k-app-icon" aria-hidden="true">(% include "kit/icons/app.html" %)</span>
+				(% endif %)
+				<div class="k-min0">
+					<a class="k-cover" href="(( app.url ))" target="_blank" rel="noopener">(( app.display_name ))</a>
+					(% if let Some(host) = app.url.host_str() %)<small>(( host ))</small>(% endif %)
+				</div>
+			</div>
+		</li>
+		(% endfor %)
+	</ul>
+</section>
+(% endfor %)
+(% endif %)

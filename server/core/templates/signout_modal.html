@@ -1,35 +1,12 @@
-<div class="modal" tabindex="-1" role="dialog" id="signoutModal">
-    <div class="modal-dialog" role="document">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">Confirm Sign out</h5>
-            </div>
-            <div class="modal-body text-center">
-                Are you sure you'd like to log out?
-                <br />
-                (% if crate::https::views::guide::guided_ui_enabled() %)
-                <img class="mt-3"
-                     src="/pkg/img/guide/crab-goodbye.webp?v=((crate::https::cache_buster::get_cache_buster_key()))"
-                     alt="" />
-                (% if crate::https::views::guide::guided_ui_full() %)
-                <p class="small text-body-secondary mt-2 mb-0">I’ll be here next time you sign in.</p>
-                (% endif %)
-                (% else if !crate::https::branding::site().has_own_logo %)
-                <img
-                    src="/pkg/img/kubidm-waving.svg?v=((crate::https::cache_buster::get_cache_buster_key()))"
-                    alt="Kubidm logo waving goodbye" />
-                (% endif %)
-            </div>
-            <div class="modal-footer">
-                <a href="/ui/logout" hx-boost="false">
-                    <button type="button" class="btn btn-success"
-                        data-bs-toggle="modal"
-                        data-bs-target="#signoutModal">Sign out</button>
-                </a>
-
-                <button type="button" class="btn btn-secondary"
-                    data-bs-dismiss="modal">Cancel</button>
-            </div>
-        </div>
-    </div>
+<div class="modal fade" id="signoutModal" tabindex="-1" role="dialog" aria-labelledby="signout-title" aria-describedby="signout-text" aria-hidden="true">
+	<div class="modal-dialog modal-dialog-centered">
+		<div class="modal-content">
+			<div class="modal-header"><h2 id="signout-title">Sign out?</h2></div>
+			<div class="modal-body"><p class="mb-0" id="signout-text">You need to sign in again to open your apps or change your account.</p></div>
+			<div class="modal-footer">
+				<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+				<a class="btn btn-primary" href="(( Urls::Logout ))">Sign out</a>
+			</div>
+		</div>
+	</div>
 </div>

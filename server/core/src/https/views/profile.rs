@@ -1,9 +1,9 @@
 #![allow(clippy::result_large_err)]
 
 use super::{
-    constants::{ProfileMenuItems, Urls},
+    constants::Urls,
     errors::HtmxError,
-    navbar::NavbarCtx,
+    navbar::{NavbarCtx, Page},
 };
 use crate::https::{
     errors::WebError,
@@ -48,7 +48,6 @@ pub(crate) struct ProfileView {
 #[derive(Template, Clone, WebTemplate)]
 #[template(path = "user_settings_profile_partial.html")]
 struct ProfilePartialView {
-    menu_active_item: ProfileMenuItems,
     rw_active: bool,
     rw_possible: bool,
     person: ScimPerson,
@@ -91,7 +90,6 @@ pub(crate) struct ProfileAttributes {
 #[derive(Template, Clone, WebTemplate)]
 #[template(path = "user_settings/profile_changes_partial.html")]
 struct ProfileChangesPartialView {
-    menu_active_item: ProfileMenuItems,
     can_rw: bool,
     person: ScimPerson,
     primary_mail: Option<String>,
@@ -126,7 +124,7 @@ pub(crate) async fn view_profile_get(
     let (scim_person, scim_effective_access) =
         crate::https::views::admin::persons::get_person_info(
             session_md.uuid,
-            state,
+            state.clone(),
             &kopid,
             client_auth_info.clone(),
         )
@@ -141,9 +139,15 @@ pub(crate) async fn view_profile_get(
         rehook_email_removal_buttons,
         HxPushUrl("/ui/profile".to_string()),
         ProfileView {
-            navbar_ctx: NavbarCtx::new(domain_info, &session_md.ui_hints),
+            navbar_ctx: NavbarCtx::new(
+                &state,
+                &kopid,
+                &client_auth_info,
+                domain_info,
+                Page::Profile,
+            )
+            .await,
             profile_partial: ProfilePartialView {
-                menu_active_item: ProfileMenuItems::UserProfile,
                 rw_active,
                 rw_possible,
                 person: scim_person,
@@ -212,7 +216,6 @@ pub(crate) async fn view_profile_diff_start_save_post(
         .map(|sm| sm.value.clone());
 
     let profile_view = ProfileChangesPartialView {
-        menu_active_item: ProfileMenuItems::UserProfile,
         can_rw,
         person: scim_person,
         primary_mail,

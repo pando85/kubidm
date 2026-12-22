@@ -1,7 +1,5 @@
 (% extends "admin/admin_partial_base.html" %)
 
-(% block groups_item_extra_classes %)active(% endblock %)
-
 (% macro string_attr(dispname, name, value, can_modify_any_attr, attribute) %)
 (% if scim_effective_access.search.check(&attribute) -%)
 <div class="row mt-2">
@@ -24,13 +22,10 @@
 (% block admin_page %)
 <nav aria-label="breadcrumb">
     <ol class="breadcrumb">
-        <li class="breadcrumb-item"><a href="/ui/admin/groups" hx-target="#main">Groups</a></li>
+        <li class="breadcrumb-item"><a href="/ui/admin/groups">Groups</a></li>
         <li class="breadcrumb-item active" aria-current="page">(( group.name ))</li>
     </ol>
 </nav>
-
-<h2>(( group.name ))</h2>
-<hr>
 
 <form id="user_settings_container" class="needs-validation"
       hx-post="/ui/api/admin/group/(( group.uuid ))"
@@ -89,5 +84,4 @@
     </ol>
 (% endif %)
 
-<div id="toast-container" class="toast-container position-fixed bottom-0 end-0 p-3"></div>
 (% endblock %)

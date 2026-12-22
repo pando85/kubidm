@@ -817,6 +817,51 @@ fn list_runs<'a, T: QueryServerTransactionPrivate<'a>>(
     Ok(runs)
 }
 
+/// See [QueryServerReadTransaction::access_review_run_to_decide]. The checks are those of
+/// [QueryServerWriteTransaction::access_review_decide].
+fn runs_to_decide<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    now: OffsetDateTime,
+) -> Result<Vec<AccessReviewRunSummary>, OperationError> {
+    let Some(person) = reviewer_person(ident).filter(|person| account_active(person, now)) else {
+        return Ok(Vec::with_capacity(0));
+    };
+    let mut conflicts = None;
+    let mut runs = Vec::new();
+    for entry in open_runs(qs)? {
+        // A malformed run was logged. It does not hide the others.
+        if !required::<RunHead>(&entry, &Attribute::AccessReviewConfig)
+            .is_ok_and(|head| may_review(&person, &head))
+        {
+            continue;
+        }
+        let Ok(snapshot) = required::<Snapshot>(&entry, &Attribute::AccessReviewSnapshot) else {
+            continue;
+        };
+        if now >= snapshot.deadline {
+            continue;
+        }
+        let Ok(records) = load_records(qs, entry.get_uuid()) else {
+            continue;
+        };
+        let decisions = tally(&records, &snapshot);
+        let conflicts = match &mut conflicts {
+            Some(conflicts) => conflicts,
+            none => none.insert(access_review_conflicts(qs, &person)?),
+        };
+        if snapshot
+            .members
+            .keys()
+            .any(|member| !decisions.contains_key(member) && !conflicts.contains(member))
+        {
+            runs.push(run_summary(&entry, &snapshot, None, decisions.len(), now));
+        }
+    }
+    runs.sort_by_key(|run| (run.deadline, run.uuid));
+    Ok(runs)
+}
+
 fn definition<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
@@ -930,6 +975,17 @@ impl QueryServerReadTransaction<'_> {
             filter!(f_eq(Attribute::Class, EntryClass::AccessReviewRun.into())),
             OffsetDateTime::UNIX_EPOCH + ct,
         )
+    }
+
+    /// Kubidm: the open runs in which `ident` can decide on a member nobody decided on yet,
+    /// the first to close first. Review administrators get no more than anyone else.
+    #[instrument(level = "debug", skip_all)]
+    pub fn access_review_run_to_decide(
+        &mut self,
+        ident: &Identity,
+        ct: Duration,
+    ) -> Result<Vec<AccessReviewRunSummary>, OperationError> {
+        runs_to_decide(self, ident, OffsetDateTime::UNIX_EPOCH + ct)
     }
 
     /// Kubidm: the run `run` with its members and the decisions on them. For review
@@ -1087,6 +1143,51 @@ fn open_runs<'a, T: QueryServerTransactionPrivate<'a>>(
         f_eq(Attribute::Class, EntryClass::AccessReviewRun.into()),
         f_andnot(f_pres(Attribute::AccessReviewResult))
     ])))
+}
+
+/// `person` and whoever controls their account (`entry_managed_by`): that account, or
+/// everyone in that group. With each of them comes every group they are in, as a decision
+/// on a group is about them too.
+fn access_review_controllers<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    person: &EntrySealedCommitted,
+) -> Result<BTreeSet<Uuid>, OperationError> {
+    let mut controllers = BTreeSet::new();
+    add_with_groups(&mut controllers, person);
+    if let Some(manager) = person.get_ava_single_refer(Attribute::EntryManagedBy) {
+        controllers.insert(manager);
+        for entry in qs.internal_search(filter!(f_or!([
+            f_eq(Attribute::Uuid, PartialValue::Uuid(manager)),
+            f_eq(Attribute::MemberOf, PartialValue::Refer(manager))
+        ])))? {
+            add_with_groups(&mut controllers, &entry);
+        }
+    }
+    Ok(controllers)
+}
+
+/// The members `person` may not decide on: themselves, whoever controls their account, and
+/// the accounts they control, directly or through a group. As above, with their groups.
+fn access_review_conflicts<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    person: &EntrySealedCommitted,
+) -> Result<BTreeSet<Uuid>, OperationError> {
+    let mut conflicts = access_review_controllers(qs, person)?;
+    let managed = person
+        .get_ava_refer(Attribute::MemberOf)
+        .into_iter()
+        .flatten()
+        .copied()
+        .chain([person.get_uuid()])
+        .map(|party| f_eq(Attribute::EntryManagedBy, PartialValue::Refer(party)))
+        .collect();
+    for entry in qs.internal_search(filter!(f_and!([
+        f_eq(Attribute::Class, EntryClass::Account.into()),
+        f_or(managed)
+    ])))? {
+        add_with_groups(&mut conflicts, &entry);
+    }
+    Ok(conflicts)
 }
 
 impl QueryServerWriteTransaction<'_> {
@@ -1310,7 +1411,7 @@ impl QueryServerWriteTransaction<'_> {
                 "submit between 1 and {MAX_DECISIONS} decisions at a time"
             )));
         }
-        let conflicts = self.access_review_conflicts(&person)?;
+        let conflicts = access_review_conflicts(self, &person)?;
         let mut decisions = BTreeMap::new();
         for decision in &request.decisions {
             let reason = decision
@@ -1523,51 +1624,6 @@ impl QueryServerWriteTransaction<'_> {
         })
     }
 
-    /// `person` and whoever controls their account (`entry_managed_by`): that account, or
-    /// everyone in that group. With each of them comes every group they are in, as a decision
-    /// on a group is about them too.
-    fn access_review_controllers(
-        &mut self,
-        person: &EntrySealedCommitted,
-    ) -> Result<BTreeSet<Uuid>, OperationError> {
-        let mut controllers = BTreeSet::new();
-        add_with_groups(&mut controllers, person);
-        if let Some(manager) = person.get_ava_single_refer(Attribute::EntryManagedBy) {
-            controllers.insert(manager);
-            for entry in self.internal_search(filter!(f_or!([
-                f_eq(Attribute::Uuid, PartialValue::Uuid(manager)),
-                f_eq(Attribute::MemberOf, PartialValue::Refer(manager))
-            ])))? {
-                add_with_groups(&mut controllers, &entry);
-            }
-        }
-        Ok(controllers)
-    }
-
-    /// The members `person` may not decide on: themselves, whoever controls their account, and
-    /// the accounts they control, directly or through a group. As above, with their groups.
-    fn access_review_conflicts(
-        &mut self,
-        person: &EntrySealedCommitted,
-    ) -> Result<BTreeSet<Uuid>, OperationError> {
-        let mut conflicts = self.access_review_controllers(person)?;
-        let managed = person
-            .get_ava_refer(Attribute::MemberOf)
-            .into_iter()
-            .flatten()
-            .copied()
-            .chain([person.get_uuid()])
-            .map(|party| f_eq(Attribute::EntryManagedBy, PartialValue::Refer(party)))
-            .collect();
-        for entry in self.internal_search(filter!(f_and!([
-            f_eq(Attribute::Class, EntryClass::Account.into()),
-            f_or(managed)
-        ])))? {
-            add_with_groups(&mut conflicts, &entry);
-        }
-        Ok(conflicts)
-    }
-
     /// Of `members`, those that none of the reviewers `candidates` may decide on.
     fn access_review_undecidable(
         &mut self,
@@ -1578,7 +1634,7 @@ impl QueryServerWriteTransaction<'_> {
             if members.is_empty() {
                 break;
             }
-            let conflicts = self.access_review_conflicts(candidate)?;
+            let conflicts = access_review_conflicts(self, candidate)?;
             members.retain(|member| conflicts.contains(member));
         }
         Ok(members)
@@ -1594,7 +1650,7 @@ impl QueryServerWriteTransaction<'_> {
     ) -> Result<Option<BTreeSet<Uuid>>, OperationError> {
         match search_optional(self, reviewer)? {
             Some(person) if may_review(&person, head) && account_active(&person, now) => {
-                self.access_review_conflicts(&person).map(Some)
+                access_review_conflicts(self, &person).map(Some)
             }
             _ => Ok(None),
         }
@@ -1614,7 +1670,10 @@ impl QueryServerWriteTransaction<'_> {
             return Ok(());
         }
         let entry = ident.get_user_entry().ok_or(OperationError::AccessDenied)?;
-        if self.access_review_controllers(&entry)?.iter().any(reviewed) {
+        if access_review_controllers(self, &entry)?
+            .iter()
+            .any(reviewed)
+        {
             security_access!(%ident, %target, "denied - this access review decides on the caller, or on who controls their account");
             return Err(OperationError::AR0002AccessReviewOwnMembership);
         }

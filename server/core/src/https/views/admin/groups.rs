@@ -4,7 +4,11 @@ use crate::https::{
     errors::WebError,
     extractors::{DomainInfo, VerifiedClientInformation},
     middleware::KOpId,
-    views::{errors::HtmxError, navbar::NavbarCtx, ErrorToastPartial, Urls},
+    views::{
+        errors::HtmxError,
+        navbar::{NavbarCtx, Page},
+        ErrorToastPartial, Urls,
+    },
     ServerState,
 };
 use askama::Template;
@@ -129,8 +133,15 @@ pub(crate) async fn view_group_view_get(
             push_url,
             GroupView {
                 partial: group_partial,
-                navbar_ctx: NavbarCtx::new(domain_info, &session_md.ui_hints),
-                title: format!("Group - {}", group.name),
+                navbar_ctx: NavbarCtx::new(
+                    &state,
+                    &kopid,
+                    &client_auth_info,
+                    domain_info,
+                    Page::Group(group.name.clone()),
+                )
+                .await,
+                title: group.name,
             },
         )
             .into_response()
@@ -144,12 +155,8 @@ pub(crate) async fn view_groups_get(
     DomainInfo(domain_info): DomainInfo,
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
 ) -> axum::response::Result<Response> {
-    let groups = get_groups_info(state, &kopid, client_auth_info.clone()).await?;
+    let groups = get_groups_info(state.clone(), &kopid, client_auth_info.clone()).await?;
     let groups_partial = GroupsPartialView { groups };
-    let session_md = client_auth_info
-        .pre_validated_session_metadata()
-        .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))?;
-
     let push_url = HxPushUrl("/ui/admin/groups".to_string());
     Ok(if is_htmx {
         (push_url, groups_partial).into_response()
@@ -157,7 +164,14 @@ pub(crate) async fn view_groups_get(
         (
             push_url,
             GroupsView {
-                navbar_ctx: NavbarCtx::new(domain_info, &session_md.ui_hints),
+                navbar_ctx: NavbarCtx::new(
+                    &state,
+                    &kopid,
+                    &client_auth_info,
+                    domain_info,
+                    Page::Groups,
+                )
+                .await,
                 partial: groups_partial,
                 title: "Groups".to_string(),
             },

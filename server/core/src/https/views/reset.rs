@@ -1,11 +1,14 @@
 #![allow(clippy::result_large_err)]
 
-use super::{constants::Urls, navbar::NavbarCtx, UnrecoverableErrorView};
+use super::{
+    constants::Urls,
+    navbar::{NavbarCtx, Page},
+    UnrecoverableErrorView,
+};
 use crate::https::{
     extractors::{DomainInfo, DomainInfoRead, VerifiedClientInformation},
     middleware::KOpId,
     views::{
-        constants::ProfileMenuItems,
         cookies,
         errors::HtmxError,
         login::ReauthPurpose,
@@ -32,7 +35,7 @@ use base64::{engine::general_purpose, Engine as _};
 use futures_util::TryFutureExt;
 use kubidm_proto::internal::{
     CUCredState, CUExtPortal, CURegState, CURegWarning, CURequest, CUSessionToken, CUStatus,
-    CredentialDetail, OperationError, PasskeyDetail, PasswordFeedback, TotpAlgo, UiHint,
+    CredentialDetail, OperationError, PasskeyDetail, PasswordFeedback, TotpAlgo,
     COOKIE_CU_SESSION_TOKEN,
 };
 use kubidmd_lib::prelude::ClientAuthInfo;
@@ -41,7 +44,7 @@ use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fmt,
     fmt::{Display, Formatter},
     str::FromStr,
@@ -84,7 +87,6 @@ struct RevokeCredFormView {
 #[template(path = "credentials_status.html")]
 struct CredStatusView {
     domain_info: DomainInfoRead,
-    menu_active_item: ProfileMenuItems,
     names: String,
     credentials_update_partial: CredResetPartialView,
 }
@@ -956,7 +958,11 @@ pub(crate) async fn view_self_reset_get(
         .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))
         .await?;
 
-    let cu_resp = get_cu_response(&session_md.ui_hints, domain_info, cu_status, true);
+    let cu_resp = get_cu_response(
+        credentials_nav(&state, &kopid, &client_auth_info, &domain_info).await,
+        domain_info,
+        cu_status,
+    );
 
     jar = add_cu_cookie(jar, &state, cu_session_token);
     Ok((jar, cu_resp).into_response())
@@ -1154,6 +1160,11 @@ pub(crate) async fn view_reset_get(
         .handle_auth_valid(client_auth_info.clone(), kopid.eventid)
         .await
         .is_ok();
+    let navbar_ctx = if is_logged_in {
+        credentials_nav(&state, &kopid, &client_auth_info, &domain_info).await
+    } else {
+        None
+    };
 
     if let Some(cookie) = cookie {
         // We already have a session
@@ -1187,7 +1198,7 @@ pub(crate) async fn view_reset_get(
         };
 
         // CU Session cookie is okay
-        let cu_resp = get_cu_response(&Default::default(), domain_info, cu_status, is_logged_in);
+        let cu_resp = get_cu_response(navbar_ctx, domain_info, cu_status);
 
         Ok(cu_resp)
     } else if let Some(token) = params.token {
@@ -1198,8 +1209,7 @@ pub(crate) async fn view_reset_get(
             .await
         {
             Ok((cu_session_token, cu_status)) => {
-                let cu_resp =
-                    get_cu_response(&Default::default(), domain_info, cu_status, is_logged_in);
+                let cu_resp = get_cu_response(navbar_ctx, domain_info, cu_status);
 
                 jar = add_cu_cookie(jar, &state, cu_session_token);
                 Ok((jar, cu_resp).into_response())
@@ -1353,11 +1363,28 @@ fn get_cu_partial_response(cu_status: CUStatus) -> Response {
         .into_response()
 }
 
+async fn credentials_nav(
+    state: &ServerState,
+    kopid: &KOpId,
+    client_auth_info: &ClientAuthInfo,
+    domain_info: &DomainInfoRead,
+) -> Option<NavbarCtx> {
+    let domain_info = domain_info.clone();
+    let nav = NavbarCtx::new(
+        state,
+        kopid,
+        client_auth_info,
+        domain_info,
+        Page::Credentials,
+    );
+    Some(nav.await)
+}
+
+/// With the navigation for someone who is signed in, and on a page of its own without it.
 fn get_cu_response(
-    ui_hints: &BTreeSet<UiHint>,
+    navbar_ctx: Option<NavbarCtx>,
     domain_info: DomainInfoRead,
     cu_status: CUStatus,
-    is_logged_in: bool,
 ) -> Response {
     let spn = cu_status.spn.clone();
     let displayname = cu_status.displayname.clone();
@@ -1365,10 +1392,9 @@ fn get_cu_response(
     let names = format!("{displayname} ({username})");
     let credentials_update_partial = get_cu_partial(cu_status);
 
-    if is_logged_in {
+    if let Some(navbar_ctx) = navbar_ctx {
         let cred_status_view = CredStatusView {
-            menu_active_item: ProfileMenuItems::Credentials,
-            domain_info: domain_info.clone(),
+            domain_info,
             names,
             credentials_update_partial,
         };
@@ -1376,7 +1402,7 @@ fn get_cu_response(
         (
             HxPushUrl(Urls::UpdateCredentials.to_string()),
             ProfileView {
-                navbar_ctx: NavbarCtx::new(domain_info, ui_hints),
+                navbar_ctx,
                 profile_partial: cred_status_view,
             },
         )

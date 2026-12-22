@@ -432,6 +432,23 @@ fn approval_assign_slot(
     false
 }
 
+/// The decisions with `decision` added, and their tally. `None` if it would not count: a new
+/// decision must fill a slot, without displacing an earlier decision (which could otherwise
+/// happen when two decisions have the same time, as they are then ordered by approver).
+fn approval_tally_with(
+    ctx: &ApprovalTallyContext<'_>,
+    decisions: &[StoredApprovalDecision],
+    decision: StoredApprovalDecision,
+) -> Option<(Vec<StoredApprovalDecision>, ApprovalTally)> {
+    let counted_before = approval_tally(ctx, decisions).counted;
+    let approver = decision.approver_uuid;
+    let mut decisions = decisions.to_vec();
+    decisions.push(decision);
+    let tally = approval_tally(ctx, &decisions);
+    (tally.counted.contains(&approver) && tally.counted.is_superset(&counted_before))
+        .then_some((decisions, tally))
+}
+
 /// Count `decisions` against the slots of the snapshot, see the module documentation.
 /// Decisions are taken in order; a decision counts if it can fill a slot without taking one
 /// away from an earlier decision.
@@ -542,6 +559,43 @@ impl ResolvedApprovalRequest {
             .as_ref()
             .and_then(|snapshot| snapshot.escalation_at(self.request.created_at))
             .is_some_and(|at| at <= now)
+    }
+
+    /// Would a decision of `ident`, an eligible approver, be accepted at `now`? The checks
+    /// are those of `approval_request_decision`.
+    fn is_decidable_by(&self, ident: &Identity, now: OffsetDateTime) -> bool {
+        let (Some(policy), Some(snapshot), Some(ctx)) = (
+            self.policy.as_ref(),
+            self.snapshot.as_ref(),
+            self.tally_context(),
+        ) else {
+            return false;
+        };
+        let approver_uuid = ident.get_uuid();
+        policy.enabled
+            && self.is_valid()
+            && self.request.state == ApprovalRequestState::Pending
+            && self.request.expires_at.is_none_or(|at| at > now)
+            && !self.is_outdated()
+            && !self
+                .decisions
+                .iter()
+                .any(|d| d.approver_uuid == approver_uuid)
+            && approval_tally_with(
+                &ctx,
+                &self.decisions,
+                StoredApprovalDecision {
+                    approver_uuid,
+                    approver_spn: String::new(),
+                    decision_time: now,
+                    decision_time_nanos: now.nanosecond(),
+                    action: ApprovalDecisionAction::Approve,
+                    comment: None,
+                    slots: approval_ident_slots(ident, snapshot, self.escalated_at(now)),
+                    record_uuid: Uuid::nil(),
+                },
+            )
+            .is_some()
     }
 }
 
@@ -1114,6 +1168,69 @@ fn approval_request_list_at<'a, T: QueryServerTransactionPrivate<'a>>(
     Ok(requests)
 }
 
+/// See `QueryServerReadTransaction::approval_request_to_decide`, as of `now`.
+fn approval_request_to_decide_at<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    now: OffsetDateTime,
+) -> Result<Vec<ApprovalRequest>, OperationError> {
+    // Without this right nobody decides, see `approval_ident_is_eligible_approver`.
+    let Some(reader) = approval_reader_person(ident).filter(|reader| {
+        ident.is_memberof(UUID_IDM_HIGH_PRIVILEGE) && approval_account_active(reader, now)
+    }) else {
+        return Ok(Vec::with_capacity(0));
+    };
+
+    // A request that is stored as decided never opens again, so the old ones are left out
+    // before the costly checks.
+    let mut entries = Vec::new();
+    for entry in qs.internal_search(filter!(f_and!([
+        f_eq(Attribute::Class, EntryClass::ApprovalRequest.into()),
+        f_or!([
+            f_eq(
+                Attribute::ApprovalState,
+                PartialValue::new_iutf8(ApprovalRequestState::Pending.as_str())
+            ),
+            f_eq(
+                Attribute::ApprovalState,
+                PartialValue::new_iutf8(ApprovalRequestState::Escalated.as_str())
+            )
+        ])
+    ])))? {
+        match approval_ident_is_eligible_approver(qs, ident, &reader, &entry, now) {
+            Ok(true) => entries.push(entry),
+            Ok(false) => {}
+            Err(err) => {
+                warn!(?err, request = %entry.get_uuid(), "skipping malformed approval request")
+            }
+        }
+    }
+
+    let mut requests: Vec<ApprovalRequest> = approval_request_resolve_all(qs, &entries, now)?
+        .into_iter()
+        .filter(|resolved| resolved.is_decidable_by(ident, now))
+        .map(|resolved| resolved.request)
+        .collect();
+    for request in requests.iter_mut() {
+        request.operation_member = approval_operation_member(qs, request);
+        // Names for people to read. An approver sees both on a just-in-time request already.
+        if let Some(spn) = jit::jit_spn(qs, request.requestor_uuid) {
+            request.requestor_spn = spn;
+        }
+        if let Some(spn) = jit::jit_spn(qs, request.target_uuid) {
+            request.target_spn = spn;
+        }
+    }
+    requests.sort_by_key(|request| {
+        (
+            request.expires_at.is_none(),
+            request.expires_at,
+            request.uuid,
+        )
+    });
+    Ok(requests)
+}
+
 /// See `QueryServerReadTransaction::approval_request_get`, as of `now`.
 fn approval_request_get_at<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
@@ -1206,6 +1323,16 @@ impl QueryServerReadTransaction<'_> {
     ) -> Result<Vec<ApprovalRequest>, OperationError> {
         let now = self.get_accesscontrols().get_curtime();
         approval_request_list_at(self, ident, state, now)
+    }
+
+    /// Kubidm: the open requests that `ident` can decide on at `ct`, the first to expire
+    /// first. Approval admins get no more than anyone else. Empty for who never decides.
+    pub fn approval_request_to_decide(
+        &mut self,
+        ident: &Identity,
+        ct: Duration,
+    ) -> Result<Vec<ApprovalRequest>, OperationError> {
+        approval_request_to_decide_at(self, ident, OffsetDateTime::UNIX_EPOCH + ct)
     }
 
     /// Read one approval request. Approval admins may read every request. Kubidm: an
@@ -2049,18 +2176,13 @@ impl QueryServerWriteTransaction<'_> {
             inactive: &resolved.inactive,
             parties: &resolved.parties,
         };
-        let counted_before = approval_tally(&ctx, &resolved.decisions).counted;
-        let mut decisions = resolved.decisions.clone();
-        decisions.push(decision.clone());
-        let tally = approval_tally(&ctx, &decisions);
-        // The new decision must fill a slot, without displacing an earlier decision (which
-        // could otherwise happen when two decisions have the same time, as they are then
-        // ordered by approver).
-        if !tally.counted.contains(&approver_uuid) || !tally.counted.is_superset(&counted_before) {
+        let Some((decisions, tally)) =
+            approval_tally_with(&ctx, &resolved.decisions, decision.clone())
+        else {
             // For example a second member of a group whose slot is already decided.
             error!(%request_uuid, "every approver slot this approver can fill has already been decided");
             return Err(OperationError::AP0003ApprovalNotUsable);
-        }
+        };
         let new_state = tally.state();
 
         // A new entry per decision, so a decision made concurrently on another replica is
@@ -7694,6 +7816,68 @@ mod tests {
             ),
             vec![assigned]
         );
+    }
+
+    /// Kubidm: what waits for a decision of somebody, for the count in the web UI. It agrees
+    /// with what `approval_request_decision` accepts.
+    #[qs_test]
+    async fn test_approval_request_to_decide(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        let idm_admin = identity(&mut txn, UUID_IDM_ADMIN);
+        let [a, b, c, x, r] = [
+            "approver_a",
+            "approver_b",
+            "approver_c",
+            "backup_x",
+            "requester_r",
+        ]
+        .map(|name| create_person(&mut txn, name));
+        let team = create_group(&mut txn, "team_ab", &[a, b]);
+        let mut policy = policy_request("both", ApprovalPattern::All, vec![team, c]);
+        policy.backup_approvers = vec![x];
+        policy.escalation_timeout_seconds = Some(30);
+        txn.approval_policy_create_hp(&idm_admin, &policy)
+            .expect("failed to create approval policy");
+        let request = create_request(&mut txn, r, "both", ct).expect("failed to create request");
+
+        let waiting = |txn: &mut QueryServerWriteTransaction<'_>, who: Uuid, ct: Duration| {
+            let ident = identity(txn, who);
+            request_uuids(
+                &super::approval_request_to_decide_at(txn, &ident, OffsetDateTime::UNIX_EPOCH + ct)
+                    .expect("failed to list"),
+            )
+        };
+        for approver in [a, b, c] {
+            assert_eq!(waiting(&mut txn, approver, ct), vec![request]);
+        }
+        // Not the requester, not a backup before its time, and not an approval admin, who
+        // sees the request but can not decide on it.
+        for other in [x, r, UUID_IDM_ADMIN] {
+            assert!(waiting(&mut txn, other, ct).is_empty());
+        }
+        assert_eq!(
+            waiting(&mut txn, x, ct + Duration::from_secs(31)),
+            vec![request]
+        );
+
+        // One decision of the team is enough: nothing is left for its other member.
+        decide_as(&mut txn, a, request, approve(), ct).expect("failed to approve");
+        for done in [a, b] {
+            assert!(waiting(&mut txn, done, ct).is_empty());
+        }
+        assert!(decide_as(&mut txn, b, request, approve(), ct).is_err());
+        assert_eq!(waiting(&mut txn, c, ct), vec![request]);
+
+        // Not once the request expired, nor after the policy was disabled, which cancels it.
+        assert!(waiting(&mut txn, c, ct + Duration::from_secs(90 * 86400)).is_empty());
+        let other = create_request(&mut txn, r, "both", ct).expect("failed to create request");
+        assert_eq!(waiting(&mut txn, a, ct), vec![other]);
+        decide_as(&mut txn, c, request, approve(), ct).expect("failed to approve");
+        assert_eq!(waiting(&mut txn, c, ct), vec![other]);
+        txn.approval_policy_enable(&idm_admin, "both", false)
+            .expect("failed to disable");
+        assert!(waiting(&mut txn, c, ct).is_empty());
     }
 
     /// Kubidm: a backup approver reads a request once the escalation time has passed, as

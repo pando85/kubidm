@@ -1,6 +1,6 @@
 (% extends "base_htmx_with_nav.html" %)
 
-(% block title %)Profile(% endblock %)
+(% block title %)(( navbar_ctx.page.title() ))(% endblock %)
 
 (% block head %)
 <script src="/pkg/external/forms.js"></script>

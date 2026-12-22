@@ -1,7 +1,12 @@
-use super::{band::Band, constants::Urls};
+use super::{
+    band::Band,
+    constants::Urls,
+    navbar::{NavbarCtx, Page},
+};
 use crate::https::extractors::DomainInfo;
 use askama::Template;
 use askama_web::WebTemplate;
+use kubidm_proto::internal::UiHint;
 
 #[derive(Template, WebTemplate)]
 #[template(path = "ui_lab.html")]
@@ -27,12 +32,16 @@ fn example_band(domain_info: &kubidmd_lib::idm::server::DomainInfoRead) -> Band 
 #[derive(Template, WebTemplate)]
 #[template(path = "kit/example_slim.html")]
 pub(super) struct ExampleSlimView {
-    band: Band,
+    navbar_ctx: NavbarCtx,
 }
 
+/// The slim band and the navigation, with every entry.
 pub(super) async fn view_band_slim_get(DomainInfo(domain_info): DomainInfo) -> ExampleSlimView {
+    let hints = std::collections::BTreeSet::from([UiHint::ExperimentalFeatures]);
+    let spn = "ines.varga@idm.example.com";
     ExampleSlimView {
-        band: example_band(&domain_info),
+        navbar_ctx: NavbarCtx::from_parts(&domain_info, &hints, spn, Page::People, 3)
+            .say(|_| example_band(&domain_info)),
     }
 }
 

@@ -1,13 +1,21 @@
 (% extends "base_htmx.html" %)
 
 (% block body %)
-	(% if crate::https::views::guide::guided_ui_enabled() %)
-	<script type="module"
-	        src="/pkg/modules/guide_logout.mjs?v=((crate::https::cache_buster::get_cache_buster_key()))"></script>
-	(% endif %)
+	<a class="k-skip" href="#main">Skip to content</a>
 	(% include "navbar.html" %)
-	<div id="main">
+	<div class="k-wrap k-page(% if !navbar_ctx.page.section().has_menu() %) is-wide(% endif %)">
+	(% include "kit/section_menu.html" %)
 	(% block main %)(% endblock %)
 	</div>
 	(% include "signout_modal.html" %)
+(% endblock %)
+
+(% block footer %)
+<footer class="k-foot">
+	<div class="k-wrap">
+		<span class="k-session">Signed in as (( navbar_ctx.username )). <a href="(( Urls::Logout ))" data-bs-toggle="modal" data-bs-target="#signoutModal">Sign out</a></span>
+		(% include "kit/foot_links.html" %)
+		(% include "kit/powered.html" %)
+	</div>
+</footer>
 (% endblock %)

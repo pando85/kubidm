@@ -1,13 +1,8 @@
 (% extends "user_settings_partial_base.html" %)
 
-(% block selected_setting_group %)
-Profile Difference
-(% endblock %)
-
-(% block settings_vertical_point %)lg(% endblock %)
-
 (% block settings_window %)
 
+<h2>Check your changes</h2>
 <form (% if crate::https::views::guide::guided_ui_enabled() %)data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="(% if can_rw %)guide(% else %)protect(% endif %)" data-guide-action="profile_review"(% endif %)>
     (% if crate::https::views::guide::guided_ui_full() %)
     <section class="crab-dialog" data-variant="orient" data-guide-story-id="profile-review">
