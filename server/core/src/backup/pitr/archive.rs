@@ -20,12 +20,12 @@ use tokio::sync::broadcast;
 use tokio::time::{interval, MissedTickBehavior};
 use uuid::Uuid;
 
+use super::manifest_auth::ManifestAuth;
 use super::offline::{adopt_handed_over_bases, forget_handed_over_bases, read_handed_over_bases};
 use super::recover::{apply_restore, RestoreRecord};
 use super::store::{read_local_segment, PitrStore};
 use super::{blocking, BaseLocation, PitrError, PitrLocation, PitrSettings};
 use crate::backup::metrics::BackupMetrics;
-use crate::backup::BackupEncryptor;
 use crate::CoreAction;
 
 /// The manifest record of a change of the server identity the archiver reported.
@@ -46,16 +46,16 @@ pub(super) fn manifest_uuid_change(change: &WalServerUuidChange) -> PitrServerUu
 /// refresh, a restore or recovery of a backup with another server uuid) keeps its archive,
 /// since the change was recorded where it happened, or is one of these events.
 async fn load_or_new_manifest(
+    auth: &ManifestAuth,
     store: &PitrStore,
     location: &PitrLocation,
     server_uuid: Uuid,
     events: &WalPendingEvents,
 ) -> Result<(PitrManifest, bool), PitrError> {
     let changes = &events.server_uuid_changes;
-    let (mut manifest, mut changed) = match store.load_manifest().await? {
-        Some(mut manifest) => {
+    let (mut manifest, mut changed) = match auth.load(store, false).await? {
+        Some((mut manifest, mut changed)) => {
             // A restore abandons the history of an archive, and of the WAL directory.
-            let mut changed = false;
             for restore in &events.restores {
                 changed |= apply_restore(&mut manifest, restore) != RestoreRecord::AlreadyRecorded;
             }
@@ -271,42 +271,20 @@ pub struct PitrArchive {
     /// When the replication last compared the sidecars of every segment copy, see
     /// [`Self::replicate`].
     pub(super) last_deep_check: std::sync::Mutex<Option<Duration>>,
-    /// The encryptor segments were last sealed with. It is kept while the configured key
-    /// stays the same, so that the segments of a server run share one encryption session.
-    encryptor: tokio::sync::Mutex<Option<BackupEncryptor>>,
+    /// Seals the manifest, and holds the encryptor the segments are sealed with too.
+    pub(super) auth: ManifestAuth,
 }
 
 impl PitrArchive {
     pub fn new(settings: PitrSettings, archiver: SharedWalArchiver) -> Self {
         Self {
+            auth: ManifestAuth::new(&settings),
             settings,
             archiver,
             manifest_lock: tokio::sync::Mutex::new(()),
             store: tokio::sync::OnceCell::new(),
             region_stores: tokio::sync::Mutex::new(BTreeMap::new()),
             last_deep_check: std::sync::Mutex::new(None),
-            encryptor: tokio::sync::Mutex::new(None),
-        }
-    }
-
-    /// The encryptor segments are sealed with: the configured key, obtained again for every
-    /// run so that a rotated key is picked up, and the encryptor of the earlier runs as long
-    /// as it holds the same key, which keeps its encryption session. None when encryption
-    /// is not enabled.
-    async fn segment_encryptor(&self) -> Result<Option<BackupEncryptor>, PitrError> {
-        let Some(configured) = BackupEncryptor::from_config(&self.settings.encryption)
-            .await
-            .map_err(|err| PitrError::Encryption(err.to_string()))?
-        else {
-            return Ok(None);
-        };
-        let mut kept = self.encryptor.lock().await;
-        match kept.as_ref() {
-            Some(kept) if kept.same_key(&configured) => Ok(Some(kept.clone())),
-            _ => {
-                *kept = Some(configured.clone());
-                Ok(Some(configured))
-            }
         }
     }
 
@@ -535,8 +513,14 @@ impl PitrArchive {
             blocking(move || Ok(scan_segments(&local_dir)?)).await?
         };
         let store = self.store().await?;
-        let (mut manifest, mut changed) =
-            load_or_new_manifest(store, &self.settings.location, server_uuid, events).await?;
+        let (mut manifest, mut changed) = load_or_new_manifest(
+            &self.auth,
+            store,
+            &self.settings.location,
+            server_uuid,
+            events,
+        )
+        .await?;
 
         changed |= record_gaps(&mut manifest, &events.gaps, now);
         if let Some(db_ts_max) = coverage.revert_check.filter(|_| events.restores.is_empty()) {
@@ -573,7 +557,7 @@ impl PitrArchive {
         }
 
         if !archived.segments.is_empty() || changed {
-            store.save_manifest(&mut manifest, now).await?;
+            self.auth.save(store, &mut manifest, now).await?;
             *events_recorded = true;
             changed = false;
             report.archived += archived.segments.len();
@@ -596,7 +580,7 @@ impl PitrArchive {
         changed |= prune_markers(&mut manifest);
 
         if changed {
-            store.save_manifest(&mut manifest, now).await?;
+            self.auth.save(store, &mut manifest, now).await?;
         }
         *events_recorded = true;
 
@@ -691,7 +675,7 @@ impl PitrArchive {
         let local_dir = &self.settings.local_dir;
         // The key is obtained once per run, and only when there is something to encrypt.
         let encryptor = if self.settings.encryption.enabled {
-            match self.segment_encryptor().await {
+            match self.auth.encryptor().await {
                 Ok(encryptor) => encryptor,
                 Err(err) => {
                     let err = PitrError::Encryption(format!(
@@ -942,8 +926,14 @@ impl PitrArchive {
                 )));
             }
         }
-        let (mut manifest, _) =
-            load_or_new_manifest(store, &self.settings.location, server_uuid, &events).await?;
+        let (mut manifest, _) = load_or_new_manifest(
+            &self.auth,
+            store,
+            &self.settings.location,
+            server_uuid,
+            &events,
+        )
+        .await?;
         manifest.add_base_backup(PitrBaseBackup {
             key: key.to_string(),
             timestamp: timestamp.to_string(),
@@ -951,7 +941,7 @@ impl PitrArchive {
             server_version,
             server_uuid: report.db_s_uuid,
         });
-        store.save_manifest(&mut manifest, now).await?;
+        self.auth.save(store, &mut manifest, now).await?;
         if !events.is_empty() {
             self.with_archiver(move |archiver| Ok(archiver.acknowledge_events(&events)?))
                 .await

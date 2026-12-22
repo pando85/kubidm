@@ -1254,8 +1254,34 @@ fn test_pitr_local_encrypted_base_and_wal_recover() {
         .await
         .expect("Recovery of the encrypted archive failed");
         assert!(outcome.records > 0);
-        let mut env = assert_state_at_target(recovered_config).await;
+        let mut env = assert_state_at_target(recovered_config.clone()).await;
         env.core_handle.shutdown().await;
+
+        // The manifest is sealed: one that lists a segment less than the server wrote is
+        // refused, unless the operator accepts it.
+        let manifest_path = wal_dir.join(PITR_MANIFEST_KEY);
+        let mut changed: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(&manifest_path).expect("Failed to read the manifest"),
+        )
+        .expect("Failed to parse the manifest");
+        assert!(changed["seal"].is_string());
+        changed["segments"]
+            .as_array_mut()
+            .expect("The manifest lists segments")
+            .pop();
+        std::fs::write(&manifest_path, changed.to_string()).expect("Failed to write the manifest");
+        let latest = RecoveryTargetSpec::Latest;
+        let dry_run = |allow_unencrypted| {
+            pitr_recover_server_core(&recovered_config, &latest, true, None, allow_unencrypted)
+        };
+        let refused = boxed(|| dry_run(false)).await;
+        assert!(
+            matches!(&refused, Err(PitrError::Manifest(msg)) if msg.contains("sealed")),
+            "{refused:?}"
+        );
+        boxed(|| dry_run(true))
+            .await
+            .expect("The operator accepted the changed manifest");
     });
 }
 

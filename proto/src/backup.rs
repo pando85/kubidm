@@ -370,6 +370,11 @@ fn test_backup_artifact_identity_accepts() {
     // A segment only opens as itself.
     assert!(segment.accepts(&segment));
     assert!(!segment.accepts(&BackupArtifactIdentity::wal_segment("seg-2")));
+    let manifest = BackupArtifactIdentity::PitrManifest;
+    assert!(manifest.accepts(&manifest));
+    for other in [&unnamed, &segment] {
+        assert!(!manifest.accepts(other) && !other.accepts(&manifest));
+    }
     assert!(!segment.accepts(&unnamed));
 
     assert!(BackupArtifactIdentity::wal_segment("a\u{1b}[2J").has_control_characters());
@@ -1088,6 +1093,8 @@ pub enum BackupArtifactIdentity {
     },
     /// A segment of the point-in-time recovery WAL archive.
     WalSegment { segment_id: String },
+    /// The seal of the manifest of the WAL archive.
+    PitrManifest,
 }
 
 impl BackupArtifactIdentity {
@@ -1117,6 +1124,7 @@ impl BackupArtifactIdentity {
         let value = match self {
             BackupArtifactIdentity::Backup { taken_at } => taken_at.as_deref().unwrap_or(""),
             BackupArtifactIdentity::WalSegment { segment_id } => segment_id.as_str(),
+            BackupArtifactIdentity::PitrManifest => "",
         };
         value.chars().any(char::is_control)
     }
@@ -1134,6 +1142,7 @@ impl Display for BackupArtifactIdentity {
             BackupArtifactIdentity::WalSegment { segment_id } => {
                 write!(f, "WAL segment {segment_id}")
             }
+            BackupArtifactIdentity::PitrManifest => write!(f, "the seal of a PITR manifest"),
         }
     }
 }

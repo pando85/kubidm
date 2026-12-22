@@ -12,6 +12,7 @@ use kubidm_proto::backup::{
 use kubidmd_lib::prelude::duration_from_epoch_now;
 use kubidmd_lib::repl::wal::parse_recovery_target_time;
 
+use super::manifest_auth::ManifestAuth;
 use super::store::PitrStore;
 use super::{
     select_segments_to_delete, BaseLocation, PitrArchive, PitrError, PitrLocation, PitrSettings,
@@ -237,6 +238,7 @@ impl PitrArchive {
                 now,
                 retention: self.settings.wal.retention(),
                 primary_objects: &primary_objects,
+                auth: &self.auth,
             };
             let result = match self.region_store(region).await {
                 Ok(region_store) => {
@@ -413,13 +415,15 @@ struct RegionTarget<'a> {
     retention: Duration,
     /// The objects of the primary location.
     primary_objects: &'a ObjectSizes,
+    auth: &'a ManifestAuth,
 }
 
 /// Mirror the archive of `primary` (whose manifest is `manifest`) to `target`, see
 /// [`PitrArchive::replicate`]. Returns what was copied.
 ///
 /// A segment copy the region misses, or holds a differing copy of, is copied again, and a
-/// region manifest that can not be read is written again from the primary's. A copy that
+/// region manifest that can not be read, or is not authentic, is written again from the
+/// primary's and never merged into it. A copy that
 /// fails does not keep the region's manifest from being updated for the others.
 async fn replicate_to_region(
     primary: &S3ClientWrapper,
@@ -433,18 +437,19 @@ async fn replicate_to_region(
         return Err(PitrError::Config("region store is not S3".to_string()));
     };
 
-    let region_manifest = match load_region_manifest(region_store).await? {
-        RegionManifestRead::Present(region_manifest) => Some(region_manifest),
-        RegionManifestRead::Missing => None,
-        RegionManifestRead::Damaged(reason) => {
+    let (region_manifest, unsealed) = match target.auth.load(region_store, false).await {
+        Ok(Some((region_manifest, unsealed))) => (Some(region_manifest), unsealed),
+        Ok(None) => (None, false),
+        Err(reason @ (PitrError::Manifest(_) | PitrError::Encryption(_))) => {
             warn!(
                 region = %region_name,
                 %reason,
                 "The WAL archive manifest of the region is damaged; it is written again from \
                  the primary's, without what only the region recorded"
             );
-            None
+            (None, false)
         }
+        Err(err) => return Err(err),
     };
     if let Some(region_manifest) = &region_manifest {
         // The same archive: the region lags behind or is ahead by a change of identity.
@@ -470,7 +475,7 @@ async fn replicate_to_region(
                 region = %region_name,
                 "Abandoned history or gaps recorded in the region merged into the WAL archive"
             );
-            store.save_manifest(manifest, target.now).await?;
+            target.auth.save(store, manifest, target.now).await?;
         }
     }
 
@@ -521,9 +526,10 @@ async fn replicate_to_region(
         region_manifest.updated_at.clone_from(&mirrored.updated_at);
         region_manifest == mirrored
     });
-    if !up_to_date {
-        region_store
-            .save_manifest(&mut mirrored, target.now)
+    if !up_to_date || unsealed {
+        target
+            .auth
+            .save(region_store, &mut mirrored, target.now)
             .await?;
     }
 
