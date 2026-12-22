@@ -12,7 +12,7 @@ use std::{
 impl QueryServerWriteTransaction<'_> {
     // Apply the state changes if they are valid.
 
-    fn consumer_incremental_apply_entries(
+    pub(super) fn consumer_incremental_apply_entries(
         &mut self,
         ctx_entries: Vec<ReplIncrementalEntryV1>,
     ) -> Result<bool, OperationError> {

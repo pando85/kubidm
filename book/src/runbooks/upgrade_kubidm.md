@@ -29,7 +29,9 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
    kubidmd database verify-backup -c /etc/kubidm/server.toml -l full /var/lib/kubidm/pre-upgrade.json.gz
    ```
 
-2. **Replicated deployments**: upgrade every node in the same window. All nodes must run the same version.
+2. **Replicated deployments**: upgrade every node in the same window. All nodes must run the same version. Don't use a
+   new feature, such as storing [branding settings](../customising.md#branding-the-web-ui), until every node is
+   upgraded: a node that doesn't know the new attributes stops receiving all replicated changes.
 3. **Stop** the server (`systemctl stop kubidmd`), install the new binary, then check the configuration with it:
 
    ```bash

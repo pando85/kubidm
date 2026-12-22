@@ -251,6 +251,17 @@ async fn test_branding_images(rsclient: &KubidmClient) {
         branding(rsclient).await.images,
         BTreeSet::from([BrandingImage::Logo])
     );
+    let response = http
+        .get(rsclient.make_url("/ui/images/domain"))
+        .send()
+        .await
+        .expect("request failed");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response
+        .headers()
+        .get("content-security-policy")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.ends_with("sandbox")));
 
     let mut not_png = svg();
     not_png.filetype = ImageType::Png;

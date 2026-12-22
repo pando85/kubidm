@@ -33,7 +33,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   terms links, dark-mode logo and favicon (`kubidm system domain branding`, `/v1/domain/_branding`), with defaults in
   the `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` and the Helm chart. The web UI pages don't use the new
   settings yet. Kubidm extension level 6 installs the `idm_acp_branding_manage` access control profile for
-  `domain_admins`. See `book/src/customising.md`
+  `domain_admins`. **Upgrade every replica before you store a branding setting**: an older replica can't apply it and
+  stops receiving all replicated changes until it is upgraded or the setting is reset. See `book/src/customising.md`
+- `/ui/images/domain` sends a sandbox content security policy, so a script in an SVG logo can't run
 
 ## [v1.13.0-rc.1] - 2026-12-20
 

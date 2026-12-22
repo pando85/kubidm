@@ -296,24 +296,32 @@ async def test_auth_as_anonymous_uses_openapi_auth_post_compat(mocker: Any) -> N
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("setting", "attr"),
-    [("primary_color", "branding_primary_color"), ("display_name", "domain_display_name")],
-)
-async def test_domain_branding_wrappers_use_the_setting_attribute(mocker: Any, setting: str, attr: str) -> None:
-    client = KubidmClient(uri="https://localhost:8443")
-    response = mocker.Mock(status_code=200, headers={}, data=None, raw_data=b"null")
-    put_mock = mocker.patch(
-        "kubidm_openapi_client.api.domain_api.DomainApi.domain_attr_put_with_http_info",
-        new=AsyncMock(return_value=response),
-    )
-    delete_mock = mocker.patch(
-        "kubidm_openapi_client.api.domain_api.DomainApi.domain_attr_delete_with_http_info",
+@pytest.mark.parametrize("setting", ["primary_color", "display_name"])
+async def test_domain_branding_wrappers_use_the_validating_route(mocker: Any, setting: str) -> None:
+    client = KubidmClient(uri="https://localhost:8443", token="token")
+    response = mocker.Mock(status=200, data=b"null", reason="OK", headers={"content-type": "application/json"})
+    response.read = AsyncMock(return_value=b"null")
+    request_mock = mocker.patch(
+        "kubidm_openapi_client.rest.RESTClientObject.request",
         new=AsyncMock(return_value=response),
     )
 
-    await client.domain_set_branding(setting, "value")
-    put_mock.assert_awaited_once_with(attr=attr, request_body=["value"])
+    assert (await client.domain_set_branding(setting, "value")).status_code == 200
+    assert (await client.domain_reset_branding(setting)).status_code == 200
 
-    await client.domain_reset_branding(setting)
-    delete_mock.assert_awaited_once_with(attr=attr, request_body=[])
+    calls = request_mock.await_args_list
+    assert [call.args[:2] for call in calls] == [("PATCH", "https://localhost:8443/v1/domain/_branding")] * 2
+    assert [call.kwargs["body"] for call in calls] == [{setting: "value"}, {setting: None}]
+    assert all(call.kwargs["headers"]["Authorization"] == "Bearer token" for call in calls)
+
+
+@pytest.mark.asyncio
+async def test_domain_branding_wrapper_returns_a_refusal(mocker: Any) -> None:
+    client = KubidmClient(uri="https://localhost:8443", token="token")
+    mocker.patch(
+        "kubidm_openapi_client.api_client.ApiClient.call_api",
+        new=AsyncMock(side_effect=ApiException(status=400, body="refused")),
+    )
+
+    result = await client.domain_set_branding("primary_color", "red")
+    assert (result.status_code, result.content) == (400, "refused")

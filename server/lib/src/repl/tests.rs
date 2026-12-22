@@ -2347,6 +2347,105 @@ async fn test_repl_increment_branding(server_a: &QueryServer, server_b: &QuerySe
     }
 }
 
+/// Apply the domain entry changes of `from` to `to` like a consumer of an older extension
+/// level, whose schema does not know the branding attributes. Nothing is committed.
+async fn repl_domain_as_older_level(
+    from: &QueryServer,
+    to: &QueryServer,
+) -> Result<(), OperationError> {
+    use crate::schema::SchemaTransaction;
+
+    let mut to_txn = to.write(duration_from_epoch_now()).await.unwrap();
+    let state = to_txn.consumer_get_state().expect("no consumer state");
+    let changes = from
+        .read()
+        .await
+        .unwrap()
+        .supplier_provide_changes(state)
+        .expect("no supplier changes");
+    let ReplIncrementalContext::V1 { meta_entries, .. } = changes else {
+        panic!("the supplier must have changes");
+    };
+
+    let branding = crate::branding::attributes();
+    let attributes: Vec<_> = to_txn
+        .schema
+        .get_attributes()
+        .values()
+        .filter(|attribute| !branding.contains(&attribute.name))
+        .cloned()
+        .collect();
+    let mut classes: Vec<_> = to_txn.schema.get_classes().values().cloned().collect();
+    for class in classes.iter_mut() {
+        class.systemmay.retain(|attr| !branding.contains(attr));
+    }
+    to_txn.schema.update_attributes(attributes.into_iter())?;
+    to_txn.schema.update_classes(classes.into_iter())?;
+
+    // The steps of an incremental after the schema reload, which would bring back the
+    // schema of this level.
+    assert!(to_txn
+        .consumer_incremental_apply_entries(meta_entries)
+        .expect("failed to apply the entries"));
+    to_txn.reload_domain_info()
+}
+
+/// Kubidm: once a branding setting is stored, a replica of an older extension level fails
+/// every incremental. It recovers when it is upgraded, or when the setting is reset.
+#[qs_pair_test]
+async fn test_repl_increment_branding_older_level(server_a: &QueryServer, server_b: &QueryServer) {
+    use kubidm_proto::branding::BrandingSetting;
+
+    let attr = BrandingSetting::PrimaryColor.attribute();
+    let mut server_a_txn = server_a.write(duration_from_epoch_now()).await.unwrap();
+    let mut server_b_txn = server_b.read().await.unwrap();
+    assert!(repl_initialise(&mut server_b_txn, &mut server_a_txn)
+        .and_then(|_| server_a_txn.commit())
+        .is_ok());
+    drop(server_b_txn);
+
+    let set = ModifyList::new_purge_and_set(attr.clone(), Value::new_utf8s("#112233"));
+    let reset = ModifyList::new_purge(attr);
+    for (modlist, older_level) in [
+        (&set, Err(OperationError::NoMatchingEntries)),
+        (&reset, Ok(())),
+    ] {
+        repl_qs_write(server_b, duration_from_epoch_now(), |txn| {
+            txn.internal_modify_uuid(UUID_DOMAIN_INFO, modlist)
+                .expect("failed to change the branding");
+        })
+        .await;
+        assert_eq!(
+            repl_domain_as_older_level(server_b, server_a).await,
+            older_level
+        );
+    }
+
+    // The failure left nothing behind: the same node applies a set after an upgrade.
+    repl_qs_write(server_b, duration_from_epoch_now(), |txn| {
+        txn.internal_modify_uuid(UUID_DOMAIN_INFO, &set)
+            .expect("failed to change the branding");
+    })
+    .await;
+    assert!(repl_domain_as_older_level(server_b, server_a)
+        .await
+        .is_err());
+    let mut server_b_txn = server_b.read().await.unwrap();
+    let mut server_a_txn = server_a.write(duration_from_epoch_now()).await.unwrap();
+    repl_incremental(&mut server_b_txn, &mut server_a_txn);
+    server_a_txn.commit().expect("Failed to commit");
+    assert_eq!(
+        server_a
+            .read()
+            .await
+            .unwrap()
+            .domain_info()
+            .branding()
+            .setting(BrandingSetting::PrimaryColor),
+        Some("#112233")
+    );
+}
+
 // Test change of a domain name over incremental.
 #[qs_pair_test]
 async fn test_repl_increment_domain_rename(server_a: &QueryServer, server_b: &QueryServer) {

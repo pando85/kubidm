@@ -64,6 +64,17 @@ kubidm system domain branding reset-image favicon -D admin
 
 Texts are a single line and can't contain `<` or `>`: they are never treated as HTML. A setting can't hold CSS.
 
+The display name is the exception. It is an upstream attribute without these limits, and only the `branding` commands
+and `/v1/domain/_branding` check it. `set-displayname`, the generic attribute API and an existing database can hold any
+text, so every page that shows `display_name` must escape it.
+
+> [!WARNING]
+>
+> In a replicated deployment, upgrade every replica to a version with branding settings before you store one, other than
+> `display_name` and `logo`. An older replica can't apply the change, and it then stops receiving **all** replicated
+> changes. To recover, upgrade that replica, or reset every stored branding setting and image. Defaults in `server.toml`
+> are not replicated and are safe.
+
 #### Defaults in the server configuration
 
 The `[branding]` section of `server.toml` sets defaults with the same names. The images are paths of files that the

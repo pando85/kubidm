@@ -26,7 +26,10 @@ pub(crate) async fn image_get(DomainInfo(domain_info): DomainInfo) -> Response {
     match domain_info.image() {
         Some(image) => (
             StatusCode::OK,
-            [(CONTENT_TYPE, image.filetype.as_content_type_str())],
+            [
+                (CONTENT_TYPE, image.filetype.as_content_type_str()),
+                (CONTENT_SECURITY_POLICY, IMAGE_CSP),
+            ],
             image.contents.clone(),
         )
             .into_response(),

@@ -65,6 +65,10 @@ kubidmd show-replication-certificate-metadata -c /etc/kubidm/server.toml   # exp
    the source of the next refresh.
 5. **Expired replication certificate** (`expired : true` above, TLS errors in the logs): renew it as described in
    [TLS rotation](tls_rotation.md#replication-certificates), then go back to step 1.
+6. **Mixed versions** (`Consumer was not able to apply changes.` after an upgrade of only some nodes): a node that
+   doesn't know an attribute stored by a newer node, such as a
+   [branding setting](../customising.md#branding-the-web-ui), can't apply any change. Upgrade that node, or reset the
+   setting. Replication then continues without a refresh.
 
 ## Verify recovery
 
