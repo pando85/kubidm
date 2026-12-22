@@ -1,29 +1,25 @@
-(% extends "login_base.html" %)
+(% extends "kit/page_facing.html" %)
 
-(% block logincontainer %)
-(% if crate::https::views::guide::guided_ui_enabled() %)
-<section data-guide-state="warning"
-         data-guide-action="authentication_denied"
-         data-guide-severity="critical">
-    <h3>Login Failed</h3>
-    <div class="guide-notice" data-severity="critical" role="alert">
-        <p><strong>Authentication could not continue.</strong></p>
-        <p>Reason: (( reason ))</p>
-        <p class="mb-0">Operation ID: (( operation_id ))</p>
-    </div>
-    <a href=((Urls::Login.as_ref()))>
-        <button type="button" class="btn btn-primary">Return to Login</button>
-    </a>
-</section>
-(% else %)
-<h3>Login Failed</h3>
-<main id="main">
-    <p>Reason: (( reason ))</p>
-    <p>Operation ID: (( operation_id ))</p>
-    <a href=((Urls::Login.as_ref()))>
-        <button type="button" class="btn btn-success">Return to Login</button>
-    </a>
-</main>
-(% endif %)
+(% block title %)(% if signed_in %)Not confirmed(% else %)Not signed in(% endif %)(% endblock %)
 
+(% block content %)
+(% let denial = self.denial() %)
+<div class="k-note bad" role="alert">
+	(% include "kit/icons/alert.html" %)
+	<div class="k-min0">
+		<p><b>(( denial.what ))</b></p>
+		<p>(( denial.next ))</p>
+	</div>
+</div>
+<div class="k-actions">
+	(% if signed_in %)
+	<a class="btn btn-primary" href="(( Urls::Apps ))">Go to my apps</a>
+	(% else %)
+	<a class="btn btn-primary" href="(( Urls::Login ))">Start again</a>
+	(% if display_ctx.domain_info.allow_account_recovery() %)
+	<a class="btn btn-secondary" href="(( Urls::Recover ))">I can't sign in</a>
+	(% endif %)
+	(% endif %)
+</div>
+(% include "kit/support_id.html" %)
 (% endblock %)

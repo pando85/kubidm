@@ -1,30 +1,9 @@
-(% extends "base.html" %)
+(% extends "kit/page_facing.html" %)
 
-(% block title %)Read Only Session(% endblock %)
+(% block title %)Read only session(% endblock %)
 
-(% block head %)
+(% block content %)
+<p>You can look at your data here, but not change it. If you need to change it, ask your administrator.</p>
+<div class="k-actions"><a class="btn btn-primary" href="(( Urls::Apps ))">Go to my apps</a></div>
+(% include "kit/support_id.html" %)
 (% endblock %)
-
-(% block body %)
-<main id="main" class="m-auto align-items-center d-flex flex-column">
-	(% if domain_info.image().is_some() %)
-		<img src="/ui/images/domain"
-			alt="(( domain_info.display_name() ))" class="kubidm_logo" />
-	(% else %)
-			<img
-				src="/pkg/img/logo-square.svg?v=((crate::https::cache_buster::get_cache_buster_key()))"
-				alt="(( domain_info.display_name() ))" class="kubidm_logo" />
-	(% endif %)
-	<h3>(( domain_info.display_name() ))</h3>
-
-	<h2>Error</h2>
-		<p>Your session is Read Only and may not perform this operation.</p>
-		<p>For more information, please contact your administrator with the details below.</p>
-		<p>Operation ID: (( operation_id ))</p>
-		<p>SPN: (( spn ))</p>
-		<a href=((Urls::Ui))>Return</a>
-	</main>
-
-(% endblock %)
-
-

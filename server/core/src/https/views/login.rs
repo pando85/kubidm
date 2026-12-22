@@ -1,4 +1,7 @@
-use super::{constants::Urls, cookies, empty_string_as_none, UnrecoverableErrorView};
+use super::{
+    band::Band, constants::Urls, cookies, empty_string_as_none, failure::Denial,
+    UnrecoverableErrorView,
+};
 use crate::https::{
     extractors::{DomainInfo, DomainInfoRead, VerifiedClientInformation},
     middleware::KOpId,
@@ -166,6 +169,22 @@ struct LoginDeniedView {
     display_ctx: LoginDisplayCtx,
     reason: String,
     operation_id: Uuid,
+    // Kubidm: someone who confirms who they are stays signed in when that fails.
+    signed_in: bool,
+}
+
+impl LoginDeniedView {
+    fn band(&self) -> Band {
+        Band::new(&self.display_ctx.domain_info).text(if self.signed_in {
+            "We could not confirm that it is you"
+        } else {
+            "You are not signed in"
+        })
+    }
+
+    fn denial(&self) -> Denial {
+        Denial::new(&self.reason)
+    }
 }
 
 pub async fn view_logout_get(
@@ -1188,6 +1207,7 @@ async fn view_login_step(
                     display_ctx,
                     reason,
                     operation_id: kopid.eventid,
+                    signed_in: client_auth_info.pre_validated_session_metadata().is_ok(),
                 }
                 .into_response();
             }

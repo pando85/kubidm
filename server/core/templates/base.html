@@ -32,11 +32,13 @@
 	<body class="flex-column d-flex h-100"
 		(% if crate::https::views::guide::guided_ui_enabled() %)data-guide-motion-config="(( crate::https::views::guide::guided_motion_mode() ))"(% endif %)>
 		(% block body %)(% endblock %)
+		(% block footer %)
 		<footer class="footer mt-auto py-3 bg-body-tertiary text-end">
 			<div class="container">
 				<span title="Kubidm ((crate::KUBIDM_PKG_VERSION))" class="text-muted">Powered by <a
 						href="https://github.com/pando85/kubidm">Kubidm</a></span>
 			</div>
 		</footer>
+		(% endblock %)
 	</body>
 </html>

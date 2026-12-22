@@ -1,0 +1,15 @@
+(% extends "kit/page_facing.html" %)
+
+(% block title %)(% if not_found %)Page not found(% else %)No access(% endif %)(% endblock %)
+
+(% block content %)
+(% if not_found %)
+<p>The link may be old, or the person or group it pointed to was deleted.</p>
+(% else %)
+<p>Your account may not have the rights for this, or the link is no longer valid.</p>
+(% endif %)
+<div class="k-actions"><a class="btn btn-primary" href="(( Urls::Apps ))">Go to my apps</a></div>
+(% if !not_found %)
+(% include "kit/support_id.html" %)
+(% endif %)
+(% endblock %)

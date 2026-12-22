@@ -1,0 +1,13 @@
+<h1(% if band.is_long() %) class="is-long"(% endif %)(% if band.focus %) tabindex="-1" autofocus(% endif %)>
+(%- for part in band.statement -%)
+(%- match part -%)
+(%- when crate::https::views::band::Part::Text(text) -%)
+(( text ))
+(%- when crate::https::views::band::Part::Strong(text) -%)
+<b>(( text ))</b>
+(%- when crate::https::views::band::Part::Name with { name, mark } -%)
+<span class="k-name">(% include "kit/mark.html" %)(( name ))</span>
+(%- endmatch -%)
+(%- endfor -%)
+</h1>
+(% if let Some(note) = band.note %)<p>(( note ))</p>(% endif %)

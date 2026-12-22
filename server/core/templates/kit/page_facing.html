@@ -1,0 +1,17 @@
+(% extends "base.html" %)
+
+(% block body %)
+(% let band = self.band() %)
+<div class="k-solo">
+	<a class="k-skip" href="#main">Skip to content</a>
+	(% include "kit/band_facing.html" %)
+	<main id="main">
+		<div class="k-form">
+			(% block content %)(% endblock %)
+		</div>
+	</main>
+	(% include "kit/foot.html" %)
+</div>
+(% endblock %)
+
+(% block footer %)(% endblock %)
