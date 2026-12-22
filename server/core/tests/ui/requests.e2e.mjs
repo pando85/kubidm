@@ -63,7 +63,7 @@ test("Access requests, from the list to every kind of answer", async ({ page, br
         await page.goto(pathOf(requests.long));
         const reason = page.locator(".k-written .k-quote");
         await expect(reason).toContainText("<script>alert(1)</script> https://example.com/");
-        await expect(reason).toContainText("\ufffdegnihtyreve\ufffd");
+        await expect(reason).toContainText("\ufffdgnihtyreve\ufffd");
         await expect(reason.locator("a, b, script")).toHaveCount(0);
         const { height } = await reason.boundingBox();
         expect(height).toBeLessThan(250);
