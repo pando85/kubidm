@@ -27,9 +27,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   decide either, and decisions by a party are ignored. A request that only a party could approve is refused when it is
   created (`AP0001ApprovalQuorumUnreachable`)
 - Approvals: an approver who controls the account of a party, for example because they may reset its credentials, can't
-  decide on the request, and their approval does not count when the request is used. This also applies to requests that
-  already exist. Members of `idm_admins`, `idm_people_admins`, `idm_unix_admins` and `idm_radius_service_admins` control
-  the accounts of all people in this sense: name other approvers
+  decide on the request, and their approval does not count when the request is used. **File open requests again after
+  the upgrade**: those from before it can't be decided or executed (`AP0004ApprovalRequestOutdated`), only read and
+  cancelled. Members of `idm_admins`, `idm_unix_admins` and `idm_radius_service_admins` control all people and service
+  accounts in this sense, `idm_people_admins` all people, and `idm_access_control_admins` (so also `system_admins`) high
+  privilege service accounts. On a new installation nobody can approve until you name a high privilege person without
+  account administration rights. The approvers of a policy can't be changed: if they are all in `idm_admins`, disable
+  the policy, make another approver high privilege and create a new policy. See
+  [Approval Workflows](book/src/access_control/approvals.md#naming-independent-approvers)
 - Delegated administration: while a delegation exists, its receiver group, its scope group and the groups nested in them
   can't be given an entry manager that is not high privilege (`DG0009DelegationEntryManaged`), nor a dynamic group or a
   group with such an entry manager as a member (`DG0010DelegationDynamicGroup`, `DG0009DelegationEntryManaged`).
@@ -81,9 +86,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     high privilege, and a request from an account that may add members to the group. Servers with no enabled approval
     policy for `group_membership_high_privilege` don't rely on this check
   - Affected: v1.13.0-rc.1
-  - What to do: upgrade, then review the high privilege memberships that were added through approvals
-    (`kubidm system approval request list --state consumed`), and remove those that a second, independent person does
-    not confirm. The upgrade does not change existing memberships
+  - What to do: upgrade all replicas, because one that is not upgraded still accepts and uses such approvals. Disable
+    the approval policies or pause approvals until then. File open requests again. Then review the high privilege
+    memberships that were added through approvals (`kubidm system approval request list --state consumed`), and remove
+    those that a second, independent person does not confirm. The upgrade does not change existing memberships
 
 **Fixed:**
 

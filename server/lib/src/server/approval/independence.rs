@@ -7,7 +7,8 @@
 //! - they, or a group of theirs, are its entry manager;
 //! - their effective access lets them write one of its credentials, or what leads to one
 //!   ([CREDENTIAL_ATTRS]);
-//! - they control its entry manager in the same way. Longer chains are not looked for.
+//! - they control its entry manager in the same way. Longer chains are not looked for;
+//! - it is synchronised from a sync account that they may issue a token for.
 //!
 //! This asks the access controls rather than for membership of particular groups, so that it
 //! holds for built-in groups, delegations, entry managers and custom profiles alike. Access
@@ -23,7 +24,7 @@ use crate::server::access::{Access, AccessEffectivePermission};
 /// What lets someone sign in as an account once they can write it: its credentials, the
 /// links to an external identity provider, the address that recovery links are sent to, and
 /// its entry manager, who can write the others.
-const CREDENTIAL_ATTRS: [Attribute; 15] = [
+const CREDENTIAL_ATTRS: [Attribute; 16] = [
     Attribute::PrimaryCredential,
     Attribute::PassKeys,
     Attribute::AttestedPasskeys,
@@ -35,6 +36,7 @@ const CREDENTIAL_ATTRS: [Attribute; 15] = [
     Attribute::CredentialUpdateIntentToken,
     Attribute::OAuth2AccountProvider,
     Attribute::OAuth2AccountUniqueUserId,
+    Attribute::OAuth2AccountUniqueUserSub,
     Attribute::OAuth2AccountCredentialUuid,
     Attribute::ApiTokenSession,
     Attribute::Mail,
@@ -49,6 +51,22 @@ fn writes_any(permission: &AccessEffectivePermission, attrs: &[Attribute]) -> bo
         Access::Grant => true,
         Access::Deny => false,
         Access::Allow(allowed) => attrs.iter().any(|attr| allowed.contains(attr)),
+    }
+}
+
+/// The entry that the single valued reference `attr` of `entry` names, if it exists.
+fn referenced<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    entry: &EntrySealedCommitted,
+    attr: Attribute,
+) -> Result<Option<Arc<EntrySealedCommitted>>, OperationError> {
+    let Some(uuid) = entry.get_ava_single_refer(attr) else {
+        return Ok(None);
+    };
+    match qs.internal_search_uuid(uuid) {
+        Ok(entry) => Ok(Some(entry)),
+        Err(OperationError::NoMatchingEntries) => Ok(None),
+        Err(err) => Err(err),
     }
 }
 
@@ -75,7 +93,8 @@ fn controls_entry<'a, T: QueryServerTransactionPrivate<'a>>(
             .any(|permission| writes_any(permission, attrs)))
 }
 
-/// Does `ident` control the account `target`, directly or through its entry manager?
+/// Does `ident` control the account `target`, directly, through the sync account it comes
+/// from or through its entry manager?
 fn controls_account<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
@@ -84,13 +103,13 @@ fn controls_account<'a, T: QueryServerTransactionPrivate<'a>>(
     if controls_entry(qs, ident, std::slice::from_ref(target), &CREDENTIAL_ATTRS)? {
         return Ok(true);
     }
-    let Some(manager) = target.get_ava_single_refer(Attribute::EntryManagedBy) else {
+    if let Some(sync) = referenced(qs, target, Attribute::SyncParentUuid)? {
+        if controls_entry(qs, ident, &[sync], &[Attribute::SyncTokenSession])? {
+            return Ok(true);
+        }
+    }
+    let Some(manager) = referenced(qs, target, Attribute::EntryManagedBy)? else {
         return Ok(false);
-    };
-    let manager = match qs.internal_search_uuid(manager) {
-        Ok(manager) => manager,
-        Err(OperationError::NoMatchingEntries) => return Ok(false),
-        Err(err) => return Err(err),
     };
     let attrs: &[Attribute] =
         if manager.attribute_equality(Attribute::Class, &EntryClass::Group.into()) {

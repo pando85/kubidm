@@ -110,7 +110,8 @@ impl IntoResponse for WebError {
                     OperationError::AP0002ApprovalRequired => (StatusCode::FORBIDDEN, None),
                     // Kubidm: the request is understood, but the approval request it names
                     // can not be used in its current state.
-                    OperationError::AP0003ApprovalNotUsable => (StatusCode::CONFLICT, None),
+                    OperationError::AP0003ApprovalNotUsable
+                    | OperationError::AP0004ApprovalRequestOutdated => (StatusCode::CONFLICT, None),
 
                     OperationError::NoMatchingEntries => (StatusCode::NOT_FOUND, None),
                     OperationError::PasswordQuality(_)
@@ -238,8 +239,12 @@ mod tests {
         use super::*;
         use axum::response::IntoResponse;
 
-        let err = WebError::OperationError(OperationError::AP0003ApprovalNotUsable);
-        let response = err.into_response();
-        assert_eq!(response.status(), StatusCode::CONFLICT);
+        for err in [
+            OperationError::AP0003ApprovalNotUsable,
+            OperationError::AP0004ApprovalRequestOutdated,
+        ] {
+            let response = WebError::OperationError(err).into_response();
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+        }
     }
 }
