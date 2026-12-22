@@ -10,6 +10,15 @@ use crate::prelude::*;
 use std::{collections::BTreeSet, ops::Sub, sync::Arc};
 use time::OffsetDateTime;
 
+/// Kubidm: attributes that can be written but are never released to a user, nor usable in
+/// a user's search filter, whatever the access control profiles say. The server reads them
+/// itself, with its internal identity. This is enforced here rather than in the built-in
+/// profiles so that it also covers custom profiles and needs no change of stored data.
+const WRITE_ONLY_ATTRIBUTES: &[Attribute] = &[
+    // The client secret that an external identity provider issued to this domain.
+    Attribute::OAuth2ClientSecret,
+];
+
 pub enum SearchResult {
     Deny,
     Grant,
@@ -72,12 +81,15 @@ pub fn apply_search_access(
     } else if grant {
         SearchResult::Grant
     } else {
-        let allowed_attrs = if !constrain.is_empty() {
+        let mut allowed_attrs = if !constrain.is_empty() {
             // bit_and
             &constrain & &allow
         } else {
             allow
         };
+        for attr in WRITE_ONLY_ATTRIBUTES {
+            allowed_attrs.remove(attr);
+        }
         SearchResult::Allow(allowed_attrs)
     }
 }

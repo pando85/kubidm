@@ -749,6 +749,81 @@ mod tests {
         )
     }
 
+    /// Kubidm: federation administrators can set and replace the client secret, but they can
+    /// neither read it nor find it with a search filter.
+    #[idm_test]
+    async fn test_idm_oauth2_federation_secret_write_only(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+    ) {
+        let ct = duration_from_epoch_now();
+        let fed_uuid = Uuid::new_v4();
+        let admin_uuid = Uuid::new_v4();
+
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        let qs_write = &mut idms_prox_write.qs_write;
+        qs_write
+            .internal_create(vec![
+                federation_entry(fed_uuid, "secret_federation"),
+                entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (Attribute::Class, EntryClass::Account.to_value()),
+                    (Attribute::Class, EntryClass::Person.to_value()),
+                    (Attribute::Name, Value::new_iname("federation_admin")),
+                    (Attribute::DisplayName, Value::new_utf8s("federation_admin")),
+                    (Attribute::Uuid, Value::Uuid(admin_uuid))
+                ),
+            ])
+            .expect("failed to create entries");
+        qs_write
+            .internal_modify_uuid(
+                UUID_IDM_OAUTH2_CLIENT_ADMINS,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(admin_uuid)),
+            )
+            .expect("failed to add the administrator");
+        let admin = Identity::from_impersonate_entry_readwrite(
+            qs_write
+                .internal_search_uuid(admin_uuid)
+                .expect("administrator missing"),
+        );
+
+        let entry = qs_write
+            .impersonate_search_ext_uuid(fed_uuid, &admin)
+            .expect("a federation administrator can read the federation");
+        assert!(entry.attribute_pres(Attribute::OAuth2ClientId));
+        assert!(!entry.attribute_pres(Attribute::OAuth2ClientSecret));
+
+        let by_secret = filter!(f_eq(
+            Attribute::OAuth2ClientSecret,
+            PartialValue::new_utf8s("secret")
+        ));
+        assert!(qs_write
+            .impersonate_search(by_secret.clone(), by_secret, &admin)
+            .expect("search failed")
+            .is_empty());
+
+        let by_uuid = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(fed_uuid)));
+        qs_write
+            .impersonate_modify(
+                &by_uuid,
+                &by_uuid,
+                &ModifyList::new_purge_and_set(
+                    Attribute::OAuth2ClientSecret,
+                    Value::new_utf8s("replaced"),
+                ),
+                &admin,
+            )
+            .expect("a federation administrator can replace the secret");
+        // The server itself still reads it.
+        assert_eq!(
+            qs_write
+                .internal_search_uuid(fed_uuid)
+                .expect("federation missing")
+                .get_ava_single_utf8(Attribute::OAuth2ClientSecret),
+            Some("replaced")
+        );
+    }
+
     /// Kubidm: creating, modifying and deleting a federation at runtime reloads the
     /// provider list on commit, without a restart or an explicit reload.
     #[idm_test]

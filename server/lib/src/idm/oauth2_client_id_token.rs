@@ -22,6 +22,12 @@ use std::str::FromStr;
 /// Allowed clock difference with the IdP for `exp`, `iat` and `nbf`.
 pub(crate) const ID_TOKEN_CLOCK_SKEW: Duration = Duration::from_secs(60);
 
+/// How long ago an id_token may have been issued (`iat`), besides the clock difference. The
+/// token is fetched right after the user signed in at the IdP, so it is normally seconds
+/// old. Some IdPs date `iat` 5 minutes back to allow for slow clocks, and a login session
+/// lasts at most 5 minutes ([AUTH_SESSION_TIMEOUT]): 15 minutes covers both and leaves room.
+pub(crate) const ID_TOKEN_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+
 /// The smallest accepted RSA modulus, in bits.
 const MIN_RSA_MODULUS_BITS: usize = 2048;
 
@@ -200,6 +206,11 @@ fn check_claims(
         .ok_or(IdTokenError::Claims("has no issued at time"))?;
     if iat > now.saturating_add(skew) {
         return Err(IdTokenError::Claims("was issued in the future"));
+    }
+    // A long `exp` does not make an old token acceptable.
+    let max_age = i64::try_from(ID_TOKEN_MAX_AGE.as_secs()).unwrap_or_default();
+    if iat.saturating_add(max_age).saturating_add(skew) < now {
+        return Err(IdTokenError::Claims("was issued too long ago"));
     }
     if claims.nbf.is_some_and(|nbf| nbf > now.saturating_add(skew)) {
         return Err(IdTokenError::Claims("is not valid yet"));
@@ -737,6 +748,18 @@ mod tests {
             &json!({"iat": null}),
             IdTokenError::Claims("has no issued at time"),
         );
+
+        // Issued too long ago, even though it has not expired.
+        let max_age = ID_TOKEN_MAX_AGE.as_secs() as i64;
+        for iat in [now - 300, now - max_age - skew] {
+            assert_claims_accepted(&json!({ "iat": iat, "exp": now + 86_400 }));
+        }
+        for iat in [now - max_age - skew - 1, 0, i64::MIN] {
+            assert_claims_denied(
+                &json!({ "iat": iat, "exp": now + 86_400 }),
+                IdTokenError::Claims("was issued too long ago"),
+            );
+        }
 
         assert_claims_accepted(&json!({"nbf": now + skew}));
         assert_claims_denied(
