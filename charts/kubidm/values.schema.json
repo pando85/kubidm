@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Kubidm Helm chart values",
+  "type": "object",
+  "properties": {
+    "branding": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "displayName": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[^<>\\n\\r\\t]*$"
+        },
+        "primaryColor": {
+          "$ref": "#/definitions/brandingColor"
+        },
+        "primaryColorDark": {
+          "$ref": "#/definitions/brandingColor"
+        },
+        "accentColor": {
+          "$ref": "#/definitions/brandingColor"
+        },
+        "accentColorDark": {
+          "$ref": "#/definitions/brandingColor"
+        },
+        "navbarColor": {
+          "$ref": "#/definitions/brandingColor"
+        },
+        "navbarColorDark": {
+          "$ref": "#/definitions/brandingColor"
+        },
+        "linkColor": {
+          "$ref": "#/definitions/brandingColor"
+        },
+        "linkColorDark": {
+          "$ref": "#/definitions/brandingColor"
+        },
+        "colorMode": {
+          "enum": [
+            "",
+            "light",
+            "dark",
+            "auto"
+          ]
+        },
+        "loginHeading": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[^<>\\n\\r\\t]*$"
+        },
+        "loginNotice": {
+          "type": "string",
+          "maxLength": 1000,
+          "pattern": "^[^<>\\n\\r\\t]*$"
+        },
+        "supportUrl": {
+          "$ref": "#/definitions/brandingUrl"
+        },
+        "privacyUrl": {
+          "$ref": "#/definitions/brandingUrl"
+        },
+        "termsUrl": {
+          "$ref": "#/definitions/brandingUrl"
+        },
+        "images": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingConfigMap": {
+              "type": "string"
+            },
+            "logo": {
+              "$ref": "#/definitions/brandingImageKey"
+            },
+            "logoDark": {
+              "$ref": "#/definitions/brandingImageKey"
+            },
+            "favicon": {
+              "$ref": "#/definitions/brandingImageKey"
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "brandingColor": {
+      "type": "string",
+      "pattern": "^(#[0-9A-Fa-f]{6})?$"
+    },
+    "brandingUrl": {
+      "type": "string",
+      "maxLength": 2048,
+      "pattern": "^(https://[^\\s<>\"'`\\\\]+)?$"
+    },
+    "brandingImageKey": {
+      "type": "string",
+      "pattern": "^([-._a-zA-Z0-9]+\\.([pP][nN][gG]|[jJ][pP][eE]?[gG]|[gG][iI][fF]|[sS][vV][gG]|[wW][eE][bB][pP]))?$"
+    }
+  }
+}

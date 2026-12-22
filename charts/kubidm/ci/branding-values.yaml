@@ -1,0 +1,22 @@
+# Branding defaults, with a logo and a favicon from a ConfigMap.
+branding:
+  displayName: Example ID
+  primaryColor: "#0a5c36"
+  primaryColorDark: "#4fc38a"
+  accentColor: "#e0a100"
+  accentColorDark: "#ffcc4d"
+  navbarColor: "#083d25"
+  navbarColorDark: "#04160d"
+  linkColor: "#0a5c36"
+  linkColorDark: "#8fe0b8"
+  colorMode: auto
+  loginHeading: Welcome to "Example"
+  loginNotice: Authorised use only. Activity is logged & reviewed.
+  supportUrl: https://help.example.com/login?from=idm&lang=en
+  privacyUrl: https://example.com/privacy
+  termsUrl: https://example.com/terms
+  images:
+    existingConfigMap: kubidm-branding
+    logo: logo.svg
+    logoDark: logo-dark.svg
+    favicon: favicon.svg

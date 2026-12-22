@@ -80,6 +80,80 @@ spec:
                   key: {{ $backup.s3.credentials.sessionTokenKey }}
                   optional: true
             {{- end }}
+            {{- with .Values.branding }}
+            {{- with .displayName }}
+            - name: KUBIDM_BRANDING_DISPLAY_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .primaryColor }}
+            - name: KUBIDM_BRANDING_PRIMARY_COLOR
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .primaryColorDark }}
+            - name: KUBIDM_BRANDING_PRIMARY_COLOR_DARK
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .accentColor }}
+            - name: KUBIDM_BRANDING_ACCENT_COLOR
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .accentColorDark }}
+            - name: KUBIDM_BRANDING_ACCENT_COLOR_DARK
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .navbarColor }}
+            - name: KUBIDM_BRANDING_NAVBAR_COLOR
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .navbarColorDark }}
+            - name: KUBIDM_BRANDING_NAVBAR_COLOR_DARK
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .linkColor }}
+            - name: KUBIDM_BRANDING_LINK_COLOR
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .linkColorDark }}
+            - name: KUBIDM_BRANDING_LINK_COLOR_DARK
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .colorMode }}
+            - name: KUBIDM_BRANDING_COLOR_MODE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .loginHeading }}
+            - name: KUBIDM_BRANDING_LOGIN_HEADING
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .loginNotice }}
+            - name: KUBIDM_BRANDING_LOGIN_NOTICE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .supportUrl }}
+            - name: KUBIDM_BRANDING_SUPPORT_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .privacyUrl }}
+            - name: KUBIDM_BRANDING_PRIVACY_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .termsUrl }}
+            - name: KUBIDM_BRANDING_TERMS_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .images.logo }}
+            - name: KUBIDM_BRANDING_LOGO
+              value: {{ printf "/branding/%s" . | quote }}
+            {{- end }}
+            {{- with .images.logoDark }}
+            - name: KUBIDM_BRANDING_LOGO_DARK
+              value: {{ printf "/branding/%s" . | quote }}
+            {{- end }}
+            {{- with .images.favicon }}
+            - name: KUBIDM_BRANDING_FAVICON
+              value: {{ printf "/branding/%s" . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -132,6 +206,11 @@ spec:
               mountPath: /metrics-token
               readOnly: true
             {{- end }}
+            {{- if .Values.branding.images.existingConfigMap }}
+            - name: branding
+              mountPath: /branding
+              readOnly: true
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -161,6 +240,12 @@ spec:
             items:
               - key: {{ $backup.metrics.tokenSecret.key }}
                 path: token
+        {{- end }}
+        {{- with .Values.branding.images.existingConfigMap }}
+        - name: branding
+          configMap:
+            name: {{ . }}
+            defaultMode: 0440
         {{- end }}
         {{- if not .Values.persistence.enabled }}
         - name: data

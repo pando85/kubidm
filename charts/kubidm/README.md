@@ -76,6 +76,29 @@ Without `credentials.existingSecret` the AWS SDK default chain is used (for exam
 `config.extra` as `[online_backup.*]` tables. See the
 [backup chapter](https://pando85.github.io/kubidm/master/backup_and_restore.html).
 
+## Branding
+
+`branding` sets the defaults of the web UI's branding: product name, colours, login page texts, links and images. It
+works with every configuration source. `values.schema.json` checks the values, and a setting stored in the domain with
+`kubidm system domain branding set` takes precedence.
+
+```bash
+kubectl -n idm create configmap kubidm-branding --from-file=logo.svg --from-file=favicon.png
+```
+
+```yaml
+branding:
+  displayName: Example ID
+  primaryColor: "#0a5c36" # quote colours: an unquoted # starts a comment
+  supportUrl: https://help.example.com
+  images:
+    existingConfigMap: kubidm-branding
+    logo: logo.svg
+    favicon: favicon.png
+```
+
+See the [customising chapter](https://pando85.github.io/kubidm/master/customising.html) for all settings and limits.
+
 ## Migrating from Kanidm
 
 Follow the [migration guide](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html) and back up first. In

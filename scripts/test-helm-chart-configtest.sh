@@ -7,7 +7,8 @@
 # filesystem, the generated server.toml at /config (or, for value sets that bring
 # their own configuration, ci/upstream-server.toml at /config or /data/server.toml),
 # a certificate at /tls when the StatefulSet mounts one, the metrics token at
-# /metrics-token when mounted, and every literal environment variable of the pod.
+# /metrics-token and the branding images at /branding when mounted, and every literal
+# environment variable of the pod.
 #
 #   KUBIDM_SERVER_IMAGE  image to test (default ghcr.io/pando85/kubidmd:devel)
 #   CHART                chart directory (default charts/kubidm)
@@ -83,6 +84,13 @@ for values in "${CHART}"/ci/*-values.yaml; do
         echo "configtest-metrics-token" >"${run_dir}/metrics-token/token"
         chmod 0444 "${run_dir}/metrics-token/token"
         args+=(--mount "type=bind,src=${run_dir}/metrics-token,dst=/metrics-token,readonly")
+    fi
+    if mounted /branding; then
+        mkdir -p "${run_dir}/branding"
+        while IFS= read -r image; do
+            echo '<svg xmlns="http://www.w3.org/2000/svg"></svg>' >"${run_dir}${image}"
+        done < <(sts '.spec.template.spec.containers[0].env[] | select(has("value")) | .value | select(test("^/branding/"))')
+        args+=(--mount "type=bind,src=${run_dir}/branding,dst=/branding,readonly")
     fi
     while IFS= read -r env; do
         [[ -n "${env}" ]] && args+=(-e "${env}")
