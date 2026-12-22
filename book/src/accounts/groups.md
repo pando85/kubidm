@@ -92,7 +92,8 @@ Safety rules:
 - A rule can't depend on the membership that it produces. It can't refer, with `memberof` or `directmemberof`, to its
   own group, to a group that contains it, or to another dynamic group whose rule depends on it. A change that would
   create such a loop is refused, also when you add a member to a group or rename one. A dynamic group is never a member
-  of itself through its own rule.
+  of itself through its own rule. For the same reason a rule can't test only whether `memberof` or `directmemberof` is
+  present: name the group.
 - A domain can hold at most 100 dynamic groups, and a rule can have at most 128 terms (each comparison, `and`, `or` and
   `andnot` counts as one). Every write re-evaluates the rules, so prefer indexed attributes such as `class`, `name` and
   `memberof`.

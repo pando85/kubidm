@@ -96,6 +96,17 @@ fn validate_rule(
     filter: &ProtoFilter,
 ) -> Result<(), OperationError> {
     match filter {
+        // Being in any group includes the group of this rule: it would depend on itself.
+        ProtoFilter::Pres(attr)
+            if matches!(
+                Attribute::from(attr.as_str()),
+                Attribute::MemberOf | Attribute::DirectMemberOf
+            ) =>
+        {
+            Err(rule_error(format!(
+                "a dynamic group rule can't test whether {attr} is present: name the group"
+            )))
+        }
         ProtoFilter::Eq(attr, _) | ProtoFilter::Cnt(attr, _) | ProtoFilter::Pres(attr) => {
             let attr = Attribute::from(attr.as_str());
             let allowed = RULE_ATTRIBUTES.contains(&attr)
@@ -941,6 +952,8 @@ mod tests {
             r#"{"pres":"primary_credential"}"#,
             r#"{"and":[{"eq":["class","person"]},{"eq":["password_import","x"]}]}"#,
             r#"{"andnot":{"pres":"oauth2_rs_basic_secret"}}"#,
+            r#"{"pres":"memberof"}"#,
+            r#"{"and":[{"eq":["class","person"]},{"pres":"directmemberof"}]}"#,
         ] {
             assert!(
                 matches!(
