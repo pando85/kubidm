@@ -85,4 +85,24 @@ docker run --rm -i -t -v kubidmd:/data \
 docker start <container name>
 ```
 
+An entry that can not be loaded is reported as `EntryCorrupt`, with its UUID and name when they can be read, and the
+attribute at fault. The row id (`entry_id`) is the one `kubidmd db-scan get-id2entry` and `quarantine-id2entry` take; it
+changes when a backup is restored, the UUID does not.
+
 If you have errors, please contact the project to help support you to resolve these.
+
+## Inspecting the database
+
+The `kubidmd db-scan` commands (`list-id2entry`, `get-id2entry`, `list-indexes`, ...) print the raw content of the
+database. They refuse to run while a server holds the database, the read-only ones included. To inspect the data without
+stopping the server, run them on a restored copy of a backup: copy `server.toml`, set `db_path` in the copy to a new
+file, then
+
+```bash
+kubidmd database restore -c /tmp/inspect/server.toml <backup file>
+kubidmd db-scan list-id2entry -c /tmp/inspect/server.toml
+```
+
+Remove `[online_backup]` from the copy, so that it does not touch the backups or the WAL archive of the server; keep its
+encryption settings when the backup is encrypted. The copy holds every credential of the original: keep it private and
+delete it afterwards. A restore renumbers the row ids, so look entries up by UUID when you go back to the server.

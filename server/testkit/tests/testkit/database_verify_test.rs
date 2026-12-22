@@ -6,7 +6,11 @@
 //! is checked for a database produced by restoring a backup of such a server.
 
 use kubidm_proto::backup::{BackupCompression, BackupEncryptionConfig};
-use kubidmd_core::{restore_database, verify_database};
+use kubidmd_core::{
+    dbscan_get_id2entry_core, dbscan_list_id2entry_core, dbscan_list_index_analysis_core,
+    dbscan_list_index_core, dbscan_list_indexes_core, dbscan_list_quarantined_core,
+    domain_rename_core, reindex_server_core, restore_database, verify_database,
+};
 use kubidmd_testkit::{login_put_admin_idm_admins, AsyncTestEnvironment};
 
 use super::backup_common::{backup_via_production_path, config_with_db, run, start_server};
@@ -89,5 +93,40 @@ fn test_database_verify_passes_on_cold_restored_database() {
             errors.is_empty(),
             "A restored database must pass cold verification, got: {errors:?}"
         );
+    });
+}
+
+/// The offline commands tell a failure from a success, so that `kubidmd` can exit non-zero.
+#[test]
+fn test_offline_commands_report_failure() {
+    run(async {
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+
+        // A database that can not be opened: its directory does not exist.
+        let config = config_with_db(&workdir.path().join("missing").join("offline.db"));
+        assert!(!dbscan_list_indexes_core(&config));
+        assert!(!dbscan_list_id2entry_core(&config));
+        assert!(!dbscan_list_index_analysis_core(&config));
+        assert!(!dbscan_list_index_core(&config, "idx_eq_name"));
+        assert!(!dbscan_get_id2entry_core(&config, 1));
+        assert!(!dbscan_list_quarantined_core(&config));
+        assert!(!reindex_server_core(&config).await);
+        assert!(!domain_rename_core(&config).await);
+
+        let db_path = workdir.path().join("offline.db");
+        let mut env = start_server(&db_path).await;
+        env.core_handle.shutdown().await;
+        let config = config_with_db(&db_path);
+        assert!(dbscan_list_indexes_core(&config));
+        assert!(dbscan_list_id2entry_core(&config));
+        assert!(dbscan_list_index_analysis_core(&config));
+        assert!(dbscan_get_id2entry_core(&config, 1));
+        assert!(dbscan_list_quarantined_core(&config));
+        // The database opens, but holds no such index and no such entry.
+        assert!(!dbscan_list_index_core(&config, "idx_eq_no_such_index"));
+        assert!(!dbscan_get_id2entry_core(&config, 999_999));
+        assert!(reindex_server_core(&config).await);
+        // The domain already has the configured name: nothing to do is a success.
+        assert!(domain_rename_core(&config).await);
     });
 }

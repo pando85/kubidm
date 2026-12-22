@@ -31,6 +31,27 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   group with such an entry manager as a member (`DG0010DelegationDynamicGroup`, `DG0009DelegationEntryManaged`).
   Previously this was only reported as drift. Replicated changes and SCIM synchronisations are still applied, and
   reported as drift
+- A node drained for maintenance refuses changes with HTTP 503 and `MT0001NodeInMaintenance`, and an overloaded one
+  answers HTTP 503. Both were HTTP 500, and the first one `InvalidState`
+- Sign-in policies: `::/0` and other IPv6 source networks wider than `/96` no longer match IPv4 clients of a dual-stack
+  listener, which are now seen with their IPv4 address. **If a policy uses `::/0` to allow every client, add
+  `0.0.0.0/0`, or IPv4 clients are denied.** Networks of IPv4-mapped addresses, such as `::ffff:10.0.0.0/104`, are read
+  as the IPv4 network and keep working
+- `kubidmd domain rename`, `database reindex` and every `db-scan` command exit 1 when they fail. Some failures exited 0
+
+### Fixed
+
+- IPv4 clients of a dual-stack listener are seen with their IPv4 address, not `::ffff:a.b.c.d`: the source networks of a
+  sign-in policy now match them, and audit events show the same address for HTTPS and LDAP
+- Outbound SCIM: responses over 64 MiB are refused, and the operations of a run over one target stop after 10 minutes so
+  that the other targets are served. The next run goes on where it stopped
+- Audit: a full queue is logged once a minute with the number of dropped events, not once per event; at most 8 MiB of an
+  Elasticsearch bulk response is read
+- The trace logs of attribute values redact OAuth2 client secrets and SCIM bearer tokens
+- `kubidmd database verify` reports an entry that can not be loaded with its UUID, name and attribute (`EntryCorrupt`)
+  instead of `Unknown`
+- Replication: a node no longer stays in `refresh_required` when a peer that asked for a refresh turns out to be in
+  another domain
 
 ## [v1.13.0-rc.1] - 2026-12-20
 

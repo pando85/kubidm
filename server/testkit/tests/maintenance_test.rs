@@ -7,7 +7,7 @@
 //! it. The tests here hold `SERIAL` so they never drain at the same time either.
 
 use futures::{SinkExt, StreamExt};
-use kubidm_client::{ClientError, KubidmClient};
+use kubidm_client::{ClientError, KubidmClient, StatusCode};
 use kubidm_proto::internal::OperationError;
 use kubidmd_core::{
     admin::{
@@ -121,7 +121,11 @@ async fn get_json(rsclient: &KubidmClient, path: &str) -> (u16, serde_json::Valu
 
 fn assert_write_refused(result: Result<(), ClientError>) {
     match result {
-        Err(ClientError::Http(_, Some(OperationError::InvalidState), _)) => {}
+        Err(ClientError::Http(
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some(OperationError::MT0001NodeInMaintenance),
+            _,
+        )) => {}
         other => panic!("A write to a drained node must be refused: {other:?}"),
     }
 }
@@ -341,7 +345,7 @@ fn test_maintenance_drain_refuses_queued_writer() {
         // refused, then the drain fences the node.
         drop(held_write);
         match queued_write.await {
-            Err(OperationError::InvalidState) => {}
+            Err(OperationError::MT0001NodeInMaintenance) => {}
             Err(err) => panic!("The queued writer failed for another reason: {err:?}"),
             Ok(_) => panic!("A writer queued before the drain slipped through the fence"),
         }
@@ -350,7 +354,7 @@ fn test_maintenance_drain_refuses_queued_writer() {
         assert!(matches!(
             qs.write(kubidmd_lib::prelude::duration_from_epoch_now())
                 .await,
-            Err(OperationError::InvalidState)
+            Err(OperationError::MT0001NodeInMaintenance)
         ));
 
         // A reindex unfences the node while it runs and re-fences it afterwards.

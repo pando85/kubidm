@@ -43,7 +43,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
 
-use cidr::IpCidr;
+use cidr::{IpCidr, Ipv4Cidr};
 use time::OffsetDateTime;
 
 use crate::idm::oauth2::{
@@ -357,6 +357,22 @@ impl SignInFacts {
     }
 }
 
+/// Parse a source network. Client addresses are canonical, so an IPv4 client never has an
+/// IPv4-mapped IPv6 address: a network of those, such as `::ffff:10.0.0.0/104`, is the IPv4
+/// network it stands for. A wider IPv6 network such as `::/0` holds IPv6 clients only.
+fn parse_source_cidr(value: &str) -> Result<IpCidr, cidr::errors::NetworkParseError> {
+    let cidr = IpCidr::from_str(value)?;
+    let mapped = match &cidr {
+        IpCidr::V6(v6) => v6
+            .network_length()
+            .checked_sub(96)
+            .zip(v6.first_address().to_ipv4_mapped())
+            .and_then(|(length, address)| Ipv4Cidr::new(address, length).ok()),
+        IpCidr::V4(_) => None,
+    };
+    Ok(mapped.map_or(cidr, IpCidr::V4))
+}
+
 /// A sign-in policy, as loaded from its entry.
 struct SignInPolicy {
     uuid: Uuid,
@@ -379,7 +395,7 @@ impl SignInPolicy {
             .get_ava_iter_iutf8(Attribute::SignInPolicySourceCidr)
             .into_iter()
             .flatten()
-            .filter_map(|cidr| IpCidr::from_str(cidr).map_err(|_| invalid = true).ok())
+            .filter_map(|cidr| parse_source_cidr(cidr).map_err(|_| invalid = true).ok())
             .collect();
         let time_windows = entry
             .get_ava_iter_iutf8(Attribute::SignInPolicyTimeWindow)
@@ -659,7 +675,7 @@ pub(crate) fn validate_entry<VALID, STATE>(
         .into_iter()
         .flatten()
     {
-        IpCidr::from_str(cidr).map_err(|err| {
+        parse_source_cidr(cidr).map_err(|err| {
             invalid_attribute(
                 &Attribute::SignInPolicySourceCidr,
                 &format!("invalid network '{cidr}': {err}"),
@@ -732,6 +748,37 @@ mod tests {
 
     fn window(value: &str) -> TimeWindow {
         TimeWindow::from_str(value).expect("valid window")
+    }
+
+    #[test]
+    fn source_cidr_parse() {
+        for (value, expected) in [
+            ("10.0.0.0/8", "10.0.0.0/8"),
+            ("2001:db8::/32", "2001:db8::/32"),
+            // Networks of IPv4-mapped addresses.
+            ("::ffff:10.0.0.0/104", "10.0.0.0/8"),
+            ("::ffff:192.0.2.7", "192.0.2.7/32"),
+            ("::ffff:0:0/96", "0.0.0.0/0"),
+            // Wider than the mapped addresses, or without them.
+            ("::/0", "::/0"),
+            ("::/96", "::/96"),
+            ("::fffe:0:0/95", "::fffe:0:0/95"),
+        ] {
+            assert_eq!(
+                parse_source_cidr(value).expect(value),
+                IpCidr::from_str(expected).expect(expected),
+                "{value}"
+            );
+        }
+        for bad in ["", "10.0.0.1/8", "::ffff:10.0.0.1/104", "10.0.0.0/33"] {
+            assert!(parse_source_cidr(bad).is_err(), "{bad} was accepted");
+        }
+
+        let office = parse_source_cidr("::ffff:10.0.0.0/104").expect("cidr");
+        assert!(office.contains(&IpAddr::from([10, 1, 2, 3])));
+        assert!(!office.contains(&IpAddr::from([11, 1, 2, 3])));
+        let ipv6_only = parse_source_cidr("::/0").expect("cidr");
+        assert!(!ipv6_only.contains(&IpAddr::from([10, 1, 2, 3])));
     }
 
     #[test]

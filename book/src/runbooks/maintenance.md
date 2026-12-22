@@ -8,9 +8,9 @@ maintenance.
 - `/readyz` answers 503 with `"message":"Node is unavailable for maintenance (state: Fenced)"` (or `Draining`,
   `Maintenance`, `Recovering`, `Failed`).
 - `/maintenance` reports a `state` other than `serving`.
-- Changes on that node fail with HTTP 500 and `InvalidState` (known issue: this should be 503). Every write transaction
-  is refused while the node is not `serving`, including `kubidmd recover-account`, which prints
-  `Error - you should inspect the logs.` and logs `error during recover-account | err: InvalidState`.
+- Changes on that node fail with HTTP 503 and `MT0001NodeInMaintenance`. Every write transaction is refused while the
+  node is not `serving`, including `kubidmd recover-account`, which prints `Error - you should inspect the logs.` and
+  logs `error during recover-account | err: MT0001NodeInMaintenance`.
 
 ## Check
 

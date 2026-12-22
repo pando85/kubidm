@@ -44,7 +44,8 @@ function setupInteractivePwdFormListeners() {
 }
 
 window.stillSwapFailureResponse = function (event) {
-    if (event.detail.xhr.status === 422 || event.detail.xhr.status === 500) {
+    // 503: the server is in maintenance, or too busy. It answers with an error page, as for 500.
+    if ([422, 500, 503].includes(event.detail.xhr.status)) {
         console.debug(`Got HTTP/${event.detail.xhr.status}, still swapping failure response`);
         event.detail.shouldSwap = true;
         event.detail.isError = false;

@@ -18,10 +18,13 @@ use tracing::{debug, error, warn};
 
 use super::config::{redacted_url, AuditWebhookConfig, WebhookFormat};
 use super::metrics::SinkCounters;
+use crate::utils::{read_capped_body, ReadCappedBodyError};
 
 /// The first retry waits this long, each next one twice as long, up to `MAX_BACKOFF`.
 const INITIAL_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
+/// The most read of the response to a bulk request, which reports on each event of a batch.
+pub(crate) const MAX_BULK_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 /// One queued event: the event, and its JSON.
 pub(crate) type QueuedEvent = (Arc<AuditEvent>, Arc<str>);
@@ -158,8 +161,9 @@ impl Worker {
                 Ok(response) if response.status().is_success() => {
                     if self.format == WebhookFormat::ElasticBulk {
                         // A bulk request succeeds as a whole and reports each item.
-                        match response.json::<Value>().await {
-                            Ok(result) if result.get("errors") == Some(&Value::Bool(true)) => {
+                        let result = read_capped_body(response, MAX_BULK_RESPONSE_BYTES).await;
+                        match result.map(|body| serde_json::from_slice::<Value>(&body)) {
+                            Ok(Ok(result)) if result.get("errors") == Some(&Value::Bool(true)) => {
                                 warn!(
                                     url = %redacted_url(&self.url),
                                     "The audit webhook bulk request had item errors"
@@ -167,6 +171,11 @@ impl Worker {
                                 self.counters.failed(count);
                                 return;
                             }
+                            // The request succeeded, only its report was not read.
+                            Err(ReadCappedBodyError::TooLarge) => warn!(
+                                url = %redacted_url(&self.url),
+                                "The audit webhook bulk response is too large to check for item errors"
+                            ),
                             _ => {}
                         }
                     }

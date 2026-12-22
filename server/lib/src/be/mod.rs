@@ -9,7 +9,7 @@ use crate::{
         dbentry::{DbBackup, DbEntry},
         dbrepl::DbReplMeta,
     },
-    entry::Entry,
+    entry::{DbEntryLoadReason, Entry},
     filter::{Filter, FilterPlan, FilterResolved, FilterValidResolved},
     prelude::*,
     repl::{
@@ -1223,13 +1223,66 @@ pub trait BackendTransaction {
         Ok(())
     }
 
+    /// Kubidm: the stored entries that can not be loaded, each with the identity and the
+    /// reason that could be recovered from its raw form. It reads the whole database: call
+    /// it to explain a failure to load entries, which stops at the first and only has its id.
+    fn corrupt_entries(&mut self) -> Vec<Result<(), ConsistencyError>> {
+        let raw_entries = match self.get_idlayer().get_identry_raw(&IdList::AllIds) {
+            Ok(raw_entries) => raw_entries,
+            Err(err) => {
+                admin_error!(?err, "Unable to read the raw entries");
+                return Vec::with_capacity(0);
+            }
+        };
+        raw_entries
+            .into_iter()
+            .filter_map(|raw| {
+                let entry_id = raw.id;
+                let db_e: DbEntry = match serde_json::from_slice(raw.data.as_slice()) {
+                    Ok(db_e) => db_e,
+                    Err(err) => {
+                        return Some(Err(ConsistencyError::EntryCorrupt {
+                            entry_id,
+                            entry_uuid: None,
+                            entry_name: None,
+                            // The category and position only: the message may quote a value.
+                            reason: format!(
+                                "not a valid entry: {:?} error at column {}",
+                                err.classify(),
+                                err.column()
+                            ),
+                        }));
+                    }
+                };
+                Entry::from_dbentry(db_e, entry_id).err().map(|err| {
+                    Err(ConsistencyError::EntryCorrupt {
+                        entry_id,
+                        entry_uuid: err.entry_uuid,
+                        reason: match err.reason {
+                            DbEntryLoadReason::InvalidValueSet { attribute, error } => format!(
+                                "attribute {attribute} has an invalid stored value set ({error:?})"
+                            ),
+                            DbEntryLoadReason::MissingUuid => "no valid uuid".to_string(),
+                        },
+                        entry_name: err.entry_name,
+                    })
+                })
+            })
+            .collect()
+    }
+
     fn verify_indexes(&mut self) -> Vec<Result<(), ConsistencyError>> {
         let idl = IdList::AllIds;
         let entries = match self.get_idlayer().get_identry(&idl) {
             Ok(s) => s,
             Err(e) => {
                 admin_error!(?e, "get_identry failure");
-                return vec![Err(ConsistencyError::Unknown)];
+                let corrupt = self.corrupt_entries();
+                return if corrupt.is_empty() {
+                    vec![Err(ConsistencyError::Unknown)]
+                } else {
+                    corrupt
+                };
             }
         };
 
@@ -2554,6 +2607,29 @@ impl<'a> BackendWriteTransaction<'a> {
                 entry_uuid: e.get_uuid(),
             },
         );
+    }
+
+    /// Make the stored entry `uuid` impossible to load, and return its row id.
+    #[cfg(test)]
+    pub(crate) fn corrupt_stored_entry(&mut self, uuid: Uuid) -> Result<u64, OperationError> {
+        let raw_entries = self.get_idlayer().get_identry_raw(&IdList::AllIds)?;
+        for raw in raw_entries {
+            let mut db_e: DbEntry =
+                serde_json::from_slice(&raw.data).map_err(|_| OperationError::SerdeJsonError)?;
+            if db_e.stored_uuid() != Some(uuid) {
+                continue;
+            }
+            let dbentry::DbEntryVers::V3 { attrs, .. } = &mut db_e.ent;
+            attrs.insert(
+                Attribute::AccountExpire,
+                dbvalue::DbValueSetV2::DateTime(vec!["not a date".to_string()]),
+            );
+            let data = serde_json::to_vec(&db_e).map_err(|_| OperationError::SerdeJsonError)?;
+            self.get_idlayer()
+                .write_identries_raw(std::iter::once(IdRawEntry { id: raw.id, data }))?;
+            return Ok(raw.id);
+        }
+        Err(OperationError::NoMatchingEntries)
     }
 
     #[cfg(test)]

@@ -228,7 +228,8 @@ format = "elastic_bulk"
 authorization_file = "/data/elastic-api-key"
 ```
 
-Item errors in the bulk response count the whole batch as failed.
+Item errors in the bulk response count the whole batch as failed. A bulk response larger than 8 MiB is not checked,
+which is logged: add `?filter_path=errors` to the URL to keep it small.
 
 ### Splunk HTTP Event Collector
 
