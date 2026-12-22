@@ -1,78 +1,32 @@
 (% extends "signup_base.html" %)
 
-(% block head %)
-<script
-    src="/pkg/csrf.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
-    defer></script>
-(% endblock %)
+(% block head %)(% include "kit/protected_form_head.html" %)(% endblock %)
 
 (% block content %)
-        <p>Enter the details for your new account</p>
-
-        <form
-            id="protected_form"
-            action="#"
-            method="post"
-            data-nonce-hex="(( csrf.nonce_hex ))"
-            data-mask-hex="(( csrf.mask_hex ))"
-            data-related-input-id="(( csrf.related_input_id ))"
-            >
-            <input type="hidden" id="protected_form_solution_hex" name="solution_hex" type="text" />
-            <input
-                type="hidden"
-                id="protected_form_timestamp_hex"
-                name="timestamp_hex"
-                type="text"
-            />
-            <div class="input-group mb-3">
-                <div class="form-group">
-                    <label for="username">Login Name</label>
-                    <input
-                        autofocus=true
-                        class="autofocus form-control"
-                        id="username"
-                        name="username"
-                        type="username"
-                        autocomplete="username"
-                        required="true"
-                        placeholder="Enter login name"
-                    />
-                </div>
-            </div>
-            <div class="input-group mb-3">
-                <div class="form-group">
-                    <label for="display_name">Display Name</label>
-                    <input
-                        autofocus=true
-                        class="autofocus form-control"
-                        id="display_name"
-                        name="display_name"
-                        type="display_name"
-                        autocomplete="display_name"
-                        required="true"
-                        placeholder="Enter display name"
-                    />
-                </div>
-            </div>
-            <div class="input-group mb-3">
-                <div class="form-group">
-                    <label for="email">Email Address</label>
-                    <input
-                        autofocus=true
-                        class="autofocus form-control"
-                        id="email"
-                        name="email"
-                        type="email"
-                        autocomplete="email"
-                        required="true"
-                        placeholder="Enter email"
-                    />
-                </div>
-            </div>
-            <div class="input-group mb-3 justify-content-md-center">
-                <button id="protected_form_submit"
-                    class="btn btn-primary"
-                    type="submit">Submit</button>
-            </div>
-        </form>
+<form
+	id="protected_form"
+	action="#"
+	method="post"
+	data-nonce-hex="(( csrf.nonce_hex ))"
+	data-mask-hex="(( csrf.mask_hex ))"
+	data-related-input-id="(( csrf.related_input_id ))">
+	(% include "kit/protected_form_fields.html" %)
+	<div class="k-field">
+		<label for="username" class="form-label">Username</label>
+		<input autofocus class="form-control" id="username" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" aria-describedby="username-help" required />
+		<p class="k-help" id="username-help">You sign in with it.</p>
+	</div>
+	<div class="k-field">
+		<label for="display_name" class="form-label">Display name</label>
+		<input class="form-control" id="display_name" name="display_name" type="text" autocomplete="name" aria-describedby="display-name-help" required />
+		<p class="k-help" id="display-name-help">Other people see this name.</p>
+	</div>
+	<div class="k-field">
+		<label for="email" class="form-label">Email address</label>
+		<input class="form-control" id="email" name="email" type="email" autocomplete="email" aria-describedby="email-help" required />
+		<p class="k-help" id="email-help">We send a link to it. You need that to finish.</p>
+	</div>
+	<button id="protected_form_submit" class="btn btn-primary" type="submit">Continue</button>
+</form>
+<ul class="k-alt"><li><a href="(( Urls::Login ))">I already have an account</a></li></ul>
 (% endblock %)

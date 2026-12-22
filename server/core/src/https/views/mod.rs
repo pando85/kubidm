@@ -18,6 +18,7 @@ use kubidmd_lib::{
     prelude::{OperationError, Uuid},
 };
 
+mod account;
 mod admin;
 mod apps;
 pub(crate) mod band;
@@ -28,7 +29,6 @@ mod decisions;
 mod enrol;
 mod errors;
 mod failure;
-pub(crate) mod guide;
 mod login;
 mod navbar;
 mod oauth2;
@@ -147,12 +147,10 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
     );
 
     // The UI Lab is deliberately absent from release builds and must also be
-    // explicitly enabled in debug builds. It contains fixture states and must
-    // never become a production or authenticated-account surface.
+    // explicitly enabled in debug builds. It only shows made up names.
     #[cfg(debug_assertions)]
     let unguarded_router = if std::env::var_os("KUBIDM_UI_LAB").is_some() {
         unguarded_router
-            .route("/_lab", get(ui_lab::view_lab_get))
             .route("/_lab/band_slim", get(ui_lab::view_band_slim_get))
             .route("/_lab/band_facing", get(ui_lab::view_band_facing_get))
     } else {
@@ -162,7 +160,8 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
     // The webauthn post is unguarded because it's not a htmx event.
 
     // Anything that is a partial only works if triggered from htmx
-    let guarded_router = Router::new()
+    // Kubidm: the steps of the credentials page.
+    let credentials_router = Router::new()
         .route("/reset/add_totp", post(reset::view_new_totp))
         .route("/reset/add_password", post(reset::view_new_pwd))
         .route("/reset/change_password", post(reset::view_new_pwd))
@@ -172,7 +171,6 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             "/reset/add_ssh_publickey",
             post(reset::view_add_ssh_publickey),
         )
-        .route("/radius/generate", post(radius::view_radius_post))
         .route(
             "/api/check_password_strength",
             post(reset::check_pwd_strength),
@@ -190,6 +188,14 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         )
         .route("/api/cu_cancel", post(reset::cancel_cred_update))
         .route("/api/cu_commit", post(reset::commit))
+        .layer(from_fn_with_state(
+            state.clone(),
+            account::session_gone_layer,
+        ));
+
+    let guarded_router = Router::new()
+        .merge(credentials_router)
+        .route("/radius/generate", post(radius::view_radius_post))
         .route(
             "/api/user_settings/add_email",
             get(profile::view_new_email_entry_partial),

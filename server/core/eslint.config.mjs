@@ -4,7 +4,7 @@ import pluginJs from "@eslint/js";
 /** @type {import('eslint').Linter.Config[]} */
 export default [
   {
-    ignores: ["static/external/**", "static/rive/**"],
+    ignores: ["static/external/**"],
   },
   pluginJs.configs.recommended,
   {
@@ -18,16 +18,6 @@ export default [
   },
   {
     files: ["tests/**/*.mjs"],
-    languageOptions: {
-      globals: {
-        ...globals.node,
-        // Playwright page callbacks are authored in these files but execute in the browser.
-        ...globals.browser,
-      },
-    },
-  },
-  {
-    files: ["scripts/**/*.mjs"],
     languageOptions: {
       globals: {
         ...globals.node,

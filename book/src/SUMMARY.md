@@ -31,7 +31,6 @@
   - [Audit Events](audit_events.md)
   - [Recycle Bin](recycle_bin.md)
   - [Customising](customising.md)
-    - [Guided Web UI (Experimental)](guided_web_ui.md)
   - [Entry Management](entry_management.md)
   - [Outgoing Email](email_setup.md)
   - [Runbooks](runbooks/README.md)

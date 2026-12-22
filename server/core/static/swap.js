@@ -18,3 +18,31 @@ document.addEventListener("htmx:afterSettle", (event) => {
         main.focus({ preventScroll: true });
     }
 });
+
+// A button whose request fails must not stay silent. The page stays as it is, with everything that
+// is not saved yet, and a message says what to do.
+function showFailure(kind, id) {
+    const template = document.getElementById("request-failed");
+    const container = document.getElementById("toast-container");
+    if (!template || !container) return;
+
+    const toast = template.content.firstElementChild.cloneNode(true);
+    toast.querySelectorAll("[data-failed]").forEach((text) => {
+        text.hidden = text.dataset.failed !== kind;
+    });
+    const support = toast.querySelector("[data-failed-id]");
+    support.hidden = !id;
+    support.querySelector("span").textContent = id || "";
+    container.querySelectorAll("[data-request-failed]").forEach((earlier) => earlier.remove());
+    container.append(toast);
+}
+
+document.addEventListener("htmx:responseError", (event) => {
+    const { xhr } = event.detail;
+    const kind = xhr.status === 503 ? "unavailable" : xhr.status >= 500 ? "error" : "refused";
+    showFailure(kind, xhr.getResponseHeader("X-KUBIDM-OPID"));
+});
+
+for (const type of ["htmx:sendError", "htmx:timeout"]) {
+    document.addEventListener(type, () => showFailure("offline"));
+}

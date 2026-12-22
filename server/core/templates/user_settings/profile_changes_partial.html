@@ -1,109 +1,63 @@
 (% extends "user_settings_partial_base.html" %)
 
 (% block settings_window %)
+(% let name_changed = person.name != new_attrs.account_name %)
+(% let displayname_changed = person.displayname != new_attrs.display_name %)
+<form class="k-stack">
+	(% if name_changed %)
+	<input type="hidden" name="account_name" value="(( new_attrs.account_name ))"/>
+	(% endif %)
+	(% if displayname_changed %)
+	<input type="hidden" name="display_name" value="(( new_attrs.display_name ))"/>
+	(% endif %)
+	(% for email in new_attrs.emails %)
+	(% if !email.primary %)
+	<input type="hidden" name="emails[]" value="(( email.value ))"/>
+	(% endif %)
+	(% endfor %)
+	(% if let Some(new_primary_mail) = new_primary_mail %)
+	<input type="hidden" name="new_primary_mail" value="(( new_primary_mail ))"/>
+	(% endif %)
 
-<h2>Check your changes</h2>
-<form (% if crate::https::views::guide::guided_ui_enabled() %)data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="(% if can_rw %)guide(% else %)protect(% endif %)" data-guide-action="profile_review"(% endif %)>
-    (% if crate::https::views::guide::guided_ui_full() %)
-    <section class="crab-dialog" data-variant="orient" data-guide-story-id="profile-review">
-        <strong class="crab-dialog-title">Review before applying</strong>
-        <p>Below are the exact changes to your profile. Confirm only when the old and new values match what you intended.</p>
-    </section>
-    (% endif %)
-
-    (% if person.name != new_attrs.account_name %)
-    <input type="hidden" name="account_name" value="(( new_attrs.account_name ))"/>
-    (% endif %)
-    (% if person.displayname != new_attrs.display_name %)
-    <input type="hidden" name="display_name" value="(( new_attrs.display_name ))"/>
-    (% endif %)
-
-    (% for email in new_attrs.emails %)
-    (% if !email.primary %)
-    <input type="hidden" name="emails[]" value="(( email.value ))"/>
-    (% endif %)
-    (% endfor %)
-    (% if let Some(new_primary_mail) = new_primary_mail %)
-    <input type="hidden" name="new_primary_mail" value="(( new_primary_mail ))"/>
-    (% endif %)
-
-    <table class="table table-bordered overflow-x-scroll">
-        <thead>
-        <tr>
-            <th scope="col">Attribute</th>
-            <th scope="col">Old value</th>
-            <th scope="col">New value</th>
-        </tr>
-        </thead>
-        (% if person.name != new_attrs.account_name %)
-        <tr>
-            <th scope="row">Username</th>
-            <td class="text-break">(( person.name ))</td>
-            <td class="text-break">(( new_attrs.account_name ))</td>
-        </tr>
-        (% endif %)
-
-        (% if person.displayname != new_attrs.display_name %)
-        <tr>
-            <th scope="row">Display name</th>
-            <td class="text-break">(( person.displayname ))</td>
-            <td class="text-break">(( new_attrs.display_name ))</td>
-        </tr>
-        (% endif %)
-        (% if !emails_are_same %)
-        <tr>
-            <th scope="row">Primary Email</th>
-            <td class="text-break">
-                <ul class="ps-3 list-unstyled">
-                    <li class="text-nowrap">(( primary_mail.clone().unwrap_or("none".to_string()) ))</li>
-                </ul>
-            </td>
-            <td class="text-break">
-                <ul class="ps-3 list-unstyled">
-                    <li class="text-nowrap">(( new_primary_mail.clone().unwrap_or("none".to_string()) ))</li>
-                </ul>
-            </td>
-        </tr>
-        <tr>
-            <th scope="row">Secondary Emails</th>
-            <td class="text-break">
-                <ul class="ps-3 list-unstyled">
-                    (% for email in person.mails %)
-                    (% if !email.primary %)
-                    <li class="text-nowrap">(( email.value ))</li>
-                    (% endif %)
-                    (% endfor %)
-                </ul>
-            </td>
-            <td class="text-break">
-                <ul class="ps-3 list-unstyled">
-                    (% for email in new_attrs.emails %)
-                    (% if !email.primary %)
-                    <li class="text-nowrap">(( email.value ))</li>
-                    (% endif %)
-                    (% endfor %)
-                </ul>
-            </td>
-        </tr>
-        (% endif %)
-    </table>
-
-    <div class="pt-4" hx-target="#user_settings_container" hx-swap="outerHTML">
-        (% if can_rw %)
-        <button class="btn btn-danger" type="button" hx-get="/ui/profile" hx-target="body" hx-swap="outerHTML">Discard
-            Changes
-        </button>
-        <button class="btn btn-primary" type="button" hx-post="/ui/api/user_settings/confirm_profile" hx-target="body"
-                hx-swap="outerHTML" data-guide-target="primary-action">Confirm Changes
-        </button>
-        (% else %)
-        <a href="/ui/unlock">
-            <!-- TODO: at the moment, session expiring here means progress is lost. Do we just show an error screen ? We can't pass the update state through the reauth session, and we don't have profile update sessions like cred update. -->
-            <button class="btn btn-primary" type="button" data-guide-target="primary-action">Unlock Confirm 🔓</button>
-        </a>
-        (% endif %)
-    </div>
-
+	(% if !name_changed && !displayname_changed && emails_are_same %)
+	<div class="k-note">
+		(% include "kit/icons/info.html" %)
+		<div class="k-min0"><p>You did not change anything.</p></div>
+		<a class="btn btn-secondary btn-sm" href="(( Urls::Profile ))">Go back</a>
+	</div>
+	(% else %)
+	<section>
+		<div class="k-head"><div><h2>Check your changes</h2><p>Nothing is saved yet.</p></div></div>
+		<div class="k-card">
+			<dl class="k-facts">
+				(% if displayname_changed %)
+				<div><dt>Display name</dt><dd><b>(( new_attrs.display_name ))</b><br><span class="k-muted">Before: (( person.displayname ))</span></dd></div>
+				(% endif %)
+				(% if name_changed %)
+				<div><dt>Username</dt><dd><b>(( new_attrs.account_name ))</b><br><span class="k-muted">Before: (( person.name ))</span><br><span class="k-small">You sign in with the new one from now on.</span></dd></div>
+				(% endif %)
+				(% if !emails_are_same %)
+				<div><dt>Primary email</dt><dd><b>(( new_primary_mail.as_deref().unwrap_or("None") ))</b><br><span class="k-muted">Before: (( primary_mail.as_deref().unwrap_or("None") ))</span></dd></div>
+				<div><dt>Other emails</dt><dd>
+					(% for email in new_attrs.emails %)(% if !email.primary %)<div><b>(( email.value ))</b></div>(% endif %)(% endfor %)
+					(% if new_attrs.emails.len() < 2 %)<b>None</b><br>(% endif %)
+					<span class="k-muted">Before: (( self.other_mails() ))</span>
+				</dd></div>
+				(% endif %)
+			</dl>
+		</div>
+	</section>
+	<div class="k-actions">
+		(% if can_rw %)
+		<button class="btn btn-primary" type="submit" hx-post="/ui/api/user_settings/confirm_profile" hx-target="body" hx-swap="outerHTML">Save changes</button>
+		(% else %)
+		<a class="btn btn-primary" href="/ui/unlock">Unlock to save</a>
+		(% endif %)
+		<a class="btn btn-secondary" href="(( Urls::Profile ))">Discard</a>
+	</div>
+	(% if !can_rw %)
+	<p class="k-help">You have to enter your changes again after you confirm that it is you.</p>
+	(% endif %)
+	(% endif %)
 </form>
-
 (% endblock %)

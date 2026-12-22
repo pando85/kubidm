@@ -42,6 +42,7 @@ mod stepup_auth_test;
 mod system;
 mod time_bounded;
 mod unix;
+mod web_account;
 mod web_branding;
 mod web_failure;
 mod web_navigation;

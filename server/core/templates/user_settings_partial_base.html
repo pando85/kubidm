@@ -1,14 +1,5 @@
-<main id="main"
-      class="k-stack(% if crate::https::views::guide::guided_ui_enabled() %) guide-settings-shell(% endif %)"
-      (% if crate::https::views::guide::guided_ui_enabled() %)data-guide-scene="settings" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)"(% endif %)>
-    <div id="settings-window" class="k-old">
-        (% block settings_window %)
-        (% endblock %)
-    </div>
-    (% if crate::https::views::guide::guided_ui_enabled() %)
-    <div class="guide-settings-slot"
-         data-guide-slot
-         aria-hidden="true"
-         hidden></div>
-    (% endif %)
+<!-- hx-history: htmx keeps the pages it leaves in the storage of the browser. Not these, they can show secrets. -->
+<main id="main" class="k-stack" hx-history="false">
+(% block settings_window %)
+(% endblock %)
 </main>

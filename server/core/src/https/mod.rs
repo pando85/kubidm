@@ -64,6 +64,7 @@ mod manifest;
 pub(crate) mod middleware;
 mod oauth2;
 mod oauth2_client_http;
+mod retired;
 pub(crate) mod trace;
 mod v1;
 mod v1_access_review;
@@ -165,7 +166,6 @@ pub(crate) fn get_js_files(role: ServerRole) -> Result<Vec<JavaScriptFile>, ()> 
             "external/htmx.min.1.9.12.js",
             "external/confetti.js",
             "external/base64.js",
-            "modules/cred_update.mjs",
             "csrf.js",
             "pkhtml.js",
             "style.js",
@@ -214,6 +214,7 @@ pub(crate) async fn create_https_server(
     let js_checksums = match config.role {
         ServerRole::WriteReplicaNoUI => String::new(),
         ServerRole::WriteReplica | ServerRole::ReadOnlyReplica => {
+            retired::warn_retired_settings();
             let all_js_files = get_js_files(config.role)?;
             // set up the CSP headers
             // script-src 'self'

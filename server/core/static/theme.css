@@ -1604,6 +1604,38 @@ body {
 .k-pad {
   padding: 1.25rem;
 }
+/* one step of a task, with its form */
+.k-step {
+  max-width: 34rem;
+}
+.k-qr {
+  margin-block: 1rem;
+}
+.k-qr svg {
+  display: block;
+  width: 13rem;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--k-r2);
+}
+.k-more {
+  margin-bottom: 1.5rem;
+}
+.k-more summary {
+  color: var(--k-link);
+  font-weight: 600;
+}
+.k-more .k-facts > div,
+.k-qr + .k-facts > div {
+  padding-inline: 0;
+}
+/* more rows of the list above, which htmx adds to */
+.k-rows:not(:empty) + .k-rows-more {
+  border-top: 1px solid var(--k-line);
+}
+.k-rows:empty + .k-rows-more {
+  border-top: 0;
+}
 .k-grid2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
@@ -2039,7 +2071,7 @@ body:has(> .k-solo) {
 
 /* 8 Pages not rebuilt yet ---------------------------------------------------------------------- */
 /* Pages without .k-band, and older content inside the new navigation, which is in .k-old.
-   :where() keeps these rules as weak as the ones above, so the class rules of guide.css and ui_lab.css still win. */
+   :where() keeps these rules as weak as the ones above, so any class rule still wins. */
 :where(body:not(:has(.k-band)), .k-old) {
   h2,
   h2.h3 {

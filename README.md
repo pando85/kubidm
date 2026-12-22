@@ -59,7 +59,6 @@ How Kubidm compares with upstream Kanidm 1.12, the project it is forked from.
 | Passkeys, authenticator app codes (TOTP) and password policies                            |   ✅   |   ✅   |
 | Single sign-on for your apps with OAuth2 and OpenID Connect                               |   ✅   |   ✅   |
 | Self-service web portal: your apps, profile and credentials in one place                  |   ✅   |   ✅   |
-| Guided, mascot-led sign-in and credentials setup (experimental, see below)                |   ✅   |   ❌   |
 | Per-app sign-in rules: credential strength, network, time of day, with a report-only mode |   ✅   |   ❌   |
 | Sign in through an external OpenID Connect provider such as Entra ID, Okta or Google      |   ✅   |   ❌   |
 | Stronger tokens: sender-constrained (DPoP), and sign-in context (acr/amr) for apps        |   🛠️   |   ❌   |
@@ -90,10 +89,6 @@ How Kubidm compares with upstream Kanidm 1.12, the project it is forked from.
 | Multi-arch container images (amd64 and arm64)                                             |   ✅   |   ✅   |
 
 No SAML, by design: Kubidm is OpenID Connect only.
-
-The guided, mascot-led credentials experience is experimental and off by default. Turn it on with
-`KUBIDM_GUIDED_UI=subtle` or `KUBIDM_GUIDED_UI=full`. It changes how the web UI looks and explains each step, not how
-authentication works. See [Guided Web UI](https://pando85.github.io/kubidm/master/guided_web_ui.html).
 
 ## Operational Direction
 

@@ -1,3 +1,5 @@
+//! Kubidm: examples of the band, for development. See `UI_LAB.md`.
+
 use super::{
     band::Band,
     constants::Urls,
@@ -7,14 +9,6 @@ use crate::https::extractors::DomainInfo;
 use askama::Template;
 use askama_web::WebTemplate;
 use kubidm_proto::internal::UiHint;
-
-#[derive(Template, WebTemplate)]
-#[template(path = "ui_lab.html")]
-pub(super) struct UiLabView;
-
-pub(super) async fn view_lab_get() -> UiLabView {
-    UiLabView
-}
 
 /// The band partials with every kind of name, one of them with markup.
 fn example_band(domain_info: &kubidmd_lib::idm::server::DomainInfoRead) -> Band {
@@ -60,19 +54,5 @@ impl ExampleFacingView {
 pub(super) async fn view_band_facing_get(DomainInfo(domain_info): DomainInfo) -> ExampleFacingView {
     ExampleFacingView {
         band: example_band(&domain_info),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ui_lab_template_renders_story_harness() {
-        let html = UiLabView.render().expect("UI Lab template should render");
-
-        assert!(html.contains("data-ui-lab"));
-        assert!(html.contains("data-story=\"first-login\""));
-        assert!(html.contains("ui-lab-preview"));
     }
 }

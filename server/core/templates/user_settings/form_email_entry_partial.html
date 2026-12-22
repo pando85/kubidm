@@ -1,17 +1,23 @@
-<div class="email-entry">
-    <input hidden class="email-index-state" type="text" name="email_index" value="((index))">
-    <div class="input-group mb-1">
-
-        <div class="input-group-text">
-            <input class="form-check-input mt-0" name="primary_email_index" type="radio" value="((index))" aria-label="Primary email radio button for following text input" (% if primary %) checked (% endif %)(% if !can_edit %) disabled (% endif %)>
-        </div>
-
-        (% if can_edit %)
-        <input type="email" aria-label="Email address input ((index))" class="form-control" name="emails[]" value="(( value ))" hx-validate="true" required>
-        <button type="button" class="btn btn-secondary kubidm-remove-list-entry">Remove</button>
-        (% else %)
-        <input type="email" aria-label="Email address input ((index))" class="form-control" name="emails[]" value="(( value ))" hx-validate="true" required disabled>
-        (% endif %)
-    </div>
-    <div class="invalid-feedback">Please enter a valid email address.</div>
-</div>
+/* One address: a stored one, or an empty field for a new one. The fields keep their order: the nth email_index belongs to the nth emails[]. */
+<li class="email-entry">
+	<input type="hidden" class="email-index-state" name="email_index" value="((index))" />
+	(% if value.is_empty() %)
+	<div class="k-grow">
+		<div class="k-field">
+			<label class="form-label" for="email-((index))">New address</label>
+			<input type="email" class="form-control" id="email-((index))" name="emails[]" autocomplete="email" data-invalid="An email address needs an @ sign, like name@example.com." autofocus required />
+		</div>
+		<div class="form-check mt-2 mb-0">
+			<input class="form-check-input" type="radio" name="primary_email_index" id="email-primary-((index))" value="((index))"(% if primary %) checked(% endif %) />
+			<label class="form-check-label" for="email-primary-((index))">Primary: apps receive this one</label>
+		</div>
+	</div>
+	(% else %)
+	<div class="k-grow form-check mb-0">
+		<input class="form-check-input" type="radio" name="primary_email_index" id="email-primary-((index))" value="((index))"(% if primary %) checked(% endif %) />
+		<label class="form-check-label" for="email-primary-((index))">(( value ))(% if primary %)<small>Primary: apps receive this one</small>(% endif %)</label>
+		<input type="hidden" name="emails[]" value="(( value ))" />
+	</div>
+	(% endif %)
+	<button type="button" class="btn btn-outline-danger btn-sm" data-remove-row hidden>Remove<span class="visually-hidden"> (% if value.is_empty() %)new address(% else %)(( value ))(% endif %)</span></button>
+</li>

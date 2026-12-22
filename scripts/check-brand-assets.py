@@ -52,9 +52,6 @@ def main() -> None:
     assert "artwork/brand/horizontal.svg" in read("RELEASE_NOTES.md")
     assert "assets/kubidm-horizontal.svg" in read("pykubidm/docs/hooks/gen_files.py")
     for path in [
-        "server/core/static/img/guide/kubidm-identity-glyph.svg",
-        "server/core/static/img/guide/crab-idle.webp",
-        "server/core/static/img/guide/crab-protect.webp",
     ]:
         assert (ROOT / path).exists(), path
     print("T1.1 brand assets and references: OK")
