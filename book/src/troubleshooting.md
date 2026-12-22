@@ -60,6 +60,9 @@ curl -vk https://idm.example.com:8443/status
 When you receive a client error it will list an "Operation ID" sometimes also called the OpId or KOpId. This UUID
 matches to the UUID's in the logs allowing you to precisely locate the server logs related to the failing operation.
 
+The error pages of the web interface show the same UUID as an ID to give to support. The error code is not on the page:
+look for the ID in the server logs, where the line `showing an error page` has both.
+
 Try running commands with `RUST_LOG=debug` to get more information:
 
 ```shell
