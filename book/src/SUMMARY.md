@@ -60,6 +60,7 @@
 
 - [Access Control](access_control/intro.md)
   - [Approval Workflows](access_control/approvals.md)
+  - [Access Reviews](access_control/access_reviews.md)
   - [Delegated Administration](access_control/delegation.md)
 
 - [Service Integrations](integrations/readme.md)

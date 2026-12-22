@@ -42,6 +42,7 @@ impl QueryServerWriteV1 {
     }
 }
 
+pub mod access_review;
 pub mod internal;
 pub mod models;
 pub mod read_action;

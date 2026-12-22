@@ -55,6 +55,7 @@ use webauthn_rs_proto::{
     PublicKeyCredential, RegisterPublicKeyCredential, RequestChallengeResponse,
 };
 
+mod access_review;
 mod application;
 mod approval;
 mod delegation;

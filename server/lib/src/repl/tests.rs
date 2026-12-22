@@ -6852,3 +6852,411 @@ async fn test_repl_uuid_conflict_entry_survives_restart(a: &QueryServer, _b: &Qu
     repl_settle(&[a, &b], ct).await;
     assert_eq!(conflicts(a).await, 1);
 }
+
+/// Kubidm: replicate what `from` has to `to`, if anything.
+async fn repl_push(from: &QueryServer, to: &QueryServer, ct: Duration) {
+    let mut from_txn = from.read().await.unwrap();
+    let mut to_txn = to.write(ct).await.unwrap();
+    repl_incremental(&mut from_txn, &mut to_txn);
+    to_txn.commit().expect("Failed to commit");
+}
+
+/// Kubidm: an access review of a group with two members, by two reviewers, on both servers.
+struct AccessReviewPair {
+    ct: Duration,
+    group: Uuid,
+    reviewers: [Uuid; 2],
+    members: [Uuid; 2],
+}
+
+/// The review lasts one hour and starts at `start_in` from now.
+async fn access_review_pair(
+    server_a: &QueryServer,
+    server_b: &QueryServer,
+    start_in: Duration,
+) -> AccessReviewPair {
+    use kubidm_proto::v1::AccessReviewCreateRequest;
+
+    let ct = duration_from_epoch_now();
+    let mut server_a_txn = server_a.write(ct).await.unwrap();
+    let mut server_b_txn = server_b.read().await.unwrap();
+    repl_initialise(&mut server_b_txn, &mut server_a_txn).expect("refresh");
+    server_a_txn.commit().expect("Failed to commit");
+    drop(server_b_txn);
+
+    let mut server_a_txn = server_a.write(ct).await.unwrap();
+    let [one, two, alice, bob, group] = [(); 5].map(|()| Uuid::new_v4());
+    for (uuid, name) in [(one, "one"), (two, "two"), (alice, "alice"), (bob, "bob")] {
+        server_a_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Account.to_value()),
+                (Attribute::Class, EntryClass::Person.to_value()),
+                (Attribute::Name, Value::new_iname(name)),
+                (Attribute::DisplayName, Value::new_utf8s(name)),
+                (Attribute::Uuid, Value::Uuid(uuid))
+            )])
+            .expect("failed to create person");
+    }
+    server_a_txn
+        .internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Group.to_value()),
+            (Attribute::Name, Value::new_iname("reviewed")),
+            (Attribute::Uuid, Value::Uuid(group)),
+            (Attribute::Member, Value::ReferN(alice)),
+            (Attribute::Member, Value::ReferN(bob))
+        )])
+        .expect("failed to create group");
+    server_a_txn
+        .access_review_create(
+            &Identity::from_internal(),
+            &AccessReviewCreateRequest {
+                name: "repl_review".to_string(),
+                description: None,
+                group: group.to_string(),
+                reviewers: vec![one.to_string(), two.to_string()],
+                start: Some(time::OffsetDateTime::UNIX_EPOCH + ct + start_in),
+                duration_secs: 3600,
+                repeat_secs: None,
+                undecided: Default::default(),
+            },
+        )
+        .expect("failed to create review");
+    server_a_txn.commit().expect("Failed to commit");
+    repl_push(server_a, server_b, ct).await;
+    AccessReviewPair {
+        ct,
+        group,
+        reviewers: [one, two],
+        members: [alice, bob],
+    }
+}
+
+/// Kubidm: do the access review work due on `server` at `ct`.
+async fn access_review_sweep(server: &QueryServer, ct: Duration) -> usize {
+    let due = server.read().await.unwrap().access_review_due(ct).unwrap();
+    let mut done = 0;
+    for task in due {
+        let mut txn = server.write(ct).await.unwrap();
+        if txn.access_review_process(task).expect("process") {
+            txn.commit().expect("Failed to commit");
+            done += 1;
+        }
+    }
+    done
+}
+
+/// Kubidm: the only access review run, read on `server`.
+async fn access_review_run(
+    server: &QueryServer,
+    ct: Duration,
+) -> kubidm_proto::v1::AccessReviewRun {
+    let mut txn = server.read().await.unwrap();
+    let system = Identity::from_internal();
+    let runs = txn.access_review_run_list(&system, ct).expect("runs");
+    assert_eq!(runs.len(), 1);
+    txn.access_review_run_get(&system, runs[0].uuid, ct)
+        .expect("run")
+}
+
+async fn access_review_decide(
+    server: &QueryServer,
+    ct: Duration,
+    reviewer: Uuid,
+    run: Uuid,
+    member: Uuid,
+) {
+    use kubidm_proto::v1::{
+        AccessReviewAction, AccessReviewDecisionRequest, AccessReviewMemberDecision,
+    };
+    let mut txn = server.write(ct).await.unwrap();
+    let ident =
+        Identity::from_impersonate_entry_readwrite(txn.internal_search_uuid(reviewer).unwrap());
+    txn.access_review_decide(
+        &ident,
+        run,
+        &AccessReviewDecisionRequest {
+            decisions: vec![AccessReviewMemberDecision {
+                member: member.to_string(),
+                action: AccessReviewAction::Remove,
+                reason: None,
+            }],
+        },
+    )
+    .expect("failed to decide");
+    txn.commit().expect("Failed to commit");
+}
+
+/// Kubidm: replicate both ways from `at` until just before `until`, as the changelog is short
+/// in tests.
+async fn access_review_keep_replicating(
+    server_a: &QueryServer,
+    server_b: &QueryServer,
+    pair: &AccessReviewPair,
+    mut at: Duration,
+    until: Duration,
+) {
+    while at + Duration::from_secs(500) < until {
+        at += Duration::from_secs(500);
+        for (from, to, person) in [
+            (server_a, server_b, pair.reviewers[0]),
+            (server_b, server_a, pair.reviewers[1]),
+        ] {
+            let mut txn = from.write(at).await.unwrap();
+            txn.internal_modify_uuid(
+                person,
+                &ModifyList::new_purge_and_set(
+                    Attribute::DisplayName,
+                    Value::new_utf8s(&at.as_secs().to_string()),
+                ),
+            )
+            .expect("failed to modify");
+            txn.commit().expect("Failed to commit");
+            repl_push(from, to, at).await;
+        }
+    }
+}
+
+async fn access_review_is_member(server: &QueryServer, group: Uuid, member: Uuid) -> bool {
+    server
+        .read()
+        .await
+        .unwrap()
+        .internal_search_uuid(member)
+        .unwrap()
+        .attribute_equality(Attribute::MemberOf, &PartialValue::Refer(group))
+}
+
+/// Kubidm: two reviewers decide on different replicas at once. Neither decision is lost, and
+/// only the server that leads the review applies them, once: a member added again afterwards
+/// is not removed when the other server runs its scheduled task.
+#[qs_pair_test]
+async fn test_repl_access_review_decisions_and_close(
+    server_a: &QueryServer,
+    server_b: &QueryServer,
+) {
+    use crate::server::access_review::{SETTLE, TAKEOVER};
+    use kubidm_proto::v1::{AccessReviewOutcome, AccessReviewRunState};
+
+    let pair = access_review_pair(server_a, server_b, Duration::ZERO).await;
+    let [alice, bob] = pair.members;
+    let ct = pair.ct + Duration::from_secs(60);
+    let run = access_review_run(server_b, ct).await.summary.uuid;
+    access_review_decide(server_a, ct, pair.reviewers[0], run, alice).await;
+    access_review_decide(server_b, ct, pair.reviewers[1], run, bob).await;
+    repl_push(server_b, server_a, ct).await;
+    repl_push(server_a, server_b, ct).await;
+    assert_eq!(
+        access_review_run(server_a, ct).await.summary.decided_count,
+        2
+    );
+    assert_eq!(
+        access_review_run(server_b, ct).await,
+        access_review_run(server_a, ct).await
+    );
+
+    // Both servers run the task at the same time. A leads.
+    let due = pair.ct + Duration::from_secs(3600) + SETTLE;
+    assert_eq!(access_review_sweep(server_b, due).await, 0);
+    assert_eq!(access_review_sweep(server_a, due).await, 1);
+    repl_push(server_a, server_b, due).await;
+    for server in [server_a, server_b] {
+        let closed = access_review_run(server, due).await;
+        assert_eq!(closed.summary.state, AccessReviewRunState::Closed);
+        assert!(closed
+            .members
+            .iter()
+            .all(|member| member.outcome == Some(AccessReviewOutcome::Removed)));
+        assert!(!access_review_is_member(server, pair.group, alice).await);
+        assert!(!access_review_is_member(server, pair.group, bob).await);
+    }
+
+    let mut server_b_txn = server_b.write(due).await.unwrap();
+    server_b_txn
+        .internal_modify_uuid(
+            pair.group,
+            &ModifyList::new_append(Attribute::Member, Value::ReferN(alice)),
+        )
+        .expect("failed to add member");
+    server_b_txn.commit().expect("Failed to commit");
+    assert_eq!(access_review_sweep(server_b, due + TAKEOVER).await, 0);
+    assert!(access_review_is_member(server_b, pair.group, alice).await);
+}
+
+/// Kubidm: a member who left and was added again on another server stays, and the change does
+/// not get in the way of the other removal.
+#[qs_pair_test]
+async fn test_repl_access_review_added_again(server_a: &QueryServer, server_b: &QueryServer) {
+    use crate::server::access_review::SETTLE;
+    use kubidm_proto::v1::{AccessReviewBlocker, AccessReviewOutcome};
+
+    let pair = access_review_pair(server_a, server_b, Duration::ZERO).await;
+    let ([alice, bob], ct) = (pair.members, pair.ct);
+    repl_push(server_a, server_b, ct).await;
+    let run = access_review_run(server_a, ct).await.summary.uuid;
+    for member in [alice, bob] {
+        access_review_decide(server_a, ct, pair.reviewers[0], run, member).await;
+    }
+
+    let mut at = ct;
+    for modlist in [
+        ModifyList::new_remove(Attribute::Member, PartialValue::Refer(alice)),
+        ModifyList::new_append(Attribute::Member, Value::ReferN(alice)),
+    ] {
+        at += Duration::from_secs(60);
+        let mut txn = server_b.write(at).await.unwrap();
+        txn.internal_modify_uuid(pair.group, &modlist)
+            .expect("failed to modify");
+        txn.commit().expect("Failed to commit");
+    }
+    repl_push(server_b, server_a, at).await;
+
+    let due = ct + Duration::from_secs(3600) + SETTLE;
+    access_review_keep_replicating(server_a, server_b, &pair, at, due).await;
+    assert_eq!(access_review_sweep(server_a, due).await, 1);
+    let closed = access_review_run(server_a, due).await;
+    let member = |uuid| closed.members.iter().find(|m| m.uuid == uuid).unwrap();
+    assert_eq!(member(alice).outcome, Some(AccessReviewOutcome::NotRemoved));
+    assert_eq!(member(alice).blocker, Some(AccessReviewBlocker::Changed));
+    assert_eq!(member(bob).outcome, Some(AccessReviewOutcome::Removed));
+    assert!(access_review_is_member(server_a, pair.group, alice).await);
+    assert!(!access_review_is_member(server_a, pair.group, bob).await);
+}
+
+/// Kubidm: what a server does that is not upgraded yet, and does not know access reviews. It
+/// moves them to its recycle bin, and once it empties that, they are gone on every server.
+/// `access_reviews.md` therefore asks to upgrade all servers first.
+#[qs_pair_test]
+async fn test_repl_access_review_not_upgraded(server_a: &QueryServer, server_b: &QueryServer) {
+    use crate::server::access_review::CLASSES_UNKNOWN;
+
+    let pair = access_review_pair(server_a, server_b, Duration::from_secs(60)).await;
+    let ct = pair.ct + Duration::from_secs(60);
+    assert_eq!(access_review_sweep(server_a, ct).await, 1);
+    let run = access_review_run(server_a, ct).await.summary.uuid;
+    access_review_decide(server_a, ct, pair.reviewers[0], run, pair.members[0]).await;
+    let mut from_txn = server_a.read().await.unwrap();
+    let mut to_txn = server_b.write(ct).await.unwrap();
+    CLASSES_UNKNOWN.set(true);
+    repl_incremental(&mut from_txn, &mut to_txn);
+    let committed = to_txn.commit();
+    CLASSES_UNKNOWN.set(false);
+    committed.expect("Failed to commit");
+    drop(from_txn);
+
+    let state = async |server: &QueryServer| {
+        let mut txn = server.read().await.unwrap();
+        let found = txn
+            .internal_search(filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(run))))
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        [
+            EntryClass::Conflict,
+            EntryClass::Recycled,
+            EntryClass::Tombstone,
+        ]
+        .map(|class| found[0].attribute_equality(Attribute::Class, &class.into()))
+    };
+    assert_eq!(state(server_b).await, [true, true, false]);
+    // That server does not send its view back.
+    repl_push(server_b, server_a, ct).await;
+    assert_eq!(state(server_a).await, [false, false, false]);
+
+    // But it does send the tombstone.
+    let purge = ct + Duration::from_secs(RECYCLEBIN_MAX_AGE + 1);
+    let mut txn = server_b.write(purge).await.unwrap();
+    assert!(txn.purge_recycled().expect("purge") >= 2);
+    txn.commit().expect("Failed to commit");
+    repl_push(server_b, server_a, purge).await;
+    assert_eq!(state(server_a).await, [false, false, true]);
+}
+
+/// Kubidm: a review deleted on a server that did not know its run yet still ends that run.
+#[qs_pair_test]
+async fn test_repl_access_review_deleted(server_a: &QueryServer, server_b: &QueryServer) {
+    use crate::server::access_review::SETTLE;
+    use kubidm_proto::v1::AccessReviewRunState;
+
+    let pair = access_review_pair(server_a, server_b, Duration::from_secs(60)).await;
+    let alice = pair.members[0];
+    let ct = pair.ct + Duration::from_secs(60);
+    assert_eq!(access_review_sweep(server_a, ct).await, 1);
+    let run = access_review_run(server_a, ct).await.summary.uuid;
+    access_review_decide(server_a, ct, pair.reviewers[0], run, alice).await;
+
+    let at = ct + Duration::from_secs(60);
+    let mut txn = server_b.write(at).await.unwrap();
+    txn.access_review_delete(&Identity::from_internal(), "repl_review")
+        .expect("failed to delete");
+    txn.commit().expect("Failed to commit");
+    repl_push(server_b, server_a, at).await;
+
+    let due = ct + Duration::from_secs(3600) + SETTLE;
+    access_review_keep_replicating(server_a, server_b, &pair, at, due).await;
+    assert_eq!(access_review_sweep(server_a, due).await, 1);
+    assert_eq!(
+        access_review_run(server_a, due).await.summary.state,
+        AccessReviewRunState::Cancelled
+    );
+    assert!(access_review_is_member(server_a, pair.group, alice).await);
+}
+
+/// Kubidm: servers that can not reach each other both start, and after the deadline both
+/// close, the same run. They converge to one run with one result.
+#[qs_pair_test]
+async fn test_repl_access_review_partition(server_a: &QueryServer, server_b: &QueryServer) {
+    use crate::server::access_review::{SETTLE, TAKEOVER};
+    use kubidm_proto::v1::AccessReviewRunState;
+
+    let pair = access_review_pair(server_a, server_b, Duration::from_secs(60)).await;
+    let [alice, bob] = pair.members;
+    let start = pair.ct + Duration::from_secs(60);
+    assert_eq!(access_review_sweep(server_b, start).await, 0);
+    assert_eq!(access_review_sweep(server_a, start).await, 1);
+    // B hears nothing from A.
+    let takeover = start + TAKEOVER;
+    assert_eq!(access_review_sweep(server_b, takeover).await, 1);
+    let run = access_review_run(server_a, start).await.summary.uuid;
+    assert_eq!(
+        access_review_run(server_b, takeover).await.summary.uuid,
+        run
+    );
+
+    // A reviewer decides on each side.
+    let decide_at = start + Duration::from_secs(60);
+    access_review_decide(server_a, decide_at, pair.reviewers[0], run, alice).await;
+    let decide_at = takeover + Duration::from_secs(60);
+    access_review_decide(server_b, decide_at, pair.reviewers[1], run, bob).await;
+
+    // The servers reconnect: the run that was started first stays, with both decisions.
+    repl_push(server_b, server_a, decide_at).await;
+    repl_push(server_a, server_b, decide_at).await;
+    repl_push(server_b, server_a, decide_at).await;
+    let on_a = access_review_run(server_a, decide_at).await;
+    let on_b = access_review_run(server_b, decide_at).await;
+    assert_eq!(on_a, on_b);
+    assert_eq!(on_a.summary.uuid, run);
+    assert_eq!(
+        on_a.summary.start,
+        time::OffsetDateTime::UNIX_EPOCH + Duration::from_secs(start.as_secs())
+    );
+
+    let due = start + Duration::from_secs(3600) + SETTLE + TAKEOVER;
+    access_review_keep_replicating(server_a, server_b, &pair, decide_at, due).await;
+
+    // Then both close it.
+    assert_eq!(access_review_sweep(server_a, due).await, 1);
+    assert_eq!(access_review_sweep(server_b, due).await, 1);
+    repl_push(server_b, server_a, due).await;
+    repl_push(server_a, server_b, due).await;
+    let on_a = access_review_run(server_a, due).await;
+    assert_eq!(on_a, access_review_run(server_b, due).await);
+    assert_eq!(on_a.summary.state, AccessReviewRunState::Closed);
+    for server in [server_a, server_b] {
+        for member in [alice, bob] {
+            assert!(!access_review_is_member(server, pair.group, member).await);
+        }
+        assert_eq!(access_review_sweep(server, due + TAKEOVER).await, 0);
+    }
+}

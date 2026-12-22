@@ -3545,6 +3545,33 @@ pub(crate) fn route_setup(state: ServerState) -> Router<ServerState> {
             "/v1/approval/request/{uuid}/_execute",
             post(approval_request_execute),
         )
+        // Kubidm: access reviews.
+        .route(
+            "/v1/access_review/definition",
+            get(super::v1_access_review::access_review_list)
+                .post(super::v1_access_review::access_review_create),
+        )
+        .route(
+            "/v1/access_review/definition/{id}",
+            get(super::v1_access_review::access_review_get)
+                .delete(super::v1_access_review::access_review_delete),
+        )
+        .route(
+            "/v1/access_review/run",
+            get(super::v1_access_review::access_review_run_list),
+        )
+        .route(
+            "/v1/access_review/run/{uuid}",
+            get(super::v1_access_review::access_review_run_get),
+        )
+        .route(
+            "/v1/access_review/run/{uuid}/_decision",
+            post(super::v1_access_review::access_review_run_decision),
+        )
+        .route(
+            "/v1/access_review/run/{uuid}/_cancel",
+            post(super::v1_access_review::access_review_run_cancel),
+        )
         // Kubidm: outbound SCIM provisioning targets.
         .route(
             "/v1/scim_target",

@@ -69,7 +69,8 @@ How Kubidm compares with upstream Kanidm 1.12, the project it is forked from.
 | Time-limited group membership that ends on its own                                        |   ✅   |   ❌   |
 | Step-up re-authentication and time windows on individual admin permissions                |   ✅   |   ❌   |
 | Rule-based dynamic groups that keep their members up to date                              |   ✅   |   ❌   |
-| Just-in-time admin access and access reviews                                              |   🛠️   |   ❌   |
+| Access reviews: reviewers decide periodically who stays in a group                        |   ✅   |   ❌   |
+| Just-in-time admin access                                                                 |   🛠️   |   ❌   |
 | Shared Signals (CAEP/RISC): tell connected apps at once when access is revoked            |   🛠️   |   ❌   |
 | **Provisioning and integrations**                                                         |        |        |
 | Linux and Unix login (PAM/NSS) with offline sign-in, plus SSH key distribution            |   ✅   |   ✅   |

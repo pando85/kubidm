@@ -61,6 +61,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use tracing::trace;
 
 pub(crate) mod access;
+pub mod access_review;
 pub mod approval;
 pub mod assert;
 pub mod authorization;

@@ -175,6 +175,7 @@ never carry a token, a `jti`, a key id or a signing algorithm.
 | `access.denied`               | Access control refused a create, modify or delete. `details.action`; `target` is the first refused entry                                                                                       | 2    |
 | `policy.decision`             | A sign-in policy decided on an authentication. The policy engine emits it through `AuditEvent::policy_decision`                                                                                | 2    |
 | `approval.action`             | An approval policy or request changed. `details.action` (below), `details.policy`, `target` the request                                                                                        | 2    |
+| `access_review.action`        | An access review changed. `details.action` (below), `details.policy` its name, `target` the review or its run                                                                                  | AR   |
 | `delegation.granted`          | A delegated administration grant was created from a template. `target` is the access control profile, `details.policy` the template                                                            | 2    |
 | `delegation.revoked`          | A delegated administration grant was removed                                                                                                                                                   | 2    |
 | `grant.scheduled`             | A time-bounded group membership was granted with a start in the future. `target` is the group, `details.extra.member` the member, `details.expires_at` the end                                 | 2    |
@@ -196,6 +197,11 @@ written, not from the computed `memberof`.
 `request_escalated` and `request_state_changed`. `admin.maintenance` actions: `renew_replication_certificate`,
 `refresh_replication_consumer`, `domain_raise`, `domain_remigrate`, `maintenance_drain`, `maintenance_run`,
 `maintenance_resume`, `replication_sync_until`, `reload` and `approval_policy_disable`.
+
+`access_review.action` actions: `created` and `deleted` (the target is the review), and `run_started`, `decided` (with
+`details.extra.keep` and `remove`, the member uuids), `applied` (with `details.extra.members`, the uuids removed),
+`run_closed` (with a count for each outcome) and `run_cancelled` (with `details.extra.reason`). The members an access
+review removes are also reported by `group.member_removed`, with the `internal` actor.
 
 ### Reporting rules
 
