@@ -395,12 +395,12 @@ impl QueryServerReadTransaction<'_> {
         let managed_by = readable(Attribute::EntryManagedBy)
             .then(|| {
                 let manager = entry.get_ava_single_refer(Attribute::EntryManagedBy);
-                self.directory_refs(ident, manager.into_iter().collect())
+                self.directory_refs(ident, &manager.into_iter().collect())
             })
             .transpose()?
             .map(|mut refs| refs.pop());
         let groups = (kind == DirectoryKind::People && readable(Attribute::DirectMemberOf))
-            .then(|| self.directory_refs(ident, refers(Attribute::DirectMemberOf)))
+            .then(|| self.directory_refs(ident, &refers(Attribute::DirectMemberOf)))
             .transpose()?;
 
         let changes =
@@ -453,9 +453,9 @@ impl QueryServerReadTransaction<'_> {
     fn directory_refs(
         &mut self,
         ident: &Identity,
-        uuids: BTreeSet<Uuid>,
+        uuids: &BTreeSet<Uuid>,
     ) -> Result<Vec<DirectoryRef>, OperationError> {
-        let names = self.directory_names(&uuids)?;
+        let names = self.directory_names(uuids)?;
         self.directory_open(ident, names)
     }
 
