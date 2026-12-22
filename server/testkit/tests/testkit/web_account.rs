@@ -207,7 +207,9 @@ fn code(secret: &str, algo: TotpAlgo) -> String {
         bits.extend((0..5).rev().map(|bit| (value >> bit) & 1));
     }
     let secret = bits
-        .chunks_exact(8)
+        .as_chunks::<8>()
+        .0
+        .iter()
         .map(|byte| byte.iter().fold(0, |sum, bit| (sum << 1) | bit))
         .collect();
     let now = SystemTime::now()
