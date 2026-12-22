@@ -1,5 +1,5 @@
 use axum::{middleware::from_fn, response::Redirect, routing::get, Router};
-use kubidm_proto::{attribute, internal, scim_v1, v1};
+use kubidm_proto::{attribute, branding, internal, scim_v1, v1};
 use utoipa::{
     openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme},
     Modify, OpenApi,
@@ -205,6 +205,11 @@ impl Modify for SecurityAddon {
         super::v1::domain_attr_delete,
         super::v1_domain::image_post,
         super::v1_domain::image_delete,
+        super::v1_domain::branding_get,
+        super::v1_domain::branding_patch,
+        super::v1_domain::branding_image_get,
+        super::v1_domain::branding_image_post,
+        super::v1_domain::branding_image_delete,
 
         super::v1::group_id_unix_token_get,
         super::v1::group_id_unix_post,
@@ -269,6 +274,11 @@ impl Modify for SecurityAddon {
     components(
         schemas(
             attribute::Attribute,
+
+            branding::BrandingImage,
+            branding::BrandingInfo,
+            branding::BrandingSetting,
+            branding::BrandingUpdate,
 
             scim_v1::ScimSyncState,
             scim_v1::ScimSyncRequest,

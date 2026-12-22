@@ -8,6 +8,7 @@ mod backup_encryption_test;
 mod backup_key_source_test;
 mod backup_observability_test;
 mod backup_verify_test;
+mod branding_test;
 mod credential_reset_test;
 mod database_verify_test;
 mod delegation;

@@ -1,3 +1,4 @@
+use crate::branding::EffectiveBranding;
 use crate::https::ServerState;
 use axum::{
     extract::{connect_info::Connected, FromRequestParts},
@@ -8,6 +9,7 @@ use compact_jwt::{JweCompact, JwsCompact};
 use kubidm_proto::internal::COOKIE_BEARER_TOKEN;
 use kubidmd_lib::prelude::{ClientAuthInfo, ClientCertInfo, Source};
 use std::{
+    convert::Infallible,
     net::{IpAddr, SocketAddr},
     str::FromStr,
 };
@@ -178,6 +180,25 @@ impl FromRequestParts<ServerState> for DomainInfo {
         state: &ServerState,
     ) -> Result<Self, Self::Rejection> {
         Ok(DomainInfo(state.qe_r_ref.domain_info_read()))
+    }
+}
+
+/// Kubidm: the branding that applies to a request, with the server's defaults.
+pub(crate) struct Branding(pub EffectiveBranding);
+
+impl FromRequestParts<ServerState> for Branding {
+    type Rejection = Infallible;
+
+    // Need to skip all to prevent leaking tokens to logs.
+    #[instrument(level = "debug", skip_all)]
+    async fn from_request_parts(
+        _parts: &mut Parts,
+        state: &ServerState,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Branding(EffectiveBranding::new(
+            state.qe_r_ref.domain_info_read(),
+            state.branding.clone(),
+        )))
     }
 }
 

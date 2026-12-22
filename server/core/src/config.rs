@@ -28,6 +28,7 @@ use url::Url;
 
 pub use crate::audit::config::{AuditConfig, AuditJsonConfig, AuditOtlpConfig, AuditWebhookConfig};
 use crate::backup::{same_s3_location, validate_encryption_config, validate_s3_location};
+use crate::branding::BrandingConfig;
 use crate::interval::parse_backup_schedule;
 use crate::repl::config::ReplicationConfiguration;
 
@@ -583,6 +584,9 @@ pub struct ServerConfig {
     #[serde(default)]
     audit: Option<AuditConfig>,
 
+    /// Kubidm: the defaults of the branding settings, see [BrandingConfig].
+    branding: Option<BrandingConfig>,
+
     /// Trust the X-Forwarded-For header for client IP address. Defaults to false if unset.
     trust_x_forward_for: Option<bool>,
 
@@ -681,6 +685,7 @@ pub struct ServerConfigV2 {
     online_backup: Option<OnlineBackup>,
     #[serde(default)]
     audit: Option<AuditConfig>,
+    branding: Option<BrandingConfig>,
 
     http_server_versions: Option<HttpVersions>,
     http_client_address_info: Option<HttpAddressInfo>,
@@ -749,6 +754,8 @@ pub struct Configuration {
     pub online_backup: Option<OnlineBackup>,
     /// Kubidm: the audit event sinks.
     pub audit: AuditConfig,
+    /// Kubidm: the defaults of the branding settings.
+    pub branding: BrandingConfig,
     pub domain: String,
     pub origin: Url,
     pub role: ServerRole,
@@ -787,6 +794,7 @@ impl Configuration {
             tls_client_ca: None,
             online_backup: None,
             audit: None,
+            branding: BrandingConfig::default(),
             domain: None,
             origin: None,
             log_level: None,
@@ -816,6 +824,7 @@ impl Configuration {
             integration_test_config: None,
             online_backup: None,
             audit: AuditConfig::default(),
+            branding: BrandingConfig::default(),
             domain: "idm.example.com".to_string(),
             origin: Url::from_str("https://idm.example.com")
                 .expect("Failed to parse built-in string as URL"),
@@ -961,6 +970,7 @@ pub struct ConfigurationBuilder {
     tls_client_ca: Option<PathBuf>,
     online_backup: Option<OnlineBackup>,
     audit: Option<AuditConfig>,
+    branding: BrandingConfig,
     domain: Option<String>,
     origin: Option<Url>,
     role: Option<ServerRole>,
@@ -1083,6 +1093,7 @@ impl ConfigurationBuilder {
 
         // backup things
         self.add_audit_cli_config(cli_config);
+        self.branding.add_cli_config(&cli_config.branding);
 
         if let Some(online_backup_path) = &cli_config.online_backup_path {
             if let Some(backup) = &mut self.online_backup {
@@ -1253,6 +1264,10 @@ impl ConfigurationBuilder {
             self.audit = config.audit;
         }
 
+        if let Some(branding) = config.branding {
+            self.branding = branding;
+        }
+
         if config.repl_config.is_some() {
             self.repl_config = config.repl_config;
         }
@@ -1349,6 +1364,10 @@ impl ConfigurationBuilder {
             self.audit = config.audit;
         }
 
+        if let Some(branding) = config.branding {
+            self.branding = branding;
+        }
+
         if config.repl_config.is_some() {
             self.repl_config = config.repl_config;
         }
@@ -1391,6 +1410,7 @@ impl ConfigurationBuilder {
             tls_client_ca,
             mut online_backup,
             audit,
+            mut branding,
             domain,
             origin,
             role,
@@ -1459,6 +1479,11 @@ impl ConfigurationBuilder {
             return None;
         }
 
+        if let Err(reason) = branding.validate() {
+            eprintln!("ERROR: {reason}");
+            return None;
+        }
+
         // Apply any defaults if needed
         let address = bindaddress.unwrap_or(vec![DEFAULT_SERVER_ADDRESS.to_string()]);
         let role = role.unwrap_or(ServerRole::WriteReplica);
@@ -1480,6 +1505,7 @@ impl ConfigurationBuilder {
             tls_config,
             online_backup,
             audit,
+            branding,
             domain,
             origin,
             role,
@@ -1549,6 +1575,7 @@ schedule = "@daily"
             replication_origin: None,
             replication_bindaddress: None,
             replication_task_poll_interval: None,
+            branding: Default::default(),
             audit_log: None,
             audit_json_path: None,
             audit_otlp: None,
@@ -1597,6 +1624,31 @@ schedule = "@daily"
                 ServerConfigVersion::V2 { values },
             )))
             .finish()
+    }
+
+    #[test]
+    fn branding_section_is_optional_and_validated() {
+        let config = build_from_toml(BASE_V2_CONFIG).expect("config");
+        assert_eq!(config.branding, BrandingConfig::default());
+
+        let config = build_from_toml(&format!(
+            "{BASE_V2_CONFIG}\n[branding]\nprimary_color = \"#AABBCC\"\nfavicon = \"/missing.png\"\n"
+        ))
+        .expect("the image files are only read by the server and the config test");
+        assert_eq!(
+            config
+                .branding
+                .settings
+                .values()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["#aabbcc"]
+        );
+
+        assert!(build_from_toml(&format!(
+            "{BASE_V2_CONFIG}\n[branding]\nprivacy_url = \"http://example.com\"\n"
+        ))
+        .is_none());
     }
 
     #[test]
@@ -1650,6 +1702,7 @@ schedule = "@daily"
             replication_origin: None,
             replication_bindaddress: None,
             replication_task_poll_interval: None,
+            branding: Default::default(),
             audit_log: Some(true),
             audit_json_path: Some(PathBuf::from("-")),
             audit_otlp: None,

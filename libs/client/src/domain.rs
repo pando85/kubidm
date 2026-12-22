@@ -1,5 +1,6 @@
 use crate::{ClientError, KubidmClient};
 use kubidm_proto::{
+    branding::{BrandingImage, BrandingInfo, BrandingUpdate},
     constants::{ATTR_DOMAIN_ALLOW_ACCOUNT_RECOVERY, ATTR_DOMAIN_ALLOW_EASTER_EGGS},
     internal::ImageValue,
 };
@@ -32,6 +33,45 @@ impl KubidmClient {
 
     /// Add or update the domain logo/image
     pub async fn idm_domain_update_image(&self, image: ImageValue) -> Result<(), ClientError> {
+        self.post_domain_image("/v1/domain/_image", image).await
+    }
+
+    /// The effective branding of the server: the stored settings, then its defaults. Does
+    /// not need authentication.
+    pub async fn idm_domain_get_branding(&self) -> Result<BrandingInfo, ClientError> {
+        self.perform_get_request("/v1/domain/_branding").await
+    }
+
+    /// Set the branding settings that have a value, and reset the ones that are `None` to
+    /// the server's defaults.
+    pub async fn idm_domain_update_branding(
+        &self,
+        update: &BrandingUpdate,
+    ) -> Result<(), ClientError> {
+        self.perform_patch_request("/v1/domain/_branding", update)
+            .await
+    }
+
+    /// Set a branding image.
+    pub async fn idm_domain_set_branding_image(
+        &self,
+        image: BrandingImage,
+        value: ImageValue,
+    ) -> Result<(), ClientError> {
+        self.post_domain_image(&format!("/v1/domain/_branding/_image/{image}"), value)
+            .await
+    }
+
+    /// Reset a branding image to the server's default.
+    pub async fn idm_domain_reset_branding_image(
+        &self,
+        image: BrandingImage,
+    ) -> Result<(), ClientError> {
+        self.perform_delete_request(&format!("/v1/domain/_branding/_image/{image}"))
+            .await
+    }
+
+    async fn post_domain_image(&self, dest: &str, image: ImageValue) -> Result<(), ClientError> {
         let file_content_type = image.filetype.as_content_type_str();
 
         let file_data = match multipart::Part::bytes(image.contents.clone())
@@ -51,10 +91,7 @@ impl KubidmClient {
         let form = multipart::Form::new().part("image", file_data);
 
         // send it
-        let response = self
-            .client
-            .post(self.make_url("/v1/domain/_image"))
-            .multipart(form);
+        let response = self.client.post(self.make_url(dest)).multipart(form);
 
         let response = {
             let tguard = self.bearer_token.read().await;

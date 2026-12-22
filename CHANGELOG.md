@@ -27,6 +27,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   decide either, and decisions by a party are ignored. A request that only a party could approve is refused when it is
   created (`AP0001ApprovalQuorumUnreachable`)
 
+### Added
+
+- Branding settings: colours for light and dark mode, colour mode, login page heading and notice, support, privacy and
+  terms links, dark-mode logo and favicon (`kubidm system domain branding`, `/v1/domain/_branding`), with defaults in
+  the `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` and the Helm chart. The web UI pages don't use the new
+  settings yet. Kubidm extension level 6 installs the `idm_acp_branding_manage` access control profile for
+  `domain_admins`. See `book/src/customising.md`
+
 ## [v1.13.0-rc.1] - 2026-12-20
 
 First Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

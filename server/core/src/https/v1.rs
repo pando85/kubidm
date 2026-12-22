@@ -3466,6 +3466,16 @@ pub(crate) fn route_setup(state: ServerState) -> Router<ServerState> {
             "/v1/domain/_image",
             post(super::v1_domain::image_post).delete(super::v1_domain::image_delete),
         )
+        // Kubidm: the branding settings.
+        .route(
+            "/v1/domain/_branding",
+            get(super::v1_domain::branding_get).patch(super::v1_domain::branding_patch),
+        )
+        .route(
+            "/v1/domain/_branding/_image/{image}",
+            post(super::v1_domain::branding_image_post)
+                .delete(super::v1_domain::branding_image_delete),
+        )
         .route(
             "/v1/domain/_attr/{attr}",
             get(domain_attr_get)

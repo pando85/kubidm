@@ -1,4 +1,5 @@
 use self::{extractors::ClientConnInfo, javascript::*};
+use crate::branding::BrandingDefaults;
 use crate::{
     actors::{QueryServerReadV1, QueryServerWriteV1},
     config::{AddressSet, Configuration, HttpVersions, ServerRole, TcpAddressInfo},
@@ -94,6 +95,8 @@ pub struct ServerState {
     pub(crate) logging_pipeline: LoggerType,
     /// Kubidm: shared HTTP client for OAuth2 client provider (federation) requests.
     pub(crate) oauth2_client_http: oauth2_client_http::OAuth2ClientHttp,
+    /// Kubidm: the defaults of the branding settings.
+    pub(crate) branding: Arc<BrandingDefaults>,
 }
 
 impl ServerState {
@@ -193,6 +196,7 @@ async fn handler_404() -> Response {
     (StatusCode::NOT_FOUND, "Route not found").into_response()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn create_https_server(
     config: Configuration,
     status_ref: &'static StatusActor,
@@ -202,6 +206,7 @@ pub async fn create_https_server(
     maybe_tls_acceptor: Option<TlsAcceptor>,
     tls_acceptor_reload_tx: &broadcast::Sender<TlsAcceptor>,
     metrics_endpoint: Option<generic::MetricsEndpoint>,
+    branding: Arc<BrandingDefaults>,
 ) -> Result<Vec<task::JoinHandle<()>>, ()> {
     let js_checksums = match config.role {
         ServerRole::WriteReplicaNoUI => String::new(),
@@ -318,6 +323,7 @@ pub async fn create_https_server(
         secure_cookies: config.integration_test_config.is_none(),
         logging_pipeline,
         oauth2_client_http,
+        branding,
     };
 
     let static_routes = match config.role {
@@ -325,6 +331,10 @@ pub async fn create_https_server(
             Router::new()
                 .route("/ui/images/oauth2/{rs_name}", get(oauth2::oauth2_image_get))
                 .route("/ui/images/domain", get(v1_domain::image_get))
+                .route(
+                    "/ui/images/branding/{image}",
+                    get(v1_domain::branding_image_get),
+                )
                 .route("/manifest.webmanifest", get(manifest::manifest)) // skip_route_check
                 // Layers only apply to routes that are *already* added, not the ones
                 // added after.

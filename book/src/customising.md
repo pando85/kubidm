@@ -29,6 +29,78 @@ kubidm system domain set-image <file-path> [image-type] -D admin
 kubidm system domain remove-image -D admin
 ```
 
+### Branding the web UI
+
+The branding settings hold the colours, login page texts, links and images of the web UI. Members of `domain_admins`
+(such as `admin`) manage them:
+
+```bash
+kubidm system domain branding show
+kubidm system domain branding set primary_color '#0a5c36' -D admin
+kubidm system domain branding set support_url https://help.example.com -D admin
+kubidm system domain branding reset primary_color support_url -D admin
+
+kubidm system domain branding set-image favicon <file-path> [image-type] -D admin
+kubidm system domain branding reset-image favicon -D admin
+```
+
+> [!NOTE]
+>
+> The server stores, validates and publishes these settings. The web UI pages don't use them yet, except for the display
+> name and logo stored in the domain. The pages follow in later releases.
+
+| Setting                                                                           | Value                                                        |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `display_name`                                                                    | Plain text, at most 100 characters. The domain display name. |
+| `primary_color`, `accent_color`, `navbar_color`, `link_color`                     | A colour in the form `#rrggbb`                               |
+| `primary_color_dark`, `accent_color_dark`, `navbar_color_dark`, `link_color_dark` | The same, for dark mode                                      |
+| `color_mode`                                                                      | `light`, `dark` or `auto` (follow the operating system)      |
+| `login_heading`                                                                   | Plain text, at most 100 characters                           |
+| `login_notice`                                                                    | Plain text, at most 1000 characters                          |
+| `support_url`, `privacy_url`, `terms_url`                                         | An `https` link without credentials, at most 2048 bytes      |
+| `logo`, `logo_dark`, `favicon`                                                    | An image, with the limits of the site image                  |
+
+`display_name` and `logo` are the site display name and site image from above, not copies of them.
+
+Texts are a single line and can't contain `<` or `>`: they are never treated as HTML. A setting can't hold CSS.
+
+#### Defaults in the server configuration
+
+The `[branding]` section of `server.toml` sets defaults with the same names. The images are paths of files that the
+server reads when it starts. Each key can also be set with an environment variable, such as
+`KUBIDM_BRANDING_PRIMARY_COLOR`. The [Helm chart](https://github.com/pando85/kubidm/tree/master/charts/kubidm) has the
+same settings under `branding`.
+
+```toml
+[branding]
+display_name = "Example ID"
+primary_color = "#0a5c36"
+support_url = "https://help.example.com"
+favicon = "/data/branding/favicon.png"
+```
+
+For each setting on its own, the first of these that is set applies:
+
+1. the value stored in the domain, which all replicas share
+2. the default of the server: the environment variable, then `server.toml`
+3. the built-in default
+
+A reset removes the stored value, so the server's default applies again. The colours fall back one by one: a stored
+light colour doesn't change the dark one.
+
+The defaults belong to one server. Use the same ones on every replica. `kubidmd configtest` checks them, including the
+image files, and the server doesn't start with an invalid one.
+
+#### API
+
+`GET /v1/domain/_branding` returns the branding in effect, and `GET /ui/images/branding/<image>` an image. Both are
+public, because the login page needs them. `PATCH /v1/domain/_branding` changes the stored settings: a string sets a
+setting, `null` resets it.
+
+```json
+{ "primary_color": "#0a5c36", "login_notice": null }
+```
+
 ## Changing a resource server
 
 ### Updating the display name

@@ -16,6 +16,7 @@ use self::{
     },
 };
 use crate::audit::{AuditActor, AuditEvent, AuditReceiver, AuditSender, AUDIT_QUEUE_CAPACITY};
+use crate::branding::StoredBranding;
 use crate::{
     be::{Backend, BackendReadTransaction, BackendTransaction, BackendWriteTransaction},
     filter::{
@@ -107,6 +108,8 @@ pub struct DomainInfo {
     pub(crate) d_allow_account_recovery: bool,
     // In future this should be image reference instead of the image itself.
     d_image: Option<ImageValue>,
+    // Kubidm: the stored branding settings, public like the rest.
+    d_branding: StoredBranding,
 
     // Needs to be part of the domain structure so we can expose this to the UI.
     feature_config: FeatureConfig,
@@ -127,6 +130,12 @@ impl DomainInfo {
 
     pub fn image(&self) -> Option<&ImageValue> {
         self.d_image.as_ref()
+    }
+
+    /// Kubidm: the branding stored in the domain, without any default applied. The logo
+    /// is [Self::image].
+    pub fn branding(&self) -> &StoredBranding {
+        &self.d_branding
     }
 
     pub fn has_custom_image(&self) -> bool {
@@ -158,6 +167,7 @@ impl DomainInfo {
             d_allow_easter_eggs: false,
             d_allow_account_recovery: false,
             d_image: None,
+            d_branding: StoredBranding::default(),
             feature_config: FeatureConfig::default(),
         })
     }
@@ -2166,6 +2176,7 @@ impl QueryServer {
             d_allow_easter_eggs: false,
             d_allow_account_recovery: false,
             d_image: None,
+            d_branding: StoredBranding::default(),
             feature_config: FeatureConfig::default(),
         }));
 
@@ -3234,6 +3245,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             .unwrap_or(true);
 
         let domain_image = domain_entry.get_ava_single_image(Attribute::Image);
+        let domain_branding = StoredBranding::from_entry(&domain_entry);
 
         let domain_uuid = self.be_txn.get_db_d_uuid()?;
 
@@ -3260,6 +3272,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
         }
         mut_d_info.d_display = display_name;
         mut_d_info.d_image = domain_image;
+        mut_d_info.d_branding = domain_branding;
         Ok(())
     }
 

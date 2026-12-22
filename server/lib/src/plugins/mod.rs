@@ -17,6 +17,7 @@ mod approval;
 pub(crate) mod approval_gate;
 mod attrunique;
 mod base;
+mod branding;
 mod cred_import;
 mod default_values;
 mod domain;
@@ -268,6 +269,7 @@ impl Plugins {
         valuedeny::ValueDeny::pre_create_transform(qs, cand, ce)?;
         max_grant_duration::MaxGrantDuration::pre_create_transform(qs, cand, ce)?;
         signin_policy::SignInPolicy::pre_create_transform(qs, cand, ce)?;
+        branding::Branding::pre_create_transform(qs, cand, ce)?;
         dyngroup_admin::DynGroupAdmin::pre_create_transform(qs, cand, ce)?;
         federation_link::FederationLink::pre_create_transform(qs, cand, ce)?;
 
@@ -328,6 +330,7 @@ impl Plugins {
         valuedeny::ValueDeny::pre_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_modify(qs, pre_cand, cand, me)?;
         signin_policy::SignInPolicy::pre_modify(qs, pre_cand, cand, me)?;
+        branding::Branding::pre_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::pre_modify(qs, pre_cand, cand, me)?;
         federation_link::FederationLink::pre_modify(qs, pre_cand, cand, me)?;
 
@@ -373,6 +376,7 @@ impl Plugins {
         valuedeny::ValueDeny::pre_batch_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_batch_modify(qs, pre_cand, cand, me)?;
         signin_policy::SignInPolicy::pre_batch_modify(qs, pre_cand, cand, me)?;
+        branding::Branding::pre_batch_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::pre_batch_modify(qs, pre_cand, cand, me)?;
         federation_link::FederationLink::pre_batch_modify(qs, pre_cand, cand, me)?;
 

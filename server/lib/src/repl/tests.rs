@@ -2305,6 +2305,48 @@ async fn test_repl_increment_consumer_ruv_trim_idle_servers(
     // Done!
 }
 
+/// Kubidm: branding settings, and their reset, reach the domain information of a replica.
+#[qs_pair_test]
+async fn test_repl_increment_branding(server_a: &QueryServer, server_b: &QueryServer) {
+    use kubidm_proto::branding::BrandingSetting;
+
+    let ct = duration_from_epoch_now();
+    let mut server_a_txn = server_a.write(ct).await.unwrap();
+    let mut server_b_txn = server_b.read().await.unwrap();
+    assert!(repl_initialise(&mut server_b_txn, &mut server_a_txn)
+        .and_then(|_| server_a_txn.commit())
+        .is_ok());
+    drop(server_b_txn);
+
+    for value in [Some("#112233"), None] {
+        repl_qs_write(server_b, duration_from_epoch_now(), |txn| {
+            let attr = BrandingSetting::PrimaryColor.attribute();
+            let modlist = match value {
+                Some(value) => ModifyList::new_purge_and_set(attr, Value::new_utf8s(value)),
+                None => ModifyList::new_purge(attr),
+            };
+            txn.internal_modify_uuid(UUID_DOMAIN_INFO, &modlist)
+                .expect("failed to change the branding");
+        })
+        .await;
+
+        let mut server_b_txn = server_b.read().await.unwrap();
+        let mut server_a_txn = server_a.write(duration_from_epoch_now()).await.unwrap();
+        repl_incremental(&mut server_b_txn, &mut server_a_txn);
+        server_a_txn.commit().expect("Failed to commit");
+        drop(server_b_txn);
+
+        let server_a_txn = server_a.read().await.unwrap();
+        assert_eq!(
+            server_a_txn
+                .domain_info()
+                .branding()
+                .setting(BrandingSetting::PrimaryColor),
+            value
+        );
+    }
+}
+
 // Test change of a domain name over incremental.
 #[qs_pair_test]
 async fn test_repl_increment_domain_rename(server_a: &QueryServer, server_b: &QueryServer) {

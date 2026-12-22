@@ -136,6 +136,37 @@ origin = "https://idm.example.com"
 #   Defaults to false.
 # scim_provisioning_node = true
 
+#   Defaults of the branding settings of the web UI. A setting
+#   that is stored in the domain (`kubidm system domain branding
+#   set`) takes precedence. Every key is optional and can also be
+#   set with an environment variable, for example
+#   KUBIDM_BRANDING_PRIMARY_COLOR. In a replicated topology, use
+#   the same defaults on every server.
+# [branding]
+# display_name = "Example ID"
+#   # Colours in the form #rrggbb
+# primary_color = "#0a5c36"
+# primary_color_dark = "#4fc38a"
+# accent_color = "#e0a100"
+# accent_color_dark = "#ffcc4d"
+# navbar_color = "#083d25"
+# navbar_color_dark = "#04160d"
+# link_color = "#0a5c36"
+# link_color_dark = "#8fe0b8"
+#   # light, dark or auto (follow the operating system)
+# color_mode = "auto"
+#   # A single line of plain text
+# login_heading = "Welcome"
+# login_notice = "Authorised use only."
+#   # https links
+# support_url = "https://help.example.com"
+# privacy_url = "https://example.com/privacy"
+# terms_url = "https://example.com/terms"
+#   # Image files, at most 1024 x 1024 pixels and 256 KB
+# logo = "/data/branding/logo.svg"
+# logo_dark = "/data/branding/logo-dark.svg"
+# favicon = "/data/branding/favicon.png"
+
 #   LDAPS requests can be reverse proxied by a loadbalancer.
 #   To preserve the original IP of the caller, these systems
 #   can add a header such as the PROXY protocol v2 header.

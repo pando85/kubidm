@@ -946,6 +946,26 @@ class KubidmClient:
             )
         )
 
+    async def domain_set_branding(self, setting: str, value: str) -> ClientResponse[None]:
+        """Store a branding setting of the web UI, for example `primary_color` - this requires admin privs"""
+        return await self._openapi_call_to_client_response(
+            DomainApi(self.openapi_client).domain_attr_put_with_http_info(
+                attr=self._branding_attr(setting),
+                request_body=[value],
+            )
+        )
+
+    async def domain_reset_branding(self, setting: str) -> ClientResponse[None]:
+        """Reset a branding setting of the web UI to the default of the server - this requires admin privs"""
+        return await self._openapi_call_to_client_response(
+            DomainApi(self.openapi_client).domain_attr_delete_with_http_info(attr=self._branding_attr(setting), request_body=[])
+        )
+
+    @staticmethod
+    def _branding_attr(setting: str) -> str:
+        """The attribute that stores a branding setting. The display name is the upstream attribute."""
+        return "domain_display_name" if setting == "display_name" else f"branding_{setting}"
+
     async def domain_set_ldap_basedn(self, new_basedn: str) -> ClientResponse[None]:
         """Set the domain LDAP base DN."""
         return await self._openapi_call_to_client_response(

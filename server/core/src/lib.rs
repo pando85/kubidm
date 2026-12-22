@@ -33,6 +33,7 @@ mod actors;
 pub mod admin;
 pub mod audit;
 pub mod backup;
+pub mod branding;
 pub mod config;
 mod crypto;
 mod https;
@@ -1283,6 +1284,16 @@ pub async fn create_server_core(
         }
     };
 
+    // Kubidm: the default branding images, checked before anything is changed, also in a
+    // config test.
+    let branding = match config.branding.load() {
+        Ok(branding) => Arc::new(branding),
+        Err(err) => {
+            error!(%err, "Invalid branding configuration");
+            return Err(());
+        }
+    };
+
     let schema = match Schema::new() {
         Ok(s) => s,
         Err(e) => {
@@ -1452,6 +1463,7 @@ pub async fn create_server_core(
             server_write_ref,
             idms_arc,
             maybe_tls_acceptor,
+            branding,
             pitr_archive.clone(),
             backup_metrics.clone(),
             backup_verify.clone(),
@@ -1511,6 +1523,8 @@ async fn launch_server_tasks(
     idms_arc: Arc<IdmServer>,
 
     maybe_tls_acceptor: Option<TlsAcceptor>,
+
+    branding: Arc<branding::BrandingDefaults>,
 
     pitr_archive: Option<Arc<PitrArchive>>,
     backup_metrics: Arc<BackupMetrics>,
@@ -1915,6 +1929,7 @@ async fn launch_server_tasks(
         maybe_tls_acceptor,
         &tls_acceptor_reload_tx,
         metrics_endpoint,
+        branding,
     )
     .await
     .inspect_err(|err| {

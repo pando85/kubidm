@@ -1,3 +1,4 @@
+use crate::branding::BrandingSetting;
 use crate::internal::FsType;
 use clap::Parser;
 
@@ -163,6 +164,10 @@ pub struct KubidmdCli {
     )]
     pub audit_webhook_authorization_file: Option<std::path::PathBuf>,
 
+    // Kubidm: branding defaults, overriding the [branding] section of server.toml.
+    #[clap(flatten)]
+    pub branding: BrandingCli,
+
     // backup things
     #[clap(
         env = "KUBIDM_ONLINE_BACKUP_PATH",
@@ -195,6 +200,174 @@ pub struct KubidmdCli {
     pub online_backup_schedule: Option<String>,
 }
 
+/// Kubidm: the defaults of the branding settings, overriding the `[branding]` section of
+/// `server.toml`.
+#[derive(Debug, clap::Args, Clone, Default)]
+pub struct BrandingCli {
+    #[clap(
+        env = "KUBIDM_BRANDING_DISPLAY_NAME",
+        global = true,
+        help = "The default product name"
+    )]
+    pub branding_display_name: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_PRIMARY_COLOR",
+        global = true,
+        help = "The default primary colour of the web UI (#rrggbb)"
+    )]
+    pub branding_primary_color: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_PRIMARY_COLOR_DARK",
+        global = true,
+        help = "The default primary colour of the web UI in dark mode (#rrggbb)"
+    )]
+    pub branding_primary_color_dark: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_ACCENT_COLOR",
+        global = true,
+        help = "The default accent colour of the web UI (#rrggbb)"
+    )]
+    pub branding_accent_color: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_ACCENT_COLOR_DARK",
+        global = true,
+        help = "The default accent colour of the web UI in dark mode (#rrggbb)"
+    )]
+    pub branding_accent_color_dark: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_NAVBAR_COLOR",
+        global = true,
+        help = "The default navbar colour of the web UI (#rrggbb)"
+    )]
+    pub branding_navbar_color: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_NAVBAR_COLOR_DARK",
+        global = true,
+        help = "The default navbar colour of the web UI in dark mode (#rrggbb)"
+    )]
+    pub branding_navbar_color_dark: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_LINK_COLOR",
+        global = true,
+        help = "The default link colour of the web UI (#rrggbb)"
+    )]
+    pub branding_link_color: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_LINK_COLOR_DARK",
+        global = true,
+        help = "The default link colour of the web UI in dark mode (#rrggbb)"
+    )]
+    pub branding_link_color_dark: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_COLOR_MODE",
+        global = true,
+        help = "The default colour mode of the web UI: light, dark or auto"
+    )]
+    pub branding_color_mode: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_LOGIN_HEADING",
+        global = true,
+        help = "The default heading of the login page"
+    )]
+    pub branding_login_heading: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_LOGIN_NOTICE",
+        global = true,
+        help = "The default notice of the login page"
+    )]
+    pub branding_login_notice: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_SUPPORT_URL",
+        global = true,
+        help = "The default support link (https)"
+    )]
+    pub branding_support_url: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_PRIVACY_URL",
+        global = true,
+        help = "The default privacy policy link (https)"
+    )]
+    pub branding_privacy_url: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_TERMS_URL",
+        global = true,
+        help = "The default terms of service link (https)"
+    )]
+    pub branding_terms_url: Option<String>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_LOGO",
+        global = true,
+        help = "The image file of the default logo"
+    )]
+    pub branding_logo: Option<std::path::PathBuf>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_LOGO_DARK",
+        global = true,
+        help = "The image file of the default logo in dark mode"
+    )]
+    pub branding_logo_dark: Option<std::path::PathBuf>,
+
+    #[clap(
+        env = "KUBIDM_BRANDING_FAVICON",
+        global = true,
+        help = "The image file of the default favicon"
+    )]
+    pub branding_favicon: Option<std::path::PathBuf>,
+}
+
+impl BrandingCli {
+    /// The text settings that are set.
+    pub fn settings(&self) -> impl Iterator<Item = (BrandingSetting, &str)> {
+        [
+            (BrandingSetting::DisplayName, &self.branding_display_name),
+            (BrandingSetting::PrimaryColor, &self.branding_primary_color),
+            (
+                BrandingSetting::PrimaryColorDark,
+                &self.branding_primary_color_dark,
+            ),
+            (BrandingSetting::AccentColor, &self.branding_accent_color),
+            (
+                BrandingSetting::AccentColorDark,
+                &self.branding_accent_color_dark,
+            ),
+            (BrandingSetting::NavbarColor, &self.branding_navbar_color),
+            (
+                BrandingSetting::NavbarColorDark,
+                &self.branding_navbar_color_dark,
+            ),
+            (BrandingSetting::LinkColor, &self.branding_link_color),
+            (
+                BrandingSetting::LinkColorDark,
+                &self.branding_link_color_dark,
+            ),
+            (BrandingSetting::ColorMode, &self.branding_color_mode),
+            (BrandingSetting::LoginHeading, &self.branding_login_heading),
+            (BrandingSetting::LoginNotice, &self.branding_login_notice),
+            (BrandingSetting::SupportUrl, &self.branding_support_url),
+            (BrandingSetting::PrivacyUrl, &self.branding_privacy_url),
+            (BrandingSetting::TermsUrl, &self.branding_terms_url),
+        ]
+        .into_iter()
+        .filter_map(|(setting, value)| value.as_deref().map(|value| (setting, value)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,6 +394,7 @@ mod tests {
             replication_origin: None,
             replication_bindaddress: None,
             replication_task_poll_interval: None,
+            branding: BrandingCli::default(),
             audit_log: None,
             audit_json_path: None,
             audit_otlp: None,

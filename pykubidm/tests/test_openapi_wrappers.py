@@ -293,3 +293,27 @@ async def test_auth_as_anonymous_uses_openapi_auth_post_compat(mocker: Any) -> N
     assert auth_request.to_dict() == {"step": {"cred": "anonymous"}}
     assert auth_post_mock.await_args.kwargs["headers"] == {"x-kubidm-auth-session-id": "session-id"}
     assert client.config.auth_token == "anonymous-token"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("setting", "attr"),
+    [("primary_color", "branding_primary_color"), ("display_name", "domain_display_name")],
+)
+async def test_domain_branding_wrappers_use_the_setting_attribute(mocker: Any, setting: str, attr: str) -> None:
+    client = KubidmClient(uri="https://localhost:8443")
+    response = mocker.Mock(status_code=200, headers={}, data=None, raw_data=b"null")
+    put_mock = mocker.patch(
+        "kubidm_openapi_client.api.domain_api.DomainApi.domain_attr_put_with_http_info",
+        new=AsyncMock(return_value=response),
+    )
+    delete_mock = mocker.patch(
+        "kubidm_openapi_client.api.domain_api.DomainApi.domain_attr_delete_with_http_info",
+        new=AsyncMock(return_value=response),
+    )
+
+    await client.domain_set_branding(setting, "value")
+    put_mock.assert_awaited_once_with(attr=attr, request_body=["value"])
+
+    await client.domain_reset_branding(setting)
+    delete_mock.assert_awaited_once_with(attr=attr, request_body=[])

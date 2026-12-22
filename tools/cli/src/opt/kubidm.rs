@@ -1,4 +1,5 @@
 use clap::{builder::PossibleValue, Args, Subcommand, ValueEnum};
+use kubidm_proto::branding::{BrandingImage, BrandingSetting};
 use kubidm_proto::constants::CLIENT_TOKEN_CACHE;
 use kubidm_proto::internal::ImageType;
 use kubidm_proto::scim_v1::{
@@ -1482,6 +1483,50 @@ pub enum DomainOpt {
     /// The remove the current instance logo, reverting to the default.
     #[clap(name = "remove-image")]
     RemoveImage,
+    #[clap(name = "branding")]
+    /// Manage the branding of the web UI: colours, login page texts, links and images
+    Branding {
+        #[clap(subcommand)]
+        commands: DomainBrandingOpt,
+    },
+}
+
+#[derive(Debug, Subcommand, Clone)]
+pub enum DomainBrandingOpt {
+    #[clap(name = "show")]
+    /// Show the branding in effect: the stored settings, then the defaults of the server
+    Show,
+    #[clap(name = "set")]
+    /// Store a setting. Colours are in the form #rrggbb, links must be https, and texts are a
+    /// single line of plain text.
+    Set {
+        #[clap(value_enum)]
+        setting: BrandingSetting,
+        #[clap(allow_hyphen_values = true)]
+        value: String,
+    },
+    #[clap(name = "reset")]
+    /// Remove stored settings, reverting to the defaults of the server
+    Reset {
+        #[clap(value_enum, required = true, num_args(1..))]
+        settings: Vec<BrandingSetting>,
+    },
+    #[clap(name = "set-image")]
+    /// Store an image, at most 1024 x 1024 pixels and 256 KB
+    SetImage {
+        #[clap(value_enum)]
+        image: BrandingImage,
+        #[clap(name = "file-path")]
+        path: PathBuf,
+        #[clap(name = "image-type")]
+        image_type: Option<ImageType>,
+    },
+    #[clap(name = "reset-image")]
+    /// Remove a stored image, reverting to the default of the server
+    ResetImage {
+        #[clap(value_enum)]
+        image: BrandingImage,
+    },
 }
 
 #[derive(Debug, Subcommand, Clone)]

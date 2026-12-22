@@ -2,6 +2,7 @@ use std::iter;
 
 use compact_jwt::JweCompact;
 use kubidm_proto::{
+    branding::BrandingUpdate,
     internal::{
         CUIntentToken, CUSessionToken, CUStatus, CreateRequest, DeleteRequest, ImageValue,
         Modify as ProtoModify, ModifyList as ProtoModifyList, ModifyRequest,
@@ -9,6 +10,7 @@ use kubidm_proto::{
     },
     v1::{AccountUnixExtend, Entry as ProtoEntry, GroupUnixExtend},
 };
+use kubidmd_lib::branding::update_modlist;
 use kubidmd_lib::valueset::image::ImageValueThings;
 use std::str::FromStr;
 use time::OffsetDateTime;
@@ -1362,11 +1364,48 @@ impl QueryServerWriteV1 {
             .map(|_| ())
     }
 
+    /// Kubidm: set and reset branding settings of the domain, all of them or none.
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub async fn handle_branding_update(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        update: BrandingUpdate,
+        eventid: Uuid,
+    ) -> Result<(), OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| {
+                error!(?err, "Invalid identity in handle_branding_update");
+            })?;
+
+        let modlist = update_modlist(&update)?;
+        let filter = filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(UUID_DOMAIN_INFO)));
+        let mdf =
+            ModifyEvent::from_internal_parts(ident, &modlist, &filter, &idms_prox_write.qs_write)
+                .inspect_err(|err| {
+                error!(?err, "Failed to begin modify during handle_branding_update");
+            })?;
+
+        idms_prox_write
+            .qs_write
+            .modify(&mdf)
+            .and_then(|_| idms_prox_write.commit().map(|_| ()))
+    }
+
     #[instrument(level = "debug", skip_all)]
     pub async fn handle_image_update(
         &self,
         client_auth_info: ClientAuthInfo,
         request_filter: Filter<FilterInvalid>,
+        // Kubidm: the attribute that holds the image.
+        attr: Attribute,
         image: Option<ImageValue>,
     ) -> Result<(), OperationError> {
         let ct = duration_from_epoch_now();
@@ -1386,9 +1425,9 @@ impl QueryServerWriteV1 {
         }
 
         let modlist = if let Some(image) = image {
-            ModifyList::new_purge_and_set(Attribute::Image, Value::Image(image))
+            ModifyList::new_purge_and_set(attr, Value::Image(image))
         } else {
-            ModifyList::new_purge(Attribute::Image)
+            ModifyList::new_purge(attr)
         };
 
         let mdf = ModifyEvent::from_internal_parts(

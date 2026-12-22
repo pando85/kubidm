@@ -483,7 +483,12 @@ pub(crate) async fn oauth2_id_image_delete(
 ) -> Result<Json<()>, WebError> {
     state
         .qe_w_ref
-        .handle_image_update(client_auth_info, oauth2_id(&rs_name), None)
+        .handle_image_update(
+            client_auth_info,
+            oauth2_id(&rs_name),
+            Attribute::Image,
+            None,
+        )
         .await
         .map(Json::from)
         .map_err(WebError::from)
@@ -554,7 +559,7 @@ pub(crate) async fn oauth2_id_image_post(
             let rs_filter = oauth2_id(&rs_name);
             state
                 .qe_w_ref
-                .handle_image_update(client_auth_info, rs_filter, Some(image))
+                .handle_image_update(client_auth_info, rs_filter, Attribute::Image, Some(image))
                 .await
                 .map(Json::from)
                 .map_err(WebError::from)
