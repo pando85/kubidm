@@ -62,6 +62,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 - Web interface: when the server refuses a change, the message about it is shown. Before, nothing happened
 - Web interface: "Admin" stays in the navigation while you change your credentials
+- Web interface: signing in with a password and a security key works again. After the key confirmed, the page failed
+  with HTTP 415
+- Signing in with a passkey or security key that counts its uses no longer ends other sessions of the account that
+  started with its password, and a sign-in with password and security key no longer ends its own session. Changing a
+  credential still ends the sessions that started with it
 - The credential reset page no longer asks for a script that does not exist (`cred_update.js`)
 - IPv4 clients of a dual-stack listener are seen with their IPv4 address, not `::ffff:a.b.c.d`: the source networks of a
   sign-in policy now match them, and audit events show the same address for HTTPS and LDAP

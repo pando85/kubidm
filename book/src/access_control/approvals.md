@@ -188,8 +188,8 @@ kubidm system approval request reject <request uuid> --comment "no"
 kubidm system approval request cancel <request uuid>
 ```
 
-In the web interface, **Decisions** appears in the navigation while a request waits for you, and lists it. Deciding needs
-the command line tool.
+In the web interface, **Decisions** appears in the navigation while a request waits for you, and lists it. Deciding
+needs the command line tool.
 
 Who can read requests:
 
