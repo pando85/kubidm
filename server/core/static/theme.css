@@ -407,6 +407,14 @@ html:has(.k-savebar) {
 .form-select:focus-visible {
   outline-color: var(--k-focus) !important;
 }
+/* Bootstrap draws its own blue ring; ours is the outline in the colour of the brand */
+.form-check-input:focus {
+  border-color: var(--k-focus);
+  box-shadow: none;
+}
+.btn {
+  --bs-btn-focus-box-shadow: none;
+}
 .form-control::placeholder {
   color: var(--k-muted);
 }
