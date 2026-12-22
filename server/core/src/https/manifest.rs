@@ -6,7 +6,11 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 
-use crate::https::extractors::DomainInfo;
+use crate::{
+    branding::Site,
+    https::{extractors::DomainInfo, ServerState},
+};
+use axum::extract::State;
 
 /// The MIME type for `.webmanifest` files.
 const MIME_TYPE_MANIFEST: &str = "application/manifest+json;charset=utf-8";
@@ -94,8 +98,8 @@ enum DisplayMode {
     Browser,
 }
 
-pub fn manifest_data(host_req: Option<&str>, domain_display_name: String) -> Manifest {
-    let icons = vec![
+pub(crate) fn manifest_data(host_req: Option<&str>, site: Site) -> Manifest {
+    let mut icons = vec![
         ManifestIcon {
             sizes: String::from("any"),
             src: String::from("/pkg/img/logo-square.svg"),
@@ -134,20 +138,33 @@ pub fn manifest_data(host_req: Option<&str>, domain_display_name: String) -> Man
         },
     ];
 
+    // Kubidm: the icon and colour of the brand.
+    if let Some(icon) = site.favicon {
+        icons = vec![ManifestIcon {
+            sizes: String::from("any"),
+            src: icon.url,
+            mime_type: icon.content_type.to_string(),
+            purpose: Some(String::from("any")),
+        }];
+    }
+    let theme_color = site
+        .theme_colors
+        .map_or_else(|| "#042D3A".to_string(), |(light, _)| light);
+
     let start_url = match host_req {
         Some(value) => format!("https://{value}/"),
         None => String::from("/"),
     };
 
     Manifest {
-        short_name: "Kubidm".to_string(),
-        name: domain_display_name,
+        short_name: site.short_name,
+        name: site.name,
         start_url,
         display_mode: DisplayMode::MinimalUi,
         description: None,
         orientation: None,
         lang: Some("en".to_string()),
-        theme_color: "#042D3A".to_string(),
+        theme_color,
         background_color: "#F8F6F1".to_string(),
         direction: Direction::Auto,
         scope: None,
@@ -158,11 +175,14 @@ pub fn manifest_data(host_req: Option<&str>, domain_display_name: String) -> Man
 }
 
 /// Generates a manifest.json file for progressive web app usage
-pub(crate) async fn manifest(DomainInfo(domain_info): DomainInfo) -> impl IntoResponse {
-    let domain_display_name = domain_info.display_name().to_string();
+pub(crate) async fn manifest(
+    State(state): State<ServerState>,
+    DomainInfo(domain_info): DomainInfo,
+) -> impl IntoResponse {
+    let site = Site::new(&state.branding, &domain_info);
     // TODO: fix the None here to make it the request host
     let manifest_string =
-        serde_json::to_string_pretty(&manifest_data(None, domain_display_name)).unwrap_or_default();
+        serde_json::to_string_pretty(&manifest_data(None, site)).unwrap_or_default();
     let mut res = Response::new(manifest_string);
 
     res.headers_mut()

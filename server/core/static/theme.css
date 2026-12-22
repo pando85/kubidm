@@ -407,6 +407,14 @@ html:has(.k-savebar) {
 .form-select:focus-visible {
   outline-color: var(--k-focus) !important;
 }
+/* Bootstrap draws its own blue ring; ours is the outline in the colour of the brand */
+.form-check-input:focus {
+  border-color: var(--k-focus);
+  box-shadow: none;
+}
+.btn {
+  --bs-btn-focus-box-shadow: none;
+}
 .form-control::placeholder {
   color: var(--k-muted);
 }
@@ -588,12 +596,24 @@ html:has(.k-savebar) {
 .navbar :focus-visible {
   outline-color: var(--k-on-navbar) !important;
 }
-.kubidm_logo,
-.navbar-brand img {
+.kubidm_logo {
   background: var(--k-plate);
   border-radius: var(--k-r2);
   padding: 0.25rem;
   object-fit: contain;
+  max-width: 100%;
+}
+/* a wide logo keeps its shape in a wide box, not in the square one */
+.kubidm_logo.is-wide {
+  width: 18rem;
+  height: 6rem;
+  padding: 0.5rem 0.75rem;
+}
+.navbar-brand .kubidm_logo {
+  width: auto;
+  height: 2.5rem;
+  max-width: 11rem;
+  padding: 0.25rem;
 }
 .side-menu-item {
   color: var(--k-text);
@@ -758,14 +778,10 @@ html:has(.k-savebar) {
   height: 1px;
   overflow: hidden;
 }
-.k-logo-dark,
+.k-logo-dark:not([data-bs-theme="dark"] *),
 [data-bs-theme="dark"] .k-logo-light {
   display: none;
 }
-[data-bs-theme="dark"] .k-logo-dark {
-  display: inline;
-}
-
 .k-card {
   background: var(--k-surface);
   border: 1px solid var(--k-line);
@@ -935,6 +951,7 @@ a.k-state:hover {
 }
 .k-note p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .k-note p + p {
   margin-top: 0.125rem;
@@ -1324,6 +1341,15 @@ body {
 .k-foot .k-wrap > :last-child {
   margin-left: auto;
 }
+/* on the pages that still have the old footer */
+.k-foot-links {
+  list-style: none;
+  margin: 0 1.25rem 0 0;
+  padding: 0;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
 .k-foot .k-session {
   display: none;
 }
@@ -1652,7 +1678,7 @@ body:has(> .k-solo) {
 .k-solo .k-brand {
   font-size: var(--k-t4);
   flex-wrap: wrap;
-  max-width: 100%;
+  width: 100%;
 }
 /* beside the logo if there is room for a few words, else below it */
 .k-solo .k-brand-name {
@@ -2099,7 +2125,7 @@ body:has(> .k-solo) {
     align-items: center;
   }
 }
-/* sign-in, consent, reset and error pages: the logo stands on a white page, as before */
+/* reset, recovery and sign-up pages: the logo stands on a white page, as before */
 body:not(:has(.k-band, .navbar)) {
   background: var(--k-surface);
 }

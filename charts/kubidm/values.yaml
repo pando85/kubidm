@@ -94,6 +94,37 @@ config:
   #     x-forward-for = ["10.0.0.0/8"]
   extra: ""
 
+# The look of the web UI. Works with every configuration source: the values are passed as KUBIDM_BRANDING_* environment
+# variables, which win over server.toml. An empty value sets nothing.
+branding:
+  # Shown instead of the domain display name.
+  displayName: ""
+  # Colours in the form "#rrggbb". Quote them: an unquoted # starts a YAML comment. The primary colour is enough, the
+  # others derive from it.
+  primaryColor: ""
+  primaryColorDark: ""
+  navbarColor: ""
+  navbarColorDark: ""
+  linkColor: ""
+  linkColorDark: ""
+  # auto (follow the system of the user), light or dark.
+  colorMode: ""
+  # One line of plain text each, on the first page of signing in.
+  loginHeading: ""
+  loginNotice: ""
+  # Links in the footer, https only.
+  supportUrl: ""
+  privacyUrl: ""
+  termsUrl: ""
+  images:
+    # ConfigMap with the image files (PNG, JPEG, GIF, WebP or SVG, at most 1024x1024 pixels and 256 KiB each), mounted at
+    # /branding. Create it with `kubectl create configmap <name> --from-file=logo.svg`. Restart the pod after a change.
+    existingConfigMap: ""
+    # Keys in the ConfigMap.
+    logo: ""
+    logoDark: ""
+    favicon: ""
+
 tls:
   # Name of a kubernetes.io/tls Secret with `tls.crt` (full chain) and `tls.key`, mounted at /tls.
   existingSecret: ""

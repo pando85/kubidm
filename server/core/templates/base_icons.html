@@ -1,3 +1,8 @@
+
+(% if let Some(icon) = &site.favicon %)
+<link rel="icon" type="(( icon.content_type ))" href="(( icon.url ))" />
+<link rel="apple-touch-icon" href="(( icon.url ))" />
+(% else %)
 <link rel="icon" type="image/svg+xml"
     href="/pkg/img/favicon.svg?v=((crate::https::cache_buster::get_cache_buster_key()))" />
 <link rel="icon" type="image/x-icon"
@@ -10,4 +15,11 @@
     href="/pkg/img/logo-192.png?v=((crate::https::cache_buster::get_cache_buster_key()))" />
 <link rel="icon" type="image/png" sizes="512x512"
     href="/pkg/img/logo-512.png?v=((crate::https::cache_buster::get_cache_buster_key()))" />
+(% endif %)
+(% match &site.theme_colors %)
+(% when Some((light, dark)) %)
+(% if site.color_mode.forced() != Some("dark") %)<meta name="theme-color" content="(( light ))"(% if site.color_mode.forced().is_none() %) media="(prefers-color-scheme: light)"(% endif %) />(% endif %)
+(% if site.color_mode.forced() != Some("light") %)<meta name="theme-color" content="(( dark ))"(% if site.color_mode.forced().is_none() %) media="(prefers-color-scheme: dark)"(% endif %) />(% endif %)
+(% when None %)
 <meta name="theme-color" content="#042D3A">
+(% endmatch %)

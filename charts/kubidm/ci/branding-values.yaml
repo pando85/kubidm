@@ -1,0 +1,20 @@
+# The look of the web UI, with images from a ConfigMap.
+branding:
+  displayName: Quillmoor Works
+  primaryColor: "#5a2380"
+  primaryColorDark: "#bd92e3"
+  navbarColor: "#35134d"
+  navbarColorDark: "#35174b"
+  linkColor: "#5b2482"
+  linkColorDark: "#cbaaf0"
+  colorMode: auto
+  loginHeading: Welcome to "Quillmoor"
+  loginNotice: Authorised use only. Activity is logged & reviewed.
+  supportUrl: https://help.example.com/login?from=idm&lang=en
+  privacyUrl: https://example.com/privacy
+  termsUrl: https://example.com/terms
+  images:
+    existingConfigMap: kubidm-branding
+    logo: logo.svg
+    logoDark: logo-dark.svg
+    favicon: favicon.svg

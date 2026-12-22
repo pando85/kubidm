@@ -73,6 +73,12 @@ jobs:
           expect_failure --set config.fromPersistentVolume=true --set config.existingConfigMap=x
           expect_failure --set tls.certManager.enabled=true
           expect_failure --set config.fromPersistentVolume=true --set persistence.enabled=false
+          # values.schema.json
+          expect_failure --set-string branding.primaryColor=red
+          expect_failure --set-string 'branding.accentColor=#aabbcc'
+          expect_failure --set-string branding.supportUrl=http://example.com
+          expect_failure --set-string branding.images.existingConfigMap=x --set-string branding.images.logo=../logo.png
+          expect_failure --set-string branding.images.logo=logo.png
 
       - name: Unit tests (helm-unittest)
         run: helm unittest --strict "$CHART"

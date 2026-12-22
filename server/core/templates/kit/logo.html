@@ -1,0 +1,8 @@
+/* The logo on the pages that have no band yet. Its text is the name of the site. */
+(%- let site = crate::https::branding::site() -%)
+<img src="(( site.logo ))" alt="(( site.name ))"
+	class="kubidm_logo(% if site.logo_is_wide %) is-wide(% endif %)(% if site.logo_dark.is_some() %) k-logo-light(% endif %)" />
+(%- if let Some(dark) = &site.logo_dark -%)
+<img src="(( dark ))" alt="(( site.name ))"
+	class="kubidm_logo(% if site.logo_is_wide %) is-wide(% endif %) k-logo-dark" />
+(%- endif %)

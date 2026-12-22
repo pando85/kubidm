@@ -18,6 +18,7 @@ const ALLOWED_ATTRIBUTES: &[&str] = &[
     "role",
     "repl_config",
     "scim_provisioning_node",
+    "branding",
 ];
 
 #[derive(Default)]

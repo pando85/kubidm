@@ -1,11 +1,17 @@
 (% extends "login_base.html" %)
 
 (% block logincontainer %)
-/* A notice that an operator sets goes here, as a k-note. */
 (% if let Some(error) = self.notice() %)
 <div class="k-note wait" role="alert">
 	(% include "kit/icons/clock.html" %)
 	<div class="k-min0"><p>(( error ))</p></div>
+</div>
+(% endif %)
+(% if let Some(notice) = &crate::https::branding::site().login_notice %)
+/* Not an alert: it is there on every visit. */
+<div class="k-note">
+	(% include "kit/icons/info.html" %)
+	<div class="k-min0"><p>(( notice ))</p></div>
 </div>
 (% endif %)
 <form id="login" action="/ui/login/begin" method="post">

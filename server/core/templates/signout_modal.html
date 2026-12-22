@@ -10,11 +10,11 @@
                 (% if crate::https::views::guide::guided_ui_enabled() %)
                 <img class="mt-3"
                      src="/pkg/img/guide/crab-goodbye.webp?v=((crate::https::cache_buster::get_cache_buster_key()))"
-                     alt="Kubidm crab waving goodbye" />
+                     alt="" />
                 (% if crate::https::views::guide::guided_ui_full() %)
                 <p class="small text-body-secondary mt-2 mb-0">I’ll be here next time you sign in.</p>
                 (% endif %)
-                (% else %)
+                (% else if !crate::https::branding::site().has_own_logo %)
                 <img
                     src="/pkg/img/kubidm-waving.svg?v=((crate::https::cache_buster::get_cache_buster_key()))"
                     alt="Kubidm logo waving goodbye" />
