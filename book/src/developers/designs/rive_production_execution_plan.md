@@ -1,7 +1,8 @@
 # Kubidm Guide — Production Rive Execution Plan
 
 - **Status:** Required before the mascot animation system is considered production-complete
-- **Scope:** Rive authoring, runtime integration, verification, LLM feedback loop, accessibility, performance, and rollout
+- **Scope:** Rive authoring, runtime integration, verification, LLM feedback loop, accessibility, performance, and
+  rollout
 - **Related documents:**
   - [Mascot and Motion Design System](mascot_design_system.md)
   - [Guided Identity Journey](guided_identity_journey.md)
@@ -10,7 +11,9 @@
 
 ## 1. Purpose
 
-The existing semantic guide architecture is correct, but whole-image CSS transforms are not the final production animation system. The production target is a single canonical Rive character whose internal parts are rigged and animated while the product continues to communicate only renderer-independent semantic states.
+The existing semantic guide architecture is correct, but whole-image CSS transforms are not the final production
+animation system. The production target is a single canonical Rive character whose internal parts are rigged and
+animated while the product continues to communicate only renderer-independent semantic states.
 
 The required architecture is:
 
@@ -23,9 +26,12 @@ server/account policy
              -> StaticGuideRenderer      reduced/static/runtime failure
 ```
 
-The Rive layer must never decide authentication policy, recommendation level, credential validity, authentication success, or navigation.
+The Rive layer must never decide authentication policy, recommendation level, credential validity, authentication
+success, or navigation.
 
-This plan is intentionally executable by coding agents and visual-review agents. Every phase ends with a verification gate. A phase is not complete until its gate produces evidence that can be reviewed by both deterministic tests and a visual reviewer.
+This plan is intentionally executable by coding agents and visual-review agents. Every phase ends with a verification
+gate. A phase is not complete until its gate produces evidence that can be reviewed by both deterministic tests and a
+visual reviewer.
 
 ## 2. Non-negotiable character baseline
 
@@ -72,7 +78,8 @@ server/core/static/img/guide/
 └── crab-goodbye.webp
 ```
 
-The WebP files remain production fallbacks for `reduced`, `static`, Rive load failure, WASM failure, and unsupported browsers.
+The WebP files remain production fallbacks for `reduced`, `static`, Rive load failure, WASM failure, and unsupported
+browsers.
 
 There must be no independently drawn `crab-travel` pose. Travel is a state of the same rigged character.
 
@@ -86,7 +93,8 @@ Default State Machine: ProductGuide
 Default View Model: GuideState
 ```
 
-The artboard background is transparent. The character must fit inside a normalized safe area with enough space for claw gestures and the band tail without clipping.
+The artboard background is transparent. The character must fit inside a normalized safe area with enough space for claw
+gestures and the band tail without clipping.
 
 ### 4.2 Rig hierarchy
 
@@ -181,7 +189,8 @@ travelDirection:
   right
 ```
 
-`state`, `severity`, and `motion` are semantic values. Animation names, clip names, bone names, or transition implementation details must not leak into application code.
+`state`, `severity`, and `motion` are semantic values. Animation names, clip names, bone names, or transition
+implementation details must not leak into application code.
 
 ## 5. Animation catalogue
 
@@ -340,7 +349,8 @@ Rules:
 - band tail lag about 100–150 ms perceptually;
 - no sliding feet;
 - no teleporting between phases;
-- travel direction must work in both left and right directions without producing anatomically inconsistent claw semantics.
+- travel direction must work in both left and right directions without producing anatomically inconsistent claw
+  semantics.
 
 ## 6. Idle behavior
 
@@ -364,7 +374,9 @@ Constraints:
 
 ## 7. Authoring workflow for an LLM-assisted Rive session
 
-Rive Editor is the source of truth for the `.riv` binary. The built-in Rive Agent may be used to create vector geometry, scripts, data models, and animation, but every generated change must pass the same visual and runtime gates as manual work.
+Rive Editor is the source of truth for the `.riv` binary. The built-in Rive Agent may be used to create vector geometry,
+scripts, data models, and animation, but every generated change must pass the same visual and runtime gates as manual
+work.
 
 ### Phase A — canonical vector model
 
@@ -390,7 +402,8 @@ Use a low/medium vertex count suitable for web runtime animation.
 Transparent background.
 ```
 
-**Gate A:** export a static reference frame from the artboard and compare it against the approved reference at desktop and mobile display sizes. Reject if the silhouette or proportions read as a different character.
+**Gate A:** export a static reference frame from the artboard and compare it against the approved reference at desktop
+and mobile display sizes. Reject if the silhouette or proportions read as a different character.
 
 ### Phase B — rig
 
@@ -404,7 +417,8 @@ tail secondary motion. Keep deformations clean and prevent band/body clipping.
 The resting idle frame must remain visually equivalent to the approved static model.
 ```
 
-**Gate B:** test extreme but valid controls. There must be no detached geometry, band clipping, inverted legs, eye escape, or claw/body intersections.
+**Gate B:** test extreme but valid controls. There must be no detached geometry, band clipping, inverted legs, eye
+escape, or claw/body intersections.
 
 ### Phase C — View Model and state machine
 
@@ -418,7 +432,8 @@ Critical severity disables idle personality and secondary movement. Static motio
 must reach deterministic still poses.
 ```
 
-**Gate C:** runtime contract validator must discover every required View Model property and enum value. Missing/renamed properties fail the build.
+**Gate C:** runtime contract validator must discover every required View Model property and enum value. Missing/renamed
+properties fail the build.
 
 ### Phase D — animation catalogue
 
@@ -595,7 +610,8 @@ Browser tests must assert both semantic events and this diagnostic bridge.
 
 ### 10.3 Browser scenario test
 
-Add Playwright (or the repository-standard browser automation if one exists by implementation time) for debug UI Lab only.
+Add Playwright (or the repository-standard browser automation if one exists by implementation time) for debug UI Lab
+only.
 
 For each canonical story/state:
 
@@ -726,7 +742,8 @@ clipping, accessibility, or product-state score is below 4.
 
 ### Reviewer independence
 
-The agent that authored the animation must not be the only reviewer. At least one separate visual-review model/process must inspect the evidence bundle.
+The agent that authored the animation must not be the only reviewer. At least one separate visual-review model/process
+must inspect the evidence bundle.
 
 For high-impact changes to the canonical silhouette or travel gait, require human approval as well as LLM approval.
 
@@ -835,7 +852,8 @@ AUTHOR
   -> merge only when all gates pass
 ```
 
-A failed gate returns to authoring. Do not patch over a visual defect with CSS unless the defect is layout outside the Rive character. Character geometry/motion defects are fixed in the Rive source.
+A failed gate returns to authoring. Do not patch over a visual defect with CSS unless the defect is layout outside the
+Rive character. Character geometry/motion defects are fixed in the Rive source.
 
 ### Defect classes
 
@@ -887,7 +905,8 @@ Keep changes reviewable:
 11. final visual verification and documentation
 ```
 
-Do not combine the initial `.riv` authoring, runtime integration, and removal of fallback behavior into one unreviewable commit.
+Do not combine the initial `.riv` authoring, runtime integration, and removal of fallback behavior into one unreviewable
+commit.
 
 ## 18. Definition of done
 
@@ -909,7 +928,8 @@ The Rive migration is complete only when all are true:
 - normal repository CI is green;
 - a human reviewer approves the canonical silhouette and travel gait.
 
-Until those gates are met, PR #285 may contain a production-capable **fallback guide experience**, but it must not claim that the final production Rive animation system is complete.
+Until those gates are met, PR #285 may contain a production-capable **fallback guide experience**, but it must not claim
+that the final production Rive animation system is complete.
 
 ## 19. External implementation notes
 
@@ -922,4 +942,5 @@ Current Rive guidance relevant to this plan:
 - runtime export of `.riv` files requires a Rive plan that supports runtime export;
 - continuously test animation on target devices and pause/offload graphics when offscreen or static.
 
-Re-check Rive runtime documentation and pin versions at implementation time rather than copying an unpinned CDN version from examples.
+Re-check Rive runtime documentation and pin versions at implementation time rather than copying an unpinned CDN version
+from examples.

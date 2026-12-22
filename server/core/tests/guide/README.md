@@ -2,7 +2,9 @@
 
 This directory is the executable verification boundary for the production mascot renderer.
 
-The product/application side can be developed and tested without Rive Editor by using the deterministic mock runtime. The **only external authoring deliverable** is the real `kubidm-guide.riv` plus its generated visual-review evidence and independent approvals.
+The product/application side can be developed and tested without Rive Editor by using the deterministic mock runtime.
+The **only external authoring deliverable** is the real `kubidm-guide.riv` plus its generated visual-review evidence and
+independent approvals.
 
 ## Prerequisites
 
@@ -30,7 +32,9 @@ pnpm test:guide
 pnpm test:guide:e2e
 ```
 
-The unit gate validates semantic/Data-Binding vocabulary, product template bindings, runtime-version drift, vendored runtime/license SHA-256 values, fallback image integrity, absence of pose SVGs/CSS character keyframes, and the local-only WASM configuration.
+The unit gate validates semantic/Data-Binding vocabulary, product template bindings, runtime-version drift, vendored
+runtime/license SHA-256 values, fallback image integrity, absence of pose SVGs/CSS character keyframes, and the
+local-only WASM configuration.
 
 The browser suite uses `?rive=mock` by default and verifies:
 
@@ -46,7 +50,9 @@ The browser suite uses `?rive=mock` by default and verifies:
 - local runtime/WASM/contract assets are served with expected MIME types; and
 - the Rive runtime's public WASM fallback URL is explicitly disabled.
 
-CI provisions a disposable normal-person account, creates a one-use credential reset token, sets a masked random password through the real credential UI, signs in through the real login UI, and performs the 20-cycle authenticated HTMX stress test. Credentials and reset tokens are masked and are not persisted as review artifacts.
+CI provisions a disposable normal-person account, creates a one-use credential reset token, sets a masked random
+password through the real credential UI, signs in through the real login UI, and performs the 20-cycle authenticated
+HTMX stress test. Credentials and reset tokens are masked and are not persisted as review artifacts.
 
 ## UI Lab mock modes
 
@@ -101,7 +107,9 @@ View Model:    GuideState
 
 and satisfy every property in `guide_rive_contract.json` through View Models/Data Binding.
 
-The Rive environment must **not** vendor or change the web runtime. Kubidm already pins and self-hosts `@rive-app/canvas-lite@2.39.1`; the authored binary must work against that exact runtime or the runtime upgrade must be a separate reviewed change.
+The Rive environment must **not** vendor or change the web runtime. Kubidm already pins and self-hosts
+`@rive-app/canvas-lite@2.39.1`; the authored binary must work against that exact runtime or the runtime upgrade must be
+a separate reviewed change.
 
 ## Real `.riv` contract and failure gates
 
@@ -121,7 +129,8 @@ The real-asset gates fail if:
 - the runtime makes an external HTTP(S) request; or
 - the server does not serve the local runtime/WASM/contract correctly.
 
-The normal PR browser workflow automatically detects a committed non-empty `kubidm-guide.riv` and enables the real-runtime browser, performance and full evidence gates in addition to the mock gates.
+The normal PR browser workflow automatically detects a committed non-empty `kubidm-guide.riv` and enables the
+real-runtime browser, performance and full evidence gates in addition to the mock gates.
 
 ## Performance and leak verification
 
@@ -151,7 +160,8 @@ console errors                    0
 external requests in real mode    0
 ```
 
-The harness writes `artifacts/guide-performance.json`. A later change may tighten these thresholds once the final `.riv` is measured on target hardware; they must not be relaxed simply to make a failing asset pass.
+The harness writes `artifacts/guide-performance.json`. A later change may tighten these thresholds once the final `.riv`
+is measured on target hardware; they must not be relaxed simply to make a failing asset pass.
 
 ## Generate visual-review evidence
 
@@ -200,7 +210,9 @@ Give an independent vision-capable agent:
 2. `visual_review_prompt.md`;
 3. the generated evidence directory.
 
-The reviewer returns JSON matching `visual_review.schema.json`. It must copy `manifest.commit` and `manifest.rivSha256` into `evidence_commit` and `riv_sha256`, identify the independent reviewer/process, and record the review time. This prevents a review result for an older binary/evidence set from being reused accidentally.
+The reviewer returns JSON matching `visual_review.schema.json`. It must copy `manifest.commit` and `manifest.rivSha256`
+into `evidence_commit` and `riv_sha256`, identify the independent reviewer/process, and record the review time. This
+prevents a review result for an older binary/evidence set from being reused accidentally.
 
 Validate it with:
 
@@ -217,7 +229,8 @@ The validator fails when:
 - any score is outside 0..5; or
 - **any production score is below 4**.
 
-The animation-authoring agent may not be the only visual reviewer. The canonical silhouette and travel gait additionally require human approval.
+The animation-authoring agent may not be the only visual reviewer. The canonical silhouette and travel gait additionally
+require human approval.
 
 ## Human silhouette and travel approval
 
@@ -240,11 +253,13 @@ Record the two mandatory high-impact approvals in a JSON file tied to the same e
 }
 ```
 
-Do not synthesize or pre-fill approval. The named reviewer must actually inspect the full production evidence, especially desktop/mobile canonical silhouette and both travel directions.
+Do not synthesize or pre-fill approval. The named reviewer must actually inspect the full production evidence,
+especially desktop/mobile canonical silhouette and both travel directions.
 
 ## Final release-readiness gate
 
-After the real asset passes the automated suite, full evidence has been generated, the independent visual review passes, and both human approvals exist, run:
+After the real asset passes the automated suite, full evidence has been generated, the independent visual review passes,
+and both human approvals exist, run:
 
 ```bash
 pnpm guide:release:validate \
@@ -264,7 +279,8 @@ This gate fails unless:
 - the independent visual review itself passes and references the same evidence commit and `.riv` SHA-256; and
 - human silhouette and travel approvals reference the same evidence commit and `.riv` SHA-256.
 
-A passing result is the machine-checkable release handoff. The PR must remain draft until this gate and normal repository CI are both green.
+A passing result is the machine-checkable release handoff. The PR must remain draft until this gate and normal
+repository CI are both green.
 
 ## Feedback loop
 
@@ -286,7 +302,8 @@ AUTHOR IN RIVE
   -> repeat affected gates
 ```
 
-Do not patch character geometry or bad gait with CSS. CSS is for page layout; Rive owns internal character geometry and full-motion animation.
+Do not patch character geometry or bad gait with CSS. CSS is for page layout; Rive owns internal character geometry and
+full-motion animation.
 
 ## Runtime vendoring
 
@@ -305,4 +322,5 @@ static/rive/LICENSE
 static/rive/VERSION.json
 ```
 
-`VERSION.json` records the exact package version, immutable upstream `gitHead`, license source, and SHA-256 values for JS/WASM/LICENSE. Runtime upgrades require normal code review plus the full Rive verification matrix.
+`VERSION.json` records the exact package version, immutable upstream `gitHead`, license source, and SHA-256 values for
+JS/WASM/LICENSE. Runtime upgrades require normal code review plus the full Rive verification matrix.

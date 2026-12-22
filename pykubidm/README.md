@@ -2,8 +2,8 @@
 
 A Python module for interacting with kubidm.
 
-Currently in very very very early beta, please [log an issue](https://github.com/pando85/kubidm/issues/new) for
-feature requests and bugs.
+Currently in very very very early beta, please [log an issue](https://github.com/pando85/kubidm/issues/new) for feature
+requests and bugs.
 
 ## Installation
 
@@ -14,15 +14,15 @@ python -m pip install kubidm
 ## Upstream Kanidm (pykanidm) compatibility
 
 Code written against upstream `pykanidm` 1.12.x works unchanged: the wheel also ships `kanidm` and
-`kanidm_openapi_client`, which are aliases of `kubidm` and `kubidm_openapi_client` (the very same module objects),
-and the upstream names (`KanidmClient`, `KanidmClientConfig`, `openapi_client_from_kanidm_client`) are kept.
-Because of this the `kubidm` distribution can't be installed alongside the upstream `kanidm` distribution.
+`kanidm_openapi_client`, which are aliases of `kubidm` and `kubidm_openapi_client` (the very same module objects), and
+the upstream names (`KanidmClient`, `KanidmClientConfig`, `openapi_client_from_kanidm_client`) are kept. Because of this
+the `kubidm` distribution can't be installed alongside the upstream `kanidm` distribution.
 
 Legacy configuration keeps working:
 
 - every `KUBIDM_*` environment variable falls back to its `KANIDM_*` name when unset (`KUBIDM_*` wins);
-- the default client config `/etc/kubidm/config` falls back to `/etc/kanidm/config`, the RADIUS module also
-  searches `/etc/kanidm/radius.toml` and `/data/kanidm`, and the token cache falls back to `~/.cache/kanidm_tokens`;
+- the default client config `/etc/kubidm/config` falls back to `/etc/kanidm/config`, the RADIUS module also searches
+  `/etc/kanidm/radius.toml` and `/data/kanidm`, and the token cache falls back to `~/.cache/kanidm_tokens`;
 - `X-KANIDM-AUTH-SESSION-ID` / `X-KANIDM-OPID` response headers are accepted when the `X-KUBIDM-*` ones are absent.
 
 The alias packages are generated: after adding or removing a `kubidm` module run `uv run python -m kubidm.compat`

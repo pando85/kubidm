@@ -249,6 +249,7 @@ doc/find: ## Find all markdown files for docs
 	@find . -type f  \
 		-not -path './target/*' \
 		-not -path './docs/*' \
+		-not -path './patches/*' \
 		-not -path '*/node_modules/*' \
 		-not -path '*/.venv/*' -not -path './vendor/*'\
 		-not -path '*/.*/*' \
@@ -256,11 +257,11 @@ doc/find: ## Find all markdown files for docs
 
 .PHONY: doc/format
 doc/format: ## Format docs and the Kubidm book
-	make doc/find | xargs deno fmt --check $(MARKDOWN_FORMAT_ARGS)
+	make --no-print-directory doc/find | xargs deno fmt --check $(MARKDOWN_FORMAT_ARGS)
 
 .PHONY: doc/format/fix
 doc/format/fix: ## Fix docs and the Kubidm book
-	make doc/find | xargs  deno fmt  $(MARKDOWN_FORMAT_ARGS)
+	make --no-print-directory doc/find | xargs  deno fmt  $(MARKDOWN_FORMAT_ARGS)
 
 .PHONY: book
 book: ## Build the Kubidm book
