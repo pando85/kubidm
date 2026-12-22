@@ -45,11 +45,11 @@ fn list_sentence(band: Band, people: usize) -> Band {
 
 pub(crate) async fn list(
     visit: Visit,
-    HxTarget(target): HxTarget,
+    swapped: HxTarget,
     Query(query): Query<ListQuery>,
 ) -> Result<Response, Response> {
     let results = Results::load(&visit, KIND, &query.q, query.page()).await?;
-    if target.as_deref() == Some(RESULTS) {
+    if swapped.0.as_deref() == Some(RESULTS) {
         return Ok(ResultsView { results }.into_response());
     }
     let navbar_ctx = visit.navbar(Page::People).await;
