@@ -309,7 +309,7 @@ async fn test_web_signin_tells_no_more_about_accounts(rsclient: &KubidmClient) {
         // The initials come from the username.
         known.push(
             page.text_for(username)
-                .replace("<span>I</span>", "<span>A</span>"),
+                .replace("<span>IA</span>", "<span>A</span>"),
         );
         let page = browser.post("/ui/login/pw", &[("password", "wrong")]).await;
         wrong_password.push(page.text_for(username));

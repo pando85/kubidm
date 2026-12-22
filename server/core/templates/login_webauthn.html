@@ -2,7 +2,7 @@
 
 (% block title %)(% if passkey %)Use your passkey(% else %)Use your security key(% endif %)(% endblock %)
 
-(% block logincontainer %)
+(% block scripts %)
 <script
 	src="/pkg/external/base64.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
 	async></script>
@@ -10,7 +10,9 @@
 	src="/pkg/pkhtml.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
 	defer></script>
 (% include "kit/signin_script.html" %)
+(% endblock %)
 
+(% block logincontainer %)
 /* signin.js shows the parts whose data-on names the state: ready, waiting, sending, dismissed or failed. */
 <div id="webauthn-state">
 	<p data-on="ready">

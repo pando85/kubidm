@@ -1685,6 +1685,13 @@ body:has(> .k-solo) {
 .k-form form > * + * {
   margin-top: 1.25rem;
 }
+/* nothing stands above the first field when only hidden ones come before it */
+.k-form form > :is(.d-none, [type="hidden"]) + .k-field {
+  margin-top: 0;
+}
+#webauthn-state p[data-on] {
+  padding-bottom: 1rem;
+}
 .k-form .btn-primary {
   width: 100%;
 }
