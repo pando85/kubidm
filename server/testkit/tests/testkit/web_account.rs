@@ -269,6 +269,7 @@ async fn test_web_account_changes_every_credential(rsclient: &KubidmClient) {
         )
         .await;
     changed.assert_has("<b>Not saved yet:</b> password and authenticator app.");
+    changed.assert_has("Saving signs you out wherever you signed in with your password.");
     changed.assert_has(r#"hx-swap-oob="innerHTML:.k-say""#);
 
     // Authenticator app: an empty name, a wrong code, an app that only does SHA1, a taken name.

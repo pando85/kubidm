@@ -74,33 +74,31 @@
         cleanAddress();
     }
 
-    // The words of the page in place of those of the browser.
+    // The words of the page in place of those of the browser: the element that data-invalid names.
+    function mark(field, invalid) {
+        const error = document.getElementById(field.dataset.invalid);
+        error.hidden = !invalid;
+        field.classList.toggle("is-invalid", invalid);
+        for (const [name, value] of [
+            ["aria-invalid", "true"],
+            ["aria-describedby", error.id],
+        ]) {
+            if (invalid) field.setAttribute(name, value);
+            else field.removeAttribute(name);
+        }
+    }
+
     function showInvalid(event) {
         const field = event.target;
         if (!field.dataset.invalid) return;
         event.preventDefault();
-        const id = `${field.id}-error`;
-        if (!document.getElementById(id)) {
-            const error = document.createElement("p");
-            error.className = "k-err";
-            error.id = id;
-            error.setAttribute("role", "alert");
-            error.textContent = field.dataset.invalid;
-            field.after(error);
-        }
-        field.classList.add("is-invalid");
-        field.setAttribute("aria-invalid", "true");
-        field.setAttribute("aria-describedby", id);
+        mark(field, true);
         if (field.form.querySelector(":invalid") === field) field.focus();
     }
 
     function clearInvalid(event) {
         const field = event.target;
-        if (!field.dataset?.invalid || !field.validity.valid) return;
-        document.getElementById(`${field.id}-error`)?.remove();
-        field.classList.remove("is-invalid");
-        field.removeAttribute("aria-invalid");
-        field.removeAttribute("aria-describedby");
+        if (field.dataset?.invalid && field.validity.valid) mark(field, false);
     }
 
     document.addEventListener("htmx:confirm", askFirst);

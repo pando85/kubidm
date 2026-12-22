@@ -130,7 +130,7 @@ jobs:
           admin_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account idm_admin; } 2>&1)"
           admin_password="$(printf '%s\n' "$admin_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
           if test -z "$admin_password"; then
-            echo "Unable to recover idm_admin " >&2
+            echo "Unable to recover idm_admin" >&2
             exit 1
           fi
           echo "::add-mask::$admin_password"

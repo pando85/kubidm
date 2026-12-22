@@ -37,7 +37,9 @@
 				<div><dt>Username</dt><dd><b>(( new_attrs.account_name ))</b><br><span class="k-muted">Before: (( person.name ))</span><br><span class="k-small">You sign in with the new one from now on.</span></dd></div>
 				(% endif %)
 				(% if !emails_are_same %)
+				(% if new_primary_mail != primary_mail %)
 				<div><dt>Primary email</dt><dd><b>(( new_primary_mail.as_deref().unwrap_or("None") ))</b><br><span class="k-muted">Before: (( primary_mail.as_deref().unwrap_or("None") ))</span></dd></div>
+				(% endif %)
 				<div><dt>Other emails</dt><dd>
 					(% for email in new_attrs.emails %)(% if !email.primary %)<div><b>(( email.value ))</b></div>(% endif %)(% endfor %)
 					(% if new_attrs.emails.len() < 2 %)<b>None</b><br>(% endif %)

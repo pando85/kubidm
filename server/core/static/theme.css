@@ -576,9 +576,14 @@ html:has(.k-savebar) {
 [data-bs-theme="dark"] .toast .btn-close {
   filter: none;
 }
-.toast.bg-body-tertiary {
-  color: var(--k-text);
-} /* the commit bar of the credentials page */
+.toast .btn-close {
+  padding: 0.5rem;
+}
+/* not on top of the buttons that save */
+html:has(.k-savebar) .toast-container {
+  top: 0;
+  bottom: auto !important;
+}
 .kubidm_logo {
   background: var(--k-plate);
   border-radius: var(--k-r2);
@@ -1925,7 +1930,8 @@ body:has(> .k-solo) {
     justify-self: start;
     margin-top: 0.125rem;
   }
-  .k-rows > li > .k-grow ~ .btn {
+  .k-rows > li > .k-grow ~ .btn,
+  .k-rows > li > .k-grow + form:last-child {
     grid-column: 3;
     grid-row: 1 / span 2;
     margin-block: -0.25rem;
@@ -1944,8 +1950,11 @@ body:has(> .k-solo) {
   .k-savebar .k-actions {
     flex: 1 1 auto;
   }
-  .k-savebar .btn {
+  .k-savebar :is(.btn, form) {
     flex: 1 1 auto;
+  }
+  .k-savebar form > .btn {
+    width: 100%;
   }
   .k-find {
     max-width: none;

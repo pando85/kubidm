@@ -5,7 +5,8 @@
 	<div class="k-grow">
 		<div class="k-field">
 			<label class="form-label" for="email-((index))">New address</label>
-			<input type="email" class="form-control" id="email-((index))" name="emails[]" autocomplete="email" data-invalid="An email address needs an @ sign, like name@example.com." autofocus required />
+			<input type="email" class="form-control" id="email-((index))" name="emails[]" autocomplete="email" data-invalid="email-((index))-error" autofocus required />
+			<p class="k-err" id="email-((index))-error" role="alert" hidden>(% include "kit/icons/alert.html" %)<span>An email address needs an @ sign, like name@example.com.</span></p>
 		</div>
 		<div class="form-check mt-2 mb-0">
 			<input class="form-check-input" type="radio" name="primary_email_index" id="email-primary-((index))" value="((index))"(% if primary %) checked(% endif %) />

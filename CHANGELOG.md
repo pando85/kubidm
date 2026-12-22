@@ -170,8 +170,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Web interface: new pages for credentials, profile, "Add a device" and Wi-Fi, for reset links, and for account recovery
   and sign-up. The credentials page says how you can sign in, and names the changes that are not saved. Every removal
   asks first, and says so when it is the last way to sign in. After 13 minutes the page warns that unsaved changes are
-  lost after 15, and when the time is up it says that they are gone. The UNIX password can now be changed there without
-  removing it first. Saving leads back to the credentials and no longer to the profile
+  lost after 15, and when the time is up it says that they are gone. As before, saving a change of the password or of
+  the authenticator apps signs out the sessions that began with them, and the page now says so first. The UNIX password
+  can now be changed there without removing it first. Saving leads back to the credentials and no longer to the profile
 - Web interface: when the server answers a button with an error, or not at all, a message says so, with an ID for
   support. Before, nothing happened on most pages
 - Uploaded images, of the domain and of OAuth2 applications, are served with a sandbox content security policy
