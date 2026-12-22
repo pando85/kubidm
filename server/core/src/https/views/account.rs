@@ -82,6 +82,11 @@ impl Editor {
         if let Some(needed) = self.needed() {
             let band = match needed {
                 Needed::Support => band.text("Your credentials ").strong("cannot be saved"),
+                // A passkey beside a password without codes would not be enough.
+                Needed::Passkey if self.lacks_only_codes() => band
+                    .text("Add an ")
+                    .strong("authenticator app")
+                    .text(" before you save"),
                 Needed::Passkey => band
                     .text("Add a ")
                     .strong("passkey")
@@ -118,6 +123,15 @@ impl Editor {
             // The server does not say what it holds for credentials that this person may not edit.
             (false, None) => band.text("Your ").strong("credentials"),
         }
+    }
+
+    /// Would the password be allowed with an authenticator app?
+    fn lacks_only_codes(&self) -> bool {
+        self.status.warnings.contains(&CURegWarning::MfaRequired)
+            && matches!(
+                self.status.primary.as_ref().map(|cred| &cred.type_),
+                Some(CredentialDetailType::Password)
+            )
     }
 
     fn passkeys_count(&self) -> usize {
@@ -590,7 +604,7 @@ mod tests {
                 primary(CredentialDetailType::Password),
                 CUCredState::Modifiable,
                 "Add an authenticator app, or delete the password and add a passkey.",
-                "Add a passkey before you save",
+                "Add an authenticator app before you save",
             ),
             (
                 CURegWarning::MfaRequired,

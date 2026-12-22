@@ -13,7 +13,6 @@ export default defineConfig({
     use: {
         ...devices["Desktop Chrome"],
         baseURL: process.env.KUBIDM_UI_BASE_URL || "https://localhost:8443",
-        launchOptions: { executablePath: process.env.KUBIDM_E2E_CHROMIUM || undefined },
         ignoreHTTPSErrors: true,
         trace: "retain-on-failure",
         screenshot: "only-on-failure",

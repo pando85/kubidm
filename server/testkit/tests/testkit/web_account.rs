@@ -446,7 +446,7 @@ async fn test_web_account_policy_and_locked_sessions(rsclient: &KubidmClient) {
         .await
         .expect("Failed to set the policy");
     let page = browser.get("/ui/update_credentials").await;
-    page.assert_has("Add a <b>passkey</b> before you save");
+    page.assert_has("Add an <b>authenticator app</b> before you save");
     page.assert_has("Your organisation does not allow a password alone.");
     page.assert_has("Add an authenticator app, or delete the password and add a passkey.");
 
