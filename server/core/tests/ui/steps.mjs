@@ -34,6 +34,16 @@ async function confirm(page, password, secret) {
     await done;
 }
 
+/**
+ * Wait for `field`, which htmx puts on the page, and until it works. htmx shows new content and
+ * connects it to its events 20 ms later. A person can't type that fast, but a test can, and then the
+ * server is never asked. The class is gone in the same moment.
+ */
+export async function ready(field) {
+    await expect(field).toBeVisible();
+    await expect(field.page().locator(".htmx-added")).toHaveCount(0);
+}
+
 export async function signIn(page, username, password, secret) {
     await page.goto("/ui/login");
     await page.locator("#username").fill(username);
