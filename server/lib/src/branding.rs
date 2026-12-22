@@ -1,7 +1,7 @@
 //! Kubidm: branding settings of the web UI, stored on the domain entry.
 //!
 //! The upstream `domain_display_name` and `image` attributes keep their meaning and hold
-//! the product name and the logo. The fork adds the attributes of [`schema_attributes`]
+//! the product name and the logo. The fork adds the attributes of `schema_attributes`
 //! for what upstream has no setting for.
 //!
 //! The settings are optional. What an unset one falls back to (the `[branding]` section of
