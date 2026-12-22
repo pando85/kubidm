@@ -3797,6 +3797,100 @@ mod tests {
         // Done!!! We quwued an email to send.
     }
 
+    /// Kubidm: which default groups let their members read a queued credential reset mail. It
+    /// holds a valid reset link, so approvals count them as controlling the account, see
+    /// `server::approval::independence`.
+    #[idm_test]
+    async fn credential_update_mail_readers(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+    ) {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        let person = |uuid: Uuid, name: &str| -> EntryInitNew {
+            entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Account.to_value()),
+                (Attribute::Class, EntryClass::Person.to_value()),
+                (Attribute::Name, Value::new_iname(name)),
+                (Attribute::DisplayName, Value::new_utf8s(name)),
+                (Attribute::Uuid, Value::Uuid(uuid))
+            )
+        };
+        let mut target = person(TESTPERSON_UUID, TESTPERSON_NAME);
+        target.set_ava_set(
+            &Attribute::Mail,
+            ValueSetEmailAddress::new("testperson@example.com".into()),
+        );
+        let qs = &mut idms_prox_write.qs_write;
+        qs.internal_create(vec![target])
+            .expect("failed to create the person");
+        let ident = qs
+            .impersonate_uuid_as_readwrite_identity(UUID_IDM_ADMIN)
+            .expect("Failed to retrieve identity");
+        let mail = idms_prox_write
+            .init_credential_update_intent_send(
+                InitCredentialUpdateIntentSendEvent {
+                    ident,
+                    target: TESTPERSON_UUID,
+                    max_ttl: None,
+                    email: None,
+                },
+                ct,
+            )
+            .expect("failed to send the reset");
+
+        let qs = &mut idms_prox_write.qs_write;
+        let account = qs.internal_search_uuid(TESTPERSON_UUID).unwrap();
+        let intents = account
+            .get_ava_as_intenttokens(Attribute::CredentialUpdateIntentToken)
+            .expect("no reset link");
+        let groups = qs
+            .internal_search(filter!(f_and!([
+                f_eq(Attribute::Class, EntryClass::Builtin.into()),
+                f_eq(Attribute::Class, EntryClass::Group.into())
+            ])))
+            .unwrap();
+        let mut readers = Vec::new();
+        for group in groups {
+            if group.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into()) {
+                continue;
+            }
+            let name = group.get_ava_single_iname(Attribute::Name).unwrap();
+            let member = Uuid::new_v4();
+            qs.internal_create(vec![person(member, &format!("in_{name}"))])
+                .expect("failed to create the member");
+            qs.internal_modify_uuid(
+                group.get_uuid(),
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(member)),
+            )
+            .expect("failed to add the member");
+            let ident = qs.impersonate_uuid_as_readwrite_identity(member).unwrap();
+            let filter = filter!(f_eq(Attribute::Class, EntryClass::OutboundMessage.into()))
+                .validate(qs.get_schema())
+                .unwrap();
+            let event = SearchEvent::new_impersonate(&ident, filter.clone(), filter);
+            let found = qs.search_ext(&event).unwrap();
+            let content = found
+                .iter()
+                .find(|entry| entry.get_uuid() == mail)
+                .and_then(|entry| entry.get_ava_set(Attribute::MessageTemplate))
+                .and_then(|vs| vs.as_message());
+            if let Some(OutboundMessage::CredentialResetV1 { intent_id, .. }) = content {
+                assert!(matches!(
+                    intents.get(intent_id),
+                    Some(crate::value::IntentTokenState::Valid { .. })
+                ));
+                readers.push(name.to_string());
+            }
+        }
+        readers.sort();
+        assert_eq!(
+            readers,
+            ["idm_admins", "idm_message_admins", "idm_message_senders"]
+        );
+    }
+
     #[idm_test]
     async fn account_recovery_basic(idms: &IdmServer, _idms_delayed: &mut IdmServerDelayed) {
         let ct = Duration::from_secs(TEST_CURRENT_TIME);

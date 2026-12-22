@@ -1,8 +1,10 @@
 //! Approvers must be independent of the requester, see `approval::independence`.
+use super::super::super::independence::conflicting_approvers;
 use super::super::super::{approval_request_resolve, StoredApprovalDecision};
 use super::*;
 use crate::server::access::Access;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 const OTHER_NAME: &str = "jit_other_group";
 
@@ -663,24 +665,244 @@ async fn test_jit_approver_creates_persons_by_sync(server: &QueryServer) {
     }
 }
 
+/// A custom profile that lets `receiver` read the mails in `scope`.
+fn mail_read_profile(txn: &mut Txn<'_>, name: &str, receiver: Uuid, scope: &str) {
+    txn.internal_create(vec![entry_init!(
+        (Attribute::Class, EntryClass::Object.to_value()),
+        (
+            Attribute::Class,
+            EntryClass::AccessControlProfile.to_value()
+        ),
+        (Attribute::Class, EntryClass::AccessControlSearch.to_value()),
+        (
+            Attribute::Class,
+            EntryClass::AccessControlReceiverGroup.to_value()
+        ),
+        (
+            Attribute::Class,
+            EntryClass::AccessControlTargetScope.to_value()
+        ),
+        (Attribute::Name, Value::new_iname(name)),
+        (Attribute::AcpReceiverGroup, Value::ReferN(receiver)),
+        (
+            Attribute::AcpTargetScope,
+            Value::new_json_filter_s(scope).expect("filter")
+        ),
+        (
+            Attribute::AcpSearchAttr,
+            Value::new_iutf8n(Attribute::MessageTemplate.as_str())
+        )
+    )])
+    .expect("profile");
+}
+
+fn set_mail(txn: &mut Txn<'_>, account: Uuid, address: &str) {
+    txn.internal_modify_uuid(
+        account,
+        &ModifyList::new_purge_and_set(
+            Attribute::Mail,
+            Value::new_email_address_primary_s(address).expect("address"),
+        ),
+    )
+    .expect("set the address");
+}
+
+/// The server mails credential reset links, so reading its mails counts, through the default
+/// groups as well as through custom profiles.
+#[qs_test]
+async fn test_jit_approver_reads_mail(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let mut txn = server.write(ct).await.unwrap();
+    let f = setup(&mut txn, ApprovalPattern::AnyOne);
+    let all = group(&mut txn, "jit_mail_all", f.manager, None);
+    let sent = group(&mut txn, "jit_mail_sent", f.manager, None);
+    let some = group(&mut txn, "jit_mail_some", f.manager, None);
+    for (name, receiver, scope) in [
+        ("jit_acp_all", all, r#"{"eq":["class","outbound_message"]}"#),
+        ("jit_acp_sent", sent, r#"{"pres":"sent_at"}"#),
+        (
+            "jit_acp_some",
+            some,
+            r#"{"eq":["mail_destination","requester@example.com"]}"#,
+        ),
+    ] {
+        mail_read_profile(&mut txn, name, receiver, scope);
+    }
+    set_mail(&mut txn, f.outsider, "outsider@example.com");
+    txn.commit().expect("commit");
+
+    for (role, route) in [
+        (UUID_IDM_MESSAGE_ADMINS, "message admins"),
+        (UUID_IDM_MESSAGE_SENDERS, "message senders"),
+        (all, "custom profile"),
+        (sent, "custom profile, sent mails"),
+    ] {
+        let mut txn = server.write(ct).await.unwrap();
+        add_member(&mut txn, role, f.approver_a);
+        assert_only_b_decides(&mut txn, &f, ct, route);
+    }
+
+    // The mails of others tell nothing about the requester, their own do.
+    let mut txn = server.write(ct).await.unwrap();
+    add_member(&mut txn, some, f.approver_a);
+    let request = request_as(&mut txn, f.outsider, &ask(GROUP_NAME, 60), ct)
+        .unwrap()
+        .uuid;
+    approve(&mut txn, f.approver_a, request, ct).expect("independent");
+    set_mail(&mut txn, f.requester, "requester@example.com");
+    assert_only_b_decides(&mut txn, &f, ct, "custom profile, one address");
+    drop(txn);
+
+    // So do those of an account that controls the requester.
+    let mut txn = server.write(ct).await.unwrap();
+    add_member(&mut txn, some, f.approver_a);
+    set_mail(&mut txn, f.manager, "requester@example.com");
+    add_member(&mut txn, UUID_IDM_SERVICE_DESK, f.manager);
+    assert_only_b_decides(&mut txn, &f, ct, "custom profile, mail of a helper");
+    drop(txn);
+
+    // Or those of one who reads the mails of the requester.
+    let mut txn = server.write(ct).await.unwrap();
+    let own = group(&mut txn, "jit_mail_own", f.manager, None);
+    mail_read_profile(
+        &mut txn,
+        "jit_acp_own",
+        own,
+        r#"{"eq":["mail_destination","own@example.com"]}"#,
+    );
+    add_member(&mut txn, own, f.manager);
+    add_member(&mut txn, some, f.approver_a);
+    set_mail(&mut txn, f.requester, "own@example.com");
+    set_mail(&mut txn, f.manager, "requester@example.com");
+    // Profiles apply from the next transaction on.
+    txn.reload().expect("reload");
+    assert_only_b_decides(&mut txn, &f, ct, "custom profile, mail of a reader");
+    drop(txn);
+
+    // A requester who reads the mails of the approvers has nobody to decide.
+    let mut txn = server.write(ct).await.unwrap();
+    add_member(&mut txn, UUID_IDM_MESSAGE_SENDERS, f.requester);
+    assert_eq!(
+        request_as(&mut txn, f.requester, &ask(GROUP_NAME, 60), ct).err(),
+        Some(OperationError::AP0001ApprovalQuorumUnreachable)
+    );
+}
+
+/// Controlling an account or a group that reads the mails counts as well.
+#[qs_test]
+async fn test_jit_approver_controls_mail_reader(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let mut txn = server.write(ct).await.unwrap();
+    let f = setup(&mut txn, ApprovalPattern::AnyOne);
+    let owned = service_account(&mut txn, "jit_owned", f.approver_a);
+    let team = group(&mut txn, "jit_team", f.approver_a, None);
+    let sync = sync_account(&mut txn, "jit_sync");
+    let synced = person(&mut txn, "jit_synced");
+    txn.internal_modify_uuid(
+        synced,
+        &ModifyList::new_list(vec![
+            Modify::Present(Attribute::Class, EntryClass::SyncObject.to_value()),
+            Modify::Present(Attribute::SyncParentUuid, Value::Refer(sync)),
+        ]),
+    )
+    .expect("synced");
+    txn.commit().expect("commit");
+
+    for (member, route) in [(owned, "owned reader"), (team, "owned group of readers")] {
+        let mut txn = server.write(ct).await.unwrap();
+        add_member(&mut txn, UUID_IDM_MESSAGE_SENDERS, member);
+        assert_only_b_decides(&mut txn, &f, ct, route);
+    }
+
+    // Domain admins issue the token of the sync account that a reader comes from. For a
+    // permanent membership no other sync account matters.
+    let mut txn = server.write(ct).await.unwrap();
+    add_member(&mut txn, UUID_DOMAIN_ADMINS, f.approver_a);
+    let permanent = ApprovalOperationType::GroupMembershipHighPrivilege;
+    let approvers = BTreeSet::from([f.approver_a, f.approver_b]);
+    let parties = BTreeSet::from([f.requester]);
+    assert_eq!(
+        conflicting_approvers(&mut txn, &approvers, &parties, &permanent, odt(ct)),
+        Ok(BTreeSet::new())
+    );
+    add_member(&mut txn, UUID_IDM_MESSAGE_SENDERS, synced);
+    assert_eq!(
+        conflicting_approvers(&mut txn, &approvers, &parties, &permanent, odt(ct)),
+        Ok(BTreeSet::from([f.approver_a]))
+    );
+}
+
+/// The mail sender, set up as in the guide, rules out nobody who was independent without it.
+/// Access control admins, and so system admins, may choose its entry manager.
+#[qs_test]
+async fn test_jit_mail_sender_leaves_approvers(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let mut txn = server.write(ct).await.unwrap();
+    let f = setup(&mut txn, ApprovalPattern::AnyOne);
+    let mut members = BTreeMap::new();
+    for group in default_high_privilege_groups(&mut txn) {
+        let name = group.get_ava_single_iname(Attribute::Name).unwrap();
+        let member = person(&mut txn, &format!("jit_in_{name}"));
+        add_member(&mut txn, group.get_uuid(), member);
+        members.insert(member, name.to_string());
+    }
+    let approvers = members.keys().copied().collect();
+    let parties = BTreeSet::from([f.requester]);
+    let conflicts = |txn: &mut Txn<'_>| {
+        [
+            ApprovalOperationType::GroupMembershipHighPrivilege,
+            ApprovalOperationType::GroupMembershipJustInTime,
+        ]
+        .map(|operation| {
+            conflicting_approvers(txn, &approvers, &parties, &operation, odt(ct))
+                .unwrap()
+                .iter()
+                .map(|member| members[member].clone())
+                .collect::<BTreeSet<_>>()
+        })
+    };
+    let before = conflicts(&mut txn);
+    let sender = service_account(&mut txn, "mail_sender", UUID_IDM_ADMINS);
+    add_member(&mut txn, UUID_IDM_MESSAGE_SENDERS, sender);
+    assert_eq!(conflicts(&mut txn), before);
+
+    // Nor do the requests of these administrators lose every approver.
+    let admin = txn.name_to_uuid("jit_in_system_admins").unwrap();
+    let request = request_as(&mut txn, admin, &ask(GROUP_NAME, 60), ct)
+        .expect("approvers")
+        .uuid;
+    approve(&mut txn, f.approver_a, request, ct).expect("independent");
+
+    // Once the account does more than read mail they are not independent.
+    add_member(&mut txn, UUID_IDM_ACCESS_CONTROL_ADMINS, f.approver_a);
+    let request = request_as(&mut txn, f.outsider, &ask(GROUP_NAME, 60), ct)
+        .unwrap()
+        .uuid;
+    approve(&mut txn, f.approver_a, request, ct).expect("independent");
+    add_member(&mut txn, UUID_IDM_SERVICE_DESK, sender);
+    assert_only_b_decides(&mut txn, &f, ct, "mail sender in the help desk");
+}
+
+fn default_high_privilege_groups(txn: &mut Txn<'_>) -> Vec<Arc<EntrySealedCommitted>> {
+    txn.internal_search(filter!(f_and!([
+        f_eq(Attribute::Class, EntryClass::Builtin.into()),
+        f_eq(Attribute::Class, EntryClass::Group.into()),
+        f_eq(
+            Attribute::MemberOf,
+            PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE)
+        )
+    ])))
+    .unwrap()
+}
+
 /// Which default groups leave their members able to approve requests of ordinary persons.
 /// The guide lists them.
 #[qs_test]
 async fn test_jit_default_groups_that_can_approve(server: &QueryServer) {
     let ct = duration_from_epoch_now();
     let mut txn = server.write(ct).await.unwrap();
-    let groups = txn
-        .internal_search(filter!(f_and!([
-            f_eq(Attribute::Class, EntryClass::Builtin.into()),
-            f_eq(Attribute::Class, EntryClass::Group.into()),
-            f_eq(
-                Attribute::MemberOf,
-                PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE)
-            )
-        ])))
-        .unwrap();
     let mut can_not = Vec::new();
-    for group in groups {
+    for group in default_high_privilege_groups(&mut txn) {
         let name = group.get_ava_single_iname(Attribute::Name).unwrap();
         let member = person(&mut txn, &format!("jit_in_{name}"));
         add_member(&mut txn, group.get_uuid(), member);
@@ -699,6 +921,8 @@ async fn test_jit_default_groups_that_can_approve(server: &QueryServer) {
         [
             "domain_admins",
             "idm_admins",
+            "idm_message_admins",
+            "idm_message_senders",
             "idm_oauth2_account_admins",
             "idm_people_admins",
             "idm_people_on_boarding",

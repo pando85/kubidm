@@ -625,7 +625,7 @@ pub(super) fn jit_policy_warnings<'a, T: QueryServerTransactionPrivate<'a>>(
     let required = approval_required_decisions(policy.pattern, policy.approvers.len());
     if fillable < required as usize {
         warnings.push(format!(
-            "too few approvers can decide on just-in-time requests: {required} needed, {fillable} available. Whoever may create persons, also through a sync account, or change their credentials can not, which includes the members of idm_admins, idm_people_admins, idm_service_desk, domain_admins and system_admins. Name a high privilege person without administration roles"
+            "too few approvers can decide on just-in-time requests: {required} needed, {fillable} available. Whoever may create persons, also through a sync account, change their credentials or read the mails that the server sends them can not, which includes the members of idm_admins, idm_people_admins, idm_service_desk, idm_message_admins, idm_message_senders, domain_admins and system_admins. Name a high privilege person without administration roles"
         ));
     }
     Ok(warnings)

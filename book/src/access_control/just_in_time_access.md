@@ -123,6 +123,8 @@ independent of the requester. Someone can not approve, reject or see a request a
   issue a token for one, as `domain_admins` may: a sync account creates persons;
 - they may change the credentials of the requester, their mail address (recovery links are sent to it) or their entry
   manager, as `idm_service_desk`, a delegated help desk or the entry manager of the account may;
+- they may read the mails that the server queues for the requester, as `idm_message_admins` and `idm_message_senders`
+  may: credential reset links are among them;
 - the requester may do the same to them.
 
 This follows from the access they really have, also through custom access control profiles. It is followed for one step:
@@ -140,9 +142,10 @@ Independence is checked again when they decide, and for every earlier approval w
 built-in high privilege group.
 
 Members of these default groups can not approve requests of ordinary people, because they administer accounts or
-synchronisation: `idm_admins`, `idm_people_admins`, `idm_people_on_boarding`, `idm_service_desk`,
-`idm_oauth2_account_admins`, `idm_unix_admins`, `idm_radius_service_admins`, `domain_admins` and `system_admins`. Note
-that `idm_admins` and `system_admins` are the usual homes of administrators.
+synchronisation, or read the mails of the server: `idm_admins`, `idm_people_admins`, `idm_people_on_boarding`,
+`idm_service_desk`, `idm_oauth2_account_admins`, `idm_unix_admins`, `idm_radius_service_admins`, `idm_message_admins`,
+`idm_message_senders`, `domain_admins` and `system_admins`. Note that `idm_admins` and `system_admins` are the usual
+homes of administrators.
 
 Some other default groups are no good choice either. Their members are refused only in some cases, or not at all:
 
@@ -150,9 +153,8 @@ Some other default groups are no good choice either. Their members are refused o
   desk, because they can join it;
 - `idm_access_control_admins`: once a service account of your own is in a group that administers people, such as
   `idm_people_admins`, because they can set its entry manager. This does not apply to the built-in `admin` and
-  `idm_admin`. They also administer the access controls, which the server does not count against them.
-- `idm_message_admins` and `idm_message_senders`: they can read the mails that the server sends, such as credential
-  reset links. The server does not count this against them, so do not name them.
+  `idm_admin`. They also administer the access controls, and may choose the entry manager of the
+  [mail sender](../email_setup.md) account. The server does not count these two against them, so do not name them.
 
 When too few approvers can decide, creating or enabling the policy prints a warning, and so do
 `kubidm system approval policy get` and `list`.

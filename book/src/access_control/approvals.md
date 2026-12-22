@@ -42,13 +42,14 @@ kubidm system approval policy delete high_priv_grants
   Another approver must decide, and decisions by a party that reach the server anyway (for example through replication)
   are ignored.
 - An approver who controls the account of a party can't decide either: one who is its entry manager (directly or through
-  a group), who may write its credentials, SSH keys, mail address or entry manager, or who may issue a token for the
-  sync account it comes from. This is followed for one step: an approver who controls an account that controls the
-  party, or who may change the members of a group that does, or who may issue a token for the sync account that such an
-  account or group comes from, can't decide either. It follows from the access an approver has, not from particular
-  groups, and access through a just-in-time or time-bounded membership still counts for 7 days after it ended. It is
-  checked when the request is created, when the approver decides and when the approval is used, so an approval stops
-  counting if its approver gains such access.
+  a group), who may write its credentials, SSH keys, mail address or entry manager, who may read the mails that the
+  server queues for it (credential reset links are among them), or who may issue a token for the sync account it comes
+  from. This is followed for one step: an approver who controls an account that controls the party, or who may change
+  the members of a group that does, or who may issue a token for the sync account that such an account or group comes
+  from, can't decide either. It follows from the access an approver has, not from particular groups, and access through
+  a just-in-time or time-bounded membership still counts for 7 days after it ended. It is checked when the request is
+  created, when the approver decides and when the approval is used, so an approval stops counting if its approver gains
+  such access.
 - Who can approve a request is settled when it is created. An approver who controlled a party then, or who was not an
   approver yet, can't decide on that request later. After adding someone to a group of approvers, file the request
   again.
@@ -59,6 +60,7 @@ makes, or that add it:
 | Group                                                                     | Accounts                                                              |
 | ------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `idm_admins`, `idm_unix_admins`, `idm_radius_service_admins`              | all people and service accounts                                       |
+| `idm_message_admins`, `idm_message_senders`                               | all people and service accounts, whose mails they can read            |
 | `idm_people_admins`                                                       | all people                                                            |
 | `idm_service_desk`, `idm_people_on_boarding`, `idm_oauth2_account_admins` | people who are not high privilege                                     |
 | `idm_service_account_admins`                                              | service accounts that are not high privilege                          |
@@ -67,7 +69,10 @@ makes, or that add it:
 
 By the one step, an approver who can change the members of one of these groups, or who controls a member of it, is
 refused too. For example, `idm_access_control_admins` control the service accounts of your own that you add to
-`idm_people_admins`, but not the built-in `idm_admin`.
+`idm_people_admins`, but not the built-in `idm_admin`. One case is left out: being able to choose the entry manager of
+an account that only reads mails, such as the [mail sender](../email_setup.md), does not count. Otherwise setting up
+mail would rule out every member of `idm_access_control_admins` and `system_admins`. Do not name them as approvers if
+this matters to you.
 
 Name approvers who do not administer accounts, see [Naming independent approvers](#naming-independent-approvers).
 
