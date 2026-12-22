@@ -19,6 +19,7 @@ mod attrunique;
 mod base;
 mod cred_import;
 mod default_values;
+mod delegation_guard;
 mod domain;
 pub(crate) mod dyngroup;
 mod dyngroup_admin;
@@ -357,7 +358,8 @@ impl Plugins {
         refint::ReferentialIntegrity::post_modify(qs, pre_cand, cand, me)?;
         spn::Spn::post_modify(qs, pre_cand, cand, me)?;
         memberof::MemberOf::post_modify(qs, pre_cand, cand, me)?;
-        dyngroup_admin::DynGroupAdmin::post_modify(qs, pre_cand, cand, me)
+        dyngroup_admin::DynGroupAdmin::post_modify(qs, pre_cand, cand, me)?;
+        delegation_guard::DelegationGuard::post_modify(qs, pre_cand, cand, me)
     }
 
     #[instrument(level = "debug", name = "plugins::run_pre_batch_modify", skip_all)]
@@ -402,7 +404,8 @@ impl Plugins {
         refint::ReferentialIntegrity::post_batch_modify(qs, pre_cand, cand, me)?;
         spn::Spn::post_batch_modify(qs, pre_cand, cand, me)?;
         memberof::MemberOf::post_batch_modify(qs, pre_cand, cand, me)?;
-        dyngroup_admin::DynGroupAdmin::post_batch_modify(qs, pre_cand, cand, me)
+        dyngroup_admin::DynGroupAdmin::post_batch_modify(qs, pre_cand, cand, me)?;
+        delegation_guard::DelegationGuard::post_batch_modify(qs, pre_cand, cand, me)
     }
 
     #[instrument(level = "debug", name = "plugins::run_build_memorials", skip_all)]

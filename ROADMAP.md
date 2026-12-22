@@ -26,7 +26,8 @@ storage series.
 
 In progress, in parallel:
 
-- Delegated administration follow-ups ([#521](https://github.com/pando85/kubidm/issues/521)).
+- Delegated administration follow-ups ([#521](https://github.com/pando85/kubidm/issues/521)): finished by
+  [#711](https://github.com/pando85/kubidm/pull/711).
 - Phase 3 remainder: just-in-time privileged access and access reviews.
 - Branding settings, the backend prerequisite of UI roadmap U1.
 - The operations backlog.

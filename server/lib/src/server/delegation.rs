@@ -52,9 +52,24 @@
 //! The entry manager of a group changes its members (`idm_acp_group_entry_manager`), so
 //! it could add anyone to the scope, or to the receivers. A grant is refused when the
 //! receiver group, the scope group or a group nested in either has an entry manager that
-//! is not high privilege, and such an entry manager added later is reported as drift. The
-//! members of a dynamic group follow its filter, so a dynamic receiver, scope or group
-//! nested in them is refused too.
+//! is not high privilege. The members of a dynamic group follow its filter, so a dynamic
+//! receiver, scope or group nested in them is refused too.
+//!
+//! The same is enforced after the grant: a write that gives one of these groups such an
+//! entry manager, makes it dynamic, or nests such a group into it (permanently, with a
+//! time-bounded grant, or by reviving it) is refused (`delegation_refuse_unsafe`, run by
+//! `plugins::delegation_guard`). Only what a write adds is checked, so a delegation that
+//! already drifted never blocks unrelated changes, nor repairing it in steps.
+//!
+//! What can not, or must not, be refused is reported as drift instead:
+//!
+//! - replicated changes: each was valid where it was made, and refusing them would block
+//!   replication. So a grant on one replica and an unsafe change on another both apply;
+//! - internal writes: migrations, and a SCIM sync, which would stop as a whole;
+//! - an entry manager that stops being high privilege: taking away privileges must always
+//!   be possible;
+//! - a change of a group whose own time-bounded membership has not started yet, once it
+//!   starts: granting a delegation, and nesting, do check such groups.
 //!
 //! # Creating entries
 //!
@@ -99,7 +114,7 @@ use crate::server::access::profiles::{
     delegated_receivers, AccessControlDelete, AccessControlModify, AccessControlSearch,
 };
 use kubidm_proto::v1::{DelegationGrant, DelegationGroup};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// A built-in delegation template: what a delegation grants to its receivers over the
@@ -348,6 +363,49 @@ fn delegation_group_and_nested<'a, T: QueryServerTransactionPrivate<'a>>(
     Ok(groups)
 }
 
+/// [`delegation_group_and_nested`], and the groups that will be nested in `group` once the
+/// time-bounded grants that have not started yet do, which `memberof` does not hold.
+fn delegation_group_and_nested_pending(
+    qs: &mut QueryServerWriteTransaction<'_>,
+    group: &Arc<EntrySealedCommitted>,
+) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
+    let now = qs.get_curtime_odt();
+    let mut found: BTreeMap<Uuid, Arc<EntrySealedCommitted>> = BTreeMap::new();
+    let mut todo = delegation_group_and_nested(qs, group)?;
+    while let Some(group) = todo.pop() {
+        if found.contains_key(&group.get_uuid()) {
+            continue;
+        }
+        let pending: Vec<Uuid> = group
+            .get_ava_as_time_bounded_member(Attribute::TimeBoundedMemberAttr)
+            .into_iter()
+            .flatten()
+            .filter(|(_, grant)| grant.valid_until > now && !grant.is_valid_at(now))
+            .map(|(uuid, _)| *uuid)
+            .collect();
+        found.insert(group.get_uuid(), group);
+        for uuid in pending {
+            if let Some(member) = delegation_live_group(qs, uuid)? {
+                todo.extend(delegation_group_and_nested(qs, &member)?);
+            }
+        }
+    }
+    Ok(found.into_values().collect())
+}
+
+/// The entry `uuid`, if it is a live group.
+fn delegation_live_group(
+    qs: &mut QueryServerWriteTransaction<'_>,
+    uuid: Uuid,
+) -> Result<Option<Arc<EntrySealedCommitted>>, OperationError> {
+    match qs.internal_search_uuid(uuid) {
+        Ok(entry) => Ok(Some(entry)
+            .filter(|entry| entry.attribute_equality(Attribute::Class, &EntryClass::Group.into()))),
+        Err(OperationError::NoMatchingEntries) => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
 /// The `(group, manager)` pairs of `groups` whose `entry_managed_by` is not high
 /// privilege (or no longer exists). Such a manager changes the members of the group (see
 /// `idm_acp_group_entry_manager`), so it could pull anyone into a delegation's scope or
@@ -376,6 +434,110 @@ fn delegation_unsafe_entry_managers<'a, T: QueryServerTransactionPrivate<'a>>(
         }
     }
     Ok(unsafe_managers)
+}
+
+/// What a write adds to groups that could make a delegation unsafe, see
+/// [`delegation_refuse_unsafe`].
+#[derive(Debug, Default)]
+pub(crate) struct DelegationGroupChanges {
+    /// The groups given another entry manager.
+    pub(crate) managed: BTreeSet<Uuid>,
+    /// The groups made dynamic.
+    pub(crate) dynamic: BTreeSet<Uuid>,
+    /// The members (of any kind) added to each group.
+    pub(crate) members: BTreeMap<Uuid, BTreeSet<Uuid>>,
+}
+
+impl DelegationGroupChanges {
+    /// The changes of reviving `revived`: each comes back with whatever it had, and with
+    /// the groups nested in it, so it is checked whole, as if just added.
+    pub(crate) fn revived(revived: impl IntoIterator<Item = Uuid>) -> Self {
+        DelegationGroupChanges {
+            members: revived
+                .into_iter()
+                .map(|uuid| (uuid, BTreeSet::from([uuid])))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.managed.is_empty() && self.dynamic.is_empty() && self.members.is_empty()
+    }
+}
+
+/// Refuse `changes`, already written in this transaction (with `memberof` up to date), if
+/// they give the receiver or scope group of a delegation, or a group nested in either,
+/// what [`QueryServerWriteTransaction::delegation_grant`] would refuse: an entry manager
+/// that is not high privilege, or a dynamic group. The caller decides whose writes are
+/// checked, see the module documentation.
+pub(crate) fn delegation_refuse_unsafe(
+    qs: &mut QueryServerWriteTransaction<'_>,
+    changes: &DelegationGroupChanges,
+) -> Result<(), OperationError> {
+    if changes.is_empty() {
+        return Ok(());
+    }
+
+    let mut delegated: BTreeSet<Uuid> = BTreeSet::new();
+    for delegation in qs.internal_search(delegation_filter(Vec::new()))? {
+        if let Some(receivers) = delegation.get_ava_refer(Attribute::AcpReceiverGroup) {
+            delegated.extend(receivers.iter().copied());
+        }
+        delegated.extend(delegation.get_ava_single_refer(Attribute::DelegatedScopeGroup));
+    }
+    if delegated.is_empty() {
+        return Ok(());
+    }
+
+    // Is it a receiver or scope group, or nested in one?
+    let is_delegated = |group: &Arc<EntrySealedCommitted>| {
+        delegated.contains(&group.get_uuid())
+            || group
+                .get_ava_refer(Attribute::MemberOf)
+                .is_some_and(|memberof| !memberof.is_disjoint(&delegated))
+    };
+
+    let mut managed = Vec::new();
+    for uuid in &changes.managed {
+        managed.extend(delegation_live_group(qs, *uuid)?.filter(is_delegated));
+    }
+    let mut dynamic = Vec::new();
+    for uuid in &changes.dynamic {
+        dynamic.extend(delegation_live_group(qs, *uuid)?.filter(is_delegated));
+    }
+    for (parent, members) in &changes.members {
+        if delegation_live_group(qs, *parent)?
+            .filter(is_delegated)
+            .is_none()
+        {
+            continue;
+        }
+        for member in members {
+            if let Some(member) = delegation_live_group(qs, *member)? {
+                let nested = delegation_group_and_nested_pending(qs, &member)?;
+                managed.extend(nested.iter().cloned());
+                dynamic.extend(nested);
+            }
+        }
+    }
+
+    if let Some(group) = dynamic.iter().find(|group| delegation_is_dyngroup(group)) {
+        security_access!(
+            group = %group.get_uuid(),
+            "denied - the receiver or scope group of a delegation can not become, or gain, a dynamic group"
+        );
+        return Err(OperationError::DG0010DelegationDynamicGroup);
+    }
+    let unsafe_managers = delegation_unsafe_entry_managers(qs, &managed)?;
+    if !unsafe_managers.is_empty() {
+        security_access!(
+            ?unsafe_managers,
+            "denied - the receiver or scope group of a delegation can not gain an entry manager that is not high privilege"
+        );
+        return Err(OperationError::DG0009DelegationEntryManaged);
+    }
+    Ok(())
 }
 
 /// The drift of the groups of the delegation `entry`: entry managers and dynamic groups
@@ -821,8 +983,8 @@ impl QueryServerWriteTransaction<'_> {
         }
         // The receiver and the scope, and the groups nested in them, are checked for what
         // would let someone change their members outside of the delegation.
-        let mut groups = delegation_group_and_nested(self, &receiver)?;
-        groups.extend(delegation_group_and_nested(self, &scope)?);
+        let mut groups = delegation_group_and_nested_pending(self, &receiver)?;
+        groups.extend(delegation_group_and_nested_pending(self, &scope)?);
         // A dynamic group's members follow its filter, on attributes that a delegation
         // (or anyone matching it) may be able to write.
         if groups.iter().any(|group| delegation_is_dyngroup(group)) {
@@ -2082,6 +2244,563 @@ mod tests {
             .drift
             .is_empty());
         qs_write.commit().expect("commit");
+    }
+
+    /// The error of `ident` modifying `target`, if any.
+    fn try_modify(
+        qs_write: &mut QueryServerWriteTransaction<'_>,
+        ident: &Identity,
+        target: Uuid,
+        modlist: &ModifyList<ModifyInvalid>,
+    ) -> Result<(), OperationError> {
+        let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(target)));
+        qs_write.impersonate_modify(&filter, &filter, modlist, ident)
+    }
+
+    fn dyngroup(name: &str, uuid: Uuid) -> EntryInitNew {
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Group.to_value()),
+            (Attribute::Class, EntryClass::DynGroup.to_value()),
+            (Attribute::Name, Value::new_iname(name)),
+            (Attribute::Uuid, Value::Uuid(uuid)),
+            (
+                Attribute::DynGroupFilter,
+                Value::new_json_filter_s("{\"eq\":[\"displayname\",\"dyn\"]}").expect("filter")
+            )
+        )
+    }
+
+    fn set_manager_mod(manager: Uuid) -> ModifyList<ModifyInvalid> {
+        ModifyList::new_purge_and_set(Attribute::EntryManagedBy, Value::Refer(manager))
+    }
+
+    fn add_member_mod(member: Uuid) -> ModifyList<ModifyInvalid> {
+        ModifyList::new_append(Attribute::Member, Value::ReferN(member))
+    }
+
+    /// [`setup`], a group managed by the (not high privilege) helper, a group holding it, a
+    /// dynamic group, and the rights for ACP_ADMIN to change all of them. Not committed.
+    fn setup_unsafe_changes(qs_write: &mut QueryServerWriteTransaction<'_>) {
+        setup(qs_write);
+        let mut managed = group("dlg_managed", MANAGED, &[]);
+        managed.add_ava(Attribute::EntryManagedBy, Value::Refer(HELPER));
+        qs_write
+            .internal_create(vec![
+                managed,
+                group("dlg_holds_managed", HOLDS_MANAGED, &[MANAGED]),
+                dyngroup("dlg_dynamic", DYNAMIC),
+            ])
+            .expect("create");
+        for admins in [UUID_IDM_GROUP_ADMINS, UUID_IDM_RECYCLE_BIN_ADMINS] {
+            add_member(qs_write, admins, ACP_ADMIN);
+        }
+    }
+
+    const MANAGED: Uuid = uuid!("d1e9a7e0-0000-4000-8000-000000000011");
+    const HOLDS_MANAGED: Uuid = uuid!("d1e9a7e0-0000-4000-8000-000000000012");
+    const DYNAMIC: Uuid = uuid!("d1e9a7e0-0000-4000-8000-000000000013");
+
+    /// After a grant, a user can not give the receiver group, the scope group or a group
+    /// nested in them an entry manager that is not high privilege, nor nest a dynamic
+    /// group or a group with such a manager into them. Everything is accepted before the
+    /// grant and after the revoke, and on groups outside of the delegation.
+    #[qs_test]
+    async fn test_delegation_unsafe_changes_refused(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut qs_write = qs.write(ct).await.unwrap();
+        setup_unsafe_changes(&mut qs_write);
+        qs_write.commit().expect("commit");
+
+        let managed_err = OperationError::DG0009DelegationEntryManaged;
+        let dynamic_err = OperationError::DG0010DelegationDynamicGroup;
+        let unsafe_changes = [
+            (SCOPE, set_manager_mod(HELPER), &managed_err),
+            (GROUP_IN_SCOPE, set_manager_mod(HELPER), &managed_err),
+            (RECEIVERS, set_manager_mod(HELPER), &managed_err),
+            // The receivers managing their own scope.
+            (SCOPE, set_manager_mod(RECEIVERS), &managed_err),
+            (SCOPE, add_member_mod(MANAGED), &managed_err),
+            (GROUP_IN_SCOPE, add_member_mod(MANAGED), &managed_err),
+            (RECEIVERS, add_member_mod(MANAGED), &managed_err),
+            // The unsafe group is itself nested in the group added.
+            (SCOPE, add_member_mod(HOLDS_MANAGED), &managed_err),
+            (SCOPE, add_member_mod(DYNAMIC), &dynamic_err),
+            (GROUP_IN_SCOPE, add_member_mod(DYNAMIC), &dynamic_err),
+            (RECEIVERS, add_member_mod(DYNAMIC), &dynamic_err),
+        ];
+
+        // Positive control: without a delegation, each change is accepted. Each is tried in
+        // its own transaction, which is dropped.
+        for (target, modlist, _) in &unsafe_changes {
+            let mut qs_write = qs.write(ct).await.unwrap();
+            let admin = ident(&mut qs_write, ACP_ADMIN);
+            assert_eq!(
+                try_modify(&mut qs_write, &admin, *target, modlist),
+                Ok(()),
+                "{target} {modlist:?}"
+            );
+        }
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        let grant = qs_write
+            .delegation_grant(&admin, "helpdesk", "dlg_receivers", "dlg_scope", None)
+            .expect("grant");
+        qs_write.commit().expect("commit");
+
+        for (target, modlist, err) in &unsafe_changes {
+            let mut qs_write = qs.write(ct).await.unwrap();
+            let admin = ident(&mut qs_write, ACP_ADMIN);
+            assert_eq!(
+                try_modify(&mut qs_write, &admin, *target, modlist).as_ref(),
+                Err(*err),
+                "{target} {modlist:?}"
+            );
+            // The batch path, as SCIM uses.
+            let mut qs_write_batch = {
+                drop(qs_write);
+                qs.write(ct).await.unwrap()
+            };
+            let modlist = modlist
+                .validate(qs_write_batch.get_schema())
+                .expect("valid modlist");
+            assert_eq!(
+                qs_write_batch
+                    .batch_modify(&BatchModifyEvent {
+                        ident: admin.clone(),
+                        modset: [(*target, modlist)].into(),
+                    })
+                    .as_ref(),
+                Err(*err),
+                "batch {target}"
+            );
+        }
+
+        // Safe changes are accepted: a high privilege manager, a person or an ordinary
+        // group as a member, a manager on a group outside of the delegation, and removing
+        // members or the manager.
+        let mut qs_write = qs.write(ct).await.unwrap();
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        for (target, modlist) in [
+            (SCOPE, set_manager_mod(HP_TARGET)),
+            (SCOPE, add_member_mod(OUTSIDER)),
+            (GROUP_IN_SCOPE, add_member_mod(GROUP_OUTSIDE)),
+            (SCOPE, ModifyList::new_purge(Attribute::EntryManagedBy)),
+            (HOLDS_MANAGED, set_manager_mod(HELPER)),
+            (
+                SCOPE,
+                ModifyList::new_remove(Attribute::Member, PartialValue::Refer(OUTSIDER)),
+            ),
+        ] {
+            assert_eq!(
+                try_modify(&mut qs_write, &admin, target, &modlist),
+                Ok(()),
+                "{target} {modlist:?}"
+            );
+        }
+        // The group just nested is in the scope now.
+        assert_eq!(
+            try_modify(
+                &mut qs_write,
+                &admin,
+                GROUP_OUTSIDE,
+                &set_manager_mod(HELPER)
+            ),
+            Err(OperationError::DG0009DelegationEntryManaged)
+        );
+        drop(qs_write);
+
+        // Once revoked, the changes are accepted again.
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .delegation_revoke(&admin, &grant.name)
+            .expect("revoke");
+        qs_write.commit().expect("commit");
+        for (target, modlist, _) in &unsafe_changes {
+            let mut qs_write = qs.write(ct).await.unwrap();
+            let admin = ident(&mut qs_write, ACP_ADMIN);
+            assert_eq!(
+                try_modify(&mut qs_write, &admin, *target, modlist),
+                Ok(()),
+                "{target} {modlist:?}"
+            );
+        }
+    }
+
+    /// A delegation that drifted (here through internal writes, as replication or a sync
+    /// may) does not block unrelated changes of its groups, nor repairing them, and an
+    /// entry manager can always lose its privileges, which is reported as drift.
+    #[qs_test]
+    async fn test_delegation_drift_does_not_block(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut qs_write = qs.write(ct).await.unwrap();
+        setup_unsafe_changes(&mut qs_write);
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        let grant = qs_write
+            .delegation_grant(&admin, "helpdesk", "dlg_receivers", "dlg_scope", None)
+            .expect("grant");
+        qs_write.commit().expect("commit");
+        let drift = |qs_write: &mut QueryServerWriteTransaction<'_>| {
+            qs_write
+                .delegation_get(&Identity::from_internal(), &grant.name)
+                .expect("get")
+                .drift
+                .len()
+        };
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .internal_modify_uuid(SCOPE, &set_manager_mod(HELPER))
+            .expect("internal manager");
+        add_member(&mut qs_write, SCOPE, DYNAMIC);
+        assert_eq!(drift(&mut qs_write), 2);
+        qs_write.commit().expect("commit");
+
+        // Unrelated changes and a repair, one problem at a time.
+        let mut qs_write = qs.write(ct).await.unwrap();
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        for modlist in [
+            ModifyList::new_purge_and_set(Attribute::Description, Value::new_utf8s("x")),
+            add_member_mod(OUTSIDER),
+            // Written again, unchanged.
+            set_manager_mod(HELPER),
+            set_manager_mod(HP_TARGET),
+            ModifyList::new_remove(Attribute::Member, PartialValue::Refer(DYNAMIC)),
+        ] {
+            assert_eq!(
+                try_modify(&mut qs_write, &admin, SCOPE, &modlist),
+                Ok(()),
+                "{modlist:?}"
+            );
+        }
+        assert_eq!(drift(&mut qs_write), 0);
+
+        // The manager loses its privileges: accepted, and reported.
+        qs_write
+            .internal_modify_uuid(
+                UUID_IDM_HIGH_PRIVILEGE,
+                &ModifyList::new_remove(Attribute::Member, PartialValue::Refer(HP_TARGET)),
+            )
+            .expect("remove privileges");
+        assert_eq!(drift(&mut qs_write), 1);
+        qs_write.commit().expect("commit");
+    }
+
+    /// The two ways of adding a member that write internally on behalf of a user are
+    /// checked too: reviving a group that was in the scope, and a time-bounded grant.
+    #[qs_test]
+    async fn test_delegation_unsafe_revive_and_time_bounded_refused(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut qs_write = qs.write(ct).await.unwrap();
+        setup_unsafe_changes(&mut qs_write);
+        // HOLDS_MANAGED (holding MANAGED) and GROUP_IN_SCOPE are deleted while in the scope.
+        add_member(&mut qs_write, SCOPE, HOLDS_MANAGED);
+        qs_write
+            .internal_modify_uuid(
+                SCOPE,
+                &ModifyList::new_append(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+            )
+            .expect("enable time-bounded grants");
+        qs_write.commit().expect("commit");
+        let mut qs_write = qs.write(ct).await.unwrap();
+        for deleted in [HOLDS_MANAGED, GROUP_IN_SCOPE] {
+            qs_write.internal_delete_uuid(deleted).expect("delete");
+        }
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        qs_write
+            .delegation_grant(&admin, "helpdesk", "dlg_receivers", "dlg_scope", None)
+            .expect("grant");
+        qs_write.commit().expect("commit");
+
+        let revive = |qs_write: &mut QueryServerWriteTransaction<'_>, uuid: Uuid| {
+            let admin = ident(qs_write, ACP_ADMIN);
+            let event = crate::event::ReviveRecycledEvent::from_parts(
+                admin,
+                &filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid))),
+                qs_write,
+            )
+            .expect("revive event");
+            qs_write.revive_recycled(&event)
+        };
+        let mut qs_write = qs.write(ct).await.unwrap();
+        assert_eq!(
+            revive(&mut qs_write, HOLDS_MANAGED),
+            Err(OperationError::DG0009DelegationEntryManaged)
+        );
+        drop(qs_write);
+        let mut qs_write = qs.write(ct).await.unwrap();
+        assert_eq!(revive(&mut qs_write, GROUP_IN_SCOPE), Ok(()));
+        drop(qs_write);
+
+        let until = time::OffsetDateTime::UNIX_EPOCH + ct + Duration::from_secs(3600);
+        for (member, expected) in [
+            (MANAGED, Err(OperationError::DG0009DelegationEntryManaged)),
+            (DYNAMIC, Err(OperationError::DG0010DelegationDynamicGroup)),
+            (GROUP_OUTSIDE, Ok(())),
+            (OUTSIDER, Ok(())),
+        ] {
+            // Starting now, or later.
+            for from in [None, Some(until - Duration::from_secs(600))] {
+                let mut qs_write = qs.write(ct).await.unwrap();
+                let admin = ident(&mut qs_write, ACP_ADMIN);
+                assert_eq!(
+                    qs_write.grant_time_bounded_member(&admin, SCOPE, member, from, until),
+                    expected,
+                    "{member} {from:?}"
+                );
+            }
+        }
+    }
+
+    /// Time-bounded memberships from before the delegation: one that has not started yet
+    /// refuses the grant when its group is unsafe, an expired one does not. Granting an
+    /// expired one again, or extending a current one, is checked as a new one, while
+    /// shortening or revoking it is always accepted.
+    #[qs_test]
+    async fn test_delegation_time_bounded_memberships_rechecked(qs: &QueryServer) {
+        // In the past, so that the consistency check after the test, which runs at the
+        // current time, agrees on what has expired.
+        let ct = duration_from_epoch_now() - Duration::from_secs(3000);
+        let at = |secs: u64| time::OffsetDateTime::UNIX_EPOCH + ct + Duration::from_secs(secs);
+        let mut qs_write = qs.write(ct).await.unwrap();
+        setup_unsafe_changes(&mut qs_write);
+        qs_write
+            .internal_modify_uuid(
+                SCOPE,
+                &ModifyList::new_append(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+            )
+            .expect("enable time-bounded grants");
+        qs_write.commit().expect("commit");
+
+        // Not started yet, directly unsafe or holding an unsafe group.
+        for (member, err) in [
+            (MANAGED, OperationError::DG0009DelegationEntryManaged),
+            (HOLDS_MANAGED, OperationError::DG0009DelegationEntryManaged),
+            (DYNAMIC, OperationError::DG0010DelegationDynamicGroup),
+        ] {
+            let mut qs_write = qs.write(ct).await.unwrap();
+            let admin = ident(&mut qs_write, ACP_ADMIN);
+            qs_write
+                .grant_time_bounded_member(&admin, SCOPE, member, Some(at(600)), at(1200))
+                .expect("pending membership");
+            assert_eq!(
+                qs_write
+                    .delegation_grant(&admin, "helpdesk", "dlg_receivers", "dlg_scope", None)
+                    .map(|_| ()),
+                Err(err),
+                "{member}"
+            );
+        }
+
+        // One that expires before the delegation is granted, and one that stays.
+        let mut qs_write = qs.write(ct).await.unwrap();
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        qs_write
+            .grant_time_bounded_member(&admin, SCOPE, MANAGED, None, at(600))
+            .expect("membership");
+        qs_write
+            .grant_time_bounded_member(&admin, SCOPE, GROUP_OUTSIDE, None, at(6000))
+            .expect("membership");
+        qs_write.commit().expect("commit");
+        let later = ct + Duration::from_secs(1000);
+        let mut qs_write = qs.write(later).await.unwrap();
+        qs_write
+            .refresh_time_bounded_memberships()
+            .expect("refresh");
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        qs_write
+            .delegation_grant(&admin, "helpdesk", "dlg_receivers", "dlg_scope", None)
+            .expect("grant");
+        // GROUP_OUTSIDE drifts, internally.
+        qs_write
+            .internal_modify_uuid(GROUP_OUTSIDE, &set_manager_mod(HELPER))
+            .expect("set manager");
+        qs_write.commit().expect("commit");
+
+        for (member, from, until, expected) in [
+            // The expired one, now or later.
+            (MANAGED, None, at(2000), false),
+            (MANAGED, Some(at(1500)), at(2000), false),
+            // The current one: longer, the same, shorter, and starting later.
+            (GROUP_OUTSIDE, None, at(6001), false),
+            (GROUP_OUTSIDE, None, at(6000), true),
+            (GROUP_OUTSIDE, None, at(2000), true),
+            (GROUP_OUTSIDE, Some(at(1500)), at(2000), true),
+        ] {
+            let mut qs_write = qs.write(later).await.unwrap();
+            let admin = ident(&mut qs_write, ACP_ADMIN);
+            let result = qs_write.grant_time_bounded_member(&admin, SCOPE, member, from, until);
+            let expected = if expected {
+                Ok(())
+            } else {
+                Err(OperationError::DG0009DelegationEntryManaged)
+            };
+            assert_eq!(result, expected, "{member} {from:?} {until}");
+        }
+        let mut qs_write = qs.write(later).await.unwrap();
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        for member in [MANAGED, GROUP_OUTSIDE] {
+            assert_eq!(
+                qs_write.revoke_time_bounded_member(&admin, SCOPE, member),
+                Ok(())
+            );
+        }
+        drop(qs_write);
+
+        // Expired after the delegation was granted, then made unsafe while outside.
+        let safe = Uuid::new_v4();
+        let mut qs_write = qs.write(later).await.unwrap();
+        qs_write
+            .internal_create(vec![group("dlg_safe", safe, &[])])
+            .expect("create");
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        qs_write
+            .grant_time_bounded_member(&admin, SCOPE, safe, None, at(1600))
+            .expect("safe membership");
+        qs_write.commit().expect("commit");
+        let mut qs_write = qs.write(ct + Duration::from_secs(1700)).await.unwrap();
+        qs_write
+            .refresh_time_bounded_memberships()
+            .expect("refresh");
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        assert_eq!(
+            try_modify(&mut qs_write, &admin, safe, &set_manager_mod(HELPER)),
+            Ok(())
+        );
+        qs_write.commit().expect("commit");
+        let mut qs_write = qs.write(ct + Duration::from_secs(1700)).await.unwrap();
+        let admin = ident(&mut qs_write, ACP_ADMIN);
+        assert_eq!(
+            qs_write.grant_time_bounded_member(&admin, SCOPE, safe, None, at(3000)),
+            Err(OperationError::DG0009DelegationEntryManaged)
+        );
+    }
+
+    /// The help desk template resets the primary credential and passkeys only: neither its
+    /// receivers, nor whoever uses the reset token they create, can change the SSH keys or
+    /// the Unix password of a POSIX person in scope.
+    #[idm_test]
+    async fn test_delegation_helpdesk_no_ssh_keys_or_unix_password(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+    ) {
+        use crate::idm::credupdatesession::InitCredentialUpdateEvent;
+        use crate::idm::event::UnixPasswordChangeEvent;
+
+        const SSH_KEY: &str = "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBENubZikrb8hu+HeVRdZ0pp/VAk2qv4JDbuJhvD0yNdWDL2e3cBbERiDeNPkWx58Q4rVnxkbV1fa8E2waRtT91wAAAAEc3NoOg== testuser@fidokey";
+        const NEW_PASSWORD: &str = "ohPh1ugh7ohquoh5-delegated";
+
+        let ct = duration_from_epoch_now();
+        let mut write = idms.proxy_write(ct).await.unwrap();
+        setup(&mut write.qs_write);
+        write
+            .qs_write
+            .internal_modify_uuid(
+                TARGET,
+                &ModifyList::new_append(Attribute::Class, EntryClass::PosixAccount.to_value()),
+            )
+            .expect("posix");
+        let admin = ident(&mut write.qs_write, ACP_ADMIN);
+        for template in ["helpdesk", "user_admin"] {
+            write
+                .qs_write
+                .delegation_grant(&admin, template, "dlg_receivers", "dlg_scope", None)
+                .expect("grant");
+        }
+        write.commit().expect("commit");
+
+        let ssh_key = Value::new_sshkey_str("dlg", SSH_KEY).expect("ssh key");
+        let add_ssh_key = ModifyList::new_append(Attribute::SshPublicKey, ssh_key);
+
+        // Directly on the entry.
+        let mut write = idms.proxy_write(ct).await.unwrap();
+        let helper = ident(&mut write.qs_write, HELPER);
+        assert_eq!(
+            try_modify(&mut write.qs_write, &helper, TARGET, &add_ssh_key),
+            Err(OperationError::AccessDenied)
+        );
+        assert_eq!(
+            try_modify(
+                &mut write.qs_write,
+                &helper,
+                TARGET,
+                &ModifyList::new_purge(Attribute::UnixPassword)
+            ),
+            Err(OperationError::AccessDenied)
+        );
+        let mut change = UnixPasswordChangeEvent::new_internal(TARGET, NEW_PASSWORD);
+        change.ident = helper.clone();
+        assert_eq!(
+            write.set_unix_account_password(&change),
+            Err(OperationError::AccessDenied)
+        );
+        // Positive control: the changes themselves are valid.
+        assert_eq!(
+            write.set_unix_account_password(&UnixPasswordChangeEvent::new_internal(
+                TARGET,
+                NEW_PASSWORD
+            )),
+            Ok(())
+        );
+        write
+            .qs_write
+            .internal_modify_uuid(TARGET, &add_ssh_key)
+            .expect("add ssh key");
+        drop(write);
+
+        // In a credential update session of the helper, and in the one started with the
+        // reset token that the helper creates.
+        for with_token in [false, true] {
+            let mut write = idms.proxy_write(ct).await.unwrap();
+            let helper = ident(&mut write.qs_write, HELPER);
+            let (session, _status) = if with_token {
+                let intent = write
+                    .init_credential_update_intent(
+                        &InitCredentialUpdateIntentEvent::new(helper, TARGET, None),
+                        ct,
+                    )
+                    .expect("intent");
+                write
+                    .exchange_intent_credential_update(intent.into(), ct)
+                    .expect("exchange")
+            } else {
+                write
+                    .init_credential_update(&InitCredentialUpdateEvent::new(helper, TARGET), ct)
+                    .expect("session")
+            };
+            write.commit().expect("commit");
+
+            let update = idms.cred_update_transaction().await.unwrap();
+            let ssh_public_key =
+                sshkey_attest::proto::PublicKey::from_string(SSH_KEY).expect("ssh key");
+            assert_eq!(
+                update
+                    .credential_sshkey_add(&session, ct, "dlg".to_string(), ssh_public_key)
+                    .map(|_| ()),
+                Err(OperationError::AccessDenied)
+            );
+            assert_eq!(
+                update
+                    .credential_sshkey_remove(&session, ct, "dlg")
+                    .map(|_| ()),
+                Err(OperationError::AccessDenied)
+            );
+            assert_eq!(
+                update
+                    .credential_unix_set_password(&session, ct, NEW_PASSWORD)
+                    .map(|_| ()),
+                Err(OperationError::AccessDenied)
+            );
+            assert_eq!(
+                update.credential_unix_delete(&session, ct).map(|_| ()),
+                Err(OperationError::AccessDenied)
+            );
+            // Positive control: the session does change the primary credential.
+            assert!(update
+                .credential_primary_set_password(&session, ct, NEW_PASSWORD)
+                .is_ok());
+        }
     }
 
     /// The scope filter is stored by uuid: renaming a group it refers to (and giving its
