@@ -39,6 +39,16 @@ kubidm approval policy delete high_priv_grants
   `group_membership_high_privilege` request, the member it adds and, when that member is a group, the nested members it
   had when the request was created. An approver whose account a party manages can't decide either. Another approver must
   decide, and decisions by a party that reach the server anyway (for example through replication) are ignored.
+- An approver who controls the account of a party can't decide either: one who is its entry manager (directly or through
+  a group), who may write its credentials, SSH keys, mail address or entry manager, or who controls its entry manager.
+  This follows from the access an approver has, not from particular groups. It is checked when the request is created,
+  when the approver decides and when the approval is used, so an approval stops counting if its approver gains such
+  access. An approver who had it when the request was created can't decide on that request later.
+
+By default, members of `idm_admins`, `idm_people_admins`, `idm_unix_admins` and `idm_radius_service_admins` control the
+accounts of all people in this sense, so they can't approve requests that a person makes, or that add a person. Members
+of `idm_service_desk`, `idm_people_on_boarding` and `idm_oauth2_account_admins` control the accounts of people who are
+not high privilege. Name approvers who do not administer accounts.
 
 ## Requests
 
@@ -56,8 +66,8 @@ kubidm approval request create --policy high_priv_grants --operation privilege_g
 - `--details` is optional, a JSON object whose values are all strings.
 
 The command prints the uuid of the new request. It fails with HTTP 404 if the policy or target does not exist, and with
-HTTP 422 if the policy can never be satisfied for this requester, for example because there are too few approvers other
-than the requester and the members the request adds.
+HTTP 422 if the policy can never be satisfied for this requester, for example because there are too few approvers who
+are independent of the requester and of the members the request adds.
 
 The approvers and pattern of the policy are copied onto the request when it is created, so later changes to the policy
 do not alter a request that already exists.
@@ -81,9 +91,10 @@ Who can read requests:
 - Approval admins can list and read every request.
 - An approver can list and read the requests they are an approver of, in any state, and no others. This covers a person
   named in an approver slot, a member of a group named in one, and, once the escalation timeout has passed, a backup
-  approver. It excludes the parties of the request (the requester, and the members it adds) and an approver whose
-  account a party manages, as none of them may decide. `kubidm approval request list` shows an approver their own
-  requests, and `--state` filters them as usual. Reading works with a read-only session.
+  approver. It excludes the parties of the request (the requester, and the members it adds), an approver whose account a
+  party manages and an approver who controls the account of a party, as none of them may decide.
+  `kubidm approval request list` shows an approver their own requests, and `--state` filters them as usual. Reading
+  works with a read-only session.
 - A requester can read their own request with `kubidm approval request get`, for example to see whether it was approved.
 
 An approver sees what they decide on: the requester, the target, the operation details (for a

@@ -26,6 +26,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   request, the member it adds and that member's recorded nested members. An approver whose account a party manages can't
   decide either, and decisions by a party are ignored. A request that only a party could approve is refused when it is
   created (`AP0001ApprovalQuorumUnreachable`)
+- Approvals: an approver who controls the account of a party, for example because they may reset its credentials, can't
+  decide on the request, and their approval does not count when the request is used. This also applies to requests that
+  already exist. Members of `idm_admins`, `idm_people_admins`, `idm_unix_admins` and `idm_radius_service_admins` control
+  the accounts of all people in this sense: name other approvers
 - Delegated administration: while a delegation exists, its receiver group, its scope group and the groups nested in them
   can't be given an entry manager that is not high privilege (`DG0009DelegationEntryManaged`), nor a dynamic group or a
   group with such an entry manager as a member (`DG0010DelegationDynamicGroup`, `DG0009DelegationEntryManaged`).
