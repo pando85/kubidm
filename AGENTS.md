@@ -205,6 +205,18 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 4. Build release binaries
 5. Build and push Docker images with version tags
 
+**Extension level rule.** Within a stable `MAJOR.MINOR` series, a patch release never raises
+`KUBIDM_EXTENSION_TGT_LEVEL` and never adds stored data that an earlier patch release of the series can't read (a fork
+attribute, class or value variant). Such changes wait for the next `MAJOR.MINOR`, where the domain level already stops
+replication between old and new nodes. On master, any new fork attribute, class or stored value variant needs an
+extension level. Why: during a rolling upgrade nodes on both versions replicate, an older node recycles entries it can't
+validate, and that can end up deleting them everywhere; and a patch release must stay revertible. If the rule ever has
+to be broken, a version check between replicas has to ship first.
+
+The guard is `scripts/kubidm-extension-level.json`, compared with the code by `test_kubidm_extension_level_snapshot`
+(which says how to update it) and with the base branch and the last stable tag of the series by
+`scripts/check-extension-level.py`.
+
 ## CI/CD
 
 - **Linting**: clippy, rustfmt, codespell, ESLint, Prettier, ruff, mypy
@@ -238,7 +250,8 @@ it also gates Renovate automerge of JS tooling).
 - Merge locally verified PRs one at a time; before each merge, re-check that the head still merges cleanly with current
   master.
 - After a merge, delete the PR branch and any local worktree or build directory it used.
-- The local verification also runs `scripts/check_rebrand.sh` and `scripts/check_forbidden_patterns.sh`.
+- The local verification also runs `scripts/check_rebrand.sh`, `scripts/check_forbidden_patterns.sh` and
+  `scripts/check-extension-level.py --base origin/master`.
 - After a burst of admin merges, freeze merges until one master head has "Linux Build and Test" (`rust_build` with
   S3/OpenFGA), "Kanidm storage compatibility" and "Kanidm image swap" all green. Fix any failure forward first.
 
@@ -248,6 +261,8 @@ it also gates Renovate automerge of JS tooling).
 - Calling `OffsetDateTime::now_utc` directly (breaks testability)
 - Blocking calls in async code
 - Forgetting to run `make precommit` before pushing
+- Changing the fork's stored data without a new extension level, or in a patch release (see
+  [Release Workflow](#release-workflow))
 - Missing spell check fixes (run `make codespell`)
 - Admin-merging without `--match-head-commit` (see [Merge policy](#merge-policy))
 - Letting a replication merge that adds content keep a change ID that another replica has already seen: it silently

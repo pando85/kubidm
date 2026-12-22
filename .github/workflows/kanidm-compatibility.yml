@@ -55,8 +55,18 @@ jobs:
             --upstream-proto "$RUNNER_TEMP/upstream-proto.rs" \
             --upstream-constants "$RUNNER_TEMP/upstream-constants.rs" \
             --upstream-sqlite "$RUNNER_TEMP/upstream-storage/idl_sqlite.rs"
+      - name: Check the extension level against the base and the last stable release
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          args=()
+          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            args+=(--base "$BASE_SHA")
+          fi
+          python3 scripts/check-extension-level.py "${args[@]}"
       - name: Test guard failure modes
         run: |
+          python3 scripts/test-check-extension-level.py
           python3 scripts/test-check-kanidm-uuids.py
           python3 scripts/test-check-storage-contract.py
           python3 scripts/test-check-storage-backup-identity.py
