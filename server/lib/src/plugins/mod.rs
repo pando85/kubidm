@@ -29,7 +29,7 @@ mod federation_link;
 pub(crate) mod gidnumber;
 pub(crate) mod hmac_name_unique;
 mod keyobject;
-mod max_grant_duration;
+pub(crate) mod max_grant_duration;
 pub(crate) mod memberof;
 mod namehistory;
 mod oauth2;
@@ -501,6 +501,8 @@ impl Plugins {
     ) -> Result<(), OperationError> {
         // Nothing to do yet.
         // domain::Domain::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
+        // Kubidm: before refint, which can take the group or member off a request.
+        approval::ApprovalProtect::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
         spn::Spn::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
         // refint MUST proceed memberof.
         refint::ReferentialIntegrity::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;

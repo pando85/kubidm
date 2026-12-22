@@ -15,6 +15,8 @@ use kubidm_lib_crypto::CryptoPolicy;
 use std::collections::BTreeMap;
 use time::OffsetDateTime;
 
+mod jit_access;
+
 fn repl_initialise(
     from: &mut QueryServerReadTransaction<'_>,
     to: &mut QueryServerWriteTransaction<'_>,
@@ -5790,6 +5792,7 @@ async fn test_repl_increment_approval_decisions_union(
                 pattern: ApprovalPattern::All,
                 timeout_seconds: 3600,
                 escalation_timeout_seconds: None,
+                target_groups: vec![],
             },
         )
         .expect("failed to create approval policy");

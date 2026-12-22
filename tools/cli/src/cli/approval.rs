@@ -34,7 +34,7 @@ impl ApprovalOpt {
 }
 
 /// Report a failed request and exit non zero, so that scripts see the failure.
-fn fail(opt: &KubidmClientParser, context: &str, err: ClientError) -> ! {
+pub(crate) fn fail(opt: &KubidmClientParser, context: &str, err: ClientError) -> ! {
     error!("{context}");
     handle_client_error(err, opt.output_mode);
     std::process::exit(1)
@@ -89,6 +89,7 @@ impl ApprovalPolicyCreateOpt {
             pattern,
             timeout_seconds: self.timeout_seconds,
             escalation_timeout_seconds: self.escalation_timeout_seconds,
+            target_groups: parse_all(&self.target_groups, "target group uuid")?,
         })
     }
 }
@@ -158,6 +159,12 @@ impl ApprovalPolicyOpt {
                     if !policy.backup_approvers.is_empty() {
                         println!("  Backup Approvers: {:?}", policy.backup_approvers);
                     }
+                    if !policy.target_groups.is_empty() {
+                        println!("  Target Groups: {:?}", policy.target_groups);
+                    }
+                    for warning in &policy.warnings {
+                        println!("  Warning: {warning}");
+                    }
                     println!();
                 }
             }
@@ -184,6 +191,10 @@ impl ApprovalPolicyOpt {
                 println!("Operations: {:?}", policy.operation_types);
                 println!("Approvers: {:?}", policy.approvers);
                 println!("Backup Approvers: {:?}", policy.backup_approvers);
+                println!("Target Groups: {:?}", policy.target_groups);
+                for warning in &policy.warnings {
+                    println!("Warning: {warning}");
+                }
             }
             ApprovalPolicyOpt::Create(opts) => {
                 let request = opts.to_request().unwrap_or_else(|e| invalid(&e));
@@ -191,7 +202,7 @@ impl ApprovalPolicyOpt {
                 match client.approval_policy_create(&request).await {
                     Ok(_) => {
                         println!("Approval policy '{}' created successfully", opts.name);
-                        warn_duplicate_coverage(client, &opts.name).await;
+                        warn_policy(client, &opts.name).await;
                     }
                     Err(e) => fail(
                         opt,
@@ -214,7 +225,7 @@ impl ApprovalPolicyOpt {
                 match client.approval_policy_enable(&named.name).await {
                     Ok(_) => {
                         println!("Approval policy '{}' enabled successfully", named.name);
-                        warn_duplicate_coverage(client, &named.name).await;
+                        warn_policy(client, &named.name).await;
                     }
                     Err(e) => fail(
                         opt,
@@ -237,9 +248,10 @@ impl ApprovalPolicyOpt {
     }
 }
 
-/// Kubidm: warn when the enabled policy `name` covers an operation type that another
-/// enabled policy covers too: a request under either is then accepted.
-async fn warn_duplicate_coverage(client: &KubidmClient, name: &str) {
+/// Kubidm: print what the server warns about in the enabled policy `name`, and warn when it
+/// covers an operation type that another enabled policy covers too: a request under either
+/// is then accepted.
+async fn warn_policy(client: &KubidmClient, name: &str) {
     let Ok(policies) = client.approval_policy_list().await else {
         return;
     };
@@ -247,7 +259,14 @@ async fn warn_duplicate_coverage(client: &KubidmClient, name: &str) {
     let Some(policy) = enabled.iter().find(|p| p.name == name) else {
         return;
     };
+    for warning in &policy.warnings {
+        warn!("Warning: {warning}");
+    }
     for operation_type in &policy.operation_types {
+        // The server never leaves a choice of policy for just-in-time access.
+        if *operation_type == ApprovalOperationType::GroupMembershipJustInTime {
+            continue;
+        }
         let others: Vec<&str> = enabled
             .iter()
             .filter(|p| p.name != name && p.operation_types.contains(operation_type))
@@ -544,6 +563,24 @@ mod tests {
         assert_eq!(request.pattern, ApprovalPattern::Majority);
         assert_eq!(request.timeout_seconds, 600);
         assert_eq!(request.escalation_timeout_seconds, Some(60));
+        assert!(request.target_groups.is_empty());
+
+        // The groups it decides on.
+        let ApprovalPolicyOpt::Create(opts) = policy(&[
+            "policy",
+            "create",
+            "p",
+            "--operation-type",
+            "group_membership_just_in_time",
+            "-a",
+            APPROVER,
+            "--target-group",
+            BACKUP,
+        ]) else {
+            panic!("not a create");
+        };
+        let request = opts.to_request().expect("valid arguments");
+        assert_eq!(request.target_groups, vec![backup]);
 
         // The defaults.
         let ApprovalPolicyOpt::Create(opts) = policy(&[
@@ -574,7 +611,7 @@ mod tests {
     #[test]
     fn approval_policy_create_refuses_invalid_values() {
         let base = ["policy", "create", "p"];
-        let invalid: [&[&str]; 7] = [
+        let invalid: [&[&str]; 8] = [
             // No operation type, or no approver.
             &["-a", APPROVER],
             &["--operation-type", "privilege_grant"],
@@ -612,6 +649,14 @@ mod tests {
                 "most",
             ],
             &["--operation-type", "privilege_grant", "-a", "not-a-uuid"],
+            &[
+                "--operation-type",
+                "group_membership_just_in_time",
+                "-a",
+                APPROVER,
+                "--target-group",
+                "system_admins",
+            ],
         ];
         for extra in invalid {
             let args: Vec<&str> = base.iter().chain(extra.iter()).copied().collect();

@@ -1,7 +1,8 @@
 use crate::{ClientError, KubidmClient};
 use kubidm_proto::v1::{
     ApprovalDecisionAction, ApprovalDecisionRequest, ApprovalPolicy, ApprovalPolicyCreateRequest,
-    ApprovalRequest, ApprovalRequestCreateRequest, ApprovalRequestState,
+    ApprovalRequest, ApprovalRequestCreateRequest, ApprovalRequestState, JitAccess,
+    JitAccessRequestCreate,
 };
 use uuid::Uuid;
 
@@ -111,6 +112,34 @@ impl KubidmClient {
     pub async fn approval_request_execute(&self, uuid: &str) -> Result<(), ClientError> {
         self.perform_post_request(
             format!("/v1/approval/request/{}/_execute", uuid).as_str(),
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    /// Request temporary membership of a high privilege group for the current account. It
+    /// starts once its approvers approve it with [Self::approval_request_approve].
+    pub async fn jit_access_request(
+        &self,
+        request: &JitAccessRequestCreate,
+    ) -> Result<JitAccess, ClientError> {
+        self.perform_post_request("/v1/jit_access", request).await
+    }
+
+    /// The just-in-time access requests the current account may read.
+    pub async fn jit_access_list(&self) -> Result<Vec<JitAccess>, ClientError> {
+        self.perform_get_request("/v1/jit_access").await
+    }
+
+    pub async fn jit_access_get(&self, uuid: Uuid) -> Result<JitAccess, ClientError> {
+        self.perform_get_request(format!("/v1/jit_access/{uuid}").as_str())
+            .await
+    }
+
+    /// End an active just-in-time membership before its time.
+    pub async fn jit_access_revoke(&self, uuid: Uuid) -> Result<(), ClientError> {
+        self.perform_post_request(
+            format!("/v1/jit_access/{uuid}/_revoke").as_str(),
             serde_json::json!({}),
         )
         .await

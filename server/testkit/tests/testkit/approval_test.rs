@@ -109,6 +109,7 @@ fn policy_request(
         pattern,
         timeout_seconds: 3600,
         escalation_timeout_seconds: None,
+        target_groups: vec![],
     }
 }
 

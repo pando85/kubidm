@@ -34,9 +34,9 @@ use kubidm_proto::{
         AccountUnixExtend, ApiTokenGenerate, ApprovalDecisionRequest, ApprovalPolicy,
         ApprovalPolicyCreateRequest, ApprovalRequest, ApprovalRequestCreateRequest,
         AuthIssueSession, AuthRequest, AuthResponse, AuthState as ProtoAuthState, DelegationGrant,
-        DelegationGrantRequest, Entry as ProtoEntry, GroupUnixExtend, OAuth2Session,
-        SingleStringRequest, TimeBoundedMemberGrant, TimeBoundedMemberGrantRequest, UatStatus,
-        UnixGroupToken, UnixUserToken, WhoamiResponse,
+        DelegationGrantRequest, Entry as ProtoEntry, GroupUnixExtend, JitAccess,
+        JitAccessRequestCreate, OAuth2Session, SingleStringRequest, TimeBoundedMemberGrant,
+        TimeBoundedMemberGrantRequest, UatStatus, UnixGroupToken, UnixUserToken, WhoamiResponse,
     },
 };
 use kubidmd_lib::{
@@ -3572,6 +3572,14 @@ pub(crate) fn route_setup(state: ServerState) -> Router<ServerState> {
             "/v1/access_review/run/{uuid}/_cancel",
             post(super::v1_access_review::access_review_run_cancel),
         )
+        // Kubidm: just-in-time privileged access. Requests are approved, rejected and
+        // cancelled as the approval requests they are.
+        .route(
+            "/v1/jit_access",
+            get(jit_access_list).post(jit_access_request),
+        )
+        .route("/v1/jit_access/{uuid}", get(jit_access_get))
+        .route("/v1/jit_access/{uuid}/_revoke", post(jit_access_revoke))
         // Kubidm: outbound SCIM provisioning targets.
         .route(
             "/v1/scim_target",
@@ -4002,6 +4010,114 @@ pub async fn approval_request_execute(
     state
         .qe_w_ref
         .handle_approval_request_execute(client_auth_info, uuid, kopid.eventid)
+        .await
+        .map(Json::from)
+        .map_err(WebError::from)
+}
+
+/// List the just-in-time access requests the caller may read: every one for approval admins,
+/// otherwise their own and those they are an approver of.
+#[utoipa::path(
+    get,
+    path = "/v1/jit_access",
+    responses(
+        (status = 200, description = "Ok", body=Vec<JitAccess>, content_type=APPLICATION_JSON),
+        ApiResponseWithout200,
+    ),
+    security(("token_jwt" = [])),
+    tag = "approval",
+    operation_id="jit_access_list"
+)]
+pub async fn jit_access_list(
+    State(state): State<ServerState>,
+    Extension(kopid): Extension<KOpId>,
+    VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
+) -> Result<Json<Vec<JitAccess>>, WebError> {
+    state
+        .qe_r_ref
+        .handle_jit_access_list(client_auth_info, kopid.eventid)
+        .await
+        .map(Json::from)
+        .map_err(WebError::from)
+}
+
+/// Read a just-in-time access request.
+#[utoipa::path(
+    get,
+    path = "/v1/jit_access/{uuid}",
+    responses(
+        (status = 200, description = "Ok", body=JitAccess, content_type=APPLICATION_JSON),
+        ApiResponseWithout200,
+    ),
+    security(("token_jwt" = [])),
+    tag = "approval",
+    operation_id="jit_access_get"
+)]
+pub async fn jit_access_get(
+    State(state): State<ServerState>,
+    Extension(kopid): Extension<KOpId>,
+    VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
+    Path(uuid): Path<Uuid>,
+) -> Result<Json<JitAccess>, WebError> {
+    state
+        .qe_r_ref
+        .handle_jit_access_get(client_auth_info, uuid, kopid.eventid)
+        .await
+        .map(Json::from)
+        .map_err(WebError::from)
+}
+
+/// Request temporary membership of a high privilege group for the caller. It starts when the
+/// approvers approve the request, through `/v1/approval/request/{uuid}/_decision`.
+#[utoipa::path(
+    post,
+    path = "/v1/jit_access",
+    responses(
+        (status = 200, description = "The new request", body=JitAccess, content_type=APPLICATION_JSON),
+        (status = 404, description = "Unknown group or policy, or the group is not open to requests"),
+        (status = 409, description = "No approval policy covers it, or a request is already open"),
+        ApiResponseWithout200,
+    ),
+    request_body=JitAccessRequestCreate,
+    security(("token_jwt" = [])),
+    tag = "approval",
+    operation_id="jit_access_request"
+)]
+pub async fn jit_access_request(
+    State(state): State<ServerState>,
+    Extension(kopid): Extension<KOpId>,
+    VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
+    Json(request): Json<JitAccessRequestCreate>,
+) -> Result<Json<JitAccess>, WebError> {
+    state
+        .qe_w_ref
+        .handle_jit_access_request(client_auth_info, request, kopid.eventid)
+        .await
+        .map(Json::from)
+        .map_err(WebError::from)
+}
+
+/// End an active just-in-time membership before its time.
+#[utoipa::path(
+    post,
+    path = "/v1/jit_access/{uuid}/_revoke",
+    responses(
+        DefaultApiResponse,
+        (status = 409, description = "The membership is not active"),
+    ),
+    security(("token_jwt" = [])),
+    tag = "approval",
+    operation_id="jit_access_revoke"
+)]
+pub async fn jit_access_revoke(
+    State(state): State<ServerState>,
+    Extension(kopid): Extension<KOpId>,
+    VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
+    Path(uuid): Path<Uuid>,
+) -> Result<Json<()>, WebError> {
+    state
+        .qe_w_ref
+        .handle_jit_access_revoke(client_auth_info, uuid, kopid.eventid)
         .await
         .map(Json::from)
         .map_err(WebError::from)

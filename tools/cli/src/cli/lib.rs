@@ -34,6 +34,7 @@ mod delegation;
 mod domain;
 mod graph;
 mod group;
+mod jit;
 mod oauth2;
 mod person;
 mod raw;
@@ -246,6 +247,7 @@ impl KubidmClientParser {
             KubidmClientOpt::Group { commands } => commands.exec(self).await,
             KubidmClientOpt::Delegation { commands } => commands.exec(self).await,
             KubidmClientOpt::AccessReview { commands } => commands.exec(self).await,
+            KubidmClientOpt::Jit { commands } => commands.exec(self).await,
             KubidmClientOpt::Graph(gops) => gops.exec(self).await,
             KubidmClientOpt::System { commands } => commands.exec(self).await,
             KubidmClientOpt::Schema {

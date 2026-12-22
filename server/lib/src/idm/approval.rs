@@ -42,6 +42,7 @@ pub enum ApprovalOperationType {
     OAuth2ClientModify,
     ApplicationModify,
     GroupMembershipHighPrivilege,
+    GroupMembershipJustInTime,
 }
 
 impl ApprovalOperationType {
@@ -61,6 +62,7 @@ impl ApprovalOperationType {
             Self::OAuth2ClientModify => "oauth2_client_modify",
             Self::ApplicationModify => "application_modify",
             Self::GroupMembershipHighPrivilege => "group_membership_high_privilege",
+            Self::GroupMembershipJustInTime => "group_membership_just_in_time",
         }
     }
 }

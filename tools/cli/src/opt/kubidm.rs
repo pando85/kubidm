@@ -1911,6 +1911,11 @@ pub struct ApprovalPolicyCreateOpt {
     pub timeout_seconds: u32,
     #[clap(long = "escalation-timeout")]
     pub escalation_timeout_seconds: Option<u32>,
+    /// The uuid of a group this policy decides on. Only for a policy that covers nothing but
+    /// group_membership_just_in_time. Without it the policy covers every group that no other
+    /// policy names
+    #[clap(long = "target-group")]
+    pub target_groups: Vec<String>,
 }
 
 #[derive(Debug, Args, Clone)]
@@ -2005,6 +2010,65 @@ pub enum ApprovalOpt {
         #[clap(subcommand)]
         commands: ApprovalRequestOpt,
     },
+}
+
+/// Kubidm: parse the duration of a just-in-time access request, in seconds.
+fn parse_jit_duration(input: &str) -> Result<u32, String> {
+    parse_max_grant_duration(input)
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct JitRequestOpt {
+    /// The group (name, spn or uuid) to become a member of
+    #[clap(name = "group")]
+    pub group: String,
+    /// How long the access should last once approved, e.g. 30m, 2h. Capped to the maximum of the group
+    #[clap(long, value_parser = parse_jit_duration)]
+    pub duration: u32,
+    /// Why the access is needed, shown to the approvers
+    #[clap(long)]
+    pub justification: String,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct JitNamedOpt {
+    /// The uuid of the request
+    #[clap(name = "uuid")]
+    pub uuid: uuid::Uuid,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct JitDecisionOpt {
+    /// The uuid of the request
+    #[clap(name = "uuid")]
+    pub uuid: uuid::Uuid,
+    #[clap(long, short)]
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Subcommand, Clone)]
+pub enum JitOpt {
+    /// Request temporary membership of a high privilege group for yourself
+    #[clap(name = "request")]
+    Request(JitRequestOpt),
+    /// List the requests you may see: your own, those you are an approver of, or all for approval admins
+    #[clap(name = "list")]
+    List,
+    /// Show a request
+    #[clap(name = "get")]
+    Get(JitNamedOpt),
+    /// Approve a request. The access starts once enough approvers have approved it
+    #[clap(name = "approve")]
+    Approve(JitDecisionOpt),
+    /// Reject a request
+    #[clap(name = "reject", alias = "deny")]
+    Reject(JitDecisionOpt),
+    /// Cancel a request that was not approved yet
+    #[clap(name = "cancel")]
+    Cancel(JitNamedOpt),
+    /// End active access before its time
+    #[clap(name = "revoke")]
+    Revoke(JitNamedOpt),
 }
 
 #[derive(Debug, Args, Clone)]
@@ -2181,6 +2245,11 @@ pub enum KubidmClientOpt {
     AccessReview {
         #[clap(subcommand)]
         commands: AccessReviewOpt,
+    },
+    /// Request, approve and revoke just-in-time privileged access
+    Jit {
+        #[clap(subcommand)]
+        commands: JitOpt,
     },
     /// Actions to manage and view service accounts
     #[clap(name = "service-account")]

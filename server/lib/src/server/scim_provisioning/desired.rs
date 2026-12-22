@@ -14,6 +14,7 @@ use crate::idm::account::Account;
 use crate::plugins::memberof::time_bounded_grants_suppressed;
 use crate::prelude::*;
 use crate::repl::ruv::ReplicationUpdateVectorTransaction;
+use crate::server::approval::jit::jit_memberships;
 use kubidm_proto::constants::{
     SCIM_TARGET_DEFAULT_RECONCILE_INTERVAL_SECS, SCIM_TARGET_MIN_RECONCILE_INTERVAL_SECS,
 };
@@ -276,7 +277,7 @@ impl QueryServerReadTransaction<'_> {
     /// What `target` should hold at `now` (since the epoch).
     ///
     /// - Users: persons that are members of a scope group at `now`, directly, through
-    ///   nested groups, dynamic groups or valid time-bounded grants.
+    ///   nested groups, dynamic groups, valid time-bounded grants or just-in-time access.
     /// - Groups: the configured groups (and the scope groups when they are pushed), and
     ///   every group nested in them, so that their effective membership is preserved.
     /// - Group members: the active users in scope and the pushed groups among the direct
@@ -290,6 +291,15 @@ impl QueryServerReadTransaction<'_> {
             now: OffsetDateTime::UNIX_EPOCH + now,
             next: None,
         };
+        // Kubidm: just-in-time memberships are on their approval requests.
+        let mut jit_members: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+        for grant in jit_memberships(self, boundary.now)? {
+            boundary.note(Some(grant.until));
+            jit_members
+                .entry(grant.group)
+                .or_default()
+                .insert(grant.member);
+        }
         let mut cache: BTreeMap<Uuid, Option<Arc<EntrySealedCommitted>>> = BTreeMap::new();
         let mut group_members: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
 
@@ -312,9 +322,11 @@ impl QueryServerReadTransaction<'_> {
                         if !groups.insert(*uuid) {
                             continue;
                         }
-                        let members = group_members
-                            .entry(*uuid)
-                            .or_insert_with(|| direct_members(entry, &mut boundary));
+                        let members = group_members.entry(*uuid).or_insert_with(|| {
+                            let mut members = direct_members(entry, &mut boundary);
+                            members.extend(jit_members.get(uuid).into_iter().flatten());
+                            members
+                        });
                         queue.extend(members.iter().filter(|m| !groups.contains(m)).copied());
                     } else if is_person(entry) {
                         users.insert(*uuid);

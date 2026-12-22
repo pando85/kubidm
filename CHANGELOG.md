@@ -34,6 +34,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   privilege service accounts. On a new installation nobody can approve until you name a high privilege person without
   account administration rights. The approvers of a policy can't be changed: if they are all in `idm_admins`, replace
   the policy. See [Approval Workflows](book/src/access_control/approvals.md#naming-independent-approvers)
+- Approvals: control over the account of a party is followed for one step, through an account that controls it or a
+  group whose members do, and access through a temporary membership counts for 7 days after it ended. Who may decide on
+  a request is settled when it is created: after adding someone to a group of approvers, file open requests again
+- Approvals: a `group_membership_high_privilege` request can only be created by someone who may add members to the group
+  at that time (HTTP 403 otherwise), and a group it adds can have at most 500 nested members (HTTP 400)
 - Delegated administration: while a delegation exists, its receiver group, its scope group and the groups nested in them
   can't be given an entry manager that is not high privilege (`DG0009DelegationEntryManaged`), nor a dynamic group or a
   group with such an entry manager as a member (`DG0010DelegationDynamicGroup`, `DG0009DelegationEntryManaged`).
@@ -102,6 +107,18 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Access reviews (`kubidm access-review`): reviewers decide, once or periodically, who stays a member of a group, and
   the server removes the others after the deadline. Reviews are defined by the new built-in group
   `idm_access_review_admins` (by default the members of `idm_admins`). Installed by Kubidm extension level 6
+
+**Added:**
+
+- [Just-in-time access](https://pando85.github.io/kubidm/master/access_control/just_in_time_access.html): temporary
+  membership of a high privilege group through an approved request, with `kubidm jit` and `/v1/jit_access`. It needs an
+  approval policy that covers the new `group_membership_just_in_time` operation and a `max_grant_duration` on the group,
+  which its entry managers can now set (Kubidm extension level 7, applied at the first start). Approvers must be
+  independent of the requester, and a policy can name the groups it decides on. Upgrade every replica before using it.
+  Direct time-bounded grants on these groups stay refused. Approval audit events now carry the decision and the
+  operation type
+- `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
+- An indexed attribute added by a new version gets its index at the first start, without a manual reindex
 
 ## [v1.13.0-rc.1] - 2026-12-20
 

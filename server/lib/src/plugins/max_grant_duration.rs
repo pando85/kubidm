@@ -1,4 +1,8 @@
-//! Kubidm: reject writing a `max_grant_duration` of 0.
+//! Kubidm: reject writing a `max_grant_duration` of 0, or above a ceiling:
+//! [HIGH_PRIVILEGE_MAX_GRANT_DURATION_SECS] on a high privilege group and
+//! [MAX_GRANT_DURATION_SECS] on any other. A group can hold a higher value anyway, stored
+//! by an older version or before it became high privilege, so the ceilings also apply
+//! wherever the attribute is used (`server::approval::jit`, `server::time_bounded`).
 //!
 //! A cap of 0 seconds allows no time-bounded grant at all, which is never what an
 //! administrator means, so a create or modify that writes it is rejected. This is not a
@@ -11,8 +15,18 @@
 
 use std::sync::Arc;
 
+use crate::plugins::approval_gate::is_high_privilege_group;
 use crate::plugins::Plugin;
 use crate::prelude::*;
+
+/// The longest temporary membership of a high privilege group: 24 hours. Whoever manages
+/// the group sets its maximum, so without a ceiling they could make it permanent in all
+/// but name.
+pub(crate) const HIGH_PRIVILEGE_MAX_GRANT_DURATION_SECS: u32 = 24 * 60 * 60;
+
+/// The longest temporary membership of any other group: 366 days, which covers a yearly
+/// contract. Anything longer is not temporary, and should be reviewed or be permanent.
+pub(crate) const MAX_GRANT_DURATION_SECS: u32 = 366 * 24 * 60 * 60;
 
 pub struct MaxGrantDuration {}
 
@@ -31,8 +45,14 @@ impl Plugin for MaxGrantDuration {
         cand: &mut Vec<EntryInvalidNew>,
         _ce: &CreateEvent,
     ) -> Result<(), OperationError> {
-        cand.iter()
-            .try_for_each(|entry| Self::check(None, entry.get_ava_single_uint32(Self::ATTR)))
+        cand.iter().try_for_each(|entry| {
+            // Its memberof is not known yet.
+            Self::check(
+                None,
+                entry.get_ava_single_uint32(Self::ATTR),
+                MAX_GRANT_DURATION_SECS,
+            )
+        })
     }
 
     #[instrument(level = "debug", name = "max_grant_duration_pre_modify", skip_all)]
@@ -71,25 +91,40 @@ impl MaxGrantDuration {
             .iter()
             .zip(cand.iter())
             .try_for_each(|(pre, post)| {
+                let ceiling = if is_high_privilege_group(pre.as_ref()) {
+                    HIGH_PRIVILEGE_MAX_GRANT_DURATION_SECS
+                } else {
+                    MAX_GRANT_DURATION_SECS
+                };
                 Self::check(
                     pre.get_ava_single_uint32(Self::ATTR),
                     post.get_ava_single_uint32(Self::ATTR),
+                    ceiling,
                 )
             })
     }
 
-    /// Reject `post` when it writes a cap of 0 that `pre` did not already hold.
-    fn check(pre: Option<u32>, post: Option<u32>) -> Result<(), OperationError> {
-        if post == Some(0) && pre != Some(0) {
+    /// Reject `post` when it writes a cap of 0, or above `ceiling`, that `pre` did not
+    /// already hold.
+    fn check(pre: Option<u32>, post: Option<u32>, ceiling: u32) -> Result<(), OperationError> {
+        let Some(max) = post.filter(|_| post != pre) else {
+            return Ok(());
+        };
+        if max == 0 {
             error!(
                 "{} must be a positive number of seconds, 0 would allow no grant",
                 Self::ATTR
             );
-            Err(OperationError::SchemaViolation(
-                SchemaError::InvalidAttributeSyntax(Self::ATTR.to_string()),
-            ))
+        } else if max > ceiling {
+            error!(
+                "{} can not be above {ceiling} seconds on this group",
+                Self::ATTR
+            );
         } else {
-            Ok(())
+            return Ok(());
         }
+        Err(OperationError::SchemaViolation(
+            SchemaError::InvalidAttributeSyntax(Self::ATTR.to_string()),
+        ))
     }
 }
