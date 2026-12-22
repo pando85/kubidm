@@ -37,6 +37,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Approvals: control over the account of a party is followed for one step, through an account that controls it or a
   group whose members do, and access through a temporary membership counts for 7 days after it ended. Who may decide on
   a request is settled when it is created: after adding someone to a group of approvers, file open requests again
+- Approvals: reading the mails that the server queues, which include credential reset links, counts as control over all
+  accounts, also through a custom access control profile. Members of `idm_message_admins` and `idm_message_senders`, and
+  whoever controls such an account, can't approve any more, and their approvals of open requests do not count. The same
+  holds for just-in-time access, where nobody can approve a request made by one of them. Name other approvers
 - Approvals: a `group_membership_high_privilege` request can only be created by someone who may add members to the group
   at that time (HTTP 403 otherwise), and a group it adds can have at most 500 nested members (HTTP 400)
 - Delegated administration: while a delegation exists, its receiver group, its scope group and the groups nested in them

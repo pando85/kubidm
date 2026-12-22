@@ -1157,6 +1157,21 @@ pub trait AccessControlsTransaction<'a> {
             .collect()
     }
 
+    /// Kubidm: the groups that receive a profile which lets them read `attr` of some entry.
+    /// Which entries is for [Self::effective_permission_check] to say.
+    fn search_receiver_groups(&self, attr: &Attribute) -> BTreeSet<Uuid> {
+        self.get_search()
+            .iter()
+            .filter(|acs| acs.attrs.contains(attr))
+            .filter_map(|acs| match &acs.acp.receiver {
+                AccessControlReceiver::Group(groups) => Some(groups),
+                AccessControlReceiver::EntryManager | AccessControlReceiver::None => None,
+            })
+            .flatten()
+            .copied()
+            .collect()
+    }
+
     fn entry_effective_permission_check<'b>(
         &'b self,
         ident: &Identity,

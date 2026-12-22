@@ -7,6 +7,8 @@
 //! - they, or a group of theirs, are the entry manager of a party;
 //! - their effective access lets them write a credential of a party, or what leads to one
 //!   ([CREDENTIAL_ATTRS]);
+//! - they may read the mails that the server queues for a party ([reads_mail]): among them are
+//!   credential reset links;
 //! - a party is synchronised from a sync account that they may issue a token for.
 //!
 //! Any person may ask for just-in-time access, so there an approval only means something when
@@ -21,7 +23,8 @@
 //!
 //! Control is followed for one step: whoever controls an account that controls the other
 //! one, or may change the members of a group that does, controls it too ([Target]). Longer
-//! chains are not looked for.
+//! chains are not looked for. Who may only choose the entry manager of an account that reads
+//! mail is one step further away, and does not count ([Target::mail_readers]).
 //!
 //! This asks the access controls rather than for membership of particular groups, so that it
 //! holds for built-in groups, delegations, entry managers and custom profiles alike.
@@ -38,7 +41,8 @@ use crate::schema::SchemaTransaction;
 use crate::server::access::profiles::AccessControlReceiver;
 use crate::server::access::{Access, AccessEffectivePermission};
 use crate::server::approval::jit::{jit_live_members, jit_member_groups_since};
-use crate::valueset::ValueSetUuid;
+use crate::valueset::{ValueSetDateTime, ValueSetEmailAddress, ValueSetMessage, ValueSetUuid};
+use kubidm_proto::v1::OutboundMessage;
 
 /// What lets someone sign in as an account once they can write it: its credentials, the
 /// links to an external identity provider, the address that recovery links are sent to, and
@@ -264,6 +268,98 @@ fn controls_entry<'a, T: QueryServerTransactionPrivate<'a>>(
             .any(|permission| writes_any(permission, attrs)))
 }
 
+/// The mails that the server could queue for `account`, before and after they are sent: one
+/// for each of its addresses. An account without an address can be given one at any time, so
+/// it has mails too, without a destination.
+fn mails_for<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &T,
+    account: &EntrySealedCommitted,
+) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
+    let now = qs.get_accesscontrols().get_curtime();
+    let schema = qs.get_schema();
+    let cid = *account.get_changestate().get_max_cid();
+    let mut destinations: Vec<Option<String>> = account
+        .get_ava_iter_mail(Attribute::Mail)
+        .into_iter()
+        .flatten()
+        .map(|address| Some(address.to_string()))
+        .collect();
+    if destinations.is_empty() {
+        destinations.push(None);
+    }
+    let mut mails = Vec::new();
+    for destination in destinations {
+        for sent in [false, true] {
+            let mut mail: EntryInitNew = entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::OutboundMessage.to_value()),
+                (Attribute::Uuid, Value::Uuid(Uuid::new_v4())),
+                (Attribute::SendAfter, Value::DateTime(now)),
+                (
+                    Attribute::DeleteAfter,
+                    Value::DateTime(now + DEFAULT_MESSAGE_RETENTION)
+                )
+            );
+            // Access never depends on the content.
+            mail.set_ava_set(
+                &Attribute::MessageTemplate,
+                ValueSetMessage::new(OutboundMessage::TestMessageV1 {
+                    display_name: String::new(),
+                }),
+            );
+            if let Some(destination) = &destination {
+                mail.set_ava_set(
+                    &Attribute::MailDestination,
+                    ValueSetEmailAddress::new(destination.clone()),
+                );
+            }
+            if sent {
+                mail.set_ava_set(&Attribute::SentAt, ValueSetDateTime::new(now));
+            }
+            let mail = mail
+                .assign_cid(cid, schema)
+                .validate(schema)
+                .map_err(OperationError::SchemaViolation)?
+                .seal(schema)
+                .into_sealed_committed_id(0);
+            mails.push(Arc::new(mail));
+        }
+    }
+    Ok(mails)
+}
+
+/// May `ident` read the content of a mail to one of `accounts`?
+fn reads_mail<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    accounts: &[Arc<EntrySealedCommitted>],
+) -> Result<bool, OperationError> {
+    // Hardly anybody reads mail. The others need no closer look: queued mails have no entry
+    // manager, so only a group can receive access to them.
+    let readers = qs
+        .get_accesscontrols()
+        .search_receiver_groups(&Attribute::MessageTemplate);
+    if !readers.iter().any(|group| ident.is_memberof(*group)) {
+        return Ok(false);
+    }
+    for account in accounts {
+        let mails = mails_for(qs, account)?;
+        let reads = qs
+            .get_accesscontrols()
+            .effective_permission_check(ident, None, &mails)?
+            .iter()
+            .any(|permission| match &permission.search {
+                Access::Grant => true,
+                Access::Deny => false,
+                Access::Allow(allowed) => allowed.contains(&Attribute::MessageTemplate),
+            });
+        if reads {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn sync_accounts<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
 ) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
@@ -281,6 +377,14 @@ struct Target {
     groups: Vec<Arc<EntrySealedCommitted>>,
     /// The members of `groups`, and the entry managers that are accounts, by [as_target].
     accounts: Vec<Arc<EntrySealedCommitted>>,
+    /// The groups whose members control one of the accounts only by reading its mail, and the
+    /// groups nested in them.
+    mail_groups: Vec<Arc<EntrySealedCommitted>>,
+    /// The members of `mail_groups`, by [as_target]. Among them is the service account of the
+    /// mail sender, which every installation that sends mail has. Access control admins may
+    /// choose its entry manager. If that counted, they could not approve anything, and none
+    /// of their own just-in-time requests could be approved.
+    mail_readers: Vec<Arc<EntrySealedCommitted>>,
     /// The sync accounts that any of these entries is synchronised from and, if creating
     /// persons counts, every other one.
     syncs: Vec<Arc<EntrySealedCommitted>>,
@@ -303,11 +407,18 @@ impl Target {
         }
         let mut groups = Vec::new();
         let mut accounts = Vec::new();
+        let mut mail_groups = Vec::new();
+        let mut mail_readers = Vec::new();
         let mut syncs = Vec::new();
 
         let mut receivers = qs
             .get_accesscontrols()
             .modify_receiver_groups(&CREDENTIAL_ATTRS);
+        receivers.append(
+            &mut qs
+                .get_accesscontrols()
+                .search_receiver_groups(&Attribute::MessageTemplate),
+        );
         if or_creates {
             syncs = sync_accounts(qs)?;
             for receiver in qs.get_accesscontrols().person_create_receivers() {
@@ -342,6 +453,8 @@ impl Target {
                 || controls_entry(qs, &member, &syncs, &SYNC_ATTRS)?
             {
                 groups.push(group);
+            } else if reads_mail(qs, &member, &views)? {
+                mail_groups.push(group);
             }
         }
 
@@ -355,7 +468,13 @@ impl Target {
             }
         }
 
-        if !groups.is_empty() {
+        for (groups, accounts) in [
+            (&mut groups, &mut accounts),
+            (&mut mail_groups, &mut mail_readers),
+        ] {
+            if groups.is_empty() {
+                continue;
+            }
             let member_of = groups
                 .iter()
                 .map(|group| f_eq(Attribute::MemberOf, PartialValue::Refer(group.get_uuid())))
@@ -374,6 +493,8 @@ impl Target {
         let parents: BTreeSet<Uuid> = groups
             .iter()
             .chain(&accounts)
+            .chain(&mail_groups)
+            .chain(&mail_readers)
             .filter_map(|entry| entry.get_ava_single_refer(Attribute::SyncParentUuid))
             .filter(|parent| !known.contains(parent))
             .collect();
@@ -388,6 +509,8 @@ impl Target {
             views,
             groups,
             accounts,
+            mail_groups,
+            mail_readers,
             syncs,
         })
     }
@@ -400,18 +523,31 @@ impl Target {
     ) -> Result<bool, OperationError> {
         if controls_entry(qs, ident, &self.views, &CREDENTIAL_ATTRS)?
             || controls_entry(qs, ident, &self.groups, &GROUP_ATTRS)?
+            || controls_entry(qs, ident, &self.mail_groups, &GROUP_ATTRS)?
             || controls_entry(qs, ident, &self.syncs, &SYNC_ATTRS)?
+            || reads_mail(qs, ident, &self.views)?
         {
             return Ok(true);
         }
         // Everyone controls their own account.
-        let others: Vec<_> = self
-            .accounts
-            .iter()
-            .filter(|account| account.get_uuid() != ident.get_uuid())
-            .cloned()
+        let others = |accounts: &[Arc<EntrySealedCommitted>]| -> Vec<_> {
+            accounts
+                .iter()
+                .filter(|account| account.get_uuid() != ident.get_uuid())
+                .cloned()
+                .collect()
+        };
+        let accounts = others(&self.accounts);
+        let mail_readers = others(&self.mail_readers);
+        // See [Self::mail_readers].
+        let but_manager: Vec<_> = CREDENTIAL_ATTRS
+            .into_iter()
+            .filter(|attr| *attr != Attribute::EntryManagedBy)
             .collect();
-        controls_entry(qs, ident, &others, &CREDENTIAL_ATTRS)
+        Ok(controls_entry(qs, ident, &accounts, &CREDENTIAL_ATTRS)?
+            || controls_entry(qs, ident, &mail_readers, &but_manager)?
+            || reads_mail(qs, ident, &accounts)?
+            || reads_mail(qs, ident, &mail_readers)?)
     }
 }
 

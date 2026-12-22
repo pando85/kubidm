@@ -7088,6 +7088,40 @@ mod tests {
         }
     }
 
+    /// Kubidm: an approver who can read the mails that the server queues, such as credential
+    /// reset links, controls the parties, and so does one who controls such a reader.
+    #[qs_test]
+    async fn test_approval_party_reads_mail(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        let fx = gate_setup(&mut txn);
+        let independent = create_two_approver_policy(&mut txn, &fx);
+        let readers = create_managed_group(&mut txn, "gate_readers", fx.approver);
+        txn.commit().expect("failed to commit");
+
+        for (role, member) in [
+            (UUID_IDM_MESSAGE_ADMINS, fx.approver),
+            (UUID_IDM_MESSAGE_SENDERS, fx.approver),
+            (UUID_IDM_MESSAGE_SENDERS, readers),
+        ] {
+            let mut txn = server.write(ct).await.unwrap();
+            let approved =
+                approved_gate_request(&mut txn, &fx, GATE_POLICY, fx.nested, fx.target, ct);
+            set_member(&mut txn, role, member, true);
+            assert_eq!(
+                execute_as(&mut txn, fx.manager, approved),
+                Err(OperationError::AP0003ApprovalNotUsable)
+            );
+            let request = file_gate_request(&mut txn, &fx, fx.target, ct).expect("failed to file");
+            assert_eq!(
+                decide_as(&mut txn, fx.approver, request, approve(), ct),
+                Err(OperationError::AccessDenied)
+            );
+            decide_as(&mut txn, independent, request, approve(), ct).expect("failed to approve");
+            execute_as(&mut txn, fx.manager, request).expect("failed to execute");
+        }
+    }
+
     /// Kubidm: only who may add members to the group can file a request to do so, and the group
     /// that is added must not be too large.
     #[qs_test]
@@ -7301,7 +7335,8 @@ mod tests {
             Err(OperationError::AP0001ApprovalQuorumUnreachable)
         );
 
-        // While the gate is on nobody can be made high privilege.
+        // While the gate is on nobody can be made high privilege, so there is a gap. It ends
+        // before the policy is replaced.
         assert_eq!(
             add_member_as(&mut txn, UUID_ADMIN, UUID_IDM_HIGH_PRIVILEGE, approver),
             Err(OperationError::AP0002ApprovalRequired)
@@ -7309,8 +7344,29 @@ mod tests {
         set_policy_enabled(&mut txn, "admins_only", false);
         add_member_as(&mut txn, UUID_ADMIN, UUID_IDM_HIGH_PRIVILEGE, approver)
             .expect("failed to make the approver high privilege");
-        create_gate_policy(&mut txn, "independent", approver);
+        set_policy_enabled(&mut txn, "admins_only", true);
+        let assert_gate_on = |txn: &mut QueryServerWriteTransaction<'_>| {
+            assert_eq!(
+                add_member_as(txn, requester, UUID_IDM_UNIX_ADMINS, member),
+                Err(OperationError::AP0002ApprovalRequired)
+            );
+        };
+        assert_gate_on(&mut txn);
 
+        // From here on the gate stays on: the new policy comes first.
+        create_gate_policy(&mut txn, "independent", approver);
+        assert_gate_on(&mut txn);
+        let request = file(&mut txn, "independent").expect("failed to file");
+        decide_as(&mut txn, approver, request, approve(), ct).expect("failed to approve");
+        execute_as(&mut txn, requester, request).expect("failed to execute");
+        assert!(is_member(&mut txn, UUID_IDM_UNIX_ADMINS, member));
+
+        // It works, so the old one goes.
+        let idm_admin = identity(&mut txn, UUID_IDM_ADMIN);
+        txn.approval_policy_delete(&idm_admin, "admins_only")
+            .expect("failed to delete the old policy");
+        set_member(&mut txn, UUID_IDM_UNIX_ADMINS, member, false);
+        assert_gate_on(&mut txn);
         let request = file(&mut txn, "independent").expect("failed to file");
         decide_as(&mut txn, approver, request, approve(), ct).expect("failed to approve");
         execute_as(&mut txn, requester, request).expect("failed to execute");
