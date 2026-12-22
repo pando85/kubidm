@@ -37,6 +37,7 @@ mod profile;
 mod radius;
 mod reauth;
 mod recover;
+mod requests;
 mod reset;
 mod signin;
 mod signup;
@@ -117,6 +118,14 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         )
         .route("/apps", get(apps::view_apps_get))
         .route("/decisions", get(decisions::view_decisions_get))
+        .route(
+            "/decisions/request/{uuid}",
+            get(requests::view_request_get).post(requests::view_request_post),
+        )
+        .route(
+            "/decisions/request/{uuid}/confirm",
+            get(requests::view_request_confirm_get),
+        )
         .route("/enrol", get(enrol::view_enrol_get))
         .route("/reset", get(reset::view_reset_get))
         .route(

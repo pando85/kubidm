@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 pub(crate) enum Page {
     Apps,
     Decisions,
+    /// One access request.
+    Request,
     Credentials,
     Profile,
     EnrolDevice,
@@ -44,7 +46,7 @@ impl Page {
     pub(crate) fn section(&self) -> Section {
         match self {
             Page::Apps => Section::Apps,
-            Page::Decisions => Section::Decisions,
+            Page::Decisions | Page::Request => Section::Decisions,
             Page::Credentials | Page::Profile | Page::EnrolDevice | Page::Radius => {
                 Section::Account
             }
@@ -59,6 +61,7 @@ impl Page {
         match self {
             Page::Apps => "Apps",
             Page::Decisions => "Decisions",
+            Page::Request => "Access request",
             Page::Credentials => "Credentials",
             Page::Profile => "Profile",
             Page::EnrolDevice => "Add a device",
@@ -88,9 +91,12 @@ impl Page {
             Page::Profile => band.text("Your ").strong("profile"),
             Page::EnrolDevice => band.text("Add ").strong("another device"),
             Page::Radius => band.text("Your ").strong("Wi-Fi password"),
-            Page::Apps | Page::Decisions | Page::People | Page::Groups | Page::OAuth2 => {
-                band.strong(self.title().to_string())
-            }
+            Page::Apps
+            | Page::Decisions
+            | Page::Request
+            | Page::People
+            | Page::Groups
+            | Page::OAuth2 => band.strong(self.title().to_string()),
         }
     }
 }
@@ -253,10 +259,12 @@ mod tests {
         assert!(approver.contains(r#"<span class="k-count">3</span>"#));
         assert!(!approver.contains(">Admin<"));
 
-        // Still there on its own page, but without a number.
-        let done = page(Page::Decisions, false, 0);
-        assert!(done.contains(r#"href="/ui/decisions""#));
-        assert!(!done.contains("k-count"));
+        // Still there on its own pages, but without a number.
+        for own in [Page::Decisions, Page::Request] {
+            let done = page(own, false, 0);
+            assert!(done.contains(r#"href="/ui/decisions""#));
+            assert!(!done.contains("k-count"));
+        }
     }
 
     #[test]
@@ -265,6 +273,7 @@ mod tests {
         for (at, main, section) in [
             (Page::Apps, ("page", "/ui/apps"), None),
             (Page::Decisions, ("page", "/ui/decisions"), None),
+            (Page::Request, ("true", "/ui/decisions"), None),
             (
                 Page::Credentials,
                 ("true", "/ui/profile"),

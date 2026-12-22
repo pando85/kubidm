@@ -1,28 +1,70 @@
 (% extends "base_htmx_with_nav.html" %)
 (% block title %)Decisions(% endblock %)
 
+(% macro request_rows(rows) %)
+<div class="k-card">
+	<ul class="k-rows">
+		(% for row in rows %)
+		<li class="k-link-row">
+			<span class="k-face" aria-hidden="true">(% if let Some(initials) = row.initials %)(( initials ))(% else %)(% include "kit/icons/person.html" %)(% endif %)</span>
+			<div class="k-grow"><a class="k-cover" href="(( row.href ))">(( row.what ))</a><small>(( row.detail ))</small></div>
+			(% let label = &row.state %)(% include "kit/state.html" %)
+		</li>
+		(% endfor %)
+	</ul>
+</div>
+(% endmacro %)
+
 (% block main %)
 <main id="main" class="k-stack">
-	(% if rows.is_empty() %)
+	(% if let Some(news) = news %)
+	<div class="k-note" role="status">(% include "kit/icons/info.html" %)<div class="k-min0"><p>(( news ))</p></div></div>
+	(% endif %)
+	(% if requests.is_empty() && reviews.is_empty() && history.own.is_empty() && history.others.is_empty() && history.decided.is_empty() %)
 	<div class="k-card k-empty">
 		(% include "kit/icons/inbox.html" %)
 		<h2>Nothing is waiting for you</h2>
 		<p>Access requests and access reviews that you can decide on appear here.</p>
 	</div>
-	(% else %)
+	(% endif %)
+	(% if !requests.is_empty() %)
 	<section>
-		<div class="k-head"><div><h2>Waiting for you</h2><p>Use the command line tool to look at them and to decide.</p></div></div>
+		<div class="k-head"><div><h2>Waiting for you</h2></div></div>
+		(% call request_rows(requests) %)(% endcall %)
+	</section>
+	(% endif %)
+	(% if !reviews.is_empty() %)
+	<section>
+		<div class="k-head"><div><h2>Access reviews</h2><p>Use the command line tool to look at them and to decide.</p></div></div>
 		<div class="k-card">
 			<ul class="k-rows">
-				(% for row in rows %)
+				(% for row in reviews %)
 				<li>
-					(% if row.is_review %)(% include "kit/icons/review.html" %)(% else %)(% include "kit/icons/inbox.html" %)(% endif %)
+					(% include "kit/icons/review.html" %)
 					<div class="k-grow"><b>(( row.what ))</b><small>(( row.detail ))</small><small class="k-mono">(( row.command ))</small></div>
-					(% if let Some(left) = row.left %)<span class="k-state wait">(% include "kit/icons/clock.html" %)(( left ))</span>(% endif %)
+					<span class="k-state wait">(% include "kit/icons/clock.html" %)(( row.left ))</span>
 				</li>
 				(% endfor %)
 			</ul>
 		</div>
+	</section>
+	(% endif %)
+	(% if !history.own.is_empty() %)
+	<section>
+		<div class="k-head"><div><h2>Your own requests</h2><p>Someone else decides these.</p></div></div>
+		(% call request_rows(history.own) %)(% endcall %)
+	</section>
+	(% endif %)
+	(% if !history.others.is_empty() %)
+	<section>
+		<div class="k-head"><div><h2>Other open requests</h2><p>You decided on these already, or can only look at them.</p></div></div>
+		(% call request_rows(history.others) %)(% endcall %)
+	</section>
+	(% endif %)
+	(% if !history.decided.is_empty() %)
+	<section>
+		<div class="k-head"><div><h2>Decided</h2><p>The newest ones.</p></div></div>
+		(% call request_rows(history.decided) %)(% endcall %)
 	</section>
 	(% endif %)
 </main>

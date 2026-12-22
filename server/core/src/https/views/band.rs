@@ -110,7 +110,7 @@ impl Band {
 }
 
 /// The initials of the first two words that start with a letter. The domain of an SPN does not count.
-fn initials(name: &str) -> Option<String> {
+pub(super) fn initials(name: &str) -> Option<String> {
     let initials: String = name
         .split('@')
         .next()

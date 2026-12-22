@@ -107,6 +107,9 @@ use time::OffsetDateTime;
 
 mod independence;
 pub(crate) mod jit;
+mod view;
+
+pub use view::{ApprovalRequestSummary, ApprovalRequestView};
 
 /// The most nested members that the group which a `group_membership_high_privilege` request
 /// adds may have. Every one of them is a party of the request, so the approvers have to be
@@ -1173,7 +1176,7 @@ fn approval_request_to_decide_at<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
     now: OffsetDateTime,
-) -> Result<Vec<ApprovalRequest>, OperationError> {
+) -> Result<Vec<ApprovalRequestSummary>, OperationError> {
     // Without this right nobody decides, see `approval_ident_is_eligible_approver`.
     let Some(reader) = approval_reader_person(ident).filter(|reader| {
         ident.is_memberof(UUID_IDM_HIGH_PRIVILEGE) && approval_account_active(reader, now)
@@ -1206,22 +1209,17 @@ fn approval_request_to_decide_at<'a, T: QueryServerTransactionPrivate<'a>>(
         }
     }
 
-    let mut requests: Vec<ApprovalRequest> = approval_request_resolve_all(qs, &entries, now)?
+    // `is_decidable_by` first, as it needs no search.
+    let decidable: Vec<_> = approval_request_resolve_all(qs, &entries, now)?
         .into_iter()
         .filter(|resolved| resolved.is_decidable_by(ident, now))
-        .map(|resolved| resolved.request)
         .collect();
-    for request in requests.iter_mut() {
-        request.operation_member = approval_operation_member(qs, request);
-        // Names for people to read. An approver sees both on a just-in-time request already.
-        if let Some(spn) = jit::jit_spn(qs, request.requestor_uuid) {
-            request.requestor_spn = spn;
-        }
-        if let Some(spn) = jit::jit_spn(qs, request.target_uuid) {
-            request.target_spn = spn;
-        }
+    let mut requests = Vec::with_capacity(decidable.len());
+    for resolved in decidable {
+        requests.push(view::approval_summary(qs, ident, resolved, true, now));
     }
-    requests.sort_by_key(|request| {
+    requests.sort_by_key(|summary| {
+        let request = &summary.request;
         (
             request.expires_at.is_none(),
             request.expires_at,
@@ -1331,7 +1329,7 @@ impl QueryServerReadTransaction<'_> {
         &mut self,
         ident: &Identity,
         ct: Duration,
-    ) -> Result<Vec<ApprovalRequest>, OperationError> {
+    ) -> Result<Vec<ApprovalRequestSummary>, OperationError> {
         approval_request_to_decide_at(self, ident, OffsetDateTime::UNIX_EPOCH + ct)
     }
 
@@ -7843,10 +7841,11 @@ mod tests {
 
         let waiting = |txn: &mut QueryServerWriteTransaction<'_>, who: Uuid, ct: Duration| {
             let ident = identity(txn, who);
-            request_uuids(
-                &super::approval_request_to_decide_at(txn, &ident, OffsetDateTime::UNIX_EPOCH + ct)
-                    .expect("failed to list"),
-            )
+            super::approval_request_to_decide_at(txn, &ident, OffsetDateTime::UNIX_EPOCH + ct)
+                .expect("failed to list")
+                .iter()
+                .map(|summary| summary.request.uuid)
+                .collect::<Vec<_>>()
         };
         for approver in [a, b, c] {
             assert_eq!(waiting(&mut txn, approver, ct), vec![request]);

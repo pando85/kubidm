@@ -74,7 +74,7 @@ impl SignInStep {
     pub(super) fn unlocks(&self, display_ctx: &LoginDisplayCtx) -> bool {
         matches!(
             &display_ctx.reauth,
-            Some(reauth) if matches!(reauth.purpose, ReauthPurpose::ProfileSettings)
+            Some(reauth) if !matches!(reauth.purpose, ReauthPurpose::OAuth2 { .. })
         )
     }
 
@@ -100,6 +100,9 @@ impl SignInStep {
                 ReauthPurpose::ProfileSettings => {
                     band.note("You are about to change your profile or settings.")
                 }
+                ReauthPurpose::Decision => band.note(
+                    "You are about to decide on an access request. You see it again before you do.",
+                ),
                 ReauthPurpose::OAuth2 { client_name } => {
                     band.text(" to continue to ").app(client_name.clone(), None)
                 }

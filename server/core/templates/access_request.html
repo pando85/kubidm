@@ -1,0 +1,117 @@
+(% extends "base_htmx_with_nav.html" %)
+(% block title %)Access request(% endblock %)
+
+/* Facts of the server are in the list, what people wrote is in .k-quote. The facts and the reason
+   come before the buttons, in the document and on a small screen. */
+(% block main %)
+<main id="main" class="k-stack">
+	<div class="k-bar">
+		<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="(( Urls::Decisions ))">Decisions</a></li><li class="breadcrumb-item active" aria-current="page">(( crumb ))</li></ol></nav>
+		(% if let Some(position) = position %)
+		<nav class="k-pager k-end k-num" aria-label="Waiting requests">
+			(% if let Some((href, what)) = previous %)<a class="btn btn-link btn-sm" href="(( href ))" rel="prev" aria-label="Previous: (( what ))">(% include "kit/icons/left.html" %)</a>(% else %)<span class="btn btn-link btn-sm disabled" aria-hidden="true">(% include "kit/icons/left.html" %)</span>(% endif %)
+			<span>(( position ))</span>
+			(% if let Some((href, what)) = next %)<a class="btn btn-link btn-sm" href="(( href ))" rel="next" aria-label="Next: (( what ))">(% include "kit/icons/right.html" %)</a>(% else %)<span class="btn btn-link btn-sm disabled" aria-hidden="true">(% include "kit/icons/right.html" %)</span>(% endif %)
+		</nav>
+		(% endif %)
+	</div>
+
+	(% if let Some(message) = message %)
+	<div class="k-note (( message.class ))" role="(% if message.class == "bad" %)alert(% else %)status(% endif %)" tabindex="-1" autofocus>
+		(% if message.class == "ok" %)(% include "kit/icons/check.html" %)(% else if message.class == "bad" %)(% include "kit/icons/alert.html" %)(% else %)(% include "kit/icons/info.html" %)(% endif %)
+		<div class="k-min0">
+			(% for line in message.lines %)<p>(( line ))</p>(% endfor %)
+			(% if position.is_none() %)
+			<p>(% if let Some((href, what)) = next %)Next: <a href="(( href ))">(( what ))</a>(% else %)<a href="(( Urls::Decisions ))">Back to the decisions</a>(% endif %)</p>
+			(% endif %)
+		</div>
+	</div>
+	(% endif %)
+
+	<div class="k-with-aside is-aside-first">
+		<aside aria-labelledby="facts">
+			<h2 id="facts" class="visually-hidden">Facts</h2>
+			<div class="k-card">
+				<dl class="k-facts is-stacked">
+					(% for fact in facts %)
+					<div>
+						<dt>(( fact.label ))</dt>
+						<dd>
+							(( fact.value ))
+							(% for note in fact.notes %)<small>(( note ))</small>(% endfor %)
+							(% if let Some(warning) = fact.warning %)<small class="k-warn">(% include "kit/icons/alert.html" %)<span>(( warning ))</span></small>(% endif %)
+							(% if let Some((title, names)) = fact.more %)
+							<details class="k-more"><summary>(( title ))</summary><ul class="k-names">(% for name in names %)<li>(( name ))</li>(% endfor %)</ul></details>
+							(% endif %)
+							(% if let Some((title, text)) = fact.quote %)<small>(( title )):</small><div class="k-quote" dir="auto" tabindex="0" role="group" aria-label="(( title ))">(( text ))</div>(% endif %)
+						</dd>
+					</div>
+					(% endfor %)
+				</dl>
+			</div>
+		</aside>
+
+		<div class="k-stack">
+			<section>
+				<div class="k-head"><div><h2>What (( requester )) wrote</h2>(% if !written.is_empty() %)<p>Nobody has checked this text.</p>(% endif %)</div></div>
+				<div class="k-card k-pad k-written">
+					(% if let Some(why) = no_words %)<p class="k-muted">(( why ))</p>(% endif %)
+					(% if !written.is_empty() %)
+					<div class="k-quote" tabindex="0" role="group" aria-label="What (( requester )) wrote">
+						(%- for part in written -%)
+						<div class="k-quote-name" dir="auto">(( part.name ))</div><div dir="auto">(( part.text ))</div>
+						(%- endfor -%)
+					</div>
+					(% endif %)
+				</div>
+			</section>
+
+			(% match way %)
+			(% when Way::Decide %)
+			<section class="k-card k-pad">
+				<h2 class="mb-3">Your decision</h2>
+				<form method="post" action="(( path ))">
+					<label class="form-label" for="comment">Comment (optional)</label>
+					<textarea class="form-control" id="comment" name="comment" rows="2" maxlength="1000" aria-describedby="comment-help">(( comment ))</textarea>
+					<p class="k-help" id="comment-help">(( requester )) and the other approvers can read it. A decision can't be changed.</p>
+					<div class="k-actions mt-3">
+						<button class="btn btn-primary" name="action" value="approve">Approve</button>
+						<button class="btn btn-secondary" name="action" value="reject">Reject</button>
+					</div>
+				</form>
+			</section>
+			(% when Way::Confirm %)
+			<section class="k-card k-pad">
+				<h2>Your decision</h2>
+				<p class="mt-2">To decide, confirm first that it is you. You come back to this page, and nothing is decided until you choose.</p>
+				(% if !comment.is_empty() %)<p>Your comment was not saved. Copy it if you want to use it again:</p><div class="k-quote mb-3" dir="auto" tabindex="0" role="group" aria-label="Your comment">(( comment ))</div>(% endif %)
+				<a class="btn btn-primary" href="(( path ))/confirm">Confirm that it is you</a>
+			</section>
+			(% when Way::ReadOnly %)
+			<section class="k-card k-pad">
+				<h2>Your decision</h2>
+				<p class="mt-2 mb-0">You can only read in this session. If you need to decide, ask your administrator.</p>
+			</section>
+			(% when Way::None %)
+			(% endmatch %)
+
+			(% if !decided.is_empty() %)
+			<section>
+				<div class="k-head"><div><h2>Approvals, (( approvals ))</h2></div></div>
+				<div class="k-card">
+					<ul class="k-rows">
+						(% for row in decided %)
+						<li>
+							<span class="k-face" aria-hidden="true">(% if let Some(initials) = row.initials %)(( initials ))(% else %)(% include "kit/icons/person.html" %)(% endif %)</span>
+							<div class="k-grow"><b>(( row.who ))</b>(% if let Some(comment) = row.comment %)<div class="k-quote" dir="auto" tabindex="0" role="group" aria-label="Comment of (( row.who ))">(( comment ))</div>(% endif %)</div>
+							(% let label = &row.state %)(% include "kit/state.html" %)
+						</li>
+						(% endfor %)
+					</ul>
+				</div>
+			</section>
+			(% endif %)
+		</div>
+	</div>
+</main>
+(% endblock %)
