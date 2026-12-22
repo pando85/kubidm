@@ -2,6 +2,8 @@
 
 ... or ones we think people _might_ ask.
 
+<img src="images/crab-success.webp" alt="" width="180">
+
 ## Why TLS?
 
 You may have noticed that Kubidm requires you to configure TLS in your container or server install.

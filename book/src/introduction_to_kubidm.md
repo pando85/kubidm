@@ -3,6 +3,8 @@
 Kubidm is an identity management server, acting as an authority on account information, authentication and authorisation
 within a technical environment.
 
+<img src="images/crab-welcome.webp" alt="The Kubidm mascot, an orange crab with a green sash and a keyhole badge, waving" width="200">
+
 The intent of the Kubidm project is to:
 
 - Provide a single source of truth for authorisation and authentication.
