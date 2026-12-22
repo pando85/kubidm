@@ -254,6 +254,18 @@ fn full_queue_drops_without_blocking() {
     assert_eq!(sender.metrics().queue_dropped(), 9);
 }
 
+/// The first drop is reported at once, the next ones together, once per interval.
+#[test]
+fn drop_warnings_are_rate_limited() {
+    let warnings = super::sender::DropWarnings::new();
+    assert_eq!(warnings.dropped(Duration::from_secs(1)), Some(1));
+    for seconds in 2..60 {
+        assert_eq!(warnings.dropped(Duration::from_secs(seconds)), None);
+    }
+    assert_eq!(warnings.dropped(Duration::from_secs(61)), Some(59));
+    assert_eq!(warnings.dropped(Duration::from_secs(62)), None);
+}
+
 #[test]
 fn sender_stamps_the_node_id() {
     let (sender, mut receiver) = AuditSender::channel(4, Some(uuid(NODE_ID)));
