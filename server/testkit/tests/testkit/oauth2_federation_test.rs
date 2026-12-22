@@ -305,10 +305,10 @@ async fn test_oauth2_federation_crud(rsclient: &KubidmClient) {
     let entry = get_federation_idp(rsclient, &idp_name)
         .await
         .expect("Failed to get federation");
-    assert_eq!(
-        entry.attrs.get("oauth2_client_secret"),
-        Some(&vec!["test_secret".to_string()]),
-        "the client secret is readable by federation admins"
+    assert!(entry.attrs.contains_key("oauth2_client_id"));
+    assert!(
+        !entry.attrs.contains_key("oauth2_client_secret"),
+        "the client secret is never released, not even to federation admins"
     );
 
     // Update: rotate the secret and set a display name.
@@ -326,10 +326,7 @@ async fn test_oauth2_federation_crud(rsclient: &KubidmClient) {
     let entry = get_federation_idp(rsclient, &idp_name)
         .await
         .expect("Failed to get federation");
-    assert_eq!(
-        entry.attrs.get("oauth2_client_secret"),
-        Some(&vec!["rotated_secret".to_string()])
-    );
+    assert!(!entry.attrs.contains_key("oauth2_client_secret"));
     assert_eq!(
         entry.attrs.get("oauth2_display_name"),
         Some(&vec!["Patched IdP".to_string()])
