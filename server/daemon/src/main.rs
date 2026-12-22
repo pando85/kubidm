@@ -935,6 +935,10 @@ async fn scripting_command(cmd: ScriptingCommand, config: Configuration) -> Exit
         }
 
         ScriptingCommand::Backup { path, name } => {
+            let Ok(_restore_lock) = take_restore_lock(Some(RestoreLockRole::Backup), &config)
+            else {
+                return ExitCode::FAILURE;
+            };
             if !backup_server_core(&config, path.as_deref(), name.as_deref()).await {
                 return ExitCode::FAILURE;
             }
@@ -1212,6 +1216,11 @@ async fn start_daemon(opt: KubidmdParser, config: Configuration) -> ExitCode {
         None
     };
 
+    // Taken after the database lock, and held as long.
+    let Ok(_restore_lock) = take_restore_lock(restore_lock_role(&opt.commands), &config) else {
+        return ExitCode::FAILURE;
+    };
+
     kubidm_main(config, opt).await
 }
 
@@ -1311,6 +1320,128 @@ fn acquire_database_lock(path: &Path) -> Result<File, DatabaseLockError> {
         Err(std::fs::TryLockError::WouldBlock) => Err(DatabaseLockError::Held(path.to_path_buf())),
         Err(std::fs::TryLockError::Error(err)) => {
             Err(DatabaseLockError::Io(path.to_path_buf(), err))
+        }
+    }
+}
+
+/// How a command uses the restore lock.
+///
+/// A backup takes no database lock because it may run next to the server. An offline
+/// restore replaces the database in more than one transaction (the content, then its
+/// indexes), so a backup taken meanwhile could hold a state between the two. This second
+/// lock keeps them apart: backups share it, a restore needs it alone. The server does not
+/// use it, because the database lock already excludes a restore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RestoreLockRole {
+    Backup,
+    Restore,
+}
+
+/// The part of `cmd` in the restore lock. `scripting backup` takes the lock itself.
+fn restore_lock_role(cmd: &KubidmdOpt) -> Option<RestoreLockRole> {
+    match cmd {
+        KubidmdOpt::Database {
+            commands: DbCommands::Backup(_),
+        } => Some(RestoreLockRole::Backup),
+        KubidmdOpt::Database {
+            commands: DbCommands::Restore(_) | DbCommands::RestoreS3(_),
+        } => Some(RestoreLockRole::Restore),
+        KubidmdOpt::Database {
+            commands: DbCommands::Recover(ropt),
+        } if !ropt.dry_run => Some(RestoreLockRole::Restore),
+        _ => None,
+    }
+}
+
+/// The restore lock file, next to the database. None for a database in memory.
+fn restore_lock_path(config: &Configuration) -> Option<PathBuf> {
+    config
+        .db_path
+        .as_ref()
+        .map(|db_path| db_path.with_extension("restore-lock"))
+}
+
+/// Why the restore lock could not be taken.
+#[derive(Debug)]
+enum RestoreLockError {
+    /// A restore runs, or a backup does while a restore asks.
+    Held(PathBuf, RestoreLockRole),
+    Io(PathBuf, io::Error),
+}
+
+impl fmt::Display for RestoreLockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RestoreLockError::Held(path, RestoreLockRole::Backup) => write!(
+                f,
+                "a restore or recovery of this database is running (it holds {}). Take the \
+                 backup once it is done",
+                path.display()
+            ),
+            RestoreLockError::Held(path, RestoreLockRole::Restore) => write!(
+                f,
+                "a backup of this database is running (it holds {}). Restore once it is done",
+                path.display()
+            ),
+            RestoreLockError::Io(path, err) => {
+                write!(
+                    f,
+                    "unable to take the restore lock {}: {err}",
+                    path.display()
+                )
+            }
+        }
+    }
+}
+
+/// Take the restore lock at `path`, an advisory file lock like the one of
+/// [`acquire_database_lock`]: shared for a backup, exclusive for a restore.
+fn acquire_restore_lock(path: &Path, role: RestoreLockRole) -> Result<File, RestoreLockError> {
+    let io_error = |err| RestoreLockError::Io(path.to_path_buf(), err);
+    let file = match std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)
+    {
+        // Left by a command of another user, such as root: reading it is enough to lock it.
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => File::open(path),
+        opened => opened,
+    }
+    .map_err(io_error)?;
+    let locked = match role {
+        RestoreLockRole::Backup => file.try_lock_shared(),
+        RestoreLockRole::Restore => file.try_lock(),
+    };
+    match locked {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err(RestoreLockError::Held(path.to_path_buf(), role))
+        }
+        Err(std::fs::TryLockError::Error(err)) => Err(io_error(err)),
+    }
+}
+
+/// Take the restore lock of the database of `config` for `role`, or log why the command
+/// must not run. A backup only reads: where the lock can not be used, it runs as it did
+/// before there was one.
+fn take_restore_lock(
+    role: Option<RestoreLockRole>,
+    config: &Configuration,
+) -> Result<Option<File>, RestoreLockError> {
+    let (Some(role), Some(path)) = (role, restore_lock_path(config)) else {
+        return Ok(None);
+    };
+    match acquire_restore_lock(&path, role) {
+        Ok(lock) => Ok(Some(lock)),
+        Err(err @ RestoreLockError::Io(..)) if role == RestoreLockRole::Backup => {
+            warn!("{err}. The backup runs anyway: do not restore meanwhile");
+            Ok(None)
+        }
+        Err(err) => {
+            error!("ERROR: Refusing to run - {err}");
+            Err(err)
         }
     }
 }
@@ -2915,6 +3046,82 @@ mod tests {
         drop(next);
         assert!(path.exists(), "the lock file stays, and holds nothing");
         assert!(acquire_database_lock(&path).is_ok());
+    }
+
+    #[test]
+    fn only_backups_and_restores_use_the_restore_lock() {
+        let role = |args: &[&str]| {
+            let mut argv = vec!["kubidmd"];
+            argv.extend_from_slice(args);
+            let parsed = KubidmdParser::try_parse_from(argv).expect("the command line parses");
+            restore_lock_role(&parsed.commands)
+        };
+        assert_eq!(
+            role(&["database", "backup", "/backups/backup.json"]),
+            Some(RestoreLockRole::Backup)
+        );
+        for args in [
+            &["database", "restore", "/backups/backup.json"][..],
+            &["database", "restore-s3", "--key", "backup.json"],
+            &["database", "recover", "--latest"],
+        ] {
+            assert_eq!(role(args), Some(RestoreLockRole::Restore), "{args:?}");
+        }
+        for args in [
+            &["server"][..],
+            &["database", "recover", "--latest", "--dry-run"],
+            &["database", "verify-backup", "/backups/backup.json"],
+        ] {
+            assert_eq!(role(args), None, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn a_backup_and_a_restore_exclude_each_other() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut config = Configuration::new_for_test();
+        config.db_path = Some(dir.path().join("kanidm.db"));
+        let path = restore_lock_path(&config).expect("a database file");
+        assert_ne!(path, database_lock_path(&config));
+
+        // Backups run next to each other, and keep a restore out.
+        let first = acquire_restore_lock(&path, RestoreLockRole::Backup).expect("a backup");
+        let second = acquire_restore_lock(&path, RestoreLockRole::Backup).expect("a backup");
+        drop(first);
+        let refused = acquire_restore_lock(&path, RestoreLockRole::Restore)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(matches!(refused, RestoreLockError::Held(..)), "{refused:?}");
+        assert!(refused.to_string().contains("a backup"), "{refused}");
+        drop(second);
+
+        // A restore keeps backups and other restores out until it is done.
+        let restore = acquire_restore_lock(&path, RestoreLockRole::Restore).expect("a restore");
+        for role in [RestoreLockRole::Backup, RestoreLockRole::Restore] {
+            assert!(matches!(
+                acquire_restore_lock(&path, role),
+                Err(RestoreLockError::Held(..))
+            ));
+        }
+        drop(restore);
+        assert!(acquire_restore_lock(&path, RestoreLockRole::Backup).is_ok());
+
+        // A lock that can not be used is told apart from one that is held.
+        assert!(matches!(
+            acquire_restore_lock(&dir.path().join("no/lock"), RestoreLockRole::Backup),
+            Err(RestoreLockError::Io(..))
+        ));
+
+        // Only a backup runs without a lock that can not be used.
+        config.db_path = Some(dir.path().join("no/kanidm.db"));
+        assert!(matches!(
+            take_restore_lock(Some(RestoreLockRole::Backup), &config),
+            Ok(None)
+        ));
+        assert!(take_restore_lock(Some(RestoreLockRole::Restore), &config).is_err());
+
+        config.db_path = None;
+        assert_eq!(restore_lock_path(&config), None);
     }
 
     #[test]
