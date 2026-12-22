@@ -71,6 +71,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     replicates reliably also on affected versions, and blocks existing sessions and new logins. Revoke the sessions
     before you clear the expiry. It does not help with a revoked key: revoke the key again
 
+**Fixed:**
+
+- Replication: when two replicas created the same system entry, the conflict entry kept for it could be missing on the
+  other replicas if the server that recorded it restarted before they replicated
+
 ## [v1.13.0-rc.1] - 2026-12-20
 
 First Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

@@ -392,7 +392,7 @@ of them still accepted the session or key. Keys do not expire, so a lost key rev
 - Both values are trimmed before they are compared. What one server has already trimmed is not new content.
 - `consumer_incremental_apply_entries` in `server/lib/src/repl/consumer.rs` records the change ID as added to the RUV.
   Otherwise it is not persisted, unless a plugin happens to record it, and a restart before the other servers pull loses
-  the change again.
+  the change again. The same is done for the conflict entries that a server creates.
 - `remove_avas` in `server/lib/src/entry.rs` does nothing for an empty set, so it no longer marks sessions as changed.
 - The session limit in `server/lib/src/valueset/session.rs` breaks ties by session ID, so that all servers keep the same
   sessions.
@@ -411,7 +411,8 @@ The tests are in `server/lib/src/repl/tests.rs`, unless another file is named:
   `test_repl_merge_at_session_limit`: servers reach the same state and stop exchanging changes
 - `test_repl_merge_without_new_content_is_not_a_change` and `test_merge_newer_valueset_change_id` (in `entry.rs`): which
   merges are a change
-- `test_repl_merge_with_new_content_survives_restart`: the change survives a restart
+- `test_repl_merge_with_new_content_survives_restart` and `test_repl_uuid_conflict_entry_survives_restart`: the change
+  survives a restart
 - `test_repl_account_expiry_vs_login_*`: an account expiry replicates in both pull orders
 - `test_valueset_session_limit_trim_same_issued_at` (in `valueset/session.rs`): ties at the session limit
 

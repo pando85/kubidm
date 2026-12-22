@@ -194,6 +194,7 @@ impl QueryServerWriteTransaction<'_> {
         //
         // incremental_apply here handles both the creations and the update processes to ensure that
         // everything is updated in a single consistent operation.
+        let created_conflicts = !conflict_create.is_empty();
         self.be_txn
             .incremental_apply(&all_updates_valid, conflict_create)
             .map_err(|e| {
@@ -201,14 +202,15 @@ impl QueryServerWriteTransaction<'_> {
                 e
             })?;
 
-        // Kubidm: merging may have created changes of our own (see merge_state).
-        // The entries are already in the RUV, but the change
+        // Kubidm: merging may have created changes of our own (see merge_state), and so do the
+        // conflict entries that we created. The entries are already in the RUV, but the change
         // id must also be recorded as added in this transaction. Otherwise it isn't persisted,
         // and after a restart we would not supply these changes.
         let txn_cid = *self.get_cid();
-        if all_updates_valid
-            .iter()
-            .any(|(ent, _)| ent.get_changestate().contains_tail_cid(&txn_cid))
+        if created_conflicts
+            || all_updates_valid
+                .iter()
+                .any(|(ent, _)| ent.get_changestate().contains_tail_cid(&txn_cid))
         {
             self.be_txn
                 .get_ruv_write()

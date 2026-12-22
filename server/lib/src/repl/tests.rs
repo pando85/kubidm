@@ -6801,3 +6801,54 @@ async fn test_repl_merge_three_replicas(a: &QueryServer, b: &QueryServer) {
         assert_repl_entry_equal(&servers, setup.account).await;
     }
 }
+
+/// Kubidm: the conflict entry that the origin of a losing entry creates is a change of that
+/// server. A restart before the others pull must not forget it.
+#[qs_pair_test]
+async fn test_repl_uuid_conflict_entry_survives_restart(a: &QueryServer, _b: &QueryServer) {
+    let dir = tempfile::tempdir().expect("Failed to create a temporary directory");
+    let ct = duration_from_epoch_now();
+    let b = repl_open_server(dir.path(), ct).await;
+    let mut b_txn = b.read().await.unwrap();
+    let mut a_txn = a.write(ct).await.unwrap();
+    repl_initialise(&mut b_txn, &mut a_txn).expect("Failed to refresh");
+    a_txn.commit().expect("Failed to commit");
+    drop(b_txn);
+    repl_settle(&[a, &b], ct).await;
+
+    // The same uuid on both. The one of A is older and wins. A system uuid of an entry that has
+    // no memberships: for others, plugins happen to record the change id too.
+    let uuid = uuid!("00000000-0000-0000-0000-ffffff0fff00");
+    assert!(uuid < DYNAMIC_RANGE_MINIMUM_UUID);
+    for (server, secs) in [(a, 10), (&b, 20)] {
+        let mut txn = server.write(ct + Duration::from_secs(secs)).await.unwrap();
+        txn.internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::ExtensibleObject.to_value()),
+            (Attribute::Uuid, Value::Uuid(uuid))
+        )])
+        .expect("Failed to create entry");
+        txn.commit().expect("Failed to commit");
+    }
+
+    let conflicts = async |server: &QueryServer| {
+        server
+            .read()
+            .await
+            .unwrap()
+            .internal_search_conflict_uuid(uuid)
+            .expect("Unable to search conflict entries.")
+            .len()
+    };
+
+    assert!(repl_pull(a, &b, ct + Duration::from_secs(30)).await);
+    assert_eq!(conflicts(&b).await, 1);
+
+    drop(b);
+    let ct = ct + Duration::from_secs(40);
+    let b = repl_open_server(dir.path(), ct).await;
+    assert_eq!(conflicts(&b).await, 1);
+
+    repl_settle(&[a, &b], ct).await;
+    assert_eq!(conflicts(a).await, 1);
+}
