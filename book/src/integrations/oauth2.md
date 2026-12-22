@@ -391,10 +391,9 @@ kubidm system oauth2 prefer-spn-username <client name>
 
 ## Extended Options for Legacy Clients
 
-Not all clients support modern standards like PKCE or ECDSA. In these situations it may be necessary to disable or
-alter these settings on a per-client basis. Changing these on one client will not affect others. These settings
-are explained in detail in
-[our FAQ](../frequently_asked_questions.html#oauth2)
+Not all clients support modern standards like PKCE or ECDSA. In these situations it may be necessary to disable or alter
+these settings on a per-client basis. Changing these on one client will not affect others. These settings are explained
+in detail in [our FAQ](../frequently_asked_questions.html#oauth2)
 
 > [!WARNING]
 >
@@ -549,8 +548,8 @@ WebFinger document for that client instead.
 By default Kubidm will present the user with a consent prompt when they first authorize an app or when the requested
 scopes change - this is a required part of the OIDC spec ([Section 3.1.2.4][oidc-consent]).
 
-In some cases, such as an enterprise deployment, this consent can be gathered by other means (e.g. employee contract) and
-the interactive prompt is not necessary. To disable it:
+In some cases, such as an enterprise deployment, this consent can be gathered by other means (e.g. employee contract)
+and the interactive prompt is not necessary. To disable it:
 
 ```bash
 kubidm system oauth2 disable-consent-prompt <name>

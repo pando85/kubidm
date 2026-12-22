@@ -61,10 +61,9 @@ be revoked.
 Due to this model, and the design of Kubidm to centre the device and to have more per-service credentials, workflows and
 automation are added or designed to reduce human handling.
 
-The same automation-first principle applies to operating Kubidm itself. Kubidm owns identity, database, replication,
-and recovery correctness, while deployment-level policy and reconciliation can be delegated to an external control
-plane. See the [Operational Model](operational_model.md) for how this boundary applies to simple and distributed
-deployments.
+The same automation-first principle applies to operating Kubidm itself. Kubidm owns identity, database, replication, and
+recovery correctness, while deployment-level policy and reconciliation can be delegated to an external control plane.
+See the [Operational Model](operational_model.md) for how this boundary applies to simple and distributed deployments.
 
 ## For Developers
 

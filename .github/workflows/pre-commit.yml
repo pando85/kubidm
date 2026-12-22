@@ -27,6 +27,14 @@ jobs:
           scripts/check_rebrand.sh
           scripts/check_forbidden_patterns.sh
 
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Check Markdown format
+        run: make doc/format
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:

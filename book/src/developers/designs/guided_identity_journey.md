@@ -5,15 +5,19 @@
 - **Related architecture:** [Mascot-Guided Product Experience](mascot_guided_product_experience.md)
 - **Related visual system:** [Mascot and Motion Design System](mascot_design_system.md)
 - **Related UI system:** [Authentication and Credential-Setup UI](authentication_credential_ui.md)
-- **Scope:** proactive guidance, authentication education, recommendation semantics, configuration progression, micro-stories, gamification boundaries, dialog content, and guidance decay
+- **Scope:** proactive guidance, authentication education, recommendation semantics, configuration progression,
+  micro-stories, gamification boundaries, dialog content, and guidance decay
 
 ## Purpose
 
 Kubidm should make identity configuration understandable rather than merely exposing credential controls.
 
-The crab is therefore more than a state indicator. It is a **proactive identity coach** that teaches users what the available authentication methods mean, recommends a good default, explains valid alternatives, guides configuration, and turns an otherwise dry security setup into a short narrative journey.
+The crab is therefore more than a state indicator. It is a **proactive identity coach** that teaches users what the
+available authentication methods mean, recommends a good default, explains valid alternatives, guides configuration, and
+turns an otherwise dry security setup into a short narrative journey.
 
-The experience must remain technically honest and security-preserving. The guide may explain and recommend, but server-side policy and normal product UI remain authoritative.
+The experience must remain technically honest and security-preserving. The guide may explain and recommend, but
+server-side policy and normal product UI remain authoritative.
 
 The intended progression is:
 
@@ -21,7 +25,8 @@ The intended progression is:
 teacher -> guide -> companion -> guardian when needed
 ```
 
-A new user receives more explanation. A configured or experienced user sees much less. Security-critical situations always prioritise clarity and authoritative UI over personality.
+A new user receives more explanation. A configured or experienced user sees much less. Security-critical situations
+always prioritise clarity and authoritative UI over personality.
 
 ## Product promise
 
@@ -45,15 +50,18 @@ when both statements are true under the active account and domain policy.
 
 ### Teach before asking for unfamiliar choices
 
-A user should not need to understand terms such as WebAuthn, TOTP, recovery code, or attestation before completing a workflow.
+A user should not need to understand terms such as WebAuthn, TOTP, recovery code, or attestation before completing a
+workflow.
 
-When a concept is likely to be unfamiliar, Kubidm gives a short explanation in normal language and offers a deeper explanation only on demand.
+When a concept is likely to be unfamiliar, Kubidm gives a short explanation in normal language and offers a deeper
+explanation only on demand.
 
 ### Recommend, do not shame
 
 A supported alternative is not represented as failure simply because Kubidm prefers another option.
 
-If password authentication is valid under policy, choosing it must not produce a disappointed mascot, red warning state, negative score, or guilt-oriented copy.
+If password authentication is valid under policy, choosing it must not produce a disappointed mascot, red warning state,
+negative score, or guilt-oriented copy.
 
 ### Explain why
 
@@ -94,18 +102,20 @@ The desired feeling is completion of a useful journey, not optimisation of a gam
 
 The mascot may be expressive while teaching or celebrating a safe, confirmed outcome.
 
-Policy denial, account lockout, serious credential problems, and other critical states remain calm and minimally animated. The authoritative warning or error is normal product UI.
+Policy denial, account lockout, serious credential problems, and other critical states remain calm and minimally
+animated. The authoritative warning or error is normal product UI.
 
 ## Recommendation taxonomy
 
-Every user-facing authentication or security option exposed through the guided journey should be classified into one of four presentation categories.
+Every user-facing authentication or security option exposed through the guided journey should be classified into one of
+four presentation categories.
 
-| Category | Meaning | Presentation |
-| --- | --- | --- |
-| **Required** | Active policy requires this action before the workflow can proceed | Authoritative product requirement; Guardian mode may support it |
-| **Recommended** | Preferred choice for the current context when policy permits alternatives | Primary recommendation with concise reason |
-| **Works OK** | Valid and supported, but Kubidm has a preferred choice for this context | Neutral choice; no warning styling or negative reaction |
-| **Optional** | Additional convenience, resilience, or protection that is not necessary to complete the current journey | Secondary choice; safe to skip when policy permits |
+| Category        | Meaning                                                                                                 | Presentation                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| **Required**    | Active policy requires this action before the workflow can proceed                                      | Authoritative product requirement; Guardian mode may support it |
+| **Recommended** | Preferred choice for the current context when policy permits alternatives                               | Primary recommendation with concise reason                      |
+| **Works OK**    | Valid and supported, but Kubidm has a preferred choice for this context                                 | Neutral choice; no warning styling or negative reaction         |
+| **Optional**    | Additional convenience, resilience, or protection that is not necessary to complete the current journey | Secondary choice; safe to skip when policy permits              |
 
 These categories are not a global ranking of authentication technologies.
 
@@ -277,31 +287,37 @@ Frame 3:
 
 > Passkeys are designed to work with the correct site, which makes phishing much harder.
 
-Do not state that every passkey permanently stays on one physical device. Syncable passkeys may be securely synchronised by a platform credential provider.
+Do not state that every passkey permanently stays on one physical device. Syncable passkeys may be securely synchronised
+by a platform credential provider.
 
 ### Passwords
 
 Goal: explain the trade-off without describing passwords as inherently invalid.
 
-> Passwords are familiar and work in many places. The trade-off is that they're secrets you can type, reuse, forget, or accidentally give to the wrong site.
+> Passwords are familiar and work in many places. The trade-off is that they're secrets you can type, reuse, forget, or
+> accidentally give to the wrong site.
 
 ### Hardware security keys
 
-> A security key proves you have a physical authenticator. It can be a strong option, especially when your organisation requires a dedicated device.
+> A security key proves you have a physical authenticator. It can be a strong option, especially when your organisation
+> requires a dedicated device.
 
 The exact recommendation depends on policy and context.
 
 ### TOTP
 
-> An authenticator code adds another proof after your password. It helps protect a stolen password, but a fake site can still try to ask you for the code too.
+> An authenticator code adds another proof after your password. It helps protect a stolen password, but a fake site can
+> still try to ask you for the code too.
 
 ### Backup codes
 
-> Backup codes are for getting back in when your normal method isn't available. Store them somewhere safe rather than using them for everyday sign-in.
+> Backup codes are for getting back in when your normal method isn't available. Store them somewhere safe rather than
+> using them for everyday sign-in.
 
 ### Recovery
 
-> Recovery is your route back when normal authentication isn't available. It is different from the method you use every day.
+> Recovery is your route back when normal authentication isn't available. It is different from the method you use every
+> day.
 
 ## Method-choice baseline
 
@@ -416,7 +432,8 @@ It must not store:
 - recovery secrets; or
 - other credential material.
 
-The persistence mechanism remains open. Server-side account preferences, browser-local state, or a combination may be evaluated later.
+The persistence mechanism remains open. Server-side account preferences, browser-local state, or a combination may be
+evaluated later.
 
 ## Reminder suppression
 
@@ -481,7 +498,8 @@ The crab may teach TOTP during initial setup. Routine code entry becomes quiet o
 
 ### Backup code
 
-The UI should make it clear that backup code use is exceptional/recovery-oriented when that is the intended product semantics.
+The UI should make it clear that backup code use is exceptional/recovery-oriented when that is the intended product
+semantics.
 
 ## Configuration progression
 
@@ -508,11 +526,13 @@ Example:
 
 The actual labels depend on account/policy state.
 
-A deployment must not show a milestone that the user cannot achieve or that the product does not support in the current context.
+A deployment must not show a milestone that the user cannot achieve or that the product does not support in the current
+context.
 
 ## Resilience recommendations
 
-A backup recommendation is made only when it improves the user's ability to regain access without undermining the intended policy.
+A backup recommendation is made only when it improves the user's ability to regain access without undermining the
+intended policy.
 
 The guide must not assume that "more authentication methods" always means "better security".
 
@@ -737,7 +757,8 @@ The first interactive product prototype must cover:
 4. WebAuthn cancellation; and
 5. a policy-required security action.
 
-The concrete screen hierarchy for these scenarios is defined in [Authentication and Credential-Setup UI](authentication_credential_ui.md).
+The concrete screen hierarchy for these scenarios is defined in
+[Authentication and Credential-Setup UI](authentication_credential_ui.md).
 
 ## Open questions
 
@@ -752,4 +773,7 @@ The concrete screen hierarchy for these scenarios is defined in [Authentication 
 
 ## Next milestone
 
-Build the canonical authentication and credential-setup prototype defined in [Authentication and Credential-Setup UI](authentication_credential_ui.md), starting with the new-user/passkey-recommended scenario and validating the same structure against password choice, returning-user login, WebAuthn cancellation, and required policy action.
+Build the canonical authentication and credential-setup prototype defined in
+[Authentication and Credential-Setup UI](authentication_credential_ui.md), starting with the
+new-user/passkey-recommended scenario and validating the same structure against password choice, returning-user login,
+WebAuthn cancellation, and required policy action.

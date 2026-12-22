@@ -62,4 +62,5 @@ automation are added or designed to reduce human handling.
 
 ## For Developers
 
-Looking for the `rustdoc` documentation for the libraries themselves? [Click here!](https://pando85.github.io/kubidm/master/)
+Looking for the `rustdoc` documentation for the libraries themselves?
+[Click here!](https://pando85.github.io/kubidm/master/)
