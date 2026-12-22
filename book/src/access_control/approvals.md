@@ -37,8 +37,10 @@ kubidm approval policy delete high_priv_grants
 - The parties of a request never count as approvers of it, whatever slot or group they would fill it through, including
   as a backup approver after the escalation timeout. The parties are the requester and, for a
   `group_membership_high_privilege` request, the member it adds and, when that member is a group, the nested members it
-  had when the request was created. An approver whose account a party manages can't decide either. Another approver must
-  decide, and decisions by a party that reach the server anyway (for example through replication) are ignored.
+  had when the request was created. An approver whose account a party manages can't decide either: here that means only
+  that the party, or a group the party is in, is the entry manager (`entry_managed_by`) of the approver's account.
+  Another approver must decide, and decisions by a party that reach the server anyway (for example through replication)
+  are ignored.
 - An approver who controls the account of a party can't decide either: one who is its entry manager (directly or through
   a group), who may write its credentials, SSH keys, mail address or entry manager, or who controls its entry manager.
   This follows from the access an approver has, not from particular groups. It is checked when the request is created,
@@ -49,6 +51,10 @@ By default, members of `idm_admins`, `idm_people_admins`, `idm_unix_admins` and 
 accounts of all people in this sense, so they can't approve requests that a person makes, or that add a person. Members
 of `idm_service_desk`, `idm_people_on_boarding` and `idm_oauth2_account_admins` control the accounts of people who are
 not high privilege. Name approvers who do not administer accounts.
+
+**Limit:** the reverse is not refused in general. A requester who may reset the credentials of an approver, without
+being the entry manager of the approver's account, can still have that approver decide on their request. Name approvers
+whose accounts the requesters do not administer.
 
 ## Requests
 

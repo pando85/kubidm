@@ -74,6 +74,16 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - Emergency measure for an account: expire it with `kubidm person validity expire-at <account> now`. The expiry
     replicates reliably also on affected versions, and blocks existing sessions and new logins. Revoke the sessions
     before you clear the expiry. It does not help with a revoked key: revoke the key again
+- **Approvals without an independent approver.** An approver could be less independent of a request than its approval
+  implied, so a high privilege group membership could be granted without a real second person. The check on who may
+  approve is now stricter, see the behaviour changes on approvals above
+  - Severity: medium. The result is a high privilege membership, but it takes a named approver, who already has to be
+    high privilege, and a request from an account that may add members to the group. Servers with no enabled approval
+    policy for `group_membership_high_privilege` don't rely on this check
+  - Affected: v1.13.0-rc.1
+  - What to do: upgrade, then review the high privilege memberships that were added through approvals
+    (`kubidm system approval request list --state consumed`), and remove those that a second, independent person does
+    not confirm. The upgrade does not change existing memberships
 
 **Fixed:**
 
