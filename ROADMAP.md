@@ -156,7 +156,7 @@ removed page by page, as pages are replaced. Branding (U1) can start after pull 
 | 1: colours, sizes and font (`theme.css`), colour mode set before the first paint, reduced motion             | none                                      | ✅     | [#719](https://github.com/pando85/kubidm/pull/719) |
 | 2: band with one sentence that says what is going on; name, icon and footer partials; error and denied pages | none                                      | ✅     | [#721](https://github.com/pando85/kubidm/pull/721) |
 | 3: sign-in steps. The passkey prompt still opens by itself, plus a "Try again" button                        | none                                      | ✅     | [#724](https://github.com/pando85/kubidm/pull/724) |
-| 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ⏳     |                                                    |
+| 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ✅     | [#726](https://github.com/pando85/kubidm/pull/726) |
 | 5: navigation, apps, section menu                                                                            | count of open decisions                   | 🔄     | [#727](https://github.com/pando85/kubidm/pull/727) |
 | 6: credentials and profile                                                                                   | none                                      | ⏳     |                                                    |
 | 7: people and groups                                                                                         | search, paging, previous and next         | ⏳     |                                                    |
@@ -180,7 +180,7 @@ own `instance_display_name` setting.
 | U1b: three colours (primary, navbar, link) for light and dark, with computed text colours and contrast warnings; a forced light or dark mode | configuration                 | ✅     | [723](https://github.com/pando85/kubidm/pull/723) |
 | U1c: sign-in heading and notice; Support, Privacy and Terms links in the footer                                                              | configuration                 | ✅     | [723](https://github.com/pando85/kubidm/pull/723) |
 | U1d: theme directory with a stylesheet, fonts and images, only if the settings are not enough. `/hpkg/override.css` keeps working until then | configuration                 | ⏳     |                                                   |
-| U1e: show the OAuth2 app's image and display name on the consent page (UI redesign, pull request 4)                                          | ✅ upstream OAuth2 app images | ⏳     |                                                   |
+| U1e: show the OAuth2 app's image and display name on the consent page (UI redesign, pull request 4)                                          | ✅ upstream OAuth2 app images | ✅     | [726](https://github.com/pando85/kubidm/pull/726) |
 | U1f: texts in other languages, `[branding.text.<language>]`, together with the translation of the web UI                                     | configuration                 | ⏳     |                                                   |
 
 ### U2: end-user essentials

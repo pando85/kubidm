@@ -144,6 +144,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   recommended, passwords can be shown, and a pending sign-in that the server no longer has, usually because it took too
   long, starts again with a notice and no longer with an error page. The experimental guide (`KUBIDM_GUIDED_UI`) no
   longer appears on these pages
+- Web interface: new consent page. It shows the image of the application, where the browser goes next, who is signed in,
+  and everything the application receives, with the current values. The old page listed the email address and SSH keys
+  at most, and said that an application without them has no access to personal information, although it always receives
+  the name, the username and the account ID. A new Cancel button goes back to the application with
+  `error=access_denied`. Allow works as before. See [Consent page](book/src/integrations/oauth2.md#consent-page)
+- OAuth2: when the server sends an error back to an application, for example for `prompt=none`, it returns the `state`
+  of the request, as RFC 6749 requires, and keeps the query of the redirect URI. Both were lost
 - Web interface: [branding](https://pando85.github.io/kubidm/master/customising.html#branding) from the configuration.
   The `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` or the `branding` values of the Helm chart set the
   name, logo, icon, colours, colour mode, sign-in texts and footer links. They win over the display name and image that

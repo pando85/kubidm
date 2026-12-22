@@ -1,36 +1,95 @@
-(% extends "base.html" %)
+(% extends "kit/page_facing.html" %)
 
-(% block title %)Consent Required(% endblock %)
+(% block title %)Allow access(% endblock %)
 
-(% block head %)
-(% endblock %)
-
-(% block body %)
-<main id="main" class="flex-shrink-0 form-signin m-auto">
-	<div class="k-consent-brand">(% include "kit/logo.html" %)</div>
-	<h2 class="h3 mb-3 fw-normal">Consent to Proceed to (( client_name ))</h2>
-	(% if pii_scopes.is_empty() %)
-		<div>
-			<p>This site will not have access to your personal information.</p>
-			<p>If this site requests personal information in the future we will check with you.</p>
-		</div>
-	(% else %)
-		<div>
-			<p>This site has requested access to the following personal information:</p>
-			<ul>
-			(% for pii_scope in pii_scopes %)
-				<li>(( pii_scope ))</li>
-			(% endfor %)
-			</ul>
-			<p>If this site requests different personal information in the future we will check with you again.</p>
-		</div>
-	(% endif %)
-	<form id="login" action="/ui/oauth2/consent" method="post">
-		(% if let Some(redirect) = redirect %)
-			<input type="hidden" id="redirect" name="redirect" value="(( redirect ))" />
+(% block content %)
+(% let released = self.released() %)
+<h2>(( details.client_name )) will see</h2>
+<div class="k-card">
+	<ul class="k-rows">
+		<li>
+			(% include "kit/icons/person.html" %)
+			<div class="k-grow"><b>Your name and username</b><small>(( self.identity() ))</small></div>
+		</li>
+		(% if let Some(email) = released.email %)
+		<li>
+			(% include "kit/icons/mail.html" %)
+			<div class="k-grow"><b>Your email address</b><small>(% if let Some(email) = email %)(( email ))(% else %)None yet(% endif %)</small></div>
+		</li>
 		(% endif %)
-		<input type="hidden" id="consent_token" name="consent_token" value="(( consent_token ))" />
-		<button autofocus=true class="w-100 btn btn-lg btn-primary" type="submit">Proceed</button>
-	</form>
-</main>
+		(% if let Some(groups) = released.groups %)
+		<li>
+			(% include "kit/icons/group.html" %)
+			<div class="k-grow">
+				<b>The groups you belong to(% if groups.with_ids %), with their IDs(% endif %)</b>
+				(% let values = self.groups(groups) %)
+				(% include "kit/consent_values.html" %)
+			</div>
+		</li>
+		(% endif %)
+		(% if let Some(keys) = released.ssh_keys %)
+		<li>
+			(% include "kit/icons/terminal.html" %)
+			<div class="k-grow">
+				<b>Your public SSH keys</b>
+				(% if keys.is_empty() %)
+				<small>None yet</small>
+				(% else %)
+				(% let values = self.values(keys) %)
+				(% include "kit/consent_values.html" %)
+				(% endif %)
+			</div>
+		</li>
+		(% endif %)
+		(% for (name, claim) in released.claims %)
+		<li>
+			(% include "kit/icons/info.html" %)
+			<div class="k-grow">
+				<b>Other data: (( name ))</b>
+				(% let values = self.values(claim) %)
+				(% include "kit/consent_values.html" %)
+			</div>
+		</li>
+		(% endfor %)
+		(% if !released.scopes.is_empty() %)
+		<li>
+			(% include "kit/icons/key.html" %)
+			<div class="k-grow">
+				<b>Other permissions</b>
+				(% let values = self.values(self.scopes()) %)
+				(% include "kit/consent_values.html" %)
+				<small>What they allow is up to (( details.client_name )).</small>
+			</div>
+		</li>
+		(% endif %)
+		<li>
+			(% include "kit/icons/list.html" %)
+			<div class="k-grow"><b>Your account ID</b><small><span class="k-mono">(( released.account_id ))</span>, and when you signed in(% if released.updated_at %) and when your account last changed(% endif %)</small></div>
+		</li>
+		<li>
+			(% include "kit/icons/clock.html" %)
+			<div class="k-grow"><b>Access while you are away</b><small>It can refresh these details without asking you, until you sign out.</small></div>
+		</li>
+	</ul>
+</div>
+<p class="k-small k-muted">It never sees your password or passkeys. If it asks for anything else later, we ask you again. Your administrators can add details without asking you.</p>
+<form id="login" action="/ui/oauth2/consent" method="post">
+	<input type="hidden" id="consent_token" name="consent_token" value="(( consent_token ))" />
+	<div class="k-actions">
+		<button class="btn btn-primary" type="submit">Allow and continue</button>
+		<button class="btn btn-secondary" type="submit" formaction="/ui/oauth2/cancel">Cancel</button>
+	</div>
+</form>
+<p class="k-small k-muted">
+	You are signed in as (( details.username )) and will go to
+	(% match details.destination %)
+	(% when crate::https::views::consent::ConsentDestination::Site(host) %)
+	(( host )).
+	(% when crate::https::views::consent::ConsentDestination::Loopback(host) %)
+	a program on this device, at (( host )).
+	(% when crate::https::views::consent::ConsentDestination::App(scheme) %)
+	the app on this device that opens (( scheme )): links.
+	(% endmatch %)
+	<a href="/ui/logout">Not you? Sign out</a>
+</p>
 (% endblock %)
