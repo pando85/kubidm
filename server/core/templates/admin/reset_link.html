@@ -1,0 +1,10 @@
+/* The content of #reset-card after the link was made. The link is a secret: it is only in this answer,
+   and admin.js takes it away when the reader leaves the page. */
+<h2 id="reset-title" tabindex="-1" autofocus>Reset link for (( name ))</h2>
+<p class="k-small k-muted mt-1">It works once, until (( until )).</p>
+<div class="k-note wait my-3">
+	(% include "kit/icons/alert.html" %)
+	<div class="k-min0 k-small"><p><b>Send it only to (( name )).</b></p><p>Anyone who has this link can take over the account. It is shown only now.</p></div>
+</div>
+<pre class="k-command" tabindex="0" aria-label="Reset link"><code id="reset-link">(( link ))</code></pre>
+<div class="mt-2">(% let copy_from = "reset-link" %)(% let copy_what = "the reset link" %)(% include "kit/copy_button.html" %)</div>

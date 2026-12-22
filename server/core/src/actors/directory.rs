@@ -10,6 +10,7 @@ use kubidmd_lib::{
         DirectoryRow,
     },
 };
+use time::OffsetDateTime;
 
 pub(crate) struct DirectoryDetail {
     pub(crate) record: DirectoryRecord,
@@ -17,6 +18,9 @@ pub(crate) struct DirectoryDetail {
     pub(crate) position: Option<DirectoryPosition>,
     /// Missing if the reader can't see the members.
     pub(crate) members: Option<DirectoryPage<DirectoryRef>>,
+    /// On the page of a person: there is a group that the reader may add someone to.
+    pub(crate) may_add_to_groups: bool,
+    pub(crate) now: OffsetDateTime,
 }
 
 impl QueryServerReadV1 {
@@ -82,10 +86,34 @@ impl QueryServerReadV1 {
             .filter(|_| kind == DirectoryKind::Groups)
             .map(|members| qs.directory_members(&ident, members, page, size))
             .transpose()?;
+        let may_add_to_groups =
+            kind == DirectoryKind::People && qs.directory_may_add_to_groups(&ident)?;
         Ok(DirectoryDetail {
             record,
             position,
             members,
+            may_add_to_groups,
+            now: OffsetDateTime::UNIX_EPOCH + ct,
         })
+    }
+
+    /// The entry with this name, SPN or UUID, for a change that then checks what the reader may do.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_uuid(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        name: &str,
+    ) -> Result<Uuid, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        match idms_prox_read.qs_read.name_to_uuid(name) {
+            // Something that can't be a name.
+            Err(OperationError::InvalidValueState) => Err(OperationError::NoMatchingEntries),
+            found => found,
+        }
     }
 }

@@ -106,6 +106,14 @@ impl Visit {
             .map_err(|err| self.error(err))
     }
 
+    /// The entry with this name or UUID, for a change.
+    pub(super) async fn uuid_of(&self, name: &str) -> Result<Uuid, OperationError> {
+        self.state
+            .qe_r_ref
+            .handle_directory_uuid(self.auth.clone(), self.kopid.eventid, name)
+            .await
+    }
+
     /// A person or group that is not there, or that the reader has no right to see. It is the
     /// same answer for both, so that it does not tell which.
     pub(super) async fn missing(&self, kind: DirectoryKind) -> Response {
@@ -213,7 +221,9 @@ impl Refusal {
     /// For the errors that can come from every change. Nothing was changed in any of them.
     pub(super) fn from_error(err: &OperationError) -> Self {
         match err {
-            OperationError::AccessDenied | OperationError::SystemProtectedObject => Refusal::new(
+            OperationError::AccessDenied
+            | OperationError::NotAuthorised
+            | OperationError::SystemProtectedObject => Refusal::new(
                 StatusCode::FORBIDDEN,
                 "Your account doesn't have the right to do this.",
             )

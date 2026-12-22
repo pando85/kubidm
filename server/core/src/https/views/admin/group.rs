@@ -1,9 +1,12 @@
 #![allow(clippy::result_large_err)]
 //! Kubidm: the list of groups, the page of one group with its members, and changing them.
 
-use super::shared::{
-    count, go_to, is_unknown_name, link_of, path_of, Done, ListQuery, ListView, Neighbours, Pager,
-    Refusal, Results, ResultsView, Visit, PAGE_SIZE, RESULTS,
+use super::{
+    membership::{self, end_label, EndDate, NewMember},
+    shared::{
+        count, go_to, link_of, path_of, Done, ListQuery, ListView, Neighbours, Pager, Refusal,
+        Results, ResultsView, Visit, PAGE_SIZE, RESULTS,
+    },
 };
 use crate::{
     actors::directory::DirectoryDetail,
@@ -34,10 +37,11 @@ use kubidmd_lib::{
     constants::EntryClass,
     filter::{f_eq, Filter},
     prelude::Uuid,
-    server::directory::{DirectoryKind, DirectoryRecord, DirectoryRef},
+    server::directory::{DirectoryKind, DirectoryRecord, DirectoryRef, DirectoryTerm},
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use time::OffsetDateTime;
 
 const KIND: DirectoryKind = DirectoryKind::Groups;
 
@@ -87,6 +91,7 @@ struct GroupPage {
     /// `None` if the reader can't see them.
     members: Option<Members>,
     privileged: bool,
+    now: OffsetDateTime,
 }
 
 impl GroupPage {
@@ -95,6 +100,8 @@ impl GroupPage {
             record,
             position,
             members,
+            now,
+            ..
         } = visit
             .state
             .qe_r_ref
@@ -116,6 +123,7 @@ impl GroupPage {
                 }),
                 group: record,
                 privileged: visit.privileged,
+                now,
             },
             neighbours: position.map(|at| Neighbours::new(KIND, at)),
         })
@@ -123,11 +131,16 @@ impl GroupPage {
 
     fn sentence(&self, band: Band) -> Band {
         let band = band.group(&self.group.row.name);
-        match &self.group.members {
+        let band = match self.group.row.members {
             Some(members) => band
                 .text(" has ")
-                .strong(count(members.len(), "member", "members")),
+                .strong(count(members, "member", "members")),
             None => band,
+        };
+        match membership::ends(&self.group.terms).len() {
+            0 => band,
+            1 => band.note("1 membership has an end date."),
+            ends => band.note(format!("{ends} memberships have an end date.")),
         }
     }
 
@@ -143,6 +156,20 @@ impl GroupPage {
 
     fn can_remove(&self) -> bool {
         self.privileged && self.group.rights.remove_members && !self.group.dynamic
+    }
+
+    /// A membership from an approved request is ended there.
+    fn can_remove_this(&self, member: &DirectoryRef) -> bool {
+        self.can_remove()
+            && !matches!(
+                self.group.terms.get(&member.uuid),
+                Some(DirectoryTerm::Approved(_))
+            )
+    }
+
+    /// The days on which a new membership can end, if this group takes one with an end.
+    fn end_date(&self) -> Option<EndDate> {
+        EndDate::of(&self.group, self.now)
     }
 
     fn can_delete(&self) -> bool {
@@ -215,8 +242,8 @@ struct GroupView {
 struct MembersChangedView {
     band: Band,
     page: GroupPage,
-    /// What was done, as a name and the words after it.
-    changed: (String, &'static str),
+    /// What was done.
+    changed: String,
 }
 
 #[derive(Deserialize)]
@@ -450,40 +477,9 @@ pub(crate) struct MemberForm {
     member: String,
     /// The page of the table that the reader looks at.
     page: Option<usize>,
-}
-
-/// Why this member can't be added or removed.
-fn member_refusal(err: &OperationError, group: &DirectoryRecord) -> Refusal {
-    match err {
-        // The approval gate. There is no way around it, here or elsewhere.
-        OperationError::AP0002ApprovalRequired => Refusal::new(
-            StatusCode::FORBIDDEN,
-            "Someone else has to approve this first.",
-        )
-        .next(format!(
-            "{} is a high privilege group, so nobody can be added to it directly. File a request with the command line tool, and carry it out once it is approved. Someone who needs the group only for a while can ask for it with the last command.",
-            group.row.name
-        ))
-        .command(format!(
-            "kubidm system approval request create --policy <policy> --operation group_membership_high_privilege --target {} --details '{{\"member\": \"<uuid of the new member>\"}}'",
-            group.row.uuid
-        ))
-        .command("kubidm system approval request execute <uuid of the request>")
-        .command(format!(
-            "kubidm jit request {} --duration 1h --justification \"<why>\"",
-            group.row.uuid
-        )),
-        OperationError::AccessDenied | OperationError::SystemProtectedObject => Refusal::new(
-            StatusCode::FORBIDDEN,
-            "Your account doesn't have the right to change the members of this group.",
-        ),
-        err if is_unknown_name(err) => Refusal::new(
-            StatusCode::NOT_FOUND,
-            "No person or group has this name.",
-        )
-        .next("Enter a username, the name of a group, or a UUID."),
-        err => Refusal::from_error(err),
-    }
+    /// The last day of a new membership. Empty if it has no end.
+    #[serde(default)]
+    until: String,
 }
 
 pub(crate) async fn add_member(
@@ -492,49 +488,87 @@ pub(crate) async fn add_member(
     Form(form): Form<MemberForm>,
 ) -> Result<Response, Response> {
     const PLACE: &str = "add-member-refusal";
-    let member = form.member.trim().to_string();
-    if member.is_empty() {
+    let name = form.member.trim();
+    if name.is_empty() {
         let refusal = Refusal::new(StatusCode::BAD_REQUEST, "Enter a name.");
         return Ok(visit.refuse(PLACE, refusal));
     }
     let before = match GroupPage::load(&visit, uuid, 1).await {
-        Ok(loaded) => loaded.page.group,
+        Ok(loaded) => loaded.page,
         Err(err) => return Ok(visit.refuse(PLACE, Refusal::from_error(&err))),
     };
-
-    let added = visit
-        .state
-        .qe_w_ref
-        .handle_appendattribute(
-            visit.auth.clone(),
-            uuid.to_string(),
-            Attribute::Member.to_string(),
-            vec![member.clone()],
-            filter_all!(f_eq(Attribute::Class, EntryClass::Group.into())),
-            visit.kopid.eventid,
-        )
-        .await;
-    if let Err(err) = added {
-        return Ok(visit.refuse(PLACE, member_refusal(&err, &before)));
+    let member = match visit.uuid_of(name).await {
+        Ok(member) => member,
+        Err(err) => return Ok(visit.refuse(PLACE, membership::refusal(&err, &before.group))),
+    };
+    let added = NewMember {
+        uuid: member,
+        name,
+        until: &form.until,
     }
+    .add_to(&visit, &before.group, before.now)
+    .await;
+    let until = match added {
+        Ok(until) => until,
+        Err(refusal) => return Ok(visit.refuse(PLACE, refusal)),
+    };
 
     let page = match GroupPage::load(&visit, uuid, form.page.unwrap_or(1)).await {
         Ok(loaded) => loaded.page,
         Err(err) => return Err(visit.error(err)),
     };
-    if page.group.members == before.members {
-        let refusal = Refusal::new(
-            StatusCode::CONFLICT,
-            format!("{member} is already a member."),
-        );
-        return Ok(visit.refuse(PLACE, refusal));
-    }
     Ok(MembersChangedView {
         band: page.sentence(Band::new(&visit.domain_info)),
         page,
-        changed: (member, " was added."),
+        changed: format!("{name} was added{}.", membership::until_words(until)),
     }
     .into_response())
+}
+
+/// Takes away the membership without an end and the one with an end: a member can have both.
+async fn remove(
+    visit: &Visit,
+    group: &DirectoryRecord,
+    member: &str,
+) -> Result<(), OperationError> {
+    let term = Uuid::parse_str(member)
+        .ok()
+        .and_then(|uuid| group.terms.get(&uuid));
+    let revoked = visit
+        .state
+        .qe_w_ref
+        .handle_group_time_bounded_member_revoke(
+            visit.auth.clone(),
+            group.row.uuid.to_string(),
+            member.to_string(),
+            visit.kopid.eventid,
+        )
+        .await;
+    match revoked {
+        Ok(())
+            if matches!(
+                term,
+                Some(DirectoryTerm::Until(_) | DirectoryTerm::Later(..))
+            ) =>
+        {
+            return Ok(())
+        }
+        // It had no end.
+        Ok(()) | Err(OperationError::NoMatchingEntries) => {}
+        Err(err) => return Err(err),
+    }
+    visit
+        .state
+        .qe_w_ref
+        .handle_removeattributevalues(
+            visit.auth.clone(),
+            group.row.uuid.to_string(),
+            Attribute::Member.to_string(),
+            vec![member.to_string()],
+            filter_all!(f_eq(Attribute::Class, EntryClass::Group.into())),
+            visit.kopid.eventid,
+        )
+        .await
 }
 
 pub(crate) async fn remove_member(
@@ -547,20 +581,23 @@ pub(crate) async fn remove_member(
         Ok(loaded) => loaded.page,
         Err(err) => return Ok(visit.refuse(PLACE, Refusal::from_error(&err))),
     };
-    let removed = visit
-        .state
-        .qe_w_ref
-        .handle_removeattributevalues(
-            visit.auth.clone(),
-            uuid.to_string(),
-            Attribute::Member.to_string(),
-            vec![form.member.clone()],
-            filter_all!(f_eq(Attribute::Class, EntryClass::Group.into())),
-            visit.kopid.eventid,
+    let approved = Uuid::parse_str(&form.member)
+        .ok()
+        .and_then(|member| before.group.terms.get(&member))
+        .is_some_and(|term| matches!(term, DirectoryTerm::Approved(_)));
+    if approved {
+        let refusal = Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "This membership comes from an approved request.",
         )
-        .await;
-    if let Err(err) = removed {
-        return Ok(visit.refuse(PLACE, member_refusal(&err, &before.group)));
+        .next(
+            "It ends on its own. To end it earlier, revoke the request with the command line tool.",
+        )
+        .command("kubidm jit revoke <uuid of the request>");
+        return Ok(visit.refuse(PLACE, refusal));
+    }
+    if let Err(err) = remove(&visit, &before.group, &form.member).await {
+        return Ok(visit.refuse(PLACE, membership::refusal(&err, &before.group)));
     }
 
     // The name that the person saw in the row.
@@ -569,7 +606,7 @@ pub(crate) async fn remove_member(
         .iter()
         .flat_map(|members| &members.rows)
         .find(|row| row.uuid.to_string() == form.member)
-        .map_or(form.member, |row| shown_name(row).to_string());
+        .map_or(form.member.as_str(), shown_name);
     let page = match GroupPage::load(&visit, uuid, form.page.unwrap_or(1)).await {
         Ok(loaded) => loaded.page,
         Err(err) => return Err(visit.error(err)),
@@ -577,7 +614,7 @@ pub(crate) async fn remove_member(
     Ok(MembersChangedView {
         band: page.sentence(Band::new(&visit.domain_info)),
         page,
-        changed: (member, " was removed."),
+        changed: format!("{member} was removed."),
     }
     .into_response())
 }
@@ -594,3 +631,7 @@ fn shown_name(member: &DirectoryRef) -> &str {
 fn is_group(member: &DirectoryRef) -> bool {
     matches!(member.entry, Some((DirectoryKind::Groups, _)))
 }
+
+#[cfg(test)]
+#[path = "group_tests.rs"]
+mod tests;

@@ -1,16 +1,20 @@
 (% extends "base_htmx_with_nav.html" %)
 
-(% block title %)(( name ))(% endblock %)
+(% block title %)(( page.name ))(% endblock %)
 
 (% block head %)
 <script
 	src="/pkg/admin.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
 	defer></script>
+<script
+	src="/pkg/account.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
 (% endblock %)
 
 (% block main %)
-(% let record = &person %)
-(% let may_delete = person.rights.delete && !person.synced && !person.builtin %)
+(% let person = &page.person %)
+(% let record = person %)
+(% let name = &page.name %)
 <main id="main" class="k-stack" hx-history="false">
 	<div class="k-bar">
 		<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="(( Urls::Admin ))">People</a></li><li class="breadcrumb-item active" aria-current="page">(( name ))</li></ol></nav>
@@ -20,13 +24,12 @@
 	<div class="k-note ok" role="status">
 		(% include "kit/icons/check.html" %)
 		<div class="k-min0">
-			<p>(( name )) has an account now. To sign in, they need a link to set up their credentials. Create it with the command line tool:</p>
-			<pre class="k-command" tabindex="0"><code>kubidm person credential create-reset-token (( person.row.name ))</code></pre>
+			<p>(( name )) has an account now. To sign in, they need a link to set up their credentials.(% if person.rights.reset_credentials %) Create it on this page and send it to them.(% endif %)</p>
 		</div>
 	</div>
 	(% endif %)
-	(% if may_delete && !privileged %)(% include "admin/locked.html" %)(% endif %)
-	<div class="(% if may_delete && privileged || person.synced %)k-with-aside(% else %)k-stack(% endif %)">
+	(% if page.is_locked() %)(% include "admin/locked.html" %)(% endif %)
+	<div class="(% if page.has_aside() %)k-with-aside(% else %)k-stack(% endif %)">
 		<div class="k-stack">
 			<section>
 				<div class="k-head"><div><h2>Details</h2></div></div>
@@ -43,58 +46,72 @@
 					<div><dt>UUID</dt><dd><span class="k-mono k-id">(( person.row.uuid ))</span></dd></div>
 				</dl></div>
 			</section>
-			(% if let Some(groups) = &person.groups %)
-			<section>
-				<div class="k-head"><div><h2>Groups</h2></div></div>
-				<div class="k-card">
-					(% if groups.is_empty() %)
-					<div class="k-empty">
-						(% include "kit/icons/group.html" %)
-						<h3>(( name )) is in no group</h3>
-						<p>Groups decide which apps a person can open. Add people on the page of a group.</p>
-					</div>
-					(% else %)
-					<ul class="k-rows">
-						(% for group in groups %)
-						<li(% if group.entry.is_some() %) class="k-link-row"(% endif %)>
-							<span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span>
-							<div class="k-grow">
-								(%- if let Some(link) = self::link_of(group) -%)<a class="k-cover" href="(( link ))">(( group.name ))</a>(%- else -%)<b>(( group.name ))</b>(%- endif -%)
-								(%- if let Some(description) = self::description_of(group) -%)<small>(( description ))</small>(%- endif -%)
-							</div>
-						</li>
-						(% endfor %)
-					</ul>
-					(% endif %)
-				</div>
-				(% if self.has_closed_groups() %)
-				<p class="k-small k-muted mt-2">Your account has no right to open the groups without a link.</p>
-				(% endif %)
+			(% if person.groups.is_some() %)
+			<section id="person-groups">
+				(% include "admin/person_groups.html" %)
 			</section>
+			<div id="groups-status" class="visually-hidden" role="status"></div>
 			(% endif %)
 		</div>
-		(% if may_delete && privileged || person.synced %)
+		(% if page.has_aside() %)
 		<aside class="k-stack" aria-label="Actions">
+			(% if page.can_reset() %)
+			<section class="k-card k-pad" id="reset-card">
+				<h2>Help (( name )) sign in</h2>
+				<p class="k-small k-muted mt-1">The link lets (( name )) set up new credentials. It works once, for 1 hour.</p>
+				<form hx-post="/ui/api/admin/person/(( person.row.uuid ))/reset_link" hx-target="#reset-card" hx-sync="this:drop">
+					<button type="submit" class="btn btn-secondary btn-sm">Create reset link</button>
+				</form>
+				<div id="reset-refusal" class="k-refusal" role="alert"></div>
+			</section>
+			(% endif %)
+			(% if person.synced || page.can_delete() %)
 			<section class="k-card k-pad">
 				(% if person.synced %)
 				<h2>From an external sync</h2>
 				<p class="k-small k-muted mt-1 mb-0">Change or delete this person where they come from. The next sync brings it here.</p>
 				(% else %)
 				<h2>Delete (( name ))</h2>
-				<p class="k-small k-muted mt-1">They are signed out and lose (( self.loses() )). An administrator can restore them from the recycle bin.</p>
+				<p class="k-small k-muted mt-1">They are signed out and lose (( page.loses() )). An administrator can restore them from the recycle bin.</p>
 				<button type="button" class="btn btn-secondary text-danger btn-sm" data-bs-toggle="modal" data-bs-target="#deleteModal">Delete person</button>
 				(% endif %)
 			</section>
+			(% endif %)
 		</aside>
 		(% endif %)
 	</div>
-	(% if may_delete && privileged %)
+	(% if page.can_join() %)
+	<div class="modal fade" id="groupModal" tabindex="-1" role="dialog" aria-labelledby="group-title" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/person/(( person.row.uuid ))/add_group" hx-target="#person-groups" hx-sync="this:drop">
+				<div class="modal-header"><h2 id="group-title">Add (( name )) to a group</h2></div>
+				<div class="modal-body">
+					<div class="k-field">
+						<label class="form-label" for="group-name">Name of the group</label>
+						<input class="form-control" id="group-name" name="group" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
+					</div>
+					<div class="k-field">
+						<label class="form-label" for="group-until">Until (optional)</label>
+						<input class="form-control" id="group-until" name="until" type="date" min="(( page.today() ))" aria-describedby="group-until-help">
+						<p class="k-help" id="group-until-help">The last day of the membership, in UTC. Without a date it has no end. Not every group takes an end date.</p>
+					</div>
+					<div id="add-group-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+					<button type="submit" class="btn btn-primary">Add to group</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% endif %)
+	(% if page.can_delete() %)
 	<div class="modal fade" id="deleteModal" tabindex="-1" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-text" aria-hidden="true">
 		<div class="modal-dialog modal-dialog-centered">
 			<form class="modal-content" hx-post="/ui/api/admin/person/(( person.row.uuid ))/remove" hx-target="#delete-refusal" hx-sync="this:drop">
 				<div class="modal-header"><h2 id="delete-title">Delete (( name ))?</h2></div>
 				<div class="modal-body">
-					<p class="mb-0" id="delete-text">They are signed out everywhere and lose (( self.loses() )). An administrator can restore the account from the recycle bin for 7 days.</p>
+					<p class="mb-0" id="delete-text">They are signed out everywhere and lose (( page.loses() )). An administrator can restore the account from the recycle bin for 7 days.</p>
 					<div id="delete-refusal" class="k-refusal" role="alert"></div>
 				</div>
 				<div class="modal-footer">

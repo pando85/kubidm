@@ -61,7 +61,7 @@ pub(super) fn path(run: Uuid) -> String {
     format!("{}/review/{run}", Urls::Decisions)
 }
 
-fn day(time: OffsetDateTime) -> String {
+pub(super) fn day(time: OffsetDateTime) -> String {
     let time = time.checked_to_offset(time::UtcOffset::UTC).unwrap_or(time);
     format!("{} {} {}", time.day(), time.month(), time.year())
 }

@@ -1,0 +1,4 @@
+/* The answer to adding a person to a group: #person-groups, the sentence of the page, and what to say. */
+(% include "admin/person_groups.html" %)
+<div hx-swap-oob="innerHTML:.k-band .k-say">(% include "kit/statement.html" %)</div>
+<div hx-swap-oob="innerHTML:#groups-status">(( changed ))</div>
