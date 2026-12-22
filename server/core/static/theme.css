@@ -641,6 +641,10 @@ html:has(.k-savebar) {
   font-weight: 700;
   color: var(--k-on-navbar);
 }
+/* focused by the page itself so that it is read out; it is not a control */
+.k-say h1:focus-visible {
+  outline: none !important;
+}
 .k-say h1 + p {
   margin: 0;
   color: var(--k-on-navbar);
@@ -1304,6 +1308,9 @@ body {
   justify-content: space-between;
   padding-block: 1.5rem;
 }
+.k-foot .k-wrap > :last-child {
+  margin-left: auto;
+}
 .k-foot .k-session {
   display: none;
 }
@@ -1612,7 +1619,17 @@ body {
 }
 
 /* Before sign-in: two facing halves. The sentence on the left continues in the form on the right. */
+/* A box in the body, not the body itself: htmx swaps the inside of the body and leaves its classes alone. */
 .k-solo {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.k-solo,
+body:has(> .k-solo) {
   background: var(--k-surface);
 }
 .k-solo .k-band {
@@ -1621,6 +1638,14 @@ body {
 }
 .k-solo .k-brand {
   font-size: var(--k-t4);
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+/* beside the logo if there is room for a few words, else below it */
+.k-solo .k-brand-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .k-solo .k-plate {
   height: 3rem;

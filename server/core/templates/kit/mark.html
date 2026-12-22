@@ -1,0 +1,12 @@
+(%- match mark -%)
+(%- when crate::https::views::band::Mark::Initials(initials) -%)
+<span class="k-mark" aria-hidden="true"><span>(( initials ))</span></span>
+(%- when crate::https::views::band::Mark::Person -%)
+<span class="k-mark" aria-hidden="true">(% include "kit/icons/person.html" %)</span>
+(%- when crate::https::views::band::Mark::Group -%)
+<span class="k-mark is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span>
+(%- when crate::https::views::band::Mark::App -%)
+<span class="k-mark is-app" aria-hidden="true">(% include "kit/icons/app.html" %)</span>
+(%- when crate::https::views::band::Mark::Image(url) -%)
+<span class="k-mark is-app" aria-hidden="true"><img src="(( url ))" alt=""></span>
+(%- endmatch -%)

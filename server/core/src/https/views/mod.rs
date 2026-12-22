@@ -8,7 +8,7 @@ use askama_web::WebTemplate;
 use axum::{
     middleware::from_fn_with_state,
     response::Redirect,
-    routing::{get, post},
+    routing::{any, get, post},
     Router,
 };
 use axum_htmx::{HxEvent, HxRequestGuardLayer};
@@ -20,11 +20,13 @@ use kubidmd_lib::{
 
 mod admin;
 mod apps;
+pub(crate) mod band;
 pub(crate) mod constants;
 mod cookies;
 mod csrf;
 mod enrol;
 mod errors;
+mod failure;
 pub(crate) mod guide;
 mod login;
 mod navbar;
@@ -38,7 +40,8 @@ mod signup;
 #[cfg(debug_assertions)]
 mod ui_lab;
 
-#[derive(Template, WebTemplate)]
+// Kubidm: the rest of this page is in failure.rs.
+#[derive(Template)]
 #[template(path = "unrecoverable_error.html")]
 struct UnrecoverableErrorView {
     err_code: OperationError,
@@ -98,7 +101,7 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             get(login::view_login_oauth2_landing),
         )
         .layer(from_fn_with_state(
-            state,
+            state.clone(),
             middleware::security_headers::csp_header_no_form_action_layer,
         ));
 
@@ -145,7 +148,10 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
     // never become a production or authenticated-account surface.
     #[cfg(debug_assertions)]
     let unguarded_router = if std::env::var_os("KUBIDM_UI_LAB").is_some() {
-        unguarded_router.route("/_lab", get(ui_lab::view_lab_get))
+        unguarded_router
+            .route("/_lab", get(ui_lab::view_lab_get))
+            .route("/_lab/band_slim", get(ui_lab::view_band_slim_get))
+            .route("/_lab/band_facing", get(ui_lab::view_band_facing_get))
     } else {
         unguarded_router
     };
@@ -203,6 +209,9 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         .merge(guarded_router)
         .nest("/admin", admin_router)
         .nest("/api/admin", admin_api_router)
+        // Kubidm: pages for refused and unknown addresses.
+        .route("/{*path}", any(failure::not_found))
+        .layer(from_fn_with_state(state, failure::refused_page_layer))
 }
 
 /// Serde deserialization decorator to map empty Strings to None,

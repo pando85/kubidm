@@ -3,6 +3,7 @@
 use crate::https::{
     middleware::KOpId,
     views::{
+        band::Band,
         errors::HtmxError,
         login::{LoginDisplayCtx, Reauth, ReauthPurpose},
         Urls,
@@ -61,6 +62,15 @@ struct ReauthReadonlyView {
     domain_info: DomainInfoRead,
     spn: String,
     operation_id: Uuid,
+}
+
+impl ReauthReadonlyView {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .person(&self.spn)
+            .text(" can only read in this session")
+            .focus()
+    }
 }
 
 pub(crate) async fn render_readonly(

@@ -240,6 +240,58 @@ Typed guide components live in `src/https/views/guide.rs` with templates under `
 
 Shared styles live in `static/guide.css`; surface-specific layout is separated into auth, Applications, settings, and UI-Lab stylesheets.
 
+## Partials of the redesigned pages
+
+The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time and
+removes the mascot from each. Its shared pieces are in `templates/kit/` and
+`src/https/views/band.rs`. A page that has a `.k-band` counts as rebuilt:
+section 8 of `static/theme.css` (styles for the older pages) no longer applies
+to it.
+
+**The sentence.** `Band` holds the name and logo of the site, one sentence (the
+`h1` of the page) and an optional note:
+
+```rust
+Band::new(&domain_info)
+    .text("Now the password for ")
+    .person(&username)
+    .note("This is the last step.")
+```
+
+| Call                | Shows                                                                          |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `.text(words)`      | plain words, with the spaces around them                                       |
+| `.strong(words)`    | words that stand out, such as "3 groups"                                       |
+| `.person(name)`     | a name with its initials                                                       |
+| `.group(name)`      | a name with the group icon                                                     |
+| `.app(name, image)` | a name with the image at this URL, or the app icon                             |
+| `.note(words)`      | one line below the sentence                                                    |
+| `.focus()`          | moves the focus to the sentence, for pages that appear without being asked for |
+
+Give every name its own call and never put one into `text` with `format!`: names
+come from users and applications. The templates escape each part. Never use
+`|safe` on them. Sentences over 60 characters get a smaller font by themselves.
+
+**Facing halves** (before sign-in, errors): extend `kit/page_facing.html`, fill
+the blocks `title` and `content`, and give the view a method
+`fn band(&self) -> Band`. `templates/login_denied.html` is an example.
+
+**Slim band** (signed in): with a variable or field `band` in scope,
+`(% include "kit/band_slim.html" %)`. Put `(% include "kit/foot.html" %)` in the
+block `footer` of the base template. `templates/kit/example_slim.html` is an
+example. The navigation is not part of it yet.
+
+**Icons:** `(% include "kit/icons/alert.html" %)`. A name that does not exist
+fails the build.
+
+**Support ID:** `(% include "kit/support_id.html" %)`, with `operation_id` in
+scope.
+
+**Name and logo** are set only in `Brand` (`band.rs`) and `kit/brand.html`.
+
+With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show
+both bands with every kind of name.
+
 ## Verification workflow
 
 Repo-side deterministic gates:

@@ -1,4 +1,6 @@
 use super::{
+    band::Band,
+    constants::Urls,
     cookies,
     login::{LoginDisplayCtx, Oauth2Ctx},
     UnrecoverableErrorView,
@@ -48,7 +50,16 @@ struct ConsentRequestView {
 #[derive(Template, WebTemplate)]
 #[template(path = "oauth2_access_denied.html")]
 struct AccessDeniedView {
+    domain_info: DomainInfoRead,
     operation_id: Uuid,
+}
+
+impl AccessDeniedView {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("You can't open this app")
+            .focus()
+    }
 }
 
 #[derive(Default)]
@@ -292,6 +303,7 @@ async fn oauth2_auth_req(
             (
                 jar,
                 AccessDeniedView {
+                    domain_info,
                     operation_id: kopid.eventid,
                 },
             )
