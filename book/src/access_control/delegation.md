@@ -91,8 +91,33 @@ scope group (and the groups nested in it) managed by people you trust with what 
 > The entry managers of a group can change its members, so the entry managers of the scope group, of a group nested in
 > it, or of the receiver group **bypass the scope**: they can add anyone to it (and then administer them), or add
 > themselves to the receivers. A grant is refused while any of these groups has an entry manager that is not high
-> privilege, and an entry manager set after the grant is reported under `drift`. Do not set entry managers on these
-> groups.
+> privilege. Do not set entry managers on these groups.
+
+### Changing the Groups After the Grant
+
+While a delegation exists, a change that would refuse its grant is refused as well, with the error
+`DG0009DelegationEntryManaged` or `DG0010DelegationDynamicGroup`. For the receiver group, the scope group and the groups
+nested in them, you can not:
+
+- set an entry manager that is not high privilege;
+- add a dynamic group, a group with such an entry manager, or a group that holds one of these, whether permanently, with
+  a time-bounded grant, or by reviving it from the recycle bin.
+
+Use a high privilege entry manager, or revoke the delegation first. Only what a change adds is checked, so a delegation
+that already has such a problem does not block unrelated changes, nor fixing it.
+
+Some changes can not be refused. They apply, and are reported under `drift` when you list the delegations, so review it
+regularly:
+
+- changes that arrive through replication, for example when one server grants a delegation while another sets an entry
+  manager;
+- groups nested by a SCIM synchronisation, and other internal changes;
+- an entry manager that stops being high privilege, since taking privileges away must always be possible;
+- a change of a group whose own time-bounded membership has not started yet. Granting a delegation does check such
+  groups.
+
+If two servers grant the same delegation before they replicate, the two copies conflict and neither is kept: grant it
+again.
 
 Taking over a person through `helpdesk` means taking over everything that person can do, including the sudo, POSIX and
 OAuth2 scope map groups they are a member of: only grant `helpdesk` over persons whose rights the receivers may hold.
@@ -146,8 +171,9 @@ the delegation and grant it again. Revoking takes the name or the UUID of the de
 
 `list` and `get` show every receiver group of a delegation and, under `drift`, any way in which its access control
 profile differs from what its template grants (for example a delegation granted by an older version of a template), and
-any entry manager or dynamic group that would refuse the grant now. Whatever is stored, a delegation only ever grants
-what its template grants: its attributes, classes and target kinds are rebuilt from the template when the access
+any entry manager or dynamic group that would refuse the grant now (see
+[Changing the Groups After the Grant](#changing-the-groups-after-the-grant)). Whatever is stored, a delegation only ever
+grants what its template grants: its attributes, classes and target kinds are rebuilt from the template when the access
 controls are loaded. Revoke and grant such a delegation again to bring it in line with its template.
 
 The same operations are available over HTTP:

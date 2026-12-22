@@ -5563,6 +5563,163 @@ async fn test_repl_max_grant_duration_zero_replicates(
     server_a_txn.commit().expect("commit");
 }
 
+/// Kubidm: delegations granted at the same time on two replicas. Different ones are both
+/// kept, and the receivers of each are excluded from the targets of the other on both
+/// replicas, although neither grant could see the other. The same one granted twice is a
+/// name conflict: neither copy survives, so it grants nothing until it is granted again.
+/// An unsafe change made while the other replica grants is applied, and reported as drift.
+#[qs_pair_test]
+async fn test_repl_increment_concurrent_delegation_grants(
+    server_a: &QueryServer,
+    server_b: &QueryServer,
+) {
+    let person = |uuid: Uuid, name: &str| {
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (Attribute::Class, EntryClass::Person.to_value()),
+            (Attribute::Name, Value::new_iname(name)),
+            (Attribute::DisplayName, Value::new_utf8s(name)),
+            (Attribute::Uuid, Value::Uuid(uuid))
+        )
+    };
+    let group = |uuid: Uuid, name: &str, members: &[Uuid]| {
+        let mut entry = repl_group(uuid, name);
+        for member in members {
+            entry.add_ava(Attribute::Member, Value::ReferN(*member));
+        }
+        entry
+    };
+    async fn sync_both_ways(server_a: &QueryServer, server_b: &QueryServer) {
+        for (from, to) in [(server_a, server_b), (server_b, server_a)] {
+            let mut from_txn = from.read().await.unwrap();
+            let mut to_txn = to.write(duration_from_epoch_now()).await.unwrap();
+            repl_incremental(&mut from_txn, &mut to_txn);
+            to_txn.commit().expect("Failed to commit");
+        }
+    }
+    // Can `helper` set the display name of `target`, as user_admin may?
+    async fn can_administer(server: &QueryServer, helper: Uuid, target: Uuid) -> bool {
+        let mut txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let helper =
+            Identity::from_impersonate_entry_readwrite(txn.internal_search_uuid(helper).unwrap());
+        let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(target)));
+        let modlist =
+            ModifyList::new_purge_and_set(Attribute::DisplayName, Value::new_utf8s("delegated"));
+        txn.impersonate_modify(&filter, &filter, &modlist, &helper)
+            .is_ok()
+    }
+
+    let ct = duration_from_epoch_now();
+    let mut server_a_txn = server_a.write(ct).await.unwrap();
+    let mut server_b_txn = server_b.read().await.unwrap();
+    assert!(repl_initialise(&mut server_b_txn, &mut server_a_txn)
+        .and_then(|_| server_a_txn.commit())
+        .is_ok());
+    drop(server_b_txn);
+
+    let [helper_a, helper_b, target, receivers_a, receivers_b, scope] =
+        std::array::from_fn(|_| Uuid::new_v4());
+    let internal = Identity::from_internal();
+    repl_qs_write(server_a, duration_from_epoch_now(), |txn| {
+        txn.internal_create(vec![
+            person(helper_a, "helper_a"),
+            person(helper_b, "helper_b"),
+            person(target, "target"),
+            group(receivers_a, "receivers_a", &[helper_a]),
+            group(receivers_b, "receivers_b", &[helper_b]),
+            // The scope of both delegations holds the receivers of both.
+            group(scope, "scope", &[target, helper_a, helper_b]),
+        ])
+        .expect("Failed to create entries");
+    })
+    .await;
+    let mut server_a_txn = server_a.read().await.unwrap();
+    let mut server_b_txn = server_b.write(duration_from_epoch_now()).await.unwrap();
+    repl_incremental(&mut server_a_txn, &mut server_b_txn);
+    server_b_txn.commit().expect("Failed to commit");
+    drop(server_a_txn);
+
+    // Concurrent, different grants.
+    for (server, receivers) in [(server_a, "receivers_a"), (server_b, "receivers_b")] {
+        repl_qs_write(server, duration_from_epoch_now(), |txn| {
+            txn.delegation_grant(&internal, "user_admin", receivers, "scope", None)
+                .expect("Failed to grant");
+        })
+        .await;
+    }
+    // Before replication, each replica only knows the receivers of its own grant.
+    assert!(can_administer(server_a, helper_a, helper_b).await);
+    assert!(can_administer(server_b, helper_b, helper_a).await);
+
+    sync_both_ways(server_a, server_b).await;
+
+    for server in [server_a, server_b] {
+        let mut txn = server.read().await.unwrap();
+        let grants = txn.delegation_list(&internal).expect("Failed to list");
+        assert_eq!(grants.len(), 2);
+        assert!(grants.iter().all(|grant| grant.drift.is_empty()));
+        drop(txn);
+        for (helper, other) in [(helper_a, helper_b), (helper_b, helper_a)] {
+            assert!(can_administer(server, helper, target).await);
+            assert!(!can_administer(server, helper, other).await);
+        }
+    }
+
+    // Concurrent grants of the same delegation.
+    for server in [server_a, server_b] {
+        repl_qs_write(server, duration_from_epoch_now(), |txn| {
+            txn.delegation_grant(&internal, "helpdesk", "receivers_a", "scope", None)
+                .expect("Failed to grant");
+        })
+        .await;
+    }
+    sync_both_ways(server_a, server_b).await;
+    for server in [server_a, server_b] {
+        let mut txn = server.read().await.unwrap();
+        let grants = txn.delegation_list(&internal).expect("Failed to list");
+        assert_eq!(grants.len(), 2, "{grants:?}");
+        assert!(grants
+            .iter()
+            .all(|grant| grant.template.as_deref() == Some("user_admin")));
+    }
+    // It can be granted again. Meanwhile, the other replica gives the scope an entry
+    // manager that would refuse the grant.
+    repl_qs_write(server_a, duration_from_epoch_now(), |txn| {
+        for grant in txn.delegation_list(&internal).expect("Failed to list") {
+            txn.delegation_revoke(&internal, &grant.name)
+                .expect("Failed to revoke");
+        }
+    })
+    .await;
+    sync_both_ways(server_a, server_b).await;
+    repl_qs_write(server_a, duration_from_epoch_now(), |txn| {
+        txn.delegation_grant(&internal, "helpdesk", "receivers_a", "scope", None)
+            .expect("Failed to grant again");
+    })
+    .await;
+    repl_qs_write(server_b, duration_from_epoch_now(), |txn| {
+        // As a user, so that the check for later changes runs: there is no delegation here.
+        let admin = Identity::from_impersonate_entry_readwrite(
+            txn.internal_search_uuid(UUID_ADMIN).unwrap(),
+        );
+        let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(scope)));
+        let modlist =
+            ModifyList::new_purge_and_set(Attribute::EntryManagedBy, Value::Refer(target));
+        txn.impersonate_modify(&filter, &filter, &modlist, &admin)
+            .expect("Failed to set the entry manager");
+    })
+    .await;
+    sync_both_ways(server_a, server_b).await;
+    for server in [server_a, server_b] {
+        let mut txn = server.read().await.unwrap();
+        let grants = txn.delegation_list(&internal).expect("Failed to list");
+        assert_eq!(grants.len(), 1);
+        assert_eq!(grants[0].drift.len(), 1, "{:?}", grants[0].drift);
+        assert!(grants[0].drift[0].contains("entry manager"));
+    }
+}
+
 /// Kubidm: two approvers decide on the same approval request on different replicas within
 /// one replication interval. Both decisions reach both replicas (whichever direction
 /// replicates first), and the state recomputed from them is the same on both replicas,

@@ -1,5 +1,12 @@
 use super::modify::ModifyPartial;
-use crate::{event::ReviveRecycledEvent, prelude::*, server::Plugins};
+use crate::{
+    event::ReviveRecycledEvent,
+    prelude::*,
+    server::{
+        delegation::{delegation_refuse_unsafe, DelegationGroupChanges},
+        Plugins,
+    },
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl QueryServerWriteTransaction<'_> {
@@ -351,6 +358,8 @@ impl QueryServerWriteTransaction<'_> {
             }
         }
 
+        let revived: Vec<Uuid> = pre_candidates.iter().map(|e| e.get_uuid()).collect();
+
         // build the mod partial
         let mp = ModifyPartial {
             norm_cand,
@@ -369,6 +378,12 @@ impl QueryServerWriteTransaction<'_> {
             // removes anything that was deleted even from recycled entries.
             let f = filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(g)));
             self.internal_modify(&f, &mods)?;
+        }
+
+        // Kubidm: the memberships are restored internally, so apply the check on the groups
+        // of delegations here (see `plugins::delegation_guard`).
+        if !re.ident.is_internal() {
+            delegation_refuse_unsafe(self, &DelegationGroupChanges::revived(revived))?;
         }
 
         Ok(())
