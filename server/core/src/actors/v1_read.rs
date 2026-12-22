@@ -1527,6 +1527,9 @@ impl QueryServerReadV1 {
         req: kubidm_proto::internal::AuthorizationRequest,
         eventid: Uuid,
     ) -> Result<kubidm_proto::internal::AuthorizationResponse, OperationError> {
+        // As for a batch, refuse an oversized request before any other work.
+        kubidmd_lib::server::authorization::check_authorization_attributes_len(&req)?;
+
         let ct = duration_from_epoch_now();
         let mut idms_prox_read = self.idms.proxy_read().await?;
         let ident = idms_prox_read
@@ -1557,7 +1560,7 @@ impl QueryServerReadV1 {
     ) -> Result<kubidm_proto::internal::BatchAuthorizationResponse, OperationError> {
         // Oversized batches are rejected before any other work, including opening the
         // read transaction and validating the identity.
-        kubidmd_lib::server::authorization::check_authorization_batch_len(req.requests.len())?;
+        kubidmd_lib::server::authorization::check_authorization_batch(&req.requests)?;
 
         // Validate the identity once, and decide every request in one read transaction.
         let ct = duration_from_epoch_now();

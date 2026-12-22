@@ -6,6 +6,11 @@ use uuid::Uuid;
 /// The maximum number of requests accepted by a single batch authorization call.
 pub const AUTHORIZATION_BATCH_MAX: usize = 100;
 
+/// The maximum number of attributes that a single authorization request may name. A caller
+/// asks about the attributes it is going to read or write on one entry, which are a few
+/// dozen at most, and leaves `attributes` out of a `search` to ask about all of them.
+pub const AUTHORIZATION_ATTRIBUTES_MAX: usize = 256;
+
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthorizationDecision {
@@ -37,7 +42,7 @@ pub struct AuthorizationRequest {
     pub resource: Uuid,
     pub action: AuthorizationAction,
     /// The attributes to authorise. Unknown attribute names are denied. Required for
-    /// `modify`, where every attribute must be both presentable and removable.
+    /// `modify`, where every attribute must be both presentable and removable. At most 256.
     #[serde(default)]
     pub attributes: Option<BTreeSet<String>>,
     #[serde(default)]
