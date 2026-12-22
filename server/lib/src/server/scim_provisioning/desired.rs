@@ -657,7 +657,7 @@ mod tests {
                 T_TARGET,
                 &ModifyList::new_purge_and_set(
                     Attribute::ScimTargetBearerToken,
-                    Value::SecretValue("tok-123".to_string()),
+                    Value::SecretValue("tok-123".to_string().into()),
                 ),
             )
             .expect("modify");

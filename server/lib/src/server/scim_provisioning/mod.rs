@@ -61,7 +61,7 @@ impl QueryServerWriteTransaction<'_> {
                 validate_scim_target_bearer_token(token)?;
                 ModifyList::new_purge_and_set(
                     Attribute::ScimTargetBearerToken,
-                    Value::SecretValue(token.to_string()),
+                    Value::SecretValue(token.to_string().into()),
                 )
             }
             None => ModifyList::new_purge(Attribute::ScimTargetBearerToken),

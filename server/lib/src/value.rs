@@ -1466,6 +1466,33 @@ impl fmt::Display for KeyStatus {
     }
 }
 
+/// A cleartext secret. Its `Debug` output never shows it: values are written to the logs at
+/// trace level.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretString(String);
+
+impl SecretString {
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl From<String> for SecretString {
+    fn from(secret: String) -> Self {
+        SecretString(secret)
+    }
+}
+
+impl fmt::Debug for SecretString {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
 /// A value is a complete unit of data for an attribute. It is made up of a PartialValue, which is
 /// used for selection, filtering, searching, matching etc. It also contains supplemental data
 /// which may be stored inside of the Value, such as credential secrets, blobs etc.
@@ -1491,7 +1518,7 @@ pub enum Value {
     JsonFilt(ProtoFilter),
     Cred(String, Credential),
     SshKey(String, SshPublicKey),
-    SecretValue(String),
+    SecretValue(SecretString),
     Spn(String, String),
     Uint32(u32),
     Int64(i64),
@@ -1866,7 +1893,7 @@ impl Value {
     }
 
     pub fn new_secret_str(cleartext: &str) -> Self {
-        Value::SecretValue(cleartext.to_string())
+        Value::SecretValue(cleartext.to_string().into())
     }
 
     pub fn is_secret_string(&self) -> bool {

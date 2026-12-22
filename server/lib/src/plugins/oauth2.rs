@@ -78,7 +78,7 @@ impl OAuth2 {
                 if entry.attribute_equality(Attribute::Class, &EntryClass::OAuth2ResourceServerBasic.into()) &&
                     !entry.attribute_pres(Attribute::OAuth2RsBasicSecret) {
                         security_info!("regenerating oauth2 basic secret");
-                        let v = Value::SecretValue(password_from_random());
+                        let v = Value::SecretValue(password_from_random().into());
                         entry.add_ava(Attribute::OAuth2RsBasicSecret, v);
                 }
 
