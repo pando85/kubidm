@@ -10,7 +10,8 @@ This page is the operator guide. The guarantees behind it, and the rules develop
 > [!WARNING]
 >
 > Migration is **one-way**. Once Kubidm has opened a Kanidm database there is no supported way back to Kanidm other than
-> restoring the backup you took before the migration. Take that backup and keep it.
+> restoring the backup you took before the migration. Take that backup and keep it. How to restore it is in the
+> [FAQ](#faq).
 
 ## Before you start
 
@@ -222,7 +223,8 @@ The legacy names are supported permanently. You do not need to rename anything.
 
 ### Not supported
 
-- Rolling back to Kanidm after Kubidm has opened the database. Restore your pre-migration backup instead.
+- Rolling back to Kanidm after Kubidm has opened the database. Restore your pre-migration backup instead, see the
+  [FAQ](#faq).
 - Replication between Kanidm and Kubidm nodes, or a mix of both in one topology.
 - Running Kanidm and Kubidm against the same database files.
 - Migrating from Kanidm releases older than 1.12 without the upstream intermediate upgrades.
@@ -265,13 +267,19 @@ client to the Kubidm build when convenient to silence the warning.
 **The startup takes a long time.** The first start may reindex the database. Make sure probes allow for it (see
 [Kubernetes health probes](integrations/kubernetes_probes.md)) so the container is not restarted mid-migration.
 
-If you are stuck, restore the backup with the Kanidm image you took it with and
+If you are stuck, go back to Kanidm as the [FAQ](#faq) describes and
 [open an issue](https://github.com/pando85/kubidm/issues/new/choose) with the server logs.
 
 ## FAQ
 
-**Can I roll back to Kanidm?** Not with the migrated database. Stop Kubidm and restore the backup you took in step
-[1](#1-back-up) with the original Kanidm image. Changes made after the migration are lost.
+**Can I roll back to Kanidm?** Not with the migrated database. Stop Kubidm and restore what you saved in step
+[1](#1-back-up). Changes made after the migration are lost.
+
+- With the copy of the volume: empty the volume, unpack the archive into it and start the original Kanidm image.
+- With the logical backup: move the database file (`db_path`, usually `/data/kanidm.db`) aside first, with the `-wal`,
+  `-shm` and `-journal` files beside it where they exist. Then run `database restore` with the original Kanidm image,
+  which creates a new file. Don't restore over the migrated database: Kanidm can't read what Kubidm features such as
+  temporary group members or credential reset links stored in it, and the restore fails.
 
 **Can I run a mixed Kanidm/Kubidm replication topology during the migration?** No. Migrate every node in the same
 maintenance window.

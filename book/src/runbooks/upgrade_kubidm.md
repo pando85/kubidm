@@ -18,7 +18,7 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
 - Upgrade one `MAJOR.MINOR` series at a time (1.13 to 1.14, then 1.14 to 1.15), never skipping one. Read the release
   notes of every version you cross.
 - A `FAIL` of `upgrade-check` lists the entries to fix first. A future upgrade with an open `FAIL` will fail.
-- Downgrades are not possible: rolling back is restoring a backup with the old version.
+- Downgrades are not possible: going back is restoring a backup with the old version, see [Roll back](#roll-back).
 
 ## Fix
 
@@ -28,6 +28,16 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
    kubidmd database backup -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz
    kubidmd database verify-backup -c /etc/kubidm/server.toml -l full /var/lib/kubidm/pre-upgrade.json.gz
    ```
+
+   In a container, write the backup into the data volume. The image has no `/tmp`, so give `verify-backup` a place for
+   its temporary database:
+
+   ```bash
+   docker exec <container name> kubidmd database backup /data/pre-upgrade.json.gz
+   docker exec -e TMPDIR=/data <container name> kubidmd database verify-backup -l full /data/pre-upgrade.json.gz
+   ```
+
+   With the Helm chart, `kubectl exec <release>-0 -- kubidmd database backup /data/pre-upgrade.json.gz`.
 
 2. **Replicated deployments**: upgrade every node in the same window. All nodes must run the same version. Read what
    [does not replicate meanwhile](../server_updates.md#replicated-servers).
@@ -39,8 +49,9 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
 
 4. **Start** it (`systemctl start kubidmd`). The startup migrations, including raising the domain level, run in one
    transaction: if they fail nothing is changed and the old version still starts on the database. Allow a long startup
-   for a reindex (startup probe or systemd timeout). Never run `kubidmd domain raise` or `kubidmd domain remigrate`
-   unless a project member asks you to.
+   for a reindex (startup probe or systemd timeout). Run `kubidmd domain remigrate` only when the server log asks for
+   it (`To repair the built-in access control profiles, run ...`) or a project member does, and never run
+   `kubidmd domain raise` unless a project member asks you to.
 5. **Check** that it serves: `/readyz` answers 200, and `kubidmd domain show` prints the same `domain_uuid` and a
    `domain_level` equal or higher than before. Then upgrade the next node.
 6. **Take a new backup right after the upgrade.** A server only restores base backups written by its own version series:
@@ -55,16 +66,130 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
 
    With S3 base backups a manual backup is never a base: the first scheduled online backup after the upgrade is.
 
-**Rollback** (the new version started but must be abandoned): stop the server, reinstall the old binary, and restore the
-pre-upgrade backup with it. Changes made since the upgrade are lost.
+## Roll back
+
+Going back means running the old version on the backup taken before the upgrade. Changes made since then are lost.
+
+The old version refuses a database that the new one has raised. It may not even be able to read it: the new version can
+store data that the old one doesn't know, such as a credential reset link made after the upgrade from 1.13.0-rc.2. Then
+`kubidmd database restore` over that file fails too, with `unknown variant` in the log. So don't restore over it: **move
+the database file aside**, and restore into a new one. This works in every case.
+
+The database file is `db_path` of `server.toml`, or `KUBIDM_DB_PATH`. In containers it is usually `/data/kubidm.db`, and
+`/data/kanidm.db` on a volume that came from Kanidm: use that name instead in the commands below. Move the `-wal`,
+`-shm` and `-journal` files beside it along, where they exist. Leave everything else, also the WAL archive directory,
+where it is. Keep the moved files until the old version works.
+
+### Package install
 
 ```bash
 systemctl stop kubidmd
-kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz   # old binary
+cd /var/lib/private/kubidmd   # the directory of db_path
+mkdir upgraded
+for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
+    [ ! -e "$file" ] || mv "$file" upgraded/
+done
+# Install the old package, then:
+kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz
+chown --reference=upgraded/kubidm.db kubidm.db*   # the restore ran as root, the server does not
 systemctl start kubidmd
 ```
 
-With replication, roll back every node: restore one, then refresh the others from it with
+The restore logs `SQLite Error ... no such table: id2entry` once, because the database is new. It is harmless.
+
+### Docker
+
+`<old version>` is the version you go back to, such as `1.13.0-rc.2`. If you run the server with `--user`, pass it to
+both `docker run` commands too.
+
+```bash
+docker stop <container name>
+
+docker run --rm -v kubidmd:/data ghcr.io/pando85/kubidm-tools:<old version> sh -c '
+  set -e
+  cd /data
+  mkdir upgraded
+  for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
+      if [ -e "$file" ]; then mv "$file" upgraded/; fi
+  done'
+
+docker run --rm -v kubidmd:/data ghcr.io/pando85/kubidmd:<old version> \
+    /sbin/kubidmd database restore /data/pre-upgrade.json.gz
+```
+
+Then create the container again from the old image, with your usual arguments.
+
+### Kubernetes (Helm chart)
+
+Stop the server, and save this as `rollback.yaml`. Set the old version in both images, and the names of your release: the
+volume claim is `data-<release>-0` (or your `persistence.existingClaim`) and the ConfigMap is `<release>-config` (or your
+`config.existingConfigMap`; leave the ConfigMap and `KUBIDM_CONFIG` out with `config.fromPersistentVolume`). Give the
+`restore` container the same further environment and volumes as the StatefulSet has, such as the backup encryption
+passphrase.
+
+```bash
+kubectl scale statefulset <release> --replicas=0
+```
+
+```yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kubidm-rollback
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+  initContainers:
+    - name: move-aside
+      image: ghcr.io/pando85/kubidm-tools:<old version>
+      command: ["sh", "-c"]
+      args:
+        - |
+          set -e
+          cd /data
+          mkdir upgraded
+          for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
+              if [ -e "$file" ]; then mv "$file" upgraded/; fi
+          done
+      volumeMounts:
+        - { name: data, mountPath: /data }
+  containers:
+    - name: restore
+      image: ghcr.io/pando85/kubidmd:<old version>
+      command: ["/sbin/kubidmd", "database", "restore", "/data/pre-upgrade.json.gz"]
+      env:
+        - { name: KUBIDM_CONFIG, value: /config/server.toml }
+      volumeMounts:
+        - { name: data, mountPath: /data }
+        - { name: config, mountPath: /config }
+        - { name: tmp, mountPath: /tmp }
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: data-<release>-0
+    - name: config
+      configMap:
+        name: <release>-config
+    - name: tmp
+      emptyDir: {}
+```
+
+```bash
+kubectl apply -f rollback.yaml
+kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/kubidm-rollback --timeout=15m
+kubectl logs kubidm-rollback -c restore
+kubectl delete pod kubidm-rollback
+helm rollback <release> <revision from before the upgrade>   # helm history <release>
+kubectl scale statefulset <release> --replicas=1
+```
+
+### Replicated deployments
+
+Stop **all** nodes, and do the steps above on every one of them, each with its own backup from before the upgrade, so
+that it keeps its replication certificate. Start them, then refresh all but one from that one with
 `kubidmd refresh-replication-consumer --i-want-to-refresh-this-servers-database --from <origin>` (see
 [Replication](replication.md)).
 

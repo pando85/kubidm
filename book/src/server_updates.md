@@ -45,6 +45,16 @@ If _any_ task yields a `FAIL` then a future upgrade will also fail. A `FAIL` sta
 and affected entries that must be resolved before the next upgrade can complete successfully. If all tasks yield a
 `PASS` status then you can begin the upgrade process.
 
+## Back Up Before and After
+
+Before every upgrade, take a backup with the version that is running, and keep that version's binary or image
+([step 1 of the upgrade runbook](runbooks/upgrade_kubidm.md#fix)). Take another one right after the upgrade, because a
+server only restores backups of its own version series ([step 6](runbooks/upgrade_kubidm.md#fix)).
+
+Downgrades are not possible. To go back, move the database file aside and restore the backup from before the upgrade with
+the old version, into a new file: see [Roll back](runbooks/upgrade_kubidm.md#roll-back). Restoring over the upgraded
+database file may fail.
+
 ## Docker Update Procedure
 
 Docker doesn't follow a "traditional" method of updates. Rather you remove the old version of the container and recreate
@@ -92,7 +102,7 @@ docker pull ghcr.io/pando85/kubidm-tools:latest
 
 ### Perform a backup
 
-See [backup and restore](backup_and_restore.md)
+See [step 1 of the upgrade runbook](runbooks/upgrade_kubidm.md#fix) and [backup and restore](backup_and_restore.md).
 
 ### Update your Instance
 
@@ -128,8 +138,8 @@ Once you confirm the upgrade is successful you can delete the previous instance
 docker rm <previous instance name>
 ```
 
-If you encounter an issue you can revert to the previous version. Upgrades are performed in a single transaction and no
-changes to your data are made unless the upgrade was successful.
+Upgrades are performed in a single transaction and no changes to your data are made unless the upgrade was successful.
+So if the new version fails to start, you can go back to the previous one.
 
 ```bash
 docker stop <new instance name>
@@ -144,5 +154,5 @@ docker run [Your Arguments Here] -v kubidmd:/data \
     ghcr.io/pando85/kubidmd:<DATE>
 ```
 
-In rare and exceptional cases, if the server from your previous version fails to start, you will need to restore from
-backup.
+Once the new version has started, the previous one may refuse the database. To go back then, or if the previous version
+fails to start, don't just start it again: follow [Roll back](runbooks/upgrade_kubidm.md#roll-back).
