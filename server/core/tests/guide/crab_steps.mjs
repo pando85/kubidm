@@ -60,6 +60,8 @@ export async function remember(page, memory = {}) {
         const { crabKey } = document.getElementById("guide-crab").dataset;
         const memories = { visit: 5, at: Date.now(), calm: 99, ...known };
         localStorage.setItem(`kubidm-guide-crab.${crabKey}`, JSON.stringify(memories));
+        // The crab of this page may still be about to write down this visit, on top of that. The page is left now.
+        Storage.prototype.setItem = () => {};
     }, memory);
 }
 
