@@ -9,7 +9,7 @@ Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ 
 
 ## Next up
 
-State of `master` on 2026-12-23. The last upstream sync is from 2026-12-21
+State of `master` on 2026-12-23, after v1.13.0-rc.2. The last upstream sync is from 2026-12-21
 ([#707](https://github.com/pando85/kubidm/pull/707)).
 
 No maintainer decisions are open. Two were settled on 2026-12-22, see the [operations backlog](#operations-backlog-):
@@ -20,10 +20,11 @@ The Forkline bot does not touch PRs: every PR carries the `no-merge-conflict-fix
 Renovate adds them itself ([#698](https://github.com/pando85/kubidm/pull/698)).
 
 Release path: v1.13.0-rc.1 was released on 2026-12-20 ([#694](https://github.com/pando85/kubidm/pull/694)). v1.13.0-rc.2
-is prepared: new web interface, branding, access reviews, just-in-time access and the security fixes since rc.1. It is a
-pre-release too: the `1.13` and `latest` tags are not moved. Next, soak rc.2 and finish the rows marked "Before stable
-1.13.0" in the [operations backlog](#operations-backlog-). Then cut stable 1.13.0, which publishes `1.13` and `latest`,
-once upstream Kanidm finalises its 1.13 storage series.
+was released on 2026-12-23 ([#738](https://github.com/pando85/kubidm/pull/738)): new web interface, branding, access
+reviews, just-in-time access and the security fixes since rc.1. It is a pre-release too: the `1.13` and `latest` tags
+are not moved. Next, soak rc.2 and finish the rows marked "Before stable 1.13.0" in the
+[operations backlog](#operations-backlog-). Then cut stable 1.13.0, which publishes `1.13` and `latest`, once upstream
+Kanidm finalises its 1.13 storage series.
 
 Finished since rc.1: delegated administration follow-ups ([#521](https://github.com/pando85/kubidm/issues/521)),
 just-in-time privileged access, access reviews, the UI redesign (U0) and branding from the configuration (U1a to U1c).
@@ -250,11 +251,11 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | systemd VM swap test                                                                                                                                                                                                                                                                                                                          | ⏳     |                                                    |
 | Debian bookworm packages                                                                                                                                                                                                                                                                                                                      | ⏳     |                                                    |
 | Release v1.13.0-rc.1: tag, GitHub pre-release with notes, and amd64 + arm64 images `ghcr.io/pando85/{kubidmd,kubidm,kubidm-tools,radius}:1.13.0-rc.1`; `1.13` and `latest` not moved                                                                                                                                                          | ✅     | [#694](https://github.com/pando85/kubidm/pull/694) |
-| Release v1.13.0-rc.2: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.2`; `1.13` and `latest` not moved                                                                                                                                                                                                                   | 🔄     |                                                    |
+| Release v1.13.0-rc.2: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.2`; `1.13` and `latest` not moved                                                                                                                                                                                                                   | ✅     | [#738](https://github.com/pando85/kubidm/pull/738) |
 | Stable v1.13.0 (publishes `1.13` and `latest`): after the rc has soaked and upstream Kanidm finalises its 1.13 storage series                                                                                                                                                                                                                 | ⏳     |                                                    |
 | Before stable 1.13.0: `qs_test_access_reload_strict_for_builtin_acp` and `qs_test_migrations_builtin_acp_rewrite_strict` pass only in pre-release builds (they rely on the development-taint remigrate at start up, which rc builds keep since #694); fix them and run the compatibility matrix and image swap with a non-pre-release version | ⏳     |                                                    |
 | Bump `master` back to `1.13.0-dev` after the rc (semver orders `1.13.0-dev` below `1.13.0-rc.1`; `master` images stay `devel`)                                                                                                                                                                                                                | ✅     | [#695](https://github.com/pando85/kubidm/pull/695) |
-| Bump `master` back to `1.13.0-dev` after rc.2, as after rc.1                                                                                                                                                                                                                                                                                  | ⏳     |                                                    |
+| Bump `master` back to `1.13.0-dev` after rc.2, as after rc.1                                                                                                                                                                                                                                                                                  | ✅     | [#740](https://github.com/pando85/kubidm/pull/740) |
 | Merge upstream sync PRs within 48 h                                                                                                                                                                                                                                                                                                           | ⏳     |                                                    |
 | helm-kind stays a non-required CI job (owner decision, 2026-12-22). Prerequisite for revisiting it: a gate job that always reports, since the job is path filtered                                                                                                                                                                            | 🧊     |                                                    |
 | CI: master checks run one at a time per workflow; a newer push replaces the queued run (#680, #689)                                                                                                                                                                                                                                           | ✅     | [#689](https://github.com/pando85/kubidm/pull/689) |
