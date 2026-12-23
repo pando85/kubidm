@@ -26,6 +26,120 @@ GitHub releases are marked as pre-releases.
 We value your feedback! First, please see our [code of conduct]. If you have questions please join our
 [gitter community channel] or open a [GitHub discussion]. Bugs and feature requests go to the [issue tracker].
 
+## 2026-12-23 - Kubidm 1.13.0-rc.2
+
+This is the second Kubidm release candidate: new web interface, access reviews, just-in-time access, and security fixes.
+It is a pre-release, not a stable version: try it on a copy of your data first. Pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.2` (and `kubidm-tools`, `radius`); the `1.13` and `latest` tags are published with
+stable 1.13.0. The [changelog] has the full list of changes. If you run Kanidm today, read
+[Migrating from Kanidm][migration guide] instead of the upgrade steps below.
+
+If you run more than one server, or use approvals, read the **Security** section of the changelog: revocations could get
+lost between replicas, and approvals could come from someone who is not independent. Upgrading every replica stops both.
+It does not undo what already happened, so follow the checks described there.
+
+### 1.13.0-rc.2 Release Highlights
+
+- **A new web interface**
+  - Sign-in and consent: each step says what is going on, a passkey prompt can be tried again, and the consent page
+    shows everything that an application receives.
+  - Home: apps grouped by tags, and "Decisions" when something waits for you.
+  - Account: new pages for credentials, profile, devices, Wi-Fi, reset links, recovery and sign-up.
+  - People and groups: search, end dates of memberships, "Add to a group" and one-time reset links. They still show only
+    for members of `idm_ui_enable_experimental_features`.
+  - Access requests and access reviews: decide in the browser.
+- **[Branding]** from the configuration or the Helm chart: name, logo, icon, colours, sign-in texts and footer links.
+- **[Access reviews]**: reviewers decide, once or periodically, who stays in a group.
+- **[Just-in-time access]**: temporary membership of a high privilege group through an approved request.
+- **Helm chart**: values for backup encryption and for a network policy, both off by default.
+
+### 1.13.0-rc.2 Before You Upgrade
+
+**Everyone**
+
+- **Back up, and upgrade all replicas together.** After the first start, 1.13.0-rc.1 refuses the database. To go back,
+  restore the backup with the old version. See [our upgrade documentation].
+- **Logs.** The server log and OpenTelemetry traces contained the full address of every request. Older logs may hold
+  credential reset links, which work until they expire or are used: limit who can read those logs, and delete the ones
+  you don't need. Now the log shows only the names of query parameters, such as `/ui/reset?token=<hidden>`. Adapt tools
+  that read the values.
+- **Custom `override.css`.** It is still loaded last, but it was written against the old pages. Check how it looks.
+- **Exit codes.** `kubidmd domain rename`, `database reindex` and `db-scan` exit 1 when they fail. Offline backups and
+  restores of the same database exclude each other, and the second one exits 1.
+
+**If you use the Helm chart**
+
+- `ingress.enabled` together with `config.onlineBackup.metrics.enabled` is refused without a token, because `/metrics`
+  would be open to everyone. Set `config.onlineBackup.metrics.tokenSecret.name`, or
+  `config.onlineBackup.metrics.allowUnauthenticatedIngress: true` to accept it.
+
+**If you use point-in-time recovery with backup encryption**
+
+- The archive manifest is now sealed with the backup key. The first start seals the existing one and logs one warning.
+  `kubidmd database recover` refuses a manifest without a seal, such as one written by 1.13.0-rc.1: pass
+  `--allow-unencrypted` if you trust the archive.
+- If you go back to 1.13.0-rc.1, delete `pitr-manifest.sealed.json` from the WAL directory before you upgrade again.
+  Otherwise nothing is archived. See [the sealed manifest].
+
+**If you drain nodes for maintenance**
+
+- A drained node refuses logins to the web interface, the command line tool and the API (HTTP 503,
+  `MT0001NodeInMaintenance`). Anonymous access, LDAP, RADIUS and Unix logins keep working, and so do existing sessions,
+  for reading.
+- Nobody can confirm their identity on that node, so nobody can approve requests in the browser there. Use another node,
+  or end the maintenance on the server with `kubidmd maintenance resume --operation-id <id>`, which needs no login
+  (`kubidmd maintenance status` shows the ID).
+
+**If you use approvals**
+
+- File open requests again: those from before the upgrade can't be decided or executed.
+- Approvers must be independent. Members of `idm_admins`, for example, can't approve, because they control the accounts
+  of the people who ask. Check that every policy has [independent approvers] left.
+- Every request ends. Policies need a timeout of 1 second to 366 days, a stored timeout of 0 counts as 30 days, and
+  stored requests without an expiry end 30 days after they were created. A requester can have at most 100 undecided
+  requests.
+
+**If you use dynamic groups or temporary memberships**
+
+- Temporary memberships of a dynamic group stop working with the upgrade, and new ones are refused. Look for them with
+  `kubidm group list-temporary <group>`, and give access another way.
+- Writing a rule needs read access to the attributes it uses, and has new limits. Stored rules keep working. The server
+  logs those that you should correct.
+- A temporary membership can last at most 366 days.
+
+**If you use delegated administration**
+
+- The groups of a delegation can't get an entry manager that is not high privilege, nor a dynamic group as a member.
+
+**If people sign in through another identity provider**
+
+- Members of `idm_high_privilege` can't sign in that way any more. **Give your administrators local credentials before
+  the upgrade.**
+- The client secret can be written but never read back. Keep your own copy.
+- An `id_token` that was issued more than 15 minutes ago is refused. Check the clocks of both sides.
+
+**If you use sign-in policies**
+
+- `::/0` no longer matches IPv4 clients. If a policy uses it to allow everyone, add `0.0.0.0/0`, or IPv4 clients are
+  denied.
+
+**If you use the API or the OpenFGA adapter**
+
+- `/v1/authorize` accepts at most 256 attributes per request, also for each request of a batch.
+- A full sync of `kubidm-scim-openfga` accepts only UUIDs as ids. Kubidm always sends UUIDs.
+
+### 1.13.0-rc.2 Known Limitations
+
+- Like every release candidate, it is a development build: it marks the database with the development taint and runs the
+  1.13 domain migration at every start. Stable 1.13.0 waits for upstream Kanidm to finalise its 1.13 storage series.
+- With the log level `trace`, the lines about a change made through the generic API can show secrets as plain text.
+  Don't use `trace` in production. This will be fixed before stable 1.13.0.
+- A credential reset link is not checked again when the account gets more rights before the link is used. This is
+  planned before stable 1.13.0.
+- The web interface is in English only. It has no buttons to sign in through another identity provider, and OAuth2
+  applications, delegations, SCIM targets and the rules of dynamic groups are managed with the command line tool or the
+  API. Access requests are created, cancelled and executed with the command line tool.
+
 ## 2026-12-20 - Kubidm 1.13.0-rc.1
 
 This is the first Kubidm release candidate and the first Kubidm release that is a supported drop-in replacement for an
@@ -101,3 +215,9 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [storage compatibility contract]: https://pando85.github.io/kubidm/master/kanidm-compatibility.html
 [our upgrade documentation]: https://github.com/pando85/kubidm/blob/master/book/src/server_updates.md#general-update-notes
 [support documentation]: https://github.com/pando85/kubidm/blob/master/book/src/support.md
+[changelog]: https://github.com/pando85/kubidm/blob/master/CHANGELOG.md
+[Branding]: https://pando85.github.io/kubidm/master/customising.html#branding
+[Access reviews]: https://pando85.github.io/kubidm/master/access_control/access_reviews.html
+[Just-in-time access]: https://pando85.github.io/kubidm/master/access_control/just_in_time_access.html
+[the sealed manifest]: https://pando85.github.io/kubidm/master/backup_and_restore.html#the-sealed-manifest
+[independent approvers]: https://pando85.github.io/kubidm/master/access_control/approvals.html#naming-independent-approvers
