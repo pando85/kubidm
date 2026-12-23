@@ -167,6 +167,8 @@
   width: var(--w);
   height: calc(var(--w) * 0.646);
   cursor: pointer;
+  /* the parts reach far beyond what can be seen of them: no reason for the page to scroll */
+  contain: layout;
   -webkit-tap-highlight-color: transparent;
 }
 .crab-clip,

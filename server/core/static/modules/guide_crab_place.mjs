@@ -23,6 +23,8 @@ const WORDS = [
         3,
     ],
 ];
+/** These have a line below their words. */
+const TABS = ".k-nav a, .k-out";
 /** On a phone there is too little room to spare these too. */
 const PATH = [".breadcrumb-item", 3];
 /** How far the bubble may be from what it is about, on a wide screen. */
@@ -70,7 +72,8 @@ export class Place {
                 if (!inView(box(element))) continue;
                 const words = document.createRange();
                 words.selectNodeContents(element);
-                for (const line of words.getClientRects()) if (inView(line)) list.push({ line, weight });
+                const lines = element.matches(TABS) ? [box(element)] : words.getClientRects();
+                for (const line of lines) if (inView(line)) list.push({ line, weight });
             }
         }
         for (const field of phone.matches ? [] : document.querySelectorAll(FIELDS)) {

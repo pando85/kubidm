@@ -21,9 +21,33 @@ export const inline = (page) => page.locator("#guide-tip");
 export const button = (page, name) => mate(page).getByRole("button", { name, exact: true });
 export const does = async (page) => (await page.locator("html").getAttribute("data-crab-does")) ?? "";
 
+/**
+ * The cookies of the server name its domain. That is "localhost" here, and the WebKit for these tests
+ * takes no cookie for a name without a dot. So its pages are asked for from outside of it, which puts
+ * the cookies into its store. It can't be given a redirect, only a page that leads on.
+ */
+export async function keepCookies(context, browserName) {
+    if (browserName !== "webkit") return;
+    await context.route(/^https:\/\/[^/]+\/ui\//, async (route) => {
+        const request = route.request();
+        if (!["document", "xhr", "fetch"].includes(request.resourceType())) return route.fallback();
+        try {
+            const response = await route.fetch({ maxRedirects: request.isNavigationRequest() ? 0 : 20 });
+            const { location } = response.headers();
+            if (response.status() < 300 || response.status() > 399) return await route.fulfill({ response });
+            const body = `<meta http-equiv="refresh" content="0;url=${new URL(location, request.url())}">`;
+            return await route.fulfill({ contentType: "text/html", body });
+        } catch {
+            // The test is over, or the page went on to somewhere else.
+            return route.abort().catch(() => {});
+        }
+    });
+}
+
 /** Somebody who is signed in and may change things. Each test and browser has its own. */
 export async function visitor(page, request, browserName, name) {
     const username = `crab.${name}.${browserName}`;
+    await keepCookies(page.context(), browserName);
     const { idmAdmin, secret } = await person(request, username, "Nadia Okafor");
     await signIn(page, username, PASSWORD, secret);
     await unlock(page, PASSWORD, secret);
@@ -47,13 +71,19 @@ export async function open(page, path, memory) {
 
 /** Until it has come, and said what it has to say, or is at rest. */
 export async function settled(page, wanted = /^(talking|waiting|resting|off)$/) {
-    await expect.poll(() => does(page), { timeout: 15_000 }).toMatch(wanted);
-    await page.waitForFunction(() => {
-        if (document.documentElement.dataset.crabDoes !== "talking") return true;
-        const bubble = document.querySelector(".crab-bubble");
-        return !bubble.classList.contains("is-waiting") && bubble.getAnimations().length === 0;
-    });
-    return does(page);
+    for (;;) {
+        await expect.poll(() => does(page), { timeout: 15_000 }).toMatch(wanted);
+        await page.waitForFunction(() => {
+            const { crabDoes } = document.documentElement.dataset;
+            const isStill = (part) => !part?.classList.contains("is-waiting") && !part?.getAnimations().length;
+            if (crabDoes === "waiting") return isStill(document.querySelector(".crab-label"));
+            const bubble = document.querySelector(".crab-bubble");
+            return crabDoes !== "talking" || (bubble && isStill(bubble));
+        });
+        // It may have gone on in the meantime.
+        const now = await does(page);
+        if (wanted.test(now)) return now;
+    }
 }
 
 /** The same page with another message, as if the server had sent it. `undefined` takes something away. */
@@ -66,8 +96,12 @@ export async function say(page, change) {
             else next.dataset[name] = value;
         }
         tip.replaceWith(next);
+        window.htmx.process(next);
+        const hadFocus = document.activeElement !== document.body;
         const detail = { elt: next, target: next, successful: true };
         next.dispatchEvent(new CustomEvent("htmx:afterSettle", { bubbles: true, detail }));
+        // The page takes the focus back after a change. Nothing had it, and pictures should not show it.
+        if (!hadFocus) document.activeElement.blur();
     }, Object.entries(change));
 }
 

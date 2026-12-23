@@ -8,7 +8,7 @@
 // the page at any time: `sync` looks again what the page says after each of its answers.
 
 import { Director, ORDER } from "./guide_crab_director.mjs";
-import { Crab, DOWN, Pauses, SOFT, UP, clamp, halt, lessMotion, move } from "./guide_crab_figure.mjs";
+import { Crab, DOWN, Pauses, SOFT, UP, animate, clamp, halt, lessMotion, move } from "./guide_crab_figure.mjs";
 import { ANYWAY, FIELDS, IF_FREE, Place, box, inView, isPhone, isShown, pageWidth } from "./guide_crab_place.mjs";
 
 const PREFIX = "kubidm-guide-crab.";
@@ -403,7 +403,7 @@ class Companion {
             else if (tip.isCheer) crab.face("happy");
             this.showBubble();
             stand.style.opacity = "";
-            this.mate.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240 });
+            animate(this.mate, [{ opacity: 0 }, { opacity: 1 }], { duration: 240 });
             if (place.target && act.entrance !== "peek" && !act.serious) crab.pointAt(box(place.target));
             return;
         }
@@ -510,13 +510,14 @@ class Companion {
         const hadFocus = this.wantsFocus || mate.contains(document.activeElement);
         this.isTalking = false;
         this.wantsFocus = false;
+        this.status("going");
         this.pauses.stop();
         crab.stop();
         crab.face();
         crab.pose();
         crab.look();
         if (lessMotion() || act.serious) {
-            mate.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, ...forwards });
+            animate(mate, [{ opacity: 1 }, { opacity: 0 }], { duration: 160, ...forwards });
             await this.pauses.wait(150);
         } else {
             const isHolding = act.entrance === "peek";
@@ -1079,7 +1080,7 @@ class Companion {
         this.say(this.said.ready, tip.title);
         this.status("waiting");
         if (lessMotion() || tip.why === "warning") {
-            label.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240 });
+            animate(label, [{ opacity: 0 }, { opacity: 1 }], { duration: 240 });
         } else {
             // The same idea as the large entrance, in the size of the corner.
             const late = entrance === "walk" ? 700 : 500;

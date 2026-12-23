@@ -3,6 +3,7 @@ import {
     button,
     does,
     inline,
+    keepCookies,
     mate,
     open,
     problems,
@@ -258,7 +259,8 @@ test("htmx replaces the page around it", async ({ page, request, browserName }) 
     expect(await settled(page)).toBe("talking");
     await page.evaluate(() => {
         for (const button of document.querySelectorAll("#passkeys button, #attested-passkeys button")) button.remove();
-        document.body.dispatchEvent(new CustomEvent("htmx:afterSettle", { bubbles: true, detail: {} }));
+        const detail = { elt: document.querySelector("#guide-tip") };
+        document.body.dispatchEvent(new CustomEvent("htmx:afterSettle", { bubbles: true, detail }));
     });
     await settled(page, /^resting$/);
 
@@ -267,7 +269,8 @@ test("htmx replaces the page around it", async ({ page, request, browserName }) 
     expect(await settled(page)).toBe("talking");
     await page.evaluate(() => {
         document.querySelector(".has-crab").remove();
-        document.body.dispatchEvent(new CustomEvent("htmx:afterSettle", { bubbles: true, detail: {} }));
+        const detail = { elt: document.querySelector("#guide-tip") };
+        document.body.dispatchEvent(new CustomEvent("htmx:afterSettle", { bubbles: true, detail }));
     });
     await settled(page, /^resting$/);
     await expect(mate(page)).toHaveCount(0);
@@ -419,6 +422,7 @@ test("Behind a reset link nothing is remembered, and Undo works", async ({ page,
     const { idmAdmin, username } = await visitor(page, request, browserName, "link");
     const { token } = await idmAdmin.get(`/v1/person/${username}/_credential/_update_intent`);
     const context = await browser.newContext({ ignoreHTTPSErrors: true, baseURL: new URL(page.url()).origin });
+    await keepCookies(context, browserName);
     const other = await context.newPage();
     await other.goto(`/ui/reset?token=${token}`);
     await settled(other, /^talking$/);

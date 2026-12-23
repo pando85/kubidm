@@ -103,12 +103,13 @@ test("Pictures on large screens", async ({ page, request, browserName }) => {
     }
 });
 
-/** The part of the screen with the crab. */
-async function around(page) {
+/** The part of the screen with the crab. `isAll`: with the whole card, since it goes to its other end. */
+async function around(page, isAll) {
     const { width, height } = page.viewportSize();
     if (width < 640) return { x: 0, y: Math.round(height * 0.55), width, height: Math.round(height * 0.45) };
-    const box = await page.locator(".crab-stand").boundingBox();
-    const clip = { width: 640, height: 330 };
+    const box = await page.locator(isAll ? ".has-crab" : ".crab-stand").boundingBox();
+    if (isAll) box.height = 0;
+    const clip = { width: isAll ? Math.round(box.width) + 60 : 640, height: 330 };
     const inside = (at, room) => Math.round(Math.min(Math.max(0, at), room));
     return {
         x: inside(box.x + box.width / 2 - clip.width / 2, width - clip.width),
@@ -118,10 +119,10 @@ async function around(page) {
 }
 
 /** Pictures as fast as the browser gives them, and eight of them in a row. */
-async function strip(page, start, ms) {
+async function strip(page, start, ms, isAll = false) {
     await start();
     await expect(mate(page)).toBeVisible();
-    const clip = await around(page);
+    const clip = await around(page, isAll);
     const { act, entrance } = await mate(page).evaluate((element) => ({ ...element.dataset }));
     const all = [];
     const begun = Date.now();
@@ -163,7 +164,8 @@ for (const size of ["desktop", "phone"]) {
     test(`Every way to come, ${size}`, async ({ page, context, request, browserName }) => {
         test.setTimeout(420_000);
         await visitor(page, request, browserName, `ways.${size}`);
-        await page.setViewportSize(SIZES[size]);
+        // Room beside the card, for the way that needs it.
+        await page.setViewportSize(SIZES[size === "desktop" ? "wide" : size]);
         for (const [why, { entrance, variations, ms }] of Object.entries(WAYS)) {
             await open(page, CREDENTIALS, { seen: { "first-passkey": 9 } });
             await settled(page, /^resting$/);
@@ -195,11 +197,11 @@ for (const size of ["desktop", "phone"]) {
                 bags: { rare: [name], peek: ["claws-right"] },
             });
             await settled(page, /^resting$/);
-            rare.push(await strip(page, () => say(page, { guideAction: name, crabWhy: why }), 4200));
+            rare.push(await strip(page, () => say(page, { guideAction: name, crabWhy: why }), 4200, true));
             expect.soft(rare.at(-1).act).toContain(name);
             await settled(page, /^talking$/);
             await rules(page, name);
         }
-        if (browserName === "chromium") await sheet(context, `rare-${size}`, rare, size === "phone" ? 240 : 300);
+        if (browserName === "chromium") await sheet(context, `rare-${size}`, rare, size === "phone" ? 240 : 420);
     });
 }

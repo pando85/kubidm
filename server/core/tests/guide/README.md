@@ -63,6 +63,9 @@ The crab that moves about on the page is not made with Rive. Its suite needs a s
 pnpm test:guide:crab
 ```
 
+The cookies of the server name its domain, and the WebKit for these tests takes none for `localhost`. `keepCookies` in
+`crab_steps.mjs` helps out with that. Real domains have no such problem.
+
 CI provisions a disposable normal-person account, creates a one-use credential reset token, sets a masked random
 password through the real credential UI, signs in through the real login UI, and performs the 20-cycle authenticated
 HTMX stress test. Credentials and reset tokens are masked and are not persisted as review artifacts.

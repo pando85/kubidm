@@ -39,6 +39,15 @@ export class Pauses {
     }
 }
 
+/** Everything that was set in motion since the last `halt`. */
+const moving = new Set();
+
+export function animate(element, frames, options) {
+    const animation = element.animate(frames, options);
+    moving.add(animation);
+    return animation;
+}
+
 /** Rows of [time in ms, transform, easing to the next row, opacity]. */
 export function move(element, rows, options = {}) {
     if (lessMotion() || !element) return null;
@@ -48,13 +57,18 @@ export function move(element, rows, options = {}) {
         if (opacity !== undefined) frame.opacity = opacity;
         return frame;
     });
-    return element.animate(frames, { duration: total, ...options });
+    return animate(element, frames, { duration: total, ...options });
 }
 
-/** Ends what moves in an element now, but not the transitions between poses. */
+/**
+ * Ends what moves in an element, but not the transitions between poses. The browser does not name the
+ * animations of an element that htmx took off the page, and they would go on when it comes back.
+ */
 export function halt(element) {
-    for (const animation of element.getAnimations({ subtree: true })) {
-        if (!(globalThis.CSSTransition && animation instanceof globalThis.CSSTransition)) animation.cancel();
+    for (const animation of moving) {
+        if (!element.contains(animation.effect.target)) continue;
+        animation.cancel();
+        moving.delete(animation);
     }
 }
 
