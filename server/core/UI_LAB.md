@@ -420,13 +420,13 @@ The views decide nothing themselves: `can_decide` only chooses whether there are
 ## Access reviews
 
 `src/https/views/reviews.rs` holds the list, `/ui/decisions/reviews`, and the page of one run,
-`/ui/decisions/review/<uuid>`. The templates are `access_reviews.html` and `access_review.html`. What they show comes from
-`access_review_run_history` and `access_review_run_view` in `kubidmd_lib::server::access_review`.
+`/ui/decisions/review/<uuid>`. The templates are `access_reviews.html` and `access_review.html`. What they show comes
+from `access_review_run_history` and `access_review_run_view` in `kubidmd_lib::server::access_review`.
 
-- **One form for a page of members.** For each one it sends `do.<uuid>` with the choice, `why.<uuid>` with the reason, and
-  `seen.<uuid>` with the record of the decision that the page showed. `access_review_save` leaves out what is recorded
-  already, records nothing if another record is the last one by now, and gives the rest to `access_review_decide`, the
-  function of the API.
+- **One form for a page of members.** For each one it sends `do.<uuid>` with the choice, `why.<uuid>` with the reason,
+  and `seen.<uuid>` with the record of the decision that the page showed. `access_review_save` leaves out what is
+  recorded already, records nothing if another record is the last one by now, and gives the rest to
+  `access_review_decide`, the function of the API.
 - **When nothing was saved**, the answer is a page with status 409 and the members that were in the form, whatever is
   decided on them by now. Choices stay marked, except those that somebody else overtook.
 - **`review.js`** counts what is not saved and warns before leaving. The page works without it.
