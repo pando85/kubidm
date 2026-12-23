@@ -129,7 +129,9 @@ export class Place {
         const cost = (r, times = 1) => {
             if (r.left < 4 || r.right > pageWidth() - 4 || r.top < ROOF || r.bottom > innerHeight - 2) return Infinity;
             if (keep.some((other) => overlap(r, other) > 0)) return Infinity;
-            return words.reduce((sum, { line, weight }) => sum + overlap(r, line) * weight * times, 0);
+            // The crab also keeps a little distance.
+            const reach = times > 1 ? rect(r.left - 8, r.top, r.width + 16, r.height) : r;
+            return words.reduce((sum, { line, weight }) => sum + overlap(reach, line) * weight * times, 0);
         };
         // The bubble may lie on something if it has to. The crab has the whole edge of a card to stand on.
         return ({ crab, reach = crab, bubble, order = 0 }) => cost(reach, 6) + (bubble ? cost(bubble) : 0) + order;
@@ -419,7 +421,12 @@ export class Place {
         const feet = isBeside ? last.bottom : last?.bottom + 10 + height;
         const left = isBeside ? last.right + 14 : (last?.right ?? 0) - width;
         const isFree = feet < innerHeight - 6 && feet - height > ROOF;
-        const bottom = Math.max(0, innerHeight - this.floor() - 10);
+        let bottom = Math.max(0, innerHeight - this.floor() - 10);
+        // Where a main button is in the way, it looks over that.
+        const corner = rect(last ? left : pageWidth() - 10 - width, innerHeight - bottom - 46, width, 46);
+        const buttons = [...document.querySelectorAll("main .btn-primary")].map(box);
+        const inTheWay = buttons.find((button) => overlap(corner, button) > 0);
+        if (inTheWay) bottom = innerHeight - inTheWay.top;
         // Asked on every step of a scroll. Mostly it is where it should be, and then nothing is written.
         const spot = () => [left, isFree ? feet + scrollY : -bottom, rest.offsetWidth, rest.offsetHeight];
         if (spot().every((value, at) => Math.abs(value - this.spot[at]) < 1)) return;

@@ -1042,7 +1042,8 @@ class Companion {
         this.place.putRest();
         if (!this.plan) this.status("resting");
         if (wasHidden && !quiet) {
-            move(this.seat, [
+            // Not the seat itself: what is below the edge is cut off there.
+            move(this.tiny.element, [
                 [0, "translateY(100%)", UP],
                 [240, "translateY(-6%)"],
                 [340, "none"],
@@ -1058,7 +1059,7 @@ class Companion {
         this.hideRest();
         this.showRest({ quiet: true });
         if (amount === "corner") {
-            move(seat, [
+            move(tiny.element, [
                 [0, "translateY(100%)", UP],
                 [240, "none"],
             ]);
@@ -1082,7 +1083,7 @@ class Companion {
                     [700, "none"],
                 ]);
             } else {
-                move(seat, [
+                move(tiny.element, [
                     [0, "translateY(100%)", UP],
                     [260, "translateY(55%)"],
                     [760, "translateY(55%)", UP],
