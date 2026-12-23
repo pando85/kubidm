@@ -1,6 +1,7 @@
 #![allow(clippy::result_large_err)]
 
 use super::{
+    account::{self, SavedParam},
     constants::Urls,
     errors::HtmxError,
     navbar::{NavbarCtx, Page},
@@ -50,6 +51,7 @@ pub(crate) struct ProfileView {
 struct ProfilePartialView {
     rw_active: bool,
     rw_possible: bool,
+    saved: bool,
     person: ScimPerson,
     scim_effective_access: ScimEffectiveAccess,
 }
@@ -98,10 +100,21 @@ struct ProfileChangesPartialView {
     emails_are_same: bool,
 }
 
+impl ProfileChangesPartialView {
+    fn other_mails(&self) -> String {
+        let others = self.person.mails.iter().filter(|mail| !mail.primary);
+        let others: Vec<_> = others.map(|mail| mail.value.as_str()).collect();
+        if others.is_empty() {
+            "None".to_string()
+        } else {
+            others.join(", ")
+        }
+    }
+}
+
 #[derive(Template, Clone, WebTemplate)]
 #[template(path = "user_settings/form_email_entry_partial.html")]
 pub(crate) struct FormEmailEntryListPartial {
-    can_edit: bool,
     value: String,
     primary: bool,
     index: u16,
@@ -118,6 +131,7 @@ pub(crate) async fn view_profile_get(
     Extension(kopid): Extension<KOpId>,
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     DomainInfo(domain_info): DomainInfo,
+    Query(saved): Query<SavedParam>,
 ) -> Result<Response, WebError> {
     let session_md = client_auth_info.pre_validated_session_metadata()?;
 
@@ -146,10 +160,12 @@ pub(crate) async fn view_profile_get(
                 domain_info,
                 Page::Profile,
             )
-            .await,
+            .await
+            .say(|band| account::say_name(band, &scim_person.displayname)),
             profile_partial: ProfilePartialView {
                 rw_active,
                 rw_possible,
+                saved: saved.is_set(),
                 person: scim_person,
                 scim_effective_access,
             },
@@ -305,10 +321,11 @@ pub(crate) async fn view_profile_diff_confirm_save_post(
         Extension(kopid),
         VerifiedClientInformation(client_auth_info),
         DomainInfo(domain_info),
+        Query(SavedParam::default()),
     )
     .await
     {
-        Ok(_) => Ok(Redirect::to(Urls::Profile.as_ref()).into_response()),
+        Ok(_) => Ok(Redirect::to(&format!("{}?saved", Urls::Profile)).into_response()),
         Err(e) => Ok(e.into_response()),
     }
 }
@@ -331,7 +348,6 @@ pub(crate) async fn view_new_email_entry_partial(
     Ok((
         add_email_trigger,
         FormEmailEntryListPartial {
-            can_edit: true,
             value: "".to_string(),
             primary: email_query.email_index.is_none(),
             index: email_query.email_index.map(|i| i + 1).unwrap_or(0),

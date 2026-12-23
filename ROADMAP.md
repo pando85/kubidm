@@ -147,9 +147,10 @@ Rules for every UI item:
 
 The design is approved. It replaces the pages one pull request at a time, so old and new pages live side by side:
 section 8 of `server/core/static/theme.css` holds what only the old ones need, and goes away with the last of them. Fork
-styles live in `theme.css`; upstream's `style.css` stays as it is. The logo does not change. The mascot-guided mode is
-removed page by page, as pages are replaced. Branding (U1) can start after pull request 2: it sets three colours
-(`--k-primary`, `--k-navbar`, `--k-link`) and the text colours that go with them.
+styles live in `theme.css`; upstream's `style.css` stays as it is. The logo does not change. The mascot-guided mode
+stays, off by default, on the account pages (credentials, profile, devices, Wi-Fi and reset links). Branding (U1) can
+start after pull request 2: it sets three colours (`--k-primary`, `--k-navbar`, `--k-link`) and the text colours that go
+with them.
 
 | Pull request                                                                                                 | Backend work                              | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------ | -------------------------------------------------- |
@@ -158,7 +159,7 @@ removed page by page, as pages are replaced. Branding (U1) can start after pull 
 | 3: sign-in steps. The passkey prompt still opens by itself, plus a "Try again" button                        | none                                      | ✅     | [#724](https://github.com/pando85/kubidm/pull/724) |
 | 4: consent page with the account, the app image, plain wording and Cancel (covers U1e)                       | reject route; app and value data          | ✅     | [#726](https://github.com/pando85/kubidm/pull/726) |
 | 5: navigation, apps, section menu                                                                            | count of open decisions                   | 🔄     | [#727](https://github.com/pando85/kubidm/pull/727) |
-| 6: credentials and profile                                                                                   | none                                      | ⏳     |                                                    |
+| 6: credentials, profile, devices, Wi-Fi, reset link, recovery and sign-up, with the guided mode on request   | none                                      | 🔄     | [#729](https://github.com/pando85/kubidm/pull/729) |
 | 7: people and groups                                                                                         | search, paging, previous and next         | 🔄     | [#728](https://github.com/pando85/kubidm/pull/728) |
 | 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | ⏳     |                                                    |
 | 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | ⏳     |                                                    |

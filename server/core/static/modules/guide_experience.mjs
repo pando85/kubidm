@@ -9,12 +9,14 @@ import {
 
 function bindStory(node) {
     const storyId = node.dataset.guideStoryId;
-    if (!storyId) return;
+    // Several events lead here for one page. A story that was shown on it stays.
+    if (!storyId || node.dataset.guideStoryShown === "true") return;
 
     const shouldShow = shouldTeachStory(storyId);
     node.hidden = !shouldShow;
     if (!shouldShow) return;
 
+    node.dataset.guideStoryShown = "true";
     markStorySeen(storyId);
 }
 

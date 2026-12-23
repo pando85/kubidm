@@ -1,14 +1,3 @@
-(% extends "base.html" %)
+(% extends "kit/page_facing.html" %)
 
-(% block title %)Account Signup(% endblock %)
-
-(% block body %)
-<main id="main" class="form-signin m-auto align-items-center d-flex flex-column">
-	(% include "kit/logo.html" %)
-	<h3>(( crate::https::branding::site_of(&domain_info).name ))</h3>
-
-	<div>
-		(% block content %)(% endblock %)
-	</div>
-</main>
-(% endblock %)
+(% block title %)Create an account(% endblock %)

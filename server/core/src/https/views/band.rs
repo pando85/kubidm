@@ -43,8 +43,13 @@ pub(crate) struct Band {
 #[allow(dead_code)]
 impl Band {
     pub(crate) fn new(domain_info: &DomainInfoRead) -> Self {
+        Self::bare(site_of(domain_info))
+    }
+
+    /// For the sentence alone, without the name and logo of a request.
+    pub(crate) fn bare(brand: Arc<Site>) -> Self {
         Band {
-            brand: site_of(domain_info),
+            brand,
             statement: Vec::new(),
             note: None,
             focus: false,

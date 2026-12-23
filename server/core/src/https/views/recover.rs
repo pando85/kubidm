@@ -1,5 +1,9 @@
 #![allow(clippy::result_large_err)]
-use super::csrf::{self, CsrfData, CsrfSolution};
+use super::{
+    band::Band,
+    constants::Urls,
+    csrf::{self, CsrfData, CsrfSolution},
+};
 use crate::https::{
     extractors::{DomainInfo, DomainInfoRead, VerifiedClientInformation},
     middleware::KOpId,
@@ -25,6 +29,14 @@ struct RecoverDisabledView {
     domain_info: DomainInfoRead,
 }
 
+impl RecoverDisabledView {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("Account recovery is ")
+            .strong("turned off")
+    }
+}
+
 #[derive(Template, WebTemplate)]
 #[template(path = "recover_form.html")]
 struct RecoverView {
@@ -32,10 +44,27 @@ struct RecoverView {
     csrf: CsrfData,
 }
 
+impl RecoverView {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("Get back into ")
+            .strong("your account")
+    }
+}
+
 #[derive(Template, WebTemplate)]
 #[template(path = "recover_complete.html")]
 struct RecoverComplete {
     domain_info: DomainInfoRead,
+}
+
+impl RecoverComplete {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("Check your ")
+            .strong("inbox")
+            .focus()
+    }
 }
 
 #[allow(dead_code)]

@@ -40,5 +40,5 @@ pub fn admin_api_router() -> Router<ServerState> {
             "/group/{group_uuid}/remove_member",
             post(group::remove_member),
         )
-        .layer(axum::middleware::from_fn(shared::own_pages_only))
+        .layer(axum::middleware::from_fn(super::guard::own_pages_only))
 }

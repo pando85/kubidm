@@ -1,0 +1,16 @@
+/* swap.js shows this when the server did not do what a button asked for, and fills in the ID. The page stays as it is. */
+<template id="request-failed">
+	<div class="toast show" role="alert" aria-atomic="true" data-request-failed>
+		<div class="toast-header">
+			<strong class="me-auto">That did not work</strong>
+			<button type="button" class="btn-close" data-bs-dismiss="toast" aria-label="Close"></button>
+		</div>
+		<div class="toast-body">
+			<p class="mb-0" data-failed="offline">There is no connection to the server. Check your network, then try again.</p>
+			<p class="mb-0" data-failed="unavailable">The server is busy or in maintenance. Wait a few minutes, then try again.</p>
+			<p class="mb-0" data-failed="refused">The server did not accept this. Check what you entered, then try again.</p>
+			<p class="mb-0" data-failed="error">Something went wrong on our side. Check whether your change is there before you do it again.</p>
+			<p class="mb-0 mt-2" data-failed-id>If this keeps happening, give support this ID:<br><span class="k-mono"></span></p>
+		</div>
+	</div>
+</template>
