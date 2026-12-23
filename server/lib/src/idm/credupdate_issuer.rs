@@ -22,7 +22,6 @@ use crate::idm::account::Account;
 use crate::idm::server::IdmServerProxyWriteTransaction;
 use crate::prelude::*;
 use crate::value::{CredUpdateSessionPerms, IntentTokenIssuer};
-use std::time::Duration;
 
 impl CredUpdateSessionPerms {
     fn intersection(self, other: Self) -> Self {
