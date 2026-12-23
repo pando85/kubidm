@@ -880,7 +880,6 @@ impl QueryServerReadV1 {
         user_request: IdentifyUserRequest,
         other_id: String,
     ) -> Result<IdentifyUserResponse, OperationError> {
-        trace!("{:?}", &user_request);
         let ct = duration_from_epoch_now();
         let mut idms_prox_read = self.idms.proxy_read().await?;
         let ident = idms_prox_read
