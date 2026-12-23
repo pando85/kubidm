@@ -187,15 +187,7 @@ impl NewMember<'_> {
                     visit.kopid.eventid,
                 )
                 .await
-                .map_err(|err| match err {
-                    // A rule that this page does not know. The library has the words for it.
-                    OperationError::InvalidAttribute(reason) => Refusal::new(
-                        StatusCode::BAD_REQUEST,
-                        "The server refused this membership.",
-                    )
-                    .next(reason),
-                    err => refusal(&err, group),
-                })?,
+                .map_err(|err| not_added(err, group))?,
             None => visit
                 .state
                 .qe_w_ref
@@ -208,7 +200,7 @@ impl NewMember<'_> {
                     visit.kopid.eventid,
                 )
                 .await
-                .map_err(|err| refusal(&err, group))?,
+                .map_err(|err| not_added(err, group))?,
         }
         Ok(until)
     }
@@ -271,6 +263,20 @@ fn jit_command(group: &DirectoryRecord) -> String {
         "kubidm jit request {} --duration 1h --justification \"<why>\"",
         group.row.uuid
     )
+}
+
+/// Why someone who was found can't be added.
+fn not_added(err: OperationError, group: &DirectoryRecord) -> Refusal {
+    match err {
+        // A rule that this page does not know, such as one about dynamic groups as members. The
+        // library has the words for it.
+        OperationError::InvalidAttribute(reason) => Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "The server refused this membership.",
+        )
+        .next(reason),
+        err => refusal(&err, group),
+    }
 }
 
 /// Why a member can't be added or removed.

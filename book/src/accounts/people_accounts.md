@@ -19,9 +19,12 @@ In the web interface, **Admin > People** lists the people that you may see and h
 members of `idm_ui_enable_experimental_features`. To change something there, you confirm that it is you first. The new
 person has no way to sign in yet: use **Create reset link** on their page and send them the link. It works once, for 1
 hour. The page shows it only once, and anyone who has it can take over the account, so send it in a way that only this
-person can read. `kubidm person credential create-reset-token
-<username>` does the same. Members of `idm_people_admins`
-and `idm_service_desk` can create these links.
+person can read. Members of `idm_people_admins` and `idm_service_desk` can create these links. This command does the
+same:
+
+```bash
+kubidm person credential create-reset-token <username> --name idm_admin
+```
 
 **Add to a group** on the page of a person appears if you may change the members of at least one group. The list of
 groups shows until when each membership lasts, for the groups whose members you may read.

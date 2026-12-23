@@ -157,18 +157,16 @@ fn max_grant_secs(group: &EntrySealedCommitted) -> u32 {
 
 /// The longest grant that can be written on `group`, whoever asks. `None` if it takes none.
 pub(crate) fn longest_grant(group: &EntrySealedCommitted) -> Option<time::Duration> {
-    let is = |class: EntryClass| group.attribute_equality(Attribute::Class, &class.into());
     let max_secs = max_grant_secs(group);
-    (is(EntryClass::TimeBoundedGrant)
-        // A rule decides who its members are.
-        && !is(EntryClass::DynGroup)
+    (group.attribute_equality(Attribute::Class, &EntryClass::TimeBoundedGrant.into())
         && !time_bounded_grants_suppressed(group)
         && max_secs > 0)
         .then(|| time::Duration::seconds(i64::from(max_secs)))
 }
 
 /// Whether `grant` makes its member a member of its group at `now`, by the same rules as
-/// `memberof`: within its window, and not on a high privilege group (`suppressed`).
+/// `memberof`: within its window, and not on a high privilege or dynamic group
+/// (`suppressed`).
 fn grant_state(
     grant: &TimeBoundedMember,
     suppressed: bool,
@@ -671,6 +669,8 @@ mod tests {
         server_txn
             .internal_create(vec![dyngroup("tb_dynamic", dynamic)])
             .expect("create");
+        let entry = server_txn.internal_search_uuid(dynamic).expect("group");
+        assert_eq!(longest_grant(&entry), None);
         let system = Identity::from_internal();
         let res =
             server_txn.grant_time_bounded_member(&system, dynamic, UUID_TB_TARGET, None, until);

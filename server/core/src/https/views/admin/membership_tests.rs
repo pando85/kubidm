@@ -171,3 +171,31 @@ fn groups_that_refuse_a_member() {
     assert!(check(&ending, day).is_ok_and(|until| until.is_some()));
     assert_eq!(check(&ending, "").ok(), Some(None));
 }
+
+/// The library refuses more than this page can check. Its reason is shown, and is not mistaken for a
+/// name that nobody has.
+#[test]
+fn reasons_of_the_library() {
+    let reason = "the rule of a dynamic group can't depend on its own membership";
+    let words = format!(
+        "{:?}",
+        not_added(
+            OperationError::InvalidAttribute(reason.to_string()),
+            &group()
+        )
+    );
+    assert!(words.contains("The server refused this membership."));
+    assert!(words.contains(reason));
+
+    let words = format!(
+        "{:?}",
+        not_added(OperationError::NoMatchingEntries, &group())
+    );
+    assert!(words.contains("No person or group has this name."));
+
+    let words = format!(
+        "{:?}",
+        not_added(OperationError::MT0001NodeInMaintenance, &group())
+    );
+    assert!(words.contains("can't make changes right now"));
+}
