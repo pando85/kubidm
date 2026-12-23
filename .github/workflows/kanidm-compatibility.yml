@@ -160,6 +160,23 @@ jobs:
         run: python3 scripts/compat-release-shape.py
       - name: Build fork binaries
         run: cargo build --locked --bin kubidm --bin kubidmd
+      # A release build does not rewrite the built-in access rules on every start, and
+      # the other test jobs only build pre-releases.
+      - name: Built-in access rules in a release-shaped build
+        if: matrix.source == 'merged-stable'
+        run: |
+          set -o pipefail
+          cargo test --locked -p kubidmd_lib --lib -- builtin_acp access_remigrate 2>&1 | tee "$RUNNER_TEMP/acp.log"
+          # A filter that matches nothing also exits 0.
+          for t in \
+            access_reload_strict_for_builtin_acp \
+            migrations_builtin_acp_rewrite_strict \
+            access_remigrate_repairs_builtin_acps \
+            access_remigrate_refused_when_it_breaks_a_profile \
+            access_remigrate_refused_for_an_invalid_builtin_acp \
+            access_remigrate_restores_builtin_acp_receiver; do
+            grep -E "test .*${t} \.\.\. ok" "$RUNNER_TEMP/acp.log"
+          done
       - name: Build credential continuity probe
         run: cargo build --locked -p kubidmd_testkit --example storage_compatibility_credentials
       - name: Migrate actual upstream database and backup

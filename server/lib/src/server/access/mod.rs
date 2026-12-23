@@ -1471,6 +1471,39 @@ impl AccessControls {
     }
 }
 
+/// Kubidm: the level that `kubidmd domain remigrate` uses in a release build when none is
+/// given. A test build also allows lower levels, which no release build can reach.
+#[cfg(test)]
+pub(crate) const RELEASE_REMIGRATION_LEVEL: u32 = DOMAIN_PREVIOUS_TGT_LEVEL - 1;
+
+/// Kubidm: start the server again on a database holding the built-in profile `broken`,
+/// which was skipped as invalid. A pre-release build rewrites the built-ins on every start
+/// up, which repairs it. A release build keeps it skipped until the operator runs
+/// `kubidmd domain remigrate`, which this then does.
+#[cfg(test)]
+pub(crate) async fn start_up_and_repair(qs: &crate::server::QueryServer, broken: Uuid) {
+    let ct = duration_from_epoch_now();
+    let mut qs_write = qs.write(ct).await.expect("write");
+    qs_write.set_phase_bootstrap();
+    qs_write.commit().expect("commit");
+    qs.initialise_helper(ct, DOMAIN_TGT_LEVEL)
+        .await
+        .expect("start up");
+
+    let mut qs_write = qs.write(ct).await.expect("write");
+    let skipped = qs_write
+        .get_accesscontrols()
+        .get_skipped_profiles()
+        .contains_key(&broken);
+    assert_eq!(skipped, option_env!("KUBIDM_PRE_RELEASE").is_none());
+    if skipped {
+        qs_write
+            .domain_remigrate(RELEASE_REMIGRATION_LEVEL)
+            .expect("remigrate");
+        qs_write.commit().expect("commit the re-migration");
+    }
+}
+
 /// Kubidm: assert that no access control profile is skipped, and that every built-in
 /// profile (of the migrations for the database's current domain level, plus the fork's
 /// extension profiles, and any other profile stored in the system uuid range) is stored,
@@ -5479,8 +5512,9 @@ mod tests {
     /// Kubidm: a built-in profile is validated strictly when it is changed in the
     /// transaction or was loaded before, in every phase. A built-in made invalid by
     /// replication is skipped (replication is lenient), and must not stop the server from
-    /// starting afterwards (in the same process, or in a fresh one that never loaded it):
-    /// start up repairs a value that is never valid, while a local change that leaves a
+    /// starting afterwards (in the same process, or in a fresh one that never loaded it).
+    /// A value that is never valid is repaired by the built-in profile migrations (see
+    /// `start_up_and_repair` for when those run), while a local change that leaves a
     /// built-in invalid is still refused.
     #[qs_test]
     async fn test_access_reload_strict_for_builtin_acp(qs: &QueryServer) {
@@ -5528,7 +5562,7 @@ mod tests {
                 .expect("modify");
         };
         // Start up is not blocked by it: the built-in profile migrations remove a value
-        // that is never valid, such as this grant, so start up loads it again.
+        // that is never valid, such as this grant, so it loads again after them.
         let check_started = |qs_write: &QueryServerWriteTransaction<'_>| {
             assert!(qs_write.get_accesscontrols().get_skipped().is_empty());
             assert!(builtin_loaded(qs_write));
@@ -5563,12 +5597,7 @@ mod tests {
         qs_write.commit().expect("commit");
 
         // A restart succeeds.
-        let mut qs_write = qs.write(ct).await.unwrap();
-        qs_write.set_phase_bootstrap();
-        qs_write.commit().expect("commit");
-        qs.initialise_helper(duration_from_epoch_now(), DOMAIN_TGT_LEVEL)
-            .await
-            .expect("restart");
+        super::start_up_and_repair(qs, UUID_IDM_ACP_PEOPLE_READ_V1).await;
         let qs_write = qs.write(ct).await.unwrap();
         check_started(&qs_write);
         drop(qs_write);
@@ -5606,9 +5635,7 @@ mod tests {
         assert!(acps.get_modify().is_empty() && acps.get_delete().is_empty());
         assert!(acps.get_skipped().is_empty());
         drop(qs_write);
-        qs.initialise_helper(duration_from_epoch_now(), DOMAIN_TGT_LEVEL)
-            .await
-            .expect("fresh start up");
+        super::start_up_and_repair(qs, UUID_IDM_ACP_PEOPLE_READ_V1).await;
         let qs_write = qs.write(ct).await.unwrap();
         check_started(&qs_write);
         assert!(qs_write.get_accesscontrols().get_search().len() > 10);
@@ -5653,6 +5680,351 @@ mod tests {
             .internal_modify_uuid(UUID_IDM_ACP_PEOPLE_READ_V1, &invalid())
             .expect("modify");
         assert!(refused(qs_write.commit()));
+    }
+
+    /// Kubidm: a create profile that grants the server maintained memberof is always
+    /// rejected, so this makes the create part of any profile invalid.
+    fn remig_invalid_create() -> ModifyList<ModifyInvalid> {
+        ModifyList::new_list(vec![
+            Modify::Present(Attribute::Class, EntryClass::AccessControlCreate.into()),
+            Modify::Purged(Attribute::AcpCreateAttr),
+            Modify::Present(
+                Attribute::AcpCreateAttr,
+                Value::new_iutf8n(Attribute::MemberOf.as_str()),
+            ),
+        ])
+    }
+
+    fn remig_refused(res: Result<(), OperationError>) -> bool {
+        matches!(
+            res,
+            Err(OperationError::InvalidAcpState(err))
+                if err.starts_with("acp_create_attr may not contain")
+        )
+    }
+
+    /// Kubidm: a custom profile that lets `receivers` search names.
+    fn remig_custom_acp(uuid: Uuid, receivers: Uuid) -> EntryInitNew {
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlProfile.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlReceiverGroup.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlTargetScope.to_value()
+            ),
+            (Attribute::Class, EntryClass::AccessControlSearch.to_value()),
+            (Attribute::Name, Value::new_iname("remig_custom")),
+            (Attribute::Uuid, Value::Uuid(uuid)),
+            (Attribute::AcpReceiverGroup, Value::ReferN(receivers)),
+            (
+                Attribute::AcpTargetScope,
+                Value::new_json_filter_s("{\"pres\":\"class\"}").expect("filter")
+            ),
+            (
+                Attribute::AcpSearchAttr,
+                Value::new_iutf8n(Attribute::Name.as_str())
+            )
+        )
+    }
+
+    fn remig_person(name: &str, uuid: Uuid) -> EntryInitNew {
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (Attribute::Class, EntryClass::Person.to_value()),
+            (Attribute::Name, Value::new_iname(name)),
+            (Attribute::DisplayName, Value::new_utf8s(name)),
+            (Attribute::Uuid, Value::Uuid(uuid))
+        )
+    }
+
+    fn remig_skipped(qs_write: &QueryServerWriteTransaction<'_>) -> BTreeSet<Uuid> {
+        qs_write
+            .get_accesscontrols()
+            .get_skipped()
+            .keys()
+            .map(|(uuid, _)| *uuid)
+            .collect()
+    }
+
+    /// Kubidm: `kubidmd domain remigrate` on a running server repairs every built-in
+    /// profile that replication left invalid, those of the extension levels included. A
+    /// custom profile that was already invalid stays skipped and does not block it.
+    #[qs_test]
+    async fn test_access_remigrate_repairs_builtin_acps(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let reader = Uuid::new_v4();
+        let person = Uuid::new_v4();
+        let group = Uuid::new_v4();
+        let custom = Uuid::new_v4();
+        // Reading the name of another person is granted by idm_acp_people_read.
+        let can_read = |qs_write: &mut QueryServerWriteTransaction<'_>| {
+            let ident = dg_ident(qs_write, reader);
+            let filter = || {
+                filter!(f_eq(
+                    Attribute::Name,
+                    PartialValue::new_iname("remig_person")
+                ))
+            };
+            !qs_write
+                .impersonate_search(filter(), filter(), &ident)
+                .expect("search")
+                .is_empty()
+        };
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .internal_create(vec![
+                remig_person("remig_reader", reader),
+                remig_person("remig_person", person),
+                dg_group("remig_group", group, &[]),
+                remig_custom_acp(custom, group),
+            ])
+            .expect("create");
+        qs_write
+            .internal_modify_uuid(
+                UUID_IDM_ACCOUNT_MAIL_READ,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(reader)),
+            )
+            .expect("add member");
+        qs_write.commit().expect("commit");
+
+        // Break every built-in profile, and the custom one, through replication.
+        let mut qs_write = qs.write(ct).await.unwrap();
+        assert!(can_read(&mut qs_write));
+        let builtins: BTreeSet<Uuid> = qs_write
+            .internal_search(filter!(f_eq(
+                Attribute::Class,
+                EntryClass::AccessControlProfile.into()
+            )))
+            .expect("search")
+            .iter()
+            .map(|entry| entry.get_uuid())
+            .filter(|uuid| *uuid < DYNAMIC_RANGE_MINIMUM_UUID)
+            .collect();
+        qs_write.replication_apply = true;
+        for uuid in builtins
+            .iter()
+            .filter(|u| **u != UUID_IDM_ACP_PEOPLE_READ_V1)
+        {
+            qs_write
+                .internal_modify_uuid(*uuid, &remig_invalid_create())
+                .expect("modify");
+        }
+        // This one is invalid as every kind: an unsupported delegated receiver.
+        qs_write
+            .internal_modify_uuid(
+                UUID_IDM_ACP_PEOPLE_READ_V1,
+                &ModifyList::new_list(vec![
+                    Modify::Removed(
+                        Attribute::Class,
+                        EntryClass::AccessControlReceiverGroup.into(),
+                    ),
+                    Modify::Purged(Attribute::AcpReceiverGroup),
+                    Modify::Present(
+                        Attribute::Class,
+                        EntryClass::AccessControlReceiverDelegated.to_value(),
+                    ),
+                    Modify::Present(
+                        Attribute::AcpReceiverDelegated,
+                        Value::Refer(UUID_IDM_ADMINS),
+                    ),
+                ]),
+            )
+            .expect("modify");
+        qs_write
+            .internal_modify_uuid(custom, &remig_invalid_create())
+            .expect("modify");
+        qs_write.commit().expect("commit");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        let mut broken = builtins.clone();
+        broken.insert(custom);
+        assert_eq!(remig_skipped(&qs_write), broken);
+        assert!(!can_read(&mut qs_write));
+        qs_write
+            .domain_remigrate(super::RELEASE_REMIGRATION_LEVEL)
+            .expect("remigrate");
+        qs_write.commit().expect("commit the re-migration");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        assert_eq!(remig_skipped(&qs_write), BTreeSet::from([custom]));
+        assert!(can_read(&mut qs_write));
+
+        // Normal writes are checked as before. An unrelated one is not blocked.
+        qs_write
+            .internal_create(vec![dg_group("remig_group_2", Uuid::new_v4(), &[])])
+            .expect("create");
+        qs_write
+            .changed_flags
+            .insert(crate::server::ChangeFlag::ACP);
+        qs_write.commit().expect("commit");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .internal_modify_uuid(
+                custom,
+                &ModifyList::new_purge_and_set(
+                    Attribute::Description,
+                    Value::new_utf8s("still invalid"),
+                ),
+            )
+            .expect("modify");
+        assert!(remig_refused(qs_write.commit()));
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .internal_modify_uuid(UUID_IDM_ACP_PEOPLE_READ_V1, &remig_invalid_create())
+            .expect("modify");
+        assert!(remig_refused(qs_write.commit()));
+    }
+
+    /// Kubidm: a re-migration that leaves a built-in profile invalid is refused, even one
+    /// that was already skipped. No migration ships the profile used here, so nothing
+    /// rewrites it, but its uuid makes it a built-in one.
+    #[qs_test]
+    async fn test_access_remigrate_refused_for_an_invalid_builtin_acp(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let group = Uuid::new_v4();
+        let unshipped = uuid::uuid!("00000000-0000-0000-0000-7e5700000001");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        // The group first: referential integrity counts a new entry with a system uuid as
+        // one that already refers to the group.
+        qs_write
+            .internal_create(vec![dg_group("remig_group", group, &[])])
+            .expect("create");
+        qs_write
+            .internal_create(vec![remig_custom_acp(unshipped, group)])
+            .expect("create");
+        qs_write.commit().expect("commit");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write.replication_apply = true;
+        qs_write
+            .internal_modify_uuid(unshipped, &remig_invalid_create())
+            .expect("modify");
+        qs_write.commit().expect("commit");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        assert_eq!(remig_skipped(&qs_write), BTreeSet::from([unshipped]));
+        qs_write
+            .domain_remigrate(super::RELEASE_REMIGRATION_LEVEL)
+            .expect("remigrate");
+        assert!(remig_refused(qs_write.commit()));
+    }
+
+    /// Kubidm: a built-in profile that receives through the entry manager and was changed
+    /// to a group receiver is valid, but the rewrite restores a class that excludes the
+    /// group one. A re-migration reverts the change, rather than failing on the schema.
+    #[qs_test]
+    async fn test_access_remigrate_restores_builtin_acp_receiver(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        // One that the domain migrations rewrite, and one of an extension level.
+        let builtins = [
+            UUID_IDM_ACP_GROUP_ENTRY_MANAGER_V1,
+            UUID_IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE,
+        ];
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        for uuid in builtins {
+            qs_write
+                .internal_modify_uuid(
+                    uuid,
+                    &ModifyList::new_list(vec![
+                        Modify::Removed(
+                            Attribute::Class,
+                            EntryClass::AccessControlReceiverEntryManager.into(),
+                        ),
+                        Modify::Present(
+                            Attribute::Class,
+                            EntryClass::AccessControlReceiverGroup.to_value(),
+                        ),
+                        Modify::Present(
+                            Attribute::AcpReceiverGroup,
+                            Value::ReferN(UUID_IDM_ADMINS),
+                        ),
+                    ]),
+                )
+                .expect("modify");
+        }
+        qs_write.commit().expect("commit");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .domain_remigrate(super::RELEASE_REMIGRATION_LEVEL)
+            .expect("remigrate");
+        qs_write.commit().expect("commit the re-migration");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        for uuid in builtins {
+            let entry = qs_write.internal_search_uuid(uuid).expect("acp");
+            assert!(entry.attribute_equality(
+                Attribute::Class,
+                &EntryClass::AccessControlReceiverEntryManager.into()
+            ));
+            assert!(!entry.attribute_equality(
+                Attribute::Class,
+                &EntryClass::AccessControlReceiverGroup.into()
+            ));
+            assert!(!entry.attribute_pres(Attribute::AcpReceiverGroup));
+        }
+        super::assert_builtin_acps_all_loaded(&mut qs_write);
+    }
+
+    /// Kubidm: a re-migration that would leave a valid profile invalid is refused as a
+    /// whole. No shipped migration breaks a valid custom profile, so the change is made in
+    /// the re-migrating transaction, before the migrations run.
+    #[qs_test]
+    async fn test_access_remigrate_refused_when_it_breaks_a_profile(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let group = Uuid::new_v4();
+        let custom = Uuid::new_v4();
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .internal_create(vec![
+                dg_group("remig_group", group, &[]),
+                remig_custom_acp(custom, group),
+            ])
+            .expect("create");
+        qs_write.commit().expect("commit");
+
+        // Something for the re-migration to repair.
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write.replication_apply = true;
+        qs_write
+            .internal_modify_uuid(UUID_IDM_ACP_PEOPLE_READ_V1, &remig_invalid_create())
+            .expect("modify");
+        qs_write.commit().expect("commit");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .internal_modify_uuid(custom, &remig_invalid_create())
+            .expect("modify");
+        qs_write
+            .domain_remigrate(super::RELEASE_REMIGRATION_LEVEL)
+            .expect("remigrate");
+        assert!(remig_refused(qs_write.commit()));
+
+        // Nothing changed: the custom profile is as it was, and the built-in one is still
+        // to be repaired.
+        let mut qs_write = qs.write(ct).await.unwrap();
+        let entry = qs_write.internal_search_uuid(custom).expect("custom");
+        assert!(
+            !entry.attribute_equality(Attribute::Class, &EntryClass::AccessControlCreate.into())
+        );
+        assert_eq!(
+            remig_skipped(&qs_write),
+            BTreeSet::from([UUID_IDM_ACP_PEOPLE_READ_V1])
+        );
     }
 
     /// Kubidm: the profiles a running reload newly skips (as any kind) are the ones it

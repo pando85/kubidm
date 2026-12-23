@@ -323,14 +323,14 @@ impl QueryServer {
                 profiles = ?skipped_acps,
                 "Some access control profiles, including built-in ones, are invalid and were skipped, they grant nothing until they are fixed or disabled"
             );
-            // Kubidm: the re-migration of the current level repairs built-ins (see
-            // `kubidm_migrate_builtin_acp_batch`). Pre-release builds run it on every start
-            // up; release builds only when the domain level changes.
-            if !current_devel_flag {
-                error!(
-                    "To repair the built-in access control profiles, run `kubidmd domain remigrate` on this server"
-                );
-            }
+            // Kubidm: a re-migration repairs built-ins (see `kubidm_migrate_builtin_acp_batch`
+            // and `kubidm_remigrate_extension_access_controls`). Start up doesn't replace it:
+            // release builds only migrate when the domain level changes, and pre-release
+            // builds re-run the domain migration of the current level on every start, which
+            // leaves the built-ins of the extension levels as they are.
+            error!(
+                "To repair the built-in access control profiles, run `kubidmd domain remigrate` on this server"
+            );
         } else if !skipped_acps.is_empty() {
             warn!(
                 count = skipped_acps.len(),
@@ -560,6 +560,41 @@ impl QueryServerWriteTransaction<'_> {
         self.reload()
     }
 
+    /// Kubidm: rewrite the built-in access control profiles that only extension levels
+    /// install. The domain migrations don't have them, so without this `kubidmd domain
+    /// remigrate` could not repair one, and would be refused for as long as one is
+    /// invalid.
+    pub(crate) fn kubidm_remigrate_extension_access_controls(
+        &mut self,
+    ) -> Result<(), OperationError> {
+        // They rely on the schema of the target level.
+        if self.get_domain_version() != DOMAIN_TGT_LEVEL {
+            return Ok(());
+        }
+        let level = self.kubidm_extension_level()?;
+        let mut profiles = Vec::new();
+        if level >= KUBIDM_EXTENSION_LEVEL_3 {
+            profiles
+                .extend(migration_data::dl14::kubidm_scim_provisioning_access_control_profiles());
+        }
+        if level >= KUBIDM_EXTENSION_LEVEL_4 {
+            profiles
+                .extend(migration_data::dl14::kubidm_extension_level_4_access_control_profiles());
+        }
+        if level >= KUBIDM_EXTENSION_LEVEL_5 {
+            profiles
+                .extend(migration_data::dl14::kubidm_extension_level_5_access_control_profiles());
+        }
+        if level >= KUBIDM_EXTENSION_LEVEL_7 {
+            profiles
+                .extend(migration_data::dl14::kubidm_extension_level_7_access_control_profiles());
+        }
+        self.kubidm_migrate_builtin_acp_batch(
+            "built-in access controls of the Kubidm extension levels",
+            profiles,
+        )
+    }
+
     /// Apply a domain migration `to_level`. Errors if `to_level` is not greater than or equal to
     /// the active level.
     #[instrument(level = "debug", skip(self))]
@@ -686,6 +721,9 @@ impl QueryServerWriteTransaction<'_> {
     ///   - on a built-in that receives through a group, the
     ///     `access_control_receiver_entry_manager` class (an entry manager receiver),
     ///     which excludes the group receiver;
+    ///   - on a built-in that receives through an entry manager, the
+    ///     `access_control_receiver_group` class (a group receiver) with its receivers,
+    ///     which excludes the entry manager receiver;
     ///   - on a built-in that targets a scope, the `access_control_target_delegated_scope`
     ///     class (a delegated target scope), which excludes the target scope;
     /// - with either delegated class removed, the delegated scope, template and grantor
@@ -744,6 +782,19 @@ impl QueryServerWriteTransaction<'_> {
             && stored_only(&Attribute::Class, &receiver_entry_manager)
         {
             mods.push(Modify::Removed(Attribute::Class, receiver_entry_manager));
+        }
+        // And a group receiver excludes the entry manager receiver.
+        let receiver_group = PartialValue::from(EntryClass::AccessControlReceiverGroup);
+        if builtin_has_class(EntryClass::AccessControlReceiverEntryManager)
+            && stored_only(&Attribute::Class, &receiver_group)
+        {
+            mods.push(Modify::Removed(Attribute::Class, receiver_group));
+            // Only the group receiver class allows these.
+            for attr in [Attribute::AcpReceiverGroup, Attribute::AcpReceiver] {
+                if stored_only_attr(&attr) {
+                    mods.push(Modify::Purged(attr));
+                }
+            }
         }
         // A delegated target excludes the target scope the rewrite restores.
         let target_delegated = PartialValue::from(EntryClass::AccessControlTargetDelegatedScope);
@@ -1915,7 +1966,8 @@ mod tests {
     /// invalid (a shipped definition or parser bug) fails strictly, even before the server
     /// is `Running`. A stored built-in that was already invalid before the rewrite (say,
     /// from replication) is skipped instead, through the rewrite too, so the node starts.
-    /// Start up then repairs a value that is never valid.
+    /// The rewrite of the built-in migrations then repairs a value that is never valid: on
+    /// the next start up of a pre-release build, on `domain remigrate` otherwise.
     #[qs_test]
     async fn test_migrations_builtin_acp_rewrite_strict(server: &QueryServer) {
         use crate::server::{ChangeFlag, ServerPhase};
@@ -1987,16 +2039,10 @@ mod tests {
         assert!(is_skipped(&write_txn));
         drop(write_txn);
 
-        // A start up succeeds, and its built-in profile migrations remove the grant, which
+        // A start up succeeds, and the built-in profile migrations remove the grant, which
         // is never valid (see `kubidm_purge_unsupported_builtin_acp_values`), so it loads
         // again.
-        let mut write_txn = server.write(ct).await.unwrap();
-        write_txn.set_phase_bootstrap();
-        write_txn.commit().expect("commit");
-        server
-            .initialise_helper(ct, DOMAIN_TGT_LEVEL)
-            .await
-            .expect("start up");
+        crate::server::access::start_up_and_repair(server, UUID_IDM_ACP_PEOPLE_READ_V1).await;
         let write_txn = server.write(ct).await.unwrap();
         assert!(!is_skipped(&write_txn));
     }

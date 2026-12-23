@@ -124,3 +124,5 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 ^(server/Dockerfile|tools/Dockerfile|rlm_kanidm/Dockerfile|\.github/copilot-instructions\.md)$	kanidm/(server|tools|radius)
 ^proto/src/scim_v1/synch\.rs$	kanidm-(ipa|ldap)-sync
 ^book/src/developers/designs/outbound_scim\.md$	[Kk]anidm
+# A migration from Kanidm keeps this database file name, and going back names it.
+^book/src/runbooks/upgrade_kubidm\.md$	/data/kanidm\.db
