@@ -1,6 +1,9 @@
 # Kubidm Guide — Production Rive Execution Plan
 
-- **Status:** Required before the mascot animation system is considered production-complete
+> **This plan is now the fallback.** The crab will be animated with SVG parts and CSS: see
+> [Mascot animation](mascot_animation.md). The Rive code, its tests and this plan stay, in case that is not good enough.
+
+- **Status:** Fallback, deferred
 - **Scope:** Rive authoring, runtime integration, verification, LLM feedback loop, accessibility, performance, and
   rollout
 - **Related documents:**
@@ -374,53 +377,27 @@ Constraints:
 
 ## 7. Authoring workflow for an LLM-assisted Rive session
 
-This work is deferred (see the guide in `ROADMAP.md`). Until then the guide shows still pictures.
-
-The source of the `.riv` binary is either RML text in this repository or a file in the Rive Editor. Whoever or whatever
-makes a change, by hand or with an agent, it must pass the same visual and runtime gates.
+The source of the `.riv` binary is either RML text in this repository, committed next to the `.riv`, or a file in the
+Rive Editor. Every change must pass the same visual and runtime gates, however it is made.
 
 ### Tools
 
-Checked on 2026-12-23 against the pages linked here. Rive changes quickly, so check them again before starting.
+Checked on 2026-12-23. Check again before starting.
 
-- Rive has a [command line tool](https://rive.app/docs/cli/overview) for Linux (x86_64), macOS (Apple Silicon) and
-  Windows. It builds a `.riv` from [RML](https://rive.app/docs/runtimes/advanced-topic/rml), a text format based on XML.
-  So the source can live in Git, and a coding agent can write it.
-- Building, previewing and testing on the own machine works offline and
-  [without an account](https://rive.app/docs/cli/getting-started).
-- `--publish` makes a signed file and needs an account. A file that contains scripts only runs on the web if it is
-  signed. Without a watermark, publishing needs the Cadet plan or higher, [listed](https://rive.app/pricing) at 9 USD
-  per seat and month when paid yearly, and 17 USD when paid monthly. Each plan has a
-  [monthly allowance](https://rive.app/docs/cli/monthly-allowance) of publishes.
-- The MCP server needs the desktop editor, on Windows or macOS. It does not work on Linux.
+- The [command line tool](https://rive.app/docs/cli/overview) runs on Linux (x86_64), macOS (Apple Silicon) and Windows.
+  It builds a `.riv` from [RML](https://rive.app/docs/runtimes/advanced-topic/rml), a text format based on XML, which a
+  coding agent can write too.
+- Local builds, previews and tests work offline and [without an account](https://rive.app/docs/cli/getting-started).
+  `--publish` makes a signed file, needs an account and has a
+  [monthly allowance](https://rive.app/docs/cli/monthly-allowance). Files that contain scripts must be signed for the
+  web.
+- Publishing without a watermark needs the Cadet plan or higher, [listed](https://rive.app/pricing) at 9 USD per seat
+  and month when paid yearly, and 17 USD when paid monthly.
+- The MCP server needs the desktop editor on Windows or macOS, so it does not work on Linux.
 
-Not confirmed, and the first things to test:
-
-- whether RML covers bones and view models completely;
-- whether a local build that is not published is free of a splash screen or watermark; and
-- whether such a build loads in our self-hosted runtime, 2.39.1.
-
-### Order
-
-Stop after each step, and only go on if the result is good:
-
-1. **Technical trial.** A simple shape that implements the names of our contract and passes the tests with
-   `KUBIDM_EXPECT_REAL_RIVE=1`.
-2. **The crab, redrawn** as separate vector parts (phase A). The owner approves it beside the current pictures.
-3. **Three states:** idle, welcome and success. The owner approves them.
-4. **The rest** of the catalogue, with walking last.
-
-What it needs:
-
-- a designer, a person or an agent, for the drawing;
-- larger originals of the crab, if they exist: the pictures in the repository are at most 296 px wide;
-- a reviewer who did not draw it; and
-- the owner's approval of the outline and of the walk.
-
-The RML source is committed next to the `.riv`.
-
-If step 2 or 3 disappoints, the alternative is to commission an illustrator or animator, with the existing contract as
-the brief.
+Test first, because it is not confirmed: whether RML covers bones and view models completely, and whether a local,
+unpublished build has no splash screen or watermark and loads in our self-hosted runtime, 2.39.1. Start with a simple
+shape that implements the names of our contract and passes the tests with `KUBIDM_EXPECT_REAL_RIVE=1`.
 
 ### Phase A — canonical vector model
 
