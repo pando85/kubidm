@@ -105,6 +105,20 @@ Once the credential reset has been committed the token is immediately invalidate
 default the token is valid for 1 hour. You can request a longer token validity time when creating the token. Tokens are
 only allowed to be valid for a maximum of 24 hours.
 
+A link works only while whoever made it may still reset the credentials of this person. The server checks this when the
+link is opened and again when the changes are saved. A link stops working before its time when:
+
+- whoever made it loses that right, for example because they leave `idm_service_desk` or because their
+  [temporary access](../access_control/just_in_time_access.md) ends;
+- the account that made it expires or is deleted;
+- the person becomes a member of `idm_high_privilege`, unless a member of `idm_people_admins` made the link, or it comes
+  from [account recovery](#account-recovery).
+
+The page then says that the link no longer works and to ask for a new one. The server log has the reason. If you have
+temporary access, make links that are used before it ends, or let someone with a permanent role make them.
+
+If a service account makes the links, its own rights count, not its API token: you can replace the token at any time.
+
 ### Resetting Credentials Directly
 
 You can perform a password reset on the `demo_user`, for example, as the `idm_admin` user, who is a default member of
