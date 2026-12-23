@@ -192,10 +192,24 @@ kubidm system approval request reject <request uuid> --comment "no"
 kubidm system approval request cancel <request uuid>
 ```
 
-In the web interface, **Decisions** appears in the navigation while a request waits for you, and lists it. Deciding
-needs the command line tool.
+#### In the web interface
 
-Who can read requests:
+**Decisions** appears in the navigation while a request waits for you, with the number of them. The page,
+`/ui/decisions`, lists what waits for you, your own requests, and up to 20 others that you may read. Open a request to
+approve or reject it.
+
+- The page shows who asks, for whom, the group, the time, the policy, the approvals so far and how many are still
+  needed. What the requester wrote is in a box of its own. Hidden characters in it, such as those that reverse the
+  direction of text, appear as `�`.
+- To decide, you confirm first that it is you, unless your session is still privileged. You come back to the same
+  request, and nothing is decided until you choose.
+- If the request changed while you had the page open, for example because it expired or was cancelled, your decision is
+  not recorded. The page says why and shows the current state. A decision that is sent twice counts once.
+- A decision is final. It applies to the request as it was made: the group, the person and the time asked for can't
+  change. The server doesn't notice if the group was renamed or got more rights after you opened the page.
+- Creating, cancelling and executing requests needs the command line tool.
+
+#### Who can read requests
 
 - Approval admins can list and read every request.
 - An approver can list and read the requests they are an approver of, in any state, and no others. This covers a person

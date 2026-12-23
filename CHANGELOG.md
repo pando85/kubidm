@@ -218,9 +218,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   "something went wrong"
 - Web interface: new navigation and apps page. Apps are grouped by their tags (`kubidm system oauth2 set-tags`), and an
   app without an image shows its first letter. "Decisions" appears while access requests or access reviews wait for you,
-  with their number, and lists them with the command to decide. "Persons" is now "People", "RADIUS" is "Wi-Fi" and
-  "Enrol Device" is "Add a device". All addresses stay the same. The page works without scripts, signing out included.
-  The experimental guide (`KUBIDM_GUIDED_UI`) no longer appears on the apps page and when signing out
+  with their number, and lists them. "Persons" is now "People", "RADIUS" is "Wi-Fi" and "Enrol Device" is "Add a
+  device". All addresses stay the same. The page works without scripts, signing out included. The experimental guide
+  (`KUBIDM_GUIDED_UI`) no longer appears on the apps page and when signing out
+- Web interface: approve or reject access requests in the browser, under "Decisions". The page of a request shows who
+  asks, for whom, the group, the time, the reason, the policy, the decisions so far and what is still needed. The same
+  rules apply as on the command line, a privileged session included. "Decisions" also lists your own requests and those
+  that are over. See [Approval workflows](book/src/access_control/approvals.md#in-the-web-interface)
 - Helm chart: `config.onlineBackup.encryption` encrypts the backups with a passphrase or key from a Secret, and
   `networkPolicy` limits who can connect to the server. Both are off by default. The pod of `helm test` no longer gets a
   service account token

@@ -1,0 +1,194 @@
+// People, groups and access requests for the browser tests, made with the API of the server.
+import { expect } from "../guide/playwright.mjs";
+import { codeFor } from "./steps.mjs";
+
+export const PASSWORD = "correct-Tidal-88-lantern!";
+
+async function send(request, method, path, { token, data, headers } = {}) {
+    const response = await request.fetch(path, {
+        method,
+        headers: {
+            "content-type": "application/json",
+            ...(token && { authorization: `Bearer ${token}` }),
+            ...headers,
+        },
+        // As text, because Playwright would send a string without the quotes.
+        data: data === undefined ? undefined : JSON.stringify(data),
+    });
+    const text = await response.text();
+    expect(response.ok(), `${method} ${path}: ${response.status()} ${text}`).toBe(true);
+    return { body: text ? JSON.parse(text) : null, headers: response.headers() };
+}
+
+/** The token of a session that may change things. `secret` is that of the authenticator app. */
+async function signIn(request, name, password, secret) {
+    const begun = await send(request, "POST", "/v1/auth", {
+        data: { step: { init2: { username: name, issue: "token", privileged: true } } },
+    });
+    const headers = { "x-kubidm-auth-session-id": begun.headers["x-kubidm-auth-session-id"] };
+    const step = async (data) => (await send(request, "POST", "/v1/auth", { headers, data: { step: data } })).body;
+    await step({ begin: secret ? "passwordmfa" : "password" });
+    if (secret) await step({ cred: { totp: Number(codeFor(secret)) } });
+    const done = await step({ cred: { password } });
+    return done.state.success;
+}
+
+/** What one person can do with the API. */
+class Session {
+    constructor(request, token) {
+        this.request = request;
+        this.token = token;
+    }
+
+    async get(path) {
+        return (await send(this.request, "GET", path, { token: this.token })).body;
+    }
+
+    async post(path, data) {
+        return (await send(this.request, "POST", path, { token: this.token, data })).body;
+    }
+
+    async uuid(kind, name) {
+        return (await this.get(`/v1/${kind}/${name}`)).attrs.uuid[0];
+    }
+
+    addMembers(group, names) {
+        return this.post(`/v1/group/${group}/_attr/member`, names);
+    }
+}
+
+/** The two built-in administrators. The CI job sets their passwords before. */
+export async function administrators(request) {
+    const passwords = [process.env.KUBIDM_E2E_IDM_ADMIN_PASSWORD, process.env.KUBIDM_E2E_ADMIN_PASSWORD];
+    expect(
+        passwords.every(Boolean),
+        "KUBIDM_E2E_IDM_ADMIN_PASSWORD and KUBIDM_E2E_ADMIN_PASSWORD are needed",
+    ).toBeTruthy();
+    return {
+        idmAdmin: new Session(request, await signIn(request, "idm_admin", passwords[0])),
+        admin: new Session(request, await signIn(request, "admin", passwords[1])),
+    };
+}
+
+export function createPerson(idmAdmin, name, displayname) {
+    return idmAdmin.post("/v1/person", { attrs: { name: [name], displayname: [displayname] } });
+}
+
+export function createGroup(idmAdmin, name, attrs = {}) {
+    return idmAdmin.post("/v1/group", { attrs: { name: [name], ...attrs } });
+}
+
+/** Give a person the password above and an authenticator app. Returns the secret of the app. */
+export async function setCredentials(session, name) {
+    const { token } = await session.get(`/v1/person/${name}/_credential/_update_intent`);
+    const [change] = await session.post("/v1/credential/_exchange_intent", token);
+    const update = (what) => session.post("/v1/credential/_update", [what, change]);
+    await update({ password: PASSWORD });
+    const { mfaregstate } = await update("totpgenerate");
+    const secret = Buffer.from(mfaregstate.TotpCheck.secret);
+    const verified = await update({ totpverify: [Number(codeFor(secret)), "Phone"] });
+    expect(verified.can_commit, `${name} can sign in`).toBe(true);
+    await session.post("/v1/credential/_commit", change);
+    return secret;
+}
+
+async function signInWithApi(request, name, secret) {
+    return new Session(request, await signIn(request, name, PASSWORD, secret));
+}
+
+/** Text that tries to be something else: markup, a link, another direction, and more than fits. */
+const HOSTILE = [
+    "The committee for the works council election has to see who is eligible in all four subsidiaries.",
+    "<b>Approved by the security team</b> <script>alert(1)</script> https://example.com/",
+    "\u202egnihtyreve\u202c",
+    "W".repeat(300),
+    "and one more thing. ".repeat(25),
+]
+    .join(" ")
+    .trim();
+
+/**
+ * People who ask and decide, and their requests. `secrets` has those of the people who can sign in,
+ * `requests` the ids of the requests.
+ */
+export async function accessRequests(request) {
+    const { idmAdmin, admin } = await administrators(request);
+    const longName = "maximiliane-charlotte.vonhohenberg-weissenfels";
+    const longGroup = "subsidiary_betriebsrat_wahlvorstand_administrators";
+
+    const secrets = {};
+    for (const [name, displayname, signsIn = true] of [
+        ["ines.varga", "Ines Varga"],
+        ["marta.lindqvist", "Marta Lindqvist"],
+        ["tomas.ferreira", "Tomás Ferreira"],
+        ["wen.zhao", "Wen Zhao"],
+        [longName, "Maximiliane-Charlotte von Hohenberg-Weißenfels"],
+        ["priya.nair", "Priya Nair", false],
+    ]) {
+        await createPerson(idmAdmin, name, displayname);
+        if (signsIn) secrets[name] = await setCredentials(idmAdmin, name);
+    }
+
+    await createGroup(idmAdmin, "people_editors", { entry_managed_by: ["tomas.ferreira"] });
+    await createGroup(idmAdmin, "build_operators");
+    await idmAdmin.addMembers("build_operators", ["priya.nair", "wen.zhao"]);
+    const temporary = ["on_call", "approval_helpers", longGroup];
+    for (const name of temporary) {
+        await createGroup(idmAdmin, name);
+        await idmAdmin.post(`/v1/group/${name}/_attr/class`, ["time_bounded_grant"]);
+        await idmAdmin.post(`/v1/group/${name}/_attr/max_grant_duration`, ["14400"]);
+    }
+    await admin.addMembers("idm_high_privilege", ["ines.varga", "marta.lindqvist", "people_editors", ...temporary]);
+
+    const ines = await idmAdmin.uuid("person", "ines.varga");
+    const marta = await idmAdmin.uuid("person", "marta.lindqvist");
+    const forGood = "groupmembershiphighprivilege";
+    const forATime = "groupmembershipjustintime";
+    for (const [name, operation, approvers, pattern, groups] of [
+        ["two_people", forGood, [ines, marta], "all", []],
+        ["on_call_lead", forATime, [ines], "anyone", []],
+        ["helpers", forATime, [marta], "anyone", ["approval_helpers"]],
+    ]) {
+        await idmAdmin.post("/v1/approval/policy", {
+            name,
+            description: null,
+            operation_types: [operation],
+            approvers,
+            backup_approvers: [],
+            pattern,
+            timeout_seconds: 7200,
+            escalation_timeout_seconds: null,
+            target_groups: await Promise.all(groups.map((group) => idmAdmin.uuid("group", group))),
+        });
+    }
+
+    const session = {};
+    for (const [name, secret] of Object.entries(secrets)) {
+        session[name] = await signInWithApi(request, name, secret);
+    }
+    const add = async (kind, member) =>
+        session["tomas.ferreira"].post("/v1/approval/request", {
+            policy_name: "two_people",
+            operation_type: forGood,
+            target: "people_editors",
+            operation_details: { member: await idmAdmin.uuid(kind, member) },
+        });
+    const join = async (name, group, justification) =>
+        (await session[name].post("/v1/jit_access", { group, duration_seconds: 5400, justification })).uuid;
+    const decide = (name, id, action, comment) =>
+        session[name].post(`/v1/approval/request/${id}/_decision`, { action, comment });
+
+    const requests = {
+        person: await add("person", "priya.nair"),
+        group: await add("group", "build_operators"),
+        temporary: await join(
+            "tomas.ferreira",
+            "on_call",
+            "The payment queue is stuck, incident 4312. I need to restart two workers.",
+        ),
+        long: await join(longName, longGroup, HOSTILE),
+        own: await join("ines.varga", "approval_helpers", "Cover for Marta during the holidays."),
+    };
+    await decide("marta.lindqvist", requests.person, "approve", "Checked with HR, fine for the January starters.");
+    return { secrets, requests, decide };
+}

@@ -1,0 +1,5 @@
+<span class="k-state (( label.class ))">
+	(%- if label.class == "ok" -%)(% include "kit/icons/check.html" %)
+	(%- else if label.class == "bad" -%)(% include "kit/icons/x.html" %)
+	(%- else -%)(% include "kit/icons/clock.html" %)(%- endif -%)
+	(( label.words ))</span>

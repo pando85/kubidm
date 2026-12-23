@@ -416,6 +416,11 @@ fn a_confirmation_says_what_it_is_for() {
             Urls::Profile,
         ),
         (
+            ReauthPurpose::Decision,
+            ["Confirm that you are still ", "decide on an access request"],
+            Urls::Decisions,
+        ),
+        (
             app,
             ["Confirm that you are still ", "Team Wiki</span></h1>"],
             Urls::Apps,

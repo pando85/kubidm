@@ -7,7 +7,7 @@
 		<a class="k-brand" href="(( Urls::Apps ))">(% include "kit/brand.html" %)</a>
 		<nav class="k-nav" aria-label="Main">
 			(% call entry(crate::https::views::navbar::Section::Apps, Urls::Apps, "Apps") %)(% endcall %)</a>
-			(% if navbar_ctx.decisions > 0 || navbar_ctx.page == crate::https::views::navbar::Page::Decisions %)
+			(% if navbar_ctx.decisions > 0 || navbar_ctx.page.section() == crate::https::views::navbar::Section::Decisions %)
 			(% call entry(crate::https::views::navbar::Section::Decisions, Urls::Decisions, "Decisions") %)(% endcall %)(% if navbar_ctx.decisions > 0 %) <span class="k-count">(( navbar_ctx.decisions ))</span>(% endif %)</a>
 			(% endif %)
 			(% call entry(crate::https::views::navbar::Section::Account, Urls::Profile, "My account") %)(% endcall %)</a>

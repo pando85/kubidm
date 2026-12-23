@@ -100,7 +100,8 @@ kubidm jit cancel <request uuid>
 kubidm jit revoke <request uuid>
 ```
 
-Approvers also see waiting requests in the web interface, under **Decisions**.
+Approvers can also decide in the web interface, under **Decisions**. The person who asked finds the request there too,
+and can follow it. See [Decisions](approvals.md#decisions).
 
 - The request needs a justification, which the approvers see.
 - The duration is capped to the maximum of the group, and to 24 hours, when the request is made, so approvers see the

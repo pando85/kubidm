@@ -157,6 +157,9 @@ jobs:
           system_password="$(printf '%s\n' "$system_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
           echo "::add-mask::$system_password"
           "${KUBIDM[@]}" login -D admin@localhost --password "$system_password"
+          # The tests of people, groups and access requests make their own data with the API.
+          echo "KUBIDM_E2E_IDM_ADMIN_PASSWORD=$admin_password" >> "$GITHUB_ENV"
+          echo "KUBIDM_E2E_ADMIN_PASSWORD=$system_password" >> "$GITHUB_ENV"
           "${KUBIDM[@]}" system domain set-allow-account-recovery true -D admin@localhost
           "${KUBIDM[@]}" system feature enable account_signup_feature -D admin@localhost
       - name: Run the browser tests of the pages without the guide
