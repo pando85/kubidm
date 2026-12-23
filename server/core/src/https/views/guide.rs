@@ -572,9 +572,10 @@ mod tests {
         for call in texts::CALLS {
             assert!(html.contains(call), "{call}");
         }
-        for (_, rest) in html.match_indices("/pkg/img/guide/parts/").map(|(at, text)| {
-            html.split_at(at + text.len())
-        }) {
+        for (_, rest) in html
+            .match_indices("/pkg/img/guide/parts/")
+            .map(|(at, text)| html.split_at(at + text.len()))
+        {
             let (part, _) = rest.split_once(".webp").expect("a picture");
             let path = format!(
                 "{}/static/img/guide/parts/{part}.webp",
