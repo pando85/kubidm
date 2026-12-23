@@ -7,17 +7,22 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
-## [Unreleased]
+## [v1.13.0-rc.3] - 2026-12-24
 
-Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+Third Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.3` (and `kubidm-tools`, `radius`). Stable 1.13.0 follows once the rc has soaked and
+upstream Kanidm finalises its 1.13 storage series.
 
 **Upgrading from 1.13.0-rc.2:** back up first, and upgrade all replicas together. The first start raises the Kubidm
 extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database. Going back means moving the database file
 aside and restoring the backup into a new one with 1.13.0-rc.2, see
-[Roll back](book/src/runbooks/upgrade_kubidm.md#roll-back). Don't restore over the upgraded file: once a credential
-reset link has been made after the upgrade, 1.13.0-rc.2 can't read it. Starting it on that file, or restoring over the
-file, then fails with `` unknown variant `KUBIDM_ISSUED` `` and `SerdeJsonError` in the log, without a word about a
-newer release.
+[Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back). Don't restore over the
+upgraded file: once a credential reset link has been made after the upgrade, 1.13.0-rc.2 can't read it. Starting it on
+that file, or restoring over the file, then fails with `` unknown variant `KUBIDM_ISSUED` `` and `SerdeJsonError` in the
+log, without a word about a newer release. The
+[release notes](https://github.com/pando85/kubidm/blob/master/RELEASE_NOTES.md) list what to check before. If you come
+from 1.13.0-rc.1, read the rc.2 section below too. To migrate from Kanidm 1.12, see
+[Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
 
 **Behaviour changes operators must know:**
 
@@ -30,11 +35,9 @@ newer release.
   - Links from before the upgrade keep working, unless the account is high privilege. **Make a new link for those**
   - The page only says that the link no longer works and to ask for a new one (`CU0011IntentTokenRefused`, HTTP 403).
     The server log has the reason
-- Web UI: the guide with the crab is on by default. It explains the credentials, the profile, Wi-Fi, adding a device and
-  reset links in plain words, one short message at a time. Set `KUBIDM_GUIDED_UI=off` to have it for nobody, as before.
-  See [Guided Web UI](book/src/guided_web_ui.md)
-- Sign-in policies: existing policies now also apply when an OAuth2 client exchanges the authorisation code and each
-  time it uses a refresh token, not only when the person signs in. Nothing changes for clients without a policy
+- Sign-in policies: existing policies are now checked again when tokens are issued and renewed, that is when an OAuth2
+  client exchanges the authorisation code and each time it uses a refresh token, not only when the person signs in.
+  Nothing changes for clients without a policy
   - Outside a `time-window`, clients get no new tokens. Access tokens that were already issued work until they expire,
     at most 15 minutes
   - A session with a weaker credential than `credential-type-minimum` gets no new tokens. This also ends the renewals of
@@ -49,47 +52,52 @@ newer release.
   - `max-auth-age` stays a requirement for signing in only
   - To find the clients that are denied, look for `policy.decision` audit events with a `grant_type`
   - A denied client gets `invalid_grant`, and its refresh token works again once the policy allows it. See
-    [Sign-in Policies](book/src/integrations/oauth2/sign_in_policies.md)
+    [Sign-in Policies](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html)
+- Web UI: the animated crab is on by default. On the pages for credentials, the profile, Wi-Fi, adding a device and
+  reset links it explains things in plain words, one short message at a time. Set `KUBIDM_GUIDED_UI=off` to have it for
+  nobody, as before, or `KUBIDM_GUIDED_MOTION=static` to keep it still, with the messages in the page. See
+  [Guided Web UI](https://pando85.github.io/kubidm/master/guided_web_ui.html)
+- `kubidmd database backup --compression` now works. The option, and the environment variable
+  `KUBIDM_BACKUP_COMPRESSION` (or `KANIDM_BACKUP_COMPRESSION`), were accepted and ignored, so
+  `--compression nocompression` with a `.json` name was refused. They now replace the configured compression. A file
+  named for the configured compression is still written with that one, with a warning, so commands that worked keep
+  working
+- `kubidmd domain remigrate` now repairs all built-in access rules, including those of Kubidm's own features. Before, it
+  could not repair a broken one, although the server log asks to run it for that: the command failed and changed nothing
+  - A rule of your own that was already invalid does not stop it; it stays skipped. It is still refused if it would
+    leave a built-in rule invalid, or a rule of your own that was valid
+  - As it always did for the other built-in rules, it also puts a changed receiver or target of these rules, and the
+    attributes they may create or change, back to the shipped values; attributes you added to what a rule may search
+    stay
+
+**Security:**
+
+- With the log level `trace`, the lines about creating and changing entries no longer show secrets such as passwords and
+  client secrets. Their attribute names stay. Older `trace` logs may hold them: limit who can read those logs, and
+  delete the ones you don't need
 
 ### Added
 
-- `/metrics` also serves the replication state, the supplier peers (total, stale, foreign), the maintenance state and
-  the time of the last successful check of temporary memberships, for alerting. See
-  [Health endpoints and metrics](book/src/runbooks/health_and_metrics.md)
+- New metrics for alerting: `/metrics`, served only with `online_backup.metrics_endpoint = true`, also has the
+  replication state, the supplier peers (total, stale, foreign), the maintenance state and the time of the last
+  successful check of temporary memberships. See
+  [Health endpoints and metrics](https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html)
 - Audit events: `policy.decision` reports each sign-in policy that denied a sign-in or a token request, with the reasons
+- Web UI: the crab comes to what it explains, says it in a bubble, and then rests beside the content. It gets quieter
+  the more often somebody has seen a message, and only fades with reduced motion. `KUBIDM_GUIDED_MOTION=auto`, the
+  default, no longer loads the player for an animation that does not exist yet; `full` still does, for development
 - Web UI: every message of the guide has a button that turns all of them off, and the profile has a switch. The choice
   is stored on the person's account (`ui_guide_hidden`). Behind a reset link only the browser remembers it
-- Web UI: the crab of the guide moves. It comes to what it explains, says it in a bubble, and then rests beside the
-  content. It gets quieter the more often somebody has seen a message, and only fades with reduced motion. Set
-  `KUBIDM_GUIDED_MOTION=static` to have the messages in the page with still pictures
-
-### Changed
-
-- Web UI: `KUBIDM_GUIDED_MOTION=auto`, the default, shows the new animated crab and no longer loads the player for an
-  animation that does not exist yet. `full` still loads the player
 
 ### Fixed
 
-- `kubidmd database backup --compression` was accepted and ignored, as in upstream Kanidm, so
-  `--compression nocompression` with a `.json` name was refused. The option, and the environment variable
-  `KUBIDM_BACKUP_COMPRESSION` (or `KANIDM_BACKUP_COMPRESSION`), now replace the configured compression. A file named for
-  the configured compression is still written with that one, with a warning, so commands that worked keep working
 - Web UI: when only approved devices may hold a passkey and none is approved yet, the credentials page no longer says
   that nothing can be saved. A password can still be used if the rules allow one
 - Web UI: "Unlock to edit" and "Unlock to save" lead back to the profile, not to the apps
 - `kubidmd scripting healthcheck --help` said that `--verify-tls` disables TLS verification. It enables it
 - The help of `kubidmd approval-policy disable` named a `kubidm` command that does not exist
-- `kubidmd domain remigrate` could not repair a broken built-in access rule, although the server log asks to run it for
-  that: the command failed and changed nothing. It now repairs all built-in rules, including those of Kubidm's own
-  features. A rule of your own that was already invalid does not stop it; it stays skipped. It is still refused if it
-  would leave a built-in rule invalid, or a rule of your own that was valid. As it always did for the other built-in
-  rules, it also puts a changed receiver or target of these rules, and the attributes they may create or change, back to
-  the shipped values; attributes you added to what a rule may search stay
-
-### Security
-
-- With the log level `trace`, the lines about creating and changing entries no longer show secrets such as passwords and
-  client secrets. Their attribute names stay
+- The upgrade runbook said to restore over the upgraded database to go back, which fails if the old version can't read
+  it. It now says to move the database file aside first
 
 ## [v1.13.0-rc.2] - 2026-12-23
 
