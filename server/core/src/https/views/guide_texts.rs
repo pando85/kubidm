@@ -162,7 +162,7 @@ moments! {
         "Some networks ask for a username and a password. With a separate one, your phone doesn't have to store the password you sign in with. Make one here, then enter it on your devices."
     Wifi "wifi" "guide"
         "Now connect your devices"
-        "On your phone or computer, choose the Wi-Fi network. Then enter your username and this password. If you lose a device, make a new password here. The old one can't be used to connect any more."
+        "On your phone or computer, choose the Wi-Fi network. Then enter your username and this password. If you lose a device, make a new password here. It replaces the old one."
     AddDevice "add-device" "guide"
         "Use your phone or another computer"
         "Point your phone's camera at the square code, or open the link on the other computer. There you add a passkey for that device. Only open it yourself: whoever has it can add their own key."

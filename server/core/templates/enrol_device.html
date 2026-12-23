@@ -6,7 +6,7 @@
 	<div class="k-card k-pad">
 		<div class="k-note wait">
 			(% include "kit/icons/alert.html" %)
-			<div class="k-min0"><p><b>Do not share it.</b> Whoever opens it can change how you sign in. It works once, for 15 minutes.</p></div>
+			<div class="k-min0"><p><b>Do not share it.</b> Whoever opens it can change how you sign in. It can be opened for 15 minutes, or until somebody saves a change with it.</p></div>
 		</div>
 		(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::AddDevice) %)<div class="mt-3">(( tip|safe ))</div>(% endif %)
 		<div class="k-qr" role="img" aria-label="QR code with the link below">((qr_code_svg|safe))</div>

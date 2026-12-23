@@ -67,7 +67,7 @@
 <div class="k-note">
 	(% include "kit/icons/lock.html" %)
 	(% if rw_possible %)
-	<div class="k-min0"><p><b>Locked.</b> Confirm that it is you, then you can edit for a few minutes.</p></div>
+	<div class="k-min0"><p><b>Locked.</b> Confirm that it is you, then you can edit. After a while it locks again.</p></div>
 	<a class="btn btn-secondary btn-sm" href="/ui/unlock"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-target="primary-action"(% endif %)>Unlock to edit</a>
 	(% else %)
 	<div class="k-min0"><p><b>Read only.</b> You can look at your profile in this session, but not change it.</p></div>

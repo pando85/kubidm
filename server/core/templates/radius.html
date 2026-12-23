@@ -12,7 +12,7 @@
 				<div class="k-grow"><span class="k-mono" id="wifi-password">(( radius_password ))</span></div>
 				(% let copy_from = "wifi-password" %)(% let copy_what = "Wi-Fi password" %)(% include "kit/copy_button.html" %)
 				<form hx-post="/ui/radius/generate" hx-target="#main" hx-swap="outerHTML"
-					hx-confirm="The old one stops working at once. Enter the new one on every device that uses this Wi-Fi."
+					hx-confirm="It replaces the old one. Enter it on every device that uses this Wi-Fi."
 					data-confirm-title="Make a new Wi-Fi password?" data-confirm-ok="Make a new one">
 					<button type="submit" class="btn btn-outline-danger btn-sm">Make a new one</button>
 				</form>

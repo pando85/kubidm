@@ -16,7 +16,7 @@
 /* signin.js shows the parts whose data-on names the state: ready, waiting, sending, dismissed or failed. */
 <div id="webauthn-state">
 	<p data-on="ready">
-		(% if step.unlocks(display_ctx) %)You can make changes for the next few minutes. After that we ask again.
+		(% if step.unlocks(display_ctx) %)You can make changes for a while. After that we ask again.
 		(% else if passkey %)Your browser will ask for your fingerprint, face, PIN or security key.
 		(% else %)Your browser will ask you to touch your security key.(% endif %)
 	</p>

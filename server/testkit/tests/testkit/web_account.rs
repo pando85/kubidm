@@ -552,6 +552,8 @@ async fn test_web_profile(rsclient: &KubidmClient) {
     let page = locked.get("/ui/profile").await;
     page.assert_has("Colleagues and apps see you as <b>profile_user</b>");
     page.assert_has("Unlock to edit");
+    // How long is up to the administrator.
+    page.assert_has("After a while it locks again.");
     page.assert_has(r#"one@example.com <span class="k-muted">(primary)</span>"#);
     page.assert_has_not("/ui/api/user_settings/edit_profile");
 
@@ -633,6 +635,7 @@ async fn test_web_device_and_wifi(rsclient: &KubidmClient) {
     let code = text_of(&page.html, "enrol-code").to_string();
     page.assert_has(&format!("/ui/reset?token={code}</span>"));
     page.assert_has("Do not share it.");
+    page.assert_has("for 15 minutes, or until somebody saves a change with it.");
     // It works on the other device.
     Browser::new(rsclient)
         .get(&format!("/ui/reset?token={code}"))
@@ -644,7 +647,8 @@ async fn test_web_device_and_wifi(rsclient: &KubidmClient) {
     let made = browser.post("/ui/radius/generate", &[]).await;
     let password = text_of(&made.html, "wifi-password").to_string();
     assert!(password.len() > 8);
-    made.assert_has("The old one stops working at once.");
+    made.assert_has("It replaces the old one.");
+    made.assert_has_not("at once");
     let page = browser.get("/ui/radius").await;
     assert_eq!(text_of(&page.html, "wifi-password"), password);
     let made = browser.post("/ui/radius/generate", &[]).await;
