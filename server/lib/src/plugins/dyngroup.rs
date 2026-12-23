@@ -525,6 +525,7 @@ mod tests {
     use kubidm_proto::internal::Filter as ProtoFilter;
 
     use crate::prelude::*;
+    use crate::schema::SchemaTransaction;
 
     const UUID_TEST_GROUP: Uuid = uuid::uuid!("7bfd9931-06c2-4608-8a46-78719bb746fe");
 
@@ -1183,23 +1184,25 @@ mod tests {
         let by_name = |name: &str| ProtoFilter::Eq(Attribute::Name.to_string(), name.to_string());
 
         let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        // The schema only lives in memory: attribute entries in the database are not loaded.
+        // This attribute lasts until the next schema reload, like one that an older version
+        // had and this one does not.
+        let attributes: Vec<_> = server_txn
+            .schema
+            .get_attributes()
+            .values()
+            .cloned()
+            .chain(std::iter::once(SchemaAttribute {
+                name: Attribute::TestAttr,
+                uuid: UUID_RULE_ATTR,
+                description: "Test Attribute".to_string(),
+                syntax: SyntaxType::Utf8String,
+                ..Default::default()
+            }))
+            .collect();
         server_txn
-            .internal_create(vec![entry_init!(
-                (Attribute::Class, EntryClass::Object.to_value()),
-                (Attribute::Class, EntryClass::AttributeType.to_value()),
-                (Attribute::Uuid, Value::Uuid(UUID_RULE_ATTR)),
-                (
-                    Attribute::AttributeName,
-                    Value::new_iutf8(Attribute::TestAttr.as_str())
-                ),
-                (Attribute::Description, Value::new_utf8s("Test Attribute")),
-                (Attribute::MultiValue, Value::new_bool(false)),
-                (Attribute::Unique, Value::new_bool(false)),
-                (
-                    Attribute::Syntax,
-                    Value::new_syntaxs("UTF8STRING").expect("syntax")
-                )
-            )])
+            .schema
+            .update_attributes(attributes.into_iter())
             .expect("attribute");
         server_txn.commit().expect("commit");
 
@@ -1226,20 +1229,26 @@ mod tests {
         assert_eq!(rule_members(&mut server_txn), vec![UUID_RULE_PERSON]);
         server_txn.commit().expect("commit");
 
-        // Locally, an attribute that a rule needs can't be deleted.
+        // Locally, a schema change can't remove an attribute that a rule needs.
         let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
-        let deleted = server_txn
-            .internal_delete_uuid(UUID_RULE_ATTR)
-            .and_then(|()| server_txn.commit());
-        assert!(deleted.is_err());
+        assert!(matches!(
+            server_txn.reload_schema(),
+            Err(OperationError::SchemaViolation(SchemaError::InvalidAttribute(attr)))
+                if attr == test_attr()
+        ));
+        drop(server_txn);
 
         // A replica can still receive that state.
         let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
         server_txn.replication_apply = true;
         server_txn
-            .internal_delete_uuid(UUID_RULE_ATTR)
-            .expect("delete");
-        server_txn.commit().expect("a broken rule was not skipped");
+            .reload_schema()
+            .expect("a broken rule was not skipped");
+        assert!(!server_txn
+            .schema
+            .get_attributes()
+            .contains_key(&Attribute::TestAttr));
+        server_txn.commit().expect("commit");
 
         // Creating and changing other entries works, and so does changing the group.
         let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();

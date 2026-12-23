@@ -767,7 +767,13 @@ async fn test_oauth2_federation_unauthorized_access(rsclient: &KubidmClient) {
     let result = patch_federation_idp(
         rsclient,
         "existing_idp",
-        &[("oauth2_client_secret", &["stolen"])],
+        &[
+            ("oauth2_client_secret", &["stolen"]),
+            (
+                "oauth2_token_endpoint",
+                &["https://other.example.com/oauth2/token"],
+            ),
+        ],
     )
     .await;
     assert!(
@@ -786,9 +792,10 @@ async fn test_oauth2_federation_unauthorized_access(rsclient: &KubidmClient) {
     let entry = get_federation_idp(rsclient, "existing_idp")
         .await
         .expect("The federation must still exist");
+    // The secret can't be read back, but both were in the same, refused, change.
     assert_eq!(
-        entry.attrs.get("oauth2_client_secret"),
-        Some(&vec!["test_secret".to_string()])
+        entry.attrs.get("oauth2_token_endpoint"),
+        Some(&vec!["https://idp.example.com/oauth2/token".to_string()])
     );
 }
 

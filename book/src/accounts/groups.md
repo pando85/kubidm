@@ -105,9 +105,9 @@ Rules and memberships that an older version accepted keep working and block no o
 about each one that these rules would refuse now, whenever someone changes a group. The rule of such a group can only be
 changed to one that is allowed.
 
-An attribute that a rule refers to can't be deleted from the schema. If the server still finds a stored rule that it
-can't evaluate, for example after replication, it logs `The rule of a dynamic group can't be evaluated`. The group then
-keeps the members it has, and gains and loses none, until you set its rule again.
+If the server finds a stored rule that it can't evaluate, for example because an upgrade removed an attribute that the
+rule refers to, it logs `The rule of a dynamic group can't be evaluated`. The group then keeps the members it has, and
+gains and loses none, until you set its rule again.
 
 Group administrators and the entry manager of a dynamic group can rename, describe or delete it like any other group,
 but only `idm_dyngroup_admins` can set its rule.
