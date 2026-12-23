@@ -188,8 +188,9 @@ pictures. Motion comes later. Nothing in the UI may depend on it, and it is off 
 
 | Item                                                                                                                                                                                        | Needs                        | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------ | -------------------------------------------------- |
-| Plain-language messages on the account pages, on by default, which each person can turn off                                                                                                 | choice stored on the account | 🔄     | [#741](https://github.com/pando85/kubidm/pull/741) |
+| Plain-language messages on the account pages, on by default, which each person can turn off                                                                                                 | choice stored on the account | ✅     | [#741](https://github.com/pando85/kubidm/pull/741) |
 | [Animated mascot: SVG parts moved by CSS](book/src/developers/designs/mascot_animation.md). Rive ([#388](https://github.com/pando85/kubidm/issues/388)) is the fallback, and its code stays | the guide has shipped        | 🧊     |                                                    |
+| Improve the guide with feedback from users: texts, moments, translations                                                                                                                    | the guide has shipped        | 🧊     |                                                    |
 
 ### U2: end-user essentials
 
