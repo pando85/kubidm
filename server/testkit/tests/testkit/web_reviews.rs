@@ -351,7 +351,13 @@ async fn test_web_review_changed_meanwhile(rsclient: &KubidmClient) {
     assert_eq!(run.summary.state, AccessReviewRunState::Cancelled);
     assert_eq!(web.action(LEAVER).await, Some(AccessReviewAction::Keep));
     let (_, html) = web.page_as(&web.sessions[REVIEWER_A], LIST).await;
-    has(&html, &["No access review", "web_review. Cancelled: "]);
+    has(
+        &html,
+        &[
+            "No access review",
+            "web_review. An administrator cancelled it.",
+        ],
+    );
 }
 
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]

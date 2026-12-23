@@ -12,7 +12,6 @@
     }
     if (!form || !words) return;
 
-    const nothing = words.textContent;
     let unsaved = 0;
     let sending = false;
 
@@ -24,7 +23,7 @@
             pick.closest("tr").querySelector("[data-unsaved]").hidden = !changed;
             if (changed) unsaved += 1;
         }
-        if (unsaved === 0) words.textContent = nothing;
+        if (unsaved === 0) words.textContent = "Nothing to save.";
         else words.textContent = unsaved === 1 ? "1 decision is not saved." : `${unsaved} decisions are not saved.`;
     }
 

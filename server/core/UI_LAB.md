@@ -429,7 +429,8 @@ from `access_review_run_history` and `access_review_run_view` in `kubidmd_lib::s
   `access_review_decide`, the function of the API.
 - **When nothing was saved**, the answer is a page with status 409 and the members that were in the form, whatever is
   decided on them by now. Choices stay marked, except those that somebody else overtook.
-- **`review.js`** counts what is not saved and warns before leaving. The page works without it.
+- **`review.js`** counts what is not saved and warns before leaving. The page works without it: the save bar then says
+  that choices count only after saving.
 - The field for the reason appears with a new Remove, by CSS alone. The page never fills in a reason that is recorded.
 
 ## Consent page
