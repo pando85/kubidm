@@ -186,11 +186,11 @@ own `instance_display_name` setting.
 The crab explains the account pages in plain words (see [Guided Web UI](book/src/guided_web_ui.md)), with still
 pictures. Motion comes later. Nothing in the UI may depend on it, and it is off for anyone who asks for reduced motion.
 
-| Item                                                                                                                                                                  | Needs                              | Status | PR |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------ | -- |
-| Plain-language messages on the account pages, on by default, which each person can turn off                                                                           | choice stored on the account       | 🔄     |    |
-| Simple motion on the still pictures of the guide: enter, soft change of pose, small hop on success. CSS only                                                          | the guide has shipped              | 🧊     |    |
-| Animated mascot (Rive), [#388](https://github.com/pando85/kubidm/issues/388). See the [execution plan](book/src/developers/designs/rive_production_execution_plan.md) | only `kubidm-guide.riv` is missing | 🧊     |    |
+| Item                                                                                                                                                                  | Needs                              | Status | PR                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------ | -------------------------------------------------- |
+| Plain-language messages on the account pages, on by default, which each person can turn off                                                                           | choice stored on the account       | 🔄     | [#741](https://github.com/pando85/kubidm/pull/741) |
+| Simple motion on the still pictures of the guide: enter, soft change of pose, small hop on success. CSS only                                                          | the guide has shipped              | 🧊     |                                                    |
+| Animated mascot (Rive), [#388](https://github.com/pando85/kubidm/issues/388). See the [execution plan](book/src/developers/designs/rive_production_execution_plan.md) | only `kubidm-guide.riv` is missing | 🧊     |                                                    |
 
 ### U2: end-user essentials
 
