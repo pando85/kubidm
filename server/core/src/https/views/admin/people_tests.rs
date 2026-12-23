@@ -86,7 +86,9 @@ fn actions_by_rights() {
     for action in ACTIONS {
         assert!(html_all.contains(action), "{action}");
     }
-    assert!(html_all.contains("It works once, for 1 hour."));
+    assert!(
+        html_all.contains("It can be opened for 1 hour, or until somebody saves a change with it.")
+    );
     assert!(html_all.contains("min=\"2026-12-22\""));
 
     // Each on its own.
@@ -161,7 +163,9 @@ fn reset_link_is_shown_with_its_risk() {
     // As text only. An address would end up in the history of the browser.
     assert_eq!(html.matches("abcde-fghij").count(), 1, "{html}");
     assert!(!html.contains("href=") && !html.contains("hx-"), "{html}");
-    assert!(html.contains("It works once, until 22 December 2026, 15:04 UTC."));
+    assert!(html
+        .contains("It can be opened until 22 December 2026, 15:04 UTC, or until somebody saves"));
+    assert!(html.contains("It ends sooner if you may no longer reset this account."));
     assert!(html.contains("Send it only to Jonas Okafor."));
     assert!(html.contains("Anyone who has this link can take over the account."));
     assert!(html.contains("data-copy=\"reset-link\"") && html.contains("id=\"reset-link\""));

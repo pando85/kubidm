@@ -1,6 +1,9 @@
 # Kubidm Guide — Production Rive Execution Plan
 
-- **Status:** Required before the mascot animation system is considered production-complete
+> **This plan is now the fallback.** The crab will be animated with SVG parts and CSS: see
+> [Mascot animation](mascot_animation.md). The Rive code, its tests and this plan stay, in case that is not good enough.
+
+- **Status:** Fallback, deferred
 - **Scope:** Rive authoring, runtime integration, verification, LLM feedback loop, accessibility, performance, and
   rollout
 - **Related documents:**
@@ -374,9 +377,27 @@ Constraints:
 
 ## 7. Authoring workflow for an LLM-assisted Rive session
 
-Rive Editor is the source of truth for the `.riv` binary. The built-in Rive Agent may be used to create vector geometry,
-scripts, data models, and animation, but every generated change must pass the same visual and runtime gates as manual
-work.
+The source of the `.riv` binary is either RML text in this repository, committed next to the `.riv`, or a file in the
+Rive Editor. Every change must pass the same visual and runtime gates, however it is made.
+
+### Tools
+
+Checked on 2026-12-23. Check again before starting.
+
+- The [command line tool](https://rive.app/docs/cli/overview) runs on Linux (x86_64), macOS (Apple Silicon) and Windows.
+  It builds a `.riv` from [RML](https://rive.app/docs/runtimes/advanced-topic/rml), a text format based on XML, which a
+  coding agent can write too.
+- Local builds, previews and tests work offline and [without an account](https://rive.app/docs/cli/getting-started).
+  `--publish` makes a signed file, needs an account and has a
+  [monthly allowance](https://rive.app/docs/cli/monthly-allowance). Files that contain scripts must be signed for the
+  web.
+- Publishing without a watermark needs the Cadet plan or higher, [listed](https://rive.app/pricing) at 9 USD per seat
+  and month when paid yearly, and 17 USD when paid monthly.
+- The MCP server needs the desktop editor on Windows or macOS, so it does not work on Linux.
+
+Test first, because it is not confirmed: whether RML covers bones and view models completely, and whether a local,
+unpublished build has no splash screen or watermark and loads in our self-hosted runtime, 2.39.1. Start with a simple
+shape that implements the names of our contract and passes the tests with `KUBIDM_EXPECT_REAL_RIVE=1`.
 
 ### Phase A — canonical vector model
 

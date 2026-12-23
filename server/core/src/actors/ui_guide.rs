@@ -1,9 +1,6 @@
 //! Kubidm: whether the signed in person wants the guide of the web interface, see
 //! `kubidmd_lib::server::ui_guide`.
 
-// The web interface that calls these comes in a change of its own, which removes this.
-#![allow(dead_code)]
-
 use super::{QueryServerReadV1, QueryServerWriteV1};
 use kubidm_proto::internal::OperationError;
 use kubidmd_lib::{idm::server::IdmServerTransaction, prelude::*};

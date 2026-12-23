@@ -58,7 +58,7 @@
 			(% if page.can_reset() %)
 			<section class="k-card k-pad" id="reset-card">
 				<h2>Help (( name )) sign in</h2>
-				<p class="k-small k-muted mt-1">The link lets (( name )) set up new credentials. It works once, for 1 hour.</p>
+				<p class="k-small k-muted mt-1">The link lets (( name )) set up new credentials. It can be opened for 1 hour, or until somebody saves a change with it. It ends sooner if you may no longer reset this account.</p>
 				<form hx-post="/ui/api/admin/person/(( person.row.uuid ))/reset_link" hx-target="#reset-card" hx-sync="this:drop">
 					<button type="submit" class="btn btn-secondary btn-sm">Create reset link</button>
 				</form>

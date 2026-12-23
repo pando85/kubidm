@@ -1,7 +1,14 @@
 //! Kubidm: what the pages of "My account" say, and what happens when the server no longer has the
 //! unsaved changes. The credential update session itself is in `reset.rs`.
 
-use super::{band::Band, constants::Urls, cookies, navbar::NavbarCtx};
+use super::{
+    band::Band,
+    constants::Urls,
+    cookies,
+    guide::{self, TipView},
+    guide_texts::Moment,
+    navbar::NavbarCtx,
+};
 use crate::https::{
     branding::site,
     extractors::{DomainInfoRead, VerifiedClientInformation},
@@ -83,13 +90,17 @@ impl Editor {
             let band = match needed {
                 Needed::Support => band.text("Your credentials ").strong("cannot be saved"),
                 // A passkey beside a password without codes would not be enough.
-                Needed::Passkey if self.lacks_only_codes() => band
+                Needed::Passkey | Needed::Password if self.lacks_only_codes() => band
                     .text("Add an ")
                     .strong("authenticator app")
                     .text(" before you save"),
                 Needed::Passkey => band
                     .text("Add a ")
                     .strong("passkey")
+                    .text(" before you save"),
+                Needed::Password => band
+                    .text("Set a ")
+                    .strong("password")
                     .text(" before you save"),
                 Needed::Any => band.text("Add ").strong("a way to sign in"),
             };
@@ -160,11 +171,20 @@ impl Editor {
             warnings,
             ..
         } = &self.status;
-        if warnings.iter().any(is_conflict) {
+        if warnings.contains(&CURegWarning::Unsatisfiable) {
             return Some(Needed::Support);
         }
         if *can_commit {
             return None;
+        }
+        if self.no_device_is_approved() {
+            return Some(
+                if matches!(self.status.primary_state, CUCredState::Modifiable) {
+                    Needed::Password
+                } else {
+                    Needed::Support
+                },
+            );
         }
         let password_possible = matches!(self.status.primary_state, CUCredState::Modifiable)
             && !warnings.contains(&CURegWarning::MfaRequired);
@@ -173,6 +193,14 @@ impl Editor {
         } else {
             Needed::Passkey
         })
+    }
+
+    /// Only approved devices may hold a passkey, and the list of them is empty. Nobody can add a
+    /// passkey then. The server still saves everything else, if there is another way to sign in.
+    fn no_device_is_approved(&self) -> bool {
+        self.status
+            .warnings
+            .contains(&CURegWarning::WebauthnAttestationUnsatisfiable)
     }
 
     /// What to do before the changes can be saved.
@@ -192,13 +220,20 @@ impl Editor {
                     _ => "Add an authenticator app, or delete the password and add a passkey.",
                 }
             }
+            Needed::Password => match self.status.primary.as_ref().map(|cred| &cred.type_) {
+                Some(CredentialDetailType::GeneratedPassword) => {
+                    "Delete the generated password, then set a password and add an authenticator app."
+                }
+                Some(_) => "Add an authenticator app.",
+                None => "Set a password.",
+            },
             Needed::Passkey => "Add a passkey.",
             Needed::Any => "Add a passkey, or a password.",
         })
     }
 
     fn is_conflict(&self) -> bool {
-        self.status.warnings.iter().any(is_conflict)
+        matches!(self.needed(), Some(Needed::Support))
     }
 
     fn passkey_unverified(&self) -> bool {
@@ -248,15 +283,46 @@ impl Editor {
             .collect()
     }
 
-    /// What the rules for this account want, for the guided mode.
-    fn guide_policy(&self) -> &'static str {
-        if self.is_conflict() {
-            "conflict"
-        } else if self.blocked().is_some() || self.passkey_unverified() {
-            "attention"
-        } else {
-            "ok"
-        }
+    /// What the guide explains above the list: first what is in the way, then what comes next.
+    /// The page itself says all of the former too.
+    fn moment(&self, is_reset_link: bool) -> Option<Moment> {
+        let status = &self.status;
+        let may_add_passkey = status.passkeys_state == CUCredState::Modifiable;
+        let may_add_any = may_add_passkey
+            || status.attested_passkeys_state == CUCredState::Modifiable
+            || status.primary_state == CUCredState::Modifiable;
+        let backup_codes = matches!(
+            status.primary.as_ref().map(|cred| &cred.type_),
+            Some(CredentialDetailType::PasswordMfa(_, _, codes)) if *codes > 0
+        );
+        let has_generated_password = matches!(
+            status.primary.as_ref().map(|cred| &cred.type_),
+            Some(CredentialDetailType::GeneratedPassword)
+        );
+        Some(match self.needed() {
+            Some(Needed::Support) => Moment::RulesConflict,
+            _ if self.passkey_unverified() => Moment::PasskeyUnchecked,
+            Some(Needed::Any) => Moment::NothingYet,
+            Some(Needed::Passkey | Needed::Password) if self.lacks_only_codes() => {
+                Moment::CodeNeeded
+            }
+            // The page says what to delete first.
+            Some(Needed::Password) if has_generated_password => return None,
+            Some(Needed::Password) => Moment::PasswordNeeded,
+            Some(Needed::Passkey) if has_generated_password => Moment::GeneratedPassword,
+            Some(Needed::Passkey) => Moment::PasskeyNeeded,
+            None if status.has_pending_changes => Moment::Unsaved,
+            None if is_reset_link && may_add_passkey => Moment::GettingBackIn,
+            None if may_add_passkey && self.passkeys_count() == 0 => Moment::FirstPasskey,
+            None if may_add_passkey && self.passkeys_count() == 1 => Moment::SecondPasskey,
+            None if backup_codes => Moment::BackupCodes,
+            None if may_add_any => Moment::WaysIn,
+            None => return None,
+        })
+    }
+
+    fn tip(&self) -> Option<TipView> {
+        guide::tip(self.moment(guide::is_reset_link())?)
     }
 
     fn save_within_seconds(&self) -> u64 {
@@ -268,14 +334,9 @@ enum Needed {
     /// No credential is allowed, or can be: only an administrator can help.
     Support,
     Passkey,
+    /// A passkey would do too, but nobody can add one.
+    Password,
     Any,
-}
-
-fn is_conflict(warning: &CURegWarning) -> bool {
-    matches!(
-        warning,
-        CURegWarning::Unsatisfiable | CURegWarning::WebauthnAttestationUnsatisfiable
-    )
 }
 
 /// The credentials page of someone who is signed in.
@@ -590,9 +651,12 @@ mod tests {
     fn unsaved_changes_are_named_and_can_be_saved() {
         let html = page(status());
         assert!(!html.contains("k-savebar"));
-        // The guided mode is off unless an administrator asks for it.
+        // Only the layers in guide_choice.rs bring the guide to a page.
         assert!(!html.contains("guide"), "{html}");
-        assert_eq!(Editor::new(status()).guide_policy(), "ok");
+        assert_eq!(
+            Editor::new(status()).moment(false),
+            Some(Moment::FirstPasskey)
+        );
 
         let status = CUStatus {
             passkeys: vec![passkey("iPhone")],
@@ -613,13 +677,14 @@ mod tests {
 
     #[test]
     fn policy_blocks_saving_and_says_what_is_missing() {
-        for (warning, primary, primary_state, what, said) in [
+        for (warning, primary, primary_state, what, said, moment) in [
             (
                 CURegWarning::MfaRequired,
                 primary(CredentialDetailType::Password),
                 CUCredState::Modifiable,
                 "Add an authenticator app, or delete the password and add a passkey.",
                 "Add an authenticator app before you save",
+                Moment::CodeNeeded,
             ),
             (
                 CURegWarning::MfaRequired,
@@ -627,6 +692,7 @@ mod tests {
                 CUCredState::Modifiable,
                 "Delete the generated password",
                 "Add a passkey before you save",
+                Moment::GeneratedPassword,
             ),
             (
                 CURegWarning::PasskeyRequired,
@@ -634,6 +700,7 @@ mod tests {
                 CUCredState::PolicyDeny,
                 "Add a passkey.",
                 "Add a passkey before you save",
+                Moment::PasskeyNeeded,
             ),
             (
                 CURegWarning::NoValidCredentials,
@@ -641,6 +708,7 @@ mod tests {
                 CUCredState::Modifiable,
                 "Add a passkey, or a password.",
                 "Add a way to sign in",
+                Moment::NothingYet,
             ),
             (
                 CURegWarning::Unsatisfiable,
@@ -648,6 +716,7 @@ mod tests {
                 CUCredState::PolicyDeny,
                 "Contact support.",
                 "Your credentials cannot be saved",
+                Moment::RulesConflict,
             ),
         ] {
             let status = CUStatus {
@@ -657,9 +726,7 @@ mod tests {
                 primary_state,
                 ..status()
             };
-            let policy = Editor::new(status.clone()).guide_policy();
-            assert_eq!(policy == "conflict", what == "Contact support.");
-            assert_ne!(policy, "ok");
+            assert_eq!(Editor::new(status.clone()).moment(false), Some(moment));
             let html = page(status.clone());
             assert!(html.contains(what), "{warning:?}: {html}");
             assert!(!html.contains("k-savebar"), "{warning:?}");
@@ -672,6 +739,60 @@ mod tests {
             });
             assert!(html.contains("<b>You cannot save yet.</b>"), "{warning:?}");
             assert!(html.contains(r#"aria-describedby="unsaved-text" disabled>Save changes"#));
+        }
+    }
+
+    /// The server saves whatever else is changed, as long as there is a way to sign in: see
+    /// `CredentialUpdateSession::can_commit`.
+    #[test]
+    fn no_approved_device_only_rules_out_passkeys() {
+        let nothing = CUStatus {
+            warnings: vec![CURegWarning::WebauthnAttestationUnsatisfiable],
+            passkeys_state: CUCredState::PolicyDeny,
+            attested_passkeys_state: CUCredState::Modifiable,
+            ..status()
+        };
+        // The account has a password, and the rules allow that.
+        let with_password = CUStatus {
+            primary: primary(CredentialDetailType::Password),
+            has_pending_changes: true,
+            sshkeys_have_pending_changes: true,
+            ..nothing.clone()
+        };
+        let html = page(with_password.clone());
+        assert!(!html.contains("You cannot save"), "{html}");
+        assert!(!html.contains(" disabled"));
+        assert!(html.contains("Your organisation has not approved any devices yet"));
+        // It would fail.
+        assert!(!html.contains(r#"value="Attested""#));
+        assert_eq!(sentence(with_password), "Your changes are not saved yet");
+
+        // It has nothing, and only an administrator can help if a password is not allowed.
+        for (primary_state, what, moment) in [
+            (
+                CUCredState::Modifiable,
+                "Set a password.",
+                Moment::PasswordNeeded,
+            ),
+            (
+                CUCredState::PolicyDeny,
+                "Contact support.",
+                Moment::RulesConflict,
+            ),
+        ] {
+            let status = CUStatus {
+                can_commit: false,
+                warnings: vec![
+                    CURegWarning::WebauthnAttestationUnsatisfiable,
+                    CURegWarning::NoValidCredentials,
+                ],
+                primary_state,
+                ..nothing.clone()
+            };
+            let html = page(status.clone());
+            assert!(html.contains(what), "{html}");
+            assert!(!html.contains("Add a passkey"));
+            assert_eq!(Editor::new(status).moment(false), Some(moment));
         }
     }
 

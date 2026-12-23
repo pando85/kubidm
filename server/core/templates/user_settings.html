@@ -4,11 +4,13 @@
 
 (% block head %)
 (% include "kit/account_scripts.html" %)
-(% if crate::https::views::guide::guided_ui_enabled() %)
+(% if crate::https::views::guide::guided_ui_animated() %)
 <link rel="stylesheet" href="/pkg/guide.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
-<link rel="stylesheet" href="/pkg/guide_settings.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
 <script type="module" src="/pkg/modules/guide_controller.mjs?v=((crate::https::cache_buster::get_cache_buster_key()))"></script>
 <script type="module" src="/pkg/modules/credential_guide.mjs?v=((crate::https::cache_buster::get_cache_buster_key()))"></script>
+(% endif %)
+(% if crate::https::views::guide::guided_ui_possible() %)
+<link rel="stylesheet" href="/pkg/guide_settings.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
 (% endif %)
 (% endblock %)
 

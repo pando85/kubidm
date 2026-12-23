@@ -31,9 +31,10 @@ The development certificate may need to be accepted by the browser.
 The product experience has an independent deployment-level presentation switch:
 
 ```text
-KUBIDM_GUIDED_UI=off      the pages without a guide, the default
-KUBIDM_GUIDED_UI=subtle   compact feedback, proactive teaching reduced
-KUBIDM_GUIDED_UI=full     proactive teaching/recommendations/mascot presence
+KUBIDM_GUIDED_UI=off      the pages without a guide
+KUBIDM_GUIDED_UI=subtle   smaller, and only for what is missing and for the steps
+KUBIDM_GUIDED_UI=full     a message on every page and step, the default
+KUBIDM_GUIDED_MOTION=full loads the player for the animated mascot; without it the pictures are still
 ```
 
 The switch changes presentation only. It does not alter authentication policy, mechanism ordering, credential
@@ -209,29 +210,48 @@ and is HTMX-safe.
 
 ### Profile and Credentials
 
-Profile and Credentials share a reserved guide safe zone across HTMX navigation. Existing server-rendered
-policy/warnings remain authoritative.
+The warnings and rules that the server renders remain authoritative, and stand on the page with or without the guide.
 
-Credential guidance can react to blocking warnings, requirements, passkey enrollment, TOTP/password setup, pending
-edits, and quiet settled state. Progress is factual/non-scoring only.
+The guide says one short message at a time, next to what it is about. All words are in `src/https/views/guide_texts.rs`;
+`Editor::moment` in `account.rs` picks the one for the credentials.
+
+### Who sees it
+
+`guide_choice.rs` decides before a page is rendered, so nothing appears and disappears again. Only routes with one of
+its two layers can have a guide. The choice comes from the account, or from a cookie if the account could not store it.
+Behind a reset link a cookie of its own counts as well, and `POST /ui/api/guide` then writes nothing to an account: the
+hidden field `link` in the forms says so.
+
+### On a phone
+
+The guide must never get in the way of reading the page. `guide_phone.e2e.mjs` measures this for every message at 390
+and 320 px:
+
+- the crab is at most 56 px wide at 390 px and 48 px at 320 px. It stands in the line of the title, and the message has
+  the whole width below, at least 220 px;
+- the text has the size of the text of the page, and still fits at 200%;
+- a message takes at most a third of a 390 x 844 screen, so the heading and the start of the content stay visible;
+- it is in the flow of the page: nothing floats, sticks or lies over something else, and nothing is wider than the page;
+- the button is at least 44 px high, and no other button is close to it; and
+- warnings come first, then the message, then the content.
 
 ### Guide markers
 
-With the guide off, a page has no markup, style or script of it: every marker stands inside `guide::guided_ui_enabled()`
-or `guide::guided_ui_full()`, and `guide_product_bindings.test.mjs` checks that.
+With `KUBIDM_GUIDED_UI=off`, a page has no markup, style or script of the guide: all of it stands inside a condition
+from `guide.rs`, and `guide_product_bindings.test.mjs` checks that.
 
-| Marker                          | Where                                                                                                                                        |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `data-guide-scene="settings"`   | `<main>` of every page of "My account"; `credentials` or `profile` inside it                                                                 |
-| `data-guide-slot`               | the last element of `<main>`: the place of the mascot                                                                                        |
-| `data-guide-state`, `-action`   | the profile form, its review, and `.guide-credential-intro` above the credentials                                                            |
-| `data-guide-policy`, `-primary` | the list of credentials: what the rules want (`ok`, `attention`, `conflict`), and whether there is a password. From `Editor` in `account.rs` |
-| `data-guide-credential-step`    | the card of a step: passkey, password or authenticator app                                                                                   |
-| `data-guide-story-id`           | an explanation that each browser shows once                                                                                                  |
-| `data-guide-target`             | the main button                                                                                                                              |
+| Marker                          | Where                                                                         |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `data-guide-scene`, `-motion`   | `<main>` of every page of "My account", only with `KUBIDM_GUIDED_MOTION=full` |
+| `#guide-tip`, `data-guide-mode` | the message, or the note with "Undo" in its place                             |
+| `data-guide-slot`, `-image`     | the place of the mascot in the message, and the still picture                 |
+| `data-guide-action`             | what the message is about: the id of the `Moment`                             |
+| `data-guide-state`              | the picture, which is also the state of the animated mascot                   |
+| `data-guide-target`             | the main button                                                               |
+| `#guide-tip-place`, `#tips`     | the message and the switch in the profile, which change together              |
 
-`static/modules/credential_guide.mjs` reads them after every swap. When a page changes, keep the markers at the matching
-places.
+`static/modules/credential_guide.mjs` lets the animated mascot react to the passkey prompt, which only the browser knows
+about. It has no words.
 
 ## Teaching decay and privacy
 
@@ -254,10 +274,10 @@ Shared styles live in `static/guide.css`; surface-specific layout is separated i
 
 ## Partials of the redesigned pages
 
-The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time. The mascot-guided mode stays, off by
-default, on the pages of "My account" (see [Guide markers](#guide-markers)). Its shared pieces are in `templates/kit/`
-and `src/https/views/band.rs`. A page that has a `.k-band` counts as rebuilt: section 8 of `static/theme.css` (styles
-for the older pages) no longer applies to it, except inside `.k-old`.
+The redesign (section U0 of `ROADMAP.md`) replaces the pages one at a time. The guide with the mascot stays on the pages
+of "My account" (see [Guide markers](#guide-markers)). Its shared pieces are in `templates/kit/` and
+`src/https/views/band.rs`. A page that has a `.k-band` counts as rebuilt: section 8 of `static/theme.css` (styles for
+the older pages) no longer applies to it, except inside `.k-old`.
 
 **The sentence.** `Band` holds the name and logo of the site, one sentence (the `h1` of the page) and an optional note:
 

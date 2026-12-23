@@ -1,0 +1,10 @@
+/* It takes the place of the message, and the focus that was on its button. */
+<div class="k-note k-tip-off" id="guide-tip" role="note" aria-labelledby="guide-tip-off" tabindex="-1" autofocus>
+	<div class="k-min0"><p id="guide-tip-off">(% if is_reset_link %)(( texts::OFF_IN_BROWSER ))(% else %)(( texts::OFF ))(% endif %)</p></div>
+	<form method="post" action="/ui/api/guide" hx-post="/ui/api/guide" hx-target="#guide-tip" hx-swap="outerHTML">
+		<input type="hidden" name="moment" value="(( moment.id() ))" />
+		<input type="hidden" name="tips" value="on" />
+		(% if is_reset_link %)<input type="hidden" name="link" value="true" />(% endif %)
+		<button type="submit" class="btn btn-secondary btn-sm">(( texts::UNDO ))</button>
+	</form>
+</div>

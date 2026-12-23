@@ -32,6 +32,8 @@ mod errors;
 mod failure;
 mod guard;
 pub(crate) mod guide;
+mod guide_choice;
+pub(crate) mod guide_texts;
 mod login;
 mod navbar;
 mod oauth2;
@@ -113,6 +115,10 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             middleware::security_headers::csp_header_no_form_action_layer,
         ));
 
+    // Kubidm: the pages with a guide.
+    let own_pages = from_fn_with_state(state.clone(), guide_choice::own_pages_layer);
+    let credentials_pages = from_fn_with_state(state.clone(), guide_choice::credentials_layer);
+
     // These will have the standard CSP headers applied.
     let unguarded_router = Router::new()
         .route(
@@ -132,8 +138,14 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             "/decisions/review/{uuid}/confirm",
             get(reviews::view_review_confirm_get),
         )
-        .route("/enrol", get(enrol::view_enrol_get))
-        .route("/reset", get(reset::view_reset_get))
+        .route(
+            "/enrol",
+            get(enrol::view_enrol_get).layer(own_pages.clone()),
+        )
+        .route(
+            "/reset",
+            get(reset::view_reset_get).layer(credentials_pages.clone()),
+        )
         .route(
             "/recover",
             get(recover::view_recover_get).post(recover::view_recover_post),
@@ -150,10 +162,22 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             "/revoke",
             get(reset::view_revoke_get).post(reset::view_revoke_post),
         )
-        .route("/update_credentials", get(reset::view_self_reset_get))
-        .route("/profile", get(profile::view_profile_get))
-        .route("/profile/diff", get(profile::view_profile_get))
-        .route("/radius", get(radius::view_radius_get))
+        .route(
+            "/update_credentials",
+            get(reset::view_self_reset_get).layer(own_pages.clone()),
+        )
+        .route(
+            "/profile",
+            get(profile::view_profile_get).layer(own_pages.clone()),
+        )
+        .route(
+            "/profile/diff",
+            get(profile::view_profile_get).layer(own_pages.clone()),
+        )
+        .route(
+            "/radius",
+            get(radius::view_radius_get).layer(own_pages.clone()),
+        )
         .route("/unlock", get(login::view_reauth_to_referer_get))
         .route("/logout", get(login::view_logout_get))
         // Kubidm: these pages show secrets and personal data.
@@ -212,11 +236,16 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         .layer(from_fn_with_state(
             state.clone(),
             account::session_gone_layer,
-        ));
+        ))
+        .layer(credentials_pages);
 
     let guarded_router = Router::new()
         .merge(credentials_router)
-        .route("/radius/generate", post(radius::view_radius_post))
+        .route(
+            "/radius/generate",
+            post(radius::view_radius_post).layer(own_pages.clone()),
+        )
+        .route("/api/guide", post(guide_choice::view_choice_post))
         // Plain forms, which work without scripts.
         .route(
             "/decisions/request/{uuid}",
@@ -229,7 +258,7 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         )
         .route(
             "/api/user_settings/edit_profile",
-            post(profile::view_profile_diff_start_save_post),
+            post(profile::view_profile_diff_start_save_post).layer(own_pages),
         )
         .route(
             "/api/user_settings/confirm_profile",

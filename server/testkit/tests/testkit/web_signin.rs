@@ -307,7 +307,7 @@ async fn test_web_signin_methods(rsclient: &KubidmClient) {
     let page = browser.get("/ui/unlock").await;
     assert!(page.has("Confirm that you are still "));
     assert!(page.has(&format!("{USER}</span></h1>")));
-    assert!(page.has("You can make changes for the next few minutes."));
+    assert!(page.has("You can make changes for a while. After that we ask again."));
     assert!(!page.has("Change account"));
 }
 

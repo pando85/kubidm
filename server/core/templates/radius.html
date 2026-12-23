@@ -1,6 +1,7 @@
 (% extends "user_settings_partial_base.html" %)
 
 (% block settings_window %)
+(% if radius_password.is_some() %)(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::Wifi) %)(( tip|safe ))(% endif %)(% else %)(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::WifiNone) %)(( tip|safe ))(% endif %)(% endif %)
 <section id="radiusUpdateDynamicSection">
 	<div class="k-head"><div><h2>Wi-Fi password</h2><p>For networks that ask for a username and a password. It is not the password you sign in with.</p></div></div>
 	(% if let Some(radius_password) = radius_password %)
@@ -11,7 +12,7 @@
 				<div class="k-grow"><span class="k-mono" id="wifi-password">(( radius_password ))</span></div>
 				(% let copy_from = "wifi-password" %)(% let copy_what = "Wi-Fi password" %)(% include "kit/copy_button.html" %)
 				<form hx-post="/ui/radius/generate" hx-target="#main" hx-swap="outerHTML"
-					hx-confirm="The old one stops working at once. Enter the new one on every device that uses this Wi-Fi."
+					hx-confirm="It replaces the old one. Enter it on every device that uses this Wi-Fi."
 					data-confirm-title="Make a new Wi-Fi password?" data-confirm-ok="Make a new one">
 					<button type="submit" class="btn btn-outline-danger btn-sm">Make a new one</button>
 				</form>

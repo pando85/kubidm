@@ -85,3 +85,17 @@ test("The steps of the credentials page leave nothing behind", async ({ page }) 
     }
     expect(pageErrors).toEqual([]);
 });
+
+test("With the guide off for everybody, no page has it or its switch", async ({ page }) => {
+    await signIn(page);
+    for (const path of ["/ui/profile", "/ui/update_credentials", "/ui/enrol", "/ui/radius"]) {
+        await page.goto(path);
+        await expect(page.locator("main")).toBeVisible();
+        await expect(page.locator("#guide-tip, #tips, [data-guide-state], main img[src*='crab']"), path).toHaveCount(0);
+    }
+    const answer = await page.request.post("/ui/api/guide", {
+        headers: { "HX-Request": "true" },
+        form: { tips: "on", moment: "add-app" },
+    });
+    expect(answer.status()).toBe(404);
+});

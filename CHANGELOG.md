@@ -25,11 +25,25 @@ extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going
   - Links from before the upgrade keep working, unless the account is high privilege. **Make a new link for those**
   - The page only says that the link no longer works and to ask for a new one (`CU0011IntentTokenRefused`, HTTP 403).
     The server log has the reason
+- Web UI: the guide with the crab is on by default. It explains the credentials, the profile, Wi-Fi, adding a device and
+  reset links in plain words, one short message at a time. Set `KUBIDM_GUIDED_UI=off` to have it for nobody, as before.
+  See [Guided Web UI](book/src/guided_web_ui.md)
 
 ### Added
 
-- People can store on their account that they don't want the guide of the web interface (`ui_guide_hidden`). The web
-  interface doesn't use it yet
+- Web UI: every message of the guide has a button that turns all of them off, and the profile has a switch. The choice
+  is stored on the person's account (`ui_guide_hidden`). Behind a reset link only the browser remembers it
+
+### Changed
+
+- Web UI: `KUBIDM_GUIDED_MOTION=auto` shows still pictures of the crab and no longer loads the player for an animation
+  that does not exist yet. `full` still does
+
+### Fixed
+
+- Web UI: when only approved devices may hold a passkey and none is approved yet, the credentials page no longer says
+  that nothing can be saved. A password can still be used if the rules allow one
+- Web UI: "Unlock to edit" and "Unlock to save" lead back to the profile, not to the apps
 
 ### Security
 

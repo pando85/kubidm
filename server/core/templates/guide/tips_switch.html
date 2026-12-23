@@ -1,0 +1,15 @@
+/* In the profile, if the guide is on for this installation. It works in every session. */
+<section id="tips"(% if out_of_band %) hx-swap-oob="true"(% endif %)>
+	<div class="k-head"><div><h2>(( texts::SWITCH_TITLE ))</h2><p id="tips-help">(( texts::SWITCH_HELP ))</p></div></div>
+	<div class="k-card k-pad">
+		<form method="post" action="/ui/api/guide" hx-post="/ui/api/guide" hx-trigger="change, submit" hx-target="#tips" hx-swap="outerHTML">
+			<input type="hidden" name="switch" value="true" />
+			<input type="hidden" name="moment" value="(( moment.id() ))" />
+			<div class="form-check form-switch mb-0">
+				<input class="form-check-input" type="checkbox" role="switch" id="tips-on" name="tips" value="on" aria-describedby="tips-help"(% if on %) checked(% endif %) />
+				<label class="form-check-label" for="tips-on">(( texts::SWITCH ))</label>
+			</div>
+			<noscript><button type="submit" class="btn btn-secondary btn-sm mt-3">Save</button></noscript>
+		</form>
+	</div>
+</section>

@@ -12,86 +12,117 @@ function includesAll(text, path, expected) {
     }
 }
 
-test("guided settings bindings remain present", async () => {
-    const files = {
-        "templates/base_htmx.html": await source("templates/base_htmx.html"),
-        "templates/user_settings.html": await source("templates/user_settings.html"),
-        "templates/user_settings_partial_base.html": await source("templates/user_settings_partial_base.html"),
-        "templates/user_settings_profile_partial.html": await source("templates/user_settings_profile_partial.html"),
-        "templates/user_settings/profile_changes_partial.html": await source(
-            "templates/user_settings/profile_changes_partial.html",
-        ),
-        "templates/credentials_status.html": await source("templates/credentials_status.html"),
-        "templates/credentials_reset.html": await source("templates/credentials_reset.html"),
-    };
+const guide = "crate::https::views::guide";
 
-    includesAll(files["templates/base_htmx.html"], "templates/base_htmx.html", ["data-guide-motion-config"]);
-    includesAll(files["templates/user_settings.html"], "templates/user_settings.html", [
-        "/pkg/modules/guide_controller.mjs",
-        "/pkg/modules/credential_guide.mjs",
-    ]);
-    includesAll(files["templates/user_settings_partial_base.html"], "templates/user_settings_partial_base.html", [
-        'data-guide-scene="settings"',
-        "data-guide-slot",
-    ]);
-    includesAll(files["templates/user_settings_profile_partial.html"], "templates/user_settings_profile_partial.html", [
-        'data-guide-scene="profile"',
-        "profile_edit",
-        "profile_readonly",
-        'data-guide-target="primary-action"',
-    ]);
-    includesAll(
-        files["templates/user_settings/profile_changes_partial.html"],
-        "templates/user_settings/profile_changes_partial.html",
-        [
-            'data-guide-scene="profile"',
-            'data-guide-action="profile_review"',
-            'data-guide-story-id="profile-review"',
-            'data-guide-target="primary-action"',
+test("every page and step of My account has a message", async () => {
+    const texts = await source("src/https/views/guide_texts.rs");
+    const views = {
+        "templates/credential_update_add_passkey_partial.html": ["AddPasskey", "AddApprovedPasskey"],
+        "templates/credential_update_add_password_partial.html": ["NewPassword"],
+        "templates/credential_update_add_totp_partial.html": ["AddApp"],
+        "templates/credential_update_add_ssh_publickey_partial.html": ["AddSshKey"],
+        "templates/credential_update_set_unixcred_partial.html": ["UnixPassword"],
+        "templates/credentials_gone.html": ["TimeIsUp"],
+        "templates/user_settings/profile_changes_partial.html": ["ProfileReview"],
+        "templates/radius.html": ["Wifi", "WifiNone"],
+        "templates/enrol_device.html": ["AddDevice"],
+        "src/https/views/profile.rs": ["ProfileEdit", "ProfileLocked", "ProfileReadOnly"],
+        "src/https/views/account.rs": [
+            "RulesConflict",
+            "PasskeyUnchecked",
+            "NothingYet",
+            "PasskeyNeeded",
+            "GeneratedPassword",
+            "CodeNeeded",
+            "PasswordNeeded",
+            "Unsaved",
+            "GettingBackIn",
+            "FirstPasskey",
+            "SecondPasskey",
+            "BackupCodes",
+            "WaysIn",
         ],
+    };
+    const used = [];
+    for (const [path, moments] of Object.entries(views)) {
+        const text = await source(path);
+        for (const moment of moments) {
+            assert.match(text, new RegExp(`Moment::${moment}\\b`), `${path}: ${moment}`);
+            used.push(moment);
+        }
+    }
+    const known = [...texts.matchAll(/^ {4}([A-Z]\w+) "[\w-]+" "\w+"$/gm)].map(([, moment]) => moment);
+    assert.deepEqual(used.sort(), known.sort());
+
+    includesAll(
+        await source("templates/user_settings_profile_partial.html"),
+        "templates/user_settings_profile_partial.html",
+        [`${guide}::tip(self.moment())`, `${guide}::switch(self.moment())`, 'id="guide-tip-place"'],
     );
-    includesAll(files["templates/credentials_status.html"], "templates/credentials_status.html", [
-        'data-guide-scene="credentials"',
-        "data-guide-credential-state",
-        'data-guide-action="credential_setup"',
-    ]);
-    includesAll(files["templates/credentials_reset.html"], "templates/credentials_reset.html", [
-        'data-guide-scene="credentials"',
-        "/pkg/modules/guide_controller.mjs",
-        "/pkg/modules/credential_guide.mjs",
+    const list = "templates/credentials_update_partial.html";
+    includesAll(await source(list), list, ["self.tip()"]);
+});
+
+test("a message shows the mascot, says it in words and can be turned off", async () => {
+    includesAll(await source("templates/guide/tip.html"), "templates/guide/tip.html", [
         "data-guide-slot",
+        "data-guide-image",
+        "data-guide-state",
+        "data-guide-action",
+        'aria-hidden="true"',
+        'alt=""',
+        "text.title",
+        "text.message",
+        "texts::TURN_OFF",
     ]);
 });
 
-test("guided credential-enrolment subflows keep semantic steps and primary actions", async () => {
-    const passkey = await source("templates/credential_update_add_passkey_partial.html");
-    const password = await source("templates/credential_update_add_password_partial.html");
-    const passwordFields = await source("templates/kit/new_password_fields.html");
-    const totp = await source("templates/credential_update_add_totp_partial.html");
+test("the words stand in one place", async () => {
+    const templates = await readdir(new URL("../../templates/guide", import.meta.url));
+    for (const file of ["tip.html", "tips_off.html", "tips_switch.html", "answer.html"]) {
+        assert.ok(templates.includes(file), file);
+        const text = (await source(`templates/guide/${file}`))
+            .replace(/\/\*.*?\*\//gs, "")
+            .replace(/<noscript>.*?<\/noscript>/gs, "")
+            .replace(/\(%.*?%\)|\(\(.*?\)\)|<[^>]*>/gs, "");
+        assert.equal(text.trim(), "", file);
+    }
+    assert.doesNotMatch(await source("static/modules/credential_guide.mjs"), /textContent|innerHTML/);
+});
 
-    includesAll(passkey, "templates/credential_update_add_passkey_partial.html", [
-        'data-guide-credential-step="passkey_enrolment"',
-        'data-guide-story-id="passkey-enrolment-name"',
-        'data-guide-target="primary-action"',
-    ]);
-    includesAll(password, "templates/credential_update_add_password_partial.html", [
-        'data-guide-credential-step="password_setup"',
-        'data-guide-story-id="password-alternative"',
-        'data-guide-target="primary-action"',
-        '(% include "kit/new_password_fields.html" %)',
-    ]);
-    includesAll(passwordFields, "templates/kit/new_password_fields.html", [
-        'hx-post="/ui/api/check_password_strength"',
-    ]);
-    includesAll(totp, "templates/credential_update_add_totp_partial.html", [
-        'data-guide-credential-step="totp_enrolment"',
-        'data-guide-story-id="totp-basics"',
-        'data-guide-target="primary-action"',
-    ]);
+test("the animated mascot is only loaded when it is asked for", async () => {
+    for (const path of ["templates/user_settings.html", "templates/credentials_reset.html"]) {
+        const [, animated] = (await source(path)).split(`(% if ${guide}::guided_ui_animated() %)`);
+        const [scripts] = animated.split("(% endif %)");
+        includesAll(scripts, path, ["/pkg/modules/guide_controller.mjs", "/pkg/modules/credential_guide.mjs"]);
+    }
+    for (const page of ["user_settings_partial_base", "credentials_status", "credentials_reset"]) {
+        includesAll(await source(`templates/${page}.html`), page, [
+            `(% if ${guide}::guided_ui_animated() %) data-guide-scene=`,
+        ]);
+    }
+    for (const step of ["passkey", "password", "totp"]) {
+        includesAll(await source(`templates/credential_update_add_${step}_partial.html`), step, [
+            'data-guide-target="primary-action"',
+        ]);
+    }
+});
+
+test("the mascot reacts to what the device does with a passkey", async () => {
+    const { passkeyReaction } = await import("../../static/modules/credential_guide.mjs");
+    const parts = (shown) =>
+        ["ready", "waiting", "failed", "created"].map((on) => ({ dataset: { on }, hidden: on !== shown }));
+    assert.equal(passkeyReaction(parts("ready")), null);
+    assert.equal(passkeyReaction(parts("waiting")), "working");
+    assert.equal(passkeyReaction(parts("failed")), "warning");
+    // The server has not seen it yet.
+    assert.equal(passkeyReaction(parts("created")), "guide");
+    assert.equal(passkeyReaction([]), null);
 });
 
 test("the guide leaves no trace when it is off", async () => {
     // Everything of it in the pages of "My account" stands between a condition and its end.
+    const condition = /^\(% if (let Some\(\w+\) = )?(crate::https::views::guide::\w+\(.*\)|self\.tip\(\)) %\)$/;
     for (const path of [
         "base_htmx",
         "user_settings",
@@ -100,21 +131,26 @@ test("the guide leaves no trace when it is off", async () => {
         "user_settings/profile_changes_partial",
         "credentials_status",
         "credentials_reset",
+        "credentials_gone",
         "credentials_update_partial",
         "credential_update_add_passkey_partial",
         "credential_update_add_password_partial",
+        "credential_update_add_ssh_publickey_partial",
         "credential_update_add_totp_partial",
+        "credential_update_set_unixcred_partial",
+        "enrol_device",
+        "radius",
     ]) {
         let depth = 0;
         const always = (await source(`templates/${path}.html`))
             .split(/(\(%.*?%\))/s)
             .filter((part) => {
                 if (depth > 0) {
-                    if (/^\(% if /.test(part)) depth += 1;
-                    if (/^\(% endif /.test(part)) depth -= 1;
+                    if (/^\(%-? if /.test(part)) depth += 1;
+                    if (/^\(%-? endif /.test(part)) depth -= 1;
                     return false;
                 }
-                if (/^\(% if crate::https::views::guide::guided_ui_\w+\(\) %\)$/.test(part)) {
+                if (condition.test(part)) {
                     depth = 1;
                     return false;
                 }

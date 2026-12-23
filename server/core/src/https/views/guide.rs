@@ -1,3 +1,4 @@
+use super::guide_texts::{self as texts, Moment, Text};
 use askama::Template;
 use std::fmt;
 
@@ -9,6 +10,10 @@ pub(crate) enum GuidedUiMode {
 }
 
 impl GuidedUiMode {
+    fn from_setting(value: Option<&str>) -> Self {
+        value.map_or(Self::Full, Self::from_value)
+    }
+
     fn from_value(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" | "on" | "full" => Self::Full,
@@ -19,23 +24,52 @@ impl GuidedUiMode {
     }
 }
 
+/// The setting for everybody. On unless it says otherwise; a value nobody knows turns it off.
 pub(crate) fn guided_ui_mode() -> GuidedUiMode {
-    std::env::var("KUBIDM_GUIDED_UI")
+    GuidedUiMode::from_setting(std::env::var("KUBIDM_GUIDED_UI").ok().as_deref())
+}
+
+/// What the guide needs to know about a request. Only the pages with a guide have it, from the layers
+/// in `guide_choice.rs`.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Visitor {
+    /// They did not turn it off.
+    pub(super) wants_tips: bool,
+    /// They change credentials with a reset link, and not those of the person who is signed in.
+    pub(super) is_reset_link: bool,
+}
+
+tokio::task_local! {
+    // Like the brand in branding.rs: not a field of each view, since every step needs it.
+    pub(super) static VISITOR: Visitor;
+}
+
+fn visitor() -> Option<Visitor> {
+    VISITOR
+        .try_with(|visitor| *visitor)
         .ok()
-        .map(|value| GuidedUiMode::from_value(&value))
-        .unwrap_or(GuidedUiMode::Off)
+        .filter(|_| guided_ui_mode() != GuidedUiMode::Off)
 }
 
+/// Can the page that is being rendered have a guide? If this person wants it is another question.
+pub(crate) fn guided_ui_possible() -> bool {
+    visitor().is_some()
+}
+
+/// Is there a guide on the page that is being rendered?
 pub(crate) fn guided_ui_enabled() -> bool {
-    guided_ui_mode() != GuidedUiMode::Off
+    visitor().is_some_and(|visitor| visitor.wants_tips)
 }
 
-pub(crate) fn guided_ui_full() -> bool {
-    guided_ui_mode() == GuidedUiMode::Full
+/// Does the page need the player for the animated mascot? With `auto` it doesn't, because there is
+/// no `kubidm-guide.riv` yet: the player is 1.3 MB, and would only find out that the file is missing.
+/// Once the file is there, `auto` has to count too.
+pub(crate) fn guided_ui_animated() -> bool {
+    guided_ui_enabled() && guided_motion_mode() == GuidedMotionMode::Full
 }
 
-pub(crate) fn guided_ui_subtle() -> bool {
-    guided_ui_mode() == GuidedUiMode::Subtle
+pub(crate) fn is_reset_link() -> bool {
+    visitor().is_some_and(|visitor| visitor.is_reset_link)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +108,84 @@ pub(crate) fn guided_motion_mode() -> GuidedMotionMode {
         .ok()
         .map(|value| GuidedMotionMode::from_value(&value))
         .unwrap_or(GuidedMotionMode::Auto)
+}
+
+/// One message of the guide, with the crab beside it. See [texts] for the words.
+#[derive(Template)]
+#[template(path = "guide/tip.html")]
+pub(crate) struct TipView {
+    moment: Moment,
+    text: Text,
+    mode: &'static str,
+    is_reset_link: bool,
+    /// Move the focus here: the person asked for the message, with "Undo".
+    focus: bool,
+}
+
+/// What the guide says at this moment, if it says anything.
+pub(crate) fn tip(moment: Moment) -> Option<TipView> {
+    visitor()
+        .filter(|visitor| visitor.wants_tips)
+        .and_then(|visitor| view_tip(moment, visitor.is_reset_link, false))
+}
+
+/// The same for somebody who just turned the guide on.
+pub(super) fn view_tip(moment: Moment, is_reset_link: bool, focus: bool) -> Option<TipView> {
+    let mode = match guided_ui_mode() {
+        GuidedUiMode::Full => "full",
+        GuidedUiMode::Subtle if moment.is_in_subtle() => "subtle",
+        GuidedUiMode::Subtle | GuidedUiMode::Off => return None,
+    };
+    Some(TipView {
+        moment,
+        text: moment.text(),
+        mode,
+        is_reset_link,
+        focus,
+    })
+}
+
+/// In place of the message that was turned off, with the way back.
+#[derive(Template)]
+#[template(path = "guide/tips_off.html")]
+pub(super) struct TipsOffView {
+    moment: Moment,
+    is_reset_link: bool,
+}
+
+impl TipsOffView {
+    pub(super) fn new(moment: Moment, is_reset_link: bool) -> Self {
+        TipsOffView {
+            moment,
+            is_reset_link,
+        }
+    }
+}
+
+/// The switch in the profile.
+#[derive(Template)]
+#[template(path = "guide/tips_switch.html")]
+pub(crate) struct TipsSwitchView {
+    /// What the page explains, if the guide is on.
+    moment: Moment,
+    on: bool,
+    /// It changes together with something else on the page, wherever it stands.
+    out_of_band: bool,
+}
+
+impl TipsSwitchView {
+    pub(super) fn new(moment: Moment, on: bool, out_of_band: bool) -> Self {
+        TipsSwitchView {
+            moment,
+            on,
+            out_of_band,
+        }
+    }
+}
+
+/// The switch for the page that is being rendered, unless the guide is off for everybody.
+pub(crate) fn switch(moment: Moment) -> Option<TipsSwitchView> {
+    visitor().map(|visitor| TipsSwitchView::new(moment, visitor.wants_tips, false))
 }
 
 // These typed Askama primitives are the shared component API for subsequent
@@ -296,6 +408,9 @@ mod tests {
         assert_eq!(GuidedUiMode::from_value("subtle"), GuidedUiMode::Subtle);
         assert_eq!(GuidedUiMode::from_value("off"), GuidedUiMode::Off);
         assert_eq!(GuidedUiMode::from_value("unexpected"), GuidedUiMode::Off);
+        assert_eq!(GuidedUiMode::from_setting(None), GuidedUiMode::Full);
+        assert_eq!(GuidedUiMode::from_setting(Some("")), GuidedUiMode::Off);
+        assert_eq!(GuidedUiMode::from_setting(Some("off")), GuidedUiMode::Off);
     }
 
     #[test]

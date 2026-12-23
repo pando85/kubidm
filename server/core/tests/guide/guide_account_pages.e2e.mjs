@@ -17,26 +17,24 @@ test("Pictures of Profile and Credentials with the guide", async ({ page, browse
     await signIn(page, username, password);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/ui/profile");
-    await expect(scene).toHaveAttribute("data-guide-action", "profile_edit");
+    await expect(scene).toHaveAttribute("data-guide-action", "profile-edit");
     await expect(mascot).toBeVisible();
     await picture(page, "guided-profile");
     await page.locator("#persondisplayname").fill("Ines Varga");
     await button("Save profile").click();
-    await expect(page.locator('[data-guide-story-id="profile-review"]')).toBeVisible();
+    await expect(scene).toHaveAttribute("data-guide-action", "profile-review");
     await expect(mascot).toBeVisible();
     await picture(page, "guided-profile-changes");
 
     await page.goto("/ui/update_credentials");
-    await expect(scene).toHaveAttribute("data-guide-action", "credential_attention_required");
-    await expect(page.locator('[data-guide-milestone="sign-in-method"]')).toHaveAttribute("data-complete", "true");
-    await expect(page.locator('[data-guide-milestone="passkey"]')).toHaveAttribute("data-complete", "false");
-    await expect(page.locator('[data-guide-milestone="policy"]')).toHaveAttribute("data-complete", "false");
+    await expect(scene).toHaveAttribute("data-guide-action", "generated-password");
     await expect(mascot).toBeVisible();
     await picture(page, "guided-credentials");
 
     await button("Add passkey").click();
-    await expect(scene).toHaveAttribute("data-guide-action", "passkey_enrolment");
-    await expect(page.locator('[data-guide-story-id="passkey-enrolment-name"]')).toBeVisible();
+    await expect(scene).toHaveAttribute("data-guide-action", "add-passkey");
+    // The prompt of the device is open: only the browser knows that.
+    await expect(scene).toHaveAttribute("data-guide-state", "working");
     await picture(page, "guided-passkey");
     await button("Cancel").click();
 
@@ -44,12 +42,22 @@ test("Pictures of Profile and Credentials with the guide", async ({ page, browse
     await button("Delete generated password").click();
     await page.locator("#confirm-ok").click();
     await expect(page.locator("#unsaved-text")).toBeVisible();
-    await expect(page.locator('[data-guide-milestone="saved"]')).toHaveAttribute("data-complete", "false");
+    await expect(scene).toHaveAttribute("data-guide-action", /^(nothing-yet|passkey-needed)$/);
+    await picture(page, "guided-credentials-empty");
     await button("Set password").click();
-    await expect(scene).toHaveAttribute("data-guide-action", "password_setup");
+    await expect(scene).toHaveAttribute("data-guide-action", "new-password");
     await picture(page, "guided-password");
     await button("Cancel").click();
     await button("Discard").click();
     await page.locator("#confirm-ok").click();
     await expect(page.locator("#unsaved-text")).toHaveCount(0);
+
+    for (const [name, path, moment] of [
+        ["wifi", "/ui/radius", "wifi-none"],
+        ["enrol", "/ui/enrol", "add-device"],
+    ]) {
+        await page.goto(path);
+        await expect(scene).toHaveAttribute("data-guide-action", moment);
+        await picture(page, `guided-${name}`);
+    }
 });
