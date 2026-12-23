@@ -1915,7 +1915,8 @@ mod tests {
     /// invalid (a shipped definition or parser bug) fails strictly, even before the server
     /// is `Running`. A stored built-in that was already invalid before the rewrite (say,
     /// from replication) is skipped instead, through the rewrite too, so the node starts.
-    /// Start up then repairs a value that is never valid.
+    /// The rewrite of the built-in migrations then repairs a value that is never valid: on
+    /// the next start up of a pre-release build, on `domain remigrate` otherwise.
     #[qs_test]
     async fn test_migrations_builtin_acp_rewrite_strict(server: &QueryServer) {
         use crate::server::{ChangeFlag, ServerPhase};
@@ -1987,16 +1988,10 @@ mod tests {
         assert!(is_skipped(&write_txn));
         drop(write_txn);
 
-        // A start up succeeds, and its built-in profile migrations remove the grant, which
+        // A start up succeeds, and the built-in profile migrations remove the grant, which
         // is never valid (see `kubidm_purge_unsupported_builtin_acp_values`), so it loads
         // again.
-        let mut write_txn = server.write(ct).await.unwrap();
-        write_txn.set_phase_bootstrap();
-        write_txn.commit().expect("commit");
-        server
-            .initialise_helper(ct, DOMAIN_TGT_LEVEL)
-            .await
-            .expect("start up");
+        crate::server::access::start_up_and_repair(server, UUID_IDM_ACP_PEOPLE_READ_V1).await;
         let write_txn = server.write(ct).await.unwrap();
         assert!(!is_skipped(&write_txn));
     }

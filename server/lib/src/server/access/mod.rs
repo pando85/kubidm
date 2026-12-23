@@ -1471,6 +1471,35 @@ impl AccessControls {
     }
 }
 
+/// Kubidm: start the server again on a database holding the built-in profile `broken`,
+/// which was skipped as invalid. A pre-release build rewrites the built-ins on every start
+/// up, which repairs it. A release build keeps it skipped until the operator runs
+/// `kubidmd domain remigrate`, which this then does.
+#[cfg(test)]
+pub(crate) async fn start_up_and_repair(qs: &crate::server::QueryServer, broken: Uuid) {
+    let ct = duration_from_epoch_now();
+    let mut qs_write = qs.write(ct).await.expect("write");
+    qs_write.set_phase_bootstrap();
+    qs_write.commit().expect("commit");
+    qs.initialise_helper(ct, DOMAIN_TGT_LEVEL)
+        .await
+        .expect("start up");
+
+    let mut qs_write = qs.write(ct).await.expect("write");
+    let skipped = qs_write
+        .get_accesscontrols()
+        .get_skipped_profiles()
+        .contains_key(&broken);
+    assert_eq!(skipped, option_env!("KUBIDM_PRE_RELEASE").is_none());
+    if skipped {
+        // The level that `kubidmd domain remigrate` uses when none is given.
+        qs_write
+            .domain_remigrate(DOMAIN_MIN_REMIGRATION_LEVEL)
+            .expect("remigrate");
+        qs_write.commit().expect("commit the re-migration");
+    }
+}
+
 /// Kubidm: assert that no access control profile is skipped, and that every built-in
 /// profile (of the migrations for the database's current domain level, plus the fork's
 /// extension profiles, and any other profile stored in the system uuid range) is stored,
@@ -5479,8 +5508,9 @@ mod tests {
     /// Kubidm: a built-in profile is validated strictly when it is changed in the
     /// transaction or was loaded before, in every phase. A built-in made invalid by
     /// replication is skipped (replication is lenient), and must not stop the server from
-    /// starting afterwards (in the same process, or in a fresh one that never loaded it):
-    /// start up repairs a value that is never valid, while a local change that leaves a
+    /// starting afterwards (in the same process, or in a fresh one that never loaded it).
+    /// A value that is never valid is repaired by the built-in profile migrations (see
+    /// `start_up_and_repair` for when those run), while a local change that leaves a
     /// built-in invalid is still refused.
     #[qs_test]
     async fn test_access_reload_strict_for_builtin_acp(qs: &QueryServer) {
@@ -5528,7 +5558,7 @@ mod tests {
                 .expect("modify");
         };
         // Start up is not blocked by it: the built-in profile migrations remove a value
-        // that is never valid, such as this grant, so start up loads it again.
+        // that is never valid, such as this grant, so it loads again after them.
         let check_started = |qs_write: &QueryServerWriteTransaction<'_>| {
             assert!(qs_write.get_accesscontrols().get_skipped().is_empty());
             assert!(builtin_loaded(qs_write));
@@ -5563,12 +5593,7 @@ mod tests {
         qs_write.commit().expect("commit");
 
         // A restart succeeds.
-        let mut qs_write = qs.write(ct).await.unwrap();
-        qs_write.set_phase_bootstrap();
-        qs_write.commit().expect("commit");
-        qs.initialise_helper(duration_from_epoch_now(), DOMAIN_TGT_LEVEL)
-            .await
-            .expect("restart");
+        super::start_up_and_repair(qs, UUID_IDM_ACP_PEOPLE_READ_V1).await;
         let qs_write = qs.write(ct).await.unwrap();
         check_started(&qs_write);
         drop(qs_write);
@@ -5606,9 +5631,7 @@ mod tests {
         assert!(acps.get_modify().is_empty() && acps.get_delete().is_empty());
         assert!(acps.get_skipped().is_empty());
         drop(qs_write);
-        qs.initialise_helper(duration_from_epoch_now(), DOMAIN_TGT_LEVEL)
-            .await
-            .expect("fresh start up");
+        super::start_up_and_repair(qs, UUID_IDM_ACP_PEOPLE_READ_V1).await;
         let qs_write = qs.write(ct).await.unwrap();
         check_started(&qs_write);
         assert!(qs_write.get_accesscontrols().get_search().len() > 10);
