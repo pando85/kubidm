@@ -1431,6 +1431,7 @@ mod idm_tests {
     }
 
     /// A testperson1 session signed in with `auth_type` at `issued_at`, seen from `source`.
+    /// Its scope is that of a usual sign-in: a read-write session ends after an hour.
     pub(super) async fn session(
         idms: &IdmServer,
         ct: Duration,
@@ -1446,7 +1447,7 @@ mod idm_tests {
         let uat = account
             .to_userauthtoken(
                 session_id,
-                SessionScope::ReadWrite,
+                SessionScope::PrivilegeCapable,
                 issued_at,
                 &ResolvedAccountPolicy::test_policy(),
             )
@@ -1489,7 +1490,7 @@ mod idm_tests {
                     issued_at: OffsetDateTime::UNIX_EPOCH + issued_at,
                     issued_by: IdentityId::Internal(UUID_SYSTEM),
                     cred_id,
-                    scope: SessionScope::ReadWrite,
+                    scope: SessionScope::PrivilegeCapable,
                     type_: auth_type,
                     ext_metadata: Default::default(),
                 },
