@@ -140,9 +140,11 @@ mod tests {
             type_: AuthType::Password,
             ext_metadata: SessionExtMetadata::None,
         };
+        // Recently, or the next change of the account removes the session.
+        let revoked_at = Cid::new_count(duration_from_epoch_now().as_secs());
         let sessions = [
             Value::Session(SESSION, session(SessionState::NeverExpires)),
-            Value::Session(REVOKED, session(SessionState::RevokedAt(Cid::new_zero()))),
+            Value::Session(REVOKED, session(SessionState::RevokedAt(revoked_at))),
         ];
         let mut entry = entry_init!(
             (Attribute::Class, EntryClass::Object.to_value()),
@@ -153,7 +155,7 @@ mod tests {
             (Attribute::DisplayName, Value::new_utf8s(name)),
             (
                 Attribute::PrimaryCredential,
-                Value::new_credential("primary", cred)
+                Value::new_credential("primary", cred.clone())
             )
         );
         for session in sessions {
