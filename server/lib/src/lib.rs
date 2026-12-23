@@ -51,6 +51,7 @@ pub mod valueset;
 #[macro_use]
 mod plugins;
 pub mod idm;
+pub(crate) mod redact;
 pub mod repl;
 pub mod schema;
 pub mod server;

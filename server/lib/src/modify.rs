@@ -2,7 +2,7 @@
 //! express the series of Modifications that should be applied. These are expressed
 //! as "states" on what attribute-values should appear as within the `Entry`
 
-use std::slice;
+use std::{fmt, slice};
 
 use kubidm_proto::{
     internal::{Modify as ProtoModify, ModifyList as ProtoModifyList, OperationError, SchemaError},
@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use crate::{
     prelude::*,
+    redact::Loggable,
     schema::SchemaTransaction,
     value::{PartialValue, Value},
 };
@@ -23,7 +24,7 @@ pub struct ModifyValid;
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ModifyInvalid;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 #[allow(clippy::large_enum_variant)]
 pub enum Modify {
     /// This value *should* exist for this attribute.
@@ -37,6 +38,25 @@ pub enum Modify {
     /// Set and replace the entire content of an attribute. This requires both presence
     /// and removal access to the attribute to proceed.
     Set(Attribute, ValueSet),
+}
+
+// Kubidm: changes are written to the logs at trace level, the secrets in them must not be.
+impl fmt::Debug for Modify {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut change = |name: &str, attr: &Attribute, value: &dyn fmt::Debug| {
+            f.debug_tuple(name)
+                .field(attr)
+                .field(&Loggable(attr, value))
+                .finish()
+        };
+        match self {
+            Modify::Present(attr, value) => change("Present", attr, value),
+            Modify::Removed(attr, value) => change("Removed", attr, value),
+            Modify::Assert(attr, value) => change("Assert", attr, value),
+            Modify::Set(attr, value_set) => change("Set", attr, value_set),
+            Modify::Purged(attr) => f.debug_tuple("Purged").field(attr).finish(),
+        }
+    }
 }
 
 pub fn m_pres(attr: Attribute, v: &Value) -> Modify {

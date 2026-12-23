@@ -1,6 +1,9 @@
-use crate::{prelude::*, server::batch_modify::ModSetValid};
+use crate::{prelude::*, redact::LoggableAttrs, server::batch_modify::ModSetValid};
 use crypto_glue::s256::Sha256Output;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 #[derive(Debug)]
 pub enum AttributeAssertion {
@@ -17,7 +20,6 @@ impl From<ValueSet> for AttributeAssertion {
     }
 }
 
-#[derive(Debug)]
 pub enum EntryAssertion {
     // Could do an assert variant to make an entry look *exactly* like this, but that
     // has a lot of potential risks with internal attributes.
@@ -29,6 +31,22 @@ pub enum EntryAssertion {
     Absent {
         target: Uuid,
     },
+}
+
+// Kubidm: without the secrets.
+impl fmt::Debug for EntryAssertion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EntryAssertion::Present { target, attrs } => f
+                .debug_struct("Present")
+                .field("target", target)
+                .field("attrs", &LoggableAttrs(attrs))
+                .finish(),
+            EntryAssertion::Absent { target } => {
+                f.debug_struct("Absent").field("target", target).finish()
+            }
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -48,10 +66,19 @@ pub struct AssertEvent {
     pub once: AssertOnce,
 }
 
-#[derive(Debug)]
 struct Assertion {
     target: Uuid,
     attrs: BTreeMap<Attribute, Option<ValueSet>>,
+}
+
+// Kubidm: without the secrets.
+impl fmt::Debug for Assertion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Assertion")
+            .field("target", &self.target)
+            .field("attrs", &LoggableAttrs(&self.attrs))
+            .finish()
+    }
 }
 
 #[derive(Debug)]
