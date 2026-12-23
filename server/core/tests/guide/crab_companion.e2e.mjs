@@ -160,7 +160,7 @@ test("The resting crab is not placed again while the page scrolls", async ({ pag
     const result = await page.evaluate(async () => {
         const pause = () => new Promise((done) => setTimeout(done, 80));
         scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
-        await pause();
+        for (let at = 0; at < 6; at += 1) await pause();
         let writes = 0;
         const observer = new MutationObserver((list) => (writes += list.length));
         const crab = document.querySelector(".crab-rest");
@@ -449,13 +449,14 @@ test("Without scripts, or with a part missing, the message stands in the page", 
         await expect(rest(one), what).toHaveCount(0);
     };
     for (const missing of ["parts/leg-l1.webp", "modules/guide_crab_place.mjs", "modules/guide_crab.mjs"]) {
-        const files = `**/${missing}*`;
+        // The version at the end can have any character.
+        const files = (url) => url.pathname.endsWith(missing);
         await page.route(files, (route) => route.abort());
         await page.goto("/ui/profile");
         await isAsBefore(page, missing);
         await page.unroute(files);
     }
-    const slow = "**/parts/body.webp*";
+    const slow = (url) => url.pathname.endsWith("parts/body.webp");
     await page.route(slow, () => {});
     await page.goto("/ui/profile", { waitUntil: "domcontentloaded" });
     await isAsBefore(page, "too slow");

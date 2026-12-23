@@ -13,6 +13,8 @@ const FRAMES = 8;
 test.beforeAll(() => mkdir(PICTURES, { recursive: true }));
 
 async function take(page, name, colorScheme) {
+    // No button looks as if somebody is about to press it.
+    await page.mouse.move(2, 400);
     // Until it has finished pointing.
     await page.waitForTimeout(2600);
     await rules(page, name);

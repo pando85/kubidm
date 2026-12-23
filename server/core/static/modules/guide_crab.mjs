@@ -121,7 +121,7 @@ class Companion {
         if (!main) return false;
         if (this.live.parentNode !== main) {
             main.append(this.rest, this.live);
-            this.place.spot = "";
+            this.place.spot = [];
         }
         if (main !== this.main) {
             this.main = main;
@@ -1026,7 +1026,7 @@ class Companion {
 
     hideRest() {
         this.rest.hidden = true;
-        this.place.spot = "";
+        this.place.spot = [];
         this.rest.classList.remove("has-tip");
         this.label.textContent = "";
     }
@@ -1055,8 +1055,6 @@ class Companion {
         const { seat, label, tiny, pauses } = this;
         const { amount, entrance } = this.act;
         this.seen.add(tip.id);
-        this.place.target = null;
-        this.place.near = null;
         this.hideRest();
         this.showRest({ quiet: true });
         if (amount === "corner") {

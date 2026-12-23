@@ -137,8 +137,11 @@ function measure() {
     const keep = [...document.querySelectorAll("main .btn-primary"), target, field]
         .filter((element) => element && isShown(element))
         .map((element) => ({ name: element.id || element.textContent.trim(), ...plain(element) }));
+    const buttons = [...document.querySelectorAll("main .btn-primary")]
+        .filter(isShown)
+        .map((element) => ({ name: element.textContent.trim(), ...plain(element) }));
     // What has to be checked before it counts, by its words.
-    const check = "#unsaved-text, #main dl.k-facts :is(dt, dd), section[data-crab-keep] :is(b, small, .k-state)";
+    const check = "#unsaved-text, [data-to-check] :is(dt, dd, b, small, .k-state)";
     for (const element of document.querySelectorAll(check)) {
         const words = document.createRange();
         words.selectNodeContents(element);
@@ -158,6 +161,7 @@ function measure() {
         label: label?.textContent ? plain(label) : null,
         thing: thing && plain(thing),
         keep,
+        buttons,
         sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         width: innerWidth,
         height: innerHeight,
@@ -191,6 +195,10 @@ export async function rules(page, where) {
         const isInside =
             part.left >= -1 && part.right <= now.width + 1 && part.top >= -1 && part.bottom <= now.height + 1;
         is(isInside, `the ${name} is on the screen: ${JSON.stringify(part)}`).toBe(true);
+    }
+    if (now.seat) {
+        const covered = now.buttons.filter((other) => across(now.seat, other)).map((other) => other.name);
+        is(covered, "at rest it is on no main button").toEqual([]);
     }
     if (now.bubble && now.isSheet) {
         const share = (now.bubble.bottom - Math.min(now.bubble.top, now.crab.top)) / now.height;

@@ -17,7 +17,7 @@ export const FIELDS =
     "main :is(input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=hidden]), textarea, select)";
 export const CONTROLS = "a, button, input, select, textarea, summary";
 /** What somebody has to check before it counts, by its words: the rest of the card is free. */
-const KEEP = "#unsaved-text, main [data-crab-keep] :is(h2, b, small, dt, dd, .k-state)";
+const KEEP = "#unsaved-text, main [data-to-check] :is(h2, b, small, dt, dd, .k-state)";
 /** Better not covered: links and buttons count more than words. */
 const WORDS = [
     [".k-nav a, .k-out, .k-side a, main a, main button, main summary", 6],
@@ -61,7 +61,7 @@ export class Place {
         /** The way along a card, for a walk: from where, and how far it could go on. */
         this.way = { start: 0, room: 0 };
         this.card = null;
-        this.spot = "";
+        this.spot = [];
     }
 
     /** Never covered: what the message is about, what is in use or to be checked, and the main buttons. */
@@ -126,12 +126,13 @@ export class Place {
     judge() {
         const keep = this.untouchable().map((r) => wider(r, 6));
         const words = this.others();
-        const cost = (r) => {
+        const cost = (r, times = 1) => {
             if (r.left < 4 || r.right > pageWidth() - 4 || r.top < ROOF || r.bottom > innerHeight - 2) return Infinity;
             if (keep.some((other) => overlap(r, other) > 0)) return Infinity;
-            return words.reduce((sum, { line, weight }) => sum + overlap(r, line) * weight, 0);
+            return words.reduce((sum, { line, weight }) => sum + overlap(r, line) * weight * times, 0);
         };
-        return ({ crab, reach = crab, bubble, order = 0 }) => cost(reach) + (bubble ? cost(bubble) : 0) + order;
+        // The bubble may lie on something if it has to. The crab has the whole edge of a card to stand on.
+        return ({ crab, reach = crab, bubble, order = 0 }) => cost(reach, 6) + (bubble ? cost(bubble) : 0) + order;
     }
 
     /** The bubble with its words, in the widths that it may have. */
@@ -291,7 +292,7 @@ export class Place {
             }
         } else {
             const isLeft = variation.endsWith("left");
-            const far = Math.max(0, r.width * (isLeft ? 0.62 : 0.4) - width);
+            const far = Math.max(0, r.width * (isLeft ? 0.8 : 0.4) - width);
             for (let x = 0; x <= far; x += 24) {
                 const left = isLeft ? r.left + 18 + x : r.right - 18 - width - x;
                 const crab = rect(left, r.top - height - 1, width, height);
@@ -320,11 +321,13 @@ export class Place {
         const card = this.cardOf(must);
         const sizes = this.sizes([304, 256]);
         const places = [];
-        if (card) {
-            const r = box(card);
-            const thing = box(this.thing());
-            const to = thing.left + thing.width / 2 - this.stand.offsetWidth / 2;
-            for (const x of this.along(r)) places.push(...this.onCard(card, r, x, sizes, Math.abs(x - to)));
+        const thing = box(this.thing() ?? this.stand);
+        const to = thing.left + thing.width / 2 - this.stand.offsetWidth / 2;
+        // If its own card is not in view, another one near it is better than none.
+        for (const one of card ? [card] : document.querySelectorAll(CARDS)) {
+            const r = box(one);
+            if (r.top < 90 || r.top > innerHeight - 40) continue;
+            for (const x of this.along(r)) places.push(...this.onCard(one, r, x, sizes, Math.abs(x - to)));
         }
         if (must || !card) places.push(...this.freePlaces(sizes));
         return Boolean(this.settle(places, must));
@@ -406,19 +409,20 @@ export class Place {
      */
     putRest() {
         const { rest, seat } = this;
-        const cards = phone.matches ? [] : [...document.querySelectorAll("main .k-card")].map(box).filter(isShown);
-        const last = cards.pop();
+        const cards = phone.matches ? [] : [...document.querySelectorAll("main :is(.k-card, .k-savebar)")];
+        const card = cards.filter((one) => isShown(box(one))).pop();
+        const last = card && box(card);
         const width = seat.offsetWidth;
         const height = width * 0.646;
-        const isBeside = last?.right + 14 + width <= pageWidth() - 8;
+        // The bar with Save is at the bottom of the window for as long as it can: it looks over that.
+        const isBeside = !card?.matches(".k-savebar") && last?.right + 14 + width <= pageWidth() - 8;
         const feet = isBeside ? last.bottom : last?.bottom + 10 + height;
-        const left = isBeside ? last.right + 14 : last?.right - width;
+        const left = isBeside ? last.right + 14 : (last?.right ?? 0) - width;
         const isFree = feet < innerHeight - 6 && feet - height > ROOF;
         const bottom = Math.max(0, innerHeight - this.floor() - 10);
         // Asked on every step of a scroll. Mostly it is where it should be, and then nothing is written.
-        const spot = () =>
-            [left, isFree ? feet + scrollY : -bottom, rest.offsetWidth, rest.offsetHeight].map(Math.round).join();
-        if (spot() === this.spot) return;
+        const spot = () => [left, isFree ? feet + scrollY : -bottom, rest.offsetWidth, rest.offsetHeight];
+        if (spot().every((value, at) => Math.abs(value - this.spot[at]) < 1)) return;
         rest.classList.toggle("is-free", isFree);
         for (const side of ["left", "top", "right", "bottom"]) rest.style[side] = "";
         if (last) rest.style.right = "auto";
