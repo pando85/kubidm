@@ -297,6 +297,13 @@ impl Identity {
         new
     }
 
+    /// Kubidm: this identity, with its last interactive authentication at `verified`.
+    pub(crate) fn project_last_verified_at(&self, verified: Option<OffsetDateTime>) -> Self {
+        let mut new = self.clone();
+        new.last_verified_at = verified;
+        new
+    }
+
     pub fn get_session_id(&self) -> Uuid {
         self.session_id
     }

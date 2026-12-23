@@ -11,7 +11,16 @@ DECL = re.compile(
     re.M,
 )
 FORK_TYPE = "DbValueTimeBoundedMemberV1"
-FORK_VARIANT = '#[serde(rename="KUBIDM_TB")]TimeBoundedMember(Vec<DbValueTimeBoundedMemberV1>),'
+# The registered variants that the fork adds to an upstream enum, without whitespace.
+FORK_VARIANTS = {
+    "DbValueSetV2": (
+        '#[serde(rename="KUBIDM_TB")]TimeBoundedMember(Vec<DbValueTimeBoundedMemberV1>),'
+    ),
+    "DbValueIntentTokenStateV1": (
+        '#[serde(rename="KUBIDM_ISSUED")]Issued{by:Uuid,verified_ago:Option<Duration>,'
+        'state:Box<DbValueIntentTokenStateV1>,},'
+    ),
+}
 
 
 def declarations(source):
@@ -41,12 +50,13 @@ def compare(upstream, fork, file):
         errors.append(f"{file}: unexpected fork-only declarations: {extras ^ permitted}")
     for name, body in upstream.items():
         actual = fork.get(name, "")
-        if name == "DbValueSetV2":
-            if actual.count(FORK_VARIANT) != 1:
-                errors.append(f"{file}: registered fork wire tag missing or changed")
-            actual = actual.replace(FORK_VARIANT, "")
-            if 'rename="KUBIDM_TB"' in body:
-                errors.append(f"{file}: upstream collided with fork wire tag")
+        if name in FORK_VARIANTS:
+            variant = FORK_VARIANTS[name]
+            if actual.count(variant) != 1:
+                errors.append(f"{file}: registered fork wire tag missing or changed: {name}")
+            actual = actual.replace(variant, "")
+            if 'rename="KUBIDM_' in body:
+                errors.append(f"{file}: upstream collided with fork wire tag: {name}")
         if actual != body:
             errors.append(f"{file}: persisted declaration differs from upstream: {name}")
     return errors
@@ -171,7 +181,7 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Persisted declarations, version constants, sqlite layout and fork wire tag: OK")
+    print("Persisted declarations, version constants, sqlite layout and fork wire tags: OK")
     return 0
 
 

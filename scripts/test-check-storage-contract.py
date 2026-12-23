@@ -41,7 +41,7 @@ class StorageTests(unittest.TestCase):
     def test_fork_variant(self):
         body = 'pubenumDbValueSetV2{#[serde(rename="UU")]Uuid(Vec<Uuid>),}'
         fork = {
-            "DbValueSetV2": body[:-1] + guard.FORK_VARIANT + "}",
+            "DbValueSetV2": body[:-1] + guard.FORK_VARIANTS["DbValueSetV2"] + "}",
             guard.FORK_TYPE: "pubstructDbValueTimeBoundedMemberV1{}",
         }
         upstream = {"DbValueSetV2": body}
@@ -52,6 +52,34 @@ class StorageTests(unittest.TestCase):
         changed = dict(fork)
         changed["DbValueSetV2"] = changed["DbValueSetV2"].replace('rename="UU"', 'rename="XX"')
         self.assertTrue(guard.compare(upstream, changed, "dbvalue.rs"))
+
+
+    def test_fork_variant_of_reset_links(self):
+        name = "DbValueIntentTokenStateV1"
+        body = 'pubenumDbValueIntentTokenStateV1{#[serde(rename="c")]Consumed{max_ttl:Duration},}'
+        registered = {
+            name: body[:-1] + guard.FORK_VARIANTS[name] + "}",
+            guard.FORK_TYPE: "pubstructDbValueTimeBoundedMemberV1{}",
+        }
+        upstream = {name: body}
+        self.assertEqual(guard.compare(upstream, registered, "dbvalue.rs"), [])
+        for old, new in (
+            ("KUBIDM_ISSUED", "i"),
+            ("by:Uuid,", "by:Uuid,at:Duration,"),
+            (guard.FORK_VARIANTS[name], ""),
+            ('rename="c"', 'rename="x"'),
+        ):
+            with self.subTest(new=new):
+                changed = {**registered, name: registered[name].replace(old, new)}
+                self.assertTrue(guard.compare(upstream, changed, "dbvalue.rs"))
+        # Upstream took a fork tag.
+        self.assertTrue(guard.compare(registered, registered, "dbvalue.rs"))
+
+    def test_fork_variants_match_the_source(self):
+        source = Path(__file__).parent.parent / "server/lib/src/be/dbvalue.rs"
+        fork = guard.declarations(source.read_text())
+        for name, variant in guard.FORK_VARIANTS.items():
+            self.assertEqual(fork[name].count(variant), 1, name)
 
 
 CONSTANTS = """

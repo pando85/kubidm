@@ -190,9 +190,10 @@ pub const KUBIDM_EXTENSION_LEVEL_6: KubidmExtensionLevel = 6;
 pub const KUBIDM_EXTENSION_LEVEL_7: KubidmExtensionLevel = 7;
 
 /// The choice of a person not to see the guide of the web interface (`server::ui_guide`): the
-/// class `person` may hold `ui_guide_hidden`. The schema is in memory and no built-in entry
-/// changes, so there is nothing to install. The level keeps a build that doesn't know the
-/// attribute from opening a database that may hold it.
+/// class `person` may hold `ui_guide_hidden`. And who made a credential reset link
+/// (`idm::credupdate_issuer`), stored with the link. The schema is in memory, no built-in entry
+/// changes, and links without this are read as before, so there is nothing to install. The level
+/// keeps a build that doesn't know these from opening a database that may hold them.
 pub const KUBIDM_EXTENSION_LEVEL_8: KubidmExtensionLevel = 8;
 
 /// The extension level this build migrates databases to.

@@ -137,15 +137,27 @@ pub struct CredUpdateSessionPerms {
     pub sshpubkey_can_edit: bool,
 }
 
+/// Kubidm: who made a credential reset link, see `idm::credupdate_issuer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntentTokenIssuer {
+    pub uuid: Uuid,
+    /// How long before making the link they had last authenticated. `None` for a session that
+    /// never does so interactively, such as an API token.
+    pub verified_ago: Option<Duration>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IntentTokenState {
     Valid {
         max_ttl: Duration,
         perms: CredUpdateSessionPerms,
+        /// Kubidm: `None` if the link was made before extension level 8.
+        issuer: Option<IntentTokenIssuer>,
     },
     InProgress {
         max_ttl: Duration,
         perms: CredUpdateSessionPerms,
+        issuer: Option<IntentTokenIssuer>,
         session_id: Uuid,
         session_ttl: Duration,
     },

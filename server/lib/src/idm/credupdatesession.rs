@@ -11,7 +11,9 @@ use crate::{
     prelude::*,
     server::access::Access,
     utils::{backup_code_from_random, readable_password_from_random, utf8_len, uuid_from_duration},
-    value::{CredUpdateSessionPerms, CredentialType, IntentTokenState, LABEL_RE},
+    value::{
+        CredUpdateSessionPerms, CredentialType, IntentTokenIssuer, IntentTokenState, LABEL_RE,
+    },
 };
 use compact_jwt::{compact::JweCompact, jwe::JweBuilder};
 use core::ops::Deref;
@@ -146,6 +148,8 @@ pub(crate) struct CredentialUpdateSession {
     resolved_account_policy: ResolvedAccountPolicy,
     // What intent was used to initiate this session.
     intent_token_id: Option<String>,
+    // Kubidm: what this session may edit.
+    perms: CredUpdateSessionPerms,
     // Kubidm: who began the session, the actor of the audit events of its commit.
     audit_actor: crate::audit::AuditActor,
 
@@ -734,7 +738,7 @@ impl InitCredentialUpdateEvent {
 }
 
 impl IdmServerProxyWriteTransaction<'_> {
-    fn validate_init_credential_update(
+    pub(super) fn validate_init_credential_update(
         &mut self,
         target: Uuid,
         ident: &Identity,
@@ -1104,6 +1108,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             resolved_account_policy,
             issuer,
             intent_token_id,
+            perms,
             audit_actor,
             ext_cred_portal,
             primary,
@@ -1201,10 +1206,12 @@ impl IdmServerProxyWriteTransaction<'_> {
 
         let (account, _resolved_account_policy, perms) =
             self.validate_init_credential_update(target, &target_ident)?;
+        // Kubidm: for the same reason the link depends on what the target may do.
+        let issuer = self.credential_update_intent_issuer(&target_ident);
 
         // Setup and process the credential update transmission. We do this as the AccountRequest
         // identity which needs to be able to create/modify the email object.
-        self.process_credential_update_send(&account, event.max_ttl, perms, event.email, ct)
+        self.process_credential_update_send(&account, event.max_ttl, perms, issuer, event.email, ct)
     }
 
     #[instrument(level = "debug", skip_all)]
@@ -1215,6 +1222,7 @@ impl IdmServerProxyWriteTransaction<'_> {
     ) -> Result<Uuid, OperationError> {
         let (account, _resolved_account_policy, perms) =
             self.validate_init_credential_update(event.target, &event.ident)?;
+        let issuer = self.credential_update_intent_issuer(&event.ident);
 
         // If the email is set, validate it.
 
@@ -1234,7 +1242,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             })
         }?;
 
-        self.process_credential_update_send(&account, event.max_ttl, perms, to_email, ct)
+        self.process_credential_update_send(&account, event.max_ttl, perms, issuer, to_email, ct)
     }
 
     fn process_credential_update_send(
@@ -1242,12 +1250,13 @@ impl IdmServerProxyWriteTransaction<'_> {
         account: &Account,
         max_ttl: Option<Duration>,
         perms: CredUpdateSessionPerms,
+        issuer: IntentTokenIssuer,
         to_email: String,
         ct: Duration,
     ) -> Result<Uuid, OperationError> {
         // ==== AUTHORISATION CHECKED ===
         let (intent_id, expiry_time) =
-            self.build_credential_update_intent(max_ttl, account, perms, ct)?;
+            self.build_credential_update_intent(max_ttl, account, perms, issuer, ct)?;
 
         // Queue the message to be sent.
         let display_name = account.display_name().to_owned();
@@ -1275,13 +1284,14 @@ impl IdmServerProxyWriteTransaction<'_> {
     ) -> Result<CredentialUpdateIntentToken, OperationError> {
         let (account, _resolved_account_policy, perms) =
             self.validate_init_credential_update(event.target, &event.ident)?;
+        let issuer = self.credential_update_intent_issuer(&event.ident);
 
         // We should check in the acc-pol if we can proceed?
         // Is there a reason account policy might deny us from proceeding?
 
         // ==== AUTHORISATION CHECKED ===
         let (intent_id, expiry_time) =
-            self.build_credential_update_intent(event.max_ttl, &account, perms, ct)?;
+            self.build_credential_update_intent(event.max_ttl, &account, perms, issuer, ct)?;
 
         Ok(CredentialUpdateIntentToken {
             intent_id,
@@ -1294,6 +1304,7 @@ impl IdmServerProxyWriteTransaction<'_> {
         max_ttl: Option<Duration>,
         account: &Account,
         perms: CredUpdateSessionPerms,
+        issuer: IntentTokenIssuer,
         ct: Duration,
     ) -> Result<(String, OffsetDateTime), OperationError> {
         // Build the intent token. Previously this was using 0 and then
@@ -1319,7 +1330,11 @@ impl IdmServerProxyWriteTransaction<'_> {
             Attribute::CredentialUpdateIntentToken,
             Value::IntentToken(
                 intent_id.clone(),
-                IntentTokenState::Valid { max_ttl, perms },
+                IntentTokenState::Valid {
+                    max_ttl,
+                    perms,
+                    issuer: Some(issuer),
+                },
             ),
         );
 
@@ -1329,13 +1344,8 @@ impl IdmServerProxyWriteTransaction<'_> {
             .iter()
             .for_each(|(existing_intent_id, state)| {
                 let max_ttl = match state {
-                    IntentTokenState::Valid { max_ttl, perms: _ }
-                    | IntentTokenState::InProgress {
-                        max_ttl,
-                        perms: _,
-                        session_id: _,
-                        session_ttl: _,
-                    }
+                    IntentTokenState::Valid { max_ttl, .. }
+                    | IntentTokenState::InProgress { max_ttl, .. }
                     | IntentTokenState::Consumed { max_ttl } => *max_ttl,
                 };
 
@@ -1498,7 +1508,8 @@ impl IdmServerProxyWriteTransaction<'_> {
         // Check there is not already a user session in progress with this intent token.
         // Is there a need to revoke intent tokens?
 
-        let (max_ttl, perms) = match account.credential_update_intent_tokens.get(&intent_id) {
+        let (max_ttl, perms, issuer) = match account.credential_update_intent_tokens.get(&intent_id)
+        {
             Some(IntentTokenState::Consumed { max_ttl: _ }) => {
                 security_info!(
                     %entry,
@@ -1510,6 +1521,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             Some(IntentTokenState::InProgress {
                 max_ttl,
                 perms,
+                issuer,
                 session_id,
                 session_ttl,
             }) => {
@@ -1536,9 +1548,13 @@ impl IdmServerProxyWriteTransaction<'_> {
                         "Initiating Update Session - Intent Token was in use {} - this will be invalidated.", session_id
                     );
                 };
-                (*max_ttl, *perms)
+                (*max_ttl, *perms, *issuer)
             }
-            Some(IntentTokenState::Valid { max_ttl, perms }) => (*max_ttl, *perms),
+            Some(IntentTokenState::Valid {
+                max_ttl,
+                perms,
+                issuer,
+            }) => (*max_ttl, *perms, *issuer),
             None => {
                 admin_error!("Corruption may have occurred - index yielded an entry for intent_id, but the entry does not contain that intent_id");
                 return Err(OperationError::InvalidState);
@@ -1549,6 +1565,10 @@ impl IdmServerProxyWriteTransaction<'_> {
             security_info!(?current_time, ?max_ttl, %account.uuid, "intent has expired");
             return Err(OperationError::SessionExpired);
         }
+
+        // Kubidm: the link itself keeps what it was made for.
+        let session_perms =
+            self.credential_update_intent_recheck(&account, issuer, perms, current_time)?;
 
         security_info!(
             %entry,
@@ -1580,6 +1600,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                 IntentTokenState::InProgress {
                     max_ttl,
                     perms,
+                    issuer,
                     session_id,
                     session_ttl: current_time + MAXIMUM_CRED_UPDATE_TTL,
                 },
@@ -1612,7 +1633,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             audit_actor,
             account,
             resolved_account_policy,
-            perms,
+            session_perms,
             current_time,
         )
     }
@@ -1747,10 +1768,14 @@ impl IdmServerProxyWriteTransaction<'_> {
 
         // If an intent token was used, remove it's former value, and add it as consumed.
         if let Some(intent_token_id) = &session.intent_token_id {
-            let max_ttl = match account.credential_update_intent_tokens.get(intent_token_id) {
+            let (max_ttl, perms, issuer) = match account
+                .credential_update_intent_tokens
+                .get(intent_token_id)
+            {
                 Some(IntentTokenState::InProgress {
                     max_ttl,
-                    perms: _,
+                    perms,
+                    issuer,
                     session_id,
                     session_ttl: _,
                 }) => {
@@ -1758,19 +1783,25 @@ impl IdmServerProxyWriteTransaction<'_> {
                         security_info!("Session originated from an intent token, but the intent token has initiated a conflicting second update session. Refusing to commit changes.");
                         return Err(OperationError::CU0005IntentTokenConflict);
                     } else {
-                        *max_ttl
+                        (*max_ttl, *perms, *issuer)
                     }
                 }
-                Some(IntentTokenState::Consumed { max_ttl: _ })
-                | Some(IntentTokenState::Valid {
-                    max_ttl: _,
-                    perms: _,
-                })
+                Some(IntentTokenState::Consumed { .. })
+                | Some(IntentTokenState::Valid { .. })
                 | None => {
                     security_info!("Session originated from an intent token, but the intent token has transitioned to an invalid state. Refusing to commit changes.");
                     return Err(OperationError::CU0006IntentTokenInvalidated);
                 }
             };
+
+            // Kubidm: the account can have gained rights during the session.
+            self.credential_update_intent_recheck_commit(
+                &account,
+                issuer,
+                perms,
+                session.perms,
+                ct,
+            )?;
 
             modlist.push_mod(Modify::Removed(
                 Attribute::CredentialUpdateIntentToken,
@@ -1928,13 +1959,14 @@ impl IdmServerProxyWriteTransaction<'_> {
             let entry = self.qs_write.internal_search_uuid(session.account.uuid)?;
             let account = Account::try_from_entry_rw(entry.as_ref(), &mut self.qs_write)?;
 
-            let (max_ttl, perms) = match account
+            let (max_ttl, perms, issuer) = match account
                 .credential_update_intent_tokens
                 .get(intent_token_id)
             {
                 Some(IntentTokenState::InProgress {
                     max_ttl,
                     perms,
+                    issuer,
                     session_id,
                     session_ttl: _,
                 }) => {
@@ -1942,14 +1974,11 @@ impl IdmServerProxyWriteTransaction<'_> {
                         security_info!("Session originated from an intent token, but the intent token has initiated a conflicting second update session. Refusing to commit changes.");
                         return Err(OperationError::InvalidState);
                     } else {
-                        (*max_ttl, *perms)
+                        (*max_ttl, *perms, *issuer)
                     }
                 }
-                Some(IntentTokenState::Consumed { max_ttl: _ })
-                | Some(IntentTokenState::Valid {
-                    max_ttl: _,
-                    perms: _,
-                })
+                Some(IntentTokenState::Consumed { .. })
+                | Some(IntentTokenState::Valid { .. })
                 | None => {
                     security_info!("Session originated from an intent token, but the intent token has transitioned to an invalid state. Refusing to commit changes.");
                     return Err(OperationError::InvalidState);
@@ -1964,7 +1993,11 @@ impl IdmServerProxyWriteTransaction<'_> {
                 Attribute::CredentialUpdateIntentToken,
                 Value::IntentToken(
                     intent_token_id.clone(),
-                    IntentTokenState::Valid { max_ttl, perms },
+                    IntentTokenState::Valid {
+                        max_ttl,
+                        perms,
+                        issuer,
+                    },
                 ),
             ));
         };
