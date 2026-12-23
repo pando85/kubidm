@@ -464,7 +464,7 @@ impl QueryServerWriteTransaction<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{grant_state, DEFAULT_MAX_GRANT_DURATION_SECS};
+    use super::{grant_state, longest_grant, DEFAULT_MAX_GRANT_DURATION_SECS};
     use crate::audit::{AuditEventType, AuditReceiver};
     use crate::prelude::*;
     use crate::value::TimeBoundedMember;
