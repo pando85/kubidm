@@ -408,12 +408,14 @@ offline() {
     docker run --rm --label "${LABEL}" -v "${VOL}:/data" "${image}" /sbin/kubidmd "$@"
 }
 
-# dump <image> <name>: the whole database as plain JSON in ${STATE}/<name>.json.
+# dump <image> <name>: the whole database as plain JSON in ${STATE}/<name>.json. The backup
+# is compressed as configured (`--compression` has no effect), so it is unpacked here.
 dump() {
-    offline "$1" database backup "/data/$2.json" --compression nocompression
+    offline "$1" database backup "/data/dump-$2.json.gz"
     docker create --name "${RUN_ID}-cp-$2" --label "${LABEL}" -v "${VOL}:/data" "$1" >/dev/null
-    docker cp "${RUN_ID}-cp-$2:/data/$2.json" "${STATE}/$2.json"
+    docker cp "${RUN_ID}-cp-$2:/data/dump-$2.json.gz" "${STATE}/$2.json.gz"
     docker rm "${RUN_ID}-cp-$2" >/dev/null
+    gunzip -f "${STATE}/$2.json.gz"
     grep -q upg_person "${STATE}/$2.json" # not an empty database
 }
 
@@ -774,7 +776,7 @@ v_stored_restored() {
 # ----------------------------------------------------------------------------
 s_preflight() {
     local tool image
-    for tool in docker curl jq diff awk sed timeout cmp; do
+    for tool in docker curl jq diff awk sed timeout cmp gunzip; do
         command -v "${tool}" >/dev/null || {
             echo "missing required tool: ${tool}"
             return 1
