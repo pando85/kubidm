@@ -37,6 +37,10 @@ extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going
   - `source-cidr` is checked again for public clients only, which run on the person's device. **If an application with
     its own server is registered as a public client and has a `source-cidr` policy, replace it with a confidential
     client before the upgrade**, or its server's address is checked
+  - Renewals end when the session or the API token that was used to sign in expires, with any enforced policy, whatever
+    it requires. **This matters for service accounts that sign in to a client with an API token that expires**: until
+    now they could go on renewing after its expiry, now the client gets `invalid_grant`. Sign in again with a new API
+    token before the old one expires
   - `max-auth-age` stays a requirement for signing in only
   - To find the clients that are denied, look for `policy.decision` audit events with a `grant_type`
   - A denied client gets `invalid_grant`, and its refresh token works again once the policy allows it. See

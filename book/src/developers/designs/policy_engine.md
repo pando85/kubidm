@@ -158,10 +158,13 @@ ends at the first renewal would be a surprise. With no policy for the client, th
 finds none.
 
 - **What is checked** depends on what the request can tell:
-  - scope, account state and time window: as they are now;
-  - credential strength: that of the session, which a renewal can't change. When this server doesn't know the session
-    yet, because it has not replicated, a code is accepted: it is at most a minute old and was issued after the check at
-    sign-in. A refresh token is denied;
+  - scope, account state and time window: as they are now. The account state includes the session or the API token used
+    to sign in: once it has expired or was revoked, the request is denied (`account_state`);
+  - credential strength: that of the session, which a renewal can't change. When this server doesn't know a person's
+    session yet, because it has not replicated, a code is accepted: it is at most a minute old and was issued after the
+    check at sign-in. A refresh token is denied. The exception is a sign-in with an API token, which the code shows by
+    having no authentication time: an API token that this server doesn't know is denied (`account_state`), because a
+    deleted one leaves no trace and can't be told from one that has not replicated;
   - source network: only for public clients. The address of a confidential client is its server's, never the person's.
     The token request has no trustworthy statement of the person's address, and the address at sign-in is not stored, so
     there is nothing to check;

@@ -51,14 +51,14 @@ Policies are evaluated when the person authorises the client, and again each tim
 exchanges the authorisation code, and when it uses a refresh token. The policy, the group memberships and the account
 are those of that moment, so a stricter policy takes effect at the next renewal.
 
-| Requirement               | Exchange of the code and use of a refresh token                                                                    |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `client`, `group`         | Checked, with the current memberships.                                                                             |
-| Account and session       | Checked: the account must be within its validity window, and the session the person signed in with not have ended. |
-| `credential-type-minimum` | Checked against the credential that the person's session signed in with.                                           |
-| `time-window`             | Checked: outside the window the client gets no new tokens.                                                         |
-| `source-cidr`             | Checked for public clients only, see below.                                                                        |
-| `max-auth-age`            | Not checked: it says how recent the authentication must be to sign in, and a renewal is not a sign-in.             |
+| Requirement               | Exchange of the code and use of a refresh token                                                                               |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `client`, `group`         | Checked, with the current memberships.                                                                                        |
+| Account and session       | Checked: the account must be within its validity window, and the session or API token used to sign in not expired or revoked. |
+| `credential-type-minimum` | Checked against the credential that the person's session signed in with.                                                      |
+| `time-window`             | Checked: outside the window the client gets no new tokens.                                                                    |
+| `source-cidr`             | Checked for public clients only, see below.                                                                                   |
+| `max-auth-age`            | Not checked: it says how recent the authentication must be to sign in, and a renewal is not a sign-in.                        |
 
 - **Networks.** A public client, such as a mobile, desktop or browser application, runs on the person's device, so its
   requests come from the person's address. A confidential client asks for tokens from its own server. That address says
@@ -66,8 +66,11 @@ are those of that moment, so a stricter policy takes effect at the next renewal.
   a server of its own is registered as a public client, that server's address is checked: register it as a confidential
   client instead.
 - **Maximum age.** To limit how long a person can go without signing in, use the
-  [session expiry of the account policy](../../accounts/account_policy.md#auth-expiry). A client with a sign-in policy
-  gets no new tokens once the session has ended.
+  [session expiry of the account policy](../../accounts/account_policy.md#auth-expiry). See the next point.
+- **End of the session.** With any enforced policy, whatever it requires, renewals end when the session used to sign in
+  expires or is revoked. The same goes for a service account that signed in to the client with an API token: once that
+  token expires or is deleted, the client gets `invalid_grant`, and the service account has to sign in again with a new
+  API token. Without a policy, a client can go on renewing after the API token has expired.
 - **`acr_values`** that the client asked for are checked at the sign-in only.
 
 When a policy denies a renewal, the client receives the OAuth2 error `invalid_grant`, without the reason. The person is
@@ -91,8 +94,8 @@ The reason for a denial is only in the server log and the audit events, never in
 - The [audit events](../../audit_events.md) have a `policy.decision` for each policy that denied a request.
 
 The reasons are `credential_type_minimum`, `max_auth_age`, `source_cidr`, `time_window`, `account_state` (the account is
-outside its validity window, or the session has ended) and `invalid_policy` (the policy has a value that the server
-can't read; such a policy denies everything it applies to).
+outside its validity window, or the session or API token used to sign in has ended) and `invalid_policy` (the policy has
+a value that the server can't read; such a policy denies everything it applies to).
 
 ### Report-only
 
