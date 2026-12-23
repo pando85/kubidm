@@ -108,11 +108,11 @@ The freeze is reviewed when upstream cuts its 1.13 branch, about 2027-01-25 (1.1
 
 Queued after access reviews (no longer frozen):
 
-| Item                                                                                           | Status | PR     |
-| ---------------------------------------------------------------------------------------------- | ------ | ------ |
-| Sign-in policy re-evaluation at refresh and at the token endpoint, with no token format change | ✅     | PRLINK |
-| `acr` and `amr` on ID tokens only                                                              | ⏳     |        |
-| Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |        |
+| Item                                                                                           | Status | PR                                                 |
+| ---------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
+| Sign-in policy re-evaluation at refresh and at the token endpoint, with no token format change | ✅     | [#745](https://github.com/pando85/kubidm/pull/745) |
+| `acr` and `amr` on ID tokens only                                                              | ⏳     |                                                    |
+| Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |                                                    |
 
 Still frozen:
 
