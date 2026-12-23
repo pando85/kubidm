@@ -68,8 +68,8 @@ struct SessionContext {
 #[derive(Clone)]
 pub enum ReauthPurpose {
     ProfileSettings,
-    // Kubidm: see `requests.rs`.
-    Decision,
+    // Kubidm: what the decision is on, see `requests.rs`.
+    Decision(&'static str),
     OAuth2 { client_name: String },
 }
 

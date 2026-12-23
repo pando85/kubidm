@@ -301,14 +301,14 @@ pub(super) enum Rows {
 
 /// The pages of a list, below it.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Pager {
-    pub(super) first: usize,
-    pub(super) last: usize,
-    pub(super) total: usize,
-    pub(super) page: usize,
-    pub(super) pages: usize,
-    pub(super) previous: Option<String>,
-    pub(super) next: Option<String>,
+pub(in crate::https::views) struct Pager {
+    pub(in crate::https::views) first: usize,
+    pub(in crate::https::views) last: usize,
+    pub(in crate::https::views) total: usize,
+    pub(in crate::https::views) page: usize,
+    pub(in crate::https::views) pages: usize,
+    pub(in crate::https::views) previous: Option<String>,
+    pub(in crate::https::views) next: Option<String>,
 }
 
 impl Pager {

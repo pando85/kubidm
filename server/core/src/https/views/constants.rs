@@ -26,6 +26,8 @@ pub(crate) enum Urls {
     Signup,
     Admin,
     Decisions,
+    // Kubidm: the access reviews, next to the access requests.
+    Reviews,
     Logout,
 }
 
@@ -47,6 +49,7 @@ impl AsRef<str> for Urls {
             Self::Signup => "/ui/signup",
             Self::Admin => "/ui/admin/persons",
             Self::Decisions => "/ui/decisions",
+            Self::Reviews => "/ui/decisions/reviews",
             Self::Logout => "/ui/logout",
         }
     }

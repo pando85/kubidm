@@ -1,5 +1,12 @@
 (% macro entry(page, href) %)<li><a href="(( href ))"(% if let Some(current) = navbar_ctx.current_page(page) %) aria-current="(( current ))"(% endif %)>(% endmacro %)
 (% match navbar_ctx.page.section() %)
+(% when crate::https::views::navbar::Section::Decisions %)
+<nav aria-label="Section">
+	<ul class="k-side">
+		(% call entry(crate::https::views::navbar::Page::Decisions, Urls::Decisions) %)(% endcall %)(% include "kit/icons/inbox.html" %)Requests(% if navbar_ctx.decisions > navbar_ctx.reviews %) <span class="k-count">(( navbar_ctx.decisions - navbar_ctx.reviews ))</span>(% endif %)</a></li>
+		(% call entry(crate::https::views::navbar::Page::Reviews, Urls::Reviews) %)(% endcall %)(% include "kit/icons/review.html" %)Reviews(% if navbar_ctx.reviews > 0 %) <span class="k-count">(( navbar_ctx.reviews ))</span>(% endif %)</a></li>
+	</ul>
+</nav>
 (% when crate::https::views::navbar::Section::Account %)
 <nav aria-label="Section">
 	<ul class="k-side">

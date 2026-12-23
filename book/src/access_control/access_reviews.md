@@ -53,8 +53,7 @@ member manages. Another review administrator must do it.
 Every occurrence of a review is a _run_. When it starts, it records the direct members of the group at that time. Kubidm
 does not notify reviewers yet: tell them when a run starts.
 
-In the web interface, **Decisions** appears in the navigation while a run waits for you, and lists it. Deciding needs
-the command line tool.
+Decide with the command line tool, or [in the web interface](#in-the-web-interface).
 
 ```bash
 kubidm access-review run list
@@ -86,6 +85,23 @@ A run shows each member for what it is:
 - a member **by rule** of a dynamic group can not be removed: change the rule. The same goes for the members of a group
   that is synchronised from another directory: remove them there;
 - **also through** names the nested groups that make someone a member as well as the direct membership.
+
+### In the Web Interface
+
+**Decisions** appears in the navigation while a request or a run waits for you. **Reviews** below it,
+`/ui/decisions/reviews`, lists the open runs that you may read and the newest 20 that are over.
+
+- Open a run, choose **Keep** or **Remove** for as many members as you like, and save them together. Either all of them
+  are recorded, or none. Nothing is recorded before you save. With more than 50 members there are several pages: save
+  before you go to the next one.
+- To decide, you confirm first that it is you, unless your session is still privileged. You come back to the same run.
+- With **Remove** you can say why. The reason is limited to 250 characters there, and every reviewer can read it. Hidden
+  characters in a reason, such as those that reverse the direction of text, appear as `�`.
+- If another reviewer decided on one of these members after you opened the page, nothing is saved. The page shows their
+  decision, and keeps your other choices for you to save again. This check is only in the web interface. With the
+  command line tool, the last decision counts whether you saw the one before or not.
+- Leaving a decision of another reviewer as it is does not make it yours.
+- Defining, deleting and cancelling reviews needs the command line tool.
 
 ## When a Run Closes
 

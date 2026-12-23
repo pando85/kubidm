@@ -1,17 +1,23 @@
 //! Kubidm: what waits for a decision of the signed in person, and the access requests that they may
-//! see. Decisions are made with `handle_approval_request_decision`, as in the API.
+//! see. Decisions are made with `handle_approval_request_decision`, as in the API. The same goes for
+//! access reviews: `access_review_save` decides with the function of the API.
 
-use super::QueryServerReadV1;
+use super::{QueryServerReadV1, QueryServerWriteV1};
 use kubidm_proto::{internal::OperationError, v1::AccessReviewRunSummary};
 use kubidmd_lib::{
     idm::server::IdmServerTransaction,
     prelude::*,
-    server::approval::{ApprovalRequestSummary, ApprovalRequestView},
+    server::{
+        access_review::{
+            AccessReviewChoice, AccessReviewRunRow, AccessReviewRunView, AccessReviewSaved,
+        },
+        approval::{ApprovalRequestSummary, ApprovalRequestView},
+    },
 };
 use std::time::Duration;
 use time::OffsetDateTime;
 
-/// How many requests of a kind the list goes back.
+/// How many requests of a kind, or reviews that are over, a list goes back.
 pub(crate) const HISTORY: usize = 20;
 
 /// The open access requests and access reviews that somebody can decide on.
@@ -97,5 +103,54 @@ impl QueryServerReadV1 {
             qs.approval_request_view(ident, request, ct)
         })
         .await
+    }
+
+    /// What waits, the reviews that are not over, and the newest others.
+    #[instrument(level = "debug", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_all_reviews(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+    ) -> Result<(OpenDecisions, Vec<AccessReviewRunRow>), OperationError> {
+        self.read_decisions(client_auth_info, |qs, ident, ct| {
+            qs.access_review_run_history(ident, HISTORY, ct)
+        })
+        .await
+    }
+
+    /// What waits, and one review.
+    #[instrument(level = "debug", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_access_review(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        run: Uuid,
+        eventid: Uuid,
+    ) -> Result<(OpenDecisions, AccessReviewRunView), OperationError> {
+        self.read_decisions(client_auth_info, |qs, ident, ct| {
+            qs.access_review_run_view(ident, run, ct)
+        })
+        .await
+    }
+}
+
+impl QueryServerWriteV1 {
+    /// Record what a reviewer chose on the page of a review. All of it, or nothing.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_access_review_save(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        run: Uuid,
+        choices: &[AccessReviewChoice],
+        eventid: Uuid,
+    ) -> Result<AccessReviewSaved, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let saved = idms_prox_write
+            .qs_write
+            .access_review_save(&ident, run, choices)?;
+        idms_prox_write.commit().map(|()| saved)
     }
 }

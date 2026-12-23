@@ -7,6 +7,7 @@ use super::{
     errors::HtmxError,
     navbar::{NavbarCtx, Page},
     requests::{Lists, RequestRow},
+    reviews,
 };
 use crate::{
     actors::decisions::OpenDecisions,
@@ -38,11 +39,11 @@ struct DecisionsView {
     history: Lists,
 }
 
-/// An access review. It is decided with the command line tool.
+/// An access review that waits. `reviews.rs` has the others.
 struct ReviewRow {
+    href: String,
     what: String,
     detail: String,
-    command: String,
     left: String,
 }
 
@@ -78,9 +79,9 @@ impl ReviewRow {
     fn new(run: &AccessReviewRunSummary, now: OffsetDateTime) -> Self {
         let group = run.group.spn.as_deref().map_or("a group", short);
         ReviewRow {
+            href: reviews::path(run.uuid),
             what: format!("Review who stays in {group}"),
             detail: format!("{} of {} are decided", run.decided_count, run.member_count),
-            command: format!("kubidm access-review run get {}", run.uuid),
             left: time_left(now, run.deadline),
         }
     }
@@ -125,7 +126,7 @@ async fn render(
         .await
         .map_err(|op_err| HtmxError::new(kopid, op_err, domain_info.clone()))?;
     let navbar_ctx =
-        NavbarCtx::with_decisions(client_auth_info, domain_info, Page::Decisions, open.count());
+        NavbarCtx::with_decisions(client_auth_info, domain_info, Page::Decisions, Some(&open));
     Ok(DecisionsView::new(navbar_ctx, news, &open, &history).into_response())
 }
 
@@ -226,7 +227,7 @@ mod tests {
             "Review who stays in vpn_users",
             "9 of 14 are decided",
             "6 days left",
-            "kubidm access-review run get 0000",
+            r#"href="/ui/decisions/review/00000000-0000-0000-0000-000000000000""#,
         ] {
             assert!(html.contains(text), "{text}");
         }

@@ -1306,6 +1306,25 @@ img.k-app-icon {
   z-index: 1;
 }
 
+/* Why somebody is removed: only asked with a new Remove */
+.k-why {
+  display: none;
+  max-width: 22.5rem;
+  margin-top: 0.5rem;
+  padding-left: 2.5rem;
+}
+tr:has(.k-pick:not([data-saved="remove"]) input[value="remove"]:checked)
+  .k-why {
+  display: block;
+}
+.k-status > * + * {
+  margin-top: 0.25rem;
+}
+.k-status > .k-warn {
+  display: flex;
+  gap: 0.375rem;
+}
+
 .k-savebar {
   position: sticky;
   bottom: 1rem;

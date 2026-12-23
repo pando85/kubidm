@@ -35,13 +35,13 @@
 	(% endif %)
 	(% if !reviews.is_empty() %)
 	<section>
-		<div class="k-head"><div><h2>Access reviews</h2><p>Use the command line tool to look at them and to decide.</p></div></div>
+		<div class="k-head"><div><h2>Access reviews</h2><p>You are asked who should still be in these groups.</p></div></div>
 		<div class="k-card">
 			<ul class="k-rows">
 				(% for row in reviews %)
-				<li>
-					(% include "kit/icons/review.html" %)
-					<div class="k-grow"><b>(( row.what ))</b><small>(( row.detail ))</small><small class="k-mono">(( row.command ))</small></div>
+				<li class="k-link-row">
+					<span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span>
+					<div class="k-grow"><a class="k-cover" href="(( row.href ))">(( row.what ))</a><small>(( row.detail ))</small></div>
 					<span class="k-state wait">(% include "kit/icons/clock.html" %)(( row.left ))</span>
 				</li>
 				(% endfor %)

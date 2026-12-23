@@ -2,7 +2,7 @@
 (% match reauth.purpose %)
 (% when crate::https::views::login::ReauthPurpose::ProfileSettings %)
 <li><a href="(( Urls::Profile ))">Go back without changes</a></li>
-(% when crate::https::views::login::ReauthPurpose::Decision %)
+(% when crate::https::views::login::ReauthPurpose::Decision with (_) %)
 <li><a href="(( Urls::Decisions ))">Go back to the decisions</a></li>
 (% when crate::https::views::login::ReauthPurpose::OAuth2 with { client_name: _ } %)
 <li><a href="(( Urls::Apps ))">Go to my apps</a></li>

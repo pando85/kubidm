@@ -1,0 +1,122 @@
+(% extends "base_htmx_with_nav.html" %)
+(% block title %)Access review(% endblock %)
+(% block head %)
+<script
+	src="/pkg/review.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% endblock %)
+
+/* A plain form for the members on this page. Each one is sent with what is shown about it, see
+   `access_review_save`. review.js only says what is not saved yet. */
+(% block main %)
+<main id="main" class="k-stack">
+	<div class="k-bar">
+		<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="(( Urls::Reviews ))">Access reviews</a></li><li class="breadcrumb-item active" aria-current="page">(( group ))</li></ol></nav>
+	</div>
+
+	(% if let Some(message) = message %)
+	<div class="k-note (( message.class ))" role="(% if message.class == "bad" %)alert(% else %)status(% endif %)" tabindex="-1" autofocus>
+		(% if message.class == "ok" %)(% include "kit/icons/check.html" %)(% else if message.class == "bad" %)(% include "kit/icons/alert.html" %)(% else %)(% include "kit/icons/info.html" %)(% endif %)
+		<div class="k-min0">
+			(% for line in message.lines %)<p>(( line ))</p>(% endfor %)
+			(% if is_unconfirmed %)<p><a href="(( path ))/confirm" target="_blank" rel="noopener">Confirm in a new tab</a></p>(% endif %)
+		</div>
+	</div>
+	(% endif %)
+	<div class="k-note">(% include "kit/icons/info.html" %)<div class="k-min0"><p>(( rule ))</p></div></div>
+
+	(% match way %)
+	(% when Way::Confirm %)
+	(% if !is_unconfirmed %)
+	<section class="k-card k-pad">
+		<h2>Your decisions</h2>
+		<p class="mt-2">To decide, confirm first that it is you. You come back to this page, and nothing is decided until you save.</p>
+		<a class="btn btn-primary" href="(( path ))/confirm">Confirm that it is you</a>
+	</section>
+	(% endif %)
+	(% when Way::ReadOnly %)
+	<section class="k-card k-pad">
+		<h2>Your decisions</h2>
+		<p class="mt-2 mb-0">You can only read in this session. If you need to decide, ask your administrator.</p>
+	</section>
+	(% when _ %)
+	(% endmatch %)
+
+	<form method="post" action="(( path ))" class="k-stack" id="review" autocomplete="off">
+		<input type="hidden" name="show" value="(( show ))">
+		<input type="hidden" name="page" value="(( page ))">
+		<div class="k-card">
+			<div class="k-tablehead"><nav class="k-filter" aria-label="Show">
+				(% for tab in tabs %)
+				<a href="(( tab.href ))"(% if tab.is_current %) aria-current="true"(% endif %)>(( tab.words )) <span class="k-num">(( tab.number ))</span></a>
+				(% endfor %)
+			</nav></div>
+			(% if rows.is_empty() %)
+			<div class="k-empty">
+				(% include "kit/icons/group.html" %)
+				<h2>Nobody is in this list</h2>
+			</div>
+			(% else %)
+			<table class="table k-table-stack">
+				<caption class="visually-hidden">Members of (( group ))</caption>
+				<thead><tr><th scope="col">Member</th><th scope="col">Status</th><th scope="col" class="text-end">Decision</th></tr></thead>
+				<tbody>
+					(% for row in rows %)
+					<tr>
+						<td>
+							<div class="k-who">
+								(% if row.is_group %)<span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span>(% else %)<span class="k-face" aria-hidden="true">(% if let Some(initials) = row.initials %)(( initials ))(% else %)(% include "kit/icons/person.html" %)(% endif %)</span>(% endif %)
+								<div class="k-min0"><b>(( row.name ))</b>(% if let Some(kind) = row.kind %)<small>(( kind ))</small>(% endif %)</div>
+							</div>
+							(% match row.pick %)
+							(% when Pick::Choice with (choice) %)
+							<div class="k-why">
+								<label class="visually-hidden" for="why-(( row.id ))">Why remove (( row.name ))? (optional)</label>
+								<input class="form-control form-control-sm" id="why-(( row.id ))" name="why.(( row.id ))" value="(( choice.reason ))" placeholder="Why? (optional)" maxlength="250">
+							</div>
+							(% when Pick::Fixed with (_) %)
+							(% endmatch %)
+						</td>
+						<td class="k-small k-status">
+							(% match row.pick %)
+							(% when Pick::Choice with (choice) %)
+							<div data-unsaved(% if !choice.is_unsaved %) hidden(% endif %)><span class="k-state wait">(% include "kit/icons/clock.html" %)Not saved yet</span></div>
+							(% when Pick::Fixed with (_) %)
+							(% endmatch %)
+							(% if let Some(label) = row.ends %)<div>(% include "kit/state.html" %)</div>(% endif %)
+							(% for line in row.lines %)<div class="k-muted">(( line ))</div>(% endfor %)
+							(% if let Some((title, reason)) = row.quote %)<div class="k-quote" dir="auto" tabindex="0" role="group" aria-label="(( title ))">(( reason ))</div>(% endif %)
+							(% if let Some(warning) = row.warning %)<small class="k-warn">(% include "kit/icons/alert.html" %)<span>(( warning ))</span></small>(% endif %)
+						</td>
+						<td class="k-act">
+							(% match row.pick %)
+							(% when Pick::Choice with (choice) %)
+							<input type="hidden" name="seen.(( row.id ))" value="(( choice.seen ))">
+							<fieldset class="k-pick" data-saved="(( choice.saved ))">
+								<legend class="visually-hidden">(( row.name ))</legend>
+								<input type="radio" name="do.(( row.id ))" id="keep-(( row.id ))" value="keep"(% if choice.keep %) checked(% endif %)><label for="keep-(( row.id ))">(% include "kit/icons/check.html" %)Keep</label>
+								<input type="radio" name="do.(( row.id ))" id="remove-(( row.id ))" value="remove"(% if choice.remove %) checked(% endif %)><label class="is-remove" for="remove-(( row.id ))">(% include "kit/icons/x.html" %)Remove</label>
+							</fieldset>
+							(% when Pick::Fixed with (label) %)
+							(% include "kit/state.html" %)
+							(% endmatch %)
+						</td>
+					</tr>
+					(% endfor %)
+				</tbody>
+			</table>
+			(% endif %)
+			(% if let Some(pager) = &pager %)(% include "kit/pager.html" %)(% endif %)
+		</div>
+		(% if has_choices %)
+		<div class="k-savebar">
+			<span role="status" id="review-unsaved">Nothing is decided until you save.</span>
+			<div class="k-actions">
+				<button class="btn btn-secondary btn-sm" type="reset">Undo</button>
+				<button class="btn btn-primary btn-sm" type="submit">Save decisions</button>
+			</div>
+		</div>
+		(% endif %)
+	</form>
+</main>
+(% endblock %)

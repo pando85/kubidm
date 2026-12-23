@@ -12,6 +12,8 @@ use webauthn_authenticator_rs::AuthenticatorBackend;
 use webauthn_rs::prelude::{AttestationCaListBuilder, Url};
 use webauthn_rs::WebauthnBuilder;
 
+mod view;
+
 const WEEK: Duration = Duration::from_secs(7 * 86400);
 
 /// The entries most tests use. `boss` is a review administrator who may also change groups,
