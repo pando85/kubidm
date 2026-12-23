@@ -153,10 +153,7 @@
   pointer-events: auto;
 }
 /* the card that it sits on */
-.k-card.has-crab {
-  position: relative;
-}
-.k-note.has-crab {
+:is(.k-card, .k-note).has-crab {
   position: relative;
 }
 .crab-mate.is-on {

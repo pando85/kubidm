@@ -3,11 +3,8 @@
 // clock, the dice and the memory come from outside, so tests can run it without a browser.
 
 export const ENTRANCES = Object.freeze({
-    // It looks over the edge of the card that it explains.
     peek: ["claws-right", "claws-left", "one-eye-right", "one-eye-left", "eyes-right", "eyes-left", "edge"],
-    // It jumps up where something happened.
     pop: ["leap", "close", "flip", "hops", "arc"],
-    // It walks in, for a change of scene.
     walk: ["brisk-right", "brisk-left", "look-right", "look-left", "tiptoe-right", "tiptoe-left"],
 });
 export const LANDINGS = Object.freeze(["plain", "wobble", "deep"]);
@@ -43,7 +40,7 @@ export class Director {
         try {
             kept = JSON.parse(this.storage.getItem(this.key));
         } catch {
-            // Nothing is kept, or it can't be read.
+            // Not allowed, or not readable.
         }
         kept = isRecord(kept) ? kept : {};
         const bags = {};
@@ -68,11 +65,10 @@ export class Director {
         try {
             this.storage.setItem(this.key, JSON.stringify(this.memory));
         } catch {
-            // Then it only remembers while the page is open.
+            // Not allowed.
         }
     }
 
-    /** A page was opened. */
     arrive() {
         const { memory } = this;
         const now = this.now();
@@ -142,9 +138,8 @@ export class Director {
     }
 
     /** The more often somebody has seen a message, the smaller the entrance. */
-    amount(tip, again = false) {
-        const times = (this.memory.seen[tip] || 0) - (again ? 1 : 0);
-        return ["full", "full", "short", "title"][times] || "corner";
+    amount(tip) {
+        return ["full", "full", "short", "title"][this.memory.seen[tip] || 0] || "corner";
     }
 
     /** It could not come, so the message only waits. That counts as seen too. */
@@ -158,10 +153,9 @@ export class Director {
      * there and says whether that is free.
      *
      * `why`: explain, happened, scene or warning. `task`: somebody is in the middle of something.
-     * `calls`: how many short calls there are. `again`: the same arrival, asked once more with less
-     * strict places, so it does not count twice.
+     * `calls`: how many short calls there are.
      */
-    choose({ tip, why, task = false, cheer = false, calls = 0, again = false }, fits) {
+    choose({ tip, why, task = false, cheer = false, calls = 0 }, fits) {
         // When it is serious it is always the same: the first of these that has room, and it only fades in.
         if (why === "warning") {
             const entrance = ["peek", "pop"].find((name) => fits(name, ENTRANCES[name][0]));
@@ -169,8 +163,8 @@ export class Director {
                 ? { entrance, variation: ENTRANCES[entrance][0], amount: "full", rare: "", serious: true }
                 : null;
         }
-        const amount = this.amount(tip, again);
-        if (!again) this.noticed(tip);
+        const amount = this.amount(tip);
+        this.noticed(tip);
         const order = ORDER[why] || ORDER.explain;
         if (amount === "title" || amount === "corner") return { entrance: order[0], amount, rare: "" };
 

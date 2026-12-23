@@ -166,15 +166,15 @@ moments! {
     /// One passkey.
     SecondPasskey "second-passkey" "guide"
         "A spare key is a good idea"
-        "You have one passkey. With a second one on another device, you can still sign in if you lose the first. A phone and a computer make a good pair."
+        "With a passkey on a second device, you can still sign in if you lose the first. A phone and a computer make a good pair."
     /// There are backup codes, and nothing above applies.
     BackupCodes "backup-codes" "guide"
         "What are backup codes?"
         "They get you in when you don't have your phone. Type one in place of the code from the app. Each works only once, so keep them somewhere safe, but not on your phone."
     /// Nothing above applies.
     WaysIn "ways-in" "idle"
-        "This is how you get in"
-        "The list shows everything you can sign in with. Remove what you no longer use. It's good to have two ways, in case you lose one."
+        "How you sign in"
+        "The list shows what you can change here. Remove what you no longer use. It's good to have two ways, in case you lose one."
 
     // The steps of the credentials ---------------------------------------------------------------
     AddPasskey "add-passkey" "guide"
@@ -332,7 +332,7 @@ impl Moment {
                 false,
                 ADD_PASSKEY,
                 "",
-                "You have one passkey. With a second one on another device, you can still sign in if you lose the first.",
+                "With a passkey on a second device, you can still sign in if you lose the first.",
             ),
             Moment::BackupCodes => (
                 Explain,
@@ -346,19 +346,20 @@ impl Moment {
                 false,
                 "",
                 PASSKEYS,
-                "The list shows everything you can sign in with. Remove what you no longer use.",
+                "The list shows what you can change here. Remove what you no longer use.",
             ),
+            // Once there is a passkey, this button is gone, and the message with it.
             Moment::AddPasskey => (
                 Scene,
                 true,
-                "#passkeyNamingSafariBtn, #passkeyNamingSubmitBtn",
+                "#passkeyNamingSafariBtn",
                 "",
                 "It may ask for a PIN, a fingerprint or your face. This site never gets them.",
             ),
             Moment::AddApprovedPasskey => (
                 Scene,
                 true,
-                "#passkeyNamingSafariBtn, #passkeyNamingSubmitBtn",
+                "#passkeyNamingSafariBtn",
                 "",
                 "Often that's a security key, a small stick that you plug in. Not sure? Ask your administrator.",
             ),
@@ -484,7 +485,7 @@ impl Moment {
             ))),
             Moment::BackupCodes | Moment::WaysIn => Some(Some((
                 SAVED,
-                "They count from now on. The list shows everything you can sign in with.",
+                "They count from now on. The list shows what you can change here.",
             ))),
             Moment::ProfileEdit | Moment::ProfileLocked => Some(Some((
                 SAVED,
@@ -549,6 +550,28 @@ mod tests {
         }
         for call in CALLS {
             assert!(call.len() <= 16 && call.ends_with('!'), "{call}");
+        }
+    }
+
+    /// What the person may not change is not on the page. So a message never says how many there are,
+    /// or that the list is complete.
+    #[test]
+    fn it_does_not_claim_to_know_everything() {
+        for moment in Moment::ALL {
+            let Text { title, message, .. } = moment.text();
+            let (visit, after) = (moment.visit(false), moment.visit(true));
+            for words in [title, message, visit.short, after.title, after.short] {
+                let words = words.to_lowercase();
+                for claim in [
+                    "everything you can",
+                    "all your",
+                    "you have one",
+                    "you have no",
+                    "only way",
+                ] {
+                    assert!(!words.contains(claim), "{moment:?}: {words}");
+                }
+            }
         }
     }
 

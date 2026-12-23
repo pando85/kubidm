@@ -32,6 +32,11 @@ for (const size of ["phone", "desktop"]) {
             await open(page, "/ui/profile");
             await settled(page);
             await picture("profile");
+            await page.locator("#persondisplayname").fill("Nadia Okafor-Lindqvist");
+            await page.getByRole("button", { name: "Save profile" }).click();
+            await expect(page.locator("#guide-tip")).toHaveAttribute("data-guide-action", "profile-review");
+            await settled(page, /^(talking|waiting)$/);
+            await picture("review");
             await open(page, CREDENTIALS);
             await settled(page);
             await picture("credentials");

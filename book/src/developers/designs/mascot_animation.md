@@ -77,10 +77,11 @@ The situation chooses the entrance. If there is no free place for it, the next o
 ## What the browser remembers
 
 Which entrances came last, how often each message was seen, and whether the crab was sent away. This is in the local
-storage of the browser, under a key made from a hash of the account's id, so there is no name in it. Without that
-storage it only remembers while the page is open. Behind a reset link it is the same, because the next link in that
-browser can be for somebody else. The server stores nothing new: the choice to turn the tips off is on the account as
-before.
+storage of the browser, under a key made from a hash of the account's id. So there is no name in it, but it is no secret
+either: whoever knows the id of an account and can look into the browser can find out that the account was used there.
+The hash has no key, because the server has none that all replicas share and that fits. Without that storage it only
+remembers while the page is open. Behind a reset link it is the same, because the next link in that browser can be for
+somebody else. The server stores nothing new: the choice to turn the tips off is on the account as before.
 
 ## Settings
 

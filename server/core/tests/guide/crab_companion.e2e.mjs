@@ -1,5 +1,6 @@
 import {
     SIZES,
+    answerPrompt,
     button,
     does,
     inline,
@@ -47,18 +48,131 @@ test("In a step it stands on its card, and not on the way back", async ({ page, 
     for (const size of ["landscape", "desktop", "wide", "huge"]) {
         await page.setViewportSize(SIZES[size]);
         for (const [name, field, moment] of [
-            ["Add passkey", "#passkeyNamingSafariBtn, #passkeyNamingSubmitBtn", "add-passkey"],
+            ["Add passkey", "#passkeyNamingSafariBtn", "add-passkey"],
             ["Set UNIX password", "#new-password", "unix-password"],
         ]) {
             await open(page, CREDENTIALS, { seen: { "first-passkey": 9 } });
             await settled(page);
             await page.getByRole("button", { name, exact: true }).first().click();
-            await ready(page.locator(field).first());
+            await ready(page.locator(field));
+            if (moment === "add-passkey") await answerPrompt(page, false);
             await expect(inline(page)).toHaveAttribute("data-guide-action", moment);
             await settled(page, /^(talking|waiting)$/);
             await rules(page, `${name} on ${size}`);
         }
     }
+});
+
+test("The step for a passkey goes on without it", async ({ page, request, browserName }) => {
+    test.setTimeout(300_000);
+    await visitor(page, request, browserName, "passkey");
+    const label = page.locator("#passkey-label");
+    for (const size of ["phone", "small", "desktop"]) {
+        await page.setViewportSize(SIZES[size]);
+        for (const isCancelledFirst of [true, false]) {
+            await open(page, CREDENTIALS, { seen: { "first-passkey": 9 } });
+            await settled(page);
+            await page.getByRole("button", { name: "Add passkey", exact: true }).click();
+            await ready(page.locator("#passkeyNamingSafariBtn"));
+            // The window of the browser is open. Longer than somebody hesitates, and it still stays away.
+            await page.waitForTimeout(5500);
+            await expect(mate(page), size).toHaveCount(0);
+            await expect(page.locator(".crab-label"), size).toBeHidden();
+            if (isCancelledFirst) {
+                await answerPrompt(page, false);
+                await expect(page.locator("#passkeyNamingSafariBtn")).toBeFocused();
+                await settled(page, /^(talking|waiting)$/);
+                await rules(page, `cancelled, ${size}`);
+                await page.keyboard.press("Enter");
+                await expect(page.locator("#passkey-state [data-on=waiting]")).toBeVisible();
+            }
+            await answerPrompt(page, true);
+            await expect(label).toBeFocused();
+            await expect(mate(page), size).toHaveCount(0);
+            await rules(page, `created, ${size}`);
+            await page.waitForTimeout(5500);
+            await expect(mate(page), size).toHaveCount(0);
+            await expect(label).toBeFocused();
+            await rules(page, `created, and later, ${size}`);
+        }
+    }
+});
+
+test("What has to be checked stays in view", async ({ page, request, browserName }) => {
+    test.setTimeout(300_000);
+    await visitor(page, request, browserName, "review");
+    for (const size of ["phone", "small", "landscape", "desktop", "wide"]) {
+        await page.setViewportSize(SIZES[size]);
+        await open(page, "/ui/profile", { seen: { "profile-edit": 9 } });
+        await settled(page);
+        await page.locator("#persondisplayname").fill("Nadia Okafor-Lindqvist");
+        await page.getByRole("button", { name: "Save profile" }).click();
+        await expect(inline(page)).toHaveAttribute("data-guide-action", "profile-review");
+        const now = await settled(page, /^(talking|waiting)$/);
+        if (SIZES[size].width > 1100) expect.soft(now, size).toBe("talking");
+        await rules(page, `the review of the profile, ${size}`);
+    }
+});
+
+/** Runs in the page: what can be used and lies under the bubble. "focused": only if it has the focus. */
+const under = (what) => {
+    const bubble = document.querySelector(".crab-bubble");
+    if (!bubble || document.documentElement.dataset.crabDoes !== "talking") return [];
+    const b = bubble.getBoundingClientRect();
+    const covered = [...document.querySelectorAll("a, button:enabled, input:enabled, textarea:enabled")]
+        .filter((element) => !element.closest(".crab-mate, .crab-rest") && element.type !== "hidden")
+        .filter((element) => what !== "focused" || element === document.activeElement)
+        .filter((element) => {
+            const r = element.getBoundingClientRect();
+            return r.width && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top;
+        });
+    if (what === "focus") covered[0]?.focus();
+    return covered.map((element) => element.id || element.textContent.trim());
+};
+
+test("It never covers what has the focus", async ({ page, request, browserName }) => {
+    test.setTimeout(300_000);
+    await visitor(page, request, browserName, "focus");
+    for (const size of ["phone", "desktop"]) {
+        await page.setViewportSize(SIZES[size]);
+        for (const path of ["/ui/profile", CREDENTIALS]) {
+            await open(page, path);
+            expect.soft(await settled(page, /^(talking|waiting)$/), `${path} on ${size}`).toBe("talking");
+            if ((await page.evaluate(under, "focus")).length) {
+                await settled(page, /^resting$/);
+                await open(page, path);
+                await settled(page);
+            }
+            for (let at = 0; at < 30; at += 1) {
+                await page.keyboard.press("Tab");
+                await page.waitForTimeout(60);
+                expect(await page.evaluate(under, "focused"), `${path} on ${size}, ${at}`).toEqual([]);
+            }
+        }
+    }
+});
+
+test("The resting crab is not placed again while the page scrolls", async ({ page, request, browserName }) => {
+    await visitor(page, request, browserName, "scroll");
+    await page.setViewportSize({ width: 1920, height: 700 });
+    await open(page, CREDENTIALS, { seen: { "first-passkey": 9 } });
+    await settled(page, /^resting$/);
+    const result = await page.evaluate(async () => {
+        const pause = () => new Promise((done) => setTimeout(done, 80));
+        scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+        await pause();
+        let writes = 0;
+        const observer = new MutationObserver((list) => (writes += list.length));
+        const crab = document.querySelector(".crab-rest");
+        observer.observe(crab, { attributes: true });
+        for (const by of [-10, -10, -10, 10, 10, 10]) {
+            scrollBy({ top: by, behavior: "instant" });
+            await pause();
+        }
+        observer.disconnect();
+        return { writes, isFree: crab.classList.contains("is-free"), scrolled: scrollY > 100 };
+    });
+    expect(result).toEqual({ writes: 0, isFree: true, scrolled: true });
 });
 
 test("Got it, the small crab, Escape and a click beside it", async ({ page, request, browserName }) => {
@@ -201,6 +315,8 @@ test("Off, Undo, and on again in the profile", async ({ page, request, browserNa
     await expect(button(page, "Undo")).toBeFocused();
     await expect(page.locator("#persondisplayname")).toHaveValue("Nadia O.");
     await rules(page, "turned off");
+    // Longer than a double click.
+    await page.waitForTimeout(600);
     await page.keyboard.press("Enter");
     await settled(page, /^resting$/);
     await expect(toggle).toBeChecked();
@@ -230,6 +346,47 @@ test("Off, Undo, and on again in the profile", async ({ page, request, browserNa
     await expect(toggle).not.toBeChecked();
     await expect(mate(page)).toHaveCount(0);
     await expect(rest(page)).toBeHidden();
+});
+
+test("The second click of a double click does nothing", async ({ page, request, browserName }) => {
+    await visitor(page, request, browserName, "twice");
+    const toggle = page.getByRole("switch", { name: "Show tips" });
+    const OFF = "Don't show me tips again";
+    const middle = async (name) => {
+        const { x, y, width, height } = await button(page, name).boundingBox();
+        return [x + width / 2, y + height / 2];
+    };
+    await open(page, "/ui/profile");
+    expect(await settled(page)).toBe("talking");
+
+    // It says goodbye, and the other button can still be seen.
+    const off = await middle(OFF);
+    await button(page, "Got it").click();
+    await page.mouse.click(...off);
+    await settled(page, /^resting$/);
+    await page.waitForTimeout(1000);
+    await expect(toggle).toBeChecked();
+
+    // "Undo" comes to where the second click goes.
+    await rest(page).click();
+    await settled(page, /^talking$/);
+    const again = await middle(OFF);
+    await page.mouse.click(...again);
+    await page.waitForFunction(() => document.documentElement.dataset.crabDoes === "off");
+    await page.mouse.click(...again);
+    await page.waitForTimeout(1200);
+    await expect(toggle).not.toBeChecked();
+    await expect(mate(page)).toContainText("Tips are off.");
+
+    // And this one would turn them off again.
+    const undo = await middle("Undo");
+    await page.mouse.click(...undo);
+    await page.waitForFunction(() => document.querySelector("#tips-on").checked);
+    await page.mouse.click(...undo);
+    await page.waitForTimeout(1200);
+    await expect(toggle).toBeChecked();
+    await expect(mate(page)).toHaveCount(0);
+    await expect(rest(page)).toBeVisible();
 });
 
 test("htmx replaces the page around it", async ({ page, request, browserName }) => {
@@ -430,6 +587,7 @@ test("Behind a reset link nothing is remembered, and Undo works", async ({ page,
     expect(await other.evaluate(() => Object.keys(localStorage).filter((key) => /crab/.test(key)))).toEqual([]);
     await button(other, "Don't show me tips again").click();
     await expect(mate(other)).toContainText("Tips are off for reset links in this browser.");
+    await other.waitForTimeout(600);
     await button(other, "Undo").click();
     await settled(other, /^resting$/);
     await expect(rest(other)).toBeVisible();

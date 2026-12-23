@@ -39,7 +39,6 @@ export class Pauses {
     }
 }
 
-/** Everything that was set in motion since the last `halt`. */
 const moving = new Set();
 
 export function animate(element, frames, options) {
@@ -61,8 +60,8 @@ export function move(element, rows, options = {}) {
 }
 
 /**
- * Ends what moves in an element, but not the transitions between poses. The browser does not name the
- * animations of an element that htmx took off the page, and they would go on when it comes back.
+ * Not with getAnimations(): that leaves out what htmx took off the page, and it would go on when it
+ * comes back.
  */
 export function halt(element) {
     for (const animation of moving) {
@@ -79,7 +78,6 @@ const SIDES = [
 ];
 
 export class Crab {
-    /** `element`: the parts, from the template. */
     constructor(element) {
         this.element = element;
         this.stars = element.querySelectorAll(".star");
@@ -108,10 +106,7 @@ export class Crab {
         }
     }
 
-    /**
-     * Where the pupils go: -1 to 1. The picture already looks a little down and to the right, so there
-     * is less room there.
-     */
+    /** -1 to 1. The picture already looks a little down and to the right, so there is less room there. */
     look(x = 0, y = 0) {
         const across = x < 0 ? x * 5 : x;
         const down = y < 0 ? y * 4.5 : y;
@@ -151,7 +146,6 @@ export class Crab {
         }
     }
 
-    /** It is surprised. */
     raiseBrows() {
         for (const [side] of SIDES) {
             move(this.part(`brow-${side}`), [
@@ -226,7 +220,6 @@ export class Crab {
         ]);
     }
 
-    /** Limbs in the air, for `ms`. */
     air(ms, strength = 1) {
         for (const [name, degrees] of [
             ["leg-l1", 11],
@@ -272,7 +265,6 @@ export class Crab {
         );
     }
 
-    /** One hop of a cheer. */
     async hop(jumper, height, full, turn = false) {
         const ms = 200 + height * 5;
         const [here, there] = turn ? ["scaleX(1)", "scaleX(-1)"] : ["", ""];
@@ -364,7 +356,6 @@ export class Crab {
         this.face();
     }
 
-    /** Lands on two legs, then on the others. */
     async wobble() {
         this.land(0.8);
         move(this.part("all"), [

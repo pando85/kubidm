@@ -98,7 +98,10 @@ pub(crate) struct CrabView {
 
 impl CrabView {
     fn new(account: Option<Uuid>) -> Self {
-        // What is kept in the browser must not tell whose it is.
+        // Only so that what is kept in the browser does not name the account. It is no secret: whoever
+        // knows the ID of an account and can look into this browser can find out that it was used here.
+        // The server has no key that all replicas share for this, and the memory should not get lost
+        // when another one answers.
         let key = account.map(|account| {
             let hash = Sha256::new_with_prefix(b"kubidm-guide-crab")
                 .chain_update(account.as_bytes())

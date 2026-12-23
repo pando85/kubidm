@@ -110,13 +110,12 @@ test("it gets quieter with each time that a message was seen, and new ones start
     assert.equal(one.choose({ tip: "new", why: "explain" }, anywhere).amount, "full");
 });
 
-test("to ask again for the same arrival does not count twice", () => {
+test("a message that found no place counts as seen", () => {
     const one = director();
     assert.equal(
         one.choose({ tip: "tip", why: "scene" }, () => false),
         null,
     );
-    assert.equal(one.choose({ tip: "tip", why: "scene", again: true }, anywhere).amount, "full");
     assert.equal(one.memory.seen.tip, 1);
 });
 

@@ -1,15 +1,24 @@
 // The crab that moves about on the pages of "My account" and says the message of the page in a bubble.
-//
-// The server writes the message into the page as before, with what the crab needs to know about it (see
-// views/guide_texts.rs). This reads it from there, so there are no words in here. guide_crab.js starts
-// it, and shows the message in the page if anything of this does not load.
+// The server writes the message into the page (see views/guide_texts.rs), and guide_crab.js starts this.
 //
 // The director decides which entrance, Place where it stands, and Crab moves. htmx replaces parts of
 // the page at any time: `sync` looks again what the page says after each of its answers.
+// More in book/src/developers/designs/mascot_animation.md.
 
 import { Director, ORDER } from "./guide_crab_director.mjs";
 import { Crab, DOWN, Pauses, SOFT, UP, animate, clamp, halt, lessMotion, move } from "./guide_crab_figure.mjs";
-import { ANYWAY, FIELDS, IF_FREE, Place, box, inView, isPhone, isShown, pageWidth } from "./guide_crab_place.mjs";
+import {
+    ANYWAY,
+    CONTROLS,
+    FIELDS,
+    IF_FREE,
+    Place,
+    box,
+    inView,
+    isPhone,
+    isShown,
+    pageWidth,
+} from "./guide_crab_place.mjs";
 
 const PREFIX = "kubidm-guide-crab.";
 const LOADING_LIMIT = 4000;
@@ -48,6 +57,7 @@ class Companion {
         this.stand = find("stand");
         this.fly = find("fly");
         this.hold = find("grip");
+        this.actions = find("does");
         this.rest = find("rest");
         this.seat = find("seat");
         this.label = find("label");
@@ -74,9 +84,7 @@ class Companion {
         // Behind a reset link there is no key: the next one can be for somebody else.
         const { crabKey } = template.dataset;
         this.director = new Director({ key: PREFIX + crabKey, storage: crabKey ? storage() : null });
-        /** What it is doing now, step by step. Anything new calls this off. */
         this.pauses = new Pauses();
-        /** When it will come. */
         this.arrival = new Pauses();
         this.plan = null;
         this.tip = null;
@@ -87,6 +95,7 @@ class Companion {
         this.isOff = false;
         /** "off" or "on", while the server is asked. */
         this.asking = "";
+        this.offAt = 0;
         this.seen = new Set();
         this.typedAt = 0;
         this.scrolledAt = 0;
@@ -103,18 +112,17 @@ class Companion {
         this.sync();
     }
 
-    /** What it is doing, for the tests. */
     status(what) {
         root.dataset.crabDoes = what;
     }
 
-    // The page -------------------------------------------------------------------------------------
-
-    /** Its elements stand at the end of the content, also after htmx has replaced that. */
     goHome() {
         const main = document.querySelector("main");
         if (!main) return false;
-        if (this.live.parentNode !== main) main.append(this.rest, this.live);
+        if (this.live.parentNode !== main) {
+            main.append(this.rest, this.live);
+            this.place.spot = "";
+        }
         if (main !== this.main) {
             this.main = main;
             this.resizing?.disconnect();
@@ -124,7 +132,6 @@ class Companion {
         return true;
     }
 
-    /** What the page says now. */
     read() {
         const element = document.querySelector("#guide-tip[data-crab-why]");
         if (!element) return null;
@@ -143,7 +150,6 @@ class Companion {
         };
     }
 
-    /** After every change of the page. */
     sync() {
         if (!this.goHome()) {
             this.leaveNow();
@@ -228,8 +234,6 @@ class Companion {
         this.place.near = find(tip.near);
     }
 
-    // When it comes ---------------------------------------------------------------------------------
-
     announce(tip) {
         if (this.seen.has(tip.id) && !tip.isCheer) return;
         if (tip.isTask && tip.why === "scene") this.later(tip, HESITATION, true);
@@ -264,11 +268,19 @@ class Companion {
     isBusy() {
         const field = document.activeElement?.matches(FIELDS) ? document.activeElement : null;
         const isTyping = Date.now() - this.typedAt < 3000 || (field && field.value !== "");
-        return isTyping || document.hidden || document.body.classList.contains("modal-open");
+        // The browser shows its own window for the passkey.
+        const isAsked = document.querySelector("#passkey-state [data-on=waiting]:not([hidden])");
+        return isTyping || isAsked || document.hidden || document.body.classList.contains("modal-open");
     }
 
     offer(tip) {
         if (this.isOff || this.isTalking) return;
+        this.lookFor(tip);
+        if (!this.place.thing()) {
+            // Too late: the step went on without it.
+            this.showRest();
+            return;
+        }
         const isInField = document.activeElement?.matches(FIELDS);
         if (this.director.wantsPeace() || (isPhone() && isInField)) {
             this.act = { amount: "title", entrance: ORDER[tip.why]?.[0] ?? "peek" };
@@ -277,8 +289,6 @@ class Companion {
             this.talk(tip);
         }
     }
-
-    // Talking ---------------------------------------------------------------------------------------
 
     write({ title, text, call = "", isSerious = false, isOff = false }) {
         this.words.call.textContent = call;
@@ -317,9 +327,9 @@ class Companion {
         mate.remove();
         this.isTalking = false;
         this.wantsFocus = false;
+        this.actions.inert = false;
     }
 
-    /** Before a place is tried. */
     reset(entrance, isSmall = false) {
         const { mate, stand, bubble, place } = this;
         place.getOff();
@@ -336,10 +346,7 @@ class Companion {
         this.hideRest();
     }
 
-    /**
-     * Comes and speaks, in the way that the director chooses. It only does so if it covers nothing that is
-     * needed. `asked`: somebody pressed the crab in its place. Then it comes in any case, without a show.
-     */
+    /** `asked`: somebody pressed the crab in its place. Then it comes in any case, without a show. */
     talk(tip, { asked = false, wantsFocus = false } = {}) {
         this.cancel();
         this.clear();
@@ -396,7 +403,6 @@ class Companion {
     async perform(tip, act) {
         const { crab, place, stand } = this;
         if (act.serious || lessMotion()) {
-            // No jumping when it is serious: it is just there, and so is its face.
             this.mate.classList.toggle("is-calm", Boolean(act.serious));
             if (act.entrance === "peek") this.holdOn();
             if (act.serious) crab.worried();
@@ -443,6 +449,7 @@ class Companion {
         }
         this.say(title, text);
         this.status("off");
+        this.offAt = Date.now();
         // It may still have been on its way.
         halt(this.mate);
         this.behind(false);
@@ -466,7 +473,6 @@ class Companion {
         goodbye(GOODBYES);
     }
 
-    /** A short glow around the thing that the message is about. */
     ring(element) {
         const color = "color-mix(in srgb, var(--k-link) 45%, transparent)";
         element.animate(
@@ -511,6 +517,8 @@ class Companion {
         this.isTalking = false;
         this.wantsFocus = false;
         this.status("going");
+        // It can still be seen for a moment. A second click hits the bubble, but none of its buttons.
+        this.actions.inert = true;
         this.pauses.stop();
         crab.stop();
         crab.face();
@@ -563,8 +571,6 @@ class Companion {
         next.focus({ preventScroll: true });
     }
 
-    // The three entrances ---------------------------------------------------------------------------
-
     showBubble() {
         this.bubble.classList.remove("is-waiting");
         if (this.wantsFocus) this.buttons.got.focus({ preventScroll: true });
@@ -608,7 +614,6 @@ class Companion {
         this.mate.classList.toggle("is-behind", isBehind && !isPhone());
     }
 
-    /** The claws of Peek over the edge. */
     holdOn() {
         this.hold.style.visibility = "";
         this.crab.element.classList.add("no-arms");
@@ -624,7 +629,6 @@ class Companion {
         for (const side of ["l", "r"]) this.grip.part(`claw-${side}`).style.opacity = areShown ? "" : "0";
     }
 
-    /** A claw takes hold of the edge. */
     hook(side, late) {
         const sign = side === "l" ? 1 : -1;
         const open = `translateY(9%) rotate(${sign * 70}deg) scale(.3)`;
@@ -672,7 +676,6 @@ class Companion {
             this.hook("r", 80);
             await pauses.wait(260);
         } else if (act.variation.startsWith("eyes")) {
-            // The eyes come up slowly and look about, and then the claws take hold.
             this.showClaws(false);
             move(
                 fly,
@@ -694,7 +697,6 @@ class Companion {
             this.rise(EYES, 130);
             await pauses.wait(400);
         } else if (act.variation.startsWith("one-eye")) {
-            // Tilted, so that only one eye looks over the edge; down again, and then all of it.
             const tilt = act.variation.endsWith("left") ? 16 : -16;
             this.showClaws(false);
             move(
@@ -827,7 +829,6 @@ class Companion {
                 [230, `translateY(${-top / 3}px)`, DOWN],
                 [340, "none"],
             ],
-            // One leap from behind the edge, a little towards you, and down on its feet.
             leap: [
                 [0, `${from} scale(.9)`, FALL],
                 [330, `translateY(${-top}px) scale(${near})`, DOWN],
@@ -928,7 +929,6 @@ class Companion {
             await pauses.wait(ms);
         };
         if (isOnCard) {
-            // Up at the end of the card, and then along its edge.
             this.behind(true);
             crab.look(forth, 0);
             move(
@@ -945,7 +945,6 @@ class Companion {
             this.behind(false);
         }
         if (act.rare === "overshoot") {
-            // It walks past its place, notices, and comes back.
             const most = isOnCard ? clamp(room, 40, 120) : 120;
             const beyond = clamp(way * 0.3, 40, most) / way;
             await go(0, 1 + beyond);
@@ -965,7 +964,6 @@ class Companion {
             await pauses.wait(420);
             await go(0.55, 1);
         } else {
-            // On tiptoe.
             for (const [begin, end] of [
                 [0, 0.32],
                 [0.32, 0.6],
@@ -990,7 +988,6 @@ class Companion {
         const { crab, fly, stand } = this;
         const at = box(stand);
         if (this.mate.classList.contains("is-on")) {
-            // To the nearer end of the card, and down behind it.
             const card = box(this.mate.parentNode);
             const right = card.right - at.right;
             const left = at.left - card.left;
@@ -1027,10 +1024,9 @@ class Companion {
         await this.pauses.wait(ms - 20);
     }
 
-    // The resting place -----------------------------------------------------------------------------
-
     hideRest() {
         this.rest.hidden = true;
+        this.place.spot = "";
         this.rest.classList.remove("has-tip");
         this.label.textContent = "";
     }
@@ -1054,10 +1050,7 @@ class Companion {
         }
     }
 
-    /**
-     * It has something to say, but there is no room, or this is known by now: the title beside it for a
-     * while, and later only the crab.
-     */
+    /** There is no room, or this is known by now: the title beside it for a while, or only the crab. */
     async nudge(tip) {
         const { seat, label, tiny, pauses } = this;
         const { amount, entrance } = this.act;
@@ -1082,7 +1075,6 @@ class Companion {
         if (lessMotion() || tip.why === "warning") {
             animate(label, [{ opacity: 0 }, { opacity: 1 }], { duration: 240 });
         } else {
-            // The same idea as the large entrance, in the size of the corner.
             const late = entrance === "walk" ? 700 : 500;
             if (entrance === "walk") {
                 const from = Math.min(110, Math.max(0, pageWidth() - 4 - box(seat).right));
@@ -1119,12 +1111,11 @@ class Companion {
         this.place.putRest();
     }
 
-    // What people do --------------------------------------------------------------------------------
-
     /** Asks the server, with the form in the page that does the same without this script. */
     ask(what) {
         const form = document.querySelector("#guide-tip form");
-        if (!form || this.asking) return;
+        // After the answer of the server the same form does the opposite.
+        if (this.asking || form?.elements.tips.value !== what) return;
         this.asking = what;
         form.requestSubmit();
     }
@@ -1132,7 +1123,6 @@ class Companion {
     pressRest(event) {
         const tip = this.tip;
         if (!tip) return;
-        // Whoever had the focus here goes on in the bubble.
         const wantsFocus = event.detail === 0 || this.rest.contains(document.activeElement);
         this.director.forgive();
         this.talk(tip, { asked: true, wantsFocus });
@@ -1147,7 +1137,8 @@ class Companion {
         const ours = (target) => this.mate.contains(target) || this.rest.contains(target);
         this.buttons.got.addEventListener("click", () => this.tuck("wave"));
         this.buttons.off.addEventListener("click", () => this.ask("off"));
-        this.buttons.undo.addEventListener("click", () => this.ask("on"));
+        // "Undo" comes where the other button was. The second half of a double click is not meant for it.
+        this.buttons.undo.addEventListener("click", () => Date.now() - this.offAt > 500 && this.ask("on"));
         this.stand.addEventListener("click", () => this.tuck());
         this.rest.addEventListener("click", (event) => this.pressRest(event));
 
@@ -1174,7 +1165,7 @@ class Companion {
             down = null;
             if (!this.isTalking || !isTap || ours(target)) return;
             // Somebody who follows the advice did not send it away.
-            if (target.closest?.("a, button, input, label, select, textarea, summary")) this.tuck();
+            if (target.closest?.(`${CONTROLS}, label`)) this.tuck();
             else this.sendAway();
         });
         document.addEventListener("input", (event) => {
@@ -1183,8 +1174,16 @@ class Companion {
             this.disturb();
             this.tuck();
         });
-        document.addEventListener("focusin", (event) => {
-            if (isPhone() && event.target.matches?.(FIELDS)) this.tuck();
+        document.addEventListener("focusin", ({ target }) => {
+            if (ours(target) || !target.matches?.(CONTROLS)) return;
+            const isOver = this.place.isOver([box(target), ...this.place.untouchable()]);
+            if (!this.isTalking) {
+                if (!isOver) return;
+                this.label.textContent = "";
+                this.place.putRest();
+            } else if (isOver || (isPhone() && target.matches(FIELDS))) this.tuck();
+            // The step for a passkey goes on without htmx.
+            else if (this.tip) this.checkTarget();
         });
 
         let isLooking = false;
@@ -1217,7 +1216,6 @@ class Companion {
         });
     }
 
-    /** The page was scrolled. */
     follow() {
         if (!this.rest.hidden) this.place.putRest();
         if (!this.isTalking) return;
@@ -1228,14 +1226,11 @@ class Companion {
         // On a card it moves with the page, but the bar with "Save changes" stays where it is.
         const { card } = this.place;
         if (card && !card.matches(".k-savebar")) return;
-        const at = box(this.bubble);
-        const covers = ({ left, right, top, bottom }) =>
-            left < at.right && right > at.left && top < at.bottom && bottom > at.top;
-        if (this.place.untouchable().some(covers)) this.tuck();
+        if (this.place.isOver(this.place.untouchable())) this.tuck();
     }
 }
 
-/** Loads what it needs. Fails if anything is missing, or takes too long. */
+/** Fails if anything is missing, or takes too long. */
 export async function prepare() {
     const template = document.getElementById("guide-crab");
     if (!template) throw new Error("no crab");

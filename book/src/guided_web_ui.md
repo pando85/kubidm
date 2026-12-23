@@ -61,7 +61,8 @@ When the variable is unset, or set to a value not listed here, it is `auto`. A d
 UI depends on it. Without JavaScript, or if a part of the crab can't be loaded, the messages stand in the page.
 
 The browser remembers which messages somebody has seen, in its local storage and separately for each account. It holds
-no name, and the server never gets it.
+no name, and the server never gets it. Somebody who knows the UUID of an account and can look into the local storage of
+a shared browser can find out that this account was used there.
 
 ## Examples
 

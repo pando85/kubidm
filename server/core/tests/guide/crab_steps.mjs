@@ -105,6 +105,18 @@ export async function say(page, change) {
     }, Object.entries(change));
 }
 
+/** Answers the prompt for a passkey. It is none of the browser, see playwright.mjs, and so is what it creates. */
+export async function answerPrompt(page, isCreated) {
+    await expect(page.locator("#passkey-state [data-on=waiting]")).toBeVisible();
+    await page.evaluate((created) => {
+        const bytes = () => new ArrayBuffer(16);
+        const response = { attestationObject: bytes(), clientDataJSON: bytes(), getTransports: () => [] };
+        const passkey = { id: "test", rawId: bytes(), type: "public-key", response };
+        const detail = created ? { ...passkey, getClientExtensionResults: () => ({}) } : null;
+        dispatchEvent(new CustomEvent("test:passkey", { detail }));
+    }, isCreated);
+}
+
 /** Runs in the page: where everything is. */
 function measure() {
     const plain = (element) => {
@@ -125,6 +137,15 @@ function measure() {
     const keep = [...document.querySelectorAll("main .btn-primary"), target, field]
         .filter((element) => element && isShown(element))
         .map((element) => ({ name: element.id || element.textContent.trim(), ...plain(element) }));
+    // What has to be checked before it counts, by its words.
+    const check = "#unsaved-text, #main dl.k-facts :is(dt, dd), section[data-crab-keep] :is(b, small, .k-state)";
+    for (const element of document.querySelectorAll(check)) {
+        const words = document.createRange();
+        words.selectNodeContents(element);
+        for (const { left, top, right, bottom } of words.getClientRects()) {
+            keep.push({ name: element.textContent.trim(), left, top, right, bottom });
+        }
+    }
     const thing = first(tip?.dataset.crabNear) ?? target;
     return {
         path: [...document.querySelectorAll(".breadcrumb-item")].filter(isShown).map(plain),

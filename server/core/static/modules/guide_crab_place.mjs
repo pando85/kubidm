@@ -15,6 +15,9 @@ export const inView = (rect) => isShown(rect) && rect.bottom > 0 && rect.top < i
 const CARDS = ".k-card, .k-note, .k-savebar";
 export const FIELDS =
     "main :is(input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=hidden]), textarea, select)";
+export const CONTROLS = "a, button, input, select, textarea, summary";
+/** What somebody has to check before it counts, by its words: the rest of the card is free. */
+const KEEP = "#unsaved-text, main [data-crab-keep] :is(h2, b, small, dt, dd, .k-state)";
 /** Better not covered: links and buttons count more than words. */
 const WORDS = [
     [".k-nav a, .k-out, .k-side a, main a, main button, main summary", 6],
@@ -36,16 +39,20 @@ const wider = (r, by) => rect(r.left - by, r.top - by, r.width + 2 * by, r.heigh
 const overlap = (a, b) =>
     Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) *
     Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
-/** How far apart two rectangles are. */
 const gapOf = (a, b) =>
     Math.hypot(Math.max(0, a.left - b.right, b.left - a.right), Math.max(0, a.top - b.bottom, b.top - a.bottom));
+
+const linesOf = (element) => {
+    const words = document.createRange();
+    words.selectNodeContents(element);
+    return [...words.getClientRects()];
+};
 
 /** Free only at the thing, or in any case, since somebody asked for it. */
 export const IF_FREE = false;
 export const ANYWAY = true;
 
 export class Place {
-    /** The elements from templates/guide/crab.html. */
     constructor({ mate, stand, bubble, rest, seat, label }) {
         Object.assign(this, { mate, stand, bubble, rest, seat, label });
         /** What the message is about, and the card that the crab belongs to. Each may be null. */
@@ -54,14 +61,24 @@ export class Place {
         /** The way along a card, for a walk: from where, and how far it could go on. */
         this.way = { start: 0, room: 0 };
         this.card = null;
+        this.spot = "";
     }
 
-    /** Never covered: what the message is about, the field in use, and the main buttons. */
+    /** Never covered: what the message is about, what is in use or to be checked, and the main buttons. */
     untouchable() {
-        const list = [...document.querySelectorAll("main .btn-primary")];
+        const list = [...document.querySelectorAll(`main .btn-primary, main :is(${CONTROLS}):focus-visible`)];
         if (this.target) list.push(this.target);
         if (document.activeElement?.matches(FIELDS)) list.push(document.activeElement);
-        return list.map(box).filter(inView);
+        return [...list.map(box), ...[...document.querySelectorAll(KEEP)].flatMap(linesOf)].filter(inView);
+    }
+
+    /** Is it on top of one of these? Where it will be, if it is still on its way. */
+    isOver(list) {
+        const { left, top } = box(this.mate);
+        const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = this.bubble;
+        const bubble = rect(left + offsetLeft, top + offsetTop, offsetWidth, offsetHeight);
+        const parts = this.mate.isConnected ? [bubble, box(this.stand)] : [box(this.label)];
+        return list.some((other) => parts.some((part) => overlap(part, other) > 0));
     }
 
     others() {
@@ -70,9 +87,7 @@ export class Place {
             for (const element of document.querySelectorAll(selector)) {
                 if (this.mate.contains(element) || this.rest.contains(element)) continue;
                 if (!inView(box(element))) continue;
-                const words = document.createRange();
-                words.selectNodeContents(element);
-                const lines = element.matches(TABS) ? [box(element)] : words.getClientRects();
+                const lines = element.matches(TABS) ? [box(element)] : linesOf(element);
                 for (const line of lines) if (inView(line)) list.push({ line, weight });
             }
         }
@@ -82,7 +97,7 @@ export class Place {
         return list;
     }
 
-    /** The upper edge of the bar with Save, if it is at the bottom of the screen; if not, the bottom of the screen. */
+    /** The bottom of the screen, or the bar with Save if that is there. */
     floor() {
         const bar = document.querySelector("main .k-savebar");
         const r = bar && box(bar);
@@ -146,10 +161,7 @@ export class Place {
         return list;
     }
 
-    /**
-     * Takes the best of some places. A place has the rectangles of the crab and the bubble, and perhaps
-     * the card that the crab sits on.
-     */
+    /** Takes the best of some places. */
     settle(places, must) {
         const price = this.judge();
         const thing = this.thing() && box(this.thing());
@@ -205,7 +217,6 @@ export class Place {
         this.card = null;
     }
 
-    /** Free places in the column of the page, for when the card itself has no room. */
     freePlaces(sizes) {
         const width = this.stand.offsetWidth;
         const height = this.stand.offsetHeight;
@@ -245,16 +256,12 @@ export class Place {
         });
     }
 
-    /** Where it can stand along a card. */
     *along(r) {
         const width = this.stand.offsetWidth;
         for (let x = r.left + 8; x <= r.right - 8 - width; x += 24) yield x;
     }
 
-    /**
-     * Puts the crab and its bubble somewhere for an entrance. False if that is not free. With `must` it
-     * stands somewhere in any case.
-     */
+    /** False if nothing is free for this entrance. With `must` it stands somewhere in any case. */
     put(entrance, variation, must = IF_FREE) {
         if (phone.matches) {
             if (variation === "edge") return false;
@@ -306,11 +313,9 @@ export class Place {
         }
         if (this.settle(places, must)) return true;
         this.mate.classList.remove("is-edge");
-        // A card that is too low or too narrow for it.
         return must && places.length === 0 && this.pop(variation, must);
     }
 
-    /** On the upper edge of the card where it happened. */
     pop(variation, must) {
         const card = this.cardOf(must);
         const sizes = this.sizes([304, 256]);
@@ -346,7 +351,6 @@ export class Place {
         return true;
     }
 
-    /** On a phone every entrance uses a small sheet at the bottom, never more than a third of the screen. */
     sheet(side, must) {
         const { mate, stand, bubble } = this;
         const third = innerHeight / 3;
@@ -371,7 +375,6 @@ export class Place {
         if (must && target && target.bottom + 14 > feet && target.top < sheet.bottom && target.top > 0) {
             scrollBy({ top: Math.min(target.top - 8, target.bottom + 14 - feet), behavior: "instant" });
         }
-        // Along the edge of the sheet it takes the place where it covers the least.
         const crabWidth = stand.offsetWidth;
         const leftEnd = 14;
         const rightEnd = width - crabWidth - 18;
@@ -405,34 +408,35 @@ export class Place {
         const { rest, seat } = this;
         const cards = phone.matches ? [] : [...document.querySelectorAll("main .k-card")].map(box).filter(isShown);
         const last = cards.pop();
-        rest.classList.remove("is-free");
+        const width = seat.offsetWidth;
+        const height = width * 0.646;
+        const isBeside = last?.right + 14 + width <= pageWidth() - 8;
+        const feet = isBeside ? last.bottom : last?.bottom + 10 + height;
+        const left = isBeside ? last.right + 14 : last?.right - width;
+        const isFree = feet < innerHeight - 6 && feet - height > ROOF;
+        const bottom = Math.max(0, innerHeight - this.floor() - 10);
+        // Asked on every step of a scroll. Mostly it is where it should be, and then nothing is written.
+        const spot = () =>
+            [left, isFree ? feet + scrollY : -bottom, rest.offsetWidth, rest.offsetHeight].map(Math.round).join();
+        if (spot() === this.spot) return;
+        rest.classList.toggle("is-free", isFree);
         for (const side of ["left", "top", "right", "bottom"]) rest.style[side] = "";
-        if (last) {
-            const width = seat.offsetWidth;
-            const height = width * 0.646;
-            const isBeside = last.right + 14 + width <= pageWidth() - 8;
-            const feet = isBeside ? last.bottom : last.bottom + 10 + height;
-            const left = isBeside ? last.right + 14 : last.right - width;
-            rest.style.right = "auto";
-            rest.style.left = `${left}px`;
-            if (feet < innerHeight - 6 && feet - height > ROOF) {
-                rest.classList.add("is-free");
-                // From here on in the coordinates of what it scrolls with.
-                rest.style.top = "0";
-                rest.style.left = "0";
-                const zero = box(rest);
-                rest.style.top = `${feet - rest.offsetHeight - zero.top}px`;
-                rest.style.left = `${left + width - rest.offsetWidth - zero.left}px`;
-                return;
-            }
+        if (last) rest.style.right = "auto";
+        if (isFree) {
+            // In the coordinates of what it scrolls with.
+            rest.style.top = "0";
+            rest.style.left = "0";
+            const zero = box(rest);
+            rest.style.top = `${feet - rest.offsetHeight - zero.top}px`;
+            rest.style.left = `${left + width - rest.offsetWidth - zero.left}px`;
+        } else {
+            if (last) rest.style.left = `${left}px`;
+            rest.style.bottom = `${bottom}px`;
         }
-        rest.style.bottom = `${Math.max(0, innerHeight - this.floor() - 10)}px`;
+        this.spot = spot();
     }
 
-    /**
-     * The title at the resting crab: beside it, below it or above it, where it lies on nothing that is
-     * needed, and not on words if there is a better side. False if there is no such place.
-     */
+    /** The title at the resting crab. False if it would lie on something that is needed on every side. */
     putLabel() {
         const keep = this.untouchable();
         const words = phone.matches ? [] : this.others();
