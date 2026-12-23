@@ -38,8 +38,8 @@ Stop after each step. Only go on if the owner approves the result.
 - It is calm on warnings, and does not move at all when it is serious (`critical`).
 - It works within the content security policy of the pages, without inline styles or scripts, even where the policy
   would allow them.
-- Proposed limit: everything that the animation adds to a page, so parts, styles and script, is at most 60 KB
-  compressed. The eight still pictures together have about 65 KB.
+- Limit: everything that the animation adds to a page, so parts, styles and script, is at most 60 KB compressed. The
+  eight still pictures together have about 65 KB.
 - The rules for the size of the guide on a phone apply without change: see "On a phone" in `server/core/UI_LAB.md`.
 
 ## Tests
