@@ -45,7 +45,7 @@ use crate::{audit::AuditDispatcher, config::Configuration, setup_backend};
 /// stdout without a path. The backup uses the compression and the client-side encryption
 /// of the `[online_backup]` section, so it is interchangeable with an online backup.
 /// `requested_compression` (`database backup --compression`) replaces the configured
-/// compression, see [`backup_compression`].
+/// compression, except for a destination that is named for the configured one.
 ///
 /// `stdout_name` is the name a backup written to stdout will be stored under. It is checked
 /// like a destination path, and an encrypted backup records its timestamp, so that it
