@@ -34,7 +34,9 @@ The product experience has an independent deployment-level presentation switch:
 KUBIDM_GUIDED_UI=off      the pages without a guide
 KUBIDM_GUIDED_UI=subtle   smaller, and only for what is missing and for the steps
 KUBIDM_GUIDED_UI=full     a message on every page and step, the default
-KUBIDM_GUIDED_MOTION=full loads the player for the animated mascot; without it the pictures are still
+KUBIDM_GUIDED_MOTION=auto the crab moves about on the page, the default. Only with KUBIDM_GUIDED_UI=full
+KUBIDM_GUIDED_MOTION=full loads the Rive player instead, for its development
+KUBIDM_GUIDED_MOTION=static the message stands in the page, with a still picture
 ```
 
 The switch changes presentation only. It does not alter authentication policy, mechanism ordering, credential
@@ -171,7 +173,9 @@ static/img/guide/
 There are intentionally no `crab-*.svg` poses and no separate travel artwork. Reduced/static modes never instantiate the
 full Rive renderer. Rive/runtime/WASM/asset failure falls back to the same WebPs.
 
-CSS does not implement internal crab motion. Character geometry, claws, legs, gaze, band tail, success motion, and
+The crab that people see by default does not use Rive: it is made of the parts in `img/guide/parts/`, see
+[Mascot animation](../../book/src/developers/designs/mascot_animation.md). What follows is about the Rive renderer. For
+it, CSS does not implement internal crab motion. Character geometry, claws, legs, gaze, band tail, success motion, and
 travel gait belong to the Rive source.
 
 ## Mock Rive modes
@@ -213,7 +217,9 @@ and is HTMX-safe.
 The warnings and rules that the server renders remain authoritative, and stand on the page with or without the guide.
 
 The guide says one short message at a time, next to what it is about. All words are in `src/https/views/guide_texts.rs`;
-`Editor::moment` in `account.rs` picks the one for the credentials.
+`Editor::moment` in `account.rs` picks the one for the credentials. `Moment::visit` has the shorter words for the bubble
+of the crab, what the message is about as a CSS selector, and its situation. After a change of an id in a template, look
+there: `guide_crab_files.test.mjs` fails if an id does not exist any more.
 
 ### Who sees it
 
@@ -224,8 +230,9 @@ hidden field `link` in the forms says so.
 
 ### On a phone
 
-The guide must never get in the way of reading the page. `guide_phone.e2e.mjs` measures this for every message at 390
-and 320 px:
+The guide must never get in the way of reading the page. This is about the message that stands in the page; the rules
+for the bubble are in [Mascot animation](../../book/src/developers/designs/mascot_animation.md). `guide_phone.e2e.mjs`
+measures this for every message at 390 and 320 px:
 
 - the crab is at most 56 px wide at 390 px and 48 px at 320 px. It stands in the line of the title, and the message has
   the whole width below, at least 220 px;
@@ -248,6 +255,9 @@ from `guide.rs`, and `guide_product_bindings.test.mjs` checks that.
 | `data-guide-action`             | what the message is about: the id of the `Moment`                             |
 | `data-guide-state`              | the picture, which is also the state of the animated mascot                   |
 | `data-guide-target`             | the main button                                                               |
+| `data-crab-*`                   | what the moving crab needs to know, only with `KUBIDM_GUIDED_MOTION=auto`     |
+| `#guide-crab`                   | the template of the moving crab, under the same condition                     |
+| `data-crab`, `data-crab-does`   | set by the script on `<html>`: `wait`, `on` or `off`, and what the crab does  |
 | `#guide-tip-place`, `#tips`     | the message and the switch in the profile, which change together              |
 
 `static/modules/credential_guide.mjs` lets the animated mascot react to the passkey prompt, which only the browser knows
@@ -512,6 +522,7 @@ cd server/core
 pnpm test:ui
 pnpm test:guide
 pnpm test:guide:e2e
+pnpm test:guide:crab
 KUBIDM_RIVE_TEST_MODE=mock pnpm guide:performance
 KUBIDM_RIVE_TEST_MODE=mock pnpm guide:evidence
 ```
@@ -521,8 +532,12 @@ can sign in with only a password: `KUBIDM_E2E_TEST_USERNAME` and `_PASSWORD`, an
 `_PASSWORD`, whose credentials it changes. `seed.mjs` makes the people, groups and access requests of the other tests
 with the API, for which it needs `KUBIDM_E2E_IDM_ADMIN_PASSWORD` and `KUBIDM_E2E_ADMIN_PASSWORD`. Use a new database for
 every run. It writes pictures of every page and dialog to `artifacts/ui/`. The job `guide_browser` in
-`javascript_lint.yml` shows how to create the people, runs both suites, and keeps the pictures of both for 3 days
+`javascript_lint.yml` shows how to create the people, runs all suites, and keeps their pictures for 3 days
 (`web-ui-pictures-…`). Compare them with the design after a change of the look.
+
+`pnpm test:guide:crab` needs a server with `KUBIDM_GUIDED_UI=full` and `KUBIDM_GUIDED_MOTION=auto`, while
+`pnpm test:guide:e2e` needs `KUBIDM_GUIDED_MOTION=full`. It makes its own people, so use a new database for every run
+too. It writes `crab-*.png` to `artifacts/ui/`: the pages with the crab, and strips of every way in which it comes.
 
 After the real `kubidm-guide.riv` is committed:
 

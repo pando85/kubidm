@@ -175,7 +175,7 @@ session issuance, or endpoint behavior.
 `KUBIDM_GUIDED_MOTION` selects the deployment motion ceiling:
 
 ```text
-auto      still pictures until the animated asset exists, then full motion
+auto      the crab made of parts (see mascot_animation.md), without Rive
 full      permit Rive full motion, still overridden by prefers-reduced-motion
 reduced   deterministic still fallback
 static    deterministic still fallback

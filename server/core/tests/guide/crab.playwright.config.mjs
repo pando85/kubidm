@@ -10,7 +10,9 @@ export default defineConfig({
     fullyParallel: true,
     // Each person can be made only once.
     retries: 0,
-    reporter: process.env.CI ? [["line"], ["html", { open: "never", outputFolder: "playwright-report-crab" }]] : "line",
+    reporter: process.env.CI
+        ? [["line"], ["html", { open: "never", outputFolder: "../../playwright-report-crab" }]]
+        : "line",
     outputDir: "../../test-results-crab",
     use: {
         actionTimeout: 15_000,

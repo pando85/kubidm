@@ -211,6 +211,17 @@ jobs:
         env:
           KUBIDM_GUIDE_FULL_MATRIX: 1
         run: pnpm guide:evidence
+      - name: Start the server with the settings that everybody has
+        # Also after a failure above, so that one run tells everything.
+        if: ${{ !cancelled() && steps.pages.outcome != 'skipped' }}
+        id: crab_server
+        env:
+          KUBIDM_GUIDED_MOTION: auto
+        run: server/core/tests/ui/start_server.sh /tmp/kubidm-crab-server.log
+      - name: Run the browser tests of the crab
+        if: ${{ !cancelled() && steps.crab_server.outcome == 'success' }}
+        working-directory: server/core
+        run: pnpm test:guide:crab
       - name: Upload the pictures of the pages
         if: always()
         uses: actions/upload-artifact@v7
@@ -229,6 +240,9 @@ jobs:
             server/core/artifacts/
             !server/core/artifacts/ui/
             server/core/playwright-report/
+            server/core/playwright-report-crab/
             server/core/test-results/
+            server/core/test-results-crab/
             /tmp/kubidm-server.log
             /tmp/kubidm-guide-server.log
+            /tmp/kubidm-crab-server.log

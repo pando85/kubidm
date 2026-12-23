@@ -183,14 +183,14 @@ own `instance_display_name` setting.
 
 ### Guide with the mascot
 
-The crab explains the account pages in plain words (see [Guided Web UI](book/src/guided_web_ui.md)), with still
-pictures. Motion comes later. Nothing in the UI may depend on it, and it is off for anyone who asks for reduced motion.
+The crab explains the account pages in plain words (see [Guided Web UI](book/src/guided_web_ui.md)), and comes to the
+thing that it explains. Nothing in the UI may depend on it, and it only fades for anyone who asks for reduced motion.
 
-| Item                                                                                                                                                                                        | Needs                        | Status | PR                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------ | -------------------------------------------------- |
-| Plain-language messages on the account pages, on by default, which each person can turn off                                                                                                 | choice stored on the account | ✅     | [#741](https://github.com/pando85/kubidm/pull/741) |
-| [Animated mascot: SVG parts moved by CSS](book/src/developers/designs/mascot_animation.md). Rive ([#388](https://github.com/pando85/kubidm/issues/388)) is the fallback, and its code stays | the guide has shipped        | 🧊     |                                                    |
-| Improve the guide with feedback from users: texts, moments, translations                                                                                                                    | the guide has shipped        | 🧊     |                                                    |
+| Item                                                                                                                                                                                                                  | Needs                        | Status | PR                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------ | -------------------------------------------------- |
+| Plain-language messages on the account pages, on by default, which each person can turn off                                                                                                                           | choice stored on the account | ✅     | [#741](https://github.com/pando85/kubidm/pull/741) |
+| [Animated mascot: parts of the approved picture, moved by a script](book/src/developers/designs/mascot_animation.md). Rive ([#388](https://github.com/pando85/kubidm/issues/388)) is the fallback, and its code stays | the guide has shipped        | 🔄     |                                                    |
+| Improve the guide with feedback from users: texts, moments, translations                                                                                                                                              | the guide has shipped        | 🧊     |                                                    |
 
 ### U2: end-user essentials
 

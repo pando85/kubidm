@@ -400,7 +400,7 @@ class Companion {
             if (place.target && act.entrance !== "peek" && !act.serious) crab.pointAt(box(place.target));
             return;
         }
-        await this[`${act.entrance}In`](act);
+        await this[`${act.entrance}Comes`](act);
         if (act.cheer) {
             const isHolding = act.entrance === "peek";
             if (isHolding) {
@@ -533,7 +533,7 @@ class Companion {
                 ],
                 forwards,
             );
-            await this[`${act.entrance}Out`]();
+            await this[`${act.entrance}Goes`]();
         }
         this.clear();
         if (this.isOff) {
@@ -646,7 +646,7 @@ class Companion {
         this.crab.look();
     }
 
-    async peekIn(act) {
+    async peekComes(act) {
         const HIDDEN = 104;
         const EYES = 52;
         const { crab, fly, pauses } = this;
@@ -771,7 +771,7 @@ class Companion {
         await pauses.wait(380);
     }
 
-    async peekOut() {
+    async peekGoes() {
         for (const [side, sign, delay] of [
             ["l", 1, 0],
             ["r", -1, 90],
@@ -799,7 +799,7 @@ class Companion {
         await this.pauses.wait(390);
     }
 
-    async popIn(act) {
+    async popComes(act) {
         const { crab, fly, stand, pauses } = this;
         const phone = isPhone();
         const isShort = act.amount === "short";
@@ -869,7 +869,7 @@ class Companion {
         if (!act.cheer && !isShort) await crab.wave(2);
     }
 
-    async popOut() {
+    async popGoes() {
         const deep = this.stand.offsetHeight + (isPhone() ? innerHeight - this.place.floor() + 60 : 20);
         this.crab.air(380);
         this.behind(true);
@@ -885,7 +885,7 @@ class Companion {
         await this.pauses.wait(360);
     }
 
-    async walkIn(act) {
+    async walkComes(act) {
         const { crab, fly, pauses, stand } = this;
         const isShort = act.amount === "short";
         await this.sheetUp(240);
@@ -975,7 +975,7 @@ class Companion {
         await pauses.wait(260);
     }
 
-    async walkOut() {
+    async walkGoes() {
         const { crab, fly, stand } = this;
         const at = box(stand);
         if (this.mate.classList.contains("is-on")) {
