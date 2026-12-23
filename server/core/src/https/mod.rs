@@ -62,6 +62,7 @@ pub(crate) mod generic;
 mod javascript;
 mod manifest;
 pub(crate) mod middleware;
+pub(crate) mod node_metrics;
 mod oauth2;
 mod oauth2_client_http;
 pub(crate) mod trace;

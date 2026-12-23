@@ -17,7 +17,7 @@ use kubidmd_lib::status::{
 use sha2::{Digest, Sha256};
 use url::Url;
 
-use super::{middleware::KOpId, views::constants::Urls, ServerState};
+use super::{middleware::KOpId, node_metrics::NodeMetrics, views::constants::Urls, ServerState};
 use crate::audit::metrics::AuditDispatchMetrics;
 use crate::backup::metrics::{BackupMetrics, PROMETHEUS_TEXT_CONTENT_TYPE};
 use crate::scim_provisioning::metrics::ScimProvisioningMetrics;
@@ -126,6 +126,8 @@ pub struct MetricsEndpoint {
     audit: Option<Arc<AuditDispatchMetrics>>,
     /// Kubidm: the outbound SCIM provisioning metrics, on the provisioning node.
     scim_provisioning: Option<Arc<ScimProvisioningMetrics>>,
+    /// Kubidm: the gauges of the state of this node.
+    node: Option<Arc<NodeMetrics>>,
     token_sha256: Option<[u8; 32]>,
 }
 
@@ -135,6 +137,7 @@ impl MetricsEndpoint {
             metrics,
             audit: None,
             scim_provisioning: None,
+            node: None,
             token_sha256: token.map(|token| Sha256::digest(token.as_bytes()).into()),
         }
     }
@@ -151,6 +154,12 @@ impl MetricsEndpoint {
         self
     }
 
+    /// Kubidm: also serve the gauges of the state of this node.
+    pub fn with_node(mut self, node: Arc<NodeMetrics>) -> Self {
+        self.node = Some(node);
+        self
+    }
+
     fn render(&self) -> String {
         let mut rendered = self.metrics.render();
         if let Some(audit) = &self.audit {
@@ -158,6 +167,9 @@ impl MetricsEndpoint {
         }
         if let Some(scim_provisioning) = &self.scim_provisioning {
             rendered.push_str(&scim_provisioning.render());
+        }
+        if let Some(node) = &self.node {
+            rendered.push_str(&node.render());
         }
         rendered
     }
@@ -196,18 +208,20 @@ fn bearer_token(value: &str) -> Option<&str> {
     get,
     path = "/metrics",
     responses(
-        (status = 200, description = "Backup and audit event metrics in the Prometheus text exposition format", content_type = "text/plain"),
+        (status = 200, description = "Backup, audit event and node state metrics in the Prometheus text exposition format", content_type = "text/plain"),
         (status = 401, description = "online_backup.metrics_token_file is set and the request has no matching bearer token"),
         (status = 404, description = "online_backup.metrics_endpoint is not enabled"),
     ),
     tag = "system",
     operation_id = "metrics"
 )]
-/// The backup metrics in the Prometheus text exposition format: per backup destination the
+/// The metrics in the Prometheus text exposition format: per backup destination the
 /// time of the last successful and failed backup and of the last full verification, and
 /// the time of the last WAL archive synchronisation; the audit events emitted, dropped
-/// and failed per sink (`kubidm_audit_events_*_total`); and on the outbound SCIM
-/// provisioning node, the operations, pending changes and last success of each target.
+/// and failed per sink (`kubidm_audit_events_*_total`); on the outbound SCIM
+/// provisioning node, the operations, pending changes and last success of each target; and
+/// the replication state and peer counts, the maintenance state and the time of the last
+/// successful check of the time-bounded memberships.
 /// Only served when
 /// `online_backup.metrics_endpoint` is enabled, and only to a bearer of the token of
 /// `online_backup.metrics_token_file` when that is set.

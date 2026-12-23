@@ -137,13 +137,15 @@ impl QueryServerWriteV1 {
     pub async fn handle_refresh_time_bounded_membership_event(
         &self,
         msg: RefreshTimeBoundedMembershipEvent,
-    ) {
+    ) -> Result<(), OperationError> {
         let ct = duration_from_epoch_now();
-        let Ok(mut idms_prox_write) = self.idms.proxy_write(ct).await else {
-            warn!("Unable to start time bounded membership refresh, will retry later");
-            return;
-        };
-        let _ = idms_prox_write
+        let mut idms_prox_write = self.idms.proxy_write(ct).await.inspect_err(|err| {
+            warn!(
+                ?err,
+                "Unable to start time bounded membership refresh, will retry later"
+            )
+        })?;
+        idms_prox_write
             .qs_write
             .refresh_time_bounded_memberships()
             .and_then(|touched| {
@@ -154,14 +156,18 @@ impl QueryServerWriteV1 {
                     Ok(())
                 }
             })
-            .inspect_err(|err| error!(?err, "Unable to refresh time bounded memberships"));
+            .inspect_err(|err| error!(?err, "Unable to refresh time bounded memberships"))
     }
 
     /// Kubidm: check, in a read transaction, whether a time-bounded grant started or
     /// expired without memberof reflecting it, and only then run the write refresh. This
     /// runs every second (see `IntervalActor::start_time_bounded_refresh`), so it must stay
     /// quiet and cheap when there is nothing to do.
-    pub async fn handle_time_bounded_refresh_tick(&self) {
+    ///
+    /// `Ok` means memberof reflects the grants: there was nothing to do, or the refresh was
+    /// committed. The errors are logged here, and returned so that the metrics only report
+    /// a check that succeeded.
+    pub async fn handle_time_bounded_refresh_tick(&self) -> Result<(), OperationError> {
         let ct = duration_from_epoch_now();
         let needed = match self.idms.proxy_read().await {
             Ok(mut idms_prox_read) => idms_prox_read.qs_read.time_bounded_refresh_needed(ct),
@@ -174,12 +180,13 @@ impl QueryServerWriteV1 {
                 )
                 .await
             }
-            Ok(false) => {}
+            Ok(false) => Ok(()),
             Err(err) => {
                 warn!(
                     ?err,
                     "Unable to check time bounded memberships, will retry later"
-                )
+                );
+                Err(err)
             }
         }
     }

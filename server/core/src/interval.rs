@@ -18,6 +18,7 @@ use crate::backup::pitr::PitrArchive;
 use crate::backup::verify::BackupVerifyJob;
 use crate::backup::{region_is_healthy, RegionSyncOutcome, S3BackupError, S3ClientWrapper};
 use crate::config::OnlineBackup;
+use crate::https::node_metrics::NodeMetrics;
 use crate::{CoreAction, TaskName};
 
 use crate::actors::{QueryServerReadV1, QueryServerWriteV1};
@@ -50,7 +51,8 @@ impl IntervalActor {
                 server
                     .handle_purge_delete_after_event(PurgeDeleteAfterEvent::new())
                     .await;
-                server
+                // A failure is logged by the handler, and the next run retries.
+                let _ = server
                     .handle_refresh_time_bounded_membership_event(
                         RefreshTimeBoundedMembershipEvent::new(),
                     )
@@ -91,8 +93,12 @@ impl IntervalActor {
     /// only then opens a write transaction to refresh memberof, so that an expired grant
     /// stops granting membership within about a second instead of at the next purge
     /// interval. The purge interval still runs the refresh as a safety net.
+    ///
+    /// `metrics` records when this check last succeeded. The safety net does not, so that it
+    /// can't hide that this task stopped working.
     pub fn start_time_bounded_refresh(
         server: &'static QueryServerWriteV1,
+        metrics: Arc<NodeMetrics>,
         mut rx: broadcast::Receiver<CoreAction>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
@@ -108,7 +114,8 @@ impl IntervalActor {
                         }
                     }
                     _ = inter.tick() => {
-                        server.handle_time_bounded_refresh_tick().await;
+                        let outcome = server.handle_time_bounded_refresh_tick().await;
+                        metrics.record_time_bounded_check(&outcome, duration_from_epoch_now());
                     }
                 }
             }
