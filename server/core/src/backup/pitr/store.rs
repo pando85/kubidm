@@ -13,6 +13,7 @@ use kubidmd_lib::repl::wal::{
 };
 use sha2::{Digest, Sha256};
 
+use super::manifest_auth::StoredManifest;
 use super::{blocking, BaseLocation, PitrError, PitrLocation};
 use crate::backup::{
     is_backup_artifact_name, is_encrypted_artifact, read_encryption_header, BackupEncryptor,
@@ -130,7 +131,21 @@ impl PitrStore {
         matches!(self, PitrStore::S3 { .. })
     }
 
+    /// What names this location: the same for every host that uses it.
+    pub(super) fn name(&self) -> String {
+        match self {
+            PitrStore::Local { .. } => "the WAL directory".to_string(),
+            PitrStore::S3 { client } => client.location(),
+        }
+    }
+
+    /// The manifest, without checking who wrote it: to report on it, never to use what it
+    /// says, see [`super::manifest_auth::ManifestAuth`].
     pub(super) async fn load_manifest(&self) -> Result<Option<PitrManifest>, PitrError> {
+        Ok(self.load().await?.map(|stored| stored.manifest))
+    }
+
+    pub(super) async fn load(&self) -> Result<Option<StoredManifest>, PitrError> {
         let data = match self {
             PitrStore::Local { dir } => {
                 let path = dir.join(PITR_MANIFEST_KEY);
@@ -161,14 +176,14 @@ impl PitrStore {
                 }
             }
         };
-        let manifest: PitrManifest = serde_json::from_slice(&data).map_err(|err| {
+        let stored = StoredManifest::parse(&data).map_err(|err| {
             PitrError::Manifest(format!("{PITR_MANIFEST_KEY} is not readable: {err}"))
         })?;
-        check_manifest_names(&manifest)?;
-        Ok(Some(manifest))
+        check_manifest_names(&stored.manifest)?;
+        Ok(Some(stored))
     }
 
-    /// Save `manifest`, updated at `now`.
+    /// Save `manifest`, updated at `now`, without a seal.
     pub(super) async fn save_manifest(
         &self,
         manifest: &mut PitrManifest,
@@ -178,6 +193,11 @@ impl PitrStore {
         manifest.updated_at = now.clone();
         let data = serde_json::to_vec_pretty(manifest)
             .map_err(|err| PitrError::Manifest(format!("unable to serialise: {err}")))?;
+        self.write_manifest(data, &now).await
+    }
+
+    /// Replace the manifest with `data`, updated at `now`.
+    pub(super) async fn write_manifest(&self, data: Vec<u8>, now: &str) -> Result<(), PitrError> {
         match self {
             PitrStore::Local { dir } => {
                 let dir = dir.clone();
@@ -190,7 +210,7 @@ impl PitrStore {
             PitrStore::S3 { client } => {
                 // One object, so that the manifest is never torn from a sidecar.
                 client
-                    .upload_document(data.into(), PITR_MANIFEST_KEY, &now)
+                    .upload_document(data.into(), PITR_MANIFEST_KEY, now)
                     .await?;
             }
         }
@@ -324,8 +344,7 @@ impl PitrStore {
 /// The backup encryption key recovery decrypts segments with, obtained from the configured
 /// key source the first time an encrypted segment needs it, so that recovering a plain
 /// archive never touches the key source. With encryption enabled, a plain segment is
-/// refused unless `allow_unencrypted` is set: it is not authenticated, and neither is the
-/// manifest that lists it.
+/// refused unless `allow_unencrypted` is set, because it is not authenticated.
 pub(super) struct SegmentKeys<'a> {
     config: &'a BackupEncryptionConfig,
     encryptor: Option<BackupEncryptor>,

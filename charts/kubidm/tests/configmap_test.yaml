@@ -108,6 +108,49 @@ tests:
           path: data["server.toml"]
           pattern: 'metrics_endpoint = true\n$'
 
+  - it: encrypts the backups with the mounted passphrase
+    set:
+      config.onlineBackup.encryption:
+        enabled: true
+        secret:
+          name: backup
+        keyIdentifier: prod-2026
+    asserts:
+      - matchRegex:
+          path: data["server.toml"]
+          pattern: 'versions = 7\n\n\[online_backup\.encryption\]\nenabled = true\nkey_source = "Passphrase"\npassphrase_file = "/backup-encryption/secret"\nkey_identifier = "prod-2026"\n$'
+
+  - it: encrypts the backups with the mounted key
+    set:
+      config.onlineBackup.encryption:
+        enabled: true
+        type: key
+        secret:
+          name: backup
+    asserts:
+      - matchRegex:
+          path: data["server.toml"]
+          pattern: '\n\[online_backup\.encryption\]\nenabled = true\nkey_source = \{ File = \{ path = "/backup-encryption/secret" \} \}\n$'
+
+  - it: keeps an encryption table of config.extra
+    set:
+      config.extra: |
+        [online_backup.encryption]
+        enabled = true
+    asserts:
+      - matchRegex:
+          path: data["server.toml"]
+          pattern: '\[online_backup\.encryption\]\nenabled = true\n\n\[online_backup\]\n'
+
+  - it: renders with the values of a chart version without encryption
+    set:
+      config.onlineBackup.encryption: null
+      networkPolicy: null
+    asserts:
+      - notMatchRegex:
+          path: data["server.toml"]
+          pattern: encryption
+
   - it: rejects S3 backups and metrics when online backups are disabled
     set:
       config.onlineBackup.enabled: false

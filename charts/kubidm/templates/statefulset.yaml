@@ -4,6 +4,9 @@
 {{- $tlsSecret := include "kubidm.tlsSecretName" . }}
 {{- $backup := .Values.config.onlineBackup }}
 {{- $s3Secret := and $backup.s3.enabled $backup.s3.credentials.existingSecret }}
+{{- /* Absent with `helm upgrade --reuse-values` from a chart version without encryption. */}}
+{{- $encryption := $backup.encryption | default dict }}
+{{- $encryptionSecret := and (include "kubidm.generateConfig" .) $encryption.enabled }}
 {{- $metricsTokenSecret := and $backup.metrics.enabled $backup.metrics.tokenSecret.name }}
 {{- /* Absent with `helm upgrade --reuse-values` from a chart version without branding. */}}
 {{- $branding := .Values.branding | default dict }}
@@ -148,6 +151,11 @@ spec:
               mountPath: /metrics-token
               readOnly: true
             {{- end }}
+            {{- if $encryptionSecret }}
+            - name: backup-encryption
+              mountPath: /backup-encryption
+              readOnly: true
+            {{- end }}
             {{- if $brandingImages.existingConfigMap }}
             - name: branding
               mountPath: /branding
@@ -182,6 +190,15 @@ spec:
             items:
               - key: {{ $backup.metrics.tokenSecret.key }}
                 path: token
+        {{- end }}
+        {{- if $encryptionSecret }}
+        - name: backup-encryption
+          secret:
+            secretName: {{ $encryption.secret.name }}
+            defaultMode: 0440
+            items:
+              - key: {{ $encryption.secret.key }}
+                path: secret
         {{- end }}
         {{- with $brandingImages.existingConfigMap }}
         - name: branding

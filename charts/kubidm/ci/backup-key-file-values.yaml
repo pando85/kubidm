@@ -1,0 +1,15 @@
+# Backups encrypted with key material instead of a passphrase, and metrics without a token behind an Ingress that
+# protects them.
+config:
+  onlineBackup:
+    encryption:
+      enabled: true
+      type: key
+      secret:
+        name: kubidm-backup-key
+        key: backup.key
+    metrics:
+      enabled: true
+      allowUnauthenticatedIngress: true
+ingress:
+  enabled: true

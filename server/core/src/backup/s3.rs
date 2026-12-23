@@ -1606,14 +1606,25 @@ fn parse_storage_class(name: &str) -> Result<StorageClass, String> {
     }
 }
 
+/// Whether the requests to this location travel in clear.
+fn is_plain_http(config: &S3Config) -> bool {
+    config.endpoint.as_deref().is_some_and(|endpoint| {
+        endpoint
+            .trim()
+            .get(..7)
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
+    })
+}
+
 /// Check the settings of an S3 location that S3 would otherwise only reject at the first
 /// upload, or that would silently not do what they say: the storage class must be known
 /// and readable without a restore request, and a KMS key needs `aws:kms` server-side
 /// encryption. The bucket must be named, and the path prefix must be relative and stay
 /// inside the bucket. Returns the reason, without the location's configuration key.
 ///
-/// Static credentials sent to a plain `http://` endpoint are logged as a warning: they
-/// cross the network in clear.
+/// A plain `http://` endpoint is logged as a warning, whatever the credentials come from:
+/// every request is signed, with the configured credentials or with those of the
+/// environment or the IAM role, and travels in clear.
 pub fn validate_s3_location(config: &S3Config) -> Result<(), String> {
     if config.bucket.trim().is_empty() {
         return Err("bucket must not be empty".to_string());
@@ -1632,18 +1643,12 @@ pub fn validate_s3_location(config: &S3Config) -> Result<(), String> {
             ));
         }
     }
-    let plain_http = config.endpoint.as_deref().is_some_and(|endpoint| {
-        endpoint
-            .trim()
-            .get(..7)
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("http://"))
-    });
-    if plain_http && config.credentials.is_some() {
+    if is_plain_http(config) {
         warn!(
             bucket = %config.bucket,
             endpoint = ?config.endpoint,
-            "The S3 endpoint is plain http:// and static credentials are configured: the \
-             request signatures and the backups travel unencrypted. Use an https:// endpoint"
+            "The S3 endpoint is plain http://: the signed requests, any session token and the \
+             backups travel unencrypted. Use an https:// endpoint"
         );
     }
     parse_storage_class(&config.storage_class)?;
@@ -2465,13 +2470,20 @@ mod tests {
         }
         config.path_prefix = None;
 
-        // Static credentials over plain http are only warned about.
+        // Plain http is only warned about, also without static credentials.
+        assert!(!is_plain_http(&config));
+        config.endpoint = Some("https://minio.local:9000".to_string());
+        assert!(!is_plain_http(&config));
         config.endpoint = Some("HTTP://minio.local:9000".to_string());
+        assert!(config.credentials.is_none());
+        assert!(is_plain_http(&config));
+        assert!(validate_s3_location(&config).is_ok());
         config.credentials = Some(S3Credentials {
             access_key_id: "key".to_string(),
             secret_access_key: "secret".to_string(),
             session_token: None,
         });
+        assert!(is_plain_http(&config));
         assert!(validate_s3_location(&config).is_ok());
     }
 

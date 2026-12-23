@@ -50,16 +50,56 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   reported as drift
 - A node drained for maintenance refuses changes with HTTP 503 and `MT0001NodeInMaintenance`, and an overloaded one
   answers HTTP 503. Both were HTTP 500, and the first one `InvalidState`
+- A node drained for maintenance also refuses logins and re-authentication, with the same error: it can't record the
+  session. Existing sessions keep reading, and anonymous logins, LDAP binds, RADIUS and Unix logins still work, because
+  they record no session. Maintenance is ended with `kubidmd maintenance resume`, which needs no login. With a single
+  node, nobody can log in to the web interface or the CLI while it is drained
+- Dynamic groups: temporary memberships of a dynamic group are refused, and those already stored no longer make anyone a
+  member (they are listed as `suppressed`, and can be revoked). **Check for them before the upgrade** if you used them
+- Dynamic groups: a rule can have at most 128 terms, and can't depend on the membership it produces, directly or through
+  other groups, nor test only whether `memberof` is present. Stored rules keep working and are logged. A stored rule
+  that can't be evaluated, or a stored membership of a dynamic group in a built-in group, no longer blocks unrelated
+  changes
+- Approvals: a policy needs a timeout between 1 second and 366 days. Requests under a stored policy with a timeout of 0,
+  which never expired, now expire 30 days after they were created: **those older than that expire with the upgrade**,
+  and just-in-time access that was approved later than that ends. A requester can have at most 100 undecided requests
+  (HTTP 400)
+- OAuth2 federation: the client secret can be written but not read or searched for, not even by
+  `idm_oauth2_client_admins` or a custom access control profile. Keep your own copy if a tool compares it
+- OAuth2 federation: an `id_token` that the IdP issued more than 15 minutes ago is refused, even if it has not expired
+- `/v1/authorize` refuses a request that names more than 256 attributes, and `/v1/authorize/batch` a batch with such a
+  request
+- `kubidm-scim-openfga`: a full sync refuses users and groups whose `externalId` and `id` are both not UUIDs (HTTP 400),
+  and such entries in the state file are dropped with a warning. Kubidm always sends UUIDs
 - Sign-in policies: `::/0` and other IPv6 source networks wider than `/96` no longer match IPv4 clients of a dual-stack
   listener, which are now seen with their IPv4 address. **If a policy uses `::/0` to allow every client, add
   `0.0.0.0/0`, or IPv4 clients are denied.** Networks of IPv4-mapped addresses, such as `::ffff:10.0.0.0/104`, are read
   as the IPv4 network and keep working
+- Point-in-time recovery with backup encryption: the archive manifest is sealed with the backup key. The first start
+  seals the existing manifest and logs one warning. `recover` refuses a manifest without a valid seal, such as the one
+  of a server that was not upgraded, unless you pass `--allow-unencrypted`. After going back to 1.13.0-rc.1 and
+  upgrading again, delete `pitr-manifest.sealed.json` from the WAL directory. See
+  [The Sealed Manifest](book/src/backup_and_restore.md#the-sealed-manifest)
+- `database backup` and `scripting backup` exit 1 while an offline `restore`, `restore-s3` or `recover` of the same
+  database runs, and those exit 1 while a backup runs. Backups still run next to the server
+- Backup retention no longer counts or deletes backups dated more than 5 minutes in the future, and warns about them
+- Helm chart: `ingress.enabled` with `config.onlineBackup.metrics.enabled` and no `metrics.tokenSecret.name` is refused,
+  because the Ingress would serve `/metrics` to everyone. Set a token, or
+  `config.onlineBackup.metrics.allowUnauthenticatedIngress: true` to keep it as it was
 - `kubidmd domain rename`, `database reindex` and every `db-scan` command exit 1 when they fail. Some failures exited 0
+- The `uri` of a request in the log and in OpenTelemetry traces is now the path and the names of the query parameters,
+  such as `/ui/reset?token=<hidden>`. The values, and the host that HTTP/2 requests showed, are gone. Adapt anything
+  that reads them from the log
 - The web interface has new colours, sizes and a new font (`/pkg/theme.css`). A custom `/hpkg/override.css` is still
   loaded last and still wins, but check how it looks: it was written against the old styles
 
 ### Fixed
 
+- Backups: a gzip backup that expands without bound is refused (over 256 MiB and over 200 times its compressed size)
+- Backups: errors and logs show only the scheme, host and port of the key endpoint, never the rest of its URL. The
+  warning about a plain `http://` S3 endpoint no longer depends on static credentials
+- `kubidmd database recover`: a base backup that the configured key does not open is reported as an encryption error
+  with the name of the backup and of its key, not as a database error (`FsError`)
 - Web interface: when the server refuses a change, the message about it is shown. Before, nothing happened
 - Web interface: a group can be deleted (the button did nothing), and deleting a person that the server refuses no
   longer looks as if it worked. The entry manager of a group can save its description. Someone who can change a group
@@ -118,6 +158,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     privilege memberships that were added through approvals (`kubidm system approval request list --state consumed`),
     and remove those that a second, independent person does not confirm. The upgrade does not change existing
     memberships
+- **Secrets in the request log.** The server log and OpenTelemetry traces contained the full URL of every request,
+  including the token of a credential reset link. The values of query parameters are no longer logged. With the log
+  level `debug` or `trace`, the passwords, reset tokens and stored credentials of a credential change, OAuth2 tokens and
+  codes, client secrets and session cookies are no longer logged either
+  - What to do: older logs and traces may hold reset links, which work until they expire or are used. Limit who can read
+    those logs, and delete the ones you don't need
 
 **Fixed:**
 
@@ -196,6 +242,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   removed for several members, and save them together. If another reviewer decided on one of them in the meantime,
   nothing is saved, and the page shows what they decided. Reviews that are over show what became of each member. See
   [Access reviews](book/src/access_control/access_reviews.md#in-the-web-interface)
+- Helm chart: `config.onlineBackup.encryption` encrypts the backups with a passphrase or key from a Secret, and
+  `networkPolicy` limits who can connect to the server. Both are off by default. The pod of `helm test` no longer gets a
+  service account token
 - Web interface: new pages for credentials, profile, "Add a device" and Wi-Fi, for reset links, and for account recovery
   and sign-up. The credentials page says how you can sign in, and names the changes that are not saved. Every removal
   asks first, and says so when it is the last way to sign in. After 13 minutes the page warns that unsaved changes are

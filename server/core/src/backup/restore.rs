@@ -157,6 +157,31 @@ impl CommittedRestore {
     }
 }
 
+/// Why [`restore_and_replay_commit`] did not restore a backup. The database is as it was.
+#[derive(Debug)]
+pub(crate) enum RestoreError {
+    /// The backup could not be opened: it is missing, or the key does not open it.
+    Open(BackupOpenError),
+    /// The database work failed.
+    Operation(OperationError),
+}
+
+impl From<OperationError> for RestoreError {
+    fn from(err: OperationError) -> Self {
+        RestoreError::Operation(err)
+    }
+}
+
+/// For the callers that only tell database errors apart. The reason was logged.
+impl From<RestoreError> for OperationError {
+    fn from(err: RestoreError) -> Self {
+        match err {
+            RestoreError::Open(_) => OperationError::FsError,
+            RestoreError::Operation(err) => err,
+        }
+    }
+}
+
 /// Restore the backup at `src_path` into the database described by `config` and apply
 /// `records` on top of it in the same transaction, up to the commit: the caller learns
 /// whether the database was changed, and reindexes it with [`CommittedRestore::reindex`].
@@ -167,7 +192,7 @@ pub(crate) async fn restore_and_replay_commit(
     src_path: &Path,
     records: Vec<WalEntryRecord>,
     allow_unencrypted: bool,
-) -> Result<CommittedRestore, OperationError> {
+) -> Result<CommittedRestore, RestoreError> {
     // The artifact is opened before the database is touched, so that a backup that can
     // not be read (missing, or encrypted with a key this configuration does not have)
     // leaves the target database as it was. An encrypted artifact is decrypted with the
@@ -188,7 +213,7 @@ pub(crate) async fn restore_and_replay_commit(
                  command again with --allow-unencrypted"
             );
         }
-        OperationError::FsError
+        RestoreError::Open(err)
     })?;
     if let Some(key_identifier) = opened.key_identifier() {
         info!("Backup is encrypted with key '{key_identifier}'");
@@ -202,6 +227,7 @@ pub(crate) async fn restore_and_replay_commit(
         restore_and_replay_blocking(&config, reader, compression, records)
     })
     .await
+    .map_err(RestoreError::Operation)
 }
 
 /// The database part of [`restore_and_replay_commit`], on the database thread.

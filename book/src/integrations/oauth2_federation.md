@@ -45,9 +45,9 @@ When `oauth2_jwks_uri` is set, the federation verifies the OpenID Connect `id_to
   `OKP` or `P-384`) are skipped, but a JWKS with no usable key fails the login.
 - The claims must all be valid: `iss` must be the configured `oauth2_issuer` (one trailing `/` is ignored), `aud` must
   contain the federation's client id (and with several audiences, `azp` must be the client id; `azp` is checked whenever
-  it is present), `exp` must be in the future and `iat` (which is required) not in the future, `nbf` (if present) must
-  have passed, `nonce` must be the nonce of the login session, and `sub` must be the subject linked to the account. A
-  clock difference with the IdP of up to 60 seconds is allowed for `exp`, `iat` and `nbf`.
+  it is present), `exp` must be in the future, `iat` (which is required) not in the future and at most 15 minutes ago,
+  `nbf` (if present) must have passed, `nonce` must be the nonce of the login session, and `sub` must be the subject
+  linked to the account. A clock difference with the IdP of up to 60 seconds is allowed for `exp`, `iat` and `nbf`.
 - Extra values in `aud` are accepted when `azp` is the federation's client id: the token was issued to Kubidm, and is
   also meant for other audiences.
 
@@ -153,8 +153,9 @@ administrator account.
 
 (1) At least one of `oauth2_jwks_uri` and `oauth2_token_introspect_endpoint` is required. See [The model](#the-model).
 
-The client secret is readable by federation administrators (members of `idm_oauth2_client_admins`). See
-[Security considerations](#security-considerations).
+The client secret can be set and replaced, but not read back: it is never part of a response, whatever the access
+control profiles allow, and can't be used in a search filter. Keep your own copy if you need one, or create a new secret
+at the IdP.
 
 The redirect URL to register at the IdP is `https://<your kubidm origin>/ui/login/oauth2_landing`.
 

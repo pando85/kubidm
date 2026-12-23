@@ -150,8 +150,9 @@ struct PitrRecoverOpt {
     region: Option<String>,
 
     /// With backup encryption enabled, use a base backup or WAL segments that are not
-    /// encrypted, such as ones written before encryption was enabled. They are not
-    /// authenticated by the encryption key, so only use this for an archive you trust.
+    /// encrypted, such as ones written before encryption was enabled, and an archive
+    /// manifest that is not sealed with the encryption key. They are not authenticated by
+    /// that key, so only use this for an archive you trust.
     #[clap(long)]
     allow_unencrypted: bool,
 }

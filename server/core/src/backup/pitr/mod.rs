@@ -28,7 +28,8 @@
 //!   and `recover --region` / `pitr-list --region` read a region's copy.
 //!
 //! The manifest is never encrypted: it holds CID ranges, checksums, object keys and key
-//! identifiers, no directory content.
+//! identifiers, no directory content. With encryption enabled it is sealed with the backup
+//! key, so that a changed manifest is refused, see `manifest_auth`.
 //!
 //! Layout: `settings` resolves the locations from the configuration, `store` reads and
 //! writes them, `archive` is the running server's task, `replicate` mirrors the archive to
@@ -36,6 +37,7 @@
 //! holds the recovery commands.
 
 mod archive;
+mod manifest_auth;
 mod offline;
 mod recover;
 mod replicate;

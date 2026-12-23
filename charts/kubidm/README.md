@@ -29,6 +29,7 @@ kubectl -n idm exec -it kubidm-0 -- kubidmd recover-account idm_admin
 | Certificate (optional)       | cert-manager certificate when `tls.certManager.enabled`.                               |
 | Secret (fallback)            | Self-signed certificate when the chart generates the config and no TLS source is set.  |
 | Ingress (optional)           | Backend protocol is HTTPS: the server only listens on TLS.                             |
+| NetworkPolicy (optional)     | Ingress to the HTTPS and LDAPS ports only, when `networkPolicy.enabled`.               |
 | ServiceAccount               | No API token is mounted.                                                               |
 
 Probes use `/healthz` (startup and liveness) and `/readyz` (readiness) on the HTTPS port.
@@ -69,11 +70,22 @@ config:
       tokenSecret:
         name: kubidm-metrics-token # scrapers send `Authorization: Bearer <token>`
         key: token
+    encryption:
+      enabled: true
+      secret:
+        name: kubidm-backup-encryption # create it yourself, and keep a copy outside the cluster
+        key: passphrase
 ```
 
 Without `credentials.existingSecret` the AWS SDK default chain is used (for example IRSA). Without `tokenSecret.name`,
-`/metrics` is unauthenticated. Other backup settings (encryption, WAL archive, replication of the bucket) go in
-`config.extra` as `[online_backup.*]` tables. See the
+`/metrics` is unauthenticated: the chart refuses that together with `ingress.enabled`, because its Ingress serves every
+path, unless `metrics.allowUnauthenticatedIngress` is `true`. A Service of type `LoadBalancer` or `NodePort` exposes
+`/metrics` too, and is not checked.
+
+`encryption` mounts the Secret at `/backup-encryption` and encrypts the backups and the WAL archive. Without that Secret
+no backup can be restored. With `type: key` the Secret holds key material instead of a passphrase. Other backup settings
+(WAL archive, replication of the bucket, key endpoints, key derivation) go in `config.extra` as `[online_backup.*]`
+tables; an `[online_backup.encryption]` table there keeps working and replaces `encryption`. See the
 [backup chapter](https://pando85.github.io/kubidm/master/backup_and_restore.html).
 
 ## Branding
@@ -98,6 +110,22 @@ branding:
 
 A changed ConfigMap needs a restart of the pod. See the
 [customising chapter](https://pando85.github.io/kubidm/master/customising.html#branding) for all settings and limits.
+
+## Network policy
+
+`networkPolicy.enabled: true` allows connections to the HTTPS port, and to the LDAPS port when `ldap.enabled`, and to
+nothing else. `httpsFrom` and `ldapsFrom` limit who may connect:
+
+```yaml
+networkPolicy:
+  enabled: true
+  httpsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+```
+
+Outgoing connections are not restricted. The policy only works with a network plugin that enforces it.
 
 ## Migrating from Kanidm
 

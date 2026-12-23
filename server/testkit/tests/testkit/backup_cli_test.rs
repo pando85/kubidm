@@ -436,6 +436,30 @@ fn test_cli_local_backups_recovery_and_restore_exit_codes() {
         assert!(cli_dir.join("unrecorded.db").exists());
         assert!(read_pending_events(&unrecorded_wal).restores.is_empty());
 
+        // While one of a backup and a restore of a database runs, the other is refused.
+        let lock = std::fs::File::create(cli_dir.join("latest.restore-lock"))
+            .expect("Failed to open the restore lock");
+        let backup_path = cli_dir.join("manual.json.gz").display().to_string();
+        let base_path = base.display().to_string();
+        lock.lock().expect("Failed to take the restore lock");
+        for args in [
+            ["database", "backup", backup_path.as_str()],
+            ["scripting", "backup", backup_path.as_str()],
+        ] {
+            kubidmd(&latest, &args).await.expect_code(1);
+        }
+        assert!(!Path::new(&backup_path).exists());
+        lock.unlock().expect("Failed to release the restore lock");
+        lock.lock_shared()
+            .expect("Failed to share the restore lock");
+        kubidmd(&latest, &["database", "restore", &base_path])
+            .await
+            .expect_code(1);
+        kubidmd(&latest, &["database", "backup", &backup_path])
+            .await
+            .expect_code(0);
+        drop(lock);
+
         // A restore that fails exits with 1.
         let missing = server_toml("missing.db");
         kubidmd(

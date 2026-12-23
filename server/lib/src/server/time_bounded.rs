@@ -35,9 +35,15 @@
 //! members) are refused. Grants are written internally, so they would bypass the approval
 //! gate on high privilege membership (`plugins::approval_gate`). Temporary membership of
 //! such a group only exists as an approved request (`server::approval::jit`), and adding a
-//! member permanently goes through `approval_request_execute` when the gate is enabled. Grants written before a group
-//! became high privilege grant nothing while it is (see `plugins::memberof`); they are
-//! listed as [`TimeBoundedMemberGrantState::Suppressed`] and can be revoked.
+//! member permanently goes through `approval_request_execute` when the gate is enabled.
+//!
+//! Grants on dynamic groups are refused too, since the members of these come from their
+//! rule only. A grant can't bring a dynamic group into a relation that
+//! `plugins::dyngroup_admin` refuses for permanent members either.
+//!
+//! Grants written before a group became high privilege, or on a dynamic group by a version
+//! that accepted them, grant nothing (see `plugins::memberof`); they are listed as
+//! [`TimeBoundedMemberGrantState::Suppressed`] and can be revoked.
 //!
 //! # Cap
 //!
@@ -52,6 +58,7 @@
 //! such a cap always did, since no window fits in 0 seconds. Grants that already exist on
 //! the group are left as they are, and can be revoked.
 
+use crate::plugins::dyngroup_admin::check_time_bounded_grant;
 use crate::plugins::max_grant_duration::MAX_GRANT_DURATION_SECS;
 use crate::plugins::memberof::time_bounded_grants_suppressed;
 use crate::prelude::*;
@@ -316,6 +323,16 @@ impl QueryServerWriteTransaction<'_> {
             )));
         }
 
+        // Kubidm: checked before the high privilege rule, for its own message.
+        if entry.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into()) {
+            security_access!(%ident, %group, "denied - time bounded grant on a dynamic group");
+            return Err(OperationError::InvalidAttribute(
+                "time-bounded grants are not allowed on dynamic groups: their members come from \
+                 their rule"
+                    .to_string(),
+            ));
+        }
+
         // Kubidm: adding a member to a high privilege group is gated on approval
         // (`ApprovalOperationType::GroupMembershipHighPrivilege`, see
         // `plugins::approval_gate` and `approval_request_execute`) once a policy covering it
@@ -349,6 +366,8 @@ impl QueryServerWriteTransaction<'_> {
                 "member must be a person, group or service account".to_string(),
             ));
         }
+
+        check_time_bounded_grant(self, &entry, member)?;
 
         let start = grant.valid_from.map_or(now, |vf| vf.max(now));
         if grant.valid_until <= start {
@@ -625,6 +644,89 @@ mod tests {
             server_txn.revoke_time_bounded_member(&manager, UUID_TB_GROUP, UUID_TB_TARGET),
             Err(OperationError::NoMatchingEntries)
         );
+
+        server_txn.commit().expect("commit");
+    }
+
+    fn dyngroup(name: &str, uuid: Uuid) -> EntryInitNew {
+        let mut entry = group(name, uuid, true);
+        entry.add_ava(Attribute::Class, EntryClass::DynGroup.to_value());
+        entry.add_ava(
+            Attribute::DynGroupFilter,
+            Value::new_json_filter_s(r#"{"eq":["memberof","tb_group"]}"#).expect("rule"),
+        );
+        entry
+    }
+
+    /// Kubidm: the members of a dynamic group come from its rule only. Grants on one are
+    /// refused, and stored ones (accepted by released versions) grant nothing.
+    #[qs_test]
+    async fn test_time_bounded_dynamic_group(server: &QueryServer) {
+        let dynamic = uuid::uuid!("7b2f8d2e-4b0e-4a43-a39b-3d27a5c1e00f");
+        let ct = duration_from_epoch_now();
+        setup(server, ct).await;
+        let until = odt(ct + secs(3600));
+
+        let mut server_txn = server.write(ct).await.expect("txn");
+        server_txn
+            .internal_create(vec![dyngroup("tb_dynamic", dynamic)])
+            .expect("create");
+        let system = Identity::from_internal();
+        let res =
+            server_txn.grant_time_bounded_member(&system, dynamic, UUID_TB_TARGET, None, until);
+        assert!(
+            matches!(&res, Err(OperationError::InvalidAttribute(msg)) if msg.contains("dynamic")),
+            "{res:?}"
+        );
+
+        // A stored grant has no effect, is listed as suppressed, and can be revoked.
+        server_txn
+            .internal_modify_uuid(
+                dynamic,
+                &ModifyList::new_append(
+                    Attribute::TimeBoundedMemberAttr,
+                    Value::TimeBoundedMember(TimeBoundedMember::new(UUID_TB_TARGET, None, until)),
+                ),
+            )
+            .expect("stored grant");
+        assert!(!is_memberof(&mut server_txn, UUID_TB_TARGET, dynamic));
+        let grants = server_txn
+            .time_bounded_member_list(&system, dynamic)
+            .expect("list");
+        assert_eq!(grants.len(), 1);
+        assert_eq!(
+            grants[0].state,
+            Some(TimeBoundedMemberGrantState::Suppressed)
+        );
+        server_txn
+            .revoke_time_bounded_member(&system, dynamic, UUID_TB_TARGET)
+            .expect("revoke");
+
+        // A dynamic group can be the member of a grant, but not on a group that its own rule
+        // refers to, nor on a built-in group.
+        server_txn
+            .grant_time_bounded_member(&system, UUID_TB_CAPPED, dynamic, None, until)
+            .expect("grant to a dynamic group");
+        assert!(invalid_attribute(server_txn.grant_time_bounded_member(
+            &system,
+            UUID_TB_GROUP,
+            dynamic,
+            None,
+            until,
+        )));
+        server_txn
+            .internal_modify_uuid(
+                UUID_IDM_PEOPLE_SELF_NAME_WRITE,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(UUID_TB_CAPPED)),
+            )
+            .expect("nest");
+        assert!(invalid_attribute(server_txn.grant_time_bounded_member(
+            &system,
+            UUID_TB_CAPPED,
+            dynamic,
+            None,
+            until,
+        )));
 
         server_txn.commit().expect("commit");
     }

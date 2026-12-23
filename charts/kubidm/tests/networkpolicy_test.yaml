@@ -1,0 +1,61 @@
+suite: network policy
+templates:
+  - templates/networkpolicy.yaml
+release:
+  name: kubidm
+tests:
+  - it: is not created by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: allows everyone to the HTTPS port only
+    set:
+      networkPolicy.enabled: true
+    asserts:
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: kubidm
+                app.kubernetes.io/instance: kubidm
+            policyTypes: [Ingress]
+            ingress:
+              - ports:
+                  - port: https
+                    protocol: TCP
+
+  - it: limits who may connect to each port
+    set:
+      ldap.enabled: true
+      networkPolicy:
+        enabled: true
+        httpsFrom:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: ingress-nginx
+        ldapsFrom:
+          - ipBlock:
+              cidr: 10.0.0.0/8
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - ports:
+                - port: https
+                  protocol: TCP
+              from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: ingress-nginx
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: kubidm
+                      app.kubernetes.io/instance: kubidm
+            - ports:
+                - port: ldaps
+                  protocol: TCP
+              from:
+                - ipBlock:
+                    cidr: 10.0.0.0/8

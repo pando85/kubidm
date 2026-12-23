@@ -12,3 +12,6 @@ tests:
       - contains:
           path: spec.containers[0].args
           content: https://kubidm:8443/status
+      - equal:
+          path: spec.automountServiceAccountToken
+          value: false

@@ -238,6 +238,27 @@ tests:
               - key: bearer
                 path: token
 
+  - it: mounts the backup encryption Secret
+    template: templates/statefulset.yaml
+    set:
+      config.onlineBackup.encryption:
+        enabled: true
+        secret:
+          name: backup
+          key: pass
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: { name: backup-encryption, mountPath: /backup-encryption, readOnly: true }
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "backup-encryption")].secret
+          value:
+            secretName: backup
+            defaultMode: 0440
+            items:
+              - key: pass
+                path: secret
+
   - it: pins the image digest over the tag
     template: templates/statefulset.yaml
     set:

@@ -5,6 +5,8 @@ use std::path::Path;
 
 use scim_proto::provisioning::{ScimGroupResource, ScimUserResource};
 use serde::{Deserialize, Serialize};
+use tracing::warn;
+use uuid::Uuid;
 
 use crate::openfga::{ReadFilter, TupleKey};
 
@@ -39,11 +41,28 @@ impl Store {
     pub fn load(path: &Path) -> std::io::Result<Option<Self>> {
         match std::fs::read(path) {
             Ok(content) => serde_json::from_slice(&content)
-                .map(Some)
+                .map(|mut store: Self| {
+                    store.drop_invalid_ids();
+                    Some(store)
+                })
                 .map_err(std::io::Error::other),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(err) => Err(err),
         }
+    }
+
+    /// Drop the resources whose id is not a UUID. Earlier versions accepted them in a full
+    /// sync; a state file that holds some must not stop the adapter.
+    fn drop_invalid_ids(&mut self) {
+        let valid = |kind: &str, id: &str| {
+            let valid = Uuid::parse_str(id).is_ok();
+            if !valid {
+                warn!("dropping the {kind} {id:?} from the state file: its id is not a UUID");
+            }
+            valid
+        };
+        self.users.retain(|id, _| valid(USER_TYPE, id));
+        self.groups.retain(|id, _| valid(GROUP_TYPE, id));
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -300,8 +319,33 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("state.json");
         assert_eq!(Store::load(&path).expect("load"), None);
-        let store = store();
+        let mut store = Store::default();
+        let id = Uuid::new_v4().to_string();
+        store
+            .users
+            .insert(id.clone(), ScimUserResource::new("alice".to_string()));
+        let mut group = ScimGroupResource::new("group".to_string());
+        group.members = vec![member(&id)];
+        store.groups.insert(Uuid::new_v4().to_string(), group);
         store.save(&path).expect("save");
         assert_eq!(Store::load(&path).expect("load"), Some(store));
+    }
+
+    /// Earlier versions accepted other ids in a full sync.
+    #[test]
+    fn load_drops_ids_that_are_not_uuids() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("state.json");
+        let mut store = store();
+        store.save(&path).expect("save");
+        assert_eq!(Store::load(&path).expect("load"), Some(Store::default()));
+
+        let id = Uuid::new_v4().to_string();
+        let alice = ScimUserResource::new("alice".to_string());
+        store.users.insert(id.clone(), alice.clone());
+        store.save(&path).expect("save");
+        let loaded = Store::load(&path).expect("load").expect("store");
+        assert_eq!(loaded.users, BTreeMap::from([(id, alice)]));
+        assert!(loaded.groups.is_empty());
     }
 }

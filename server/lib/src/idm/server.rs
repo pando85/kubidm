@@ -1335,6 +1335,29 @@ impl IdmServerAuthTransaction<'_> {
         session_write.commit();
     }
 
+    /// Kubidm: whether this step belongs to a login of the anonymous account: a first step
+    /// that names it, or a later step of an auth session that was started for it. An account
+    /// or auth session that does not exist is not anonymous.
+    pub async fn auth_is_anonymous(&mut self, ae: &AuthEvent) -> bool {
+        let sessionid = match &ae.step {
+            AuthEventStep::Init(init) => {
+                return self
+                    .qs_read
+                    .name_to_uuid(init.username.as_str())
+                    .is_ok_and(|uuid| uuid == UUID_ANONYMOUS);
+            }
+            AuthEventStep::Begin(mech) => mech.sessionid,
+            AuthEventStep::Cred(cred) => cred.sessionid,
+        };
+        let auth_session_ref = self.sessions.read().get(&sessionid).cloned();
+        if let Some(auth_session_ref) = auth_session_ref {
+            let auth_session = auth_session_ref.lock().await;
+            auth_session.account().uuid == UUID_ANONYMOUS
+        } else {
+            false
+        }
+    }
+
     pub async fn auth(
         &mut self,
         ae: &AuthEvent,

@@ -34,6 +34,11 @@ group. Its grants then do **not** make their members members of the group while 
 that were already active and grants that start later: they are listed with the state `suppressed`. They can still be
 listed and revoked. If the group stops being high privilege, the grants that have not ended apply again.
 
+Temporary memberships of a [dynamic group](groups.md) are refused too, because its members come from its rule only.
+Grants that an older version accepted on one make nobody a member: they are listed as `suppressed`, and can be revoked.
+A dynamic group can be the temporary member of another group, but not of a built-in group, nor of a group that its own
+rule depends on.
+
 Enabling temporary memberships and setting the maximum grant duration is allowed to members of `idm_group_admins`, for
 groups that are not high privilege. The entry managers of such a group can not change its maximum grant duration. For a
 high privilege group it is the other way around: its entry managers set the maximum, which opens the group to
@@ -98,12 +103,12 @@ counts from `--from`, or from the current time of the machine running the comman
 
 `list-temporary` shows the state of each grant at the time of the request, by the same rules that decide the membership:
 
-| State        | Meaning                                                                                                 |
-| ------------ | ------------------------------------------------------------------------------------------------------- |
-| `active`     | Within its window: the member is a member of the group                                                  |
-| `pending`    | `valid_from` is in the future                                                                           |
-| `expired`    | `valid_until` is past                                                                                   |
-| `suppressed` | Not ended, but grants nothing because the group is high privilege (see [Who Can Grant](#who-can-grant)) |
+| State        | Meaning                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `active`     | Within its window: the member is a member of the group                                                             |
+| `pending`    | `valid_from` is in the future                                                                                      |
+| `expired`    | `valid_until` is past                                                                                              |
+| `suppressed` | Not ended, but grants nothing because the group is high privilege or dynamic (see [Who Can Grant](#who-can-grant)) |
 
 The membership itself follows a grant's start and end with the [refresh lag](#refresh-lag), so around those times the
 state can be ahead of `memberof` by about a second.
