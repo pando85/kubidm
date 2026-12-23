@@ -28,9 +28,23 @@ extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going
 - Web UI: the guide with the crab is on by default. It explains the credentials, the profile, Wi-Fi, adding a device and
   reset links in plain words, one short message at a time. Set `KUBIDM_GUIDED_UI=off` to have it for nobody, as before.
   See [Guided Web UI](book/src/guided_web_ui.md)
+- Sign-in policies: existing policies now also apply when an OAuth2 client exchanges the authorisation code and each
+  time it uses a refresh token, not only when the person signs in. Nothing changes for clients without a policy
+  - Outside a `time-window`, clients get no new tokens. Access tokens that were already issued work until they expire,
+    at most 15 minutes
+  - A session with a weaker credential than `credential-type-minimum` gets no new tokens. This also ends the renewals of
+    people who signed in before the policy existed: they have to sign in again
+  - `source-cidr` is checked again for public clients only, which run on the person's device. **If an application with
+    its own server is registered as a public client and has a `source-cidr` policy, replace it with a confidential
+    client before the upgrade**, or its server's address is checked
+  - `max-auth-age` stays a requirement for signing in only
+  - To find the clients that are denied, look for `policy.decision` audit events with a `grant_type`
+  - A denied client gets `invalid_grant`, and its refresh token works again once the policy allows it. See
+    [Sign-in Policies](book/src/integrations/oauth2/sign_in_policies.md)
 
 ### Added
 
+- Audit events: `policy.decision` reports each sign-in policy that denied a sign-in or a token request, with the reasons
 - Web UI: every message of the guide has a button that turns all of them off, and the profile has a switch. The choice
   is stored on the person's account (`ui_guide_hidden`). Behind a reset link only the browser remembers it
 

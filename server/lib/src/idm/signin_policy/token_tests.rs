@@ -604,6 +604,28 @@ async fn test_token_policy_account_state(idms: &IdmServer, _idms_delayed: &mut I
     assert_denied(client.exchange(idms, &code, START).await);
 }
 
+/// With a policy, renewals end with the session the person signed in with.
+#[idm_test]
+async fn test_token_policy_expired_session(idms: &IdmServer, _idms_delayed: &mut IdmServerDelayed) {
+    let client = TestClient::new(idms, CONFIDENTIAL).await;
+    policy(idms, &client, START, vec![]).await;
+    let ident = session(idms, START, START, AuthType::Password, Source::Internal).await;
+    let session_expiry = START + Duration::from_secs(u64::from(DEFAULT_AUTH_SESSION_EXPIRY));
+
+    let code = authorise_code(idms, &ident, START).await;
+    let tokens = client.exchange(idms, &code, START).await.expect("exchange");
+    // Refresh tokens expire after 16 hours, so renew once in between.
+    let tokens = client
+        .refresh(idms, &tokens, START + Duration::from_secs(15 * 3600))
+        .await
+        .expect("refresh");
+    let last = client
+        .refresh(idms, &tokens, session_expiry - Duration::from_secs(1))
+        .await
+        .expect("refresh before the end of the session");
+    assert_denied(client.refresh(idms, &last, session_expiry).await);
+}
+
 /// The tokens a service account got by exchanging its API token are not a person's sign-in:
 /// neither the exchange nor the refresh is evaluated.
 #[idm_test]

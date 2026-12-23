@@ -855,8 +855,8 @@ impl IdmServerProxyWriteTransaction<'_> {
     ///
     /// Of the policies' requirements:
     ///
-    /// - the scope of the policy (client and groups), the state of the account and the time
-    ///   window are checked as they are now;
+    /// - the scope of the policy (client and groups), the state of the account and of the
+    ///   person's session, and the time window are checked as they are now;
     /// - the credential strength is that of the session the person signed in with. A session
     ///   that has not replicated to this server yet is not checked for a code, which is only
     ///   issued after the check at sign-in a moment ago, and fails for a refresh token;
@@ -903,8 +903,13 @@ impl IdmServerProxyWriteTransaction<'_> {
                 .get_ava_single_datetime(Attribute::AccountExpire)
                 .as_ref(),
         );
-        let session_ended =
-            session.is_some_and(|session| matches!(session.state, SessionState::RevokedAt(_)));
+        let now = OffsetDateTime::UNIX_EPOCH + ct;
+        // An expired session is only marked as revoked at the next change of the account.
+        let session_ended = session.is_some_and(|session| match &session.state {
+            SessionState::RevokedAt(_) => true,
+            SessionState::ExpiresAt(expiry) => *expiry <= now,
+            SessionState::NeverExpires => false,
+        });
 
         let facts = SignInFacts {
             account_valid: within_valid_time && !session_ended,
@@ -919,7 +924,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             } else {
                 Fact::Known(source_address(source))
             },
-            now: OffsetDateTime::UNIX_EPOCH + ct,
+            now,
             can_step_up: false,
         };
 

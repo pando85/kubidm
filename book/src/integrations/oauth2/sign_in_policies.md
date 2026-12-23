@@ -43,13 +43,56 @@ policy wins over everything else.
 - **Wrong network or time**: the sign-in is denied.
 
 If the person comes back from signing in again and the requirement still fails, the sign-in is denied. A denied sign-in
-shows the access denied page with an operation ID, and the client receives an `access_denied` error. The reason is in
-the server log, as an event `sign-in policy decision` with the fields `sign_in_policy`, `policy_uuid`, `client`,
-`client_uuid`, `account_uuid`, `outcome`, `report_only` and `reasons`. Each request's overall result is logged once more
-with `enforced_outcome`.
+shows the access denied page with an operation ID, and the client receives an `access_denied` error.
 
-Policies are evaluated when the person authorises the client. A session that was already granted tokens keeps them until
-they expire; re-evaluation when tokens are refreshed is planned.
+### When a client gets or renews tokens
+
+Policies are evaluated when the person authorises the client, and again each time the client asks for tokens: when it
+exchanges the authorisation code, and when it uses a refresh token. The policy, the group memberships and the account
+are those of that moment, so a stricter policy takes effect at the next renewal.
+
+| Requirement               | Exchange of the code and use of a refresh token                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `client`, `group`         | Checked, with the current memberships.                                                                             |
+| Account and session       | Checked: the account must be within its validity window, and the session the person signed in with not have ended. |
+| `credential-type-minimum` | Checked against the credential that the person's session signed in with.                                           |
+| `time-window`             | Checked: outside the window the client gets no new tokens.                                                         |
+| `source-cidr`             | Checked for public clients only, see below.                                                                        |
+| `max-auth-age`            | Not checked: it says how recent the authentication must be to sign in, and a renewal is not a sign-in.             |
+
+- **Networks.** A public client, such as a mobile, desktop or browser application, runs on the person's device, so its
+  requests come from the person's address. A confidential client asks for tokens from its own server. That address says
+  nothing about the person, so it is not checked, and `source-cidr` applies only to the sign-in. If an application with
+  a server of its own is registered as a public client, that server's address is checked: register it as a confidential
+  client instead.
+- **Maximum age.** To limit how long a person can go without signing in, use the
+  [session expiry of the account policy](../../accounts/account_policy.md#auth-expiry). A client with a sign-in policy
+  gets no new tokens once the session has ended.
+- **`acr_values`** that the client asked for are checked at the sign-in only.
+
+When a policy denies a renewal, the client receives the OAuth2 error `invalid_grant`, without the reason. The person is
+not signed out and the refresh token is not used up: until it expires, the client can try again with the same one, for
+example when the time window opens. Many applications discard a refused refresh token and ask the person to sign in
+again, and that sign-in is evaluated as usual.
+
+**Access tokens that were already issued stay valid until they expire**, 15 minutes after they were issued. A stricter
+policy, or the end of a time window, therefore takes up to 15 minutes to reach a client. To cut a person off at once,
+end their session or expire their account; a client only notices before its access token expires if it asks Kubidm
+(introspection or userinfo).
+
+### Finding the reason
+
+The reason for a denial is only in the server log and the audit events, never in the response:
+
+- The server log has an event `sign-in policy decision` for each policy, with the fields `sign_in_policy`,
+  `policy_uuid`, `client`, `client_uuid`, `account_uuid`, `request` (`authorise`, `authorization_code` or
+  `refresh_token`), `outcome`, `report_only`, `reasons` and `not_checked`. Each request's overall result is logged once
+  more with `enforced_outcome`.
+- The [audit events](../../audit_events.md) have a `policy.decision` for each policy that denied a request.
+
+The reasons are `credential_type_minimum`, `max_auth_age`, `source_cidr`, `time_window`, `account_state` (the account is
+outside its validity window, or the session has ended) and `invalid_policy` (the policy has a value that the server
+can't read; such a policy denies everything it applies to).
 
 ### Report-only
 
@@ -108,7 +151,8 @@ refused.
 - The device authorisation grant is not available in Kubidm builds; sign-in policies will deny it by default when it is.
 - Requiring specific authenticators is done through the account policy's attestation list together with
   `attested_passkey`, not per sign-in policy.
-- Service account tokens obtained through the RFC 8693 token exchange grant are not evaluated against sign-in policies.
+- Service account tokens obtained through the RFC 8693 token exchange grant are not evaluated against sign-in policies,
+  neither when they are issued nor when they are refreshed.
 
 ## Source networks behind a reverse proxy
 
