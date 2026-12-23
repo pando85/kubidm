@@ -6,6 +6,10 @@ and what to do next. It is meant for people who don't work in IT.
 It explains the credentials, the profile, the Wi-Fi password, adding a device, and the pages behind a credential reset
 link. The other pages, such as signing in, the apps page and the administration, have no explanations.
 
+The crab comes to the thing that it explains, and says it in a small bubble. **Got it**, the Escape key or a click
+beside it sends it away. Then it rests beside the content, and a click on it brings the message back. The more often
+somebody has seen a message, the quieter the crab gets. It does not come while somebody types.
+
 The guide only explains. It does not change which sign-in methods are offered, how credentials are checked, how sessions
 are issued, or what any other endpoint does. Warnings, rules and errors always stand on the page itself as well.
 
@@ -47,13 +51,18 @@ Whether the crab may move. Values are not case sensitive.
 
 | Value                          | Meaning                                                                                            |
 | ------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `auto` (the default, or empty) | Still pictures. Kubidm has no animated crab yet; once it has one, this will use it.                |
-| `full`                         | Loads the player for the animated crab, for development. Without the animation, the pictures stay. |
-| `reduced`                      | Still pictures.                                                                                    |
-| `static`                       | Still pictures.                                                                                    |
+| `auto` (the default, or empty) | With `KUBIDM_GUIDED_UI=full`, the crab moves about on the page and says the messages in a bubble.  |
+| `full`                         | For development: loads the player for another animation, which does not exist yet. Still pictures. |
+| `reduced`                      | Nothing moves. The messages stand in the page, with still pictures.                                |
+| `static`                       | The same as `reduced`.                                                                             |
 
 When the variable is unset, or set to a value not listed here, it is `auto`. A device that asks for reduced motion
-(`prefers-reduced-motion`) never gets the animation. Nothing in the UI depends on it.
+(`prefers-reduced-motion`) never gets the animation: there the crab and its bubble only fade in and out. Nothing in the
+UI depends on it. Without JavaScript, or if a part of the crab can't be loaded, the messages stand in the page.
+
+The browser remembers which messages somebody has seen, in its local storage and separately for each account. It holds
+no name, and the server never gets it. Somebody who knows the UUID of an account and can look into the local storage of
+a shared browser can find out that this account was used there.
 
 ## Examples
 

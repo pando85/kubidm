@@ -4,6 +4,7 @@ use super::{
     account::{self, SavedParam},
     constants::Urls,
     errors::HtmxError,
+    guide::{self, TipView},
     guide_texts::Moment,
     navbar::{NavbarCtx, Page},
 };
@@ -111,6 +112,10 @@ impl ProfilePartialView {
         } else {
             Moment::ProfileReadOnly
         }
+    }
+
+    fn tip(&self) -> Option<TipView> {
+        guide::tip_after(self.moment(), self.saved)
     }
 }
 

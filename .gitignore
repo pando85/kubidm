@@ -52,4 +52,6 @@ scripts/oauth_proxy/envfile
 node_modules/
 server/core/artifacts/
 server/core/playwright-report/
+server/core/playwright-report-crab/
 server/core/test-results/
+server/core/test-results-crab/

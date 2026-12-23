@@ -56,6 +56,16 @@ The browser suite uses `?rive=mock` by default and verifies:
 - local runtime/WASM/contract assets are served with expected MIME types; and
 - the Rive runtime's public WASM fallback URL is explicitly disabled.
 
+The crab that moves about on the page is not made with Rive. Its suite needs a server of its own, with
+`KUBIDM_GUIDED_UI=full KUBIDM_GUIDED_MOTION=auto`:
+
+```bash
+pnpm test:guide:crab
+```
+
+The cookies of the server name its domain, and the WebKit for these tests takes none for `localhost`. `keepCookies` in
+`crab_steps.mjs` helps out with that. Real domains have no such problem.
+
 CI provisions a disposable normal-person account, creates a one-use credential reset token, sets a masked random
 password through the real credential UI, signs in through the real login UI, and performs the 20-cycle authenticated
 HTMX stress test. Credentials and reset tokens are masked and are not persisted as review artifacts.

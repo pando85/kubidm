@@ -51,11 +51,14 @@ extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going
 - Audit events: `policy.decision` reports each sign-in policy that denied a sign-in or a token request, with the reasons
 - Web UI: every message of the guide has a button that turns all of them off, and the profile has a switch. The choice
   is stored on the person's account (`ui_guide_hidden`). Behind a reset link only the browser remembers it
+- Web UI: the crab of the guide moves. It comes to what it explains, says it in a bubble, and then rests beside the
+  content. It gets quieter the more often somebody has seen a message, and only fades with reduced motion. Set
+  `KUBIDM_GUIDED_MOTION=static` to have the messages in the page with still pictures
 
 ### Changed
 
-- Web UI: `KUBIDM_GUIDED_MOTION=auto` shows still pictures of the crab and no longer loads the player for an animation
-  that does not exist yet. `full` still does
+- Web UI: `KUBIDM_GUIDED_MOTION=auto`, the default, shows the new animated crab and no longer loads the player for an
+  animation that does not exist yet. `full` still loads the player
 
 ### Fixed
 

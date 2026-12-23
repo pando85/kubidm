@@ -1,0 +1,476 @@
+/* Kubidm: the crab that moves about on the pages of "My account", and its bubble. The scripts are in
+   modules/guide_crab*.mjs, the parts in img/guide/parts. Colours come from theme.css. */
+
+/* The message stands in the page until the crab says it, and again if the crab can't come. */
+[data-crab="wait"]
+  :is(.k-tip[data-crab-why], #guide-tip-place:has([data-crab-why])),
+[data-crab="on"] :is(#guide-tip, #guide-tip-place) {
+  display: none;
+}
+
+/* The crab: parts of one picture, stacked. Every part has the size of the whole picture (277 by 179), so at rest nothing
+   is moved. A pose sets rotate, translate and scale. A gesture animates transform on top of that. */
+.crab {
+  position: relative;
+  display: block;
+  width: var(--w);
+  aspect-ratio: 277 / 179;
+}
+.crab span,
+.crab img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  pointer-events: none;
+}
+.crab .p {
+  transition:
+    rotate 320ms var(--crab-spring),
+    translate 260ms var(--crab-spring),
+    scale 260ms var(--crab-spring);
+}
+.crab-mate.is-calm .crab .p {
+  transition: none;
+}
+.crab .all {
+  transform-origin: 49.8% 96%;
+}
+.crab .arm-l {
+  transform-origin: 20.6% 54.7%;
+}
+.crab .claw-l {
+  transform-origin: 11.2% 48.6%;
+}
+.crab .arm-r {
+  transform-origin: 77.4% 54.7%;
+}
+.crab .claw-r {
+  transform-origin: 87% 48.6%;
+}
+.crab .leg-l1 {
+  transform-origin: 22.4% 67.6%;
+}
+.crab .leg-l2 {
+  transform-origin: 27.4% 74.9%;
+}
+.crab .leg-r1 {
+  transform-origin: 75.8% 69.3%;
+}
+.crab .leg-r2 {
+  transform-origin: 70.4% 74.9%;
+}
+.crab .tail {
+  transform-origin: 80.1% 62%;
+}
+.crab .eye-l {
+  transform-origin: 38.3% 29%;
+}
+.crab .eye-r {
+  transform-origin: 58.8% 29%;
+}
+.crab .brow-l {
+  transform-origin: 37.2% 3.4%;
+}
+.crab .brow-r {
+  transform-origin: 60.3% 3.4%;
+}
+.crab .in-l {
+  clip-path: circle(5.83% at 37.55% 14.75%);
+}
+.crab .in-r {
+  clip-path: circle(5.75% at 59.42% 14.75%);
+}
+.crab .lid {
+  translate: 0 -15.7%;
+}
+.crab :is(.happy, .mouth-open, .mouth-frown) {
+  opacity: 0;
+}
+.crab.is-happy .happy {
+  opacity: 1;
+}
+.crab.is-happy .pupil {
+  opacity: 0;
+}
+.crab.is-open .mouth-open,
+.crab.is-sad .mouth-frown {
+  opacity: 1;
+}
+.crab.is-open .mouth-smile,
+.crab.is-sad .mouth-smile {
+  opacity: 0;
+}
+.crab .star {
+  inset: auto;
+  width: 9%;
+  height: auto;
+  opacity: 0;
+}
+.crab .star:nth-of-type(1) {
+  left: -4%;
+  top: -8%;
+}
+.crab .star:nth-of-type(2) {
+  left: 95%;
+  top: -2%;
+  width: 7%;
+}
+.crab .star:nth-of-type(3) {
+  left: 46%;
+  top: -26%;
+  width: 8%;
+}
+/* while it holds on to an edge, its claws are in front of it and the rest behind it */
+.crab.only-claws :is(.arm-l, .arm-r) > img {
+  display: none;
+}
+.crab.no-arms :is(.arm-l, .arm-r) {
+  visibility: hidden;
+}
+
+/* The companion: where the crab stands, and its bubble. modules/guide_crab_place.mjs gives both their place. */
+.crab-mate,
+.crab-rest {
+  --crab-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --crab-dot: #c8440b;
+}
+[data-bs-theme="dark"] :is(.crab-mate, .crab-rest) {
+  --crab-dot: #ff9152;
+}
+.crab-mate {
+  --w: 132px;
+  position: fixed;
+  z-index: 30;
+  width: var(--w);
+  color: var(--k-text);
+  text-align: start;
+  pointer-events: none;
+}
+.crab-mate > * {
+  pointer-events: auto;
+}
+/* the card that it sits on */
+:is(.k-card, .k-note).has-crab {
+  position: relative;
+}
+.crab-mate.is-on {
+  position: absolute;
+}
+.crab-stand {
+  position: relative;
+  width: var(--w);
+  height: calc(var(--w) * 0.646);
+  cursor: pointer;
+  /* the parts reach far beyond what can be seen of them: no reason for the page to scroll */
+  contain: layout;
+  -webkit-tap-highlight-color: transparent;
+}
+.crab-clip,
+.crab-fly,
+.crab-grip {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.crab-grip {
+  display: none;
+  pointer-events: none;
+}
+.crab-mate.is-small {
+  --w: 104px;
+}
+
+.crab-bubble {
+  position: absolute;
+  padding: 0.8125rem 1rem 0.3125rem;
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: 0.875rem;
+  box-shadow: var(--k-float);
+}
+.crab-bubble p {
+  max-width: none;
+  margin: 0;
+  color: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.crab-bubble b {
+  display: block;
+  font-size: var(--k-t3);
+  line-height: 1.35;
+}
+.crab-call {
+  display: block;
+  color: var(--k-link);
+  font-weight: 650;
+}
+.crab-does {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.125rem;
+  margin: 0.125rem -0.625rem 0;
+}
+.crab-does button {
+  min-height: 2.75rem;
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: var(--k-r2);
+  background: none;
+  color: var(--k-link);
+  font-size: var(--k-t2);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.crab-does button:hover {
+  background: var(--k-sunken);
+  color: var(--k-text);
+}
+.crab-bubble.is-serious {
+  border-color: var(--k-control);
+}
+/* not only transparent: nobody may hit a button that can't be seen */
+.crab-bubble.is-waiting {
+  visibility: hidden;
+}
+/* the corner that points at the crab */
+.crab-bubble::before {
+  content: "";
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  background: inherit;
+  border: inherit;
+  transform: rotate(45deg);
+}
+.crab-bubble[data-tail="down"]::before {
+  left: calc(var(--tail) - 6.5px);
+  bottom: -7.5px;
+  border-width: 0 1px 1px 0;
+}
+.crab-bubble[data-tail="up"]::before {
+  left: calc(var(--tail) - 6.5px);
+  top: -7.5px;
+  border-width: 1px 0 0 1px;
+}
+.crab-bubble[data-tail="left"]::before {
+  left: -7.5px;
+  bottom: 20px;
+  border-width: 0 0 1px 1px;
+}
+.crab-bubble[data-tail="right"]::before {
+  right: -7.5px;
+  bottom: 20px;
+  border-width: 1px 1px 0 0;
+}
+
+/* Peek: behind the edge of a card, with the claws over it. 92 of the 179 rows of the picture can be seen. */
+.crab-mate[data-entrance="peek"]:not(.is-sheet) {
+  --w: 124px;
+}
+.crab-mate[data-entrance="peek"].is-small:not(.is-sheet) {
+  --w: 100px;
+}
+.crab-mate[data-entrance="peek"] .crab-stand {
+  height: calc(var(--w) * 0.332);
+}
+.crab-mate[data-entrance="peek"] .crab-clip {
+  clip-path: inset(-300px -100px 0 -100px);
+}
+.crab-mate[data-entrance="peek"] .crab-grip {
+  display: block;
+}
+/* on the side of the card it is turned a quarter */
+.crab-mate.is-edge:not(.is-sheet) {
+  width: calc(var(--w) * 0.332);
+  height: var(--w);
+}
+.crab-mate.is-edge .crab-stand {
+  position: absolute;
+  left: calc(var(--w) * -0.334);
+  top: calc(var(--w) * 0.334);
+  transform: rotate(90deg);
+}
+.crab-mate[data-entrance="walk"]:not(.is-sheet, .is-small) {
+  --w: 116px;
+}
+/* Pop-up and Walk-in stand on the upper edge of a card. While they come and go they are behind it. */
+.crab-mate.is-behind .crab-clip {
+  clip-path: inset(-600px -600px 5px -600px);
+}
+/* The picture is 277 pixels wide: 138 is as large as it stays sharp on a 2x screen. */
+@media (min-width: 90rem) {
+  .crab-mate:not(.is-sheet, .is-small),
+  .crab-mate:is([data-entrance="peek"], [data-entrance="walk"]):not(
+      .is-sheet,
+      .is-small
+    ) {
+    --w: 138px;
+  }
+  .crab-mate.is-small:not(.is-sheet) {
+    --w: 112px;
+  }
+}
+
+/* The resting place: a small crab that opens on a click. On a phone in the corner, else beside the last card. */
+.crab-rest {
+  --w: 76px;
+  position: fixed;
+  z-index: 29;
+  right: 1rem;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  min-width: 3.5rem;
+  min-height: 3rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-r3);
+  background: none;
+  color: var(--k-text);
+  font-size: var(--k-t2);
+  font-weight: 600;
+  line-height: 1.3;
+  -webkit-tap-highlight-color: transparent;
+}
+.crab-rest.is-free {
+  position: absolute;
+}
+.crab-seat {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  width: var(--w);
+  height: 40px;
+  padding-top: 4px;
+}
+.crab-rest.is-free .crab-seat {
+  height: calc(var(--w) * 0.646 + 3px);
+}
+.crab-label {
+  margin-bottom: 9px;
+  padding: 0.5625rem 0.8125rem;
+  background: var(--k-surface);
+  border: 1px solid var(--k-line);
+  border-radius: 1.125rem;
+  box-shadow: var(--k-float);
+}
+.crab-label:is(.is-above, .is-right, .is-below) {
+  position: absolute;
+  width: max-content;
+  margin: 0;
+}
+.crab-label.is-above {
+  right: 0;
+  bottom: calc(100% + 4px);
+}
+.crab-label.is-right {
+  left: calc(100% + 6px);
+  bottom: 9px;
+}
+.crab-label.is-below {
+  right: 0;
+  top: calc(100% + 6px);
+}
+.crab-label.is-narrow {
+  width: min-content;
+  padding: 0.4375rem 0.75rem;
+  text-align: end;
+}
+.crab-label:empty {
+  display: none;
+}
+.crab-dot {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  width: 13px;
+  height: 13px;
+  border: 2px solid var(--k-page);
+  border-radius: 50%;
+  background: var(--crab-dot);
+}
+.crab-rest:not(.has-tip) .crab-dot {
+  display: none;
+}
+@media (min-width: 90rem) {
+  .crab-rest {
+    --w: 92px;
+  }
+  .crab-rest:not(.is-free) .crab-seat {
+    height: 46px;
+  }
+}
+@media (max-width: 40rem) {
+  .crab-rest {
+    right: 0.625rem;
+  }
+}
+
+/* On a phone every entrance uses a small sheet at the bottom, never more than a third of the screen. The crab stands on
+   its upper edge, holds on to it, or walks along it. */
+.crab-mate.is-sheet {
+  --w: 88px;
+  left: 8px;
+  right: 8px;
+  width: auto;
+}
+.crab-mate.is-sheet .crab-bubble {
+  position: relative;
+  padding: 0.625rem 0.875rem 0;
+  border-radius: 1rem;
+}
+.crab-mate.is-sheet .crab-bubble::before {
+  content: none;
+}
+.crab-mate.is-sheet .crab-stand {
+  position: absolute;
+  bottom: calc(100% - 2px);
+  z-index: 1;
+}
+.crab-mate.is-sheet[data-entrance="pop"] .crab-stand {
+  z-index: -1;
+  bottom: calc(100% - 4px);
+}
+.crab-mate.is-sheet[data-entrance="peek"] .crab-stand {
+  bottom: 100%;
+}
+.crab-mate.is-sheet:is(.is-tight, .is-small) {
+  --w: 68px;
+}
+.crab-mate.is-sheet.is-tight .crab-bubble p {
+  font-size: var(--k-t2);
+}
+/* no room for the call: the crab still cheers */
+.crab-mate.is-sheet.is-tight .crab-call {
+  display: none;
+}
+/* large letters on a small screen: the words scroll, the buttons stay */
+.crab-mate.is-sheet.is-full .crab-bubble {
+  display: flex;
+  flex-direction: column;
+}
+.crab-mate.is-sheet.is-full .crab-bubble p {
+  flex: 0 1 auto;
+  min-height: 2.5rem;
+  overflow-y: auto;
+}
+.crab-mate.is-sheet.is-full .crab-does {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crab .p {
+    transition: none;
+  }
+}
+@media print {
+  .crab-mate,
+  .crab-rest {
+    display: none;
+  }
+}
