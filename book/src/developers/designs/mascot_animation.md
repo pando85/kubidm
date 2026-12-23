@@ -78,8 +78,9 @@ The situation chooses the entrance. If there is no free place for it, the next o
 
 Which entrances came last, how often each message was seen, and whether the crab was sent away. This is in the local
 storage of the browser, under a key made from a hash of the account's id, so there is no name in it. Without that
-storage it only remembers while the page is open. The server stores nothing new: the choice to turn the tips off is on
-the account as before.
+storage it only remembers while the page is open. Behind a reset link it is the same, because the next link in that
+browser can be for somebody else. The server stores nothing new: the choice to turn the tips off is on the account as
+before.
 
 ## Settings
 

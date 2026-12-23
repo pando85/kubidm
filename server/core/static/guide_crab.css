@@ -234,8 +234,9 @@
 .crab-bubble.is-serious {
   border-color: var(--k-control);
 }
+/* not only transparent: nobody may hit a button that can't be seen */
 .crab-bubble.is-waiting {
-  opacity: 0;
+  visibility: hidden;
 }
 /* the corner that points at the crab */
 .crab-bubble::before {

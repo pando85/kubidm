@@ -70,7 +70,9 @@ class Companion {
         this.tiny = new Crab(this.seat.firstElementChild);
 
         this.place = new Place(this);
-        this.director = new Director({ key: PREFIX + template.dataset.crabKey, storage: storage() });
+        // Behind a reset link there is no key: the next one can be for somebody else.
+        const { crabKey } = template.dataset;
+        this.director = new Director({ key: PREFIX + crabKey, storage: crabKey ? storage() : null });
         /** What it is doing now, step by step. Anything new calls this off. */
         this.pauses = new Pauses();
         /** When it will come. */
@@ -79,6 +81,8 @@ class Companion {
         this.tip = null;
         this.act = null;
         this.isTalking = false;
+        /** The focus goes into the bubble as soon as that can be seen. */
+        this.wantsFocus = false;
         this.isOff = false;
         /** "off" or "on", while the server is asked. */
         this.asking = "";
@@ -311,6 +315,7 @@ class Companion {
         this.place.getOff();
         mate.remove();
         this.isTalking = false;
+        this.wantsFocus = false;
     }
 
     /** Before a place is tried. */
@@ -334,9 +339,10 @@ class Companion {
      * Comes and speaks, in the way that the director chooses. It only does so if it covers nothing that is
      * needed. `asked`: somebody pressed the crab in its place. Then it comes in any case, without a show.
      */
-    talk(tip, { asked = false } = {}) {
+    talk(tip, { asked = false, wantsFocus = false } = {}) {
         this.cancel();
         this.clear();
+        this.wantsFocus = wantsFocus;
         this.hideRest();
         this.tip = tip;
         this.lookFor(tip);
@@ -500,8 +506,9 @@ class Companion {
     async tuck(how = "quick") {
         if (!this.isTalking) return;
         const { crab, mate, bubble, act } = this;
-        const hadFocus = mate.contains(document.activeElement);
+        const hadFocus = this.wantsFocus || mate.contains(document.activeElement);
         this.isTalking = false;
+        this.wantsFocus = false;
         this.pauses.stop();
         crab.stop();
         crab.face();
@@ -558,6 +565,8 @@ class Companion {
 
     showBubble() {
         this.bubble.classList.remove("is-waiting");
+        if (this.wantsFocus) this.buttons.got.focus({ preventScroll: true });
+        this.wantsFocus = false;
     }
 
     /** The bubble comes when the crab has arrived. On a phone it is the sheet, and was there first. */
@@ -1122,10 +1131,9 @@ class Companion {
         const tip = this.tip;
         if (!tip) return;
         // Whoever had the focus here goes on in the bubble.
-        const hadFocus = event.detail === 0 || this.rest.contains(document.activeElement);
+        const wantsFocus = event.detail === 0 || this.rest.contains(document.activeElement);
         this.director.forgive();
-        this.talk(tip, { asked: true });
-        if (hadFocus) this.buttons.got.focus({ preventScroll: true });
+        this.talk(tip, { asked: true, wantsFocus });
     }
 
     sendAway() {
@@ -1195,9 +1203,12 @@ class Companion {
             // The address bar of a phone comes and goes.
             if (this.width === pageWidth()) return;
             this.width = pageWidth();
-            if (this.isTalking && !this.mate.contains(document.activeElement)) {
+            if (this.isTalking) {
+                const hadFocus = this.wantsFocus || this.mate.contains(document.activeElement);
                 this.clear();
                 this.showRest();
+                if (hadFocus && this.rest.hidden) this.focusContent();
+                else if (hadFocus) this.rest.focus({ preventScroll: true });
             } else if (!this.rest.hidden) {
                 this.place.putRest();
             }
@@ -1212,8 +1223,9 @@ class Companion {
             if (Math.abs(scrollY - this.scrolledAt) > 24) this.tuck();
             return;
         }
-        // On a card it moves with the page.
-        if (this.place.card) return;
+        // On a card it moves with the page, but the bar with "Save changes" stays where it is.
+        const { card } = this.place;
+        if (card && !card.matches(".k-savebar")) return;
         const at = box(this.bubble);
         const covers = ({ left, right, top, bottom }) =>
             left < at.right && right > at.left && top < at.bottom && bottom > at.top;

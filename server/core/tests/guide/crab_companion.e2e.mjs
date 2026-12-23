@@ -78,6 +78,15 @@ test("Got it, the small crab, Escape and a click beside it", async ({ page, requ
     await page.locator("h1").click();
     await settled(page, /^resting$/);
 
+    // The window gets narrower while the focus is in the bubble.
+    await rest(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(button(page, "Got it")).toBeFocused();
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await settled(page, /^resting$/);
+    await expect(rest(page)).toBeFocused();
+    await rules(page, "a narrower window");
+
     // A finger hits every button.
     await page.setViewportSize(SIZES.phone);
     await rest(page).click();
@@ -143,6 +152,12 @@ test("Never while somebody types, and after a success", async ({ page, request, 
     await expect(inline(page)).toHaveAttribute("data-guide-action", "unsaved");
     await settled(page, /^(talking|waiting)$/);
     await rules(page, "not saved yet");
+    // The bar stays where it is, and the page moves under the bubble on it.
+    for (let at = 0; at < 8; at += 1) {
+        await page.mouse.wheel(0, at < 4 ? -160 : 160);
+        await page.waitForTimeout(500);
+        await rules(page, `scrolled, ${at}`);
+    }
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(inline(page)).toHaveAttribute("data-crab-cheer", "");
     await settled(page, /^(talking|waiting)$/);
@@ -378,6 +393,23 @@ test("The words can be read in light and dark", async ({ page, request, browserN
             expect.soft(value, `${name}, ${colorScheme}`).toBeGreaterThanOrEqual(4.5);
         }
     }
+});
+
+test("Behind a reset link nothing is remembered, and Undo works", async ({ page, request, browser, browserName }) => {
+    const { idmAdmin, username } = await visitor(page, request, browserName, "link");
+    const { token } = await idmAdmin.get(`/v1/person/${username}/_credential/_update_intent`);
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, baseURL: new URL(page.url()).origin });
+    const other = await context.newPage();
+    await other.goto(`/ui/reset?token=${token}`);
+    await settled(other, /^talking$/);
+    await rules(other, "a reset link");
+    expect(await other.evaluate(() => Object.keys(localStorage).filter((key) => /crab/.test(key)))).toEqual([]);
+    await button(other, "Don't show me tips again").click();
+    await expect(mate(other)).toContainText("Tips are off for reset links in this browser.");
+    await button(other, "Undo").click();
+    await settled(other, /^resting$/);
+    await expect(rest(other)).toBeVisible();
+    await context.close();
 });
 
 test("The pages for signing in do not have it", async ({ page }) => {

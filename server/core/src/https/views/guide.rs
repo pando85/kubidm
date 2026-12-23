@@ -76,33 +76,38 @@ fn crab_goes_with(ui: GuidedUiMode, motion: GuidedMotionMode) -> bool {
     ui == GuidedUiMode::Full && motion == GuidedMotionMode::Auto
 }
 
+/// Do the settings of the server let the crab move about on the page?
+fn crab_is_on() -> bool {
+    crab_goes_with(guided_ui_mode(), guided_motion_mode())
+}
+
 /// Can the crab move about on the page that is being rendered, and say the messages in a bubble? If
 /// it can't, or if its files don't load, the message stands in the page with the still picture.
 pub(crate) fn guide_crab_possible() -> bool {
-    guided_ui_possible() && crab_goes_with(guided_ui_mode(), guided_motion_mode())
+    guided_ui_possible() && crab_is_on()
 }
 
 /// The crab for the page that is being rendered, as a `<template>`: a script puts it on the page.
 #[derive(Template)]
 #[template(path = "guide/crab.html")]
 pub(crate) struct CrabView {
-    /// For whom the browser remembers which messages were seen.
+    /// For whom the browser remembers which messages were seen. Empty behind a reset link: the next
+    /// link in this browser can be for somebody else, and then nothing is remembered.
     key: String,
 }
 
 impl CrabView {
     fn new(account: Option<Uuid>) -> Self {
         // What is kept in the browser must not tell whose it is.
-        let key = account.map_or_else(
-            || "link".to_string(),
-            |account| {
-                let hash = Sha256::new_with_prefix(b"kubidm-guide-crab")
-                    .chain_update(account.as_bytes())
-                    .finalize();
-                hex::encode(hash).chars().take(16).collect()
-            },
-        );
-        CrabView { key }
+        let key = account.map(|account| {
+            let hash = Sha256::new_with_prefix(b"kubidm-guide-crab")
+                .chain_update(account.as_bytes())
+                .finalize();
+            hex::encode(hash).chars().take(16).collect()
+        });
+        CrabView {
+            key: key.unwrap_or_default(),
+        }
     }
 }
 
@@ -194,7 +199,8 @@ pub(super) fn view_tip(moment: Moment, is_reset_link: bool, focus: bool) -> Opti
         mode,
         is_reset_link,
         focus,
-        visit: guide_crab_possible().then(|| moment.visit(false)),
+        // Also in the answer to "Undo", which is not a page and has no [Visitor].
+        visit: crab_is_on().then(|| moment.visit(false)),
     })
 }
 
@@ -558,7 +564,7 @@ mod tests {
         assert_ne!(of(Some(account)), of(Some(Uuid::new_v4())));
         assert_eq!(of(Some(account)).len(), 16);
         assert!(!of(Some(account)).contains(&account.to_string()[..8]));
-        assert_eq!(of(None), "link");
+        assert_eq!(of(None), "");
     }
 
     #[test]

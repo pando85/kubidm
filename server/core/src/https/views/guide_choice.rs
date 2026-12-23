@@ -350,4 +350,13 @@ mod tests {
         let html = answer(Moment::ProfileEdit, true, true, false);
         assert!(html.contains(" checked"));
     }
+
+    #[test]
+    fn the_crab_comes_back_with_the_guide() {
+        // No page is rendered here. Without these, the script would find no message to say.
+        for from_switch in [false, true] {
+            let html = answer(Moment::ProfileEdit, true, from_switch, false);
+            assert!(html.contains("data-crab-why=\"explain\""), "{html}");
+        }
+    }
 }
