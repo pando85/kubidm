@@ -127,8 +127,8 @@ Done: `acp_reauth_max_age` needed no new session fields ([#664](https://github.c
 ## UI roadmap ⏳
 
 The web UI is Askama, HTMX and Bootstrap (`server/core/templates`, `server/core/static`, `server/core/src/https/views`).
-Of the fork's IAM features, access requests, access reviews and temporary memberships have a UI. The guide with the
-mascot (`KUBIDM_GUIDED_UI`) is on by default, and each person can turn it off.
+Of the fork's IAM features, access requests, access reviews and temporary memberships have a UI. For the guide with the
+mascot (`KUBIDM_GUIDED_UI`), see [below](#guide-with-the-mascot).
 
 The Backend column says whether the item can start now: ✅ the API is ready, ⚠️ an API or CLI must land first (see
 [Backend prerequisites for the UI](#backend-prerequisites-for-the-ui)).
@@ -180,6 +180,17 @@ own `instance_display_name` setting.
 | U1d: theme directory with a stylesheet, fonts and images, only if the settings are not enough. `/hpkg/override.css` keeps working until then | configuration                 | ⏳     |                                                   |
 | U1e: show the OAuth2 app's image and display name on the consent page (UI redesign, pull request 4)                                          | ✅ upstream OAuth2 app images | ✅     | [726](https://github.com/pando85/kubidm/pull/726) |
 | U1f: texts in other languages, `[branding.text.<language>]`, together with the translation of the web UI                                     | configuration                 | ⏳     |                                                   |
+
+### Guide with the mascot
+
+The crab explains the account pages in plain words (see [Guided Web UI](book/src/guided_web_ui.md)), with still
+pictures. Motion comes later. Nothing in the UI may depend on it, and it is off for anyone who asks for reduced motion.
+
+| Item                                                                                                                                                                  | Needs                              | Status | PR |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------- | ------ | -- |
+| Plain-language messages on the account pages, on by default, which each person can turn off                                                                           | choice stored on the account       | 🔄     |    |
+| Simple motion on the still pictures of the guide: enter, soft change of pose, small hop on success. CSS only                                                          | the guide has shipped              | 🧊     |    |
+| Animated mascot (Rive), [#388](https://github.com/pando85/kubidm/issues/388). See the [execution plan](book/src/developers/designs/rive_production_execution_plan.md) | only `kubidm-guide.riv` is missing | 🧊     |    |
 
 ### U2: end-user essentials
 
