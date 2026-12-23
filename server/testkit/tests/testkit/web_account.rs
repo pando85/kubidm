@@ -553,7 +553,7 @@ async fn test_web_profile(rsclient: &KubidmClient) {
     page.assert_has("Colleagues and apps see you as <b>profile_user</b>");
     page.assert_has("Unlock to edit");
     page.assert_has(r#"one@example.com <span class="k-muted">(primary)</span>"#);
-    page.assert_has_not("<form");
+    page.assert_has_not("/ui/api/user_settings/edit_profile");
 
     let browser = Browser::signed_in(rsclient, "profile_user", PASSWORD, true).await;
     let page = browser.get("/ui/profile").await;
@@ -777,4 +777,146 @@ async fn test_web_account_changes_only_from_own_pages(rsclient: &KubidmClient) {
         .await;
     let page = browser.get("/ui/profile").await;
     page.assert_has("see you as <b>Someone else</b>");
+}
+
+/// Does the answer set this cookie, with the limits that it needs?
+fn remembers(answer: &Answer, name: &str) -> bool {
+    answer.headers.get_all(SET_COOKIE).iter().any(|cookie| {
+        let cookie = cookie.to_str().unwrap_or_default();
+        let is_set = cookie.starts_with(&format!("{name}=")) && !cookie.contains("Max-Age=0");
+        if is_set {
+            for limit in ["HttpOnly", "SameSite=Lax", "Path=/ui", "Max-Age="] {
+                assert!(cookie.contains(limit), "{limit}: {cookie}");
+            }
+        }
+        is_set
+    })
+}
+
+/// The switch in the profile.
+fn tips_are_on(profile: &Answer) -> bool {
+    let (_, switch) = profile
+        .html
+        .split_once(r#"id="tips-on""#)
+        .expect("No switch in the profile");
+    let (switch, _) = switch.split_once('>').expect("No end of the switch");
+    switch.contains(" checked")
+}
+
+/// The title of a message of the guide. The note after turning it off has none.
+const TIP: &str = r#"id="guide-tip-title""#;
+
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_guide_choice_belongs_to_the_person(rsclient: &KubidmClient) {
+    for id in ["guide_user", "guide_other"] {
+        create_person(rsclient, id, Some(PASSWORD)).await;
+    }
+    // An ordinary session is enough.
+    let browser = Browser::signed_in(rsclient, "guide_user", PASSWORD, false).await;
+    let page = browser.get("/ui/profile").await;
+    page.assert_has(TIP);
+    assert!(tips_are_on(&page));
+
+    // Not from another site.
+    let off = [("tips", "off"), ("moment", "profile-locked")];
+    let refused = browser.post_plain("/ui/api/guide", &off).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(tips_are_on(&browser.get("/ui/profile").await));
+
+    // The server writes the new session a moment after signing in. Until then only a cookie can
+    // remember the choice.
+    let mut attempts = 0;
+    let answer = loop {
+        let answer = browser.post("/ui/api/guide", &off).await;
+        if !remembers(&answer, "kubidm-guide") {
+            break answer;
+        }
+        attempts += 1;
+        assert!(attempts < 50, "The choice is not stored on the account");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    assert_eq!(answer.status, StatusCode::OK);
+    answer.assert_has("You can turn them back on in your profile.");
+    answer.assert_has_not(TIP);
+    assert!(!tips_are_on(&answer));
+
+    // Everywhere, for this person.
+    let elsewhere = Browser::signed_in(rsclient, "guide_user", PASSWORD, false).await;
+    for browser in [&browser, &elsewhere] {
+        let page = browser.get("/ui/profile").await;
+        page.assert_has_not(TIP);
+        assert!(!tips_are_on(&page));
+    }
+    // Not for somebody else in the same browser.
+    let other = Browser {
+        client: browser.client.clone(),
+        ..Browser::signed_in(rsclient, "guide_other", PASSWORD, false).await
+    };
+    let page = other.get("/ui/profile").await;
+    page.assert_has(TIP);
+    assert!(tips_are_on(&page));
+
+    // On again, with the switch.
+    let on = [
+        ("switch", "true"),
+        ("tips", "on"),
+        ("moment", "profile-locked"),
+    ];
+    let answer = browser.post("/ui/api/guide", &on).await;
+    answer.assert_has(TIP);
+    assert!(tips_are_on(&answer));
+    elsewhere.get("/ui/profile").await.assert_has(TIP);
+
+    // Nobody is signed in, and it is not a reset link.
+    let answer = Browser::new(rsclient).post("/ui/api/guide", &off).await;
+    assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+}
+
+/// The admin has no place for the choice on the account.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_guide_choice_stays_in_the_browser(rsclient: &KubidmClient) {
+    let browser =
+        Browser::signed_in(rsclient, ADMIN_TEST_USER, ADMIN_TEST_PASSWORD, false).await;
+    for tips in ["off", "on"] {
+        let form = [("tips", tips), ("moment", "add-app")];
+        let answer = browser.post("/ui/api/guide", &form).await;
+        assert_eq!(answer.status, StatusCode::OK);
+        assert!(remembers(&answer, "kubidm-guide"));
+        assert_eq!(answer.html.contains(TIP), tips == "on");
+    }
+}
+
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_guide_choice_behind_a_reset_link(rsclient: &KubidmClient) {
+    create_person(rsclient, "guide_link", Some(PASSWORD)).await;
+    create_person(rsclient, "guide_helper", Some(PASSWORD)).await;
+    let link = reset_code(rsclient, "guide_link").await;
+
+    // Opened while somebody else is signed in, for example at a help desk.
+    let browser = Browser::signed_in(rsclient, "guide_helper", PASSWORD, false).await;
+    let page = browser.get(&format!("/ui/reset?token={link}")).await;
+    page.assert_has(TIP);
+    page.assert_has(r#"<input type="hidden" name="link" value="true" />"#);
+
+    let off = [("link", "true"), ("tips", "off"), ("moment", "nothing-yet")];
+    let answer = browser.post("/ui/api/guide", &off).await;
+    answer.assert_has("Tips are off for reset links in this browser.");
+    assert!(remembers(&answer, "kubidm-guide-link"));
+    assert!(!remembers(&answer, "kubidm-guide"));
+    browser.get("/ui/reset").await.assert_has_not(TIP);
+    browser
+        .post("/ui/reset/change_password", &[])
+        .await
+        .assert_has_not(TIP);
+
+    // The one who is signed in did not choose anything, and nor did the owner of the link.
+    assert!(tips_are_on(&browser.get("/ui/profile").await));
+    let owner = Browser::signed_in(rsclient, "guide_link", PASSWORD, false).await;
+    assert!(tips_are_on(&owner.get("/ui/profile").await));
+
+    // Back again.
+    let on = [("link", "true"), ("tips", "on"), ("moment", "nothing-yet")];
+    let answer = browser.post("/ui/api/guide", &on).await;
+    answer.assert_has(TIP);
+    browser.get("/ui/reset").await.assert_has(TIP);
 }

@@ -160,9 +160,9 @@ Rive error StaticGuideRenderer
 `KUBIDM_GUIDED_UI` selects guidance amount:
 
 ```text
-off      legacy presentation; no guide integration
-subtle   compact state/mascot feedback; proactive teaching reduced
-full     proactive coach, teaching, stories, recommendations, mascot presence
+off      no guide integration, for anybody
+subtle   compact messages, only for what is missing and for the steps
+full     a message on every page and step of the guide (the default when unset)
 ```
 
 Backward-compatible truthy values map to `full`; false-like values map to `off`; unknown values fail closed to `off`.
@@ -175,7 +175,7 @@ session issuance, or endpoint behavior.
 `KUBIDM_GUIDED_MOTION` selects the deployment motion ceiling:
 
 ```text
-auto      full motion unless the user's OS requests reduced motion
+auto      still pictures until the animated asset exists, then full motion
 full      permit Rive full motion, still overridden by prefers-reduced-motion
 reduced   deterministic still fallback
 static    deterministic still fallback

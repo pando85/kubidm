@@ -10,6 +10,10 @@ pub(crate) enum GuidedUiMode {
 }
 
 impl GuidedUiMode {
+    fn from_setting(value: Option<&str>) -> Self {
+        value.map_or(Self::Full, Self::from_value)
+    }
+
     fn from_value(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" | "on" | "full" => Self::Full,
@@ -20,11 +24,9 @@ impl GuidedUiMode {
     }
 }
 
+/// The setting for everybody. On unless it says otherwise; a value nobody knows turns it off.
 pub(crate) fn guided_ui_mode() -> GuidedUiMode {
-    std::env::var("KUBIDM_GUIDED_UI")
-        .ok()
-        .map(|value| GuidedUiMode::from_value(&value))
-        .unwrap_or(GuidedUiMode::Off)
+    GuidedUiMode::from_setting(std::env::var("KUBIDM_GUIDED_UI").ok().as_deref())
 }
 
 /// What the guide needs to know about a request. Only the pages with a guide have it, from the layers
@@ -406,6 +408,9 @@ mod tests {
         assert_eq!(GuidedUiMode::from_value("subtle"), GuidedUiMode::Subtle);
         assert_eq!(GuidedUiMode::from_value("off"), GuidedUiMode::Off);
         assert_eq!(GuidedUiMode::from_value("unexpected"), GuidedUiMode::Off);
+        assert_eq!(GuidedUiMode::from_setting(None), GuidedUiMode::Full);
+        assert_eq!(GuidedUiMode::from_setting(Some("")), GuidedUiMode::Off);
+        assert_eq!(GuidedUiMode::from_setting(Some("off")), GuidedUiMode::Off);
     }
 
     #[test]
