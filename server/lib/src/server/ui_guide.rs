@@ -118,11 +118,18 @@ mod tests {
     const OTHER: Uuid = uuid::uuid!("3f1c7a52-2f0b-4d0c-8f3e-7a6f5d9c1e02");
     const SERVICE: Uuid = uuid::uuid!("3f1c7a52-2f0b-4d0c-8f3e-7a6f5d9c1e03");
     const SYNC: Uuid = uuid::uuid!("3f1c7a52-2f0b-4d0c-8f3e-7a6f5d9c1e04");
-    const SESSION: Uuid = uuid::uuid!("3f1c7a52-2f0b-4d0c-8f3e-7a6f5d9c1e05");
-    const REVOKED: Uuid = uuid::uuid!("3f1c7a52-2f0b-4d0c-8f3e-7a6f5d9c1e06");
-    const UNRECORDED: Uuid = uuid::uuid!("3f1c7a52-2f0b-4d0c-8f3e-7a6f5d9c1e07");
 
-    /// An account with a password and a session.
+    // The sessions of an account, see `session_id`.
+    const SESSION: u128 = 0x10;
+    const REVOKED: u128 = 0x20;
+    const UNRECORDED: u128 = 0x30;
+
+    /// Every account has its own: no two entries may have a session with the same id.
+    fn session_id(account: Uuid, session: u128) -> Uuid {
+        Uuid::from_u128(account.as_u128() + session)
+    }
+
+    /// An account with a password, a session and a revoked session.
     fn account(name: &str, uuid: Uuid, class: EntryClass) -> EntryInitNew {
         let cred = Credential::new_password_only(
             &CryptoPolicy::minimum(),
@@ -143,8 +150,14 @@ mod tests {
         // Recently, or the next change of the account removes the session.
         let revoked_at = Cid::new_count(duration_from_epoch_now().as_secs());
         let sessions = [
-            Value::Session(SESSION, session(SessionState::NeverExpires)),
-            Value::Session(REVOKED, session(SessionState::RevokedAt(revoked_at))),
+            Value::Session(
+                session_id(uuid, SESSION),
+                session(SessionState::NeverExpires),
+            ),
+            Value::Session(
+                session_id(uuid, REVOKED),
+                session(SessionState::RevokedAt(revoked_at)),
+            ),
         ];
         let mut entry = entry_init!(
             (Attribute::Class, EntryClass::Object.to_value()),
@@ -188,13 +201,13 @@ mod tests {
     }
 
     /// An identity of `uuid` that may not change anything through the access controls.
-    fn ident(write: &mut QueryServerWriteTransaction<'_>, uuid: Uuid, session: Uuid) -> Identity {
+    fn ident(write: &mut QueryServerWriteTransaction<'_>, uuid: Uuid, session: u128) -> Identity {
         Identity::new(
             IdentType::User(IdentUser {
                 entry: write.internal_search_uuid(uuid).expect("account"),
             }),
             Source::Internal,
-            session,
+            session_id(uuid, session),
             AccessScope::ReadOnly,
             Limits::default(),
             None,
@@ -288,7 +301,7 @@ mod tests {
         let synch = Identity::new(
             IdentType::Synch(SYNC),
             Source::Internal,
-            SESSION,
+            session_id(SYNC, SESSION),
             AccessScope::Synchronise,
             Limits::default(),
             None,
