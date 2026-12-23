@@ -1324,6 +1324,11 @@ tr:has(.k-pick:not([data-saved="remove"]) input[value="remove"]:checked)
   display: flex;
   gap: 0.375rem;
 }
+/* The names keep their share of the table, however long a reason beside them is. On phones the cells
+   are blocks, and this heading is hidden. */
+.k-table-stack:not(.k-table-pair) th:first-child {
+  width: 36%;
+}
 
 .k-savebar {
   position: sticky;
