@@ -156,6 +156,11 @@ test/kanidm-image-swap: ## Swap upstream Kanidm 1.12 containers for Kubidm image
 test/kanidm-image-swap:
 	./scripts/test-kanidm-image-swap.sh
 
+.PHONY: test/upgrade-from-release
+test/upgrade-from-release: ## Upgrade the previous Kubidm release to the local image and check the way back
+test/upgrade-from-release:
+	./scripts/test-upgrade-from-release.sh
+
 .PHONY: test/radius/e2e
 test/radius/e2e: ## Run end-to-end RADIUS integration tests
 test/radius/e2e:

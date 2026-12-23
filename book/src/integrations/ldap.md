@@ -145,6 +145,14 @@ ldapwhoami -H ldaps://idm.example.com -x -D "dn=token" -w "..."
 # u: demo_service@idm.example.com
 ```
 
+An application that only needs to read the `mail` attribute needs its service account in `idm_account_mail_read`:
+
+```bash
+kubidm group add-members idm_account_mail_read demo_service --name admin
+```
+
+Don't use `idm_people_pii_read` for this. It also lets the account read legal names, and is a high privilege group.
+
 ## Changing the Basedn
 
 By default the basedn of the LDAP server is derived from the domain name. For example, a domain name of

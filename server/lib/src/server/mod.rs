@@ -257,6 +257,21 @@ bitflags::bitflags! {
     }
 }
 
+/// Kubidm: where a domain level change on a running server is (`kubidmd domain
+/// remigrate` and `raise`), which changes how the access controls are reloaded, see
+/// [QueryServerWriteTransaction::acp_reload_rejects_invalid].
+#[derive(Default)]
+enum LiveMigration {
+    /// No migrations are running.
+    #[default]
+    No,
+    /// The migrations are running.
+    Migrating,
+    /// The migrations are done, and what they left is checked against the profiles that
+    /// were skipped before them.
+    Checking(SkippedAcps),
+}
+
 pub struct QueryServerWriteTransaction<'a> {
     committed: bool,
     phase: CowCellWriteTxn<'a, ServerPhase>,
@@ -278,6 +293,8 @@ pub struct QueryServerWriteTransaction<'a> {
     pub(super) changed_uuid: HashSet<Uuid>,
     // Kubidm: this transaction applies replicated changes (incremental or refresh).
     pub(crate) replication_apply: bool,
+    // Kubidm: set while a domain level change runs on a running server.
+    live_migration: LiveMigration,
     // Kubidm: while the access controls are reloaded, the entries excluded from every
     // delegated target, computed once for the reload (see `access::profiles`).
     pub(crate) delegation_excluded: Option<BTreeSet<Uuid>>,
@@ -2493,6 +2510,7 @@ impl QueryServer {
             changed_flags: ChangeFlag::empty(),
             changed_uuid: HashSet::new(),
             replication_apply: false,
+            live_migration: LiveMigration::No,
             delegation_excluded: None,
             _db_ticket: db_ticket,
             _write_ticket: write_ticket,
@@ -2927,6 +2945,20 @@ impl<'a> QueryServerWriteTransaction<'a> {
     ///   shipped definition or parser change that breaks a built-in fails bootstrap and
     ///   upgrades loudly rather than silently granting nothing.
     ///
+    /// The migrations of a running server (`kubidmd domain remigrate` and `raise`) reload
+    /// the access controls several times before they rewrite the built-in profiles, and
+    /// have marked every entry as changed by then. A reload must not fail there, or the
+    /// rewrite that repairs a built-in is never reached. So while they run, no profile is
+    /// an error. Once they are done, every profile is reloaded and checked: any built-in
+    /// profile that is invalid, and any other profile that is invalid and was not already
+    /// skipped before them, rejects the whole transaction. A profile that was already
+    /// invalid therefore does not block the repair of the built-in ones.
+    ///
+    /// Skipping profiles while the migrations run decides no permission: the reloaded
+    /// access controls belong to this write transaction (others keep the committed ones
+    /// until it commits, which is after the check), and the migrations write as the
+    /// internal system identity, which they do not apply to.
+    ///
     /// Any other invalid profile is skipped and reported, including a stored built-in that
     /// is invalid before start up rewrites it (say, made invalid by replicated content):
     /// pre-release builds re-run the migrations of the current level on every start, and
@@ -2941,6 +2973,14 @@ impl<'a> QueryServerWriteTransaction<'a> {
     ) -> bool {
         if self.replication_apply {
             return false;
+        }
+        match &self.live_migration {
+            LiveMigration::No => {}
+            LiveMigration::Migrating => return false,
+            LiveMigration::Checking(skipped_before) => {
+                return uuid < DYNAMIC_RANGE_MINIMUM_UUID
+                    || !skipped_before.contains_key(&(uuid, kind.into()));
+            }
         }
         if !(self.is_changed_uuid(&uuid) || loaded.contains(&uuid)) {
             return false;
@@ -3149,6 +3189,47 @@ impl<'a> QueryServerWriteTransaction<'a> {
             return Ok(());
         }
 
+        // Kubidm: only a running server validates every changed access control profile,
+        // which the migrations have to get past to repair the built-in ones. Start up has
+        // its own rule, and replication accepts what its supplier sent.
+        if *self.phase < ServerPhase::Running || self.replication_apply {
+            return self.run_domain_migrations(
+                previous_version,
+                previous_patch_level,
+                domain_info_version,
+                domain_info_patch_level,
+            );
+        }
+
+        let skipped_before = self.accesscontrols.get_skipped().clone();
+        self.live_migration = LiveMigration::Migrating;
+        let result = self
+            .run_domain_migrations(
+                previous_version,
+                previous_patch_level,
+                domain_info_version,
+                domain_info_patch_level,
+            )
+            .and_then(|()| self.kubidm_remigrate_extension_access_controls())
+            .and_then(|()| {
+                self.live_migration = LiveMigration::Checking(skipped_before);
+                self.changed_flags.insert(ChangeFlag::ACP);
+                self.reload()
+            });
+        // Also after an error, as the transaction can still be used.
+        self.live_migration = LiveMigration::No;
+        result
+    }
+
+    /// The migrations from the domain level and patch level `previous_*` to
+    /// `domain_info_*`.
+    fn run_domain_migrations(
+        &mut self,
+        previous_version: DomainVersion,
+        previous_patch_level: u32,
+        domain_info_version: DomainVersion,
+        domain_info_patch_level: u32,
+    ) -> Result<(), OperationError> {
         if previous_version < DOMAIN_MIN_REMIGRATION_LEVEL {
             let valid_levels: Vec<_> =
                 (DOMAIN_MIN_REMIGRATION_LEVEL..DOMAIN_PREVIOUS_TGT_LEVEL).collect();
@@ -3596,6 +3677,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             changed_flags,
             changed_uuid: _,
             replication_apply: _,
+            live_migration: _,
             delegation_excluded: _,
             resolve_filter_cache: _,
             resolve_filter_cache_clear,

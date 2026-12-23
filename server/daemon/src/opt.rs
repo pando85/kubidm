@@ -195,7 +195,7 @@ enum ApprovalPolicyCmds {
     /// admin socket of the running server, as the server itself. Use this when no approval
     /// admin is left to disable a policy, for example because the approval gate on high
     /// privilege group membership prevents adding one back. Re-enable the policy afterwards
-    /// with `kubidm approval policy enable`.
+    /// with `kubidm system approval policy enable <name>`.
     #[clap(name = "disable")]
     Disable {
         /// The name of the policy to disable.
@@ -476,7 +476,7 @@ enum ScriptingCommand {
     /// Load the server config and check services are listening
     #[clap(name = "healthcheck")]
     HealthCheck {
-        /// Disable TLS verification
+        /// Verify the TLS certificate and host name. Without this they are not checked
         #[clap(short, long, action)]
         verify_tls: bool,
         /// Check the 'origin' URL from the server configuration file, instead of the 'address'
