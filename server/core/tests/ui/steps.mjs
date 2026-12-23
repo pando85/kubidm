@@ -62,17 +62,19 @@ export async function unlock(page, password, secret, { path = "/ui/profile", lin
     await confirm(page, password, secret);
 }
 
+const PHONE_AND_DESKTOP = [
+    [390, 844],
+    [1280, 800],
+];
+
 /**
  * Pictures of what the page shows now, for people to look at: two widths, light and dark. What can
  * be checked without looking is checked here.
  */
-export async function picture(page, name, { wholePage = true } = {}) {
+export async function picture(page, name, { wholePage = true, sizes = PHONE_AND_DESKTOP } = {}) {
     await mkdir(PICTURES, { recursive: true });
     await page.evaluate(() => document.fonts.ready);
-    for (const [width, height] of [
-        [390, 844],
-        [1280, 800],
-    ]) {
+    for (const [width, height] of sizes) {
         await page.setViewportSize({ width, height });
         for (const colorScheme of ["light", "dark"]) {
             await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });

@@ -6,7 +6,7 @@
 
 .k-tip {
   display: grid;
-  grid-template-columns: 5.5rem minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 1.125rem;
   align-items: center;
   max-width: 46rem;
@@ -19,12 +19,13 @@
   outline: none !important;
 }
 
-/* The pictures differ a little in size. The place doesn't, so nothing moves. */
+/* The pictures differ a little in size. The place doesn't, so nothing moves. In pixels, because the
+   text may grow and the picture doesn't have to. A third of the original, for sharp screens. */
 .k-tip-crab {
   display: grid;
   place-items: center;
-  width: 100%;
-  height: 4rem;
+  width: 80px;
+  height: 56px;
 }
 .k-tip-crab img {
   width: 100%;
@@ -56,13 +57,20 @@
 }
 .k-tip-words p {
   margin: 0;
+  font-size: var(--k-t3);
   overflow-wrap: anywhere;
 }
 .k-tip-words p + p {
   margin-top: 0.125rem;
 }
 .k-tip-words .btn {
-  margin: 0.25rem 0 0 -0.75rem;
+  margin-left: -0.75rem;
+  text-align: start;
+}
+/* easy to hit with a finger */
+.k-tip .btn,
+.k-tip-off .btn {
+  min-height: var(--k-h);
 }
 
 /* in the profile, while the guide is off */
@@ -78,25 +86,40 @@
   max-width: 46rem;
 }
 
-[data-guide-mode="subtle"].k-tip {
-  grid-template-columns: 3.5rem minmax(0, 1fr);
-}
 [data-guide-mode="subtle"] .k-tip-crab {
-  height: 2.5rem;
+  width: 48px;
+  height: 34px;
 }
 
-@media (max-width: 36rem) {
-  .k-tip,
-  [data-guide-mode="subtle"].k-tip {
-    grid-template-columns: 3.25rem minmax(0, 1fr);
-    gap: 0.875rem;
-    align-items: start;
+/* On a phone the text comes first: the crab is small, in the line of the title, and the message has
+   the whole width. */
+@media (max-width: 40rem) {
+  .k-tip {
+    gap: 0 0.75rem;
+    padding: 0.75rem 0.75rem 0.25rem;
+    background: var(--k-surface);
+    border: 1px solid var(--k-line);
+    border-radius: var(--k-r3);
+    box-shadow: var(--k-lift);
   }
-  .k-tip-crab,
-  [data-guide-mode="subtle"] .k-tip-crab {
-    height: 2.75rem;
+  .k-tip-words {
+    display: contents;
   }
   .k-tip-words::before {
-    top: 1.375rem;
+    content: none;
+  }
+  .k-tip-words > :not(:first-child) {
+    grid-column: 1 / -1;
+  }
+  .k-tip-crab {
+    width: 52px;
+    height: 36px;
+  }
+}
+@media (max-width: 22.5rem) {
+  .k-tip-crab,
+  [data-guide-mode="subtle"] .k-tip-crab {
+    width: 44px;
+    height: 30px;
   }
 }

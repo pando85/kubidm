@@ -92,6 +92,15 @@ export async function setCredentials(session, name) {
     return secret;
 }
 
+/** Somebody who can sign in, change their own name and set every kind of credential. */
+export async function person(request, name, displayname) {
+    const { idmAdmin } = await administrators(request);
+    await createPerson(idmAdmin, name, displayname);
+    await idmAdmin.post(`/v1/person/${name}/_unix`, { gidnumber: null, shell: null });
+    await idmAdmin.addMembers("idm_people_self_name_write", [name]);
+    return { idmAdmin, secret: await setCredentials(idmAdmin, name) };
+}
+
 async function signInWithApi(request, name, secret) {
     return new Session(request, await signIn(request, name, PASSWORD, secret));
 }

@@ -1,7 +1,6 @@
 (% extends "user_settings_partial_base.html" %)
 
 (% block settings_window %)
-(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::AddDevice) %)(( tip|safe ))(% endif %)
 <section id="intentInfo">
 	<div class="k-head"><div><h2>Open this on the other device</h2><p>It lets you add a passkey there without signing in first.</p></div></div>
 	<div class="k-card k-pad">
@@ -9,6 +8,7 @@
 			(% include "kit/icons/alert.html" %)
 			<div class="k-min0"><p><b>Do not share it.</b> Whoever opens it can change how you sign in. It works once, for 15 minutes.</p></div>
 		</div>
+		(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::AddDevice) %)<div class="mt-3">(( tip|safe ))</div>(% endif %)
 		<div class="k-qr" role="img" aria-label="QR code with the link below">((qr_code_svg|safe))</div>
 		<dl class="k-facts is-stacked">
 			<div><dt>Link</dt><dd><span class="k-mono" id="enrol-link">(( uri ))</span> (% let copy_from = "enrol-link" %)(% let copy_what = "link" %)(% include "kit/copy_button.html" %)</dd></div>

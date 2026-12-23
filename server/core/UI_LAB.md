@@ -222,6 +222,19 @@ its two layers can have a guide. The choice comes from the account, or from a co
 Behind a reset link a cookie of its own counts as well, and `POST /ui/api/guide` then writes nothing to an account: the
 hidden field `link` in the forms says so.
 
+### On a phone
+
+The guide must never get in the way of reading the page. `guide_phone.e2e.mjs` measures this for every message at 390
+and 320 px:
+
+- the crab is at most 56 px wide at 390 px and 48 px at 320 px. It stands in the line of the title, and the message has
+  the whole width below, at least 220 px;
+- the text has the size of the text of the page, and still fits at 200%;
+- a message takes at most a third of a 390 x 844 screen, so the heading and the start of the content stay visible;
+- it is in the flow of the page: nothing floats, sticks or lies over something else, and nothing is wider than the page;
+- the button is at least 44 px high, and no other button is close to it; and
+- warnings come first, then the message, then the content.
+
 ### Guide markers
 
 With `KUBIDM_GUIDED_UI=off`, a page has no markup, style or script of the guide: all of it stands inside a condition

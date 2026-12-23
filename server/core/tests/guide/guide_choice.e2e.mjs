@@ -1,5 +1,4 @@
-import { readFile } from "node:fs/promises";
-import { administrators, createPerson, PASSWORD, setCredentials } from "../ui/seed.mjs";
+import { PASSWORD, person } from "../ui/seed.mjs";
 import { picture, ready, signIn, unlock } from "../ui/steps.mjs";
 import { expect, test } from "./playwright.mjs";
 
@@ -18,14 +17,6 @@ test.beforeEach(({ browserName }) => {
     test.skip(browserName !== "chromium", "one browser is enough, and each person can be made once");
     test.setTimeout(240_000);
 });
-
-async function person(request, name, displayname) {
-    const { idmAdmin } = await administrators(request);
-    await createPerson(idmAdmin, name, displayname);
-    await idmAdmin.post(`/v1/person/${name}/_unix`, { gidnumber: null, shell: null });
-    await idmAdmin.addMembers("idm_people_self_name_write", [name]);
-    return { idmAdmin, secret: await setCredentials(idmAdmin, name) };
-}
 
 async function hasNoGuide(page) {
     await expect(page.locator("main")).toBeVisible();
@@ -156,38 +147,4 @@ test("Behind a reset link only the browser remembers", async ({ page, request })
     await page.goto("/ui/profile");
     await expect(crab(page)).toBeVisible();
     await expect(toggle(page)).toBeChecked();
-});
-
-test("Every message, as one picture", async ({ page, request }) => {
-    const { secret } = await person(request, "guide.ruth", "Ruth Amsel");
-    const texts = await readFile(new URL("../../src/https/views/guide_texts.rs", import.meta.url), "utf8");
-    const moments = [...texts.matchAll(/^ {4}[A-Z]\w+ "([\w-]+)" "\w+"$/gm)].map(([, id]) => id);
-    expect(moments.length).toBeGreaterThan(20);
-
-    // Some of them need rules or devices that this server doesn't have. "Undo" asks for any message.
-    await signIn(page, "guide.ruth", PASSWORD, secret);
-    await page.goto("/ui/profile");
-    const missing = await page.evaluate(async (ids) => {
-        const list = document.createElement("div");
-        list.className = "k-stack";
-        const without = [];
-        for (const moment of ids) {
-            const response = await fetch("/ui/api/guide", {
-                method: "POST",
-                headers: { "HX-Request": "true" },
-                body: new URLSearchParams({ tips: "on", moment }),
-            });
-            const answer = new DOMParser().parseFromString(await response.text(), "text/html");
-            const message = answer.querySelector(`#guide-tip[data-guide-action="${moment}"]`);
-            if (message) list.append(message);
-            else without.push(moment);
-        }
-        const main = document.querySelector("main");
-        const heading = main.querySelector("h1");
-        main.replaceChildren(...(heading ? [heading] : []), list);
-        return without;
-    }, moments);
-    expect(missing).toEqual([]);
-    await expect(tip(page)).toHaveCount(moments.length);
-    await picture(page, "guide-every-message");
 });
