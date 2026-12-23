@@ -126,7 +126,7 @@ class Companion {
         if (main !== this.main) {
             this.main = main;
             this.resizing?.disconnect();
-            this.resizing = new ResizeObserver(() => this.rest.hidden || this.place.putRest());
+            this.resizing = new ResizeObserver(() => this.place.putRest());
             this.resizing.observe(main);
         }
         return true;
@@ -212,7 +212,7 @@ class Companion {
     /** Something else on the page changed. Is what it talks about still there? */
     checkTarget() {
         if (!this.isTalking) {
-            if (!this.rest.hidden) this.place.putRest();
+            this.place.putRest();
             return;
         }
         if (!this.mate.isConnected) {
@@ -422,7 +422,7 @@ class Companion {
                 this.letGo();
                 crab.pose({ "arm-l": 34, "arm-r": -34, "claw-l": -30, "claw-r": 30 });
             }
-            await crab.cheer(this.fly, 34, act.cheer);
+            await crab.cheer(this.fly, act.cheer);
             if (isHolding) {
                 crab.pose();
                 this.holdOn();
@@ -1222,14 +1222,14 @@ class Companion {
                 this.showRest();
                 if (hadFocus && this.rest.hidden) this.focusContent();
                 else if (hadFocus) this.rest.focus({ preventScroll: true });
-            } else if (!this.rest.hidden) {
+            } else {
                 this.place.putRest();
             }
         });
     }
 
     follow() {
-        if (!this.rest.hidden) this.place.putRest();
+        this.place.putRest();
         if (!this.isTalking) return;
         if (isPhone()) {
             if (Math.abs(scrollY - this.scrolledAt) > 24) this.tuck();

@@ -158,8 +158,8 @@ export class Place {
         });
     }
 
-    /** Where a bubble can be around the crab. `hang`: how far the claws reach below it. */
-    bubblesAround(crab, sizes, { gap = 14, hang = 0, below = false } = {}) {
+    /** Where a bubble can be around the crab. `hang`: how far the claws reach below it. `lift`: higher beside it. */
+    bubblesAround(crab, sizes, { gap, hang = 0, below = false, lift = 0 }) {
         const list = [];
         for (const { width, height } of sizes) {
             const inside = (left) => clamp(left, 10, Math.max(10, pageWidth() - 10 - width));
@@ -168,7 +168,7 @@ export class Place {
                 list.push({ tail: "down", bubble: rect(left, crab.top - 11 - height, width, height) });
             }
             // Lower beside the crab, if the top of the window is near.
-            const top = clamp(ROOF + 8, crab.bottom - height - 3, crab.bottom - height + 24);
+            const top = clamp(ROOF + 8, crab.bottom - height - 3, crab.bottom - height + 24) - lift;
             list.push({ tail: "right", bubble: rect(crab.left - gap - width, top, width, height) });
             list.push({ tail: "left", bubble: rect(crab.right + gap, top, width, height) });
             for (const left of below ? across : []) {
@@ -176,6 +176,15 @@ export class Place {
             }
         }
         return list;
+    }
+
+    /** The same for a place on a card. */
+    around(place, sizes, options) {
+        return this.bubblesAround(place.crab, sizes, options).map((one) => ({
+            ...place,
+            ...one,
+            order: place.order + (one.tail === "up" ? 60 : 0),
+        }));
     }
 
     /** Takes the best of some places. */
@@ -258,19 +267,8 @@ export class Place {
         const crab = rect(x, r.top - height + 5, width, height);
         // The feet stand on the edge. On a small notice, that is the thing itself.
         const reach = rect(x, crab.top, width, height - 12);
-        return this.bubblesAround(crab, sizes, { gap: 16, below: card !== this.target }).map((place) => {
-            const { tail, bubble } = place;
-            const lifted = rect(bubble.left, bubble.top - 8, bubble.width, bubble.height);
-            const isBeside = tail === "left" || tail === "right";
-            return {
-                tail,
-                bubble: isBeside ? lifted : bubble,
-                crab,
-                reach,
-                card,
-                order: order + (tail === "up" ? 60 : 0),
-            };
-        });
+        const options = { gap: 16, below: card !== this.target, lift: 8 };
+        return this.around({ crab, reach, card, order }, sizes, options);
     }
 
     *along(r) {
@@ -303,9 +301,7 @@ export class Place {
             // On the side of the card, turned a quarter.
             for (let y = r.top + 14; y + width <= r.bottom + 10; y += 20) {
                 const crab = rect(r.right + 1, y, height, width);
-                for (const place of this.bubblesAround(crab, sizes, { gap: 30 })) {
-                    places.push({ ...place, crab, card, order: 40 });
-                }
+                places.push(...this.around({ crab, card, order: 40 }, sizes, { gap: 30 }));
             }
         } else {
             const isLeft = variation.endsWith("left");
@@ -315,18 +311,8 @@ export class Place {
                 const crab = rect(left, r.top - height - 1, width, height);
                 // The claws hang over the edge. On a small notice, that is the thing itself.
                 const reach = rect(left, crab.top, width, isSmall ? height - 8 : height + 20);
-                for (const place of this.bubblesAround(crab, sizes, { hang: 18, below: !isSmall, gap: 18 })) {
-                    const { tail, bubble } = place;
-                    const lifted = rect(bubble.left, bubble.top - 5, bubble.width, bubble.height);
-                    places.push({
-                        tail,
-                        bubble: tail === "left" || tail === "right" ? lifted : bubble,
-                        crab,
-                        reach,
-                        card,
-                        order: x + (tail === "up" ? 60 : 0),
-                    });
-                }
+                const options = { hang: 18, below: !isSmall, gap: 18, lift: 5 };
+                places.push(...this.around({ crab, reach, card, order: x }, sizes, options));
             }
         }
         if (this.settle(places, must)) return true;
@@ -433,6 +419,7 @@ export class Place {
      */
     putRest() {
         const { rest, seat } = this;
+        if (rest.hidden) return;
         const cards = phone.matches ? [] : [...document.querySelectorAll("main :is(.k-card, .k-savebar)")];
         const card = cards.filter((one) => isShown(box(one))).pop();
         const last = card && box(card);

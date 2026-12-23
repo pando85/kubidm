@@ -99,8 +99,7 @@
 .crab.is-sad .mouth-frown {
   opacity: 1;
 }
-.crab.is-open .mouth-smile,
-.crab.is-sad .mouth-smile {
+.crab:is(.is-open, .is-sad) .mouth-smile {
   opacity: 0;
 }
 .crab .star {
@@ -135,10 +134,6 @@
 .crab-mate,
 .crab-rest {
   --crab-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --crab-dot: #c8440b;
-}
-[data-bs-theme="dark"] :is(.crab-mate, .crab-rest) {
-  --crab-dot: #ff9152;
 }
 .crab-mate {
   --w: 132px;
@@ -392,7 +387,10 @@
   height: 13px;
   border: 2px solid var(--k-page);
   border-radius: 50%;
-  background: var(--crab-dot);
+  background: #c8440b;
+}
+[data-bs-theme="dark"] .crab-dot {
+  background: #ff9152;
 }
 .crab-rest:not(.has-tip) .crab-dot {
   display: none;
