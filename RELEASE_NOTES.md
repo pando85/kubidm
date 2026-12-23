@@ -133,9 +133,9 @@ It does not undo what already happened, so follow the checks described there.
 - Like every release candidate, it is a development build: it marks the database with the development taint and runs the
   1.13 domain migration at every start. Stable 1.13.0 waits for upstream Kanidm to finalise its 1.13 storage series.
 - With the log level `trace`, the lines about a change made through the generic API can show secrets as plain text.
-  Don't use `trace` in production. This will be fixed before stable 1.13.0.
-- A credential reset link is not checked again when the account gets more rights before the link is used. This is
-  planned before stable 1.13.0.
+  Don't use `trace` in production. Fixed after this release candidate.
+- A credential reset link is not checked again when the account gets more rights before the link is used. Fixed after
+  this release candidate.
 - The web interface is in English only. It has no buttons to sign in through another identity provider, and OAuth2
   applications, delegations, SCIM targets and the rules of dynamic groups are managed with the command line tool or the
   API. Access requests are created, cancelled and executed with the command line tool.

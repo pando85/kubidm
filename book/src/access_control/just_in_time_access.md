@@ -211,6 +211,10 @@ person's `memberof`, but not in the `member` attribute of the group.
   provider, so people who use just-in-time access need local credentials.
 - **Changes made during the access stay.** Ending a membership does not undo what was done with it, such as credentials
   created or members added to other groups. Use the [audit events](../audit_events.md).
+- **Unused credential reset links end with the access.** A
+  [reset link](../accounts/authentication_and_credentials.md#resetting-person-account-credentials) that someone made
+  with the access stops working when it ends, also if the person has it open and has not saved yet. Make links that are
+  used before that, or let someone with a permanent role make them.
 - **Replication.** Every server ends a membership by its own clock, also while it can not reach the others, so keep the
   clocks synchronised. A revocation reaches the other servers by replication: until then they still honour the
   membership. A revocation always wins over an approval made at the same time on another server. When the approvals that

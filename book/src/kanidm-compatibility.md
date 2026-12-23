@@ -84,6 +84,9 @@ The system entry `UUID_KUBIDM_EXTENSION_INFO` (class `kubidm_extension_info`) st
   existing members and user changes. At the target level nothing runs.
 - A stored level above the compiled target is refused (`MG0010DowngradeNotAllowed`) before any migration, like a future
   domain level.
+- Level 8 adds data only. A person may hold `ui_guide_hidden`, and a credential reset link is stored with its issuer:
+  the variant `KUBIDM_ISSUED` of `DbValueIntentTokenStateV1` wraps the unchanged upstream value. A link without an
+  issuer is read and written as upstream does.
 - To add persistent fork state, add a new `KUBIDM_EXTENSION_LEVEL_N`, a matching migration and its tests, and raise the
   target. Never change what a released level does, and never reuse or lower a level.
 

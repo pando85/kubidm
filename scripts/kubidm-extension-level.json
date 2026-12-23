@@ -254,6 +254,7 @@
     "value ApprovalRequestState::Expired",
     "value ApprovalRequestState::Pending",
     "value ApprovalRequestState::Rejected",
+    "value DbValueIntentTokenStateV1::Issued KUBIDM_ISSUED",
     "value DbValueSetV2::TimeBoundedMember KUBIDM_TB"
   ],
   "upstream": [

@@ -28,6 +28,7 @@ use crate::{
         Plugins,
     },
     prelude::*,
+    redact::Loggable,
     repl::{cid::Cid, proto::ReplRuvRange, ruv::ReplicationUpdateVectorTransaction},
     schema::{
         Schema, SchemaAttribute, SchemaClass, SchemaReadTransaction, SchemaTransaction,
@@ -1317,7 +1318,7 @@ pub(crate) mod sealed {
                 return Err(OperationError::InvalidAttributeName(attr.to_string()));
             };
 
-            debug!(schema_syntax = ?schema_a.syntax, ?value);
+            debug!(schema_syntax = ?schema_a.syntax, value = ?Loggable(attr, value));
 
             match schema_a.syntax {
                 SyntaxType::Utf8String => {

@@ -95,6 +95,13 @@ pub enum DbValueIntentTokenStateV1 {
     },
     #[serde(rename = "c")]
     Consumed { max_ttl: Duration },
+    // Fork-only: a state above, and who made the link.
+    #[serde(rename = "KUBIDM_ISSUED")]
+    Issued {
+        by: Uuid,
+        verified_ago: Option<Duration>,
+        state: Box<DbValueIntentTokenStateV1>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]

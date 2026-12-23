@@ -11,8 +11,20 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+**Upgrading from 1.13.0-rc.2:** back up first, and upgrade all replicas together. The first start raises the Kubidm
+extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going back means restoring the backup.
+
 **Behaviour changes operators must know:**
 
+- Credential reset links: a link works only while whoever made it may still reset that account. This is checked when the
+  link is opened and when the changes are saved. So a link stops working when its issuer loses the right (also when
+  their temporary access ends), expires or is deleted, and when the account becomes high privilege and the issuer may
+  not reset such accounts
+  - **Make links with a permanent role, or use them before your temporary access ends**
+  - A service account can replace its API token: its links depend on its own rights, not on the token
+  - Links from before the upgrade keep working, unless the account is high privilege. **Make a new link for those**
+  - The page only says that the link no longer works and to ask for a new one (`CU0011IntentTokenRefused`, HTTP 403).
+    The server log has the reason
 - Web UI: the guide with the crab is on by default. It explains the credentials, the profile, Wi-Fi, adding a device and
   reset links in plain words, one short message at a time. Set `KUBIDM_GUIDED_UI=off` to have it for nobody, as before.
   See [Guided Web UI](book/src/guided_web_ui.md)
@@ -20,7 +32,7 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 ### Added
 
 - Web UI: every message of the guide has a button that turns all of them off, and the profile has a switch. The choice
-  is stored on the person's account. Behind a reset link only the browser remembers it
+  is stored on the person's account (`ui_guide_hidden`). Behind a reset link only the browser remembers it
 
 ### Changed
 
@@ -31,6 +43,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 - Web UI: when only approved devices may hold a passkey and none is approved yet, the credentials page no longer says
   that nothing can be saved. A password can still be used if the rules allow one
+
+### Security
+
+- With the log level `trace`, the lines about creating and changing entries no longer show secrets such as passwords and
+  client secrets. Their attribute names stay
 
 ## [v1.13.0-rc.2] - 2026-12-23
 
