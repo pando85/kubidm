@@ -1315,14 +1315,22 @@ mod tests {
             (Outcome::Deny, vec![SignInPolicyReason::AccountState])
         );
 
-        let broken = SignInPolicy {
-            invalid: true,
-            ..policy()
-        };
-        assert_eq!(
-            broken.evaluate(&any),
-            (Outcome::Deny, vec![SignInPolicyReason::InvalidPolicy])
+        // Stored values that don't parse deny, at sign-in and at the token endpoint.
+        let broken: EntryInitNew = entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::SignInPolicy.to_value()),
+            (Attribute::Name, Value::new_iname("broken")),
+            (
+                Attribute::SignInPolicyTimeWindow,
+                Value::new_iutf8n("whenever")
+            )
         );
+        let broken = SignInPolicy::from_entry(&broken.into_sealed_committed());
+        for facts in [&any, &renewal] {
+            let (outcome, reasons) = broken.evaluate(facts);
+            assert_eq!(outcome, Outcome::Deny);
+            assert_eq!(reasons, vec![SignInPolicyReason::InvalidPolicy]);
+        }
     }
 
     #[test]
@@ -1340,23 +1348,38 @@ mod tests {
 }
 
 #[cfg(test)]
+mod token_tests;
+
+#[cfg(test)]
 mod idm_tests {
     use std::time::Duration;
 
     use kubidm_lib_crypto::CryptoPolicy;
     use kubidm_proto::constants::OAUTH2_SCOPE_OPENID;
-    use kubidm_proto::oauth2::{PkceRequest, ResponseType};
+    use kubidm_proto::oauth2::ResponseType;
 
     use super::*;
     use crate::credential::Credential;
     use crate::idm::accountpolicy::ResolvedAccountPolicy;
+    use crate::idm::oauth2::PkceS256Secret;
     use crate::idm::server::{IdmServer, IdmServerTransaction};
 
-    const TEST_CURRENT_TIME: u64 = 6000;
-    const RS_NAME: &str = "test_resource_server";
+    pub(super) const TEST_CURRENT_TIME: u64 = 6000;
+    pub(super) const RS_NAME: &str = "test_resource_server";
+    pub(super) const PKCE_VERIFIER: &str = "a-code-verifier-that-only-these-tests-use";
 
-    /// The OAuth2 client `test_resource_server` (consent required) and testperson1.
+    /// The confidential OAuth2 client `test_resource_server` (consent required) and
+    /// testperson1.
     async fn setup_client(idms: &IdmServer, ct: Duration) -> Uuid {
+        setup_client_of_class(idms, ct, EntryClass::OAuth2ResourceServerBasic).await
+    }
+
+    /// [`setup_client`], for a client of `class` (confidential or public).
+    pub(super) async fn setup_client_of_class(
+        idms: &IdmServer,
+        ct: Duration,
+        class: EntryClass,
+    ) -> Uuid {
         let mut idms_prox_write = idms.proxy_write(ct).await.expect("write txn");
         let rs_uuid = Uuid::new_v4();
         let entry_rs: EntryInitNew = entry_init!(
@@ -1366,10 +1389,7 @@ mod idm_tests {
                 Attribute::Class,
                 EntryClass::OAuth2ResourceServer.to_value()
             ),
-            (
-                Attribute::Class,
-                EntryClass::OAuth2ResourceServerBasic.to_value()
-            ),
+            (Attribute::Class, class.to_value()),
             (Attribute::Uuid, Value::Uuid(rs_uuid)),
             (Attribute::Name, Value::new_iname(RS_NAME)),
             (Attribute::DisplayName, Value::new_utf8s("Test Client")),
@@ -1397,7 +1417,7 @@ mod idm_tests {
     }
 
     /// A testperson1 session signed in with `auth_type` at `issued_at`, seen from `source`.
-    async fn session(
+    pub(super) async fn session(
         idms: &IdmServer,
         ct: Duration,
         issued_at: Duration,
@@ -1472,7 +1492,7 @@ mod idm_tests {
         ident
     }
 
-    async fn create_policy(
+    pub(super) async fn create_policy(
         idms: &IdmServer,
         ct: Duration,
         attrs: Vec<(Attribute, Value)>,
@@ -1496,10 +1516,7 @@ mod idm_tests {
             response_mode: None,
             client_id: RS_NAME.to_string(),
             state: Some("123".to_string()),
-            pkce_request: Some(PkceRequest {
-                code_challenge: vec![0; 32],
-                code_challenge_method: kubidm_proto::oauth2::CodeChallengeMethod::S256,
-            }),
+            pkce_request: Some(PkceS256Secret::from(PKCE_VERIFIER.to_string()).to_request()),
             redirect_uri: url::Url::parse("https://demo.example.com/oauth2/result").expect("url"),
             scope: BTreeSet::from([OAUTH2_SCOPE_OPENID.to_string()]),
             nonce: None,
@@ -1514,7 +1531,7 @@ mod idm_tests {
         }
     }
 
-    async fn authorise(
+    pub(super) async fn authorise(
         idms: &IdmServer,
         ident: &Identity,
         acr_values: Option<&str>,
