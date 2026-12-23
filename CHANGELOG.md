@@ -53,7 +53,9 @@ reset link has been made after the upgrade, 1.13.0-rc.2 can't read it, and `data
 - `kubidmd domain remigrate` could not repair a broken built-in access rule, although the server log asks to run it for
   that: the command failed and changed nothing. It now repairs all built-in rules, including those of Kubidm's own
   features. A rule of your own that was already invalid does not stop it; it stays skipped. It is still refused if it
-  would leave a built-in rule invalid, or a rule of your own that was valid
+  would leave a built-in rule invalid, or a rule of your own that was valid. As it always did for the other built-in
+  rules, it also puts a changed receiver or target of these rules, and the attributes they may create or change, back to
+  the shipped values; attributes you added to what a rule may search stay
 
 ### Security
 
