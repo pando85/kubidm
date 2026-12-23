@@ -51,11 +51,9 @@ reset link has been made after the upgrade, 1.13.0-rc.2 can't read it, and `data
 - `kubidmd scripting healthcheck --help` said that `--verify-tls` disables TLS verification. It enables it
 - The help of `kubidmd approval-policy disable` named a `kubidm` command that does not exist
 - `kubidmd domain remigrate` could not repair a broken built-in access rule, although the server log asks to run it for
-  that: the command failed and changed nothing. It now repairs them, also the rules of outbound SCIM provisioning,
-  sign-in policies, dynamic groups and just-in-time access, which it did not rewrite before. A rule of your own that was
-  already invalid does not stop it; it stays skipped. It is still refused if it would leave a built-in rule invalid, or
-  a rule of your own that was valid. On 1.13.0-rc.2, run `kubidmd domain remigrate 16`, which repairs built-in rules
-  except those four sets
+  that: the command failed and changed nothing. It now repairs all built-in rules, including those of Kubidm's own
+  features. A rule of your own that was already invalid does not stop it; it stays skipped. It is still refused if it
+  would leave a built-in rule invalid, or a rule of your own that was valid
 
 ### Security
 
