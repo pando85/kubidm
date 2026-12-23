@@ -226,7 +226,7 @@ fn remove_abandoned_partial(path: &Path) -> std::io::Result<bool> {
 /// unreadable directory or entry, or a file that can not be removed, is logged and the
 /// cleanup carries on or stops, as an S3 cleanup does. `keep` is never deleted, see
 /// [`select_backups_to_delete`]. Backups dated after `now` (since the Unix epoch) are left
-/// out, see [`take_future_backups`].
+/// out, see `take_future_backups`.
 pub fn prune_local_backups(dir: &Path, versions: usize, keep: Option<&str>, now: Duration) {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
