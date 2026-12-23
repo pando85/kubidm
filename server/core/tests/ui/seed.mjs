@@ -202,7 +202,7 @@ export async function accessReviews(request) {
     const names = [
         ["freya.holm", "Freya Holm"],
         ["mateo.ruiz", "Mateo Ruiz"],
-        ["aoife.brennan", "Aoife Brennan"],
+        ["roisin.daly", "Róisín Daly"],
         ["chidi.eze", "Chidi Eze"],
         ["emeka.obi", "Emeka Obi"],
         ["kaveh.moradi", "Kaveh Moradi"],
@@ -248,7 +248,7 @@ export async function accessReviews(request) {
         mateo.post(`/v1/access_review/run/${runs[group]}/_decision`, { decisions: [{ member, action, reason }] });
     const cancel = (group) => idmAdmin.post(`/v1/access_review/run/${runs[group]}/_cancel`);
 
-    await decide("vpn_users", "aoife.brennan", "keep");
+    await decide("vpn_users", "roisin.daly", "keep");
     await decide(
         "vpn_users",
         "kaveh.moradi",
