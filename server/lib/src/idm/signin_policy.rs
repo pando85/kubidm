@@ -843,6 +843,8 @@ pub(super) struct TokenRequest<'a> {
     pub(super) parent_session_id: Uuid,
     /// The OAuth2 session a refresh token renews, `None` for an authorisation code.
     pub(super) oauth2_session_id: Option<Uuid>,
+    /// When the person proved who they are. `None` for a sign-in with an API token.
+    pub(super) auth_time: Option<OffsetDateTime>,
     /// Where the request comes from.
     pub(super) source: &'a Source,
 }
@@ -875,6 +877,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             account_uuid,
             parent_session_id,
             oauth2_session_id,
+            auth_time,
             source,
         } = *token_request;
 
@@ -890,9 +893,9 @@ impl IdmServerProxyWriteTransaction<'_> {
         let session = account
             .get_ava_as_session_map(Attribute::UserAuthTokenSession)
             .and_then(|sessions| sessions.get(&parent_session_id));
-        let is_api_token = account
+        let api_token = account
             .get_ava_as_apitoken_map(Attribute::ApiTokenSession)
-            .is_some_and(|tokens| tokens.contains_key(&parent_session_id));
+            .and_then(|tokens| tokens.get(&parent_session_id));
 
         let within_valid_time = Account::check_within_valid_time(
             ct,
@@ -904,18 +907,24 @@ impl IdmServerProxyWriteTransaction<'_> {
                 .as_ref(),
         );
         let now = OffsetDateTime::UNIX_EPOCH + ct;
-        // An expired session is only marked as revoked at the next change of the account.
-        let session_ended = session.is_some_and(|session| match &session.state {
-            SessionState::RevokedAt(_) => true,
-            SessionState::ExpiresAt(expiry) => *expiry <= now,
-            SessionState::NeverExpires => false,
-        });
+        let session_ended = match (session, api_token) {
+            // An expired session is only marked as revoked at the next change of the account.
+            (Some(session), _) => match &session.state {
+                SessionState::RevokedAt(_) => true,
+                SessionState::ExpiresAt(expiry) => *expiry <= now,
+                SessionState::NeverExpires => false,
+            },
+            (None, Some(api_token)) => api_token.expiry.is_some_and(|expiry| expiry <= now),
+            // A deleted API token leaves no trace, while a person's session that is not known
+            // here has not replicated yet.
+            (None, None) => auth_time.is_none(),
+        };
 
         let facts = SignInFacts {
             account_valid: within_valid_time && !session_ended,
             strength: match session {
                 Some(session) => Fact::Known(session_strength(session.type_)),
-                None if oauth2_session_id.is_none() && !is_api_token => Fact::NotChecked,
+                None if oauth2_session_id.is_none() && auth_time.is_some() => Fact::NotChecked,
                 None => Fact::Known(None),
             },
             auth_time: Fact::NotChecked,

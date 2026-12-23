@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
+use compact_jwt::JwsCompact;
 use kubidm_proto::oauth2::{
     AccessTokenRequest, AccessTokenResponse, ClientPostAuth, GrantTypeReq,
     OAUTH2_TOKEN_TYPE_ACCESS_TOKEN,
@@ -18,7 +19,7 @@ use crate::audit::{AuditEventType, AuditOutcome, AuthMethod};
 use crate::idm::accountpolicy::ResolvedAccountPolicy;
 use crate::idm::oauth2::{AuthoriseResponse, Oauth2Error};
 use crate::idm::server::IdmServerTransaction;
-use crate::idm::serviceaccount::GenerateApiTokenEvent;
+use crate::idm::serviceaccount::{DestroyApiTokenEvent, GenerateApiTokenEvent};
 use crate::prelude::*;
 use crate::value::{AuthType, CredentialType, OAuth2Session, SessionState};
 
@@ -626,16 +627,8 @@ async fn test_token_policy_expired_session(idms: &IdmServer, _idms_delayed: &mut
     assert_denied(client.refresh(idms, &last, session_expiry).await);
 }
 
-/// The tokens a service account got by exchanging its API token are not a person's sign-in:
-/// neither the exchange nor the refresh is evaluated.
-#[idm_test]
-async fn test_token_policy_service_account_token_exchange(
-    idms: &IdmServer,
-    _idms_delayed: &mut IdmServerDelayed,
-) {
-    let client = TestClient::new(idms, PUBLIC).await;
-    policy(idms, &client, START, vec![time_window("sun 00:00-24:00")]).await;
-
+/// Create a service account with an API token that expires at `expiry`.
+async fn service_account_token(idms: &IdmServer, expiry: Option<Duration>) -> (Uuid, JwsCompact) {
     let service_account = Uuid::new_v4();
     let mut idms_prox_write = idms.proxy_write(START).await.expect("write txn");
     idms_prox_write
@@ -651,12 +644,63 @@ async fn test_token_policy_service_account_token_exchange(
         .expect("service account");
     let api_token = idms_prox_write
         .service_account_generate_api_token(
-            &GenerateApiTokenEvent::new_internal(service_account, "token", None),
+            &GenerateApiTokenEvent::new_internal(service_account, "token", expiry),
             START,
         )
         .expect("api token");
     idms_prox_write.commit().expect("commit");
+    (service_account, api_token)
+}
 
+/// A service account that signs in to the client with its API token: with a policy, renewals
+/// end when the API token expires, and a code is worth nothing once the API token is deleted.
+#[idm_test]
+async fn test_token_policy_api_token_sign_in(
+    idms: &IdmServer,
+    _idms_delayed: &mut IdmServerDelayed,
+) {
+    let client = TestClient::new(idms, CONFIDENTIAL).await;
+    policy(idms, &client, START, vec![]).await;
+    let (service_account, api_token) = service_account_token(idms, Some(thursday(2, 0))).await;
+    let ident = idms
+        .proxy_read()
+        .await
+        .expect("read txn")
+        .validate_client_auth_info_to_ident(ClientAuthInfo::from(api_token), START)
+        .expect("identity");
+
+    let code = authorise_code(idms, &ident, START).await;
+    let tokens = client.exchange(idms, &code, START).await.expect("exchange");
+    let tokens = client
+        .refresh(idms, &tokens, thursday(1, 59))
+        .await
+        .expect("refresh before the expiry of the API token");
+    let code = authorise_code(idms, &ident, thursday(1, 59) + Duration::from_secs(30)).await;
+    assert_denied(client.refresh(idms, &tokens, thursday(2, 0)).await);
+
+    let deleted_at = thursday(2, 0) + Duration::from_secs(10);
+    let mut idms_prox_write = idms.proxy_write(deleted_at).await.expect("write txn");
+    idms_prox_write
+        .service_account_destroy_api_token(&DestroyApiTokenEvent::new_internal(
+            service_account,
+            ident.get_session_id(),
+        ))
+        .expect("destroy api token");
+    idms_prox_write.commit().expect("commit");
+    assert_denied(client.exchange(idms, &code, deleted_at).await);
+}
+
+/// The tokens a service account got by exchanging its API token are not a person's sign-in:
+/// neither the exchange nor the refresh is evaluated.
+#[idm_test]
+async fn test_token_policy_service_account_token_exchange(
+    idms: &IdmServer,
+    _idms_delayed: &mut IdmServerDelayed,
+) {
+    let client = TestClient::new(idms, PUBLIC).await;
+    policy(idms, &client, START, vec![time_window("sun 00:00-24:00")]).await;
+
+    let (_, api_token) = service_account_token(idms, None).await;
     let grant_type = GrantTypeReq::TokenExchange {
         subject_token: api_token.to_string(),
         subject_token_type: OAUTH2_TOKEN_TYPE_ACCESS_TOKEN.to_string(),
