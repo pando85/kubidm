@@ -126,7 +126,7 @@ class Companion {
         if (main !== this.main) {
             this.main = main;
             this.resizing?.disconnect();
-            this.resizing = new ResizeObserver(() => this.rest.hidden || this.place.putRest());
+            this.resizing = new ResizeObserver(() => this.place.putRest());
             this.resizing.observe(main);
         }
         return true;
@@ -212,7 +212,7 @@ class Companion {
     /** Something else on the page changed. Is what it talks about still there? */
     checkTarget() {
         if (!this.isTalking) {
-            if (!this.rest.hidden) this.place.putRest();
+            this.place.putRest();
             return;
         }
         if (!this.mate.isConnected) {
@@ -402,25 +402,27 @@ class Companion {
 
     async perform(tip, act) {
         const { crab, place, stand } = this;
-        if (act.serious || lessMotion()) {
+        if (act.serious || place.isInside || lessMotion()) {
             this.mate.classList.toggle("is-calm", Boolean(act.serious));
-            if (act.entrance === "peek") this.holdOn();
+            if (this.isHolding()) this.holdOn();
             if (act.serious) crab.worried();
             else if (tip.isCheer) crab.face("happy");
             this.showBubble();
             stand.style.opacity = "";
             animate(this.mate, [{ opacity: 0 }, { opacity: 1 }], { duration: 240 });
-            if (place.target && act.entrance !== "peek" && !act.serious) crab.pointAt(box(place.target));
+            if (act.serious) return;
+            if (place.isInside) crab.blinkSometimes();
+            else if (place.target && !this.isHolding()) crab.pointAt(box(place.target));
             return;
         }
         await this[`${act.entrance}Comes`](act);
         if (act.cheer) {
-            const isHolding = act.entrance === "peek";
+            const isHolding = this.isHolding();
             if (isHolding) {
                 this.letGo();
                 crab.pose({ "arm-l": 34, "arm-r": -34, "claw-l": -30, "claw-r": 30 });
             }
-            await crab.cheer(this.fly, 34, act.cheer);
+            await crab.cheer(this.fly, act.cheer);
             if (isHolding) {
                 crab.pose();
                 this.holdOn();
@@ -461,8 +463,14 @@ class Companion {
         crab.face();
         crab.pose();
         crab.look();
-        if (this.act.entrance === "peek") this.holdOn();
-        else crab.wave(2);
+        // A lower sheet, and something else behind the crab.
+        if (isPhone() && !this.place.isInside) this.place.sheet("stay", ANYWAY);
+        if (this.isHolding()) {
+            this.holdOn();
+        } else {
+            this.letGo();
+            crab.wave(2);
+        }
         const goodbye = (times) =>
             this.pauses.later(GOODBYE, () => {
                 const isInUse =
@@ -490,7 +498,7 @@ class Companion {
         if (!target?.isConnected || !inView(box(target))) return;
         this.ring(target);
         if (this.act.entrance === "peek") {
-            // It already sits on the right card: it looks at the thing, and taps on the edge.
+            // It looks at the thing, and taps on the edge.
             this.crab.gaze(box(target), this.mate.classList.contains("is-edge"));
             const isLeft = box(target).left < box(this.stand).left + this.stand.offsetWidth / 2;
             const tap = `rotate(${isLeft ? -26 : 26}deg)`;
@@ -509,7 +517,7 @@ class Companion {
         if (target.isConnected) this.crab.gaze(box(target));
     }
 
-    /** Goes to its resting place. "wave" says goodbye first; "quick" is for Escape and for a click elsewhere. */
+    /** Goes to its resting place. "wave" says goodbye first; "quick" doesn't. */
     async tuck(how = "quick") {
         if (!this.isTalking) return;
         const { crab, mate, bubble, act } = this;
@@ -517,18 +525,18 @@ class Companion {
         this.isTalking = false;
         this.wantsFocus = false;
         this.status("going");
-        // It can still be seen for a moment. A second click hits the bubble, but none of its buttons.
+        // For a moment it can still be seen. A second click hits none of its buttons.
         this.actions.inert = true;
         this.pauses.stop();
         crab.stop();
         crab.face();
         crab.pose();
         crab.look();
-        if (lessMotion() || act.serious) {
+        if (lessMotion() || act.serious || this.place.isInside) {
             animate(mate, [{ opacity: 1 }, { opacity: 0 }], { duration: 160, ...forwards });
             await this.pauses.wait(150);
         } else {
-            const isHolding = act.entrance === "peek";
+            const isHolding = this.isHolding();
             if (how === "wave" && !this.isOff) {
                 if (isHolding) {
                     this.letGo();
@@ -577,7 +585,7 @@ class Companion {
         this.wantsFocus = false;
     }
 
-    /** The bubble comes when the crab has arrived. On a phone it is the sheet, and was there first. */
+    /** The bubble comes when the crab has arrived. The sheet of a phone was there first. */
     speak() {
         if (isPhone()) return;
         this.showBubble();
@@ -612,6 +620,11 @@ class Companion {
     /** While it is behind the card, only what is above the edge can be seen. */
     behind(isBehind) {
         this.mate.classList.toggle("is-behind", isBehind && !isPhone());
+    }
+
+    /** Holding on to an edge, with only the claws in front of it. */
+    isHolding() {
+        return this.act.entrance === "peek" && !this.place.isInside;
     }
 
     holdOn() {
@@ -722,7 +735,7 @@ class Companion {
             this.rise(HIDDEN, 160);
             await pauses.wait(420);
         } else {
-            // One claw, the other claw, the eyes, and then the rest. Good news doesn't wait for a look around.
+            // One claw, the other claw, the eyes, the rest. Good news doesn't wait for a look around.
             const up = act.cheer ? 640 : 1080;
             move(fly, [
                 [0, `translateY(${HIDDEN}%)`],
@@ -1136,7 +1149,7 @@ class Companion {
         const ours = (target) => this.mate.contains(target) || this.rest.contains(target);
         this.buttons.got.addEventListener("click", () => this.tuck("wave"));
         this.buttons.off.addEventListener("click", () => this.ask("off"));
-        // "Undo" comes where the other button was. The second half of a double click is not meant for it.
+        // "Undo" comes where the other button was, and a double click is not meant for it.
         this.buttons.undo.addEventListener("click", () => Date.now() - this.offAt > 500 && this.ask("on"));
         this.stand.addEventListener("click", () => this.tuck());
         this.rest.addEventListener("click", (event) => this.pressRest(event));
@@ -1209,14 +1222,14 @@ class Companion {
                 this.showRest();
                 if (hadFocus && this.rest.hidden) this.focusContent();
                 else if (hadFocus) this.rest.focus({ preventScroll: true });
-            } else if (!this.rest.hidden) {
+            } else {
                 this.place.putRest();
             }
         });
     }
 
     follow() {
-        if (!this.rest.hidden) this.place.putRest();
+        this.place.putRest();
         if (!this.isTalking) return;
         if (isPhone()) {
             if (Math.abs(scrollY - this.scrolledAt) > 24) this.tuck();

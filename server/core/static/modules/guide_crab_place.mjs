@@ -1,4 +1,4 @@
-// Where the crab stands, with its bubble, and where it rests. No movement, no words and no memory.
+// Where the crab stands, with its bubble, and where it rests.
 //
 // On a wide screen it lives on the cards: a message comes at the thing that it is about, never at the
 // edge of the window. On a phone everything is a sheet at the bottom, at most a third of the screen.
@@ -25,11 +25,12 @@ const WORDS = [
         ".k-say h1, .k-say p, main :is(h2, h3, p, label, dt, dd, small, legend), main li b, main .k-state, #unsaved-text",
         3,
     ],
+    [".breadcrumb-item", 3],
 ];
 /** These have a line below their words. */
 const TABS = ".k-nav a, .k-out";
-/** On a phone there is too little room to spare these too. */
-const PATH = [".breadcrumb-item", 3];
+/** What nobody sees, or is the crab itself. */
+const OURS = ".crab-mate, .crab-rest, .visually-hidden";
 /** How far the bubble may be from what it is about, on a wide screen. */
 const NEAR = 190;
 const ROOF = 4;
@@ -67,12 +68,14 @@ export class Place {
     /** Never covered: what the message is about, what is in use or to be checked, and the main buttons. */
     untouchable() {
         const list = [...document.querySelectorAll(`main .btn-primary, main :is(${CONTROLS}):focus-visible`)];
+        // Below the sheet of a phone there is no room for these.
+        if (!phone.matches) list.push(...document.querySelectorAll(FIELDS));
         if (this.target) list.push(this.target);
         if (document.activeElement?.matches(FIELDS)) list.push(document.activeElement);
         return [...list.map(box), ...[...document.querySelectorAll(KEEP)].flatMap(linesOf)].filter(inView);
     }
 
-    /** Is it on top of one of these? Where it will be, if it is still on its way. */
+    /** Is it on top of one of these, or will it be? */
     isOver(list) {
         const { left, top } = box(this.mate);
         const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = this.bubble;
@@ -83,18 +86,28 @@ export class Place {
 
     others() {
         const list = [];
-        for (const [selector, weight] of phone.matches ? WORDS : [...WORDS, PATH]) {
+        for (const [selector, weight] of WORDS) {
             for (const element of document.querySelectorAll(selector)) {
-                if (this.mate.contains(element) || this.rest.contains(element)) continue;
-                if (!inView(box(element))) continue;
+                if (element.closest(OURS) || !inView(box(element))) continue;
                 const lines = element.matches(TABS) ? [box(element)] : linesOf(element);
                 for (const line of lines) if (inView(line)) list.push({ line, weight });
             }
         }
-        for (const field of phone.matches ? [] : document.querySelectorAll(FIELDS)) {
-            if (inView(box(field))) list.push({ line: box(field), weight: 6 });
-        }
         return list;
+    }
+
+    /** All that can be read or used. On a phone the crab stands on none of it. */
+    everything() {
+        const list = [];
+        const all = document.createTreeWalker(document.body);
+        while (all.nextNode()) {
+            const one = all.currentNode;
+            if (!(one.closest ? one : one.parentElement).closest(OURS)) {
+                if (one.data?.trim()) list.push(...linesOf(one));
+                else if (one.matches?.(`${CONTROLS}, svg, img`)) list.push(box(one));
+            }
+        }
+        return list.filter(inView);
     }
 
     /** The bottom of the screen, or the bar with Save if that is there. */
@@ -137,7 +150,7 @@ export class Place {
         return ({ crab, reach = crab, bubble, order = 0 }) => cost(reach, 6) + (bubble ? cost(bubble) : 0) + order;
     }
 
-    /** The bubble with its words, in the widths that it may have. */
+    /** The bubble, in the widths that it may have. */
     sizes(widths) {
         return widths.map((width) => {
             this.bubble.style.width = `${width}px`;
@@ -145,8 +158,8 @@ export class Place {
         });
     }
 
-    /** Where a bubble can be around the crab. `hang`: how far the claws reach below it. */
-    bubblesAround(crab, sizes, { gap = 14, hang = 0, below = false } = {}) {
+    /** Where a bubble can be around the crab. `hang`: how far the claws reach below it. `lift`: higher beside it. */
+    bubblesAround(crab, sizes, { gap, hang = 0, below = false, lift = 0 }) {
         const list = [];
         for (const { width, height } of sizes) {
             const inside = (left) => clamp(left, 10, Math.max(10, pageWidth() - 10 - width));
@@ -154,7 +167,8 @@ export class Place {
             for (const left of across) {
                 list.push({ tail: "down", bubble: rect(left, crab.top - 11 - height, width, height) });
             }
-            const top = crab.bottom - height - 3;
+            // Lower beside the crab, if the top of the window is near.
+            const top = clamp(ROOF + 8, crab.bottom - height - 3, crab.bottom - height + 24) - lift;
             list.push({ tail: "right", bubble: rect(crab.left - gap - width, top, width, height) });
             list.push({ tail: "left", bubble: rect(crab.right + gap, top, width, height) });
             for (const left of below ? across : []) {
@@ -162,6 +176,15 @@ export class Place {
             }
         }
         return list;
+    }
+
+    /** The same for a place on a card. */
+    around(place, sizes, options) {
+        return this.bubblesAround(place.crab, sizes, options).map((one) => ({
+            ...place,
+            ...one,
+            order: place.order + (one.tail === "up" ? 60 : 0),
+        }));
     }
 
     /** Takes the best of some places. */
@@ -237,26 +260,15 @@ export class Place {
         return list;
     }
 
-    /** Standing on the upper edge of a card, at `x`, with the bubble around it. */
+    /** Standing on a card, at `x`, with the bubble around it. */
     onCard(card, r, x, sizes, order) {
         const width = this.stand.offsetWidth;
         const height = this.stand.offsetHeight;
         const crab = rect(x, r.top - height + 5, width, height);
-        // The feet stand on the edge. On a small notice, that is the thing itself, which is fine.
+        // The feet stand on the edge. On a small notice, that is the thing itself.
         const reach = rect(x, crab.top, width, height - 12);
-        return this.bubblesAround(crab, sizes, { gap: 16, below: card !== this.target }).map((place) => {
-            const { tail, bubble } = place;
-            const lifted = rect(bubble.left, bubble.top - 8, bubble.width, bubble.height);
-            const isBeside = tail === "left" || tail === "right";
-            return {
-                tail,
-                bubble: isBeside ? lifted : bubble,
-                crab,
-                reach,
-                card,
-                order: order + (tail === "up" ? 60 : 0),
-            };
-        });
+        const options = { gap: 16, below: card !== this.target, lift: 8 };
+        return this.around({ crab, reach, card, order }, sizes, options);
     }
 
     *along(r) {
@@ -266,6 +278,7 @@ export class Place {
 
     /** False if nothing is free for this entrance. With `must` it stands somewhere in any case. */
     put(entrance, variation, must = IF_FREE) {
+        this.stand.hidden = this.isInside = false;
         if (phone.matches) {
             if (variation === "edge") return false;
             const side = entrance === "peek" ? variation.split("-").pop() : entrance === "pop" ? "left" : "";
@@ -285,12 +298,10 @@ export class Place {
         const places = [];
         if (variation === "edge") {
             this.mate.classList.add("is-edge");
-            // On the side of the card, turned a quarter: as wide as it was high.
+            // On the side of the card, turned a quarter.
             for (let y = r.top + 14; y + width <= r.bottom + 10; y += 20) {
                 const crab = rect(r.right + 1, y, height, width);
-                for (const place of this.bubblesAround(crab, sizes, { gap: 30 })) {
-                    places.push({ ...place, crab, card, order: 40 });
-                }
+                places.push(...this.around({ crab, card, order: 40 }, sizes, { gap: 30 }));
             }
         } else {
             const isLeft = variation.endsWith("left");
@@ -298,20 +309,10 @@ export class Place {
             for (let x = 0; x <= far; x += 24) {
                 const left = isLeft ? r.left + 18 + x : r.right - 18 - width - x;
                 const crab = rect(left, r.top - height - 1, width, height);
-                // The claws hang a little over the edge. On a small notice, that is the thing itself.
+                // The claws hang over the edge. On a small notice, that is the thing itself.
                 const reach = rect(left, crab.top, width, isSmall ? height - 8 : height + 20);
-                for (const place of this.bubblesAround(crab, sizes, { hang: 18, below: !isSmall, gap: 18 })) {
-                    const { tail, bubble } = place;
-                    const lifted = rect(bubble.left, bubble.top - 5, bubble.width, bubble.height);
-                    places.push({
-                        tail,
-                        bubble: tail === "left" || tail === "right" ? lifted : bubble,
-                        crab,
-                        reach,
-                        card,
-                        order: x + (tail === "up" ? 60 : 0),
-                    });
-                }
+                const options = { hang: 18, below: !isSmall, gap: 18, lift: 5 };
+                places.push(...this.around({ crab, reach, card, order: x }, sizes, options));
             }
         }
         if (this.settle(places, must)) return true;
@@ -325,7 +326,7 @@ export class Place {
         const places = [];
         const thing = box(this.thing() ?? this.stand);
         const to = thing.left + thing.width / 2 - this.stand.offsetWidth / 2;
-        // If its own card is not in view, another one near it is better than none.
+        // Another card near it is better than none.
         for (const one of card ? [card] : document.querySelectorAll(CARDS)) {
             const r = box(one);
             if (r.top < 90 || r.top > innerHeight - 40) continue;
@@ -335,7 +336,7 @@ export class Place {
         return Boolean(this.settle(places, must));
     }
 
-    /** Along the upper edge of the card, from one end to a place near the thing. */
+    /** Along the card, from one end to a place near the thing. */
     walk(variation, must) {
         const card = this.cardOf(must);
         if (!card) return must && this.pop(variation, must);
@@ -356,6 +357,7 @@ export class Place {
         return true;
     }
 
+    /** `side`: where on the sheet it would like to be. "stay": where it is. */
     sheet(side, must) {
         const { mate, stand, bubble } = this;
         const third = innerHeight / 3;
@@ -376,32 +378,40 @@ export class Place {
         if (!must && this.judge()({ crab: sheet }) === Infinity) return false;
         const target = this.target && box(this.target);
         const feet = top - stand.offsetHeight;
-        // Somebody asked for it: make room, so that the thing stays in view above the sheet.
-        if (must && target && target.bottom + 14 > feet && target.top < sheet.bottom && target.top > 0) {
-            scrollBy({ top: Math.min(target.top - 8, target.bottom + 14 - feet), behavior: "instant" });
+        // Somebody asked for it: the thing and the main buttons stay in view above the sheet.
+        if (must && side !== "stay") {
+            const under = this.untouchable().filter((r) => r.top < floor);
+            const top = Math.max(0, ...under.map((r) => r.bottom + 14 - feet));
+            scrollBy({ top: Math.min(top, target ? Math.max(0, target.top - 8) : top), behavior: "instant" });
         }
-        const crabWidth = stand.offsetWidth;
-        const leftEnd = 14;
-        const rightEnd = width - crabWidth - 18;
-        const under = target ? target.left + target.width / 2 : width * 0.7;
-        const first = {
-            left: [leftEnd, leftEnd + 46],
-            right: [rightEnd, rightEnd - 42],
-            "": [clamp(under - 8 - crabWidth / 2, 8, width - crabWidth - 8)],
-        }[side];
-        const others = { left: [rightEnd], right: [leftEnd], "": [rightEnd, leftEnd] }[side];
-        const price = this.judge();
-        let best = first[0];
-        let low = Infinity;
-        for (const [order, left] of [...first, (width - crabWidth) / 2, ...others].entries()) {
-            const cost = price({ crab: rect(8 + left, feet, crabWidth, stand.offsetHeight), order: order * 700 });
-            if (cost < low) {
-                low = cost;
-                best = left;
-            }
+        const all = this.everything();
+        const free = () => {
+            const { offsetWidth, offsetHeight, offsetLeft } = stand;
+            const most = width - offsetWidth - 14;
+            const under = target ? target.left + (target.width - offsetWidth) / 2 - 8 : most;
+            const wish = { left: 14, right: most, stay: offsetLeft, "": clamp(under, 14, most) }[side];
+            const places = [wish];
+            for (let way = 12; way < most; way += 12) places.push(wish - way, wish + way);
+            return places.find((left) => {
+                const crab = rect(left + 4, top - offsetHeight, offsetWidth + 8, offsetHeight);
+                return left >= 14 && left <= most && all.every((other) => overlap(crab, other) === 0);
+            });
+        };
+        let left = free();
+        if (left === undefined) {
+            mate.classList.add("is-small");
+            left = free();
         }
-        if (low === Infinity && !must) return false;
-        stand.style.left = `${best}px`;
+        stand.style.left = `${left}px`;
+        this.isInside = left === undefined;
+        mate.classList.toggle("is-inside", this.isInside);
+        if (this.isInside) {
+            // The whole crab beside the buttons. With large letters there may be no room.
+            mate.dataset.entrance = "pop";
+            stand.style.left = "";
+            const { left: end } = box(stand);
+            stand.hidden = [...bubble.querySelectorAll("button")].some((button) => box(button).right > end);
+        }
         return true;
     }
 
@@ -411,6 +421,7 @@ export class Place {
      */
     putRest() {
         const { rest, seat } = this;
+        if (rest.hidden) return;
         const cards = phone.matches ? [] : [...document.querySelectorAll("main :is(.k-card, .k-savebar)")];
         const card = cards.filter((one) => isShown(box(one))).pop();
         const last = card && box(card);
@@ -427,7 +438,7 @@ export class Place {
         const buttons = [...document.querySelectorAll("main .btn-primary")].map(box);
         const inTheWay = buttons.find((button) => overlap(corner, button) > 0);
         if (inTheWay) bottom = innerHeight - inTheWay.top;
-        // Asked on every step of a scroll. Mostly it is where it should be, and then nothing is written.
+        // On every step of a scroll. Mostly it is where it should be, and nothing is written.
         const spot = () => [left, isFree ? feet + scrollY : -bottom, rest.offsetWidth, rest.offsetHeight];
         if (spot().every((value, at) => Math.abs(value - this.spot[at]) < 1)) return;
         rest.classList.toggle("is-free", isFree);

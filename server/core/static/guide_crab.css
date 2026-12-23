@@ -99,8 +99,7 @@
 .crab.is-sad .mouth-frown {
   opacity: 1;
 }
-.crab.is-open .mouth-smile,
-.crab.is-sad .mouth-smile {
+.crab:is(.is-open, .is-sad) .mouth-smile {
   opacity: 0;
 }
 .crab .star {
@@ -135,10 +134,6 @@
 .crab-mate,
 .crab-rest {
   --crab-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --crab-dot: #c8440b;
-}
-[data-bs-theme="dark"] :is(.crab-mate, .crab-rest) {
-  --crab-dot: #ff9152;
 }
 .crab-mate {
   --w: 132px;
@@ -392,7 +387,10 @@
   height: 13px;
   border: 2px solid var(--k-page);
   border-radius: 50%;
-  background: var(--crab-dot);
+  background: #c8440b;
+}
+[data-bs-theme="dark"] .crab-dot {
+  background: #ff9152;
 }
 .crab-rest:not(.has-tip) .crab-dot {
   display: none;
@@ -411,8 +409,7 @@
   }
 }
 
-/* On a phone every entrance uses a small sheet at the bottom, never more than a third of the screen. The crab stands on
-   its upper edge, holds on to it, or walks along it. */
+/* On a phone: a sheet at the bottom, never more than a third of the screen, with the crab on its upper edge. */
 .crab-mate.is-sheet {
   --w: 88px;
   left: 8px;
@@ -441,6 +438,15 @@
 }
 .crab-mate.is-sheet:is(.is-tight, .is-small) {
   --w: 68px;
+}
+/* nothing is free along the edge: it sits inside, beside the buttons */
+.crab-mate.is-sheet.is-inside {
+  --w: clamp(48px, 18vw - 9px, 68px);
+}
+.crab-mate.is-sheet.is-inside .crab-stand {
+  right: 8px;
+  bottom: 3px;
+  z-index: 1;
 }
 .crab-mate.is-sheet.is-tight .crab-bubble p {
   font-size: var(--k-t2);

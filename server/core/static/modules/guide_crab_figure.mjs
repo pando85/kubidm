@@ -337,16 +337,16 @@ export class Crab {
     }
 
     /** Good news, in one of four ways. `jumper` is what leaves the ground. */
-    async cheer(jumper = this.element, height = 34, kind = "stars") {
+    async cheer(jumper, kind) {
         this.face("happy");
         if (!lessMotion()) {
             this.sparkle();
             if (kind === "stars") {
-                await this.hop(jumper, height, height);
-                await this.hop(jumper, height * 0.5, height);
+                await this.hop(jumper, 34, 34);
+                await this.hop(jumper, 17, 34);
             }
             if (kind === "spin") {
-                await this.hop(jumper, height * 1.15, height, true);
+                await this.hop(jumper, 39, 34, true);
                 await this.wait(160);
             }
             if (kind === "clap") await this.clap();

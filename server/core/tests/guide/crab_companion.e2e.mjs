@@ -12,6 +12,7 @@ import {
     rest,
     rules,
     say,
+    scroll,
     settled,
     visitor,
 } from "./crab_steps.mjs";
@@ -289,8 +290,7 @@ test("Never while somebody types, and after a success", async ({ page, request, 
     await rules(page, "not saved yet");
     // The bar stays where it is, and the page moves under the bubble on it.
     for (let at = 0; at < 8; at += 1) {
-        await page.mouse.wheel(0, at < 4 ? -160 : 160);
-        await page.waitForTimeout(500);
+        await scroll(page, at < 4 ? -160 : 160);
         await rules(page, `scrolled, ${at}`);
     }
     await page.getByRole("button", { name: "Save changes" }).click();
@@ -346,6 +346,34 @@ test("Off, Undo, and on again in the profile", async ({ page, request, browserNa
     await expect(toggle).not.toBeChecked();
     await expect(mate(page)).toHaveCount(0);
     await expect(rest(page)).toBeHidden();
+});
+
+test("On a phone it stands on nothing of the page, also when it says that tips are off", async ({
+    page,
+    request,
+    browserName,
+}) => {
+    test.setTimeout(300_000);
+    await visitor(page, request, browserName, "free");
+    let inside = 0;
+    for (const size of ["phone", "small"]) {
+        await page.setViewportSize(SIZES[size]);
+        for (const path of [CREDENTIALS, "/ui/enrol", "/ui/profile"]) {
+            await open(page, path);
+            await settled(page, /^(talking|waiting)$/);
+            // Pressed or not: the same holds.
+            if (!(await mate(page).isVisible())) await rest(page).click();
+            await settled(page, /^talking$/);
+            if ((await rules(page, `${path} on ${size}`)).isInside) inside += 1;
+            await button(page, "Don't show me tips again").click();
+            await expect(mate(page)).toContainText("Tips are off.");
+            await rules(page, `${path} on ${size}, tips are off`);
+            await page.waitForTimeout(600);
+            await button(page, "Undo").click();
+            await settled(page, /^resting$/);
+        }
+    }
+    expect(inside, "where nothing is free it sits beside the buttons").toBeGreaterThan(0);
 });
 
 test("The second click of a double click does nothing", async ({ page, request, browserName }) => {
