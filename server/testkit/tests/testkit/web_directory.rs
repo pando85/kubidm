@@ -544,8 +544,10 @@ async fn test_web_directory_membership_ends(rsclient: &KubidmClient) {
             StatusCode::BAD_REQUEST,
             "A rule decides who is in",
         ),
-        ("idm_admins", "", StatusCode::FORBIDDEN, "have the right"),
         ("no_such_group", "", StatusCode::NOT_FOUND, "No group has"),
+        // Group admins can't see high privilege groups. The same answer, or it would tell that the
+        // group exists.
+        ("idm_admins", "", StatusCode::NOT_FOUND, "No group has"),
         // This is a person.
         (PLAIN, "", StatusCode::NOT_FOUND, "No group has"),
         (" ", "", StatusCode::BAD_REQUEST, "Enter the name"),
