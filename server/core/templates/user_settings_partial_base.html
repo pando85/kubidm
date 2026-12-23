@@ -1,5 +1,5 @@
 <!-- hx-history: htmx keeps the pages it leaves in the storage of the browser. Not these, they can show secrets. -->
-<main id="main" class="k-stack" hx-history="false"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-scene="settings"(% endif %)>
+<main id="main" class="k-stack" hx-history="false"(% if crate::https::views::guide::guided_ui_animated() %) data-guide-scene="settings" data-guide-motion="(( crate::https::views::guide::guided_motion_mode() ))"(% endif %)>
 (% block settings_window %)
 (% endblock %)
 </main>

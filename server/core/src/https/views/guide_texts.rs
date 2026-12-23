@@ -11,8 +11,8 @@
 pub(crate) const TURN_OFF: &str = "Don't show me tips again";
 /// In place of the message, after that.
 pub(crate) const OFF: &str = "Tips are off. You can turn them back on in your profile.";
-/// The same behind a reset link, where nobody is signed in.
-pub(crate) const OFF_IN_BROWSER: &str = "Tips are off in this browser.";
+/// The same behind a reset link. Whoever signs in has their own choice.
+pub(crate) const OFF_IN_BROWSER: &str = "Tips are off for reset links in this browser.";
 pub(crate) const UNDO: &str = "Undo";
 /// The switch in the profile.
 pub(crate) const SWITCH_TITLE: &str = "Tips";
@@ -139,12 +139,12 @@ moments! {
     /// The server no longer has the unsaved changes.
     TimeIsUp "time-is-up" "idle"
         "Nothing is broken"
-        "This page keeps changes for 15 minutes if you don't save them. Everything you saved before is still there. Choose Start again when you're ready."
+        "Changes that you don't save are only kept for a short time. Everything you saved before is still there. Choose Start again when you're ready."
 
     // The profile --------------------------------------------------------------------------------
     ProfileLocked "profile-locked" "protect"
         "Why is this locked?"
-        "So that somebody who finds your computer open can't change your details. Choose Unlock to edit and show that it's you, the same way you sign in. After a few minutes it locks again."
+        "So that somebody who finds your computer open can't change your details. Choose Unlock to edit and show that it's you, the same way you sign in. After a while it locks again."
     /// This session can never change anything.
     ProfileReadOnly "profile-read-only" "idle"
         "You can look, but not change"
@@ -162,10 +162,10 @@ moments! {
         "Some networks ask for a username and a password. With a separate one, your phone doesn't have to store the password you sign in with. Make one here, then enter it on your devices."
     Wifi "wifi" "guide"
         "Now connect your devices"
-        "On your phone or computer, choose the Wi-Fi network. Then enter your username and this password. If you lose a device, make a new password here, and the old one stops working."
+        "On your phone or computer, choose the Wi-Fi network. Then enter your username and this password. If you lose a device, make a new password here. The old one can't be used to connect any more."
     AddDevice "add-device" "guide"
         "Use your phone or another computer"
-        "Point your phone's camera at the square code, or open the link on the other computer. There you can add a passkey, and then that device is a key too."
+        "Point your phone's camera at the square code, or open the link on the other computer. There you add a passkey for that device. Only open it yourself: whoever has it can add their own key."
 }
 
 impl Moment {
@@ -187,6 +187,14 @@ impl Moment {
                 | Moment::AddSshKey
                 | Moment::UnixPassword
                 | Moment::TimeIsUp
+        )
+    }
+
+    /// The page that explains this also has the switch.
+    pub(crate) fn is_beside_switch(self) -> bool {
+        matches!(
+            self,
+            Moment::ProfileLocked | Moment::ProfileReadOnly | Moment::ProfileEdit
         )
     }
 }

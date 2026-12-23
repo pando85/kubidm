@@ -4,6 +4,7 @@ use super::{
     account::{self, SavedParam},
     constants::Urls,
     errors::HtmxError,
+    guide_texts::Moment,
     navbar::{NavbarCtx, Page},
 };
 use crate::https::{
@@ -98,6 +99,19 @@ struct ProfileChangesPartialView {
     new_attrs: ProfileAttributes,
     new_primary_mail: Option<String>,
     emails_are_same: bool,
+}
+
+impl ProfilePartialView {
+    /// What the guide explains here.
+    fn moment(&self) -> Moment {
+        if self.rw_active {
+            Moment::ProfileEdit
+        } else if self.rw_possible {
+            Moment::ProfileLocked
+        } else {
+            Moment::ProfileReadOnly
+        }
+    }
 }
 
 impl ProfileChangesPartialView {

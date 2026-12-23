@@ -306,6 +306,8 @@ impl Editor {
             Some(Needed::Passkey | Needed::Password) if self.lacks_only_codes() => {
                 Moment::CodeNeeded
             }
+            // The page says what to delete first.
+            Some(Needed::Password) if has_generated_password => return None,
             Some(Needed::Password) => Moment::PasswordNeeded,
             Some(Needed::Passkey) if has_generated_password => Moment::GeneratedPassword,
             Some(Needed::Passkey) => Moment::PasskeyNeeded,

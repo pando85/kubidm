@@ -1,5 +1,5 @@
 /* In the profile, if the guide is on for this installation. It works in every session. */
-<section id="tips">
+<section id="tips"(% if out_of_band %) hx-swap-oob="true"(% endif %)>
 	<div class="k-head"><div><h2>(( texts::SWITCH_TITLE ))</h2><p id="tips-help">(( texts::SWITCH_HELP ))</p></div></div>
 	<div class="k-card k-pad">
 		<form method="post" action="/ui/api/guide" hx-post="/ui/api/guide" hx-trigger="change, submit" hx-target="#tips" hx-swap="outerHTML">

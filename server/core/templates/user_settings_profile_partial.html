@@ -15,9 +15,9 @@
 
 (% block settings_window %)
 (% if saved %)(% include "kit/saved_note.html" %)(% endif %)
+(% if crate::https::views::guide::guided_ui_possible() %)<div id="guide-tip-place">(% if let Some(tip) = crate::https::views::guide::tip(self.moment()) %)(( tip|safe ))(% endif %)</div>(% endif %)
 (% let can_edit_email = rw_active && scim_effective_access.modify_present.check(&Attribute::Mail) %)
 (% if rw_active %)
-(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::ProfileEdit) %)(( tip|safe ))(% endif %)
 <form id="user_settings_container" class="k-stack"
 	hx-post="/ui/api/user_settings/edit_profile"
 	hx-target="#main"
@@ -64,7 +64,6 @@
 	</div>
 </form>
 (% else %)
-(% if rw_possible %)(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::ProfileLocked) %)(( tip|safe ))(% endif %)(% else %)(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::ProfileReadOnly) %)(( tip|safe ))(% endif %)(% endif %)
 <div class="k-note">
 	(% include "kit/icons/lock.html" %)
 	(% if rw_possible %)
@@ -85,4 +84,5 @@
 	</dl>
 </div>
 (% endif %)
+(% if let Some(switch) = crate::https::views::guide::switch(self.moment()) %)(( switch|safe ))(% endif %)
 (% endblock %)

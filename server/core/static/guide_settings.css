@@ -65,6 +65,11 @@
   margin: 0.25rem 0 0 -0.75rem;
 }
 
+/* in the profile, while the guide is off */
+#guide-tip-place:empty {
+  display: none;
+}
+
 .k-tip-off {
   flex-wrap: wrap;
   align-items: center;

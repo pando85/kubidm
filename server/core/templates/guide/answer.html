@@ -1,0 +1,9 @@
+/* After the guide was turned off or on: see Answer in views/guide_choice.rs. */
+(% if from_switch %)
+(% if let Some(switch) = switch %)(( switch|safe ))(% endif %)
+<div id="guide-tip-place" hx-swap-oob="innerHTML">(% if let Some(tip) = tip %)(( tip|safe ))(% endif %)</div>
+(% else %)
+(% if let Some(tip) = tip %)(( tip|safe ))(% endif %)
+(% if let Some(off) = off %)(( off|safe ))(% endif %)
+(% if let Some(switch) = switch %)(( switch|safe ))(% endif %)
+(% endif %)
