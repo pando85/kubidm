@@ -1097,7 +1097,8 @@ Things to plan for:
 With `metrics_endpoint = true` the server serves its backup metrics in the Prometheus text exposition format on
 `GET /metrics`, on its HTTPS listeners. It is off by default: the metrics reveal when backups run, where they are stored
 (the names of the replication regions) and whether they fail, which tells an attacker whether a destructive attack could
-be recovered from. Without it, `/metrics` answers 404 like any other unknown path.
+be recovered from. Without it, `/metrics` answers 404 like any other unknown path. The same endpoint serves the other
+metrics of the server, listed in [Health endpoints and metrics](runbooks/health_and_metrics.md).
 
 > [!WARNING]
 >

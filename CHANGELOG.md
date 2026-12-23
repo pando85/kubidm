@@ -31,6 +31,9 @@ extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going
 
 ### Added
 
+- `/metrics` also serves the replication state, the supplier peers (total, stale, foreign), the maintenance state and
+  the time of the last successful check of temporary memberships, for alerting. See
+  [Health endpoints and metrics](book/src/runbooks/health_and_metrics.md)
 - Web UI: every message of the guide has a button that turns all of them off, and the profile has a switch. The choice
   is stored on the person's account (`ui_guide_hidden`). Behind a reset link only the browser remembers it
 

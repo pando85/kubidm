@@ -554,7 +554,8 @@ The `/readyz` endpoint exposes state that can be monitored by polling the endpoi
 ### Example Blackbox Exporter Configuration
 
 To monitor readiness with Prometheus, use the blackbox exporter to probe the `/readyz` endpoint and alert on non-200
-responses or specific JSON field values.
+responses or specific JSON field values. With the metrics endpoint enabled, the replication state and the peer counts
+are also on `/metrics`: see [Health endpoints and metrics](../runbooks/health_and_metrics.md#node-state-metrics).
 
 ## Troubleshooting
 
