@@ -11,10 +11,10 @@ The only thing you'll need for this is Docker, Podman, or a compatible container
 ## Get the software
 
 ```bash
-docker pull ghcr.io/pando85/kubidmd:1.13.0-rc.2
+docker pull ghcr.io/pando85/kubidmd:1.13.0-rc.3
 ```
 
-The current release is the release candidate `1.13.0-rc.2`; the `latest` tag is published with stable 1.13.0.
+The current release is the release candidate `1.13.0-rc.3`; the `latest` tag is published with stable 1.13.0.
 
 ## Create your configuration
 
@@ -36,7 +36,7 @@ docker create --name kubidmd \
   -p '443:8443' \
   -p '636:3636' \
   -v kubidmd:/data \
-  ghcr.io/pando85/kubidmd:1.13.0-rc.2
+  ghcr.io/pando85/kubidmd:1.13.0-rc.3
 ```
 
 ## Copy the configuration to the container
@@ -49,7 +49,7 @@ docker cp server.toml kubidmd:/data/server.toml
 
 ```bash
 docker run --rm -i -t -v kubidmd:/data \
-  ghcr.io/pando85/kubidmd:1.13.0-rc.2 \
+  ghcr.io/pando85/kubidmd:1.13.0-rc.3 \
   kubidmd cert-generate
 ```
 

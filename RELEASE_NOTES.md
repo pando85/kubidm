@@ -26,6 +26,89 @@ GitHub releases are marked as pre-releases.
 We value your feedback! First, please see our [code of conduct]. If you have questions please join our
 [gitter community channel] or open a [GitHub discussion]. Bugs and feature requests go to the [issue tracker].
 
+## 2026-12-24 - Kubidm 1.13.0-rc.3
+
+This is the third Kubidm release candidate: an animated guide for people's own settings, sign-in policies that also
+count when tokens are renewed, reset links that end with their issuer's rights, more metrics and fixes. It is a
+pre-release, not a stable version: try it on a copy of your data first. Pin `ghcr.io/pando85/kubidmd:1.13.0-rc.3` (and
+`kubidm-tools`, `radius`); the `1.13` and `latest` tags are published with stable 1.13.0. The [changelog] has the full
+list of changes. If you run Kanidm today, read [Migrating from Kanidm][migration guide] instead of the upgrade steps
+below. If you come from 1.13.0-rc.1, read the steps for 1.13.0-rc.2 as well.
+
+### 1.13.0-rc.3 Release Highlights
+
+- **A crab that explains**: on the pages for people's own settings it says in plain words what a thing is and what to do
+  next. It is on by default, and each person can turn it off. See [Guided Web UI].
+- **[Sign-in policies]** are checked again when an OAuth2 client gets and renews tokens, not only at sign-in.
+- **Credential reset links** work only while whoever made them may still reset the account.
+- **Metrics** for replication, maintenance and temporary memberships, see [health endpoints and metrics].
+- **Fixes**: `kubidmd domain remigrate` repairs built-in access rules, `database backup --compression` works, and the
+  lines about changing entries in `trace` logs no longer show secrets.
+
+### 1.13.0-rc.3 Before You Upgrade
+
+**Everyone**
+
+- **Back up, and upgrade all replicas together.** The first start raises the Kubidm extension level from 7 to 8, after
+  which 1.13.0-rc.2 refuses the database.
+- **To go back**, move the database file aside and restore the backup into a new one with the old version, see
+  [how to roll back]. Don't restore over the upgraded file. Once a credential reset link has been made after the
+  upgrade, 1.13.0-rc.2 can't read it, and the log only says `` unknown variant `KUBIDM_ISSUED` `` and `SerdeJsonError`.
+- **The crab is on by default**, also if you never set anything. `KUBIDM_GUIDED_UI=off` removes it for everybody.
+  `KUBIDM_GUIDED_MOTION=static` keeps it still.
+
+**If you send credential reset links**
+
+- A link stops working when whoever made it may no longer reset the account, also when their temporary access ends. Make
+  links with a permanent role, or use them before the temporary access ends.
+- Links from before the upgrade keep working, except for high privilege accounts: make a new link for those.
+
+**If you use sign-in policies**
+
+- Policies now also apply when clients get and renew tokens. Outside a time window, or with a credential that is too
+  weak, a client gets `invalid_grant`, and people may have to sign in again.
+- **An application with its own server that is registered as a public client** and has a `source-cidr` policy: replace
+  it with a confidential client before the upgrade, or the address of its server is checked.
+- With any enforced policy, renewals end when the session or the API token used to sign in expires. Replace the expiring
+  API tokens of service accounts that sign in to clients before they expire.
+
+**If you script backups**
+
+- `--compression` and `KUBIDM_BACKUP_COMPRESSION` (or `KANIDM_BACKUP_COMPRESSION`) now take effect. A file named for the
+  configured compression is still written with that one. Check the names and settings of your backup jobs.
+
+**If the server log asks to repair the built-in access rules**
+
+- `kubidmd domain remigrate` can do it now. It also puts a changed receiver or target of built-in rules, and the
+  attributes they may create or change, back to the shipped values.
+
+### 1.13.0-rc.3 Known Limitations
+
+- Like every release candidate, it is a development build: it marks the database with the development taint and runs the
+  1.13 domain migration at every start. Stable 1.13.0 waits for upstream Kanidm to finalise its 1.13 storage series.
+- `database restore` can't replace a database that the running version can't load: going back needs the file moved aside
+  by hand.
+- Reset links made before the upgrade don't record who made them. Unless the account is high privilege, they work until
+  they are used or expire.
+- Sign-in policies:
+  - Access tokens that were already issued stay valid until they expire, at most 15 minutes.
+  - They don't cover LDAP and RADIUS, nor tokens of service accounts from the token exchange grant.
+  - With a minimum credential strength, a replica that does not have a person's session yet denies the use of a refresh
+    token, and accepts the exchange of a code.
+- Database health has no metric: it is only in `/readyz`.
+- Behind a reset link, only the browser remembers that somebody turned the crab off.
+- The web interface is in English only. It has no buttons to sign in through another identity provider, and OAuth2
+  applications, delegations, SCIM targets and the rules of dynamic groups are managed with the command line tool or the
+  API. Access requests are created, cancelled and executed with the command line tool.
+
+What no test covers:
+
+- Upgrading replicas together with real containers: the upgrade test has one server.
+- Going back to Kanidm after a migration.
+- The package and Kubernetes commands of the way back to 1.13.0-rc.2: the upgrade test goes back with Docker.
+- The crab with a real phone keyboard or a screen reader, and the moving crab in Firefox: its tests run in Chromium and
+  WebKit.
+
 ## 2026-12-23 - Kubidm 1.13.0-rc.2
 
 This is the second Kubidm release candidate: new web interface, access reviews, just-in-time access, and security fixes.
@@ -223,3 +306,6 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [Just-in-time access]: https://pando85.github.io/kubidm/master/access_control/just_in_time_access.html
 [the sealed manifest]: https://pando85.github.io/kubidm/master/backup_and_restore.html#the-sealed-manifest
 [independent approvers]: https://pando85.github.io/kubidm/master/access_control/approvals.html#naming-independent-approvers
+[Guided Web UI]: https://pando85.github.io/kubidm/master/guided_web_ui.html
+[Sign-in policies]: https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html
+[health endpoints and metrics]: https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html
