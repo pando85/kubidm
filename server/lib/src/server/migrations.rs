@@ -560,6 +560,41 @@ impl QueryServerWriteTransaction<'_> {
         self.reload()
     }
 
+    /// Kubidm: rewrite the built-in access control profiles that only extension levels
+    /// install. The domain migrations don't have them, so without this `kubidmd domain
+    /// remigrate` could not repair one, and would be refused for as long as one is
+    /// invalid.
+    pub(crate) fn kubidm_remigrate_extension_access_controls(
+        &mut self,
+    ) -> Result<(), OperationError> {
+        // They rely on the schema of the target level.
+        if self.get_domain_version() != DOMAIN_TGT_LEVEL {
+            return Ok(());
+        }
+        let level = self.kubidm_extension_level()?;
+        let mut profiles = Vec::new();
+        if level >= KUBIDM_EXTENSION_LEVEL_3 {
+            profiles
+                .extend(migration_data::dl14::kubidm_scim_provisioning_access_control_profiles());
+        }
+        if level >= KUBIDM_EXTENSION_LEVEL_4 {
+            profiles
+                .extend(migration_data::dl14::kubidm_extension_level_4_access_control_profiles());
+        }
+        if level >= KUBIDM_EXTENSION_LEVEL_5 {
+            profiles
+                .extend(migration_data::dl14::kubidm_extension_level_5_access_control_profiles());
+        }
+        if level >= KUBIDM_EXTENSION_LEVEL_7 {
+            profiles
+                .extend(migration_data::dl14::kubidm_extension_level_7_access_control_profiles());
+        }
+        self.kubidm_migrate_builtin_acp_batch(
+            "built-in access controls of the Kubidm extension levels",
+            profiles,
+        )
+    }
+
     /// Apply a domain migration `to_level`. Errors if `to_level` is not greater than or equal to
     /// the active level.
     #[instrument(level = "debug", skip(self))]
