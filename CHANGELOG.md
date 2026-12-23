@@ -15,8 +15,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database. Going back means moving the database file
 aside and restoring the backup into a new one with 1.13.0-rc.2, see
 [Roll back](book/src/runbooks/upgrade_kubidm.md#roll-back). Don't restore over the upgraded file: once a credential
-reset link has been made after the upgrade, 1.13.0-rc.2 can't read it, and `database restore` fails with
-`unknown variant 'KUBIDM_ISSUED'`.
+reset link has been made after the upgrade, 1.13.0-rc.2 can't read it. Starting it on that file, or restoring over the
+file, then fails with `` unknown variant `KUBIDM_ISSUED` `` and `SerdeJsonError` in the log, without a word about a
+newer release.
 
 **Behaviour changes operators must know:**
 

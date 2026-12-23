@@ -72,8 +72,9 @@ Going back means running the old version on the backup taken before the upgrade.
 
 The old version refuses a database that the new one has raised. It may not even be able to read it: the new version can
 store data that the old one doesn't know, such as a credential reset link made after the upgrade from 1.13.0-rc.2. Then
-`kubidmd database restore` over that file fails too, with `unknown variant` in the log. So don't restore over it: **move
-the database file aside**, and restore into a new one. This works in every case.
+it does not start, and `kubidmd database restore` over that file fails too. The log shows `unknown variant` and
+`SerdeJsonError`, not a word about a newer release. So don't restore over it: **move the database file aside**, and
+restore into a new one. This works in every case.
 
 The database file is `db_path` of `server.toml`, or `KUBIDM_DB_PATH`. In containers it is usually `/data/kubidm.db`, and
 `/data/kanidm.db` after a migration from Kanidm: use that name instead in the commands below. Move the `-wal`, `-shm`
