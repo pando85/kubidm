@@ -1,6 +1,8 @@
-use super::guide_texts::{self as texts, Moment, Text};
+use super::guide_texts::{self as texts, Moment, Text, Visit};
 use askama::Template;
+use sha2::{Digest, Sha256};
 use std::fmt;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GuidedUiMode {
@@ -37,6 +39,8 @@ pub(super) struct Visitor {
     pub(super) wants_tips: bool,
     /// They change credentials with a reset link, and not those of the person who is signed in.
     pub(super) is_reset_link: bool,
+    /// Who is signed in, unless this is a reset link.
+    pub(super) account: Option<Uuid>,
 }
 
 tokio::task_local! {
@@ -61,11 +65,51 @@ pub(crate) fn guided_ui_enabled() -> bool {
     visitor().is_some_and(|visitor| visitor.wants_tips)
 }
 
-/// Does the page need the player for the animated mascot? With `auto` it doesn't, because there is
-/// no `kubidm-guide.riv` yet: the player is 1.3 MB, and would only find out that the file is missing.
-/// Once the file is there, `auto` has to count too.
+/// Does the page need the Rive player for the mascot? Only when it is asked for: there is no
+/// `kubidm-guide.riv`, and the player is 1.3 MB. `auto` has the crab made of parts, see
+/// [guide_crab_possible].
 pub(crate) fn guided_ui_animated() -> bool {
     guided_ui_enabled() && guided_motion_mode() == GuidedMotionMode::Full
+}
+
+fn crab_goes_with(ui: GuidedUiMode, motion: GuidedMotionMode) -> bool {
+    ui == GuidedUiMode::Full && motion == GuidedMotionMode::Auto
+}
+
+/// Can the crab move about on the page that is being rendered, and say the messages in a bubble? If
+/// it can't, or if its files don't load, the message stands in the page with the still picture.
+pub(crate) fn guide_crab_possible() -> bool {
+    guided_ui_possible() && crab_goes_with(guided_ui_mode(), guided_motion_mode())
+}
+
+/// The crab for the page that is being rendered, as a `<template>`: a script puts it on the page.
+#[derive(Template)]
+#[template(path = "guide/crab.html")]
+pub(crate) struct CrabView {
+    /// For whom the browser remembers which messages were seen.
+    key: String,
+}
+
+impl CrabView {
+    fn new(account: Option<Uuid>) -> Self {
+        // What is kept in the browser must not tell whose it is.
+        let key = account.map_or_else(
+            || "link".to_string(),
+            |account| {
+                let hash = Sha256::new_with_prefix(b"kubidm-guide-crab")
+                    .chain_update(account.as_bytes())
+                    .finalize();
+                hex::encode(hash).chars().take(16).collect()
+            },
+        );
+        CrabView { key }
+    }
+}
+
+pub(crate) fn crab() -> Option<CrabView> {
+    visitor()
+        .filter(|_| guide_crab_possible())
+        .map(|visitor| CrabView::new(visitor.account))
 }
 
 pub(crate) fn is_reset_link() -> bool {
@@ -120,13 +164,21 @@ pub(crate) struct TipView {
     is_reset_link: bool,
     /// Move the focus here: the person asked for the message, with "Undo".
     focus: bool,
+    /// For the crab that moves about on the page, if there is one.
+    visit: Option<Visit>,
 }
 
 /// What the guide says at this moment, if it says anything.
 pub(crate) fn tip(moment: Moment) -> Option<TipView> {
-    visitor()
-        .filter(|visitor| visitor.wants_tips)
-        .and_then(|visitor| view_tip(moment, visitor.is_reset_link, false))
+    tip_after(moment, false)
+}
+
+/// The same, on a page that may say that something went well.
+pub(crate) fn tip_after(moment: Moment, success: bool) -> Option<TipView> {
+    let visitor = visitor().filter(|visitor| visitor.wants_tips)?;
+    let mut tip = view_tip(moment, visitor.is_reset_link, false)?;
+    tip.visit = tip.visit.map(|_| moment.visit(success));
+    Some(tip)
 }
 
 /// The same for somebody who just turned the guide on.
@@ -142,6 +194,7 @@ pub(super) fn view_tip(moment: Moment, is_reset_link: bool, focus: bool) -> Opti
         mode,
         is_reset_link,
         focus,
+        visit: guide_crab_possible().then(|| moment.visit(false)),
     })
 }
 
@@ -429,6 +482,106 @@ mod tests {
             GuidedMotionMode::from_value("unexpected"),
             GuidedMotionMode::Auto
         );
+    }
+
+    #[test]
+    fn the_crab_moves_unless_a_setting_says_otherwise() {
+        for (ui, motion, moves) in [
+            (None, "", true),
+            (None, "auto", true),
+            (None, "unexpected", true),
+            (Some("full"), "auto", true),
+            // The Rive player, for development.
+            (None, "full", false),
+            (None, "reduced", false),
+            (None, "static", false),
+            (Some("subtle"), "auto", false),
+            (Some("off"), "auto", false),
+        ] {
+            assert_eq!(
+                crab_goes_with(
+                    GuidedUiMode::from_setting(ui),
+                    GuidedMotionMode::from_value(motion)
+                ),
+                moves,
+                "{ui:?} {motion}"
+            );
+        }
+    }
+
+    fn render_tip(moment: Moment, visit: Option<Visit>) -> String {
+        TipView {
+            moment,
+            text: moment.text(),
+            mode: "full",
+            is_reset_link: false,
+            focus: false,
+            visit,
+        }
+        .render()
+        .expect("tip should render")
+    }
+
+    #[test]
+    fn a_message_says_what_the_crab_needs_to_know() {
+        for moment in Moment::ALL {
+            let still = render_tip(*moment, None);
+            assert!(!still.contains("data-crab"), "{still}");
+            for after_success in [false, true] {
+                let visit = moment.visit(after_success);
+                let html = render_tip(*moment, Some(moment.visit(after_success)));
+                assert!(html.contains(&format!("data-crab-why=\"{}\"", visit.situation.id())));
+                assert_eq!(html.contains("data-crab-task"), visit.task);
+                assert_eq!(html.contains("data-crab-cheer"), visit.cheer);
+                assert!(html.contains(&format!("data-crab-about=\"{}\"", escape(visit.about))));
+                assert!(html.contains(&format!("data-crab-near=\"{}\"", escape(visit.near))));
+                // Without the script, the message is there as it always was.
+                assert!(html.contains("src=\"/pkg/img/guide/crab-"));
+                assert!(html.contains("id=\"guide-tip-title\""));
+            }
+        }
+    }
+
+    fn escape(text: &str) -> String {
+        text.replace('&', "&#38;")
+            .replace('<', "&#60;")
+            .replace('>', "&#62;")
+            .replace('"', "&#34;")
+            .replace('\'', "&#39;")
+    }
+
+    #[test]
+    fn the_browser_does_not_keep_who_it_was() {
+        let account = Uuid::new_v4();
+        let of = |account| CrabView::new(account).key;
+        assert_eq!(of(Some(account)), of(Some(account)));
+        assert_ne!(of(Some(account)), of(Some(Uuid::new_v4())));
+        assert_eq!(of(Some(account)).len(), 16);
+        assert!(!of(Some(account)).contains(&account.to_string()[..8]));
+        assert_eq!(of(None), "link");
+    }
+
+    #[test]
+    fn the_crab_is_only_a_template_until_its_script_runs() {
+        let html = CrabView::new(None)
+            .render()
+            .expect("the crab should render");
+        assert!(html.trim_start().starts_with("<template id=\"guide-crab\""));
+        assert!(html.trim_end().ends_with("</template>"));
+        assert!(!html.contains(" style="), "{html}");
+        for call in texts::CALLS {
+            assert!(html.contains(call), "{call}");
+        }
+        for (_, rest) in html.match_indices("/pkg/img/guide/parts/").map(|(at, text)| {
+            html.split_at(at + text.len())
+        }) {
+            let (part, _) = rest.split_once(".webp").expect("a picture");
+            let path = format!(
+                "{}/static/img/guide/parts/{part}.webp",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            assert!(std::path::Path::new(&path).exists(), "{path}");
+        }
     }
 
     #[test]

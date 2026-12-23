@@ -174,6 +174,11 @@ async fn visit(
         // Behind a reset link, either choice counts: nobody sees again what they turned off.
         wants_tips: !hidden.unwrap_or_default() && (is_own || jar.get(COOKIE_RESET_LINK).is_none()),
         is_reset_link: !is_own,
+        account: signed_in
+            .as_ref()
+            .filter(|_| is_own)
+            .and_then(|signed_in| signed_in.pre_validated_session_metadata().ok())
+            .map(|session| session.uuid),
     };
     VISITOR.scope(visitor, next.run(request)).await
 }

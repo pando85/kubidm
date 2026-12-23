@@ -9,6 +9,10 @@
 <script type="module" src="/pkg/modules/guide_controller.mjs?v=((crate::https::cache_buster::get_cache_buster_key()))"></script>
 <script type="module" src="/pkg/modules/credential_guide.mjs?v=((crate::https::cache_buster::get_cache_buster_key()))"></script>
 (% endif %)
+(% if crate::https::views::guide::guide_crab_possible() %)
+<link rel="stylesheet" href="/pkg/guide_crab.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
+<script src="/pkg/guide_crab.js?v=((crate::https::cache_buster::get_cache_buster_key()))"></script>
+(% endif %)
 (% if crate::https::views::guide::guided_ui_possible() %)
 <link rel="stylesheet" href="/pkg/guide_settings.css?v=((crate::https::cache_buster::get_cache_buster_key()))" />
 (% endif %)
@@ -16,5 +20,6 @@
 
 (% block main %)
 (( profile_partial|safe ))
+(% if let Some(crab) = crate::https::views::guide::crab() %)(( crab|safe ))(% endif %)
 (% include "kit/confirm_dialog.html" %)
 (% endblock %)
