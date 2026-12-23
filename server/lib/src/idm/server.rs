@@ -4150,6 +4150,73 @@ mod tests {
         }
     }
 
+    /// Kubidm: an ordinary session stores the choice about the guide (`server::ui_guide`), once
+    /// this server has a record of it. What is stored counts before that.
+    #[idm_test]
+    async fn test_idm_ui_guide_hidden_sessions(
+        idms: &IdmServer,
+        idms_delayed: &mut IdmServerDelayed,
+    ) {
+        let ct = Duration::from_secs(TEST_CURRENT_TIME);
+        init_testperson_w_password(idms, TEST_PASSWORD)
+            .await
+            .expect("Failed to setup admin account");
+
+        // What this session reads, and what comes of turning the guide off with it.
+        async fn hide(
+            idms: &IdmServer,
+            token: &JwsCompact,
+            ct: Duration,
+        ) -> Result<(Option<bool>, Result<bool, OperationError>), OperationError> {
+            let mut idms_prox_write = idms.proxy_write(ct).await?;
+            let ident =
+                idms_prox_write.validate_client_auth_info_to_ident(token.clone().into(), ct)?;
+            let before = ident.ui_guide_hidden();
+            let result = idms_prox_write.qs_write.ui_guide_set_hidden(&ident, true);
+            idms_prox_write.commit()?;
+            Ok((before, result))
+        }
+
+        let token = check_testperson_password(idms, TEST_PASSWORD, ct).await;
+        let da = idms_delayed.try_recv().expect("invalid");
+        assert!(matches!(da, DelayedAction::AuthSessionRecord(_)));
+        assert_eq!(
+            hide(idms, &token, ct).await,
+            Ok((None, Err(OperationError::AccessDenied)))
+        );
+        assert_eq!(idms.delayed_action(ct, da).await, Ok(true));
+        assert_eq!(hide(idms, &token, ct).await, Ok((Some(false), Ok(true))));
+        assert_eq!(hide(idms, &token, ct).await, Ok((Some(true), Ok(false))));
+
+        // They sign in again.
+        let next = check_testperson_password(idms, TEST_PASSWORD, ct).await;
+        let da = idms_delayed.try_recv().expect("invalid");
+        assert!(matches!(da, DelayedAction::AuthSessionRecord(_)));
+        assert_eq!(
+            hide(idms, &next, ct).await,
+            Ok((Some(true), Err(OperationError::AccessDenied)))
+        );
+
+        // The account expires.
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        idms_prox_write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_TESTPERSON_1,
+                &ModifyList::new_purge_and_set(
+                    Attribute::AccountExpire,
+                    Value::DateTime(OffsetDateTime::UNIX_EPOCH + ct),
+                ),
+            )
+            .expect("Failed to expire the account");
+        idms_prox_write.commit().expect("Failed to commit");
+        let later = ct + Duration::from_secs(1);
+        assert_eq!(
+            hide(idms, &token, later).await,
+            Err(OperationError::SessionExpired)
+        );
+    }
+
     #[idm_test]
     async fn test_idm_expired_auth_session_cleanup(
         idms: &IdmServer,

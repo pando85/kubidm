@@ -9,8 +9,9 @@ use kubidm_proto::internal::OperationError;
 use kubidmd_lib::{idm::server::IdmServerTransaction, prelude::*};
 
 impl QueryServerReadV1 {
-    /// Whether this person turned the guide off. `None` if their account can't hold the choice,
-    /// for example because they are signed in as a service account: then only the browser can.
+    /// Whether this person turned the guide off. `None` if they did not and their account can't
+    /// hold the choice now, for example because they are signed in as a service account, or so
+    /// recently that this server has no record of it yet: then only the browser can.
     #[instrument(level = "debug", skip_all, fields(uuid = ?eventid))]
     pub(crate) async fn handle_ui_guide_hidden(
         &self,
@@ -30,8 +31,9 @@ impl QueryServerWriteV1 {
     /// Turn the guide off for this person, or on again, in every browser. An ordinary session is
     /// enough. Writes nothing if that is what they have.
     ///
-    /// Fails with [`OperationError::AccessDenied`] where `handle_ui_guide_hidden` returns `None`,
-    /// and with [`OperationError::MT0001NodeInMaintenance`] on a drained node.
+    /// Fails with [`OperationError::AccessDenied`] if this server has no record of the session, also
+    /// where `handle_ui_guide_hidden` returns `Some`, or if it is not a person's, and with
+    /// [`OperationError::MT0001NodeInMaintenance`] on a drained node.
     #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
     pub(crate) async fn handle_ui_guide_set_hidden(
         &self,
