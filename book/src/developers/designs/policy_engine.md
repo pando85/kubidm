@@ -135,9 +135,9 @@ groups must be groups. A stored value that still fails to parse (say, from repli
   the server's clock, injected like everywhere else.
 - **Report-only** policies are evaluated in full and logged, but never change the outcome.
 - **Decision logging**: every applying policy emits one `tracing` event `sign-in policy decision` with a stable field
-  set (`sign_in_policy`, `policy_uuid`, `client`, `client_uuid`, `account_uuid`, `outcome`, `report_only`, `reasons`),
-  and the request's decision once more (`enforced_outcome`; `security_info` on deny). The structured audit event API has
-  not landed yet; a TODO in the module points to `crate::idm::audit`.
+  set (`sign_in_policy`, `policy_uuid`, `client`, `client_uuid`, `account_uuid`, `request`, `outcome`, `report_only`,
+  `reasons`, `not_checked`), and the request's decision once more (`enforced_outcome`; `security_info` on deny). A
+  policy that denies a request is also a `policy.decision` audit event.
 
 ### Where it plugs in
 
@@ -147,6 +147,38 @@ self-contained module (`server/lib/src/idm/signin_policy.rs`). It wraps the upst
 when that would let the request proceed (to consent, or straight to the client), evaluates the policies. The HTTP and
 web UI authorise flows (`server/core/src/actors/v1_read.rs`) call the wrapper. The diff in `oauth2.rs` is a read-only
 accessor for the "resumed after sign-in" flag of the request.
+
+### At the token endpoint
+
+`IdmServerProxyWriteTransaction::check_token_request_policies` evaluates the policies again when the client exchanges
+the authorisation code and when it uses a refresh token. It only reads what is already there: the account entry, the
+session the person signed in with (its credential and state) and the policies. The formats of the code and of the tokens
+do not change, and nothing new is stored. Existing policies are enforced there without a setting: a requirement that
+ends at the first renewal would be a surprise. With no policy for the client, the only cost is the indexed search that
+finds none.
+
+- **What is checked** depends on what the request can tell:
+  - scope, account state and time window: as they are now. The account state includes the session or the API token used
+    to sign in: once it has expired or was revoked, the request is denied (`account_state`);
+  - credential strength: that of the session, which a renewal can't change. When this server doesn't know a person's
+    session yet, because it has not replicated, a code is accepted: it is at most a minute old and was issued after the
+    check at sign-in. A refresh token is denied. The exception is a sign-in with an API token, which the code shows by
+    having no authentication time: an API token that this server doesn't know is denied (`account_state`), because a
+    deleted one leaves no trace and can't be told from one that has not replicated;
+  - source network: only for public clients. The address of a confidential client is its server's, never the person's.
+    The token request has no trustworthy statement of the person's address, and the address at sign-in is not stored, so
+    there is nothing to check;
+  - authentication age: not checked. A renewal is not a sign-in, and no token request can make the authentication
+    fresher, so checking it would turn "sign in with a fresh authentication" into a hard end of every session after
+    `max_auth_age`. The account policy's session expiry sets that limit.
+- **Nobody can step up** in a token request, so every unmet requirement denies, with `invalid_grant`. The reason stays a
+  typed value (`SignInPolicyReason`) up to the log and the audit event.
+- **A denial writes nothing.** The check runs after the reuse detection of the refresh token and before the rotation
+  that would move the session's `issued_at`. The token that was denied is still the current one, so using it again is
+  not reuse, while a rotated token still ends the session, whatever the policy says. This works the same on every
+  replica.
+- **Service accounts** that exchanged their API token are not evaluated, as before. Their OAuth2 session has no parent
+  session, which tells them apart.
 
 ### OIDC step-up inputs
 
@@ -187,10 +219,8 @@ Upstream Kanidm is replacing UATs, API tokens and OAuth2 access tokens (ES256 JW
 RFC 7662 introspection, deprecating RFC 9068 JWT access tokens, and adding token exchange later. ID tokens stay JWTs. To
 avoid conflicting with that work, these parts are deferred until it has landed:
 
-- re-evaluation of sign-in policies at refresh-token use and at the token endpoint (so a policy change or a network
-  change takes effect before the refresh token expires);
 - new access-token or UAT claims or fields, including `acr`, `amr` and `auth_time` on access and ID tokens;
-- any change to the token endpoint, refresh handling, or UAT and session structures;
+- any change to UAT and session structures;
 - DPoP and other sender-constrained tokens.
 
 Token signing, key objects, the JWS/JWE code and SSH key handling are not touched.
