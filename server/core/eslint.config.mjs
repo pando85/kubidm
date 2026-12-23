@@ -29,7 +29,7 @@ export default [
   {
     // The guard in playwright.mjs keeps passkey prompts away from real authenticators.
     files: ["tests/**/*.mjs"],
-    ignores: ["tests/guide/playwright.mjs", "tests/guide/playwright.config.mjs", "tests/ui/playwright.config.mjs"],
+    ignores: ["tests/guide/playwright.mjs", "tests/**/*playwright.config.mjs"],
     rules: {
       "no-restricted-imports": [
         "error",

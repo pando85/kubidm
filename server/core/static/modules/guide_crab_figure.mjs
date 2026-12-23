@@ -54,7 +54,7 @@ export function move(element, rows, options = {}) {
 /** Ends what moves in an element now, but not the transitions between poses. */
 export function halt(element) {
     for (const animation of element.getAnimations({ subtree: true })) {
-        if (!(animation instanceof CSSTransition)) animation.cancel();
+        if (!(globalThis.CSSTransition && animation instanceof globalThis.CSSTransition)) animation.cancel();
     }
 }
 

@@ -1,0 +1,388 @@
+import {
+    SIZES,
+    button,
+    does,
+    inline,
+    mate,
+    open,
+    problems,
+    remember,
+    rest,
+    rules,
+    say,
+    settled,
+    visitor,
+} from "./crab_steps.mjs";
+import { ready } from "../ui/steps.mjs";
+import { expect, test } from "./playwright.mjs";
+
+const SSH_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAeGW1P6Pc2rPq0XqbRaDKBcXZUPRklo0L1EyR30CwoP laptop";
+const CREDENTIALS = "/ui/update_credentials";
+const focused = (page) => page.evaluate(() => document.activeElement?.className || document.activeElement?.tagName);
+
+test("It comes at the thing that it is about, on every screen", async ({ page, request, browserName }) => {
+    test.setTimeout(420_000);
+    const errors = problems(page);
+    await visitor(page, request, browserName, "sizes");
+    for (const [size, viewport] of Object.entries(SIZES)) {
+        await page.setViewportSize(viewport);
+        for (const path of ["/ui/profile", CREDENTIALS, "/ui/radius", "/ui/enrol"]) {
+            await open(page, path);
+            const now = await settled(page, /^(talking|waiting)$/);
+            // On a phone there is often only room for the title.
+            if (viewport.width > 640) expect.soft(now, `${path} on ${size}`).toBe("talking");
+            await rules(page, path);
+        }
+        await open(page, CREDENTIALS, { visit: 0 });
+        await settled(page, /^(talking|waiting)$/);
+        await rules(page, "the first visit");
+    }
+    expect(errors).toEqual([]);
+});
+
+test("Got it, the small crab, Escape and a click beside it", async ({ page, request, browserName }) => {
+    await visitor(page, request, browserName, "people");
+    await open(page, CREDENTIALS);
+    expect(await settled(page)).toBe("talking");
+    // It is said once, and nobody loses their place.
+    await expect(page.locator(".crab-live")).toHaveText(/^Tip: \w/);
+    expect(await focused(page)).not.toMatch(/crab/);
+
+    await button(page, "Got it").click();
+    await settled(page, /^resting$/);
+    await expect(mate(page)).toHaveCount(0);
+    await rules(page, "at rest");
+
+    // With a pointer the focus is not moved.
+    await rest(page).click();
+    await settled(page, /^talking$/);
+    await rules(page, "asked for");
+    await page.keyboard.press("Escape");
+    await settled(page, /^resting$/);
+
+    // With the keyboard it goes along: into the bubble, and back.
+    await rest(page).focus();
+    await page.keyboard.press("Enter");
+    await settled(page, /^talking$/);
+    await expect(button(page, "Got it")).toBeFocused();
+    await page.keyboard.press("Tab");
+    // Safari on a Mac skips buttons with this key unless it is told not to.
+    if (browserName !== "webkit") await expect(button(page, "Don't show me tips again")).toBeFocused();
+    await button(page, "Got it").focus();
+    await page.keyboard.press("Escape");
+    await settled(page, /^resting$/);
+    await expect(rest(page)).toBeFocused();
+
+    await rest(page).click();
+    await settled(page, /^talking$/);
+    await page.locator("h1").click();
+    await settled(page, /^resting$/);
+
+    // A finger hits every button.
+    await page.setViewportSize(SIZES.phone);
+    await rest(page).click();
+    await settled(page, /^talking$/);
+    for (const name of ["Got it", "Don't show me tips again"]) {
+        const { height, width } = await button(page, name).boundingBox();
+        expect(Math.min(height, width), name).toBeGreaterThanOrEqual(44);
+    }
+    await rules(page, "asked for");
+    await button(page, "Got it").click();
+    await settled(page, /^resting$/);
+    const { height, width } = await rest(page).boundingBox();
+    expect(Math.min(height, width)).toBeGreaterThanOrEqual(44);
+});
+
+test("Sent away twice, it only waits", async ({ page, request, browserName }) => {
+    await visitor(page, request, browserName, "peace");
+    for (const path of [CREDENTIALS, "/ui/radius"]) {
+        // The memory goes on from one page to the next.
+        if (path === CREDENTIALS) await open(page, path);
+        else await page.goto(path);
+        expect(await settled(page)).toBe("talking");
+        await page.keyboard.press("Escape");
+        await settled(page, /^resting$/);
+    }
+    await page.goto("/ui/enrol");
+    expect(await settled(page)).toBe("waiting");
+    await rules(page, "it waits");
+});
+
+test("Never while somebody types, and after a success", async ({ page, request, browserName }) => {
+    await visitor(page, request, browserName, "typing");
+    await open(page, CREDENTIALS);
+    await settled(page);
+    await page.getByRole("button", { name: "Add SSH key", exact: true }).click();
+    const title = page.locator("#key-title");
+    await ready(title);
+    await expect(mate(page)).toHaveCount(0);
+    await title.focus();
+    // Somebody who hesitates gets help, and keeps the focus.
+    await settled(page, /^(talking|waiting)$/);
+    await expect(title).toBeFocused();
+    await rules(page, "a step");
+    await page.keyboard.type("lap");
+    await expect(mate(page)).toHaveCount(0);
+
+    await open(page, CREDENTIALS);
+    await settled(page);
+    await page.getByRole("button", { name: "Add SSH key", exact: true }).click();
+    await ready(title);
+    await title.focus();
+    for (const letter of "my laptop at home") {
+        await page.keyboard.type(letter);
+        await page.waitForTimeout(400);
+        expect(await does(page), "while typing").toMatch(/^(coming|resting)$/);
+    }
+    // It stays away as long as there is something in the field.
+    await page.waitForTimeout(5000);
+    await expect(mate(page)).toHaveCount(0);
+
+    await page.locator("#key-content").fill(SSH_KEY);
+    await page.locator(".k-step button[type=submit]").click();
+    await expect(inline(page)).toHaveAttribute("data-guide-action", "unsaved");
+    await settled(page, /^(talking|waiting)$/);
+    await rules(page, "not saved yet");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(inline(page)).toHaveAttribute("data-crab-cheer", "");
+    await settled(page, /^(talking|waiting)$/);
+    await expect(page.locator(".crab-live")).toContainText("Your changes are saved");
+    await rules(page, "saved");
+});
+
+test("Off, Undo, and on again in the profile", async ({ page, request, browserName }) => {
+    await visitor(page, request, browserName, "choice");
+    const turnOff = () => button(page, "Don't show me tips again");
+    const toggle = page.getByRole("switch", { name: "Show tips" });
+
+    await open(page, "/ui/profile");
+    expect(await settled(page)).toBe("talking");
+    await page.locator("#persondisplayname").evaluate((field) => (field.value = "Nadia O."));
+    await turnOff().focus();
+    await page.keyboard.press("Enter");
+    await expect(mate(page)).toContainText("Tips are off.");
+    await expect(toggle).not.toBeChecked();
+    await expect(button(page, "Undo")).toBeFocused();
+    await expect(page.locator("#persondisplayname")).toHaveValue("Nadia O.");
+    await rules(page, "turned off");
+    await page.keyboard.press("Enter");
+    await settled(page, /^resting$/);
+    await expect(toggle).toBeChecked();
+
+    // For good: it says goodbye, and is gone on the next page too.
+    await rest(page).click();
+    await settled(page, /^talking$/);
+    await turnOff().click();
+    await expect(mate(page)).toContainText("Tips are off.");
+    await page.mouse.move(2, 400);
+    await expect(mate(page)).toHaveCount(0, { timeout: 25_000 });
+    await expect(rest(page)).toBeHidden();
+    await page.goto(CREDENTIALS);
+    await page.waitForTimeout(2500);
+    await expect(inline(page)).toHaveCount(0);
+    await expect(mate(page)).toHaveCount(0);
+
+    await page.goto("/ui/profile");
+    await expect(toggle).not.toBeChecked();
+    await toggle.focus();
+    await page.keyboard.press("Space");
+    await settled(page);
+    await expect(toggle).toBeChecked();
+    await expect(toggle).toBeFocused();
+    await rules(page, "on again");
+    await page.keyboard.press("Space");
+    await expect(toggle).not.toBeChecked();
+    await expect(mate(page)).toHaveCount(0);
+    await expect(rest(page)).toBeHidden();
+});
+
+test("htmx replaces the page around it", async ({ page, request, browserName }) => {
+    const errors = problems(page);
+    await visitor(page, request, browserName, "swaps");
+    await open(page, CREDENTIALS);
+    await settled(page);
+    const elements = () => page.locator("body *").count();
+    let before = 0;
+    for (let cycle = 0; cycle < 12; cycle += 1) {
+        // Each time in another moment of another entrance. The keyboard, since it may stand on the button.
+        await say(page, { guideAction: `round-${cycle}`, crabWhy: ["explain", "happened", "scene"][cycle % 3] });
+        await page.waitForTimeout(700 + cycle * 170);
+        await page.getByRole("button", { name: "Add SSH key", exact: true }).press("Enter");
+        await ready(page.locator("#key-title"));
+        await expect(mate(page), "it does not stay from the last step").toHaveCount(0);
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        await ready(page.locator("#ssh-keys"));
+        await settled(page, /^resting$/);
+        await rules(page, `round ${cycle}`);
+        before ||= await elements();
+        expect(await elements()).toBe(before);
+    }
+
+    // What it talks about goes away, and nothing else changes.
+    await open(page, CREDENTIALS);
+    expect(await settled(page)).toBe("talking");
+    await page.evaluate(() => {
+        for (const button of document.querySelectorAll("#passkeys button, #attested-passkeys button")) button.remove();
+        document.body.dispatchEvent(new CustomEvent("htmx:afterSettle", { bubbles: true, detail: {} }));
+    });
+    await settled(page, /^resting$/);
+
+    // The card under it goes away.
+    await open(page, CREDENTIALS);
+    expect(await settled(page)).toBe("talking");
+    await page.evaluate(() => {
+        document.querySelector(".has-crab").remove();
+        document.body.dispatchEvent(new CustomEvent("htmx:afterSettle", { bubbles: true, detail: {} }));
+    });
+    await settled(page, /^resting$/);
+    await expect(mate(page)).toHaveCount(0);
+    expect(errors).toEqual([]);
+});
+
+test("Without scripts, or with a part missing, the message stands in the page", async ({
+    page,
+    request,
+    browser,
+    browserName,
+}) => {
+    await visitor(page, request, browserName, "missing");
+    const isAsBefore = async (one, what) => {
+        await expect(inline(one), what).toBeVisible({ timeout: 15_000 });
+        await expect(inline(one).locator("img"), what).toBeVisible();
+        await expect(inline(one).getByRole("button", { name: "Don't show me tips again" }), what).toBeVisible();
+        await expect(mate(one), what).toHaveCount(0);
+        await expect(rest(one), what).toHaveCount(0);
+    };
+    for (const missing of ["parts/leg-l1.webp", "modules/guide_crab_place.mjs", "modules/guide_crab.mjs"]) {
+        const files = `**/${missing}*`;
+        await page.route(files, (route) => route.abort());
+        await page.goto("/ui/profile");
+        await isAsBefore(page, missing);
+        await page.unroute(files);
+    }
+    const slow = "**/parts/body.webp*";
+    await page.route(slow, () => {});
+    await page.goto("/ui/profile", { waitUntil: "domcontentloaded" });
+    await isAsBefore(page, "too slow");
+    await page.unroute(slow);
+
+    const context = await browser.newContext({
+        ignoreHTTPSErrors: true,
+        baseURL: new URL(page.url()).origin,
+        javaScriptEnabled: false,
+        storageState: await page.context().storageState(),
+    });
+    const without = await context.newPage();
+    await without.goto("/ui/profile");
+    await isAsBefore(without, "without scripts");
+    await context.close();
+});
+
+test("Without the storage of the browser it still works", async ({ page, request, browserName }) => {
+    const errors = problems(page);
+    await visitor(page, request, browserName, "forgetful");
+    await page.addInitScript(() => {
+        Object.defineProperty(window, "localStorage", {
+            get() {
+                throw new Error("not allowed");
+            },
+        });
+    });
+    for (const path of [CREDENTIALS, "/ui/radius"]) {
+        await page.goto(path);
+        await settled(page, /^(talking|waiting)$/);
+        await rules(page, "without storage");
+    }
+    expect(errors.filter((error) => !/not allowed/.test(error) || /guide_crab/.test(error))).toEqual([]);
+});
+
+/** Runs in the page: everything that moves now, except what only fades. */
+const moving = () =>
+    document
+        .getAnimations()
+        .filter((animation) => animation.playState === "running" && animation.effect.target?.closest("[class^=crab]"))
+        .filter((animation) => animation.effect.getKeyframes().some((frame) => frame.transform || frame.rotate))
+        .map((animation) => animation.effect.target.className);
+
+test("With less motion it only fades", async ({ page, request, browserName }) => {
+    await visitor(page, request, browserName, "calm");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const nothingMoves = async (ms) => {
+        for (let at = 0; at < ms; at += 100) {
+            expect(await page.evaluate(moving)).toEqual([]);
+            await page.waitForTimeout(100);
+        }
+    };
+    for (const size of ["desktop", "phone"]) {
+        await page.setViewportSize(SIZES[size]);
+        await open(page, CREDENTIALS);
+        await nothingMoves(3000);
+        await settled(page, /^(talking|waiting)$/);
+        await rules(page, "less motion");
+        await say(page, { guideAction: "unsaved", crabWhy: "happened", crabCheer: "" });
+        await nothingMoves(2500);
+        await page.keyboard.press("Escape");
+        await nothingMoves(1000);
+        await settled(page, /^(resting|waiting)$/);
+    }
+});
+
+test("A warning is always the same, and calm", async ({ page, request, browserName }) => {
+    await visitor(page, request, browserName, "serious");
+    await open(page, CREDENTIALS);
+    await settled(page);
+    const places = [];
+    for (let time = 0; time < 2; time += 1) {
+        await say(page, { guideAction: "passkey-unchecked", crabWhy: "warning" });
+        for (let at = 0; at < 2500; at += 100) {
+            expect(await page.evaluate(moving)).toEqual([]);
+            await page.waitForTimeout(100);
+        }
+        expect(await settled(page)).toBe("talking");
+        const { entrance, act, crab } = await rules(page, "a warning");
+        places.push({ entrance, act, crab });
+        await say(page, { guideAction: "ways-in", crabWhy: "explain" });
+        await settled(page);
+        await remember(page);
+        await page.reload();
+        await settled(page);
+    }
+    expect(places[0]).toEqual(places[1]);
+});
+
+test("The words can be read in light and dark", async ({ page, request, browserName }) => {
+    await visitor(page, request, browserName, "colours");
+    for (const colorScheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme });
+        await open(page, CREDENTIALS);
+        expect(await settled(page)).toBe("talking");
+        const contrast = await page.evaluate(() => {
+            const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+            const light = (color) => {
+                canvas.fillStyle = color;
+                canvas.fillRect(0, 0, 1, 1);
+                const [r, g, b] = [...canvas.getImageData(0, 0, 1, 1).data].map((value) => {
+                    const part = value / 255;
+                    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+                });
+                return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            };
+            const bubble = document.querySelector(".crab-bubble");
+            const back = light(getComputedStyle(bubble).backgroundColor);
+            return [".crab-text", "b", ".crab-call", ".crab-got", ".crab-off"].map((name) => {
+                const front = light(getComputedStyle(bubble.querySelector(name)).color);
+                return [name, (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05)];
+            });
+        });
+        for (const [name, value] of contrast) {
+            expect.soft(value, `${name}, ${colorScheme}`).toBeGreaterThanOrEqual(4.5);
+        }
+    }
+});
+
+test("The pages for signing in do not have it", async ({ page }) => {
+    for (const path of ["/ui/login", "/ui/reset"]) {
+        await page.goto(path);
+        await expect(page.locator("#guide-crab, script[src*=guide_crab], .crab-rest"), path).toHaveCount(0);
+    }
+});

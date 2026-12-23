@@ -126,7 +126,8 @@ class Companion {
         const { guideAction, crabWhy, crabAbout, crabNear, crabTitle, crabText } = element.dataset;
         return {
             element,
-            id: guideAction,
+            // What it says after a success is something else than what it explains there.
+            id: "crabCheer" in element.dataset ? `${guideAction}!` : guideAction,
             why: crabWhy,
             about: crabAbout,
             near: crabNear,
@@ -388,7 +389,8 @@ class Companion {
     async perform(tip, act) {
         const { crab, place, stand } = this;
         if (act.serious || lessMotion()) {
-            // No jumping when it is serious: it is just there.
+            // No jumping when it is serious: it is just there, and so is its face.
+            this.mate.classList.toggle("is-calm", Boolean(act.serious));
             if (act.entrance === "peek") this.holdOn();
             if (act.serious) crab.worried();
             else if (tip.isCheer) crab.face("happy");

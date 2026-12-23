@@ -300,7 +300,8 @@ export class Place {
         }
         if (this.settle(places, must)) return true;
         this.mate.classList.remove("is-edge");
-        return false;
+        // A card that is too low or too narrow for it.
+        return must && places.length === 0 && this.pop(variation, must);
     }
 
     /** On the upper edge of the card where it happened. */
@@ -408,7 +409,7 @@ export class Place {
             const left = isBeside ? last.right + 14 : last.right - width;
             rest.style.right = "auto";
             rest.style.left = `${left}px`;
-            if (feet < innerHeight - 6) {
+            if (feet < innerHeight - 6 && feet - height > ROOF) {
                 rest.classList.add("is-free");
                 // From here on in the coordinates of what it scrolls with.
                 rest.style.top = "0";
@@ -431,7 +432,7 @@ export class Place {
         const words = phone.matches ? [] : this.others();
         const ways = phone.matches
             ? ["", "is-above", "is-above is-narrow"]
-            : ["is-right", "is-below", "is-above", "is-above is-narrow"];
+            : ["is-right", "", "is-below", "is-above", "is-above is-narrow"];
         let best = null;
         let low = Infinity;
         for (const [order, way] of ways.entries()) {
