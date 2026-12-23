@@ -1103,8 +1103,8 @@ metrics of the server, listed in [Health endpoints and metrics](runbooks/health_
 > [!WARNING]
 >
 > Without `metrics_token_file`, `/metrics` is **unauthenticated**: anyone who can reach the HTTPS listener reads the
-> backup destinations and their health. The server logs a warning at startup when the endpoint is enabled without a
-> token file.
+> backup destinations and their health, and the node's replication and maintenance state. The server logs a warning at
+> startup when the endpoint is enabled without a token file.
 
 Restrict who can read it, in one or both of these ways:
 

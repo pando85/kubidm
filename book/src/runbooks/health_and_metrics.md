@@ -123,7 +123,7 @@ names a peer.
            expr: probe_success{job="kubidm-readyz"} == 0
            for: 15m
          - alert: KubidmReplicationDegraded
-           expr: kubidm_replication_state{state="degraded"} == 1 or kubidm_replication_peers_foreign > 0
+           expr: kubidm_replication_state{state="degraded"} == 1
            for: 10m
          - alert: KubidmTimeBoundedCheckStale
            expr: >-
