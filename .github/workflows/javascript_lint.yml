@@ -45,6 +45,7 @@ jobs:
       KUBIDM_BUILD_PROFILE: developer
       KUBIDM_UI_LAB: 1
       KUBIDM_GUIDED_UI: full
+      KUBIDM_GUIDED_MOTION: full
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust

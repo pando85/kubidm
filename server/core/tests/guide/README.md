@@ -18,7 +18,7 @@ pnpm exec playwright install chromium firefox webkit
 Run Kubidm with the debug-only UI Lab and guided UI enabled:
 
 ```bash
-KUBIDM_UI_LAB=1 KUBIDM_GUIDED_UI=full make run
+KUBIDM_UI_LAB=1 KUBIDM_GUIDED_UI=full KUBIDM_GUIDED_MOTION=full make run
 ```
 
 The default test URL is `https://localhost:8443`. Override it with `KUBIDM_UI_BASE_URL`.

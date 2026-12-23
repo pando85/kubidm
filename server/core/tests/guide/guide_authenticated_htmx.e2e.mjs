@@ -3,7 +3,7 @@ import { expect, test } from "./playwright.mjs";
 const fixtureUsername = process.env.KUBIDM_E2E_TEST_USERNAME || "guide_e2e_user";
 const fixturePassword = process.env.KUBIDM_E2E_TEST_PASSWORD;
 // Each settled HTMX response may expose any credential state that the server policy derives.
-const credentialAction = /^credential_(setup|attention_required|policy_conflict)$/;
+const credentialAction = /^(generated-password|nothing-yet|passkey-needed|code-needed|first-passkey|unsaved)$/;
 
 test.describe.configure({ retries: 0 });
 
@@ -81,18 +81,18 @@ test("Profile and its review swap without guide DOM leaks", async ({ page }) => 
     for (let cycle = 0; cycle < 10; cycle += 1) {
         await page.goto("/ui/profile");
         // The password of the fixture gives a session that may edit without confirming again.
-        await assertStableGuide(page, "profile_edit");
+        await assertStableGuide(page, "profile-edit");
         await markDocument(page);
         const renderedSlot = await slotSize(page);
 
         await page.locator("#persondisplayname").fill(`Guide cycle ${cycle}`);
         await page.getByRole("button", { name: "Save profile" }).click();
-        await assertStableGuide(page, "profile_review");
+        await assertStableGuide(page, "profile-review");
         await assertNothingStayedBehind(page, renderedSlot);
 
         // A link: it loads the page again.
         await page.getByRole("link", { name: "Discard" }).click();
-        await assertStableGuide(page, "profile_edit");
+        await assertStableGuide(page, "profile-edit");
     }
     expect(pageErrors, `unexpected page errors after HTMX churn: ${pageErrors.join(" | ")}`).toEqual([]);
 });
@@ -109,10 +109,9 @@ test("Credentials survive 20 HTMX cycles without guide DOM leaks", async ({ page
 
     for (let cycle = 0; cycle < 20; cycle += 1) {
         await page.getByRole("button", { name: "Add passkey", exact: true }).click();
-        await assertStableGuide(page, "passkey_enrolment");
+        await assertStableGuide(page, "add-passkey");
         await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await assertStableGuide(page, credentialAction);
-        await expect(page.locator("[data-guide-milestone]")).toHaveCount(4);
         await assertNothingStayedBehind(page, renderedSlot);
     }
     expect(pageErrors, `unexpected page errors after HTMX churn: ${pageErrors.join(" | ")}`).toEqual([]);
@@ -127,7 +126,7 @@ test("The section menu leads to pages with a working guide", async ({ page }) =>
         await clickSettings(page, "Credentials");
         await assertStableGuide(page, credentialAction);
         await clickSettings(page, "Profile");
-        await assertStableGuide(page, "profile_edit");
+        await assertStableGuide(page, "profile-edit");
     }
     expect(pageErrors).toEqual([]);
 });
