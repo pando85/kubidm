@@ -522,6 +522,43 @@ mod tests {
         assert!(!stored(idms, &link.intent_id).await.0);
     }
 
+    /// Opening the link again does not save the session that opened it first.
+    #[idm_test]
+    async fn first_session_is_refused_after_the_link_is_opened_again(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+    ) {
+        setup(idms).await;
+        // `OTHER` may set the password through a profile, and more at the help desk.
+        create_profile(idms, None).await;
+        modify(idms, CT, member(UUID_IDM_SERVICE_DESK, OTHER)).await;
+
+        // The issuer keeps some rights: the second opening takes over, with those.
+        let link = issue(idms, OTHER).await;
+        let (first, status) = open(idms, CT, &link).await.expect("open");
+        assert_eq!(status.passkeys_state, CUCredState::Modifiable);
+        modify(idms, LATER, not_member(UUID_IDM_SERVICE_DESK, OTHER)).await;
+        let (_second, status) = open(idms, LATER, &link).await.expect("open");
+        assert_eq!(status.primary_state, CUCredState::Modifiable);
+        assert_eq!(status.passkeys_state, CUCredState::AccessDeny);
+        let before = stored(idms, &link.intent_id).await;
+        assert_eq!(
+            save(idms, LATER, &first).await,
+            Err(OperationError::CU0005IntentTokenConflict)
+        );
+        assert_eq!(stored(idms, &link.intent_id).await, before);
+
+        // The issuer has none left: the second opening is refused, and so is saving the first.
+        let link = issue(idms, HELPER).await;
+        let (first, _) = open(idms, CT, &link).await.expect("open");
+        modify(idms, LATER, not_member(UUID_IDM_SERVICE_DESK, HELPER)).await;
+        let before = stored(idms, &link.intent_id).await;
+        assert_refused(open(idms, LATER, &link).await);
+        assert_refused(save(idms, LATER, &first).await);
+        assert_eq!(stored(idms, &link.intent_id).await, before);
+        assert!(!before.0);
+    }
+
     /// As with just-in-time access, whose memberships end in the same way.
     #[idm_test]
     async fn link_ends_with_temporary_access(
@@ -792,6 +829,35 @@ mod tests {
             .await
             .expect("open");
         assert_refused(open(idms, end, &link).await);
+    }
+
+    /// A profile with the retired `acp_receiver_pip_condition` is not loaded, so the rights that
+    /// an issuer had through it are gone. A running server refuses to store one: this is a
+    /// database that has one when the server starts.
+    #[idm_test]
+    async fn link_ends_with_a_profile_that_is_not_loaded(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+    ) {
+        setup(idms).await;
+        create_profile(idms, None).await;
+        let link = issue(idms, OTHER).await;
+        open(idms, CT, &link).await.expect("open");
+
+        let mut write = idms.proxy_write(LATER).await.unwrap();
+        write.qs_write.set_phase_bootstrap();
+        write
+            .qs_write
+            .internal_modify_uuid(
+                PROFILE,
+                &ModifyList::new_list(vec![
+                    Modify::Present(Attribute::Class, EntryClass::ExtensibleObject.to_value()),
+                    Modify::Present(Attribute::AcpReceiverPipCondition, Value::new_iutf8n("{}")),
+                ]),
+            )
+            .expect("condition");
+        write.commit().expect("commit");
+        assert_refused(open(idms, LATER, &link).await);
     }
 
     /// The code in the only mail to `TARGET`.
