@@ -9,10 +9,10 @@ use std::path::{Path, PathBuf};
 
 use kubidm_proto::backup::{BackupCompression, BackupEncryptionConfig};
 use kubidmd_core::backup::{is_backup_artifact_name, INVALID_BACKUP_SUFFIX};
-use kubidmd_core::config::Configuration;
+use kubidmd_core::config::{Configuration, OnlineBackup};
 use kubidmd_core::{
-    restore_database, restore_server_core, verify_backup_server_core, verify_booted_database,
-    BackupVerifyLevel, RestoreStatus,
+    backup_server_core, restore_database, restore_server_core, verify_backup_server_core,
+    verify_booted_database, BackupVerifyLevel, RestoreStatus,
 };
 use kubidmd_lib::be::verify_backup_structure;
 use kubidmd_testkit::{
@@ -117,6 +117,58 @@ fn test_online_backup_keeps_verified_artifact_name_and_structure() {
         }
 
         env.core_handle.shutdown().await;
+    });
+}
+
+/// `database backup --compression` replaces the configured compression, and the content of
+/// the file always agrees with its name.
+#[test]
+fn test_manual_backup_compression_can_be_overridden() {
+    run(async {
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let db = workdir.path().join("source.db");
+        let mut env = start_server(&db).await;
+        env.core_handle.shutdown().await;
+
+        let configured = |compression| Configuration {
+            online_backup: Some(OnlineBackup {
+                compression,
+                ..OnlineBackup::default()
+            }),
+            ..config_with_db(&db)
+        };
+        let gzip = configured(BackupCompression::Gzip);
+        let plain = configured(BackupCompression::NoCompression);
+        let read = |path: &Path| std::fs::read(path).expect("Failed to read the backup");
+
+        // Gzip is configured: a plain name is refused without the option.
+        let dest = workdir.path().join("plain.json");
+        assert!(!backup_server_core(&gzip, Some(&dest), None, None).await);
+        assert!(!dest.exists());
+        let requested = Some(BackupCompression::NoCompression);
+        assert!(backup_server_core(&gzip, Some(&dest), None, requested).await);
+        serde_json::from_slice::<Value>(&read(&dest)).expect("The backup is not plain JSON");
+
+        // And the other way round.
+        let dest = workdir.path().join("compressed.json.gz");
+        assert!(!backup_server_core(&plain, Some(&dest), None, None).await);
+        assert!(!dest.exists());
+        let requested = Some(BackupCompression::Gzip);
+        assert!(backup_server_core(&plain, Some(&dest), None, requested).await);
+        assert!(
+            read(&dest).starts_with(&[0x1f, 0x8b]),
+            "The backup is not gzip"
+        );
+
+        // A name for the configured compression is written so, as while the option was
+        // ignored.
+        let dest = workdir.path().join("as-before.json.gz");
+        let requested = Some(BackupCompression::NoCompression);
+        assert!(backup_server_core(&gzip, Some(&dest), None, requested).await);
+        assert!(
+            read(&dest).starts_with(&[0x1f, 0x8b]),
+            "The backup is not gzip"
+        );
     });
 }
 

@@ -1656,9 +1656,14 @@ async fn launch_server_tasks(
 
     // Time-bounded grants are applied as they start or expire, in every mode: the
     // integration tests rely on it.
+    let node_metrics = Arc::new(https::node_metrics::NodeMetrics::new(tracker.clone()));
     handles.push((
         TaskName::TimeBoundedRefresh,
-        IntervalActor::start_time_bounded_refresh(server_write_ref, broadcast_tx.subscribe()),
+        IntervalActor::start_time_bounded_refresh(
+            server_write_ref,
+            node_metrics.clone(),
+            broadcast_tx.subscribe(),
+        ),
     ));
 
     // WAL archiving runs in every mode, integration tests included: it only ships what
@@ -1940,7 +1945,8 @@ async fn launch_server_tasks(
                         "online_backup.metrics_endpoint is enabled without \
                          online_backup.metrics_token_file: anyone who can reach the HTTPS \
                          listener can read /metrics, which reveals when backups run, where \
-                         they are stored and whether they fail. Set metrics_token_file, or block \
+                         they are stored, whether they fail and the replication and \
+                         maintenance state of this node. Set metrics_token_file, or block \
                          /metrics on the reverse proxy."
                     );
                     None
@@ -1949,7 +1955,8 @@ async fn launch_server_tasks(
             Some(
                 https::generic::MetricsEndpoint::new(backup_metrics, token)
                     .with_audit(audit_metrics)
-                    .with_scim_provisioning(scim_provisioning_metrics),
+                    .with_scim_provisioning(scim_provisioning_metrics)
+                    .with_node(node_metrics),
             )
         }
         None => None,

@@ -1,5 +1,6 @@
 //! End to end tests of the backup metrics served on `/metrics` and of the scheduled full
-//! verification of the newest backup (`online_backup.verify_schedule`).
+//! verification of the newest backup (`online_backup.verify_schedule`). The gauges of the
+//! state of the node share the endpoint and are tested here too.
 //!
 //! Only production code paths are used: backups are taken through the online backup path,
 //! the metrics are read over HTTP from the running server, and the scheduled verification
@@ -27,6 +28,7 @@ use super::backup_common::{
     config_with_db, delete_prefix, ensure_bucket, object_keys, populate, run, sdk_client,
     start_server, test_s3_config, test_s3_region, BACKUP_USER_ALICE,
 };
+use super::health_endpoints::pull_replication;
 
 /// How long the scheduled verification may take to pass on a backup. It runs every
 /// second; a run restores and boots a small database.
@@ -43,6 +45,7 @@ const VERIFICATION_LAST_FAILURE: &str = "kubidm_backup_verification_last_failure
 const VERIFICATION_FAILURES: &str = "kubidm_backup_verification_failures_total";
 const VERIFICATION_ERRORS: &str = "kubidm_backup_verification_errors_total";
 const PITR_LAST_SUCCESS: &str = "kubidm_backup_pitr_sync_last_success_timestamp_seconds";
+const TIME_BOUNDED_CHECK: &str = "kubidm_time_bounded_check_last_success_timestamp_seconds";
 
 fn now_secs() -> f64 {
     SystemTime::now()
@@ -248,6 +251,122 @@ fn test_metrics_endpoint_is_not_served_unless_enabled() {
         let mut env = kubidmd_testkit::setup_async_test(config).await;
         let (status, _) = get_metrics(&env).await;
         assert_eq!(status, 404);
+        env.core_handle.shutdown().await;
+    });
+}
+
+/// A replica that has never synced from its supplier: the gauges say so, count the
+/// supplier without naming it, and the check of the time-bounded memberships runs.
+#[test]
+fn test_metrics_endpoint_reports_the_node_state() {
+    run(async {
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let start = now_secs();
+        let mut config = config_with_online_backup(
+            &workdir.path().join("source.db"),
+            OnlineBackup {
+                path: Some(workdir.path().join("backups")),
+                metrics_endpoint: true,
+                ..OnlineBackup::default()
+            },
+        );
+        config.repl_config = Some(
+            serde_json::from_value(pull_replication()).expect("Invalid replication configuration"),
+        );
+        let mut env = kubidmd_testkit::setup_async_test(config).await;
+
+        wait_for_metric(&env, TIME_BOUNDED_CHECK, "", start.floor()).await;
+        let (status, text) = get_metrics(&env).await;
+        assert_eq!(status, 200);
+        assert_time_within(&text, TIME_BOUNDED_CHECK, "", start, now_secs());
+
+        for (name, labels, value) in [
+            ("kubidm_replication_state", "state=\"catching_up\"", 1.0),
+            ("kubidm_replication_state", "state=\"healthy\"", 0.0),
+            ("kubidm_replication_peers", "", 1.0),
+            ("kubidm_replication_peers_foreign", "", 0.0),
+            ("kubidm_maintenance_state", "state=\"serving\"", 1.0),
+            ("kubidm_maintenance_state", "state=\"fenced\"", 0.0),
+        ] {
+            assert_eq!(
+                sample(&text, name, labels),
+                Some(value),
+                "{name}{{{labels}}} in\n{text}"
+            );
+        }
+        // Whether the supplier is stale yet depends on how long the server has run.
+        assert!(
+            sample(&text, "kubidm_replication_peers_stale", "").is_some(),
+            "{text}"
+        );
+        assert!(!text.contains("supplier.example.com"), "{text}");
+        assert!(!text.contains("repl://"), "{text}");
+
+        env.core_handle.shutdown().await;
+    });
+}
+
+// The fault injection that makes the refresh fail only exists in debug builds.
+#[cfg(debug_assertions)]
+#[test]
+fn test_metrics_time_bounded_check_timestamp_stands_still_while_the_check_fails() {
+    run(async {
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let config = config_with_online_backup(
+            &workdir.path().join("source.db"),
+            OnlineBackup {
+                path: Some(workdir.path().join("backups")),
+                metrics_endpoint: true,
+                ..OnlineBackup::default()
+            },
+        );
+        let mut env = kubidmd_testkit::setup_async_test(config).await;
+        let rsclient = &env.rsclient;
+        kubidmd_testkit::login_put_admin_idm_admins(rsclient).await;
+        rsclient
+            .idm_person_account_create("tb_metric_user", "tb_metric_user")
+            .await
+            .expect("Failed to create the person");
+        rsclient
+            .idm_group_create("tb_metric_group", None)
+            .await
+            .expect("Failed to create the group");
+        rsclient
+            .idm_group_time_bounded_enable("tb_metric_group", None)
+            .await
+            .expect("Failed to enable time bounded grants");
+
+        // The grant ends shortly: from then on the check has a membership to refresh.
+        let expiry = now_secs().ceil() + 15.0;
+        rsclient
+            .idm_group_time_bounded_member_grant(
+                "tb_metric_group",
+                "tb_metric_user",
+                None,
+                time::OffsetDateTime::UNIX_EPOCH + Duration::from_secs_f64(expiry),
+            )
+            .await
+            .expect("Failed to grant");
+        let qs = env.core_handle.query_server();
+        qs.inject_commit_failures(u32::MAX);
+
+        tokio::time::sleep(Duration::from_secs_f64(
+            (expiry + 2.0 - now_secs()).max(0.0),
+        ))
+        .await;
+        let stuck = metric(&env, TIME_BOUNDED_CHECK, "").await;
+        assert!(
+            stuck > 0.0 && stuck < expiry + 1.0,
+            "The last success is {stuck}, the grant expired at {expiry}"
+        );
+        // Several runs of the check later, it has not moved.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(metric(&env, TIME_BOUNDED_CHECK, "").await, stuck);
+
+        // Once the refresh can be committed, the check succeeds again.
+        qs.inject_commit_failures(0);
+        wait_for_metric(&env, TIME_BOUNDED_CHECK, "", expiry + 2.0).await;
+
         env.core_handle.shutdown().await;
     });
 }

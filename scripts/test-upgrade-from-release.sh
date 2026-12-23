@@ -409,7 +409,8 @@ offline() {
 }
 
 # dump <image> <name>: the whole database as plain JSON in ${STATE}/<name>.json. The backup
-# is compressed as configured (`--compression` has no effect), so it is unpacked here.
+# is compressed as configured (gzip here) and unpacked here. `--compression` isn't passed:
+# 1.13.0-rc.2 accepts it and ignores it, and this dumps with both images.
 dump() {
     offline "$1" database backup "/data/dump-$2.json.gz"
     docker create --name "${RUN_ID}-cp-$2" --label "${LABEL}" -v "${VOL}:/data" "$1" >/dev/null

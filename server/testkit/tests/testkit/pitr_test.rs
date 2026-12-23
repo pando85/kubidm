@@ -945,9 +945,9 @@ fn test_pitr_manual_backup_in_the_base_directory_is_a_base() {
         let key = format!("backup-{}.json.gz", now_rfc3339());
         let elsewhere = workdir.path().join("elsewhere");
         std::fs::create_dir(&elsewhere).expect("Failed to create a directory");
-        assert!(backup_server_core(&config, Some(&elsewhere.join(&key)), None).await);
+        assert!(backup_server_core(&config, Some(&elsewhere.join(&key)), None, None).await);
         assert!(!pitr_list_server_core(&config, None).await);
-        assert!(backup_server_core(&config, Some(&backup_dir.join(&key)), None).await);
+        assert!(backup_server_core(&config, Some(&backup_dir.join(&key)), None, None).await);
         assert!(
             pitr_list_server_core(&config, None).await,
             "Recovery can start from the manual backup before the server indexed it"

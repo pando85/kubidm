@@ -200,7 +200,7 @@ async fn test_readyz_domain_origin_is_ready(rsclient: &kubidm_client::KubidmClie
     assert_eq!(body["peers"]["total"], 2);
 }
 
-fn pull_replication() -> serde_json::Value {
+pub(super) fn pull_replication() -> serde_json::Value {
     replication_section(json!({
         "repl://supplier.example.com:8444": {
             "type": "pull",

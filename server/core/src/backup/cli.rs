@@ -44,6 +44,8 @@ use crate::{audit::AuditDispatcher, config::Configuration, setup_backend};
 /// Take an offline backup of the database described by `config` into `dst_path`, or to
 /// stdout without a path. The backup uses the compression and the client-side encryption
 /// of the `[online_backup]` section, so it is interchangeable with an online backup.
+/// `requested_compression` (`database backup --compression`) replaces the configured
+/// compression, except for a destination that is named for the configured one.
 ///
 /// `stdout_name` is the name a backup written to stdout will be stored under. It is checked
 /// like a destination path, and an encrypted backup records its timestamp, so that it
@@ -56,6 +58,7 @@ pub async fn backup_server_core(
     config: &Configuration,
     dst_path: Option<&Path>,
     stdout_name: Option<&str>,
+    requested_compression: Option<BackupCompression>,
 ) -> bool {
     let schema = match Schema::new() {
         Ok(s) => s,
@@ -65,10 +68,9 @@ pub async fn backup_server_core(
         }
     };
 
-    let compression = match config.online_backup.as_ref() {
-        Some(backup_config) => backup_config.compression,
-        None => BackupCompression::default(),
-    };
+    // The name the backup is stored under, when it is known.
+    let name = dst_path.or(stdout_name.map(Path::new));
+    let compression = backup_compression(config, requested_compression, name);
 
     // The key is obtained before the database is opened so that a missing key fails
     // without touching anything.
@@ -83,8 +85,6 @@ pub async fn backup_server_core(
         None => None,
     };
 
-    // The name the backup is stored under, when it is known.
-    let name = dst_path.or(stdout_name.map(Path::new));
     if let Some(name) = name {
         if let Err(reason) = check_backup_destination_name(name, compression, encryptor.is_some()) {
             error!("Backup failed: {reason}");
@@ -188,6 +188,45 @@ pub async fn backup_server_core(
     }
     info!("Backup success!");
     true
+}
+
+/// The compression of a manual backup stored as `destination`: the one `requested` on the
+/// command line, or else the one of the `[online_backup]` section.
+///
+/// Except when the destination is named for the configured compression and another one is
+/// requested: upstream Kanidm accepts `--compression` and its environment variable and
+/// ignores them, so such a command, or such an environment, writes working backups there.
+/// It keeps doing so, with a warning, instead of being refused.
+fn backup_compression(
+    config: &Configuration,
+    requested: Option<BackupCompression>,
+    destination: Option<&Path>,
+) -> BackupCompression {
+    let configured = config
+        .online_backup
+        .as_ref()
+        .map(|backup_config| backup_config.compression)
+        .unwrap_or_default();
+    let Some(requested) = requested else {
+        return configured;
+    };
+
+    let named_for_configured = destination
+        .filter(|destination| BackupCompression::identify_file(destination) == configured);
+    match named_for_configured {
+        Some(destination) if requested != configured => {
+            warn!(
+                "The requested compression ({requested}, from --compression or \
+                 KUBIDM_BACKUP_COMPRESSION) is not applied: {} is named for the configured \
+                 compression ({configured}). For {requested}, name it with the suffix \
+                 '.json{}'",
+                destination.display(),
+                requested.suffix()
+            );
+            configured
+        }
+        _ => requested,
+    }
 }
 
 /// Check the destination of a manual backup against what will be written to it, before
@@ -1325,7 +1364,7 @@ mod tests {
         let existing = dir.path().join("kubidm.json.gz");
         std::fs::write(&existing, b"an older backup").expect("write");
         let config = Configuration::new_for_test();
-        assert!(!backup_server_core(&config, Some(&existing), None).await);
+        assert!(!backup_server_core(&config, Some(&existing), None, None).await);
         assert_eq!(std::fs::read(&existing).expect("read"), b"an older backup");
 
         // The database can not be opened.
@@ -1334,13 +1373,58 @@ mod tests {
             ..Configuration::new_for_test()
         };
         let dest = dir.path().join("new.json.gz");
-        assert!(!backup_server_core(&config, Some(&dest), None).await);
+        assert!(!backup_server_core(&config, Some(&dest), None, None).await);
         assert!(!dest.exists());
 
         // The name a backup to stdout will be stored under is checked like a path, before
         // anything is written: a gzip backup can not be stored as plain JSON.
         let config = Configuration::new_for_test();
-        assert!(!backup_server_core(&config, None, Some("backup-2024-01-01T22:00:00Z.json")).await);
+        let name = Some("backup-2024-01-01T22:00:00Z.json");
+        assert!(!backup_server_core(&config, None, name, None).await);
+    }
+
+    #[test]
+    fn the_requested_compression_replaces_the_configured_one() {
+        let gzip = BackupCompression::Gzip;
+        let plain = BackupCompression::NoCompression;
+        let configured = |compression| Configuration {
+            online_backup: Some(OnlineBackup {
+                compression,
+                ..OnlineBackup::default()
+            }),
+            ..Configuration::new_for_test()
+        };
+        let chosen = |config: &Configuration, requested, name: &str| {
+            backup_compression(config, requested, Some(Path::new(name)))
+        };
+
+        // Without a request the configuration decides, whatever the name, and gzip without
+        // a section.
+        for name in ["/b/kubidm.json", "/b/kubidm.json.gz"] {
+            assert_eq!(chosen(&configured(plain), None, name), plain);
+            assert_eq!(chosen(&configured(gzip), None, name), gzip);
+            assert_eq!(chosen(&Configuration::new_for_test(), None, name), gzip);
+        }
+        assert_eq!(backup_compression(&configured(plain), None, None), plain);
+
+        // A request replaces it, for a destination named for what was requested.
+        let json = "/b/kubidm.json";
+        let json_gz = "/b/kubidm.json.gz";
+        assert_eq!(chosen(&configured(gzip), Some(plain), json), plain);
+        assert_eq!(chosen(&configured(plain), Some(gzip), json_gz), gzip);
+        assert_eq!(
+            chosen(&Configuration::new_for_test(), Some(plain), json),
+            plain
+        );
+        assert_eq!(
+            backup_compression(&configured(gzip), Some(plain), None),
+            plain
+        );
+
+        // A destination named for the configured compression is written so: the command
+        // wrote a working backup while the option was ignored.
+        assert_eq!(chosen(&configured(gzip), Some(plain), json_gz), gzip);
+        assert_eq!(chosen(&configured(plain), Some(gzip), json), plain);
     }
 
     #[test]

@@ -27,6 +27,7 @@ use std::fs::{metadata, File};
 // This works on both unix and windows.
 use clap::{Args, Parser, Subcommand};
 use futures::{SinkExt, StreamExt};
+use kubidm_proto::backup::BackupCompression;
 use kubidm_proto::internal::OperationError;
 use kubidmd_core::{
     admin::{
@@ -939,7 +940,7 @@ async fn scripting_command(cmd: ScriptingCommand, config: Configuration) -> Exit
             else {
                 return ExitCode::FAILURE;
             };
-            if !backup_server_core(&config, path.as_deref(), name.as_deref()).await {
+            if !backup_server_core(&config, path.as_deref(), name.as_deref(), None).await {
                 return ExitCode::FAILURE;
             }
             ExitCode::SUCCESS
@@ -1779,7 +1780,8 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
         } => {
             info!("Running in backup mode ...");
 
-            if !backup_server_core(&config, Some(&bopt.path), None).await {
+            let compression = requested_compression(bopt.compression.as_deref());
+            if !backup_server_core(&config, Some(&bopt.path), None, compression).await {
                 return ExitCode::FAILURE;
             }
         }
@@ -2129,6 +2131,21 @@ async fn kubidm_main(config: Configuration, opt: KubidmdParser) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Kubidm: the compression that `--compression`, or `KUBIDM_BACKUP_COMPRESSION`, asks
+/// `database backup` for. `None` leaves it to the configuration: without a value, and with
+/// one that names no compression, which was ignored like every other value before.
+fn requested_compression(option: Option<&str>) -> Option<BackupCompression> {
+    let value = option.filter(|value| !value.is_empty())?;
+    let compression = BackupCompression::parse_value(value);
+    if compression.is_none() {
+        warn!(
+            "Unknown compression '{value}', should be one of nocompression, gzip: using the \
+             configured compression"
+        );
+    }
+    compression
+}
+
 /// The recovery target of `database recover`. clap requires exactly one of the three.
 fn recovery_target(target: &PitrRecoverTarget) -> RecoveryTargetSpec {
     match (&target.target_time, &target.target_cid, target.latest) {
@@ -2278,6 +2295,38 @@ mod tests {
         {
             KubidmdOpt::Database { commands } => Ok(commands),
             _ => Err(clap::error::ErrorKind::InvalidSubcommand),
+        }
+    }
+
+    #[test]
+    fn backup_compression_argument() {
+        let requested = |args: &[&str]| match database(args) {
+            Ok(DbCommands::Backup(opt)) => requested_compression(opt.compression.as_deref()),
+            other => panic!("{other:?}"),
+        };
+
+        for args in [
+            &["backup", "/b.json", "--compression", "nocompression"][..],
+            &["backup", "-C", "none", "/b.json"][..],
+        ] {
+            assert_eq!(
+                requested(args),
+                Some(BackupCompression::NoCompression),
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            requested(&["backup", "/b.json.gz", "--compression", "gzip"]),
+            Some(BackupCompression::Gzip)
+        );
+        assert_eq!(requested(&["backup", "/b.json.gz"]), None);
+        // Neither an empty nor an unknown value overrides the configuration.
+        for value in ["", "gz", "zstd"] {
+            assert_eq!(
+                requested(&["backup", "/b.json.gz", "--compression", value]),
+                None,
+                "{value:?}"
+            );
         }
     }
 

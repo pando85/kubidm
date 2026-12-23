@@ -621,7 +621,7 @@ impl Family {
 }
 
 /// A Unix time in seconds, 0 for never.
-fn timestamp_value(time: Option<Duration>) -> String {
+pub(crate) fn timestamp_value(time: Option<Duration>) -> String {
     match time {
         Some(time) => format!("{}.{:03}", time.as_secs(), time.subsec_millis()),
         None => "0".to_string(),

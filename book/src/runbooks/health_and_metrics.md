@@ -12,13 +12,13 @@ What to probe, what to scrape and what to alert on. The other runbooks start fro
 
 The HTTPS listener (`bindaddress`, 8443 by default) serves these endpoints. Only `/metrics` can require a token:
 
-| Endpoint       | Answers                                                             | Use for                                 |
-| -------------- | ------------------------------------------------------------------- | --------------------------------------- |
-| `/healthz`     | `{"alive":true}`, always 200 while the process answers              | Liveness and startup probes             |
-| `/readyz`      | 200 when the node may serve, 503 otherwise, with the reason as JSON | Readiness probe, load balancer health   |
-| `/maintenance` | 200 with the maintenance `state` (`serving`, `fenced`, ...)         | Diagnostics, never as a probe           |
-| `/status`      | `true`, legacy                                                      | Old monitors only                       |
-| `/metrics`     | Prometheus text, only with `online_backup.metrics_endpoint = true`  | Backup, audit and outbound SCIM metrics |
+| Endpoint       | Answers                                                             | Use for                                    |
+| -------------- | ------------------------------------------------------------------- | ------------------------------------------ |
+| `/healthz`     | `{"alive":true}`, always 200 while the process answers              | Liveness and startup probes                |
+| `/readyz`      | 200 when the node may serve, 503 otherwise, with the reason as JSON | Readiness probe, load balancer health      |
+| `/maintenance` | 200 with the maintenance `state` (`serving`, `fenced`, ...)         | Diagnostics, never as a probe              |
+| `/status`      | `true`, legacy                                                      | Old monitors only                          |
+| `/metrics`     | Prometheus text, only with `online_backup.metrics_endpoint = true`  | Backup, audit, SCIM and node state metrics |
 
 There is no `/livez`: use `/healthz`. The fields of `/readyz` (`serving_ready`, `replication_state`, `database_health`,
 `server_phase`, `peers`, `message`) are explained in [Kubernetes probes](../integrations/kubernetes_probes.md).
@@ -32,8 +32,8 @@ curl -sk -H "Authorization: Bearer $(cat /etc/kubidm/metrics-token)" https://idm
 kubidmd scripting healthcheck -c /etc/kubidm/server.toml
 ```
 
-Replication, maintenance and database health have **no Prometheus metric**: they are only in `/readyz`. Probe it with
-the blackbox exporter.
+Database health has **no Prometheus metric**: it is only in `/readyz`, as is the overall answer whether a node may
+serve. Probe it with the blackbox exporter.
 
 The metric families, all served by `/metrics`:
 
@@ -53,9 +53,39 @@ The metric families, all served by `/metrics`:
 | `kubidm_scim_target_pending`                                | `target`                        | [SCIM target failing](scim_target_failing.md)             |
 | `kubidm_scim_target_last_success_timestamp_seconds`         | `target`                        | [SCIM target failing](scim_target_failing.md)             |
 | `kubidm_scim_target_operations_total`                       | `target`, `operation`, `result` | [SCIM target failing](scim_target_failing.md)             |
+| `kubidm_replication_state`                                  | `state`                         | [Replication](replication.md)                             |
+| `kubidm_replication_peers`                                  |                                 | [Replication](replication.md)                             |
+| `kubidm_replication_peers_stale`                            |                                 | [Replication](replication.md)                             |
+| `kubidm_replication_peers_foreign`                          |                                 | [Replication](replication.md)                             |
+| `kubidm_maintenance_state`                                  | `state`                         | [Maintenance](maintenance.md)                             |
+| `kubidm_time_bounded_check_last_success_timestamp_seconds`  |                                 | [Node state metrics](#node-state-metrics)                 |
 
 The counters restart at 0 with the process: alert on them with `increase()`. The `kubidm_scim_target_*` series only
 exist on the node with `scim_provisioning_node = true`.
+
+### Node state metrics
+
+Every node reports its own state, so scrape each node, not a load balancer in front of them. All are gauges, and none
+names a peer.
+
+- `kubidm_replication_state` has one series per `state`: 1 for the current one, 0 for the others. The states are those
+  of `replication_state` in `/readyz`: `healthy`, `catching_up`, `degraded`, `refresh_required`, `refreshing` and
+  `failed`, see [Replication](replication.md). A node without replication is `healthy`.
+- `kubidm_replication_peers` counts the supplier peers, the nodes this node pulls from. It is 0 without replication, and
+  on a node that others only pull from.
+- `kubidm_replication_peers_stale` counts the supplier peers with no successful sync within the stale window (4 ×
+  `task_poll_interval`, 1 minute by default), the foreign ones included.
+- `kubidm_replication_peers_foreign` counts the supplier peers that answered from another domain. They never recover on
+  their own.
+- The three peer counts are missing when the node can't read its replication state, which it then reports as `failed`.
+- `kubidm_maintenance_state` has one series per `state`, as `/maintenance` names them: `serving`, `draining`, `fenced`,
+  `maintenance`, `recovering` and `failed`. It is independent of the replication state.
+- `kubidm_time_bounded_check_last_success_timestamp_seconds` is the Unix time at which the node last succeeded in
+  applying the temporary memberships that had started or ended. It checks every second, so the value follows the clock.
+  It is 0 before the first success. It stops when the check or the change fails, and then an expired temporary
+  membership may still count, or a new one not yet. Search the server log for `time bounded membership` to see why. In
+  maintenance the node refuses writes, so it stops at the first membership that starts or ends: the alert below only
+  fires on a serving node.
 
 ## Fix
 
@@ -70,8 +100,7 @@ exist on the node with `scim_provisioning_node = true`.
 
 2. Scrape `/metrics` with the token (the scrape configuration is in
    [Backup metrics](../backup_and_restore.md#backup-metrics)), and probe `/readyz` with the blackbox exporter. The rules
-   below expect the job `kubidm-readyz` to use `kubidm_ready` and the job `kubidm-replication` to use
-   `kubidm_replication_clean`:
+   below expect the job `kubidm-readyz` to use `kubidm_ready`:
 
    ```yaml
    # blackbox.yml
@@ -80,13 +109,6 @@ exist on the node with `scim_provisioning_node = true`.
        prober: http
        http:
          valid_status_codes: [200]
-         tls_config:
-           ca_file: /etc/prometheus/kubidm-ca.pem
-     kubidm_replication_clean:
-       prober: http
-       http:
-         valid_status_codes: [200]
-         fail_if_body_matches_regexp: ['"replication_state":"degraded"', '"foreign":[1-9]']
          tls_config:
            ca_file: /etc/prometheus/kubidm-ca.pem
    ```
@@ -101,8 +123,13 @@ exist on the node with `scim_provisioning_node = true`.
            expr: probe_success{job="kubidm-readyz"} == 0
            for: 15m
          - alert: KubidmReplicationDegraded
-           expr: probe_success{job="kubidm-replication"} == 0 and on(instance) probe_success{job="kubidm-readyz"} == 1
+           expr: kubidm_replication_state{state="degraded"} == 1
            for: 10m
+         - alert: KubidmTimeBoundedCheckStale
+           expr: >-
+             time() - kubidm_time_bounded_check_last_success_timestamp_seconds > 60
+             and on(instance) kubidm_maintenance_state{state="serving"} == 1
+           for: 5m
          - alert: KubidmBackupStale
            expr: time() - kubidm_backup_last_success_timestamp_seconds > 26 * 3600
            for: 15m
@@ -126,7 +153,9 @@ exist on the node with `scim_provisioning_node = true`.
    ```
 
 4. When an alert fires, follow the runbook of the table above. For `KubidmNotReady`, read the `message` of `/readyz`:
-   replication states go to [Replication](replication.md), maintenance states to [Maintenance](maintenance.md).
+   replication states go to [Replication](replication.md), maintenance states to [Maintenance](maintenance.md). For
+   `KubidmTimeBoundedCheckStale`, search the server log for `time bounded membership`: a
+   `DatabaseLockAcquisitionTimeout` points to an overloaded node, a failed commit to its disk.
 
 ## Verify recovery
 

@@ -53,6 +53,9 @@ newer release.
 
 ### Added
 
+- `/metrics` also serves the replication state, the supplier peers (total, stale, foreign), the maintenance state and
+  the time of the last successful check of temporary memberships, for alerting. See
+  [Health endpoints and metrics](book/src/runbooks/health_and_metrics.md)
 - Audit events: `policy.decision` reports each sign-in policy that denied a sign-in or a token request, with the reasons
 - Web UI: every message of the guide has a button that turns all of them off, and the profile has a switch. The choice
   is stored on the person's account (`ui_guide_hidden`). Behind a reset link only the browser remembers it
@@ -67,6 +70,10 @@ newer release.
 
 ### Fixed
 
+- `kubidmd database backup --compression` was accepted and ignored, as in upstream Kanidm, so
+  `--compression nocompression` with a `.json` name was refused. The option, and the environment variable
+  `KUBIDM_BACKUP_COMPRESSION` (or `KANIDM_BACKUP_COMPRESSION`), now replace the configured compression. A file named for
+  the configured compression is still written with that one, with a warning, so commands that worked keep working
 - Web UI: when only approved devices may hold a passkey and none is approved yet, the credentials page no longer says
   that nothing can be saved. A password can still be used if the rules allow one
 - Web UI: "Unlock to edit" and "Unlock to save" lead back to the profile, not to the apps

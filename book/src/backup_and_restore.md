@@ -43,9 +43,9 @@ times its compressed size is refused, here and by every restore, so that a small
 backup expands 5 to 20 times. A backup without compression has no such limit. The artifact is opened the way a restore
 opens it, so its name counts: a plain backup must carry the compression suffix of the compression it was written with
 (`.json.gz` for gzip, `.json` without compression), and only an encrypted backup may end in `.enc`.
-`kubidmd database backup` refuses a destination whose name contradicts the configured compression or encryption before
-it writes anything. It exits non-zero on every failure, including a destination that already exists and a database that
-can not be opened, so a scheduled job never mistakes a backup that was not written for a success.
+`kubidmd database backup` refuses a destination whose name contradicts its compression or the configured encryption
+before it writes anything. It exits non-zero on every failure, including a destination that already exists and a
+database that can not be opened, so a scheduled job never mistakes a backup that was not written for a success.
 
 A local artifact is first written to a hidden `.<name>.partial` file next to its destination, synced to disk and
 verified there, and only then renamed to its final name, so a backup name never holds a partially written backup, even
@@ -1097,13 +1097,14 @@ Things to plan for:
 With `metrics_endpoint = true` the server serves its backup metrics in the Prometheus text exposition format on
 `GET /metrics`, on its HTTPS listeners. It is off by default: the metrics reveal when backups run, where they are stored
 (the names of the replication regions) and whether they fail, which tells an attacker whether a destructive attack could
-be recovered from. Without it, `/metrics` answers 404 like any other unknown path.
+be recovered from. Without it, `/metrics` answers 404 like any other unknown path. The same endpoint serves the other
+metrics of the server, listed in [Health endpoints and metrics](runbooks/health_and_metrics.md).
 
 > [!WARNING]
 >
 > Without `metrics_token_file`, `/metrics` is **unauthenticated**: anyone who can reach the HTTPS listener reads the
-> backup destinations and their health. The server logs a warning at startup when the endpoint is enabled without a
-> token file.
+> backup destinations and their health, and the node's replication and maintenance state. The server logs a warning at
+> startup when the endpoint is enabled without a token file.
 
 Restrict who can read it, in one or both of these ways:
 
@@ -1218,12 +1219,14 @@ data errors into your instance.
 With WAL archiving enabled, a manual backup written into the local base backup directory under a backup name is also a
 point-in-time recovery base, see [Manual Backups as Recovery Bases](#manual-backups-as-recovery-bases).
 
-The manual backup uses the `compression` and the `[online_backup.encryption]` settings of the configuration. Name the
-file after the compression: `.json.gz` with the default gzip, `.json` with `compression = "NoCompression"`. Restore
-takes the compression of a plain backup from its name, so a name with another suffix is refused before anything is
-written. With encryption enabled, the file written is an encrypted container whatever its name; name it with the `.enc`
-suffix (`/backup/kubidm.backup.json.gz.enc`) to keep it recognisable, and keep the key, see
-[Client-Side Backup Encryption](#client-side-backup-encryption).
+The manual backup uses the `compression` and the `[online_backup.encryption]` settings of the configuration.
+`--compression nocompression` or `--compression gzip` (`-C`, or the environment variable `KUBIDM_BACKUP_COMPRESSION`)
+replaces the configured compression for this backup, when the file is named for it. A file named for the configured
+compression is written with that one, and a warning says so. Name the file after the compression: `.json.gz` with gzip,
+the default, `.json` without compression. Restore takes the compression of a plain backup from its name, so a name with
+another suffix is refused before anything is written. With encryption enabled, the file written is an encrypted
+container whatever its name; name it with the `.enc` suffix (`/backup/kubidm.backup.json.gz.enc`) to keep it
+recognisable, and keep the key, see [Client-Side Backup Encryption](#client-side-backup-encryption).
 
 To restore from the backup:
 
