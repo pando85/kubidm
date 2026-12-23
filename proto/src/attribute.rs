@@ -287,6 +287,7 @@ pub enum Attribute {
     ScimTargetLastSuccess,
     ScimTargetLastError,
     ScimTargetPending,
+    UiGuideHidden,
 
     #[cfg(any(debug_assertions, test, feature = "test"))]
     NonExist,
@@ -640,6 +641,7 @@ impl Attribute {
             Attribute::ScimTargetLastSuccess => ATTR_SCIM_TARGET_LAST_SUCCESS,
             Attribute::ScimTargetLastError => ATTR_SCIM_TARGET_LAST_ERROR,
             Attribute::ScimTargetPending => ATTR_SCIM_TARGET_PENDING,
+            Attribute::UiGuideHidden => ATTR_UI_GUIDE_HIDDEN,
 
             #[cfg(any(debug_assertions, test, feature = "test"))]
             Attribute::NonExist => TEST_ATTR_NON_EXIST,
@@ -946,6 +948,7 @@ impl Attribute {
             ATTR_SCIM_TARGET_LAST_SUCCESS => Attribute::ScimTargetLastSuccess,
             ATTR_SCIM_TARGET_LAST_ERROR => Attribute::ScimTargetLastError,
             ATTR_SCIM_TARGET_PENDING => Attribute::ScimTargetPending,
+            ATTR_UI_GUIDE_HIDDEN => Attribute::UiGuideHidden,
 
             #[cfg(any(debug_assertions, test, feature = "test"))]
             TEST_ATTR_NON_EXIST => Attribute::NonExist,

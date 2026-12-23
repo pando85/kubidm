@@ -1016,8 +1016,24 @@ pub(crate) fn kubidm_schema_attributes() -> Vec<SchemaAttribute> {
     );
     attrs.extend(crate::idm::signin_policy::schema_attributes());
     attrs.extend(crate::server::access_review::schema_attributes());
+    attrs.push(crate::server::ui_guide::schema_attribute());
 
     attrs
+}
+
+/// Fork attributes that an upstream class may hold, by the uuid of the class. These are added to
+/// whatever upstream defines at the domain level, so that an upstream sync that changes the class
+/// needs no change here.
+const KUBIDM_UPSTREAM_CLASS_MAY: [(Uuid, Attribute); 1] =
+    [(UUID_SCHEMA_CLASS_PERSON, Attribute::UiGuideHidden)];
+
+/// Add [KUBIDM_UPSTREAM_CLASS_MAY] to the classes of a domain level.
+pub(crate) fn kubidm_extend_upstream_classes(classes: &mut [SchemaClass]) {
+    for (uuid, attr) in KUBIDM_UPSTREAM_CLASS_MAY {
+        for class in classes.iter_mut().filter(|class| class.uuid == uuid) {
+            class.systemmay.push(attr.clone());
+        }
+    }
 }
 
 /// All Kubidm fork-only schema classes, for the DL >= 1.11 in-memory schema. See
@@ -2328,6 +2344,15 @@ mod tests {
                             == class.systemmust.iter().collect::<BTreeSet<_>>() => {}
                 Some(_) => missing.push(format!("class {} (definition differs)", class.name)),
                 None => missing.push(format!("class {}", class.name)),
+            }
+        }
+
+        for (uuid, attr) in super::KUBIDM_UPSTREAM_CLASS_MAY {
+            if !schema_classes
+                .values()
+                .any(|class| class.uuid == uuid && class.systemmay.contains(&attr))
+            {
+                missing.push(format!("{attr} on the class {uuid}"));
             }
         }
 
