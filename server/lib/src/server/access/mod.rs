@@ -5791,7 +5791,7 @@ mod tests {
         qs_write
             .internal_modify_uuid(
                 UUID_IDM_ACCOUNT_MAIL_READ,
-                &ModifyList::new_append(Attribute::Member, Value::Refer(reader)),
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(reader)),
             )
             .expect("add member");
         qs_write.commit().expect("commit");
@@ -5896,11 +5896,13 @@ mod tests {
         let unshipped = uuid::uuid!("00000000-0000-0000-0000-7e5700000001");
 
         let mut qs_write = qs.write(ct).await.unwrap();
+        // The group first: referential integrity counts a new entry with a system uuid as
+        // one that already refers to the group.
         qs_write
-            .internal_create(vec![
-                dg_group("remig_group", group, &[]),
-                remig_custom_acp(unshipped, group),
-            ])
+            .internal_create(vec![dg_group("remig_group", group, &[])])
+            .expect("create");
+        qs_write
+            .internal_create(vec![remig_custom_acp(unshipped, group)])
             .expect("create");
         qs_write.commit().expect("commit");
 
@@ -5945,7 +5947,10 @@ mod tests {
                             Attribute::Class,
                             EntryClass::AccessControlReceiverGroup.to_value(),
                         ),
-                        Modify::Present(Attribute::AcpReceiverGroup, Value::Refer(UUID_IDM_ADMINS)),
+                        Modify::Present(
+                            Attribute::AcpReceiverGroup,
+                            Value::ReferN(UUID_IDM_ADMINS),
+                        ),
                     ]),
                 )
                 .expect("modify");
