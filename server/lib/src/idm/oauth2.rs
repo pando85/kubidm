@@ -11,6 +11,7 @@ use crate::{
             IdmServerProxyReadTransaction, IdmServerProxyWriteTransaction, IdmServerTransaction,
             Token,
         },
+        signin_policy::TokenRequest,
     },
     prelude::*,
     server::keys::{KeyId, KeyObject, KeyProvidersTransaction, KeyProvidersWriteTransaction},
@@ -610,6 +611,11 @@ pub struct Oauth2RS {
 impl Oauth2RS {
     pub fn name(&self) -> &String {
         &self.name
+    }
+
+    /// Kubidm: the uuid of the client's entry.
+    pub(crate) fn uuid(&self) -> Uuid {
+        self.uuid
     }
 
     pub fn is_basic(&self) -> bool {
@@ -1348,6 +1354,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                 code,
                 redirect_uri,
                 code_verifier.as_deref(),
+                &client_auth_info.source,
                 ct,
             ),
             GrantTypeReq::ClientCredentials { scope } => {
@@ -1363,7 +1370,13 @@ impl IdmServerProxyWriteTransaction<'_> {
             GrantTypeReq::RefreshToken {
                 refresh_token,
                 scope,
-            } => self.check_oauth2_token_refresh(&o2rs, refresh_token, scope.as_ref(), ct),
+            } => self.check_oauth2_token_refresh(
+                &o2rs,
+                refresh_token,
+                scope.as_ref(),
+                &client_auth_info.source,
+                ct,
+            ),
             GrantTypeReq::TokenExchange {
                 subject_token,
                 subject_token_type,
@@ -1594,6 +1607,7 @@ impl IdmServerProxyWriteTransaction<'_> {
         token_req_code: &str,
         token_req_redirect_uri: &Url,
         token_req_code_verifier: Option<&str>,
+        source: &Source,
         ct: Duration,
     ) -> Result<AccessTokenResponse, Oauth2Error> {
         // Check the token_req is within the valid time, and correctly signed for
@@ -1676,6 +1690,19 @@ impl IdmServerProxyWriteTransaction<'_> {
         }
         */
 
+        // Kubidm: the client's sign-in policies, as they are now.
+        self.check_token_request_policies(
+            &TokenRequest {
+                client: o2rs,
+                grant_type: audit::GRANT_AUTHORIZATION_CODE,
+                account_uuid: code_xchg.account_uuid,
+                parent_session_id: code_xchg.session_id,
+                oauth2_session_id: None,
+                source,
+            },
+            ct,
+        )?;
+
         // ==== We are now GOOD TO GO! ====
         // Grant the access token response.
         let parent_session_id = Some(code_xchg.session_id);
@@ -1705,6 +1732,7 @@ impl IdmServerProxyWriteTransaction<'_> {
         o2rs: &Oauth2RS,
         refresh_token: &str,
         req_scopes: Option<&BTreeSet<String>>,
+        source: &Source,
         ct: Duration,
     ) -> Result<AccessTokenResponse, Oauth2Error> {
         let jwe_compact = JweCompact::from_str(refresh_token).map_err(|_| {
@@ -1819,6 +1847,24 @@ impl IdmServerProxyWriteTransaction<'_> {
                     // Return the initial set of scopes.
                     scopes
                 };
+
+                // Kubidm: the client's sign-in policies, as they are now. This stays after the
+                // reuse detection above, and before anything is written: a denied client may use
+                // the same refresh token later. A session without a parent is not a person's
+                // sign-in, but a service account's token exchange.
+                if let Some(parent_session_id) = parent_session_id {
+                    self.check_token_request_policies(
+                        &TokenRequest {
+                            client: o2rs,
+                            grant_type: audit::GRANT_REFRESH_TOKEN,
+                            account_uuid: uuid,
+                            parent_session_id,
+                            oauth2_session_id: Some(session_id),
+                            source,
+                        },
+                        ct,
+                    )?;
+                }
 
                 // ----------
                 // good to go
