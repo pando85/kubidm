@@ -632,6 +632,7 @@ html:has(.k-savebar) .toast-container {
 }
 /* focused by the page itself so that it is read out; it is not a control */
 main:focus-visible,
+.k-note:focus-visible,
 .k-say h1:focus-visible {
   outline: none !important;
 }
@@ -863,6 +864,62 @@ main:focus-visible,
 }
 .k-facts:is(.is-stacked, .is-2up) dt {
   font-size: var(--k-t2);
+}
+
+.k-facts dd > small {
+  display: block;
+  font-size: var(--k-t2);
+  color: var(--k-muted);
+}
+.k-facts dd > .k-warn {
+  display: flex;
+  gap: 0.375rem;
+  color: var(--k-text);
+}
+.k-warn .k-i {
+  margin-top: 0.125rem;
+  color: var(--k-warning);
+}
+/* a box of its own, without the space that it has between sections */
+.k-facts .k-more {
+  margin-bottom: 0;
+}
+.k-names {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0;
+  padding-left: 1rem;
+  font-size: var(--k-t2);
+}
+/* What people wrote. It stays in its box, however long it is and whatever characters it has. */
+.k-quote {
+  max-height: 12rem;
+  overflow: auto;
+  contain: paint;
+  margin-top: 0.25rem;
+  padding: 0.375rem 0.75rem;
+  border-inline-start: 3px solid var(--k-control);
+  background: var(--k-sunken);
+  font-size: var(--k-t2);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  unicode-bidi: isolate;
+}
+.k-quote > div {
+  unicode-bidi: isolate;
+}
+.k-quote-name {
+  color: var(--k-muted);
+}
+.k-quote > * + .k-quote-name {
+  margin-top: 0.5rem;
+}
+.k-written > .k-quote {
+  margin: 0;
+  font-size: inherit;
+}
+.k-written > p {
+  margin: 0;
 }
 
 /* State: a coloured icon with plain words, never colour alone */
@@ -1700,6 +1757,12 @@ body {
   .k-with-aside {
     grid-template-columns: minmax(0, 1fr) 18.5rem;
     gap: 2rem;
+  }
+  .k-with-aside.is-aside-first > * {
+    grid-area: 1 / 1;
+  }
+  .k-with-aside.is-aside-first > aside {
+    grid-column: 2;
   }
 }
 @media (min-width: 60rem) {

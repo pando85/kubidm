@@ -5,16 +5,21 @@ import { expect } from "../guide/playwright.mjs";
 
 const PICTURES = new URL("../../artifacts/ui/", import.meta.url).pathname;
 
-/** The code that an authenticator app shows now, for the secret in base 32. */
-export function totpCode(secret) {
-    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    const bits = [...secret].map((letter) => letters.indexOf(letter).toString(2).padStart(5, "0")).join("");
-    const key = Buffer.from(bits.match(/[01]{8}/g).map((byte) => parseInt(byte, 2)));
+/** The code that an authenticator app shows now, for the bytes of the secret. */
+export function codeFor(key) {
     const time = Buffer.alloc(8);
     time.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
     const hash = createHmac("sha256", key).update(time).digest();
     const at = hash[hash.length - 1] & 15;
     return String((hash.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+/** The same for the secret in base 32, as the page shows it. */
+export function totpCode(secret) {
+    if (Buffer.isBuffer(secret)) return codeFor(secret);
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    const bits = [...secret].map((letter) => letters.indexOf(letter).toString(2).padStart(5, "0")).join("");
+    return codeFor(Buffer.from(bits.match(/[01]{8}/g).map((byte) => parseInt(byte, 2))));
 }
 
 /** The password, and the code before it if the account has one. */
@@ -29,6 +34,16 @@ async function confirm(page, password, secret) {
     await done;
 }
 
+/**
+ * Wait for `field`, which htmx puts on the page, and until it works. htmx shows new content and
+ * connects it to its events 20 ms later. A person can't type that fast, but a test can, and then the
+ * server is never asked. The class is gone in the same moment.
+ */
+export async function ready(field) {
+    await expect(field).toBeVisible();
+    await expect(field.page().locator(".htmx-added")).toHaveCount(0);
+}
+
 export async function signIn(page, username, password, secret) {
     await page.goto("/ui/login");
     await page.locator("#username").fill(username);
@@ -36,12 +51,12 @@ export async function signIn(page, username, password, secret) {
     await confirm(page, password, secret);
 }
 
-/** Confirm that it is you, from the profile page. */
-export async function unlock(page, password, secret) {
+/** Confirm that it is you, with a link on the page at `path`. It leads back to that page. */
+export async function unlock(page, password, secret, { path = "/ui/profile", link = "Unlock to edit" } = {}) {
     // The server writes the new session a moment after signing in. Until then it can't be confirmed.
     await expect(async () => {
-        await page.goto("/ui/profile");
-        await page.getByRole("link", { name: "Unlock to edit" }).click();
+        await page.goto(path);
+        await page.getByRole("link", { name: link }).click();
         await expect(page.locator("#login")).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 30_000 });
     await confirm(page, password, secret);

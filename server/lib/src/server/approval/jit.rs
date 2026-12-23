@@ -795,7 +795,7 @@ impl QueryServerReadTransaction<'_> {
     }
 }
 
-fn jit_access_get_at<'a, T: QueryServerTransactionPrivate<'a>>(
+pub(super) fn jit_access_get_at<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
     request: Uuid,

@@ -39,6 +39,7 @@ mod profile;
 mod radius;
 mod reauth;
 mod recover;
+mod requests;
 mod reset;
 mod signin;
 mod signup;
@@ -119,6 +120,11 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
         )
         .route("/apps", get(apps::view_apps_get))
         .route("/decisions", get(decisions::view_decisions_get))
+        .route("/decisions/request/{uuid}", get(requests::view_request_get))
+        .route(
+            "/decisions/request/{uuid}/confirm",
+            get(requests::view_request_confirm_get),
+        )
         .route("/enrol", get(enrol::view_enrol_get))
         .route("/reset", get(reset::view_reset_get))
         .route(
@@ -204,6 +210,11 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
     let guarded_router = Router::new()
         .merge(credentials_router)
         .route("/radius/generate", post(radius::view_radius_post))
+        // A plain form, which works without scripts.
+        .route(
+            "/decisions/request/{uuid}",
+            post(requests::view_request_post),
+        )
         .route(
             "/api/user_settings/add_email",
             get(profile::view_new_email_entry_partial),

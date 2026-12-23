@@ -336,7 +336,7 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
   the person, and on its own page. This only hides entries: each page still has to check what its reader may see.
 - `handle_open_decisions` (`src/actors/decisions.rs`) returns what waits: the approval requests and access review runs
   that this person can decide on now. It runs for every full page, and leaves early for people who can't decide on
-  anything. `/ui/decisions` lists the same.
+  anything. `/ui/decisions` lists the same, and what is over.
 - Content that is not rebuilt yet is in `.k-old`, set by `user_settings_partial_base.html`. Section 8 of
   `static/theme.css` styles it. Remove the class with the last old page.
 - `#toast-container` is in `base_htmx.html`, once. htmx 1.9 ignores the body of an answer with an error status, so the
@@ -399,6 +399,24 @@ uncaught error, and a sign-in step does not know which page comes next.
 If the server no longer has the pending sign-in, `sign_in_gone` in `login.rs` shows the first page again with a notice.
 The notice names no cause, because the server does not know it.
 
+## Access requests
+
+`src/https/views/requests.rs` holds the page of one request, `/ui/decisions/request/<uuid>`, and `access_request.html`
+is its template. `decisions.rs` has the list. What a page may show comes from `approval_request_view` and
+`approval_request_history` in `kubidmd_lib::server::approval`, and a decision goes through the same handler as the API.
+The views decide nothing themselves: `can_decide` only chooses whether there are buttons.
+
+- **Text of people** goes through `visible()`, which replaces hidden and direction characters, and into `.k-quote`,
+  which keeps line breaks, wraps, and scrolls when it is long. Facts of the server never go into `.k-quote`, except for
+  the description of a group, which has its own label.
+- **The form** works without scripts. `own_pages_only` refuses a form from another host, also from one below the same
+  domain, which gets the session cookie too. It accepts the header of htmx, or `Sec-Fetch-Site: same-origin`, which
+  every browser that we support sends with a plain form.
+- **After a decision** the answer is a redirect, so that a reload sends nothing. A refused one is a page with status 409
+  and the current state. Not 403, which `failure::refused_page_layer` replaces.
+- **Confirming** goes to `/ui/decisions/request/<uuid>/confirm` and comes back. Nothing is remembered for afterwards.
+- A request that does not exist and one that the reader may not see get the same page.
+
 ## Consent page
 
 `src/https/views/consent.rs` holds the page and Cancel, `oauth2_consent_request.html` is the template, and Allow is
@@ -458,9 +476,11 @@ KUBIDM_RIVE_TEST_MODE=mock pnpm guide:evidence
 
 `pnpm test:browser` opens the pages without the guide, on a server with `KUBIDM_GUIDED_UI=off`. It needs two people who
 can sign in with only a password: `KUBIDM_E2E_TEST_USERNAME` and `_PASSWORD`, and `KUBIDM_E2E_PICTURES_USERNAME` and
-`_PASSWORD`, whose credentials it changes. It writes pictures of every page and dialog to `artifacts/ui/`. The job
-`guide_browser` in `javascript_lint.yml` shows how to create the people, runs both suites, and keeps the pictures of
-both for 3 days (`web-ui-pictures-…`). Compare them with the design after a change of the look.
+`_PASSWORD`, whose credentials it changes. `seed.mjs` makes the people, groups and access requests of the other tests
+with the API, for which it needs `KUBIDM_E2E_IDM_ADMIN_PASSWORD` and `KUBIDM_E2E_ADMIN_PASSWORD`. Use a new database for
+every run. It writes pictures of every page and dialog to `artifacts/ui/`. The job `guide_browser` in
+`javascript_lint.yml` shows how to create the people, runs both suites, and keeps the pictures of both for 3 days
+(`web-ui-pictures-…`). Compare them with the design after a change of the look.
 
 After the real `kubidm-guide.riv` is committed:
 
