@@ -9,16 +9,9 @@ name: GitHub Pages
 
 # yamllint disable-line rule:line-length
 # permissions list: https://docs.github.com/en/actions/security-guides/automatic-token-authentication#modifying-the-permissions-for-the-github_token
+# The build jobs run the code of pull requests, so only the deploy job can write.
 permissions:
-  id-token: write
-  actions: read
-  checks: read
-  contents: write
-  deployments: write
-  issues: read
-  pull-requests: read
-  statuses: read
-  pages: write
+  contents: read
 
 env:
   ACTIONS_RUNNER_DEBUG: true
@@ -78,8 +71,21 @@ jobs:
     with:
       tag: "master"
       parent_id: ${{ github.ref }}
+      # A pull request builds its own revision, merged into its base, and fails when that fails.
+      ref: ${{ github.event_name == 'pull_request' && github.sha || 'master' }}
+      allow_failure: ${{ github.event_name != 'pull_request' }}
 
   deploy:
+    permissions:
+      id-token: write
+      actions: read
+      checks: read
+      contents: write
+      deployments: write
+      issues: read
+      pull-requests: read
+      statuses: read
+      pages: write
     environment:
       name: "github-pages"
       url: ${{ steps.deployment.outputs.page_url }}

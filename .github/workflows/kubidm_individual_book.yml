@@ -9,6 +9,18 @@ name: "Github Pages - Branch"
       parent_id:
         required: true
         type: string
+      ref:
+        description: The revision to build. Defaults to `tag`, which also names the published path.
+        required: false
+        type: string
+        default: ""
+      allow_failure:
+        description: Let the workflow succeed when the docs can not be built.
+        required: false
+        type: boolean
+        default: true
+permissions:
+  contents: read
 env:
   SCCACHE_GHA_ENABLED: "true"
   RUSTC_WRAPPER: "sccache"
@@ -17,11 +29,12 @@ env:
 jobs:
   generate_mdbook:
     runs-on: ubuntu-latest
-    continue-on-error: true
+    continue-on-error: ${{ inputs.allow_failure }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.ref || inputs.tag }}
+          persist-credentials: false
       - name: Setup sccache
         uses: mozilla-actions/sccache-action@v0.0.11
         continue-on-error: true
@@ -79,7 +92,7 @@ jobs:
           uv run --group docs mkdocs build
           cd ..
           mv pykubidm/site ./docs/${{ inputs.tag }}/pykubidm
-        continue-on-error: true
+        continue-on-error: ${{ inputs.allow_failure }}
       - name: archive things
         run: |
           tar czvf ${{ inputs.tag }}.tar.gz ./docs/
