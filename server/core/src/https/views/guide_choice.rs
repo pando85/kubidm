@@ -29,7 +29,7 @@ use axum_extra::extract::{
 };
 use axum_htmx::HxRequest;
 use kubidm_proto::internal::{CUSessionToken, COOKIE_CU_SESSION_TOKEN};
-use kubidmd_lib::idm::authentication::ClientAuthInfo;
+use kubidmd_lib::prelude::ClientAuthInfo;
 use serde::Deserialize;
 use uuid::Uuid;
 

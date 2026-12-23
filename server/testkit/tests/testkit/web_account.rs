@@ -875,8 +875,7 @@ async fn test_web_guide_choice_belongs_to_the_person(rsclient: &KubidmClient) {
 /// The admin has no place for the choice on the account.
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_guide_choice_stays_in_the_browser(rsclient: &KubidmClient) {
-    let browser =
-        Browser::signed_in(rsclient, ADMIN_TEST_USER, ADMIN_TEST_PASSWORD, false).await;
+    let browser = Browser::signed_in(rsclient, ADMIN_TEST_USER, ADMIN_TEST_PASSWORD, false).await;
     for tips in ["off", "on"] {
         let form = [("tips", tips), ("moment", "add-app")];
         let answer = browser.post("/ui/api/guide", &form).await;

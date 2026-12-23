@@ -651,7 +651,7 @@ mod tests {
     fn unsaved_changes_are_named_and_can_be_saved() {
         let html = page(status());
         assert!(!html.contains("k-savebar"));
-        // The guided mode is off unless an administrator asks for it.
+        // Only the layers in guide_choice.rs bring the guide to a page.
         assert!(!html.contains("guide"), "{html}");
         assert_eq!(
             Editor::new(status()).moment(false),
