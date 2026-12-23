@@ -12,7 +12,11 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 **Upgrading from 1.13.0-rc.2:** back up first, and upgrade all replicas together. The first start raises the Kubidm
-extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going back means restoring the backup.
+extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database. Going back means moving the database file
+aside and restoring the backup into a new one with 1.13.0-rc.2, see
+[Roll back](book/src/runbooks/upgrade_kubidm.md#roll-back). Don't restore over the upgraded file: once a credential
+reset link has been made after the upgrade, 1.13.0-rc.2 can't read it, and `database restore` fails with
+`unknown variant 'KUBIDM_ISSUED'`.
 
 **Behaviour changes operators must know:**
 
@@ -44,6 +48,8 @@ extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going
 - Web UI: when only approved devices may hold a passkey and none is approved yet, the credentials page no longer says
   that nothing can be saved. A password can still be used if the rules allow one
 - Web UI: "Unlock to edit" and "Unlock to save" lead back to the profile, not to the apps
+- `kubidmd scripting healthcheck --help` said that `--verify-tls` disables TLS verification. It enables it
+- The help of `kubidmd approval-policy disable` named a `kubidm` command that does not exist
 
 ### Security
 
@@ -57,7 +63,8 @@ Second Kubidm release candidate, a pre-release: the `1.13` and `latest` image ta
 upstream Kanidm finalises its 1.13 storage series.
 
 **Upgrading from 1.13.0-rc.1:** back up first, and upgrade all replicas together. The first start raises the Kubidm
-extension level from 5 to 7, after which 1.13.0-rc.1 refuses the database: going back means restoring the backup. The
+extension level from 5 to 7, after which 1.13.0-rc.1 refuses the database: going back means moving the database file
+aside and restoring the backup into a new one ([Roll back](book/src/runbooks/upgrade_kubidm.md#roll-back)). The
 [release notes](RELEASE_NOTES.md) list what to check before. To migrate from Kanidm 1.12, see
 [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
 

@@ -48,6 +48,9 @@ make buildx/kubidmd
 # Kanidm drop-in check: start the Kubidm image on a Kanidm 1.12 data volume
 make test/kanidm-image-swap
 
+# Upgrade the previous release to the local server image and go back (needs docker: CI runs it)
+make test/upgrade-from-release
+
 # Spell check
 make codespell
 
@@ -204,6 +207,7 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 3. Update RELEASE_NOTES.md and CHANGELOG.md (Kubidm changes only; upstream history stays upstream)
 4. Build release binaries
 5. Build and push Docker images with version tags
+6. Set `OLD_VERSION` and `OLD_LEVEL` in `scripts/test-upgrade-from-release.sh` to the new release
 
 **Extension level rule.** Within a stable `MAJOR.MINOR` series, a patch release never raises
 `KUBIDM_EXTENSION_TGT_LEVEL` and never adds stored data that an earlier patch release of the series can't read (a fork
@@ -233,6 +237,11 @@ Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python
 (`kanidm-image-swap.yml`: Kanidm 1.12 containers swapped for the Kubidm images, plus the Debian unix package drop-in
 test `scripts/test-unix-drop-in.sh`) and `javascript_lint` (`javascript_lint.yml`: ESLint, Prettier and the guide tests;
 it also gates Renovate automerge of JS tooling).
+
+The "Upgrade from the previous Kubidm release" job of `kanidm-image-swap.yml` (`scripts/test-upgrade-from-release.sh`)
+is not a required check. It upgrades the previous release to the built server image, checks that the previous release
+refuses the result, and goes back as [the upgrade runbook](book/src/runbooks/upgrade_kubidm.md#roll-back) says: change
+both together.
 
 ### Merge policy
 

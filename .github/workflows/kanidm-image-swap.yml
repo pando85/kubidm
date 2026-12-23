@@ -108,6 +108,42 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  upgrade-from-release:
+    # Not in the needs of kanidm-image-swap-required.
+    name: Upgrade from the previous Kubidm release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Download the server image
+        uses: actions/download-artifact@v8
+        with:
+          name: kanidm-image-swap-image-server
+          path: ${{ runner.temp }}/images
+      - name: Load the server image
+        env:
+          IMAGES_DIR: ${{ runner.temp }}/images
+        run: |
+          docker load --input "${IMAGES_DIR}/kubidm-server.tar"
+          rm -rf "${IMAGES_DIR}"
+      - name: Run upgrade test
+        env:
+          NEW_SERVER_IMAGE: kubidm/server:devel
+          ARTIFACT_DIR: ${{ runner.temp }}/upgrade-from-release
+        run: ./scripts/test-upgrade-from-release.sh
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upgrade-from-release-logs
+          path: ${{ runner.temp }}/upgrade-from-release
+          if-no-files-found: warn
+          retention-days: 14
+
   unix-drop-in:
     # Host package swap: an upstream Kanidm unix integration host (/etc/kanidm/unixd,
     # `passwd: kanidm`, pam_kanidm.so) keeps working with the Kubidm Debian packages.

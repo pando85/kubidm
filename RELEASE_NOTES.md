@@ -58,7 +58,8 @@ It does not undo what already happened, so follow the checks described there.
 **Everyone**
 
 - **Back up, and upgrade all replicas together.** After the first start, 1.13.0-rc.1 refuses the database. To go back,
-  restore the backup with the old version. See [our upgrade documentation].
+  move the database file aside and restore the backup into a new one with the old version, see [how to roll back]. See
+  also [our upgrade documentation].
 - **Logs.** The server log and OpenTelemetry traces contained the full address of every request. Older logs may hold
   credential reset links, which work until they expire or are used: limit who can read those logs, and delete the ones
   you don't need. Now the log shows only the names of query parameters, such as `/ui/reset?token=<hidden>`. Adapt tools
@@ -214,6 +215,7 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [migration guide]: https://pando85.github.io/kubidm/master/migrating-from-kanidm.html
 [storage compatibility contract]: https://pando85.github.io/kubidm/master/kanidm-compatibility.html
 [our upgrade documentation]: https://github.com/pando85/kubidm/blob/master/book/src/server_updates.md#general-update-notes
+[how to roll back]: https://github.com/pando85/kubidm/blob/master/book/src/runbooks/upgrade_kubidm.md#roll-back
 [support documentation]: https://github.com/pando85/kubidm/blob/master/book/src/support.md
 [changelog]: https://github.com/pando85/kubidm/blob/master/CHANGELOG.md
 [Branding]: https://pando85.github.io/kubidm/master/customising.html#branding

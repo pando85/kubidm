@@ -51,9 +51,9 @@ Before every upgrade, take a backup with the version that is running, and keep t
 ([step 1 of the upgrade runbook](runbooks/upgrade_kubidm.md#fix)). Take another one right after the upgrade, because a
 server only restores backups of its own version series ([step 6](runbooks/upgrade_kubidm.md#fix)).
 
-Downgrades are not possible. To go back, move the database file aside and restore the backup from before the upgrade with
-the old version, into a new file: see [Roll back](runbooks/upgrade_kubidm.md#roll-back). Restoring over the upgraded
-database file may fail.
+Downgrades are not possible. To go back, move the database file aside and restore the backup from before the upgrade
+with the old version, into a new file: see [Roll back](runbooks/upgrade_kubidm.md#roll-back). Restoring over the
+upgraded database file may fail.
 
 ## Docker Update Procedure
 

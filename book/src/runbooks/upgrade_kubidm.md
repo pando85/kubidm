@@ -49,8 +49,8 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
 
 4. **Start** it (`systemctl start kubidmd`). The startup migrations, including raising the domain level, run in one
    transaction: if they fail nothing is changed and the old version still starts on the database. Allow a long startup
-   for a reindex (startup probe or systemd timeout). Run `kubidmd domain remigrate` only when the server log asks for
-   it (`To repair the built-in access control profiles, run ...`) or a project member does, and never run
+   for a reindex (startup probe or systemd timeout). Run `kubidmd domain remigrate` only when the server log asks for it
+   (`To repair the built-in access control profiles, run ...`) or a project member does, and never run
    `kubidmd domain raise` unless a project member asks you to.
 5. **Check** that it serves: `/readyz` answers 200, and `kubidmd domain show` prints the same `domain_uuid` and a
    `domain_level` equal or higher than before. Then upgrade the next node.
@@ -76,9 +76,9 @@ store data that the old one doesn't know, such as a credential reset link made a
 the database file aside**, and restore into a new one. This works in every case.
 
 The database file is `db_path` of `server.toml`, or `KUBIDM_DB_PATH`. In containers it is usually `/data/kubidm.db`, and
-`/data/kanidm.db` on a volume that came from Kanidm: use that name instead in the commands below. Move the `-wal`,
-`-shm` and `-journal` files beside it along, where they exist. Leave everything else, also the WAL archive directory,
-where it is. Keep the moved files until the old version works.
+`/data/kanidm.db` after a migration from Kanidm: use that name instead in the commands below. Move the `-wal`, `-shm`
+and `-journal` files beside it along, where they exist. Leave everything else, also the WAL archive directory, where it
+is. Keep the moved files until the old version works.
 
 ### Package install
 
@@ -121,10 +121,10 @@ Then create the container again from the old image, with your usual arguments.
 
 ### Kubernetes (Helm chart)
 
-Stop the server, and save this as `rollback.yaml`. Set the old version in both images, and the names of your release: the
-volume claim is `data-<release>-0` (or your `persistence.existingClaim`) and the ConfigMap is `<release>-config` (or your
-`config.existingConfigMap`; leave the ConfigMap and `KUBIDM_CONFIG` out with `config.fromPersistentVolume`). Give the
-`restore` container the same further environment and volumes as the StatefulSet has, such as the backup encryption
+Stop the server, and save this as `rollback.yaml`. Set the old version in both images, and the names of your release:
+the volume claim is `data-<release>-0` (or your `persistence.existingClaim`) and the ConfigMap is `<release>-config` (or
+your `config.existingConfigMap`; leave the ConfigMap and `KUBIDM_CONFIG` out with `config.fromPersistentVolume`). Give
+the `restore` container the same further environment and volumes as the StatefulSet has, such as the backup encryption
 passphrase.
 
 ```bash
@@ -148,12 +148,12 @@ spec:
       command: ["sh", "-c"]
       args:
         - |
-          set -e
-          cd /data
-          mkdir upgraded
-          for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
-              if [ -e "$file" ]; then mv "$file" upgraded/; fi
-          done
+            set -e
+            cd /data
+            mkdir upgraded
+            for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
+                if [ -e "$file" ]; then mv "$file" upgraded/; fi
+            done
       volumeMounts:
         - { name: data, mountPath: /data }
   containers:
