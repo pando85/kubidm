@@ -23,4 +23,7 @@ applies to the newly created T1.1 identity.
 - [Brand usage guide](brand/README.md)
 - [Brand tokens](brand-tokens.json)
 
-The mascot artwork and guide assets in `server/core/static/img/guide/` are unchanged.
+The mascot artwork and guide assets in `server/core/static/img/guide/` are unchanged. `README.md` shows one of them from
+there, and `book/src/images/` has exact copies of `crab-idle.webp` and `crab-success.webp`, because the book can only
+use its own files. What this file and the [brand guide](brand/README.md) say about the mascot applies to the copies too.
+Do not show them wider than 277 px: there are no larger originals.

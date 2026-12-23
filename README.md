@@ -47,6 +47,8 @@ and all the way to the largest enterprise needs.
 
 If you want to host your own authentication service, then Kubidm is for you!
 
+<img src="server/core/static/img/guide/crab-idle.webp" alt="The Kubidm mascot, an orange crab with a green sash and a keyhole badge" width="180">
+
 ## Features at a glance
 
 How Kubidm compares with upstream Kanidm 1.12, the project it is forked from.
