@@ -24,8 +24,8 @@ kubidmd maintenance -o json status -c /etc/kubidm/server.toml
 ```
 
 The `kubidmd maintenance` commands talk to the admin socket (`adminbindpath` of the configuration): run them on the
-node, as root or as the server user. The state casing differs between endpoints: `/maintenance` prints `fenced`,
-`/readyz` prints `Fenced` (known issue).
+node, as root or as the server user. Read the state from `/maintenance`: the message of `/readyz` is for people, and
+writes the state in another casing (`Fenced`, not `fenced`).
 
 | State         | Meaning                                                              |
 | ------------- | -------------------------------------------------------------------- |
