@@ -115,7 +115,7 @@ export class Director {
     /**
      * A shuffled bag: everything that fits comes once before anything comes again, and nothing comes
      * twice in a row, also when a new bag starts. What has no room stays in the bag for later. If only
-     * one thing has room it does repeat: better than covering something.
+     * one thing has room it does repeat.
      */
     draw(name, all, fits = () => true) {
         const { bags, last } = this.memory;
@@ -156,7 +156,7 @@ export class Director {
      * `calls`: how many short calls there are.
      */
     choose({ tip, why, task = false, cheer = false, calls = 0 }, fits) {
-        // When it is serious it is always the same: the first of these that has room, and it only fades in.
+        // Always the same when it is serious: the first of these that has room.
         if (why === "warning") {
             const entrance = ["peek", "pop"].find((name) => fits(name, ENTRANCES[name][0]));
             return entrance

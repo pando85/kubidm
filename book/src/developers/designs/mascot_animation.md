@@ -58,9 +58,11 @@ The situation chooses the entrance. If there is no free place for it, the next o
 
 - On a wide screen the bubble is at most 200 px from what it explains. The crab uses the upper edge of the card, never
   the edge of the window.
-- On a phone it is a sheet at the bottom, at most a third of the screen.
-- It never covers what the message is about, the field in use or a main button. If there is no such place, it only shows
-  the title.
+- On a phone it is a sheet at the bottom, at most a third of the screen. The crab stands on a free part of its upper
+  edge, where it covers no text and nothing that can be used. If there is none, it sits inside the sheet, beside the
+  buttons.
+- It never covers what the message is about, the field in use or a main button, and on a wide screen no other field
+  either. If there is no such place, it only shows the title.
 - It never comes while somebody types, or while a field with text has the focus. There is one message at a time.
 - It never takes the focus by itself. A screen reader hears the message once. Escape sends the crab away.
 - Every movement ends, and only `transform` and `opacity` change.

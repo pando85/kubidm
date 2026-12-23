@@ -149,12 +149,36 @@ function measure() {
             keep.push({ name: element.textContent.trim(), left, top, right, bottom });
         }
     }
+    const ours = ".crab-mate, .crab-rest, .visually-hidden";
+    const isSheet = Boolean(one?.classList.contains("is-sheet"));
+    // On a wide screen the other fields stay free too.
+    const fields = "main :is(input:not([type=checkbox], [type=radio], [type=hidden]), textarea, select)";
+    for (const element of isSheet ? [] : document.querySelectorAll(fields)) {
+        if (isShown(element)) keep.push({ name: element.id, ...plain(element) });
+    }
+    // All that can be read or used on the page.
+    const page = [...document.querySelectorAll("a, button, input, select, textarea, summary, main svg, main img")]
+        .filter((element) => !element.closest(ours) && isShown(element))
+        .map((element) => ({ name: element.id || element.textContent.trim() || element.tagName, ...plain(element) }));
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+        const { data, parentElement } = texts.currentNode;
+        if (!data.trim() || parentElement.closest(ours)) continue;
+        const words = document.createRange();
+        words.selectNodeContents(texts.currentNode);
+        for (const { left, top, right, bottom } of words.getClientRects()) {
+            page.push({ name: data.trim(), left, top, right, bottom });
+        }
+    }
     const thing = first(tip?.dataset.crabNear) ?? target;
     return {
         path: [...document.querySelectorAll(".breadcrumb-item")].filter(isShown).map(plain),
         entrance: one?.dataset.entrance,
         act: one?.dataset.act,
-        isSheet: Boolean(one?.classList.contains("is-sheet")),
+        isSheet,
+        isInside: Boolean(one?.classList.contains("is-inside")),
+        page,
+        own: one ? [...one.querySelectorAll("button")].filter(isShown).map(plain) : [],
         bubble: one && plain(one.querySelector(".crab-bubble")),
         crab: one && plain(one.querySelector(".crab-stand")),
         seat: resting && plain(resting.querySelector(".crab-seat")),
@@ -203,6 +227,12 @@ export async function rules(page, where) {
     if (now.bubble && now.isSheet) {
         const share = (now.bubble.bottom - Math.min(now.bubble.top, now.crab.top)) / now.height;
         is(share, "a third of the screen").toBeLessThanOrEqual(1 / 3 + 0.01);
+        if (now.isInside) {
+            is(now.own.filter((other) => across(now.crab, other)).length, "it is on no button of the sheet").toBe(0);
+        } else {
+            const covered = now.page.filter((other) => across(parts.crab, other)).map((other) => other.name);
+            is(covered, "on a phone the crab covers nothing of the page").toEqual([]);
+        }
     }
     if (now.bubble && !now.isSheet && now.thing) {
         is(distance(now.bubble, now.thing), "it is at what it explains").toBeLessThanOrEqual(NEAR);

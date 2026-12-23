@@ -411,8 +411,7 @@
   }
 }
 
-/* On a phone every entrance uses a small sheet at the bottom, never more than a third of the screen. The crab stands on
-   its upper edge, holds on to it, or walks along it. */
+/* On a phone: a sheet at the bottom, never more than a third of the screen, with the crab on its upper edge. */
 .crab-mate.is-sheet {
   --w: 88px;
   left: 8px;
@@ -441,6 +440,15 @@
 }
 .crab-mate.is-sheet:is(.is-tight, .is-small) {
   --w: 68px;
+}
+/* nothing is free along the edge: it sits inside, beside the buttons */
+.crab-mate.is-sheet.is-inside {
+  --w: clamp(48px, 18vw - 9px, 68px);
+}
+.crab-mate.is-sheet.is-inside .crab-stand {
+  right: 8px;
+  bottom: 3px;
+  z-index: 1;
 }
 .crab-mate.is-sheet.is-tight .crab-bubble p {
   font-size: var(--k-t2);
