@@ -6,7 +6,7 @@ use crate::{
     prelude::*,
     schema::SchemaAttribute,
     utils::trigraph_iter,
-    value::{CredUpdateSessionPerms, CredentialType, IntentTokenState},
+    value::{CredUpdateSessionPerms, CredentialType, IntentTokenIssuer, IntentTokenState},
     valueset::{DbValueSetV2, ScimResolveStatus, ValueSet, ValueSetResolveStatus, ValueSetScimPut},
 };
 use kubidm_proto::scim_v1::{
@@ -226,6 +226,21 @@ impl ValueSetIntentToken {
         let map = data
             .into_iter()
             .map(|(s, dits)| {
+                // Kubidm: who made the link is stored around the upstream state.
+                let (dits, issuer) = match dits {
+                    DbValueIntentTokenStateV1::Issued {
+                        by,
+                        verified_ago,
+                        state,
+                    } => (
+                        *state,
+                        Some(IntentTokenIssuer {
+                            uuid: by,
+                            verified_ago,
+                        }),
+                    ),
+                    state => (state, None),
+                };
                 let ts = match dits {
                     DbValueIntentTokenStateV1::Valid {
                         max_ttl,
@@ -237,6 +252,7 @@ impl ValueSetIntentToken {
                         sshpubkey_can_edit,
                     } => IntentTokenState::Valid {
                         max_ttl,
+                        issuer,
                         perms: CredUpdateSessionPerms {
                             ext_cred_portal_can_view,
                             primary_can_edit,
@@ -258,6 +274,7 @@ impl ValueSetIntentToken {
                         sshpubkey_can_edit,
                     } => IntentTokenState::InProgress {
                         max_ttl,
+                        issuer,
                         session_id,
                         session_ttl,
                         perms: CredUpdateSessionPerms {
@@ -272,10 +289,14 @@ impl ValueSetIntentToken {
                     DbValueIntentTokenStateV1::Consumed { max_ttl } => {
                         IntentTokenState::Consumed { max_ttl }
                     }
+                    DbValueIntentTokenStateV1::Issued { .. } => {
+                        error!("A credential reset link has more than one issuer");
+                        return Err(OperationError::InvalidValueState);
+                    }
                 };
-                (s, ts)
+                Ok((s, ts))
             })
-            .collect();
+            .collect::<Result<_, OperationError>>()?;
         Ok(Box::new(ValueSetIntentToken { map }))
     }
 
@@ -401,58 +422,74 @@ impl ValueSetT for ValueSetIntentToken {
             self.map
                 .iter()
                 .map(|(u, s)| {
-                    (
-                        u.clone(),
-                        match s {
-                            IntentTokenState::Valid {
-                                max_ttl,
-                                perms:
-                                    CredUpdateSessionPerms {
-                                        ext_cred_portal_can_view,
-                                        primary_can_edit,
-                                        passkeys_can_edit,
-                                        attested_passkeys_can_edit,
-                                        unixcred_can_edit,
-                                        sshpubkey_can_edit,
-                                    },
-                            } => DbValueIntentTokenStateV1::Valid {
-                                max_ttl: *max_ttl,
-                                ext_cred_portal_can_view: *ext_cred_portal_can_view,
-                                primary_can_edit: *primary_can_edit,
-                                passkeys_can_edit: *passkeys_can_edit,
-                                attested_passkeys_can_edit: *attested_passkeys_can_edit,
-                                unixcred_can_edit: *unixcred_can_edit,
-                                sshpubkey_can_edit: *sshpubkey_can_edit,
-                            },
-                            IntentTokenState::InProgress {
-                                max_ttl,
-                                session_id,
-                                session_ttl,
-                                perms:
-                                    CredUpdateSessionPerms {
-                                        ext_cred_portal_can_view,
-                                        primary_can_edit,
-                                        passkeys_can_edit,
-                                        attested_passkeys_can_edit,
-                                        unixcred_can_edit,
-                                        sshpubkey_can_edit,
-                                    },
-                            } => DbValueIntentTokenStateV1::InProgress {
-                                max_ttl: *max_ttl,
-                                session_id: *session_id,
-                                session_ttl: *session_ttl,
-                                ext_cred_portal_can_view: *ext_cred_portal_can_view,
-                                primary_can_edit: *primary_can_edit,
-                                passkeys_can_edit: *passkeys_can_edit,
-                                attested_passkeys_can_edit: *attested_passkeys_can_edit,
-                                unixcred_can_edit: *unixcred_can_edit,
-                                sshpubkey_can_edit: *sshpubkey_can_edit,
-                            },
-                            IntentTokenState::Consumed { max_ttl } => {
-                                DbValueIntentTokenStateV1::Consumed { max_ttl: *max_ttl }
-                            }
+                    let state = match s {
+                        IntentTokenState::Valid {
+                            max_ttl,
+                            issuer: _,
+                            perms:
+                                CredUpdateSessionPerms {
+                                    ext_cred_portal_can_view,
+                                    primary_can_edit,
+                                    passkeys_can_edit,
+                                    attested_passkeys_can_edit,
+                                    unixcred_can_edit,
+                                    sshpubkey_can_edit,
+                                },
+                        } => DbValueIntentTokenStateV1::Valid {
+                            max_ttl: *max_ttl,
+                            ext_cred_portal_can_view: *ext_cred_portal_can_view,
+                            primary_can_edit: *primary_can_edit,
+                            passkeys_can_edit: *passkeys_can_edit,
+                            attested_passkeys_can_edit: *attested_passkeys_can_edit,
+                            unixcred_can_edit: *unixcred_can_edit,
+                            sshpubkey_can_edit: *sshpubkey_can_edit,
                         },
-                    )
+                        IntentTokenState::InProgress {
+                            max_ttl,
+                            issuer: _,
+                            session_id,
+                            session_ttl,
+                            perms:
+                                CredUpdateSessionPerms {
+                                    ext_cred_portal_can_view,
+                                    primary_can_edit,
+                                    passkeys_can_edit,
+                                    attested_passkeys_can_edit,
+                                    unixcred_can_edit,
+                                    sshpubkey_can_edit,
+                                },
+                        } => DbValueIntentTokenStateV1::InProgress {
+                            max_ttl: *max_ttl,
+                            session_id: *session_id,
+                            session_ttl: *session_ttl,
+                            ext_cred_portal_can_view: *ext_cred_portal_can_view,
+                            primary_can_edit: *primary_can_edit,
+                            passkeys_can_edit: *passkeys_can_edit,
+                            attested_passkeys_can_edit: *attested_passkeys_can_edit,
+                            unixcred_can_edit: *unixcred_can_edit,
+                            sshpubkey_can_edit: *sshpubkey_can_edit,
+                        },
+                        IntentTokenState::Consumed { max_ttl } => {
+                            DbValueIntentTokenStateV1::Consumed { max_ttl: *max_ttl }
+                        }
+                    };
+                    // Kubidm: without an issuer, this writes what upstream does.
+                    let state = match s {
+                        IntentTokenState::Valid {
+                            issuer: Some(issuer),
+                            ..
+                        }
+                        | IntentTokenState::InProgress {
+                            issuer: Some(issuer),
+                            ..
+                        } => DbValueIntentTokenStateV1::Issued {
+                            by: issuer.uuid,
+                            verified_ago: issuer.verified_ago,
+                            state: Box::new(state),
+                        },
+                        _ => state,
+                    };
+                    (u.clone(), state)
                 })
                 .collect(),
         )
@@ -1164,8 +1201,116 @@ impl ValueSetT for ValueSetWebauthnAttestationCaList {
 #[cfg(test)]
 mod tests {
     use super::{CredentialType, IntentTokenState, ValueSetCredentialType, ValueSetIntentToken};
-    use crate::prelude::ValueSet;
+    use crate::be::dbvalue::{DbValueIntentTokenStateV1, DbValueSetV2};
+    use crate::prelude::{OperationError, Uuid, ValueSet, UUID_IDM_ADMIN};
+    use crate::value::{CredUpdateSessionPerms, IntentTokenIssuer};
+    use std::collections::BTreeMap;
     use std::time::Duration;
+
+    const PERMS: CredUpdateSessionPerms = CredUpdateSessionPerms {
+        ext_cred_portal_can_view: false,
+        primary_can_edit: true,
+        passkeys_can_edit: true,
+        attested_passkeys_can_edit: false,
+        unixcred_can_edit: false,
+        sshpubkey_can_edit: true,
+    };
+
+    fn stored(state: IntentTokenState) -> serde_json::Value {
+        let vs: ValueSet = ValueSetIntentToken::new("link".to_string(), state);
+        let DbValueSetV2::IntentToken(tokens) = vs.to_db_valueset_v2() else {
+            panic!("Wrong type");
+        };
+        serde_json::to_value(tokens).expect("Failed to serialise")
+    }
+
+    fn load(
+        tokens: serde_json::Value,
+    ) -> Result<BTreeMap<String, IntentTokenState>, OperationError> {
+        let tokens: Vec<(String, DbValueIntentTokenStateV1)> =
+            serde_json::from_value(tokens).expect("Failed to deserialise");
+        ValueSetIntentToken::from_dbvs2(tokens)
+            .map(|vs| vs.as_intenttoken_map().expect("Wrong type").clone())
+    }
+
+    /// Kubidm: a link keeps its issuer in the database, around what upstream stores. One without
+    /// an issuer is stored as upstream does.
+    #[test]
+    fn test_intent_token_issuer_storage() {
+        let max_ttl = Duration::from_secs(300);
+        let session_id = Uuid::new_v4();
+        let session_ttl = Duration::from_secs(200);
+
+        for (issuer, tag) in [
+            (None, None),
+            (
+                Some(IntentTokenIssuer {
+                    uuid: UUID_IDM_ADMIN,
+                    verified_ago: Some(Duration::from_secs(7)),
+                }),
+                Some("KUBIDM_ISSUED"),
+            ),
+            (
+                Some(IntentTokenIssuer {
+                    uuid: UUID_IDM_ADMIN,
+                    verified_ago: None,
+                }),
+                Some("KUBIDM_ISSUED"),
+            ),
+        ] {
+            for (state, upstream_tag) in [
+                (
+                    IntentTokenState::Valid {
+                        max_ttl,
+                        perms: PERMS,
+                        issuer,
+                    },
+                    "v",
+                ),
+                (
+                    IntentTokenState::InProgress {
+                        max_ttl,
+                        perms: PERMS,
+                        issuer,
+                        session_id,
+                        session_ttl,
+                    },
+                    "p",
+                ),
+            ] {
+                let json = stored(state.clone());
+                let value = &json[0][1];
+                let upstream = match tag {
+                    Some(tag) => &value[tag]["state"],
+                    None => value,
+                };
+                assert!(upstream[upstream_tag].is_object(), "{json}");
+                assert_eq!(
+                    load(json),
+                    Ok(BTreeMap::from([("link".to_string(), state)]))
+                );
+            }
+        }
+
+        // Used: nobody asks for its issuer any more.
+        let json = stored(IntentTokenState::Consumed { max_ttl });
+        assert!(json[0][1]["c"].is_object(), "{json}");
+    }
+
+    #[test]
+    fn test_intent_token_two_issuers_refused() {
+        let issued = |state: serde_json::Value| {
+            serde_json::json!({
+                "KUBIDM_ISSUED": { "by": UUID_IDM_ADMIN, "verified_ago": null, "state": state }
+            })
+        };
+        let consumed = serde_json::json!({ "c": { "max_ttl": { "secs": 1, "nanos": 0 } } });
+        assert!(load(serde_json::json!([["link", issued(consumed.clone())]])).is_ok());
+        assert_eq!(
+            load(serde_json::json!([["link", issued(issued(consumed))]])),
+            Err(OperationError::InvalidValueState)
+        );
+    }
 
     #[test]
     fn test_scim_intent_token() {

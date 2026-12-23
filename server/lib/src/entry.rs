@@ -35,6 +35,7 @@ use crate::{
     idm::ldap::ldap_vattr_map,
     modify::{Modify, ModifyInvalid, ModifyList, ModifyValid},
     prelude::*,
+    redact::{Loggable, LoggableAttrs},
     repl::{
         cid::Cid,
         entry::EntryChangeState,
@@ -295,7 +296,8 @@ where
         f.debug_struct("Entry<EntrySealed, _>")
             .field("state", &self.state)
             .field("valid", &self.valid)
-            .field("attrs", &self.attrs)
+            // Kubidm: without the secrets.
+            .field("attrs", &LoggableAttrs(&self.attrs))
             .finish()
     }
 }
@@ -376,15 +378,15 @@ impl Entry<EntryInit, EntryNew> {
             .iter()
             .filter(|(_, v)| !v.is_empty())
             .map(|(k, v)| {
-                trace!(?k, ?v, "attribute");
                 let attr_nk = Attribute::from(k.as_str());
+                trace!(?k, v = ?Loggable(&attr_nk, v), "attribute");
                 // TODO: Make this look up the syntax, then use that
                 // to guide the Valueset.
 
                 let nv = valueset::from_result_value_iter(
                     v.iter().map(|vr| qs.clone_value(&attr_nk, vr)),
                 );
-                trace!(?nv, "new valueset transform");
+                trace!(nv = ?Loggable(&attr_nk, &nv), "new valueset transform");
                 match nv {
                     Ok(nvi) => Ok((attr_nk, nvi)),
                     Err(e) => Err(e),

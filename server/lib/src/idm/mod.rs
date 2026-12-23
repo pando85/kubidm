@@ -12,6 +12,7 @@ pub mod approval;
 pub mod audit;
 pub mod authentication;
 pub(crate) mod authsession;
+pub(crate) mod credupdate_issuer;
 pub mod credupdatesession;
 pub mod delayed;
 pub mod event;

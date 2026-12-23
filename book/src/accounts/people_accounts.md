@@ -19,7 +19,9 @@ In the web interface, **Admin > People** lists the people that you may see and h
 members of `idm_ui_enable_experimental_features`. To change something there, you confirm that it is you first. The new
 person has no way to sign in yet: use **Create reset link** on their page and send them the link. It works once, for 1
 hour. The page shows it only once, and anyone who has it can take over the account, so send it in a way that only this
-person can read. Members of `idm_people_admins` and `idm_service_desk` can create these links. This command does the
+person can read. Members of `idm_people_admins` and `idm_service_desk` can create these links. A link stops working if
+you may no longer reset this person, see
+[Resetting Credentials](authentication_and_credentials.md#resetting-person-account-credentials). This command does the
 same:
 
 ```bash

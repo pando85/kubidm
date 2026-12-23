@@ -28,6 +28,7 @@ use crate::{
         Plugins,
     },
     prelude::*,
+    redact::Loggable,
     repl::{cid::Cid, proto::ReplRuvRange, ruv::ReplicationUpdateVectorTransaction},
     schema::{
         Schema, SchemaAttribute, SchemaClass, SchemaReadTransaction, SchemaTransaction,
@@ -84,6 +85,8 @@ pub mod scim;
 pub mod scim_provisioning;
 // Kubidm: administration of time-bounded group memberships.
 pub mod time_bounded;
+// Kubidm: whether a person wants the guide of the web interface.
+pub mod ui_guide;
 pub(crate) mod utils;
 
 const RESOLVE_FILTER_CACHE_MAX: usize = 256;
@@ -1315,7 +1318,7 @@ pub(crate) mod sealed {
                 return Err(OperationError::InvalidAttributeName(attr.to_string()));
             };
 
-            debug!(schema_syntax = ?schema_a.syntax, ?value);
+            debug!(schema_syntax = ?schema_a.syntax, value = ?Loggable(attr, value));
 
             match schema_a.syntax {
                 SyntaxType::Utf8String => {

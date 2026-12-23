@@ -11,6 +11,31 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+**Upgrading from 1.13.0-rc.2:** back up first, and upgrade all replicas together. The first start raises the Kubidm
+extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going back means restoring the backup.
+
+**Behaviour changes operators must know:**
+
+- Credential reset links: a link works only while whoever made it may still reset that account. This is checked when the
+  link is opened and when the changes are saved. So a link stops working when its issuer loses the right (also when
+  their temporary access ends), expires or is deleted, and when the account becomes high privilege and the issuer may
+  not reset such accounts
+  - **Make links with a permanent role, or use them before your temporary access ends**
+  - A service account can replace its API token: its links depend on its own rights, not on the token
+  - Links from before the upgrade keep working, unless the account is high privilege. **Make a new link for those**
+  - The page only says that the link no longer works and to ask for a new one (`CU0011IntentTokenRefused`, HTTP 403).
+    The server log has the reason
+
+### Added
+
+- People can store on their account that they don't want the guide of the web interface (`ui_guide_hidden`). The web
+  interface doesn't use it yet
+
+### Security
+
+- With the log level `trace`, the lines about creating and changing entries no longer show secrets such as passwords and
+  client secrets. Their attribute names stay
+
 ## [v1.13.0-rc.2] - 2026-12-23
 
 Second Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

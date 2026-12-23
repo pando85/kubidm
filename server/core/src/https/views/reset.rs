@@ -57,6 +57,8 @@ pub use sshkey_attest::proto::PublicKey as SshPublicKey;
 struct ResetCredFormView {
     domain_info: DomainInfoRead,
     wrong_code: bool,
+    /// The link worked before, and does not now: whoever made it could not make it any more.
+    ended: bool,
 }
 
 impl ResetCredFormView {
@@ -302,6 +304,55 @@ async fn end_session_response(
     Ok((jar, account::go_to(is_htmx, &redirect_location)).into_response())
 }
 
+/// Whoever made the link could not make it any more. Says no more than that it no longer works,
+/// and has the form for the code of a new one. The session ends, or it would come back instead.
+fn link_ended_response(
+    state: &ServerState,
+    jar: CookieJar,
+    domain_info: DomainInfoRead,
+) -> Response {
+    let jar = cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, state);
+    (
+        jar,
+        HxPushUrl(Urls::CredReset.to_string()),
+        HxRetarget("body".to_string()),
+        HxReswap(SwapOption::OuterHtml),
+        ResetCredFormView {
+            domain_info,
+            wrong_code: true,
+            ended: true,
+        },
+    )
+        .into_response()
+}
+
+/// Save the changes of the session and end it.
+async fn commit_session(
+    state: ServerState,
+    kopid: KOpId,
+    client_auth_info: ClientAuthInfo,
+    domain_info: DomainInfoRead,
+    jar: CookieJar,
+    cu_session_token: CUSessionToken,
+) -> axum::response::Result<Response> {
+    match state
+        .qe_w_ref
+        .handle_idmcredentialupdatecommit(cu_session_token, kopid.eventid)
+        .await
+    {
+        Ok(()) => {}
+        Err(OperationError::CU0011IntentTokenRefused) => {
+            return Ok(link_ended_response(&state, jar, domain_info));
+        }
+        Err(op_err) => return Err(HtmxError::new(&kopid, op_err, domain_info).into()),
+    }
+
+    // No longer need the cookie jar.
+    let jar = cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, &state);
+
+    end_session_response(state, kopid, client_auth_info, jar, true, true).await
+}
+
 pub(crate) async fn commit(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
@@ -312,16 +363,15 @@ pub(crate) async fn commit(
 ) -> axum::response::Result<Response> {
     let cu_session_token: CUSessionToken = get_cu_session(&jar).await?;
 
-    state
-        .qe_w_ref
-        .handle_idmcredentialupdatecommit(cu_session_token, kopid.eventid)
-        .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info))
-        .await?;
-
-    // No longer need the cookie jar.
-    let jar = cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, &state);
-
-    end_session_response(state, kopid, client_auth_info, jar, true, true).await
+    commit_session(
+        state,
+        kopid,
+        client_auth_info,
+        domain_info,
+        jar,
+        cu_session_token,
+    )
+    .await
 }
 
 pub(crate) async fn cancel_cred_update(
@@ -506,17 +556,15 @@ pub(crate) async fn finish_passkey(
 
             // Auto-commit for first credential or passkey if conditions are met
             if cu_status.should_auto_commit_first_cred || cu_status.should_auto_commit_passkey {
-                // Commit the changes
-                state
-                    .qe_w_ref
-                    .handle_idmcredentialupdatecommit(cu_session_token, kopid.eventid)
-                    .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))
-                    .await?;
-
-                // No longer need the cookie jar.
-                let jar = cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, &state);
-
-                return end_session_response(state, kopid, client_auth_info, jar, true, true).await;
+                return commit_session(
+                    state,
+                    kopid,
+                    client_auth_info,
+                    domain_info,
+                    jar,
+                    cu_session_token,
+                )
+                .await;
             }
 
             Ok(get_cu_partial_response(cu_status))
@@ -776,18 +824,15 @@ pub(crate) async fn view_new_pwd(
             Ok(cu_status) => {
                 // Auto-commit for first credential if conditions are met
                 if cu_status.should_auto_commit_first_cred {
-                    // Commit the changes
-                    state
-                        .qe_w_ref
-                        .handle_idmcredentialupdatecommit(cu_session_token, kopid.eventid)
-                        .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))
-                        .await?;
-
-                    // No longer need the cookie jar.
-                    let jar = cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, &state);
-
-                    return end_session_response(state, kopid, client_auth_info, jar, true, true)
-                        .await;
+                    return commit_session(
+                        state,
+                        kopid,
+                        client_auth_info,
+                        domain_info,
+                        jar,
+                        cu_session_token,
+                    )
+                    .await;
                 }
                 return Ok(get_cu_partial_response(cu_status));
             }
@@ -1199,9 +1244,13 @@ pub(crate) async fn view_reset_get(
                     ResetCredFormView {
                         domain_info,
                         wrong_code: true,
+                        ended: false,
                     },
                 )
                     .into_response())
+            }
+            Err(OperationError::CU0011IntentTokenRefused) => {
+                Ok(link_ended_response(&state, jar, domain_info))
             }
             Err(op_err) => Err(ErrorResponse::from(
                 HtmxError::new(&kopid, op_err, domain_info).into_response(),
@@ -1214,6 +1263,7 @@ pub(crate) async fn view_reset_get(
             ResetCredFormView {
                 domain_info,
                 wrong_code: false,
+                ended: false,
             },
         )
             .into_response())

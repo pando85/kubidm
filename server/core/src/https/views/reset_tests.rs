@@ -151,6 +151,7 @@ fn reset_code_form_works_without_scripts() {
         let html = render(&ResetCredFormView {
             domain_info: domain_info(),
             wrong_code,
+            ended: false,
         });
         assert!(html.contains(r#"<form action="/ui/reset" method="get">"#));
         let field = element(&html, "token");
@@ -164,6 +165,21 @@ fn reset_code_form_works_without_scripts() {
         assert_eq!(html.matches("<h1").count(), 1);
         assert_eq!(html.matches("k-brand-name").count(), 1);
     }
+}
+
+/// The holder of the link learns that they need a new one, not why.
+#[test]
+fn reset_link_that_ended_asks_for_a_new_one() {
+    let html = render(&ResetCredFormView {
+        domain_info: domain_info(),
+        wrong_code: true,
+        ended: true,
+    });
+    assert!(html.contains("This link no longer works. Ask for a new one."));
+    assert!(!html.contains("It may be wrong"));
+    assert!(!html.contains("can take a few minutes"));
+    assert!(element(&html, "token").contains(r#"aria-invalid="true""#));
+    assert!(html.contains(r#"<form action="/ui/reset" method="get">"#));
 }
 
 #[test]

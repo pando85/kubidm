@@ -1,5 +1,5 @@
 {
-  "level": 7,
+  "level": 8,
   "fork": [
     "attribute access_review_config Utf8String single",
     "attribute access_review_lead Uuid single",
@@ -76,6 +76,7 @@
     "attribute sign_in_policy_source_cidr Utf8StringInsensitiveN multi",
     "attribute sign_in_policy_time_window Utf8StringInsensitiveN multi",
     "attribute time_bounded_member TimeBoundedMember multi",
+    "attribute ui_guide_hidden Boolean single",
     "class access_control_receiver_delegated",
     "class access_control_receiver_delegated excludes access_control_receiver_entry_manager",
     "class access_control_receiver_delegated excludes access_control_receiver_group",
@@ -203,6 +204,7 @@
     "upstream class access_control_profile may acp_require_reauth",
     "upstream class access_control_profile may acp_time_restriction_end",
     "upstream class access_control_profile may acp_time_restriction_start",
+    "upstream class person may ui_guide_hidden",
     "value AccessReviewAction::Keep",
     "value AccessReviewAction::Remove",
     "value AccessReviewBlocker::BuiltIn",
@@ -252,6 +254,7 @@
     "value ApprovalRequestState::Expired",
     "value ApprovalRequestState::Pending",
     "value ApprovalRequestState::Rejected",
+    "value DbValueIntentTokenStateV1::Issued KUBIDM_ISSUED",
     "value DbValueSetV2::TimeBoundedMember KUBIDM_TB"
   ],
   "upstream": [

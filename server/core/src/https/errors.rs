@@ -118,6 +118,9 @@ impl IntoResponse for WebError {
                         (StatusCode::FORBIDDEN, None)
                     }
 
+                    // Kubidm: whoever made the credential reset link could not make it now.
+                    OperationError::CU0011IntentTokenRefused => (StatusCode::FORBIDDEN, None),
+
                     OperationError::NoMatchingEntries => (StatusCode::NOT_FOUND, None),
                     OperationError::PasswordQuality(_)
                     | OperationError::EmptyRequest
@@ -237,6 +240,15 @@ mod tests {
         let err = WebError::OperationError(OperationError::AP0002ApprovalRequired);
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[test]
+    fn test_reset_link_refused_error_response() {
+        use super::*;
+        use axum::response::IntoResponse;
+
+        let err = WebError::OperationError(OperationError::CU0011IntentTokenRefused);
+        assert_eq!(err.into_response().status(), StatusCode::FORBIDDEN);
     }
 
     #[test]

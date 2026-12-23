@@ -36,6 +36,7 @@ use crate::{
     be::{IdxKey, IdxKeyRef, IdxKeyToRef, IdxMeta, IdxSlope},
     idm::ldap::ldap_attr_filter_map,
     prelude::*,
+    redact::Loggable,
     schema::SchemaTransaction,
     value::{IndexType, PartialValue},
 };
@@ -166,22 +167,22 @@ impl fmt::Debug for FilterComp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             FilterComp::Eq(attr, pv) => {
-                write!(f, "{attr} eq {pv:?}")
+                write!(f, "{attr} eq {:?}", Loggable(attr, pv))
             }
             FilterComp::Cnt(attr, pv) => {
-                write!(f, "{attr} cnt {pv:?}")
+                write!(f, "{attr} cnt {:?}", Loggable(attr, pv))
             }
             FilterComp::Stw(attr, pv) => {
-                write!(f, "{attr} stw {pv:?}")
+                write!(f, "{attr} stw {:?}", Loggable(attr, pv))
             }
             FilterComp::Enw(attr, pv) => {
-                write!(f, "{attr} enw {pv:?}")
+                write!(f, "{attr} enw {:?}", Loggable(attr, pv))
             }
             FilterComp::Pres(attr) => {
                 write!(f, "{attr} pres")
             }
             FilterComp::LessThan(attr, pv) => {
-                write!(f, "{attr} lt {pv:?}")
+                write!(f, "{attr} lt {:?}", Loggable(attr, pv))
             }
             FilterComp::And(list) => {
                 write!(f, "(")?;
@@ -262,7 +263,7 @@ impl fmt::Debug for FilterResolved {
                     "(s{} {} eq {:?})",
                     idx.unwrap_or(NonZeroU8::MAX),
                     attr,
-                    pv
+                    Loggable(attr, pv)
                 )
             }
             FilterResolved::Cnt(attr, pv, idx) => {
@@ -271,7 +272,7 @@ impl fmt::Debug for FilterResolved {
                     "(s{} {} cnt {:?})",
                     idx.unwrap_or(NonZeroU8::MAX),
                     attr,
-                    pv
+                    Loggable(attr, pv)
                 )
             }
             FilterResolved::Stw(attr, pv, idx) => {
@@ -280,7 +281,7 @@ impl fmt::Debug for FilterResolved {
                     "(s{} {} stw {:?})",
                     idx.unwrap_or(NonZeroU8::MAX),
                     attr,
-                    pv
+                    Loggable(attr, pv)
                 )
             }
             FilterResolved::Enw(attr, pv, idx) => {
@@ -289,7 +290,7 @@ impl fmt::Debug for FilterResolved {
                     "(s{} {} enw {:?})",
                     idx.unwrap_or(NonZeroU8::MAX),
                     attr,
-                    pv
+                    Loggable(attr, pv)
                 )
             }
             FilterResolved::Pres(attr, idx) => {
@@ -301,7 +302,7 @@ impl fmt::Debug for FilterResolved {
                     "(s{} {} lt {:?})",
                     idx.unwrap_or(NonZeroU8::MAX),
                     attr,
-                    pv
+                    Loggable(attr, pv)
                 )
             }
             FilterResolved::And(list, idx) => {
