@@ -149,7 +149,7 @@ sink's data accordingly.
 | `ldap.bind`                   | A non anonymous LDAP bind succeeded or failed                                                                                             |
 | `radius.auth`                 | The RADIUS module read the RADIUS credential of an account, or was refused it                                                             |
 | `access.denied`               | Access control refused a create, modify or delete. `details.action`                                                                       |
-| `policy.decision`             | A sign-in policy decided on an authentication                                                                                             |
+| `policy.decision`             | A sign-in policy denied a sign-in or a token request. `details.policy`, `reason` = the unmet requirements                                 |
 | `approval.action`             | An approval policy or request changed. `details.action`, `details.policy`                                                                 |
 | `access_review.action`        | An [access review](access_control/access_reviews.md) was defined, decided on or closed. `details.action`, `policy` (its name)             |
 | `delegation.granted`          | A delegated administration grant was created                                                                                              |

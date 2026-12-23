@@ -1,52 +1,98 @@
 # Mascot animation
 
-- **Status:** Deferred until the [guide](../../guided_web_ui.md) has shipped with still pictures
-- **Decision:** the parts of the crab in SVG, moved by CSS. Rive is the fallback, and its code stays
+- **Status:** Built. It is on by default, together with the [guide](../../guided_web_ui.md)
+- **Decision:** the approved picture of the crab, cut into parts, moved by a small script. Rive is the fallback, and its
+  code stays
 - **Fallback:**
   [Rive execution plan](https://github.com/pando85/kubidm/blob/master/book/src/developers/designs/rive_production_execution_plan.md)
   and [#388](https://github.com/pando85/kubidm/issues/388)
 
-## Why SVG and CSS
+The crab says the messages of the guide in a bubble, at the thing that each one is about. When it has nothing to say, a
+small crab rests beside the content. A click on it opens the message again.
 
-- There is no player to download. The one for Rive is 1.3 MB.
-- It needs no editor, account or licence, and works on Linux.
-- The source is text in Git, so a change can be reviewed like any other.
+## Why this way
 
-The limits: natural walking, and going smoothly from one movement to another, are weaker than with Rive. The guide does
-not need the crab to walk.
+- It is exactly the approved crab. The 22 parts are cut out of the shipped picture, and nothing is redrawn. The plan was
+  to draw it again in SVG if the cut parts did not look good enough. They did.
+- There is no player to download. The one for Rive is 1.3 MB. All of this adds less than 60 KB compressed to a page.
+- It needs no editor, account or licence, and the source is text in Git, so a change can be reviewed like any other.
+- The movements depend on where things are on the page, and on what happened before. That is easier to write in a script
+  than in a file for an animation player, or in CSS keyframes.
 
-## Steps
+## The parts
 
-Stop after each step. Only go on if the owner approves the result.
+| File                                     | What it does                                                                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `src/https/views/guide_texts.rs`         | All words, and for each message what it is about, its situation, and whether it belongs to a task           |
+| `templates/guide/crab.html`              | The crab, its bubble and its resting place, as a `<template>`                                               |
+| `templates/guide/tip.html`               | The message in the page, with the attributes `data-crab-*` that the script reads                            |
+| `static/guide_crab.js`                   | Runs before the page is drawn. It loads the rest, or shows the message in the page if anything fails        |
+| `static/guide_crab.css`                  | Colours from the theme, so a brand colour counts here too                                                   |
+| `static/modules/guide_crab.mjs`          | The companion: reads the message, comes, speaks and goes, and listens to what people do                     |
+| `static/modules/guide_crab_director.mjs` | Decides which entrance comes. It knows nothing about the page, and gets the clock and the dice from outside |
+| `static/modules/guide_crab_place.mjs`    | Finds a free place for the crab, its bubble and its resting place                                           |
+| `static/modules/guide_crab_figure.mjs`   | The poses and gestures                                                                                      |
+| `static/img/guide/parts/`                | The parts of the picture. Each has the size of the whole picture, so nothing has to be moved to fit         |
 
-1. **Trial.** Take the eyes with their lids, both claws and the tail of the scarf out of the current picture, and fill
-   in what was behind them. So it stays exactly the approved crab. It only blinks and waves. The owner sees it beside
-   the still picture, on a phone and on a computer, and decides.
-2. **Redraw, only if the trial is not good enough.** The crab as vector parts. The owner approves it beside the current
-   pictures before anything moves.
-3. **The states.** Idle, welcome and success first, then the others. Travel stays a still picture.
-4. **Fallback.** Rive, or an illustrator with the existing contract as the brief.
+## How it comes
+
+The situation chooses the entrance. If there is no free place for it, the next one is tried.
+
+| Situation                                                            | First                       | Then            |
+| -------------------------------------------------------------------- | --------------------------- | --------------- |
+| Explains something on the page                                       | Peeks over the card         | Pop-up, walk-in |
+| Something happened, for example the changes were saved               | Pops up on the card         | Walk-in, peek   |
+| A change of scene: the first visit, a new step, back after two weeks | Walks in along the card     | Pop-up, peek    |
+| A warning                                                            | Fades in, always the same   |                 |
+| Known by now, or no room                                             | The title at the small crab |                 |
+
+- **Never the same twice in a row.** There are 7, 5 and 6 variations, and a shuffled bag for each: all of them come once
+  before one comes again.
+- **Rare moments.** Four small ones, about one in ten entrances. A counter decides, not chance. Never on the first
+  visit, with a warning or during a task.
+- **Quieter with experience.** Each message comes twice in full, once small, then only as a title, and then not at all.
+  A new message starts in full.
+- **It leaves people in peace.** After it was sent away twice, it only shows titles for 8 hours.
 
 ## Rules
 
-- A new renderer stands beside `StaticGuideRenderer` and `RiveGuideRenderer`, behind the same interface and with the
-  same names of states. The pages don't know which one is used.
-- `KUBIDM_GUIDED_MOTION` keeps deciding whether anything moves. With reduced motion, or if anything fails, the still
-  picture is shown.
-- Only `transform` and `opacity` are animated.
-- Nothing moves without end: a short move on arrival or when something happens, and then the crab is still.
-- It is calm on warnings, and does not move at all when it is serious (`critical`).
+- On a wide screen the bubble is at most 200 px from what it explains. The crab uses the upper edge of the card, never
+  the edge of the window.
+- On a phone it is a sheet at the bottom, at most a third of the screen.
+- It never covers what the message is about, the field in use or a main button. If there is no such place, it only shows
+  the title.
+- It never comes while somebody types, or while a field with text has the focus. There is one message at a time.
+- It never takes the focus by itself. A screen reader hears the message once. Escape sends the crab away.
+- Every movement ends, and only `transform` and `opacity` change.
+- With reduced motion it only fades in and out. The setting of the device always wins.
+- The words come from the server. They are only what is true for the account that sees them. After a success they only
+  say what the server knows.
 - It works within the content security policy of the pages, without inline styles or scripts, even where the policy
   would allow them.
-- Limit: everything that the animation adds to a page, so parts, styles and script, is at most 60 KB compressed. The
-  eight still pictures together have about 65 KB.
-- The rules for the size of the guide on a phone apply without change: see "On a phone" in `server/core/UI_LAB.md`.
+- If a part is missing, a script fails or it takes longer than 5 seconds, the message stands in the page with the still
+  picture. Without scripts it does so from the start.
+- Every wait is a timer. The script never waits for an animation to say that it is over: one that was cancelled, or that
+  is on a page in the background, never does.
+
+## What the browser remembers
+
+Which entrances came last, how often each message was seen, and whether the crab was sent away. This is in the local
+storage of the browser, under a key made from a hash of the account's id. So there is no name in it, but it is no secret
+either: whoever knows the id of an account and can look into the browser can find out that the account was used there.
+The hash has no key, because the server has none that all replicas share and that fits. Without that storage it only
+remembers while the page is open. Behind a reset link it is the same, because the next link in that browser can be for
+somebody else. The server stores nothing new: the choice to turn the tips off is on the account as before.
+
+## Settings
+
+`KUBIDM_GUIDED_UI=full` with `KUBIDM_GUIDED_MOTION=auto`, which is what an installation without settings has, shows this
+crab. `KUBIDM_GUIDED_MOTION=full` still loads the Rive player, for its development. The two never run together.
+Everything else shows the still pictures in the page.
 
 ## Tests
 
-- Every state shows the right parts, and ends still.
-- Reduced motion, and `KUBIDM_GUIDED_MOTION` set to `reduced` or `static`, move nothing.
-- If a part or the script does not load, the still picture is there.
-- Nothing on the page changes its place when the crab appears or moves.
-- The assets stay below the limit.
-- Pictures of every state for people to look at, on a phone and a computer, light and dark.
+- `guide_crab_director.test.mjs`: the rules of the director, with 6000 arrivals.
+- `guide_crab_files.test.mjs`: the limit of 60 KB, no inline styles, no words in the scripts, and that everything a
+  message is about exists in a template.
+- `crab_companion.e2e.mjs`: the rules above on the real pages, in Chromium and WebKit, on seven sizes of screen.
+- `crab_pictures.e2e.mjs`: pictures of the pages, and strips of every way to come, for people to look at.

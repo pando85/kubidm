@@ -174,6 +174,11 @@ async fn visit(
         // Behind a reset link, either choice counts: nobody sees again what they turned off.
         wants_tips: !hidden.unwrap_or_default() && (is_own || jar.get(COOKIE_RESET_LINK).is_none()),
         is_reset_link: !is_own,
+        account: signed_in
+            .as_ref()
+            .filter(|_| is_own)
+            .and_then(|signed_in| signed_in.pre_validated_session_metadata().ok())
+            .map(|session| session.uuid),
     };
     VISITOR.scope(visitor, next.run(request)).await
 }
@@ -344,5 +349,14 @@ mod tests {
 
         let html = answer(Moment::ProfileEdit, true, true, false);
         assert!(html.contains(" checked"));
+    }
+
+    #[test]
+    fn the_crab_comes_back_with_the_guide() {
+        // No page is rendered here. Without these, the script would find no message to say.
+        for from_switch in [false, true] {
+            let html = answer(Moment::ProfileEdit, true, from_switch, false);
+            assert!(html.contains("data-crab-why=\"explain\""), "{html}");
+        }
     }
 }

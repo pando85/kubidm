@@ -3,12 +3,17 @@
 // authenticator of whoever runs the tests. ESLint checks the imports.
 import * as playwright from "@playwright/test";
 
-/** Runs in the page, before its own scripts. A prompt stays open until the page closes it. */
+/**
+ * Runs in the page, before its own scripts. A prompt stays open until the page closes it, or a test
+ * answers it with the event `test:passkey`. Without a `detail` the prompt was cancelled.
+ */
 function replaceCredentials() {
     const prompt = ({ signal } = {}) =>
         new Promise((resolve, reject) => {
             if (signal?.aborted) reject(signal.reason);
             signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+            const answer = ({ detail }) => (detail ? resolve(detail) : reject(new Error("cancelled")));
+            addEventListener("test:passkey", answer, { once: true });
         });
     const credentials = Object.freeze({
         get: prompt,

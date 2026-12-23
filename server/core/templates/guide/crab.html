@@ -1,0 +1,44 @@
+/* The crab that moves about on the page. static/modules/guide_crab.mjs puts it there. The parts are
+   one picture, cut up: each has the size of the whole, so at rest nothing is moved. */
+<template id="guide-crab" data-crab-key="(( key ))" data-crab-tip="(( texts::TIP ))" data-crab-ready="(( texts::READY ))">
+	<div class="crab-mate" hidden>
+		<div class="crab-bubble" role="group" aria-labelledby="crab-title">
+			<p><span class="crab-call" hidden></span><b id="crab-title"></b><span class="crab-text"></span></p>
+			<div class="crab-does">
+				<button type="button" class="crab-got">(( texts::GOT_IT ))</button>
+				<button type="button" class="crab-undo" hidden>(( texts::UNDO ))</button>
+				<button type="button" class="crab-off">(( texts::TURN_OFF ))</button>
+			</div>
+		</div>
+		<div class="crab-stand" aria-hidden="true">
+			<span class="crab-clip"><span class="crab-fly">
+				<span class="crab"><span class="all p">
+				<span class="p arm-l"><img src="/pkg/img/guide/parts/arm-l.webp" alt="" draggable="false" /><span class="p claw-l"><img src="/pkg/img/guide/parts/claw-l.webp" alt="" draggable="false" /></span></span>
+				<span class="p arm-r"><img src="/pkg/img/guide/parts/arm-r.webp" alt="" draggable="false" /><span class="p claw-r"><img src="/pkg/img/guide/parts/claw-r.webp" alt="" draggable="false" /></span></span>
+				<span class="p leg-l1"><img src="/pkg/img/guide/parts/leg-l1.webp" alt="" draggable="false" /></span>
+				<span class="p leg-l2"><img src="/pkg/img/guide/parts/leg-l2.webp" alt="" draggable="false" /></span>
+				<span class="p leg-r1"><img src="/pkg/img/guide/parts/leg-r1.webp" alt="" draggable="false" /></span>
+				<span class="p leg-r2"><img src="/pkg/img/guide/parts/leg-r2.webp" alt="" draggable="false" /></span>
+				<span class="p tail"><img src="/pkg/img/guide/parts/tail.webp" alt="" draggable="false" /></span>
+				<img src="/pkg/img/guide/parts/body.webp" alt="" class="body" draggable="false" />
+				<span class="p eye-l"><img src="/pkg/img/guide/parts/eye-l.webp" alt="" draggable="false" /><span class="in-l"><span class="p pupil"><img src="/pkg/img/guide/parts/pupil-l.webp" alt="" draggable="false" /></span><img src="/pkg/img/guide/parts/happy.webp" alt="" class="happy" draggable="false" /><span class="p lid"><img src="/pkg/img/guide/parts/lid.webp" alt="" draggable="false" /></span></span></span>
+				<span class="p eye-r"><img src="/pkg/img/guide/parts/eye-r.webp" alt="" draggable="false" /><span class="in-r"><span class="p pupil"><img src="/pkg/img/guide/parts/pupil-r.webp" alt="" draggable="false" /></span><img src="/pkg/img/guide/parts/happy.webp" alt="" class="happy" draggable="false" /><span class="p lid"><img src="/pkg/img/guide/parts/lid.webp" alt="" draggable="false" /></span></span></span>
+				<span class="p brow-l"><img src="/pkg/img/guide/parts/brow-l.webp" alt="" draggable="false" /></span>
+				<span class="p brow-r"><img src="/pkg/img/guide/parts/brow-r.webp" alt="" draggable="false" /></span>
+				<img src="/pkg/img/guide/parts/mouth-smile.webp" alt="" class="mouth-smile" draggable="false" />
+				<img src="/pkg/img/guide/parts/mouth-open.webp" alt="" class="mouth-open" draggable="false" />
+				<img src="/pkg/img/guide/parts/mouth-frown.webp" alt="" class="mouth-frown" draggable="false" />
+				</span><img src="/pkg/img/guide/parts/star.webp" alt="" class="star" draggable="false" /><img src="/pkg/img/guide/parts/star.webp" alt="" class="star" draggable="false" /><img src="/pkg/img/guide/parts/star.webp" alt="" class="star" draggable="false" /></span>
+			</span></span>
+			<span class="crab-grip"></span>
+		</div>
+	</div>
+	<button type="button" class="crab-rest" hidden>
+		<span class="crab-label" aria-hidden="true"></span>
+		<span class="visually-hidden">(( texts::OPEN )) <span class="crab-about"></span></span>
+		<span class="crab-seat" aria-hidden="true"></span>
+		<span class="crab-dot" aria-hidden="true"></span>
+	</button>
+	<div class="crab-live visually-hidden" role="status"></div>
+	<ul class="crab-calls">(% for call in texts::CALLS %)<li>(( call ))</li>(% endfor %)</ul>
+</template>

@@ -17,7 +17,7 @@
 (% if saved %)(% include "kit/saved_note.html" %)(% endif %)
 (% let can_edit_email = rw_active && scim_effective_access.modify_present.check(&Attribute::Mail) %)
 (% if rw_active %)
-(% if crate::https::views::guide::guided_ui_possible() %)<div id="guide-tip-place">(% if let Some(tip) = crate::https::views::guide::tip(self.moment()) %)(( tip|safe ))(% endif %)</div>(% endif %)
+(% if crate::https::views::guide::guided_ui_possible() %)<div id="guide-tip-place">(% if let Some(tip) = self.tip() %)(( tip|safe ))(% endif %)</div>(% endif %)
 <form id="user_settings_container" class="k-stack"
 	hx-post="/ui/api/user_settings/edit_profile"
 	hx-target="#main"
@@ -73,7 +73,7 @@
 	<div class="k-min0"><p><b>Read only.</b> You can look at your profile in this session, but not change it.</p></div>
 	(% endif %)
 </div>
-(% if crate::https::views::guide::guided_ui_possible() %)<div id="guide-tip-place">(% if let Some(tip) = crate::https::views::guide::tip(self.moment()) %)(( tip|safe ))(% endif %)</div>(% endif %)
+(% if crate::https::views::guide::guided_ui_possible() %)<div id="guide-tip-place">(% if let Some(tip) = self.tip() %)(( tip|safe ))(% endif %)</div>(% endif %)
 <div class="k-card">
 	<dl class="k-facts">
 		(% if scim_effective_access.search.check(&Attribute::DisplayName) %)<div><dt>Display name</dt><dd>(( person.displayname ))</dd></div>(% endif %)

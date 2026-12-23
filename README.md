@@ -93,8 +93,9 @@ How Kubidm compares with upstream Kanidm 1.12, the project it is forked from.
 
 No SAML, by design: Kubidm is OpenID Connect only.
 
-A small crab explains the pages where people set up how they sign in, in plain words. Each person can turn it off, and
-`KUBIDM_GUIDED_UI=off` turns it off for everybody. It does not change how authentication works. See
+A small crab explains the pages where people set up how they sign in, in plain words. It comes to the thing that it
+explains, and rests when there is nothing to say. Each person can turn it off, and `KUBIDM_GUIDED_UI=off` turns it off
+for everybody. It does not change how authentication works. See
 [Guided Web UI](https://pando85.github.io/kubidm/master/guided_web_ui.html).
 
 ## Operational Direction

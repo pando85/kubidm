@@ -2,6 +2,8 @@
 
 use super::{
     constants::Urls,
+    guide::{self, TipView},
+    guide_texts::Moment,
     navbar::{NavbarCtx, Page},
 };
 use crate::https::{
@@ -35,6 +37,19 @@ pub(crate) struct ProfileView {
 #[template(path = "radius.html")]
 pub(crate) struct RadiusPartialView {
     radius_password: Option<String>,
+    /// It was made just now.
+    is_new: bool,
+}
+
+impl RadiusPartialView {
+    fn tip(&self) -> Option<TipView> {
+        let moment = if self.radius_password.is_some() {
+            Moment::Wifi
+        } else {
+            Moment::WifiNone
+        };
+        guide::tip_after(moment, self.is_new)
+    }
 }
 
 pub(crate) async fn view_radius_get(
@@ -80,7 +95,10 @@ pub(crate) async fn view_radius_get(
     Ok(ProfileView {
         navbar_ctx: NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Radius)
             .await,
-        profile_partial: RadiusPartialView { radius_password },
+        profile_partial: RadiusPartialView {
+            radius_password,
+            is_new: false,
+        },
     }
     .into_response())
 }
@@ -105,6 +123,7 @@ pub(crate) async fn view_radius_post(
 
     Ok(RadiusPartialView {
         radius_password: Some(radius_password),
+        is_new: true,
     }
     .into_response())
 }

@@ -24,7 +24,7 @@ test("every page and step of My account has a message", async () => {
         "templates/credential_update_set_unixcred_partial.html": ["UnixPassword"],
         "templates/credentials_gone.html": ["TimeIsUp"],
         "templates/user_settings/profile_changes_partial.html": ["ProfileReview"],
-        "templates/radius.html": ["Wifi", "WifiNone"],
+        "src/https/views/radius.rs": ["Wifi", "WifiNone"],
         "templates/enrol_device.html": ["AddDevice"],
         "src/https/views/profile.rs": ["ProfileEdit", "ProfileLocked", "ProfileReadOnly"],
         "src/https/views/account.rs": [
@@ -57,10 +57,11 @@ test("every page and step of My account has a message", async () => {
     includesAll(
         await source("templates/user_settings_profile_partial.html"),
         "templates/user_settings_profile_partial.html",
-        [`${guide}::tip(self.moment())`, `${guide}::switch(self.moment())`, 'id="guide-tip-place"'],
+        ["self.tip()", `${guide}::switch(self.moment())`, 'id="guide-tip-place"'],
     );
-    const list = "templates/credentials_update_partial.html";
-    includesAll(await source(list), list, ["self.tip()"]);
+    for (const page of ["credentials_update_partial", "radius"]) {
+        includesAll(await source(`templates/${page}.html`), page, ["self.tip()"]);
+    }
 });
 
 test("a message shows the mascot, says it in words and can be turned off", async () => {
@@ -79,7 +80,7 @@ test("a message shows the mascot, says it in words and can be turned off", async
 
 test("the words stand in one place", async () => {
     const templates = await readdir(new URL("../../templates/guide", import.meta.url));
-    for (const file of ["tip.html", "tips_off.html", "tips_switch.html", "answer.html"]) {
+    for (const file of ["tip.html", "tips_off.html", "tips_switch.html", "answer.html", "crab.html"]) {
         assert.ok(templates.includes(file), file);
         const text = (await source(`templates/guide/${file}`))
             .replace(/\/\*.*?\*\//gs, "")
@@ -90,7 +91,7 @@ test("the words stand in one place", async () => {
     assert.doesNotMatch(await source("static/modules/credential_guide.mjs"), /textContent|innerHTML/);
 });
 
-test("the animated mascot is only loaded when it is asked for", async () => {
+test("the Rive player is only loaded when it is asked for", async () => {
     for (const path of ["templates/user_settings.html", "templates/credentials_reset.html"]) {
         const [, animated] = (await source(path)).split(`(% if ${guide}::guided_ui_animated() %)`);
         const [scripts] = animated.split("(% endif %)");

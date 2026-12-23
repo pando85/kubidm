@@ -22,36 +22,48 @@
 //!
 //! `sign_in_policy_report_only` evaluates a policy and logs its result without enforcing
 //! it. Every evaluation of an applicable policy is logged with a stable field set
-//! (`sign_in_policy`, `policy_uuid`, `client`, `client_uuid`, `account_uuid`, `outcome`,
-//! `report_only`, `reasons`), and the request's overall decision once more with
-//! `enforced_outcome`.
+//! (`sign_in_policy`, `policy_uuid`, `client`, `client_uuid`, `account_uuid`, `request`,
+//! `outcome`, `report_only`, `reasons`, `not_checked`), and the request's overall decision
+//! once more with `enforced_outcome`. Every policy that denies a request is also reported
+//! as a `policy.decision` audit event.
 //!
 //! RFC 9470 `acr_values` on the authorisation request are honoured the same way as
 //! `sign_in_policy_credential_type_minimum`, through the `urn:kubidm:acr:*` values in [`ACR_VALUES`]:
 //! the weakest requested value the server knows is the minimum. Unknown values are
 //! ignored.
 //!
-//! Policies are evaluated by
+//! Policies are evaluated at sign-in by
 //! [`IdmServerProxyReadTransaction::kubidm_check_oauth2_authorisation`], which wraps the
 //! upstream authorisation check: when that would let the request proceed (to consent or
-//! straight back to the client), the policies get the last word. Refresh-token use, the
-//! token endpoint and the device flow are not evaluated yet, see
+//! straight back to the client), the policies get the last word.
+//!
+//! They are evaluated again at the token endpoint, when the client exchanges the
+//! authorisation code and each time it uses a refresh token, see `TokenRequest`. Nobody
+//! can be asked to sign in there, so an unmet requirement is a denial (`invalid_grant`). It
+//! writes nothing and leaves the session and the refresh token as they are, so the same
+//! refresh token works again once the policy allows it. What the request can't tell is not
+//! checked, see `Fact::NotChecked`. The device flow is not evaluated yet, see
 //! `book/src/developers/designs/policy_engine.md`.
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use cidr::{IpCidr, Ipv4Cidr};
 use time::OffsetDateTime;
 
-use crate::idm::oauth2::{
-    AuthorisationRequest, AuthorisationRequestContext, AuthoriseResponse, Oauth2Error,
+use crate::audit::{
+    AuditActor, AuditEvent, AuditOutcome, AuditSender, AuditTarget, AuthMethod, TargetKind,
 };
-use crate::idm::server::IdmServerProxyReadTransaction;
+use crate::idm::account::Account;
+use crate::idm::oauth2::{
+    AuthorisationRequest, AuthorisationRequestContext, AuthoriseResponse, Oauth2Error, Oauth2RS,
+};
+use crate::idm::server::{IdmServerProxyReadTransaction, IdmServerProxyWriteTransaction};
 use crate::prelude::*;
-use crate::value::{AuthType, CredentialType};
+use crate::value::{AuthType, CredentialType, SessionState};
 
 /// The `acr` values for each credential strength, weakest first.
 pub const ACR_VALUES: [(&str, CredentialType); 4] = [
@@ -316,43 +328,105 @@ impl fmt::Display for Outcome {
     }
 }
 
+/// A requirement of a sign-in policy that a request did not meet. The names of
+/// [`SignInPolicyReason::as_str`] are stable: they are in the server log and in the audit
+/// events. They are never sent to the client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SignInPolicyReason {
+    /// The policy has values that can't be read.
+    InvalidPolicy,
+    /// The account is outside its validity window, or the session the person signed in with
+    /// has ended.
+    AccountState,
+    /// The credential of the session is too weak.
+    CredentialTypeMinimum,
+    /// The authentication is too old.
+    MaxAuthAge,
+    /// The person's address is not in an allowed network.
+    SourceCidr,
+    /// The time is outside the allowed windows.
+    TimeWindow,
+}
+
+impl SignInPolicyReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SignInPolicyReason::InvalidPolicy => "invalid_policy",
+            SignInPolicyReason::AccountState => "account_state",
+            SignInPolicyReason::CredentialTypeMinimum => "credential_type_minimum",
+            SignInPolicyReason::MaxAuthAge => "max_auth_age",
+            SignInPolicyReason::SourceCidr => "source_cidr",
+            SignInPolicyReason::TimeWindow => "time_window",
+        }
+    }
+}
+
+fn reason_names(reasons: &[SignInPolicyReason]) -> Vec<&'static str> {
+    reasons.iter().map(|reason| reason.as_str()).collect()
+}
+
+/// Something a policy may ask about a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fact<T> {
+    /// What the server knows. `None` meets no requirement.
+    Known(Option<T>),
+    /// The request can't tell, by its nature: the requirement is not applied to it.
+    NotChecked,
+}
+
 /// What a policy is evaluated against.
 struct SignInFacts {
-    strength: Option<CredentialType>,
-    auth_time: Option<OffsetDateTime>,
-    source: Option<IpAddr>,
+    account_valid: bool,
+    strength: Fact<CredentialType>,
+    auth_time: Fact<OffsetDateTime>,
+    /// The address of the person, never that of a server acting for them.
+    source: Fact<IpAddr>,
     now: OffsetDateTime,
-    resumed: bool,
+    /// The person can still be asked to sign in or to re-authenticate.
+    can_step_up: bool,
 }
 
 impl SignInFacts {
     /// A step-up is asked for once; after the user came back from it, deny.
     fn step_up(&self, outcome: Outcome) -> Outcome {
-        if self.resumed {
-            Outcome::Deny
-        } else {
+        if self.can_step_up {
             outcome
+        } else {
+            Outcome::Deny
         }
     }
 
     fn check_strength(&self, minimum: CredentialType) -> Outcome {
-        if self.strength.is_some_and(|strength| strength >= minimum) {
-            Outcome::Allow
-        } else {
-            self.step_up(Outcome::Authenticate)
+        match self.strength {
+            Fact::NotChecked => Outcome::Allow,
+            Fact::Known(Some(strength)) if strength >= minimum => Outcome::Allow,
+            Fact::Known(_) => self.step_up(Outcome::Authenticate),
         }
     }
 
     fn check_auth_age(&self, max_age: u32) -> Outcome {
         // Whole seconds, as for the OIDC max_age parameter.
         let deadline = (self.now - Duration::from_secs(u64::from(max_age))).truncate_to_second();
-        if self
-            .auth_time
-            .is_some_and(|at| at.truncate_to_second() > deadline)
-        {
+        match self.auth_time {
+            Fact::NotChecked => Outcome::Allow,
+            Fact::Known(Some(at)) if at.truncate_to_second() > deadline => Outcome::Allow,
+            Fact::Known(_) => self.step_up(Outcome::Reauthenticate),
+        }
+    }
+
+    fn check_source(&self, cidrs: &[IpCidr]) -> Outcome {
+        match self.source {
+            Fact::NotChecked => Outcome::Allow,
+            Fact::Known(Some(ip)) if cidrs.iter().any(|cidr| cidr.contains(&ip)) => Outcome::Allow,
+            Fact::Known(_) => Outcome::Deny,
+        }
+    }
+
+    fn check_time(&self, windows: &[TimeWindow]) -> Outcome {
+        if windows.iter().any(|window| window.contains(self.now)) {
             Outcome::Allow
         } else {
-            self.step_up(Outcome::Reauthenticate)
+            Outcome::Deny
         }
     }
 }
@@ -442,10 +516,10 @@ impl SignInPolicy {
     }
 
     /// The policy's outcome and the requirements that were not met.
-    fn evaluate(&self, facts: &SignInFacts) -> (Outcome, Vec<&'static str>) {
+    fn evaluate(&self, facts: &SignInFacts) -> (Outcome, Vec<SignInPolicyReason>) {
         let mut outcome = Outcome::Allow;
         let mut reasons = Vec::new();
-        let mut fail = |result: Outcome, reason: &'static str| {
+        let mut fail = |result: Outcome, reason: SignInPolicyReason| {
             if result != Outcome::Allow {
                 outcome = outcome.max(result);
                 reasons.push(reason);
@@ -453,42 +527,179 @@ impl SignInPolicy {
         };
 
         if self.invalid {
-            fail(Outcome::Deny, "invalid_policy");
+            fail(Outcome::Deny, SignInPolicyReason::InvalidPolicy);
+        }
+        if !facts.account_valid {
+            fail(Outcome::Deny, SignInPolicyReason::AccountState);
         }
         if let Some(minimum) = self.minimum {
-            fail(facts.check_strength(minimum), "credential_type_minimum");
+            fail(
+                facts.check_strength(minimum),
+                SignInPolicyReason::CredentialTypeMinimum,
+            );
         }
         if let Some(max_age) = self.max_auth_age {
-            fail(facts.check_auth_age(max_age), "max_auth_age");
+            fail(
+                facts.check_auth_age(max_age),
+                SignInPolicyReason::MaxAuthAge,
+            );
         }
         if !self.source_cidrs.is_empty() {
-            let allowed = facts
-                .source
-                .is_some_and(|ip| self.source_cidrs.iter().any(|cidr| cidr.contains(&ip)));
             fail(
-                if allowed {
-                    Outcome::Allow
-                } else {
-                    Outcome::Deny
-                },
-                "source_cidr",
+                facts.check_source(&self.source_cidrs),
+                SignInPolicyReason::SourceCidr,
             );
         }
         if !self.time_windows.is_empty() {
-            let allowed = self
-                .time_windows
-                .iter()
-                .any(|window| window.contains(facts.now));
             fail(
-                if allowed {
-                    Outcome::Allow
-                } else {
-                    Outcome::Deny
-                },
-                "time_window",
+                facts.check_time(&self.time_windows),
+                SignInPolicyReason::TimeWindow,
             );
         }
         (outcome, reasons)
+    }
+
+    /// The requirements of the policy that `facts` can't tell about, for the log.
+    fn not_checked(&self, facts: &SignInFacts) -> Vec<SignInPolicyReason> {
+        let mut not_checked = Vec::new();
+        if self.minimum.is_some() && facts.strength == Fact::NotChecked {
+            not_checked.push(SignInPolicyReason::CredentialTypeMinimum);
+        }
+        if self.max_auth_age.is_some() && facts.auth_time == Fact::NotChecked {
+            not_checked.push(SignInPolicyReason::MaxAuthAge);
+        }
+        if !self.source_cidrs.is_empty() && facts.source == Fact::NotChecked {
+            not_checked.push(SignInPolicyReason::SourceCidr);
+        }
+        not_checked
+    }
+}
+
+/// The sign-in policy entries of the client `client_uuid`.
+fn client_policies<'a, T: QueryServerTransaction<'a>>(
+    qs: &mut T,
+    client_uuid: Uuid,
+) -> Result<Vec<Arc<EntrySealedCommitted>>, Oauth2Error> {
+    qs.internal_search(filter!(f_and!([
+        f_eq(Attribute::Class, EntryClass::SignInPolicy.into()),
+        f_eq(
+            Attribute::SignInPolicyClient,
+            PartialValue::Refer(client_uuid)
+        )
+    ])))
+    .map_err(Oauth2Error::ServerError)
+}
+
+/// The request that policies are evaluated for, as it is logged and audited.
+struct EvaluatedRequest<'a> {
+    client_name: &'a str,
+    client_uuid: Uuid,
+    account_uuid: Uuid,
+    actor: AuditActor,
+    /// The grant type of a token request, `None` for an authorisation request.
+    grant_type: Option<&'static str>,
+    /// The OAuth2 session that a refresh token renews.
+    oauth2_session_id: Option<Uuid>,
+}
+
+impl EvaluatedRequest<'_> {
+    /// Evaluate the policies in `entries` that apply to a member of `memberof`, log each
+    /// result, and report the policies that deny the request to `audit`. Returns the
+    /// strongest outcome of the enforced policies.
+    fn evaluate(
+        &self,
+        entries: &[Arc<EntrySealedCommitted>],
+        memberof: Option<&BTreeSet<Uuid>>,
+        facts: &SignInFacts,
+        audit: &AuditSender,
+        ct: Duration,
+    ) -> Outcome {
+        let mut enforced = Outcome::Allow;
+        for policy in entries
+            .iter()
+            .map(|entry| SignInPolicy::from_entry(entry.as_ref()))
+            .filter(|policy| policy.applies_to(memberof))
+        {
+            let (outcome, reasons) = policy.evaluate(facts);
+            info!(
+                sign_in_policy = %policy.name,
+                policy_uuid = %policy.uuid,
+                client = %self.client_name,
+                client_uuid = %self.client_uuid,
+                account_uuid = %self.account_uuid,
+                request = self.request_name(),
+                %outcome,
+                report_only = policy.report_only,
+                reasons = ?reason_names(&reasons),
+                not_checked = ?reason_names(&policy.not_checked(facts)),
+                "sign-in policy decision"
+            );
+            if policy.report_only {
+                continue;
+            }
+            enforced = enforced.max(outcome);
+            if outcome == Outcome::Deny {
+                audit.emit(self.denial_event(&policy, &reasons, ct));
+            }
+        }
+        enforced
+    }
+
+    fn request_name(&self) -> &'static str {
+        self.grant_type.unwrap_or("authorise")
+    }
+
+    fn denial_event(
+        &self,
+        policy: &SignInPolicy,
+        reasons: &[SignInPolicyReason],
+        ct: Duration,
+    ) -> AuditEvent {
+        let mut event = AuditEvent::policy_decision(
+            policy.name.as_str(),
+            AuditOutcome::Denied,
+            reason_names(reasons).join(","),
+            ct,
+        )
+        .with_actor(self.actor.clone())
+        .with_target(AuditTarget::new(
+            TargetKind::OAuth2Client,
+            self.client_uuid,
+            self.client_name,
+        ));
+        let details = event.details_mut();
+        details.client_id = Some(self.client_name.to_string());
+        details.grant_type = self.grant_type.map(str::to_string);
+        details.session_id = self.oauth2_session_id;
+        details
+            .extra
+            .insert("client_uuid".to_string(), self.client_uuid.to_string());
+        details
+            .extra
+            .insert("policy_uuid".to_string(), policy.uuid.to_string());
+        event
+    }
+
+    fn log_result(&self, enforced: Outcome) {
+        if enforced == Outcome::Deny {
+            security_info!(
+                client = %self.client_name,
+                client_uuid = %self.client_uuid,
+                account_uuid = %self.account_uuid,
+                request = self.request_name(),
+                enforced_outcome = %enforced,
+                "sign-in denied by policy"
+            );
+        } else {
+            info!(
+                client = %self.client_name,
+                client_uuid = %self.client_uuid,
+                account_uuid = %self.account_uuid,
+                request = self.request_name(),
+                enforced_outcome = %enforced,
+                "sign-in policy result"
+            );
+        }
     }
 }
 
@@ -550,15 +761,7 @@ fn check_authorise(
         .ok_or(Oauth2Error::InvalidClientId)?;
     let client_uuid = client.get_uuid();
 
-    let entries = qs
-        .internal_search(filter!(f_and!([
-            f_eq(Attribute::Class, EntryClass::SignInPolicy.into()),
-            f_eq(
-                Attribute::SignInPolicyClient,
-                PartialValue::Refer(client_uuid)
-            )
-        ])))
-        .map_err(Oauth2Error::ServerError)?;
+    let entries = client_policies(qs, client_uuid)?;
     let acr_values = auth_req.oidc_ext.acr_values.as_deref();
     let requested_minimum = acr_values.and_then(acr_values_minimum);
     if entries.is_empty() && requested_minimum.is_none() {
@@ -566,44 +769,28 @@ fn check_authorise(
     }
 
     let facts = SignInFacts {
-        strength: ident
-            .get_session()
-            .and_then(|session| session_strength(session.type_)),
-        auth_time: ident.last_verified_at(),
-        source: match ident.source() {
-            Source::Https(ip) | Source::Ldaps(ip) => Some(*ip),
-            Source::Internal => None,
-        },
+        // The identity of an account that is not valid is refused before.
+        account_valid: true,
+        strength: Fact::Known(
+            ident
+                .get_session()
+                .and_then(|session| session_strength(session.type_)),
+        ),
+        auth_time: Fact::Known(ident.last_verified_at()),
+        source: Fact::Known(source_address(ident.source())),
         now: OffsetDateTime::UNIX_EPOCH + ct,
-        resumed,
+        can_step_up: !resumed,
     };
     let account_uuid = ident.get_uuid();
-    let memberof = ident.get_memberof();
-
-    // TODO: emit these through the structured audit events (`crate::idm::audit`) once
-    // they cover sign-in decisions. Until then the field set of these events is stable.
-    let mut enforced = Outcome::Allow;
-    for policy in entries
-        .iter()
-        .map(|entry| SignInPolicy::from_entry(entry.as_ref()))
-        .filter(|policy| policy.applies_to(memberof))
-    {
-        let (outcome, reasons) = policy.evaluate(&facts);
-        if !policy.report_only {
-            enforced = enforced.max(outcome);
-        }
-        info!(
-            sign_in_policy = %policy.name,
-            policy_uuid = %policy.uuid,
-            client = %client_name,
-            %client_uuid,
-            %account_uuid,
-            %outcome,
-            report_only = policy.report_only,
-            reasons = ?reasons,
-            "sign-in policy decision"
-        );
-    }
+    let request = EvaluatedRequest {
+        client_name,
+        client_uuid,
+        account_uuid,
+        actor: AuditActor::from_ident(ident),
+        grant_type: None,
+        oauth2_session_id: None,
+    };
+    let mut enforced = request.evaluate(&entries, ident.get_memberof(), &facts, qs.audit(), ct);
 
     if let Some(minimum) = requested_minimum {
         let outcome = facts.check_strength(minimum);
@@ -618,23 +805,7 @@ fn check_authorise(
         );
     }
 
-    if enforced == Outcome::Deny {
-        security_info!(
-            client = %client_name,
-            %client_uuid,
-            %account_uuid,
-            enforced_outcome = %enforced,
-            "sign-in denied by policy"
-        );
-    } else {
-        info!(
-            client = %client_name,
-            %client_uuid,
-            %account_uuid,
-            enforced_outcome = %enforced,
-            "sign-in policy result"
-        );
-    }
+    request.log_result(enforced);
 
     let display_name = || {
         client
@@ -652,6 +823,146 @@ fn check_authorise(
             login_hint: auth_req.oidc_ext.login_hint.clone(),
         })),
         Outcome::Deny => Err(Oauth2Error::AccessDenied),
+    }
+}
+
+fn source_address(source: &Source) -> Option<IpAddr> {
+    match source {
+        Source::Https(ip) | Source::Ldaps(ip) => Some(*ip),
+        Source::Internal => None,
+    }
+}
+
+/// A request at the token endpoint that completes or renews the sign-in of a person: the
+/// client exchanges an authorisation code, or uses a refresh token.
+pub(super) struct TokenRequest<'a> {
+    pub(super) client: &'a Oauth2RS,
+    pub(super) grant_type: &'static str,
+    pub(super) account_uuid: Uuid,
+    /// The session the person authorised the client with.
+    pub(super) parent_session_id: Uuid,
+    /// The OAuth2 session a refresh token renews, `None` for an authorisation code.
+    pub(super) oauth2_session_id: Option<Uuid>,
+    /// When the person proved who they are. `None` for a sign-in with an API token.
+    pub(super) auth_time: Option<OffsetDateTime>,
+    /// Where the request comes from.
+    pub(super) source: &'a Source,
+}
+
+impl IdmServerProxyWriteTransaction<'_> {
+    /// Evaluate the sign-in policies of the client for a token request that would otherwise
+    /// succeed. `Err(Oauth2Error::InvalidGrant)` denies it. Nothing is written, and nothing
+    /// may be written before the call: a denied client may try again with the same refresh
+    /// token.
+    ///
+    /// Of the policies' requirements:
+    ///
+    /// - the scope of the policy (client and groups), the state of the account and of the
+    ///   person's session, and the time window are checked as they are now;
+    /// - the credential strength is that of the session the person signed in with. A session
+    ///   that has not replicated to this server yet is not checked for a code, which is only
+    ///   issued after the check at sign-in a moment ago, and fails for a refresh token;
+    /// - the source network is only checked for a public client, which runs on the person's
+    ///   device. A confidential client sends the request from its own server;
+    /// - the authentication age is not checked: it is a requirement for signing in to the
+    ///   client, and a renewal is not a sign-in.
+    pub(super) fn check_token_request_policies(
+        &mut self,
+        token_request: &TokenRequest<'_>,
+        ct: Duration,
+    ) -> Result<(), Oauth2Error> {
+        let TokenRequest {
+            client,
+            grant_type,
+            account_uuid,
+            parent_session_id,
+            oauth2_session_id,
+            auth_time,
+            source,
+        } = *token_request;
+
+        let entries = client_policies(&mut self.qs_write, client.uuid())?;
+        if entries.is_empty() {
+            return Ok(());
+        }
+
+        let account = self
+            .qs_write
+            .internal_search_uuid(account_uuid)
+            .map_err(Oauth2Error::ServerError)?;
+        let session = account
+            .get_ava_as_session_map(Attribute::UserAuthTokenSession)
+            .and_then(|sessions| sessions.get(&parent_session_id));
+        let api_token = account
+            .get_ava_as_apitoken_map(Attribute::ApiTokenSession)
+            .and_then(|tokens| tokens.get(&parent_session_id));
+
+        let within_valid_time = Account::check_within_valid_time(
+            ct,
+            account
+                .get_ava_single_datetime(Attribute::AccountValidFrom)
+                .as_ref(),
+            account
+                .get_ava_single_datetime(Attribute::AccountExpire)
+                .as_ref(),
+        );
+        let now = OffsetDateTime::UNIX_EPOCH + ct;
+        let session_ended = match (session, api_token) {
+            // An expired session is only marked as revoked at the next change of the account.
+            (Some(session), _) => match &session.state {
+                SessionState::RevokedAt(_) => true,
+                SessionState::ExpiresAt(expiry) => *expiry <= now,
+                SessionState::NeverExpires => false,
+            },
+            (None, Some(api_token)) => api_token.expiry.is_some_and(|expiry| expiry <= now),
+            // A deleted API token leaves no trace, while a person's session that is not known
+            // here has not replicated yet.
+            (None, None) => auth_time.is_none(),
+        };
+
+        let facts = SignInFacts {
+            account_valid: within_valid_time && !session_ended,
+            strength: match session {
+                Some(session) => Fact::Known(session_strength(session.type_)),
+                None if oauth2_session_id.is_none() && auth_time.is_some() => Fact::NotChecked,
+                None => Fact::Known(None),
+            },
+            auth_time: Fact::NotChecked,
+            source: if client.is_basic() {
+                Fact::NotChecked
+            } else {
+                Fact::Known(source_address(source))
+            },
+            now,
+            can_step_up: false,
+        };
+
+        let mut actor = AuditActor::of_entry(account.as_ref()).with_session(parent_session_id);
+        if let Some(session) = session {
+            actor = actor.with_auth_method(AuthMethod::from(session.type_));
+        }
+        let request = EvaluatedRequest {
+            client_name: client.name(),
+            client_uuid: client.uuid(),
+            account_uuid,
+            actor,
+            grant_type: Some(grant_type),
+            oauth2_session_id,
+        };
+        let enforced = request.evaluate(
+            &entries,
+            account.get_ava_refer(Attribute::MemberOf),
+            &facts,
+            self.qs_write.audit(),
+            ct,
+        );
+        request.log_result(enforced);
+
+        if enforced == Outcome::Allow {
+            Ok(())
+        } else {
+            Err(Oauth2Error::InvalidGrant)
+        }
     }
 }
 
@@ -859,11 +1170,12 @@ mod tests {
     fn facts(strength: Option<CredentialType>, resumed: bool) -> SignInFacts {
         let now = at(0, 12, 0);
         SignInFacts {
-            strength,
-            auth_time: Some(now - Duration::from_secs(600)),
-            source: Some(IpAddr::from([10, 1, 2, 3])),
+            account_valid: true,
+            strength: Fact::Known(strength),
+            auth_time: Fact::Known(Some(now - Duration::from_secs(600))),
+            source: Fact::Known(Some(IpAddr::from([10, 1, 2, 3]))),
             now,
-            resumed,
+            can_step_up: !resumed,
         }
     }
 
@@ -892,7 +1204,10 @@ mod tests {
         };
         assert_eq!(
             strength.evaluate(&any),
-            (Outcome::Authenticate, vec!["credential_type_minimum"])
+            (
+                Outcome::Authenticate,
+                vec![SignInPolicyReason::CredentialTypeMinimum]
+            )
         );
         assert_eq!(
             strength.evaluate(&facts(Some(CredentialType::Any), true)).0,
@@ -922,7 +1237,10 @@ mod tests {
         };
         assert_eq!(
             age.evaluate(&any),
-            (Outcome::Reauthenticate, vec!["max_auth_age"])
+            (
+                Outcome::Reauthenticate,
+                vec![SignInPolicyReason::MaxAuthAge]
+            )
         );
         let fresh = SignInPolicy {
             max_auth_age: Some(3600),
@@ -941,10 +1259,10 @@ mod tests {
         };
         assert_eq!(
             elsewhere.evaluate(&any),
-            (Outcome::Deny, vec!["source_cidr"])
+            (Outcome::Deny, vec![SignInPolicyReason::SourceCidr])
         );
         let internal = SignInFacts {
-            source: None,
+            source: Fact::Known(None),
             ..facts(Some(CredentialType::Any), false)
         };
         assert_eq!(source.evaluate(&internal).0, Outcome::Deny);
@@ -953,7 +1271,10 @@ mod tests {
             time_windows: vec![window("sat,sun 00:00-24:00")],
             ..policy()
         };
-        assert_eq!(closed.evaluate(&any), (Outcome::Deny, vec!["time_window"]));
+        assert_eq!(
+            closed.evaluate(&any),
+            (Outcome::Deny, vec![SignInPolicyReason::TimeWindow])
+        );
 
         // Deny wins over a step-up, and every failed requirement is reported.
         let all = SignInPolicy {
@@ -966,18 +1287,64 @@ mod tests {
             all.evaluate(&any),
             (
                 Outcome::Deny,
-                vec!["credential_type_minimum", "max_auth_age", "time_window"]
+                vec![
+                    SignInPolicyReason::CredentialTypeMinimum,
+                    SignInPolicyReason::MaxAuthAge,
+                    SignInPolicyReason::TimeWindow
+                ]
             )
         );
 
-        let broken = SignInPolicy {
-            invalid: true,
+        // What a request can't tell is not a failure, and is named for the log.
+        let renewal = SignInFacts {
+            strength: Fact::NotChecked,
+            auth_time: Fact::NotChecked,
+            source: Fact::NotChecked,
+            ..facts(None, true)
+        };
+        let everything = SignInPolicy {
+            minimum: Some(CredentialType::AttestedPasskey),
+            max_auth_age: Some(1),
+            source_cidrs: vec![IpCidr::from_str("192.168.0.0/16").expect("cidr")],
             ..policy()
         };
+        assert_eq!(everything.evaluate(&renewal), (Outcome::Allow, vec![]));
         assert_eq!(
-            broken.evaluate(&any),
-            (Outcome::Deny, vec!["invalid_policy"])
+            everything.not_checked(&renewal),
+            vec![
+                SignInPolicyReason::CredentialTypeMinimum,
+                SignInPolicyReason::MaxAuthAge,
+                SignInPolicyReason::SourceCidr
+            ]
         );
+        assert_eq!(everything.not_checked(&any), vec![]);
+
+        // Every policy needs a valid account, also one without requirements.
+        let ended = SignInFacts {
+            account_valid: false,
+            ..facts(Some(CredentialType::Any), true)
+        };
+        assert_eq!(
+            policy().evaluate(&ended),
+            (Outcome::Deny, vec![SignInPolicyReason::AccountState])
+        );
+
+        // Stored values that don't parse deny, at sign-in and at the token endpoint.
+        let broken: EntryInitNew = entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::SignInPolicy.to_value()),
+            (Attribute::Name, Value::new_iname("broken")),
+            (
+                Attribute::SignInPolicyTimeWindow,
+                Value::new_iutf8n("whenever")
+            )
+        );
+        let broken = SignInPolicy::from_entry(&broken.into_sealed_committed());
+        for facts in [&any, &renewal] {
+            let (outcome, reasons) = broken.evaluate(facts);
+            assert_eq!(outcome, Outcome::Deny);
+            assert_eq!(reasons, vec![SignInPolicyReason::InvalidPolicy]);
+        }
     }
 
     #[test]
@@ -995,24 +1362,38 @@ mod tests {
 }
 
 #[cfg(test)]
+mod token_tests;
+
+#[cfg(test)]
 mod idm_tests {
     use std::time::Duration;
 
     use kubidm_lib_crypto::CryptoPolicy;
     use kubidm_proto::constants::OAUTH2_SCOPE_OPENID;
-    use kubidm_proto::oauth2::{PkceRequest, ResponseType};
+    use kubidm_proto::oauth2::ResponseType;
 
     use super::*;
     use crate::credential::Credential;
     use crate::idm::accountpolicy::ResolvedAccountPolicy;
+    use crate::idm::oauth2::PkceS256Secret;
     use crate::idm::server::{IdmServer, IdmServerTransaction};
-    use crate::value::SessionState;
 
-    const TEST_CURRENT_TIME: u64 = 6000;
-    const RS_NAME: &str = "test_resource_server";
+    pub(super) const TEST_CURRENT_TIME: u64 = 6000;
+    pub(super) const RS_NAME: &str = "test_resource_server";
+    pub(super) const PKCE_VERIFIER: &str = "a-code-verifier-that-only-these-tests-use";
 
-    /// The OAuth2 client `test_resource_server` (consent required) and testperson1.
+    /// The confidential OAuth2 client `test_resource_server` (consent required) and
+    /// testperson1.
     async fn setup_client(idms: &IdmServer, ct: Duration) -> Uuid {
+        setup_client_of_class(idms, ct, EntryClass::OAuth2ResourceServerBasic).await
+    }
+
+    /// [`setup_client`], for a client of `class` (confidential or public).
+    pub(super) async fn setup_client_of_class(
+        idms: &IdmServer,
+        ct: Duration,
+        class: EntryClass,
+    ) -> Uuid {
         let mut idms_prox_write = idms.proxy_write(ct).await.expect("write txn");
         let rs_uuid = Uuid::new_v4();
         let entry_rs: EntryInitNew = entry_init!(
@@ -1022,10 +1403,7 @@ mod idm_tests {
                 Attribute::Class,
                 EntryClass::OAuth2ResourceServer.to_value()
             ),
-            (
-                Attribute::Class,
-                EntryClass::OAuth2ResourceServerBasic.to_value()
-            ),
+            (Attribute::Class, class.to_value()),
             (Attribute::Uuid, Value::Uuid(rs_uuid)),
             (Attribute::Name, Value::new_iname(RS_NAME)),
             (Attribute::DisplayName, Value::new_utf8s("Test Client")),
@@ -1053,7 +1431,8 @@ mod idm_tests {
     }
 
     /// A testperson1 session signed in with `auth_type` at `issued_at`, seen from `source`.
-    async fn session(
+    /// Its scope is that of a usual sign-in: a read-write session ends after an hour.
+    pub(super) async fn session(
         idms: &IdmServer,
         ct: Duration,
         issued_at: Duration,
@@ -1068,7 +1447,7 @@ mod idm_tests {
         let uat = account
             .to_userauthtoken(
                 session_id,
-                SessionScope::ReadWrite,
+                SessionScope::PrivilegeCapable,
                 issued_at,
                 &ResolvedAccountPolicy::test_policy(),
             )
@@ -1111,7 +1490,7 @@ mod idm_tests {
                     issued_at: OffsetDateTime::UNIX_EPOCH + issued_at,
                     issued_by: IdentityId::Internal(UUID_SYSTEM),
                     cred_id,
-                    scope: SessionScope::ReadWrite,
+                    scope: SessionScope::PrivilegeCapable,
                     type_: auth_type,
                     ext_metadata: Default::default(),
                 },
@@ -1128,7 +1507,7 @@ mod idm_tests {
         ident
     }
 
-    async fn create_policy(
+    pub(super) async fn create_policy(
         idms: &IdmServer,
         ct: Duration,
         attrs: Vec<(Attribute, Value)>,
@@ -1152,10 +1531,7 @@ mod idm_tests {
             response_mode: None,
             client_id: RS_NAME.to_string(),
             state: Some("123".to_string()),
-            pkce_request: Some(PkceRequest {
-                code_challenge: vec![0; 32],
-                code_challenge_method: kubidm_proto::oauth2::CodeChallengeMethod::S256,
-            }),
+            pkce_request: Some(PkceS256Secret::from(PKCE_VERIFIER.to_string()).to_request()),
             redirect_uri: url::Url::parse("https://demo.example.com/oauth2/result").expect("url"),
             scope: BTreeSet::from([OAUTH2_SCOPE_OPENID.to_string()]),
             nonce: None,
@@ -1170,7 +1546,7 @@ mod idm_tests {
         }
     }
 
-    async fn authorise(
+    pub(super) async fn authorise(
         idms: &IdmServer,
         ident: &Identity,
         acr_values: Option<&str>,

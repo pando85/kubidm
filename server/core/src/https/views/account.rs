@@ -68,12 +68,18 @@ pub(super) struct Editor {
     status: CUStatus,
     /// The new sentence for the band, when only this part of the page is replaced.
     band: Option<Band>,
+    /// The page says that the changes were saved.
+    saved: bool,
 }
 
 impl Editor {
     /// For a whole page, which has its own band.
     pub(super) fn new(status: CUStatus) -> Self {
-        Editor { status, band: None }
+        Editor {
+            status,
+            band: None,
+            saved: false,
+        }
     }
 
     /// For the answer to a change.
@@ -322,7 +328,7 @@ impl Editor {
     }
 
     fn tip(&self) -> Option<TipView> {
-        guide::tip(self.moment(guide::is_reset_link())?)
+        guide::tip_after(self.moment(guide::is_reset_link())?, self.saved)
     }
 
     fn save_within_seconds(&self) -> u64 {
@@ -376,7 +382,8 @@ impl CredentialsPage {
             .pre_validated_session_metadata()
             .is_ok_and(|session| session.spn == status.spn);
         let other = (!is_own).then(|| names(&status));
-        let editor = Editor::new(status);
+        let mut editor = Editor::new(status);
+        editor.saved = saved;
         let navbar_ctx = if is_own {
             navbar_ctx.say(|band| editor.say(band))
         } else {

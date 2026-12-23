@@ -108,11 +108,11 @@ The freeze is reviewed when upstream cuts its 1.13 branch, about 2027-01-25 (1.1
 
 Queued after access reviews (no longer frozen):
 
-| Item                                                                                           | Status | PR |
-| ---------------------------------------------------------------------------------------------- | ------ | -- |
-| Sign-in policy re-evaluation at refresh and at the token endpoint, with no token format change | ⏳     |    |
-| `acr` and `amr` on ID tokens only                                                              | ⏳     |    |
-| Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |    |
+| Item                                                                                           | Status | PR                                                 |
+| ---------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
+| Sign-in policy re-evaluation at refresh and at the token endpoint, with no token format change | ✅     | [#745](https://github.com/pando85/kubidm/pull/745) |
+| `acr` and `amr` on ID tokens only                                                              | ⏳     |                                                    |
+| Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |                                                    |
 
 Still frozen:
 
@@ -183,14 +183,14 @@ own `instance_display_name` setting.
 
 ### Guide with the mascot
 
-The crab explains the account pages in plain words (see [Guided Web UI](book/src/guided_web_ui.md)), with still
-pictures. Motion comes later. Nothing in the UI may depend on it, and it is off for anyone who asks for reduced motion.
+The crab explains the account pages in plain words (see [Guided Web UI](book/src/guided_web_ui.md)), and comes to the
+thing that it explains. Nothing in the UI may depend on it, and it only fades for anyone who asks for reduced motion.
 
-| Item                                                                                                                                                                                        | Needs                        | Status | PR                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------ | -------------------------------------------------- |
-| Plain-language messages on the account pages, on by default, which each person can turn off                                                                                                 | choice stored on the account | ✅     | [#741](https://github.com/pando85/kubidm/pull/741) |
-| [Animated mascot: SVG parts moved by CSS](book/src/developers/designs/mascot_animation.md). Rive ([#388](https://github.com/pando85/kubidm/issues/388)) is the fallback, and its code stays | the guide has shipped        | 🧊     |                                                    |
-| Improve the guide with feedback from users: texts, moments, translations                                                                                                                    | the guide has shipped        | 🧊     |                                                    |
+| Item                                                                                                                                                                                                                  | Needs                        | Status | PR                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------ | -------------------------------------------------- |
+| Plain-language messages on the account pages, on by default, which each person can turn off                                                                                                                           | choice stored on the account | ✅     | [#741](https://github.com/pando85/kubidm/pull/741) |
+| [Animated mascot: parts of the approved picture, moved by a script](book/src/developers/designs/mascot_animation.md). Rive ([#388](https://github.com/pando85/kubidm/issues/388)) is the fallback, and its code stays | the guide has shipped        | ✅     | [#744](https://github.com/pando85/kubidm/pull/744) |
+| Improve the guide with feedback from users: texts, moments, translations                                                                                                                                              | the guide has shipped        | 🧊     |                                                    |
 
 ### U2: end-user essentials
 

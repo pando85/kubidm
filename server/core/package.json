@@ -27,6 +27,7 @@
     "test:browser": "playwright test -c tests/ui/playwright.config.mjs",
     "test:guide": "node --test tests/guide/*.test.mjs",
     "test:guide:e2e": "playwright test -c tests/guide/playwright.config.mjs",
+    "test:guide:crab": "playwright test -c tests/guide/crab.playwright.config.mjs",
     "guide:evidence": "node tests/guide/capture_evidence.mjs",
     "guide:performance": "node tests/guide/measure_performance.mjs",
     "guide:review:validate": "node tests/guide/validate_visual_review.mjs",
