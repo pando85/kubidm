@@ -11,6 +11,15 @@ ingress:
   className: nginx
   tls:
     enabled: true
+networkPolicy:
+  enabled: true
+  httpsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  ldapsFrom:
+    - ipBlock:
+        cidr: 10.0.0.0/8
 config:
   onlineBackup:
     enabled: false

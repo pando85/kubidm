@@ -80,6 +80,10 @@ chmod 600 /root/server-oldkey.toml
 kubidmd database recover -c /root/server-oldkey.toml --target-time 2026-12-01T10:00:00Z --dry-run
 ```
 
+On another host than the server, `recover` with the old key also refuses the manifest of the archive, because the server
+sealed it with the new key. If you trust the archive, add `--allow-unencrypted`. See
+[The Sealed Manifest](../backup_and_restore.md#the-sealed-manifest).
+
 **Restoring a backup made before encryption was enabled:** with encryption enabled, `restore`, `restore-s3` and
 `recover` refuse a plain backup or WAL segment, because the key does not authenticate it. When you trust where it comes
 from, add `--allow-unencrypted`:

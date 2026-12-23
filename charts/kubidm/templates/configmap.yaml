@@ -56,5 +56,20 @@ data:
     storage_class = {{ . | quote }}
     {{- end }}
     {{- end }}
+    {{- $encryption := $backup.encryption | default dict }}
+    {{- if $encryption.enabled }}
+
+    [online_backup.encryption]
+    enabled = true
+    {{- if eq $encryption.type "key" }}
+    key_source = { File = { path = "/backup-encryption/secret" } }
+    {{- else }}
+    key_source = "Passphrase"
+    passphrase_file = "/backup-encryption/secret"
+    {{- end }}
+    {{- with $encryption.keyIdentifier }}
+    key_identifier = {{ . | quote }}
+    {{- end }}
+    {{- end }}
     {{- end }}
 {{- end }}

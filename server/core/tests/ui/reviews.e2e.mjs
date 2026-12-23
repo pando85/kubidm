@@ -51,7 +51,7 @@ test("Access reviews, from the list to the end", async ({ page, browser, request
         await expect(row(page, "freya.holm")).toContainText("This is you.");
         await expect(row(page, "chidi.eze")).toContainText("anyway");
         await expect(row(page, "nils.berger")).toContainText("Also a member through network_ops");
-        await expect(unsaved(page)).toHaveText("Nothing is decided until you save.");
+        await expect(unsaved(page)).toHaveText("Nothing to save.");
     });
 
     await test.step("Choosing, and taking it back", async () => {
@@ -65,7 +65,7 @@ test("Access reviews, from the list to the end", async ({ page, browser, request
         await expect(page.getByText("Not saved yet").filter({ visible: true })).toHaveCount(2);
         await picture(page, "review");
         await page.getByRole("button", { name: "Undo" }).click();
-        await expect(unsaved(page)).toHaveText("Nothing is decided until you save.");
+        await expect(unsaved(page)).toHaveText("Nothing to save.");
         await expect(why).toBeHidden();
     });
 
@@ -85,6 +85,7 @@ test("Access reviews, from the list to the end", async ({ page, browser, request
         expect(new URL(page.url()).search).toBe("");
         await expect(row(page, "emeka.obi")).toHaveCount(0);
         await expect(waiting).toHaveText("2");
+        await expect(unsaved(page)).toHaveText("Nothing to save.");
         await picture(page, "review-saved");
     });
 
@@ -123,6 +124,7 @@ test("Access reviews, from the list to the end", async ({ page, browser, request
         });
         const plain = await context.newPage();
         await plain.goto(vpn);
+        await expect(unsaved(plain)).toHaveText("Choices count only after you save them.");
         await pick(plain, "bartholomew-christopher.featherstonehaugh", "Keep");
         await save(plain).dblclick();
         await expect(heading(plain)).toHaveText(/^Everyone you can decide on in\s+vpn_users is decided$/);

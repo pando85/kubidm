@@ -459,6 +459,8 @@ pub async fn view_device_get(
 #[derive(Deserialize)]
 #[cfg(feature = "dev-oauth2-device-flow")]
 pub struct Oauth2DeviceLoginForm {
+    // Only read once the TODO of `view_device_post` is done.
+    #[allow(dead_code)]
     user_code: String,
     confirm_login: bool,
 }
@@ -471,7 +473,6 @@ pub async fn view_device_post(
     VerifiedClientInformation(_client_auth_info): VerifiedClientInformation,
     Form(form): Form<Oauth2DeviceLoginForm>,
 ) -> Result<String, (StatusCode, &'static str)> {
-    debug!("User code: {}", form.user_code);
     debug!("User confirmed: {}", form.confirm_login);
 
     // TODO: when the user POST's this form we need to check the user code and see if it's valid

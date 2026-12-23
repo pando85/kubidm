@@ -110,6 +110,26 @@ app.kubernetes.io/component: server
 {{- if and (include "kubidm.generateConfig" .) (not $backup.enabled) (or $backup.s3.enabled $backup.metrics.enabled) }}
 {{- fail "config.onlineBackup.s3 and config.onlineBackup.metrics require config.onlineBackup.enabled" }}
 {{- end }}
+{{- if include "kubidm.generateConfig" . }}
+{{- $encryption := $backup.encryption | default dict }}
+{{- if $encryption.enabled }}
+{{- if not $backup.enabled }}
+{{- fail "config.onlineBackup.encryption requires config.onlineBackup.enabled" }}
+{{- end }}
+{{- if not (and $encryption.secret.name $encryption.secret.key) }}
+{{- fail "config.onlineBackup.encryption.secret.name and key are required when config.onlineBackup.encryption.enabled is true" }}
+{{- end }}
+{{- if not (has $encryption.type (list "passphrase" "key")) }}
+{{- fail "config.onlineBackup.encryption.type must be passphrase or key" }}
+{{- end }}
+{{- if contains "[online_backup.encryption" (.Values.config.extra | default "") }}
+{{- fail "set only one of config.onlineBackup.encryption and an [online_backup.encryption] table in config.extra" }}
+{{- end }}
+{{- end }}
+{{- if and .Values.ingress.enabled $backup.enabled $backup.metrics.enabled (not $backup.metrics.tokenSecret.name) (not $backup.metrics.allowUnauthenticatedIngress) }}
+{{- fail "the Ingress would serve /metrics to everyone: set config.onlineBackup.metrics.tokenSecret.name, or accept it with config.onlineBackup.metrics.allowUnauthenticatedIngress" }}
+{{- end }}
+{{- end }}
 {{- $images := (.Values.branding | default dict).images | default dict }}
 {{- if and (or $images.logo $images.logoDark $images.favicon) (not $images.existingConfigMap) }}
 {{- fail "branding.images.logo, logoDark and favicon require branding.images.existingConfigMap" }}

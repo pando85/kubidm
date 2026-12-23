@@ -1,0 +1,4 @@
+/* How long a membership lasts, if the reader can know it. */
+(% if let Some(term) = term %)
+(%- if let Some(label) = self::end_label(term) -%)(% include "kit/state.html" %)(%- else -%)<span class="k-small k-muted">No end date</span>(%- endif -%)
+(% endif %)

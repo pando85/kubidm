@@ -73,6 +73,9 @@ Note the store id and the authorisation model id. Then run the adapter next to t
 sends SCIM over plain `http` to a loopback address, so run the adapter as a sidecar in the same pod or host, or put TLS
 in front of it.
 
+The adapter itself only speaks plain HTTP, and the bearer token is sent with every request. Never expose its port to a
+network without TLS: whoever reads the token can change every membership that the adapter manages.
+
 | Environment variable             | Meaning                                                                           |
 | -------------------------------- | --------------------------------------------------------------------------------- |
 | `SCIM_OPENFGA_LISTEN`            | Listen address. Default `127.0.0.1:8080`                                          |
@@ -100,7 +103,10 @@ To build a container image from the repository root:
 docker build -f tools/scim_openfga/Dockerfile -t kubidm-scim-openfga .
 ```
 
-The image listens on `0.0.0.0:8080`. `GET /healthz` answers without authentication and can be used as a probe.
+The image listens on `0.0.0.0:8080`, over plain HTTP on every interface, so that a TLS proxy in another container can
+reach it. As a sidecar of Kubidm, set `SCIM_OPENFGA_LISTEN=127.0.0.1:8080`, so that nothing outside the pod can connect.
+The kubelet can't reach `/healthz` then either. Otherwise restrict the port with a network policy. `GET /healthz`
+answers without authentication and can be used as a probe.
 
 ## Pointing Kubidm at the adapter
 

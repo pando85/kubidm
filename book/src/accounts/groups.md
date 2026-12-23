@@ -21,7 +21,8 @@ kubidm person get demo_user --name idm_admin
 
 In the web interface, **Admin > Groups** lists the groups that you may see. The page of a group shows its direct
 members, and lets you change them if you may. It says why if the members are fixed: a rule decides who is in the group,
-or it comes from an external sync. Built-in groups can't be deleted.
+or it comes from an external sync. Built-in groups can't be deleted. The list shows until when each membership lasts. If
+the group allows [temporary memberships](time_bounded_membership.md), you can choose the last day when you add someone.
 
 The right to manage people does not include the right to read groups: a member of `idm_people_admins` alone sees the
 names of the groups of a person, but can't open them. Add them to `idm_group_admins` too if they should.
@@ -89,10 +90,25 @@ Safety rules:
 - A dynamic group can't be a member of a built-in group, directly or through nested groups. A rule can never grant a
   built-in privilege such as `idm_admins`. Nest it into groups you created, and use those groups in your own access
   controls.
-- A domain can hold at most 100 dynamic groups. Every write re-evaluates the rules, so prefer indexed attributes such as
-  `class`, `name` and `memberof`.
+- A rule can't depend on the membership that it produces. It can't refer, with `memberof` or `directmemberof`, to its
+  own group, to a group that contains it, or to another dynamic group whose rule depends on it. A change that would
+  create such a loop is refused, also when you add a member to a group or rename one. A dynamic group is never a member
+  of itself through its own rule. For the same reason a rule can't test only whether `memberof` or `directmemberof` is
+  present: name the group.
+- A domain can hold at most 100 dynamic groups, and a rule can have at most 128 terms (each comparison, `and`, `or` and
+  `andnot` counts as one). Every write re-evaluates the rules, so prefer indexed attributes such as `class`, `name` and
+  `memberof`.
+- Dynamic groups can't have [temporary members](time_bounded_membership.md).
 - Built-in dynamic groups such as `idm_all_persons` can't be changed or deleted.
 - A group can't change between ordinary and dynamic. Create a new group instead.
+
+Rules and memberships that an older version accepted keep working and block no other change. The server logs a warning
+about each one that these rules would refuse now, whenever someone changes a group. The rule of such a group can only be
+changed to one that is allowed.
+
+If the server finds a stored rule that it can't evaluate, for example because an upgrade removed an attribute that the
+rule refers to, it logs `The rule of a dynamic group can't be evaluated`. The group then keeps the members it has, and
+gains and loses none, until you set its rule again.
 
 Group administrators and the entry manager of a dynamic group can rename, describe or delete it like any other group,
 but only `idm_dyngroup_admins` can set its rule.

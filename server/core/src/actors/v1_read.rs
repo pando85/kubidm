@@ -36,6 +36,7 @@ use kubidmd_lib::{
         server::{DomainInfoRead, IdmServerTransaction},
         serviceaccount::ListApiTokenEvent,
     },
+    maintenance::maintenance_state,
     prelude::*,
 };
 use ldap3_proto::simple::*;
@@ -46,6 +47,21 @@ use uuid::Uuid;
 use super::QueryServerReadV1;
 
 // ===========================================================
+
+/// Kubidm: a node in maintenance starts no session that has to be recorded, and grants no
+/// privileges to one. The session would be returned to the client, but its record is a write
+/// that this node refuses, so no other node would know the session, nor could it be listed or
+/// revoked. Anonymous sessions have no record, so the callers let them through. Maintenance
+/// is ended over the admin socket (`kubidmd maintenance resume`), which needs no login.
+fn check_session_recordable() -> Result<(), OperationError> {
+    let state = maintenance_state();
+    if state.is_serving() {
+        Ok(())
+    } else {
+        security_info!(?state, "login refused, the node is in maintenance");
+        Err(OperationError::MT0001NodeInMaintenance)
+    }
+}
 
 impl QueryServerReadV1 {
     // The server only receives "Message" structures, which
@@ -127,6 +143,11 @@ impl QueryServerReadV1 {
         // the session are enforced.
         idm_auth.expire_auth_sessions(ct).await;
 
+        // Checked at every step: a login that began before the maintenance can't finish.
+        if !idm_auth.auth_is_anonymous(&ae).await {
+            check_session_recordable()?;
+        }
+
         // Generally things like auth denied are in Ok() msgs
         // so true errors should always trigger a rollback.
         let res = idm_auth
@@ -155,6 +176,8 @@ impl QueryServerReadV1 {
         reauth_req: ReauthRequest,
         eventid: Uuid,
     ) -> Result<AuthResult, OperationError> {
+        check_session_recordable()?;
+
         let ct = duration_from_epoch_now();
         let mut idm_auth = self.idms.auth().await?;
         security_info!("Begin reauth event");
@@ -880,7 +903,6 @@ impl QueryServerReadV1 {
         user_request: IdentifyUserRequest,
         other_id: String,
     ) -> Result<IdentifyUserResponse, OperationError> {
-        trace!("{:?}", &user_request);
         let ct = duration_from_epoch_now();
         let mut idms_prox_read = self.idms.proxy_read().await?;
         let ident = idms_prox_read
@@ -1527,6 +1549,9 @@ impl QueryServerReadV1 {
         req: kubidm_proto::internal::AuthorizationRequest,
         eventid: Uuid,
     ) -> Result<kubidm_proto::internal::AuthorizationResponse, OperationError> {
+        // As for a batch, refuse an oversized request before any other work.
+        kubidmd_lib::server::authorization::check_authorization_attributes_len(&req)?;
+
         let ct = duration_from_epoch_now();
         let mut idms_prox_read = self.idms.proxy_read().await?;
         let ident = idms_prox_read
@@ -1557,7 +1582,7 @@ impl QueryServerReadV1 {
     ) -> Result<kubidm_proto::internal::BatchAuthorizationResponse, OperationError> {
         // Oversized batches are rejected before any other work, including opening the
         // read transaction and validating the identity.
-        kubidmd_lib::server::authorization::check_authorization_batch_len(req.requests.len())?;
+        kubidmd_lib::server::authorization::check_authorization_batch(&req.requests)?;
 
         // Validate the identity once, and decide every request in one read transaction.
         let ct = duration_from_epoch_now();

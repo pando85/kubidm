@@ -1,0 +1,6 @@
+/* The answer to adding a person to a group: #person-groups, the sentence of the page, what to
+   say, and what the person loses if they are deleted. */
+(% include "admin/person_groups.html" %)
+<div hx-swap-oob="innerHTML:.k-band .k-say">(% include "kit/statement.html" %)</div>
+<div hx-swap-oob="innerHTML:#groups-status">(( changed ))</div>
+(% if page.can_delete() %)<div hx-swap-oob="innerHTML:[data-loses]">(( page.loses() ))</div>(% endif %)

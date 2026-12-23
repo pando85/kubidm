@@ -28,3 +28,48 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: config.fromPersistentVolume requires persistence.enabled
+  - it: requires a Secret for the backup encryption
+    set:
+      config.onlineBackup.encryption.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: config.onlineBackup.encryption.secret.name and key are required when config.onlineBackup.encryption.enabled is true
+  - it: rejects an unknown type of backup encryption secret
+    set:
+      config.onlineBackup.encryption:
+        enabled: true
+        type: file
+        secret:
+          name: backup
+    asserts:
+      - failedTemplate:
+          errorMessage: config.onlineBackup.encryption.type must be passphrase or key
+  - it: requires online backups for their encryption
+    set:
+      config.onlineBackup.enabled: false
+      config.onlineBackup.encryption:
+        enabled: true
+        secret:
+          name: backup
+    asserts:
+      - failedTemplate:
+          errorMessage: config.onlineBackup.encryption requires config.onlineBackup.enabled
+  - it: rejects two encryption tables
+    set:
+      config.extra: |
+        [online_backup.encryption]
+        enabled = true
+      config.onlineBackup.encryption:
+        enabled: true
+        secret:
+          name: backup
+    asserts:
+      - failedTemplate:
+          errorMessage: set only one of config.onlineBackup.encryption and an [online_backup.encryption] table in config.extra
+  - it: rejects metrics without a token behind the Ingress
+    set:
+      ingress.enabled: true
+      config.onlineBackup.metrics.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "the Ingress would serve /metrics to everyone: set config.onlineBackup.metrics.tokenSecret.name, or accept it with config.onlineBackup.metrics.allowUnauthenticatedIngress"

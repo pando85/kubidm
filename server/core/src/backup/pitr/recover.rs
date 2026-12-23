@@ -21,12 +21,15 @@ use kubidmd_lib::repl::wal::{
 use uuid::Uuid;
 
 use super::archive::{manifest_gap, manifest_uuid_change};
+use super::manifest_auth::{ManifestAuth, ManifestState};
 use super::offline::{adopt_handed_over_bases, read_handed_over_bases};
 use super::settings::BaseLocation;
 use super::store::{PitrStore, SegmentKeys};
 use super::{blocking, PitrError, PitrLocation, PitrSettings};
 use crate::backup::cli::RestoreStatus;
 use crate::backup::encryption::{is_encrypted_artifact, read_encryption_header, MAX_HEADER_LEN};
+use crate::backup::restore::RestoreError;
+use crate::backup::BackupOpenError;
 use crate::config::Configuration;
 
 /// What the operator asked `recover` to reach.
@@ -352,6 +355,8 @@ struct OpenedArchive {
     primary: Option<PitrSettings>,
     store: PitrStore,
     manifest: PitrManifest,
+    /// Whether the manifest is authentic, or why that could not be checked.
+    manifest_state: Result<ManifestState, PitrError>,
     /// Ids of the segments that are only in the local WAL directory.
     local_only: BTreeSet<String>,
     /// The compressed content of the segments only the journals in the local WAL
@@ -382,12 +387,14 @@ async fn open_archive(
         None => (configured, None),
     };
     let store = PitrStore::open(&settings.location).await?;
-    let mut manifest = store.load_manifest().await?.ok_or_else(|| {
+    let stored = store.load().await?.ok_or_else(|| {
         PitrError::NotRecoverable(format!(
             "no {PITR_MANIFEST_KEY} at {}; nothing has been archived",
             settings.location
         ))
     })?;
+    let manifest_state = ManifestAuth::new(&settings).check(&store, &stored).await;
+    let mut manifest = stored.manifest;
 
     // Manual backups handed over as bases that the server did not index yet.
     let handed_over = {
@@ -461,6 +468,7 @@ async fn open_archive(
         primary,
         store,
         manifest,
+        manifest_state,
         local_only,
         journaled: journaled_data,
     })
@@ -563,6 +571,7 @@ pub async fn pitr_list_server_core(config: &Configuration, region: Option<&str>)
     let OpenedArchive {
         settings,
         manifest,
+        manifest_state,
         local_only,
         journaled,
         ..
@@ -583,6 +592,16 @@ pub async fn pitr_list_server_core(config: &Configuration, region: Option<&str>)
     println!("  Base backups: {}", settings.bases);
     if !manifest.updated_at.is_empty() {
         println!("  Updated:      {}", manifest.updated_at);
+    }
+    match manifest_state {
+        Ok(ManifestState::Authentic) if settings.encryption.enabled => {
+            println!("  Manifest:     authenticated with the backup key")
+        }
+        Ok(ManifestState::Authentic) => {}
+        Ok(ManifestState::NoSeal) => println!("  Manifest:     NOT authenticated: it has no seal"),
+        Ok(ManifestState::Rejected(err)) | Err(err) => {
+            println!("  Manifest:     NOT authenticated: {err}")
+        }
     }
 
     println!();
@@ -1003,7 +1022,10 @@ pub async fn pitr_recover_server_core(
 
     // Planning changes nothing: a dry run may run next to the server, and a recovery that
     // is refused leaves the WAL directory as it was.
-    let opened = open_archive(config, region).await?;
+    let mut opened = open_archive(config, region).await?;
+    let manifest_state =
+        std::mem::replace(&mut opened.manifest_state, Ok(ManifestState::Authentic))?;
+    let trust_manifest = accept_manifest(manifest_state, allow_unencrypted)?;
     let plan = plan_recovery(&opened.manifest, target)?;
 
     if plan.base.server_version != env!("KUBIDM_PKG_SERIES") {
@@ -1071,7 +1093,7 @@ pub async fn pitr_recover_server_core(
             ?err,
             "Recovery failed; the database at {db_path} was not changed"
         );
-        PitrError::Operation(err)
+        base_restore_error(&plan.base.key, err)
     })?;
     drop(base);
     let apply = committed.outcome.apply.clone();
@@ -1093,7 +1115,7 @@ pub async fn pitr_recover_server_core(
         reason: "recover",
         now: duration_from_epoch_now(),
     };
-    let archive = match record_abandoned_history(&opened, &restored).await {
+    let archive = match record_abandoned_history(&opened, &restored, trust_manifest).await {
         Ok(AbandonedHistory::Recorded | AbandonedHistory::NotConfigured) => RestoreStatus::Complete,
         Ok(AbandonedHistory::Deferred(err)) => {
             warn!(
@@ -1135,6 +1157,60 @@ pub async fn pitr_recover_server_core(
         apply,
         archive,
     })
+}
+
+/// Whether a recovery may use a manifest in this state. One that is not authentic is
+/// refused unless `allow_unencrypted` is set, like a plain segment. Returns whether it is
+/// used only because of that.
+fn accept_manifest(state: ManifestState, allow_unencrypted: bool) -> Result<bool, PitrError> {
+    let err = match state {
+        ManifestState::Authentic => return Ok(false),
+        ManifestState::NoSeal => PitrError::NotRecoverable(format!(
+            "{PITR_MANIFEST_KEY} is not sealed with the backup key although backup encryption \
+             is enabled. That is expected when the server that wrote it did not encrypt its \
+             backups, or did not seal the manifest yet (before 1.13.0-rc.2). If that is so and \
+             you trust the archive, run the recovery again with --allow-unencrypted"
+        )),
+        ManifestState::Rejected(err) => err,
+    };
+    if allow_unencrypted {
+        warn!(%err, "The PITR manifest is not authenticated; it is used because of --allow-unencrypted");
+        return Ok(true);
+    }
+    error!(
+        "The PITR manifest is not authenticated, so what it lists may have been changed. Use \
+         the key it was sealed with, the last version of the manifest the server wrote, or a \
+         region. --allow-unencrypted uses it as it is"
+    );
+    Err(err)
+}
+
+/// Why the base backup `key` could not be restored: a base that the configured key does not
+/// open is an encryption error, like a segment is, and not a problem of the database.
+fn base_restore_error(key: &str, err: RestoreError) -> PitrError {
+    match err {
+        RestoreError::Operation(err) => PitrError::Operation(err),
+        RestoreError::Open(BackupOpenError::Io { path, source }) => {
+            PitrError::Io(std::io::Error::new(
+                source.kind(),
+                format!("base backup {key} at {path}: {source}"),
+            ))
+        }
+        RestoreError::Open(
+            err @ (BackupOpenError::EncryptedWithoutKey { .. }
+            | BackupOpenError::KeyUnavailable { .. }
+            | BackupOpenError::Decrypt(_)),
+        ) => PitrError::Encryption(format!("base backup {key}: {err}")),
+        RestoreError::Open(err @ BackupOpenError::NotEncrypted) => {
+            PitrError::NotRecoverable(format!(
+                "base backup {key}: {err}. If you trust where it comes from, run the command \
+                 again with --allow-unencrypted"
+            ))
+        }
+        RestoreError::Open(err @ BackupOpenError::PlainUnderEncryptedName { .. }) => {
+            PitrError::NotRecoverable(format!("base backup {key}: {err}"))
+        }
+    }
 }
 
 /// The steps of a recovery after its commit: reindex, boot and verify the database
@@ -1182,18 +1258,26 @@ async fn finish_recovery(
 
 /// Record the history a recovery abandoned in the archive the recovered server archives
 /// into and, when the recovery read a replication region, in that region too.
+///
+/// With `trust_manifest` the manifest that was read is sealed again although it is not
+/// authentic, because the operator allowed it. That says nothing about the primary's when
+/// a region was read.
 async fn record_abandoned_history(
     opened: &OpenedArchive,
     restored: &RestoredDatabase<'_>,
+    trust_manifest: bool,
 ) -> Result<AbandonedHistory, PitrError> {
     let archive = opened.primary.as_ref().unwrap_or(&opened.settings);
     let restore = prepare_restore(&archive.local_dir, restored).await?;
+    let auth = ManifestAuth::new(archive);
 
     // The region the recovery read from. The server mirrors the primary's record to it at
     // its first synchronisation as well; recording it here keeps the region right while
     // the primary is unreachable.
     if opened.primary.is_some() {
-        if let Err(err) = record_restore(&opened.settings.location, &restore).await {
+        if let Err(err) =
+            record_restore(&auth, &opened.settings.location, &restore, trust_manifest).await
+        {
             warn!(
                 %err,
                 region = %opened.settings.location,
@@ -1203,7 +1287,13 @@ async fn record_abandoned_history(
         }
     }
 
-    let recorded = record_restore(&archive.location, &restore).await;
+    let recorded = record_restore(
+        &auth,
+        &archive.location,
+        &restore,
+        trust_manifest && opened.primary.is_none(),
+    )
+    .await;
     settle_restore(&archive.local_dir, restore, recorded).await
 }
 
@@ -1293,19 +1383,24 @@ async fn prepare_restore(
 /// no history, but the stopped server may have left some in its WAL directory: the
 /// archive then starts with the restore, under the identity of that history, so that it
 /// is archived as abandoned. When it left none, nothing is recorded.
-async fn record_restore(location: &PitrLocation, restore: &WalRestore) -> Result<(), PitrError> {
+async fn record_restore(
+    auth: &ManifestAuth,
+    location: &PitrLocation,
+    restore: &WalRestore,
+    trust_manifest: bool,
+) -> Result<(), PitrError> {
     let store = PitrStore::open(location).await?;
-    let mut manifest = match store.load_manifest().await? {
-        Some(manifest) => manifest,
+    let (mut manifest, unsealed) = match auth.load(&store, trust_manifest).await? {
+        Some(loaded) => loaded,
         None => match restore.local_server_uuid {
-            Some(server_uuid) => PitrManifest::new(server_uuid),
+            Some(server_uuid) => (PitrManifest::new(server_uuid), true),
             None => return Ok(()),
         },
     };
-    if apply_restore(&mut manifest, restore) == RestoreRecord::AlreadyRecorded {
+    if apply_restore(&mut manifest, restore) == RestoreRecord::AlreadyRecorded && !unsealed {
         return Ok(());
     }
-    store.save_manifest(&mut manifest, restore.at).await?;
+    auth.save(&store, &mut manifest, restore.at).await?;
     info!(
         after = %format_ts_rfc3339(restore.after_ts),
         archive = %location,
@@ -1358,7 +1453,8 @@ pub(super) async fn record_timeline_break(
     restored: &RestoredDatabase<'_>,
 ) -> Result<AbandonedHistory, PitrError> {
     let restore = prepare_restore(&settings.local_dir, restored).await?;
-    let recorded = record_restore(&settings.location, &restore).await;
+    let auth = ManifestAuth::new(settings);
+    let recorded = record_restore(&auth, &settings.location, &restore, false).await;
     settle_restore(&settings.local_dir, restore, recorded).await
 }
 
@@ -1892,6 +1988,92 @@ mod tests {
         assert_eq!(ids, vec![150, 350]);
     }
 
+    #[test]
+    fn test_a_manifest_that_is_not_authentic_needs_the_flag() {
+        for allow in [false, true] {
+            let used = accept_manifest(ManifestState::Authentic, allow);
+            assert!(matches!(used, Ok(false)), "{used:?}");
+        }
+        let rejected =
+            || ManifestState::Rejected(PitrError::Manifest("changed after it was sealed".into()));
+        match accept_manifest(ManifestState::NoSeal, false) {
+            Err(PitrError::NotRecoverable(msg)) => {
+                assert!(msg.contains("--allow-unencrypted"), "{msg}")
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        assert!(matches!(
+            accept_manifest(rejected(), false),
+            Err(PitrError::Manifest(_))
+        ));
+        for state in [ManifestState::NoSeal, rejected()] {
+            assert!(matches!(accept_manifest(state, true), Ok(true)));
+        }
+    }
+
+    #[test]
+    fn test_base_restore_error_names_the_base_and_the_cause() {
+        use crate::backup::BackupEncryptionError;
+
+        let key = "backup-2024-01-01T00:00:00Z.json.gz.enc";
+        let encryption_errors = [
+            BackupOpenError::EncryptedWithoutKey {
+                key_identifier: "old-key".to_string(),
+            },
+            BackupOpenError::KeyUnavailable {
+                key_identifier: "old-key".to_string(),
+                source: BackupEncryptionError::KeySourceError("no file".to_string()),
+            },
+            BackupOpenError::Decrypt(BackupEncryptionError::DecryptionFailed {
+                artifact_key: "old-key".to_string(),
+                configured_key: "new-key".to_string(),
+            }),
+        ];
+        for err in encryption_errors {
+            match base_restore_error(key, RestoreError::Open(err)) {
+                PitrError::Encryption(msg) => {
+                    assert!(msg.contains(key) && msg.contains("old-key"), "{msg}")
+                }
+                other => panic!("expected an encryption error, got {other:?}"),
+            }
+        }
+
+        match base_restore_error(key, RestoreError::Open(BackupOpenError::NotEncrypted)) {
+            PitrError::NotRecoverable(msg) => {
+                assert!(
+                    msg.contains(key) && msg.contains("--allow-unencrypted"),
+                    "{msg}"
+                )
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        // A replaced artifact is not something to allow.
+        let replaced = BackupOpenError::PlainUnderEncryptedName {
+            name: key.to_string(),
+        };
+        match base_restore_error(key, RestoreError::Open(replaced)) {
+            PitrError::NotRecoverable(msg) => assert!(!msg.contains("--allow"), "{msg}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        let missing = BackupOpenError::Io {
+            path: "/backups/base".to_string(),
+            source: std::io::ErrorKind::NotFound.into(),
+        };
+        assert!(matches!(
+            base_restore_error(key, RestoreError::Open(missing)),
+            PitrError::Io(err) if err.kind() == std::io::ErrorKind::NotFound
+        ));
+        // Errors of the database stay what they are, and other callers see what they saw.
+        assert!(matches!(
+            base_restore_error(key, OperationError::SerdeJsonError.into()),
+            PitrError::Operation(OperationError::SerdeJsonError)
+        ));
+        assert_eq!(
+            OperationError::from(RestoreError::Open(BackupOpenError::NotEncrypted)),
+            OperationError::FsError
+        );
+    }
+
     fn opened(settings: &PitrSettings, manifest: PitrManifest) -> OpenedArchive {
         let PitrLocation::Local(dir) = &settings.location else {
             panic!("local settings expected");
@@ -1901,6 +2083,7 @@ mod tests {
             primary: None,
             store: PitrStore::Local { dir: dir.clone() },
             manifest,
+            manifest_state: Ok(ManifestState::Authentic),
             local_only: BTreeSet::new(),
             journaled: BTreeMap::new(),
         }

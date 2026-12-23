@@ -183,6 +183,64 @@ impl<R: std::io::Read> std::io::Read for CountingReader<R> {
     }
 }
 
+/// How much a gzip compressed backup may expand to: `floor` bytes whatever its size, and
+/// beyond that `ratio` bytes for every compressed byte.
+#[derive(Debug, Clone, Copy)]
+struct GunzipLimits {
+    floor: u64,
+    ratio: u64,
+}
+
+/// The limits for backups. They bound the memory that a small file can make the server
+/// use, without a fixed maximum that a large directory could outgrow. The JSON of a backup
+/// compresses 5 to 20 times: its entries hold UUIDs, change identifiers and hashes that do
+/// not repeat. Deflate itself can reach about 1000. The backup writer reads its own
+/// artifact back with the same limits, so a backup over them fails when it is taken, not
+/// when it is needed.
+const BACKUP_GUNZIP_LIMITS: GunzipLimits = GunzipLimits {
+    floor: 256 * 1024 * 1024,
+    ratio: 200,
+};
+
+/// A gzip decoder that fails once its output is over its [`GunzipLimits`].
+struct BoundedGunzip<R> {
+    decoder: flate2::read::GzDecoder<CountingReader<R>>,
+    limits: GunzipLimits,
+    produced: u64,
+}
+
+impl<R: std::io::Read> BoundedGunzip<R> {
+    fn new(input: R, limits: GunzipLimits) -> Self {
+        BoundedGunzip {
+            decoder: flate2::read::GzDecoder::new(CountingReader {
+                inner: input,
+                count: 0,
+            }),
+            limits,
+            produced: 0,
+        }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for BoundedGunzip<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.decoder.read(buf)?;
+        self.produced = self.produced.saturating_add(read as u64);
+        let compressed = self.decoder.get_ref().count;
+        let allowed = compressed
+            .saturating_mul(self.limits.ratio)
+            .max(self.limits.floor);
+        if self.produced > allowed {
+            return Err(std::io::Error::other(format!(
+                "the compressed data expands to more than {allowed} bytes after {compressed} \
+                 compressed bytes, which no real backup does. If you trust the file, \
+                 decompress it yourself and use the .json file"
+            )));
+        }
+        Ok(read)
+    }
+}
+
 impl BackupStructuralReport {
     pub fn is_valid(&self) -> bool {
         self.errors.is_empty()
@@ -228,6 +286,31 @@ fn validate_backup_domain_level(entries: &[DbEntry]) -> Result<(), OperationErro
     }
 }
 
+/// Read the JSON of a backup, which may expand up to `limits` when it is compressed.
+/// Returns the size of the JSON too, read up to where parsing stopped.
+fn parse_backup<IN>(
+    input: IN,
+    compression: BackupCompression,
+    limits: GunzipLimits,
+) -> (Result<DbBackup, serde_json::Error>, u64)
+where
+    IN: std::io::Read,
+{
+    match compression {
+        BackupCompression::NoCompression => {
+            let mut counting = CountingReader {
+                inner: input,
+                count: 0,
+            };
+            (serde_json::from_reader(&mut counting), counting.count)
+        }
+        BackupCompression::Gzip => {
+            let mut bounded = BoundedGunzip::new(input, limits);
+            (serde_json::from_reader(&mut bounded), bounded.produced)
+        }
+    }
+}
+
 /// Parse a backup artifact and check its format, entry count and server version
 /// without touching any database. An artifact that does not parse is reported as invalid,
 /// with the parser's message (line and column) as its error.
@@ -238,23 +321,7 @@ pub fn verify_backup_structure<IN>(
 where
     IN: std::io::Read,
 {
-    let (dbbak_option, uncompressed_size): (Result<DbBackup, serde_json::Error>, u64) =
-        match compression {
-            BackupCompression::NoCompression => {
-                let mut counting = CountingReader {
-                    inner: input,
-                    count: 0,
-                };
-                (serde_json::from_reader(&mut counting), counting.count)
-            }
-            BackupCompression::Gzip => {
-                let mut counting = CountingReader {
-                    inner: flate2::read::GzDecoder::new(input),
-                    count: 0,
-                };
-                (serde_json::from_reader(&mut counting), counting.count)
-            }
-        };
+    let (dbbak_option, uncompressed_size) = parse_backup(input, compression, BACKUP_GUNZIP_LIMITS);
 
     let dbbak = match dbbak_option {
         Ok(dbbak) => dbbak,
@@ -2275,13 +2342,7 @@ impl<'a> BackendWriteTransaction<'a> {
         // load all entries into RAM, may need to change this later
         // if the size of the database compared to RAM is an issue
 
-        let dbbak_option: Result<DbBackup, serde_json::Error> = match compression {
-            BackupCompression::NoCompression => serde_json::from_reader(input),
-            BackupCompression::Gzip => {
-                let decoder = flate2::read::GzDecoder::new(input);
-                serde_json::from_reader(decoder)
-            }
-        };
+        let (dbbak_option, _) = parse_backup(input, compression, BACKUP_GUNZIP_LIMITS);
 
         let dbbak = dbbak_option.map_err(|err| {
             error!(?err, "serde_json error");
@@ -3012,8 +3073,9 @@ impl Backend {
 mod tests {
     use super::{
         super::entry::{Entry, EntryInit, EntryNew},
-        validate_backup_domain_level, Backend, BackendConfig, BackendTransaction,
-        BackendWriteTransaction, DbBackup, DbEntry, IdList, IdxKey, Limits, OperationError,
+        parse_backup, validate_backup_domain_level, Backend, BackendConfig, BackendTransaction,
+        BackendWriteTransaction, BoundedGunzip, DbBackup, DbEntry, GunzipLimits, IdList, IdxKey,
+        Limits, OperationError,
     };
     use crate::{
         be::{
@@ -3033,6 +3095,65 @@ mod tests {
         sync::{Arc, LazyLock},
         time::Duration,
     };
+
+    fn gzip(data: &[u8]) -> Vec<u8> {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut encoder, data).expect("compress");
+        encoder.finish().expect("compress")
+    }
+
+    fn gunzip(data: &[u8], limits: GunzipLimits) -> std::io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut BoundedGunzip::new(data, limits), &mut out).map(|_| out)
+    }
+
+    #[test]
+    fn test_bounded_gunzip_floor() {
+        let data = vec![b' '; 100_000];
+        let packed = gzip(&data);
+        let floor = |floor| GunzipLimits { floor, ratio: 1 };
+        // Exactly the limit is accepted, one byte over it is not.
+        assert_eq!(gunzip(&packed, floor(100_000)).expect("at the limit"), data);
+        let err = gunzip(&packed, floor(99_999)).expect_err("over the limit");
+        assert!(err.to_string().contains("expands to more than"), "{err}");
+    }
+
+    #[test]
+    fn test_bounded_gunzip_ratio() {
+        let data = vec![b' '; 100_000];
+        let packed = gzip(&data);
+        let size = packed.len() as u64;
+        let ratio = |ratio| GunzipLimits { floor: 0, ratio };
+        let needed = 100_000_u64.div_ceil(size);
+        assert_eq!(gunzip(&packed, ratio(needed)).expect("at the limit"), data);
+        assert!(gunzip(&packed, ratio(needed - 1)).is_err());
+    }
+
+    #[test]
+    fn test_parse_backup_bounds_only_compressed_data() {
+        // An empty backup of the first format, behind a lot of white space.
+        let mut json = vec![b' '; 100_000];
+        json.extend_from_slice(b"[]");
+        let packed = gzip(&json);
+        let floor = |floor| GunzipLimits { floor, ratio: 1 };
+
+        let (parsed, size) =
+            parse_backup(packed.as_slice(), BackupCompression::Gzip, floor(100_002));
+        assert!(matches!(parsed, Ok(DbBackup::V1(entries)) if entries.is_empty()));
+        assert_eq!(size, 100_002);
+
+        let (parsed, _) = parse_backup(packed.as_slice(), BackupCompression::Gzip, floor(50_000));
+        match parsed {
+            Err(err) => assert!(err.to_string().contains("expands to more than"), "{err}"),
+            Ok(_) => panic!("a backup over the limit was accepted"),
+        }
+
+        // Without compression the file itself has the size it takes.
+        let (parsed, size) =
+            parse_backup(json.as_slice(), BackupCompression::NoCompression, floor(1));
+        assert!(parsed.is_ok());
+        assert_eq!(size, 100_002);
+    }
 
     static CID_ZERO: LazyLock<Cid> = LazyLock::new(Cid::new_zero);
     static CID_ONE: LazyLock<Cid> = LazyLock::new(|| Cid::new_count(1));

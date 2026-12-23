@@ -1238,7 +1238,6 @@ async fn view_login_step(
                         // Encode the request
                         let Ok(encoded) = serde_urlencoded::to_string(&request) else {
                             error!("Unable to encode request, THIS IS A BUG!!!");
-                            debug!(?request);
                             return Err(OperationError::InvalidState);
                         };
 

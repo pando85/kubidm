@@ -73,6 +73,8 @@ jobs:
           expect_failure --set config.fromPersistentVolume=true --set config.existingConfigMap=x
           expect_failure --set tls.certManager.enabled=true
           expect_failure --set config.fromPersistentVolume=true --set persistence.enabled=false
+          expect_failure --set ingress.enabled=true --set config.onlineBackup.metrics.enabled=true
+          expect_failure --set config.onlineBackup.encryption.enabled=true
           # values.schema.json
           expect_failure --set-string branding.primaryColor=red
           expect_failure --set-string 'branding.accentColor=#aabbcc'

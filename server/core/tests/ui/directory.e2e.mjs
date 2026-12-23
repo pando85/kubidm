@@ -1,6 +1,6 @@
 import { expect, test } from "../guide/playwright.mjs";
 import { administrators, createGroup, createPerson, PASSWORD, setCredentials } from "./seed.mjs";
-import { picture, signIn, unlock } from "./steps.mjs";
+import { picture, ready, signIn, unlock } from "./steps.mjs";
 
 // The pages for people and groups as pictures, and the dialogs, which need a browser.
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -40,7 +40,15 @@ test("People and groups", async ({ page, request }) => {
         await idmAdmin.addMembers(group, ["pat.admin"]);
     }
     await createGroup(idmAdmin, "office_vienna", { description: ["Doors and printers of the office in Vienna."] });
-    await idmAdmin.addMembers("office_vienna", ["salma.haddad", "milo.ferreira"]);
+    await idmAdmin.addMembers("office_vienna", ["salma.haddad"]);
+    await createGroup(idmAdmin, "travel_desk", { description: ["Books trips for others."] });
+    for (const name of ["office_vienna", "travel_desk"]) {
+        await idmAdmin.post(`/v1/group/${name}/_attr/class`, ["time_bounded_grant"]);
+    }
+    await idmAdmin.post("/v1/group/office_vienna/_time_bounded_member", {
+        member: "milo.ferreira",
+        valid_until: new Date(Date.now() + 14 * 86_400_000).toISOString(),
+    });
     const person = `/ui/admin/person/${await idmAdmin.uuid("person", "salma.haddad")}/view`;
     const group = `/ui/admin/group/${await idmAdmin.uuid("group", "office_vienna")}/view`;
 
@@ -66,6 +74,53 @@ test("People and groups", async ({ page, request }) => {
         await page.goto(person);
         await picture(page, "person");
         await lookAtDialog(page, button(page, "Delete person"), "#deleteModal", "person-delete");
+    });
+
+    await test.step("Add to a group", async () => {
+        const dialog = page.locator("#groupModal");
+        const name = dialog.locator("#group-name");
+        await button(page, "Add to a group").click();
+        await expect(name).toBeFocused();
+        await picture(page, "person-group-add", { wholePage: false });
+        await name.fill("no_such_group");
+        await button(dialog, "Add to group").click();
+        await expect(dialog.getByText("No group has this name.")).toBeVisible();
+        await picture(page, "person-group-refused", { wholePage: false });
+        await name.fill("travel_desk");
+        const inThreeDays = new Date(Date.now() + 3 * 86_400_000).toISOString();
+        await dialog.locator("#group-until").fill(inThreeDays.slice(0, 10));
+        await button(dialog, "Add to group").click();
+        await expect(dialog).toBeHidden();
+        await expect(page.locator("#groups-title")).toBeFocused();
+        await expect(page.locator(".k-band")).toContainText("One membership ends on");
+        await expect(heading(page)).toContainText("belongs to 4 groups");
+        await expect(page.locator("aside")).toContainText("lose 4 groups and every app");
+        await expect(page.locator("#groups-status")).toContainText("Salma Haddad was added to travel_desk until");
+        await picture(page, "person-group-added");
+
+        // The dialog is empty the next time, and Escape changes nothing.
+        await ready(button(page, "Add to a group"));
+        await button(page, "Add to a group").click();
+        await expect(name).toBeFocused();
+        await expect(name).toHaveValue("");
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+    });
+
+    await test.step("Reset link", async () => {
+        await button(page, "Create reset link").click();
+        await expect(page.locator("#reset-title")).toBeFocused();
+        await expect(page.locator("#reset-link")).toContainText("/ui/reset?token=");
+        await expect(page.locator('[data-copy="reset-link"]')).toBeVisible();
+        await picture(page, "person-reset-link");
+        expect(new URL(page.url()).search).toBe("");
+        const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+        expect(kept).not.toContain("token=");
+        // It is gone after leaving the page.
+        await page.goto("/ui/admin/persons");
+        await page.goBack();
+        await expect(heading(page)).toContainText("Salma Haddad");
+        await expect(page.locator("#reset-link")).toHaveCount(0);
     });
 
     await test.step("Add a person", async () => {

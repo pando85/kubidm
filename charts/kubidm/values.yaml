@@ -75,6 +75,18 @@ config:
         accessKeyIdKey: AWS_ACCESS_KEY_ID
         secretAccessKeyKey: AWS_SECRET_ACCESS_KEY
         sessionTokenKey: AWS_SESSION_TOKEN
+    # Encrypt every backup, the WAL archive included ([online_backup.encryption]). Requires onlineBackup.enabled.
+    # Without the Secret no backup can be restored: keep a copy of it outside the cluster.
+    encryption:
+      enabled: false
+      # Secret mounted read-only at /backup-encryption. Create it yourself: the chart never generates it.
+      secret:
+        name: ""
+        key: passphrase
+      # What the Secret holds: "passphrase", or "key" for key material that is used byte for byte.
+      type: passphrase
+      # Name of the key, recorded in every backup. Defaults to a fingerprint of a key, or to `passphrase`.
+      keyIdentifier: ""
     # Serve the backup metrics in the Prometheus text format on GET /metrics of the HTTPS port. Requires
     # onlineBackup.enabled.
     metrics:
@@ -84,6 +96,9 @@ config:
       tokenSecret:
         name: ""
         key: token
+      # The Ingress of this chart also serves /metrics. Without a token Secret that is refused, unless this is true,
+      # for example because the ingress controller already protects the path.
+      allowUnauthenticatedIngress: false
   # Raw TOML added to the generated server.toml, after the top-level settings and before the [online_backup] section.
   # Put top-level keys first, then any tables, for example a [http_client_address_info] section when running behind an
   # ingress controller:
@@ -184,6 +199,18 @@ ingress:
     enabled: true
     # Defaults to the server TLS secret.
     secretName: ""
+
+# Only allow connections to the server ports (HTTPS, and LDAPS when enabled). Needs a network plugin that enforces
+# NetworkPolicy. Outgoing connections (S3, mail, webhooks) are not restricted.
+networkPolicy:
+  enabled: false
+  # Who may connect, as a list of NetworkPolicy peers. Empty allows everyone. Name your ingress controller, for example:
+  #   httpsFrom:
+  #     - namespaceSelector:
+  #         matchLabels:
+  #           kubernetes.io/metadata.name: ingress-nginx
+  httpsFrom: []
+  ldapsFrom: []
 
 serviceAccount:
   create: true

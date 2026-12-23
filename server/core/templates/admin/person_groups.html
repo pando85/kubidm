@@ -1,0 +1,34 @@
+/* The content of #person-groups. Adding the person to a group replaces it. */
+(% if let Some(groups) = &page.person.groups %)
+<div class="k-head"><div><h2 id="groups-title" tabindex="-1">Groups</h2></div></div>
+<div class="k-card">
+	(% if groups.is_empty() %)
+	<div class="k-empty">
+		(% include "kit/icons/group.html" %)
+		<h3>(( page.name )) is in no group</h3>
+		<p>Groups decide which apps a person can open.</p>
+		(% if page.can_join() %)<button type="button" class="btn btn-secondary btn-sm mt-3" data-bs-toggle="modal" data-bs-target="#groupModal">Add to a group</button>(% endif %)
+	</div>
+	(% else %)
+	<ul class="k-rows">
+		(% for group in groups %)
+		<li(% if group.entry.is_some() %) class="k-link-row"(% endif %)>
+			<span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span>
+			<div class="k-grow">
+				(%- if let Some(link) = self::link_of(group) -%)<a class="k-cover" href="(( link ))">(( group.name ))</a>(%- else -%)<b>(( group.name ))</b>(%- endif -%)
+				(%- if let Some(description) = self::description_of(group) -%)<small>(( description ))</small>(%- endif -%)
+			</div>
+			(% let term = page.person.terms.get(&group.uuid) %)
+			(% include "admin/term.html" %)
+		</li>
+		(% endfor %)
+		(% if page.can_join() %)
+		<li class="k-add"><button type="button" class="btn btn-link btn-sm" data-bs-toggle="modal" data-bs-target="#groupModal">(% include "kit/icons/plus.html" %)Add to a group</button></li>
+		(% endif %)
+	</ul>
+	(% endif %)
+</div>
+(% if page.has_closed_groups() %)
+<p class="k-small k-muted mt-2">Your account has no right to open the groups without a link.</p>
+(% endif %)
+(% endif %)

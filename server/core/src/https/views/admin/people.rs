@@ -1,13 +1,17 @@
 #![allow(clippy::result_large_err)]
 //! Kubidm: the list of people, the page of one person, and adding and deleting them.
 
-use super::shared::{
-    count, go_to, link_of, path_of, Done, ListQuery, ListView, Neighbours, Refusal, Results,
-    ResultsView, Visit, RESULTS,
+use super::{
+    membership::{self, end_label, NewMember},
+    shared::{
+        count, go_to, link_of, path_of, Done, ListQuery, ListView, Neighbours, Refusal, Results,
+        ResultsView, Visit, RESULTS,
+    },
 };
 use crate::https::views::{
     band::Band,
     navbar::{NavbarCtx, Page},
+    requests::at,
     Urls,
 };
 use askama::Template;
@@ -29,9 +33,13 @@ use kubidmd_lib::{
     server::directory::{DirectoryKind, DirectoryRecord, DirectoryRef},
 };
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
+use time::OffsetDateTime;
 
 const KIND: DirectoryKind = DirectoryKind::People;
+
+/// How long a reset link works. The page says so before the link is made.
+const RESET_LINK_TTL: Duration = Duration::from_secs(3600);
 
 fn list_sentence(band: Band, people: usize) -> Band {
     match people {
@@ -66,42 +74,84 @@ pub(crate) async fn list(
     .into_response())
 }
 
-#[derive(Template, WebTemplate)]
-#[template(path = "admin/person.html")]
-struct PersonView {
-    navbar_ctx: NavbarCtx,
+/// A person, and what the reader can do for them now.
+struct PersonPage {
     name: String,
     person: DirectoryRecord,
-    neighbours: Option<Neighbours>,
     privileged: bool,
-    done: Option<Done>,
+    /// There is a group that the reader may add someone to.
+    may_add_to_groups: bool,
+    now: OffsetDateTime,
 }
 
-impl PersonView {
-    fn new(
-        navbar_ctx: NavbarCtx,
-        person: DirectoryRecord,
-        neighbours: Option<Neighbours>,
-        privileged: bool,
-        done: Option<Done>,
-    ) -> Self {
-        let name = shown_name(&person);
-        let navbar_ctx = navbar_ctx.say(|band| match &person.groups {
-            Some(groups) => band.person(&name).text(" belongs to ").strong(count(
-                groups.len(),
-                "group",
-                "groups",
-            )),
-            None => band.person(&name),
-        });
-        PersonView {
-            navbar_ctx,
-            name,
-            person,
-            neighbours,
-            privileged,
-            done,
+impl PersonPage {
+    async fn load(visit: &Visit, uuid: Uuid) -> Result<Loaded, OperationError> {
+        let detail = visit
+            .state
+            .qe_r_ref
+            .handle_directory_detail(visit.auth.clone(), visit.kopid.eventid, KIND, uuid, 1, 1)
+            .await?;
+        Ok(Loaded {
+            page: PersonPage {
+                name: shown_name(&detail.record),
+                person: detail.record,
+                privileged: visit.privileged,
+                may_add_to_groups: detail.may_add_to_groups,
+                now: detail.now,
+            },
+            neighbours: detail.position.map(|at| Neighbours::new(KIND, at)),
+        })
+    }
+
+    fn sentence(&self, band: Band) -> Band {
+        let band = band.person(&self.name);
+        let band = match &self.person.groups {
+            Some(groups) => {
+                band.text(" belongs to ")
+                    .strong(count(groups.len(), "group", "groups"))
+            }
+            None => band,
+        };
+        match membership::ends_note(&self.person.terms) {
+            Some(note) => band.note(note),
+            None => band,
         }
+    }
+
+    /// Without the groups on the page there is no place that shows the change.
+    fn may_join(&self) -> bool {
+        self.may_add_to_groups && self.person.groups.is_some()
+    }
+
+    fn can_join(&self) -> bool {
+        self.privileged && self.may_join()
+    }
+
+    fn can_reset(&self) -> bool {
+        self.privileged && self.person.rights.reset_credentials
+    }
+
+    fn may_delete(&self) -> bool {
+        self.person.rights.delete && !self.person.synced && !self.person.builtin
+    }
+
+    fn can_delete(&self) -> bool {
+        self.privileged && self.may_delete()
+    }
+
+    fn has_aside(&self) -> bool {
+        self.can_reset() || self.can_delete() || self.person.synced
+    }
+
+    /// Something could be done, but not before confirming that it is them.
+    fn is_locked(&self) -> bool {
+        !self.privileged
+            && (self.may_delete() || self.may_join() || self.person.rights.reset_credentials)
+    }
+
+    /// The first day on which a membership can end, for a date field.
+    fn today(&self) -> String {
+        membership::field_value(self.now.date())
     }
 
     /// Some groups have no link, because the reader can't open them.
@@ -120,6 +170,40 @@ impl PersonView {
             Some(groups) => format!("{} and every app", count(groups, "group", "groups")),
         }
     }
+}
+
+struct Loaded {
+    page: PersonPage,
+    neighbours: Option<Neighbours>,
+}
+
+#[derive(Template, WebTemplate)]
+#[template(path = "admin/person.html")]
+struct PersonView {
+    navbar_ctx: NavbarCtx,
+    page: PersonPage,
+    neighbours: Option<Neighbours>,
+    done: Option<Done>,
+}
+
+/// The groups after a change, with the new sentence for the band.
+#[derive(Template, WebTemplate)]
+#[template(path = "admin/person_groups_changed.html")]
+struct GroupsChangedView {
+    band: Band,
+    page: PersonPage,
+    /// What was done.
+    changed: String,
+}
+
+/// A link with which someone else can take over the account. It is only in this answer: nothing
+/// stores or logs it, so there is no `Debug`.
+#[derive(Template, WebTemplate)]
+#[template(path = "admin/reset_link.html")]
+struct ResetLinkView {
+    name: String,
+    link: String,
+    until: String,
 }
 
 fn shown_name(person: &DirectoryRecord) -> String {
@@ -145,24 +229,148 @@ pub(crate) async fn view(
     Path(uuid): Path<Uuid>,
     Query(query): Query<RecordQuery>,
 ) -> Result<Response, Response> {
-    let detail = match visit
-        .state
-        .qe_r_ref
-        .handle_directory_detail(visit.auth.clone(), visit.kopid.eventid, KIND, uuid, 1, 1)
-        .await
-    {
+    let Loaded { page, neighbours } = match PersonPage::load(&visit, uuid).await {
         Err(OperationError::NoMatchingEntries) => return Ok(visit.missing(KIND).await),
-        detail => detail.map_err(|err| visit.error(err))?,
+        loaded => loaded.map_err(|err| visit.error(err))?,
     };
-    let navbar_ctx = visit.navbar(Page::Person(shown_name(&detail.record))).await;
-    Ok(PersonView::new(
+    let navbar_ctx = visit
+        .navbar(Page::Person(page.name.clone()))
+        .await
+        .say(|band| page.sentence(band));
+    Ok(PersonView {
         navbar_ctx,
-        detail.record,
-        detail.position.map(|at| Neighbours::new(KIND, at)),
-        visit.privileged,
-        query.done,
-    )
+        page,
+        neighbours,
+        done: query.done,
+    }
     .into_response())
+}
+
+#[derive(Deserialize)]
+pub(crate) struct JoinForm {
+    /// A name or a uuid.
+    group: String,
+    /// The last day of the membership. Empty if it has no end.
+    #[serde(default)]
+    until: String,
+}
+
+/// A group that the reader can't see gets the same answer as one that is not there.
+fn group_refusal(err: &OperationError) -> Refusal {
+    match err {
+        OperationError::NoMatchingEntries => {
+            Refusal::new(StatusCode::NOT_FOUND, "No group has this name.")
+                .next("Enter the name of a group that you can see.")
+        }
+        err => Refusal::from_error(err),
+    }
+}
+
+pub(crate) async fn add_group(
+    visit: Visit,
+    Path(uuid): Path<Uuid>,
+    Form(form): Form<JoinForm>,
+) -> Result<Response, Response> {
+    const PLACE: &str = "add-group-refusal";
+    let wanted = form.group.trim();
+    if wanted.is_empty() {
+        let refusal = Refusal::new(StatusCode::BAD_REQUEST, "Enter the name of a group.");
+        return Ok(visit.refuse(PLACE, refusal));
+    }
+    let person = match PersonPage::load(&visit, uuid).await {
+        Ok(loaded) => loaded.page,
+        Err(err) => return Ok(visit.refuse(PLACE, Refusal::from_error(&err))),
+    };
+    let found = match visit.uuid_of(wanted).await {
+        Ok(group) => {
+            visit
+                .state
+                .qe_r_ref
+                .handle_directory_detail(
+                    visit.auth.clone(),
+                    visit.kopid.eventid,
+                    DirectoryKind::Groups,
+                    group,
+                    1,
+                    1,
+                )
+                .await
+        }
+        Err(err) => Err(err),
+    };
+    let group = match found {
+        Ok(detail) => detail.record,
+        Err(err) => return Ok(visit.refuse(PLACE, group_refusal(&err))),
+    };
+    let added = NewMember {
+        uuid,
+        name: &person.name,
+        until: &form.until,
+    }
+    .add_to(&visit, &group, person.now)
+    .await;
+    let until = match added {
+        Ok(until) => until,
+        Err(refusal) => return Ok(visit.refuse(PLACE, refusal)),
+    };
+
+    let page = match PersonPage::load(&visit, uuid).await {
+        Ok(loaded) => loaded.page,
+        Err(err) => return Err(visit.error(err)),
+    };
+    Ok(GroupsChangedView {
+        band: page.sentence(Band::new(&visit.domain_info)),
+        changed: format!(
+            "{} was added to {}{}.",
+            page.name,
+            group.row.name,
+            membership::until_words(until)
+        ),
+        page,
+    }
+    .into_response())
+}
+
+pub(crate) async fn reset_link(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Response, Response> {
+    const PLACE: &str = "reset-refusal";
+    let name = match PersonPage::load(&visit, uuid).await {
+        Ok(loaded) => loaded.page.name,
+        Err(err) => return Ok(visit.refuse(PLACE, Refusal::from_error(&err))),
+    };
+    let made = visit
+        .state
+        .qe_w_ref
+        .handle_idmcredentialupdateintent(
+            visit.auth.clone(),
+            uuid.to_string(),
+            Some(RESET_LINK_TTL),
+            visit.kopid.eventid,
+        )
+        .await;
+    Ok(match made {
+        Ok(intent) => {
+            let mut link = visit.state.origin.clone();
+            link.set_path(Urls::CredReset.as_ref());
+            link.set_query(Some(&format!("token={}", intent.token)));
+            ResetLinkView {
+                name,
+                link: link.to_string(),
+                until: at(intent.expiry_time),
+            }
+            .into_response()
+        }
+        Err(OperationError::AccessDenied | OperationError::NotAuthorised) => visit.refuse(
+            PLACE,
+            Refusal::new(
+                StatusCode::FORBIDDEN,
+                "Your account doesn't have the right to create a reset link for this person.",
+            )
+            .next(
+                "If you confirmed that it was you a while ago, open this page again and unlock it.",
+            ),
+        ),
+        Err(err) => visit.refuse(PLACE, Refusal::from_error(&err)),
+    })
 }
 
 #[derive(Template, WebTemplate)]
@@ -339,3 +547,7 @@ pub(crate) async fn delete(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Respo
         Err(err) => visit.refuse("delete-refusal", Refusal::from_error(&err)),
     })
 }
+
+#[cfg(test)]
+#[path = "people_tests.rs"]
+mod tests;

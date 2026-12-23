@@ -1,0 +1,37 @@
+{{- /* Absent with `helm upgrade --reuse-values` from a chart version without it. */}}
+{{- $policy := .Values.networkPolicy | default dict }}
+{{- if $policy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "kubidm.fullname" . }}
+  labels:
+    {{- include "kubidm.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kubidm.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: https
+          protocol: TCP
+      {{- with $policy.httpsFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+        # The pod of `helm test`.
+        - podSelector:
+            matchLabels:
+              {{- include "kubidm.selectorLabels" $ | nindent 14 }}
+      {{- end }}
+    {{- if .Values.ldap.enabled }}
+    - ports:
+        - port: ldaps
+          protocol: TCP
+      {{- with $policy.ldapsFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+{{- end }}

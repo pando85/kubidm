@@ -80,7 +80,10 @@ database file with the backup directory and the WAL directory still in place. Fo
    `A plain backup is not authenticated by the encryption key` or
    `segment <name> is not encrypted although backup
    encryption is enabled`. When you trust where the artifact comes
-   from, run the same command again with `--allow-unencrypted`.
+   from, run the same command again with `--allow-unencrypted`. The same flag accepts an archive whose manifest is
+   [not sealed](../backup_and_restore.md#the-sealed-manifest) with the configured key.
+
+   When the error says that a backup of the database is running, wait for it to end and run the command again.
 
 4. Read the exit code before doing anything else:
 

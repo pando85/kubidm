@@ -176,6 +176,7 @@ fn starts_with_the_undecided() {
             "Group, 29 direct members",
             "Remove takes out everyone",
             "This is you. Another reviewer decides.",
+            r#"<span class="k-state own"><svg"#,
             "Not yours",
             &radio("keep", CHIDI, false),
             &radio("remove", CHIDI, false),
@@ -339,6 +340,11 @@ fn reviews_that_are_over() {
         ],
     );
     has_not(&html, &[EVIL]);
+    cancelled.run.summary.cancel_reason = Some("cancelled by an administrator".to_string());
+    has(
+        &all(&cancelled),
+        &["00:00 UTC. An administrator cancelled it."],
+    );
 }
 
 #[test]
@@ -597,7 +603,8 @@ fn the_list() {
             "There is nothing left for you to decide.",
             "Closes 7 January 1970",
             "14 kept, 3 removed, 1 could not be removed.",
-            "Cancelled: the group was deleted.",
+            "vpn_quarterly. The reason: the group was deleted.",
+            r#"<span class="k-state off"><svg"#,
             "&#60;script&#62;",
             &format!("href=\"{}\"", path(Uuid::from_u128(12))),
         ],

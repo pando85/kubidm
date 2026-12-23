@@ -1,5 +1,6 @@
-use crate::https::ServerState;
+use crate::https::{middleware::caching::dont_cache_me, ServerState};
 use axum::{
+    middleware::from_fn,
     routing::{get, post},
     Router,
 };
@@ -7,7 +8,10 @@ use axum_htmx::HxRequestGuardLayer;
 
 // Kubidm: the pages for people and groups are our own, in place of upstream's `persons` and
 // `groups`. The addresses are the same.
+#[cfg(test)]
+mod example;
 pub(crate) mod group;
+mod membership;
 pub(crate) mod oauth2;
 pub(crate) mod people;
 pub(crate) mod persons;
@@ -26,13 +30,19 @@ pub fn admin_router() -> Router<ServerState> {
         .route("/oauth2", get(oauth2::view_oauth2_get));
     let guarded_router = Router::new().layer(HxRequestGuardLayer::new("/ui"));
 
-    Router::new().merge(unguarded_router).merge(guarded_router)
+    Router::new()
+        .merge(unguarded_router)
+        .merge(guarded_router)
+        // Kubidm: these pages show personal data, and a reset link until the reader leaves.
+        .layer(from_fn(dont_cache_me))
 }
 
 pub fn admin_api_router() -> Router<ServerState> {
     Router::new()
         .route("/person/create", post(people::create))
         .route("/person/{person_uuid}/remove", post(people::delete))
+        .route("/person/{person_uuid}/add_group", post(people::add_group))
+        .route("/person/{person_uuid}/reset_link", post(people::reset_link))
         .route("/group/create", post(group::create))
         .route("/group/{group_uuid}", post(group::save))
         .route("/group/{group_uuid}/remove", post(group::delete))
@@ -41,5 +51,6 @@ pub fn admin_api_router() -> Router<ServerState> {
             "/group/{group_uuid}/remove_member",
             post(group::remove_member),
         )
-        .layer(axum::middleware::from_fn(super::guard::own_pages_only))
+        .layer(from_fn(super::guard::own_pages_only))
+        .layer(from_fn(dont_cache_me))
 }
