@@ -1,7 +1,14 @@
 //! Kubidm: what the pages of "My account" say, and what happens when the server no longer has the
 //! unsaved changes. The credential update session itself is in `reset.rs`.
 
-use super::{band::Band, constants::Urls, cookies, navbar::NavbarCtx};
+use super::{
+    band::Band,
+    constants::Urls,
+    cookies,
+    guide::{self, TipView},
+    guide_texts::Moment,
+    navbar::NavbarCtx,
+};
 use crate::https::{
     branding::site,
     extractors::{DomainInfoRead, VerifiedClientInformation},
@@ -248,15 +255,41 @@ impl Editor {
             .collect()
     }
 
-    /// What the rules for this account want, for the guided mode.
-    fn guide_policy(&self) -> &'static str {
-        if self.is_conflict() {
-            "conflict"
-        } else if self.blocked().is_some() || self.passkey_unverified() {
-            "attention"
-        } else {
-            "ok"
-        }
+    /// What the guide explains above the list: first what is in the way, then what comes next.
+    /// The page itself says all of the former too.
+    fn moment(&self, is_reset_link: bool) -> Option<Moment> {
+        let status = &self.status;
+        let may_add_passkey = status.passkeys_state == CUCredState::Modifiable;
+        let may_add_any = may_add_passkey
+            || status.attested_passkeys_state == CUCredState::Modifiable
+            || status.primary_state == CUCredState::Modifiable;
+        let backup_codes = matches!(
+            status.primary.as_ref().map(|cred| &cred.type_),
+            Some(CredentialDetailType::PasswordMfa(_, _, codes)) if *codes > 0
+        );
+        let has_generated_password = matches!(
+            status.primary.as_ref().map(|cred| &cred.type_),
+            Some(CredentialDetailType::GeneratedPassword)
+        );
+        Some(match self.needed() {
+            Some(Needed::Support) => Moment::RulesConflict,
+            _ if self.passkey_unverified() => Moment::PasskeyUnchecked,
+            Some(Needed::Any) => Moment::NothingYet,
+            Some(Needed::Passkey) if self.lacks_only_codes() => Moment::CodeNeeded,
+            Some(Needed::Passkey) if has_generated_password => Moment::GeneratedPassword,
+            Some(Needed::Passkey) => Moment::PasskeyNeeded,
+            None if status.has_pending_changes => Moment::Unsaved,
+            None if is_reset_link && may_add_passkey => Moment::GettingBackIn,
+            None if may_add_passkey && self.passkeys_count() == 0 => Moment::FirstPasskey,
+            None if may_add_passkey && self.passkeys_count() == 1 => Moment::SecondPasskey,
+            None if backup_codes => Moment::BackupCodes,
+            None if may_add_any => Moment::WaysIn,
+            None => return None,
+        })
+    }
+
+    fn tip(&self) -> Option<TipView> {
+        guide::tip(self.moment(guide::is_reset_link())?)
     }
 
     fn save_within_seconds(&self) -> u64 {
@@ -592,7 +625,10 @@ mod tests {
         assert!(!html.contains("k-savebar"));
         // The guided mode is off unless an administrator asks for it.
         assert!(!html.contains("guide"), "{html}");
-        assert_eq!(Editor::new(status()).guide_policy(), "ok");
+        assert_eq!(
+            Editor::new(status()).moment(false),
+            Some(Moment::FirstPasskey)
+        );
 
         let status = CUStatus {
             passkeys: vec![passkey("iPhone")],
@@ -613,13 +649,14 @@ mod tests {
 
     #[test]
     fn policy_blocks_saving_and_says_what_is_missing() {
-        for (warning, primary, primary_state, what, said) in [
+        for (warning, primary, primary_state, what, said, moment) in [
             (
                 CURegWarning::MfaRequired,
                 primary(CredentialDetailType::Password),
                 CUCredState::Modifiable,
                 "Add an authenticator app, or delete the password and add a passkey.",
                 "Add an authenticator app before you save",
+                Moment::CodeNeeded,
             ),
             (
                 CURegWarning::MfaRequired,
@@ -627,6 +664,7 @@ mod tests {
                 CUCredState::Modifiable,
                 "Delete the generated password",
                 "Add a passkey before you save",
+                Moment::GeneratedPassword,
             ),
             (
                 CURegWarning::PasskeyRequired,
@@ -634,6 +672,7 @@ mod tests {
                 CUCredState::PolicyDeny,
                 "Add a passkey.",
                 "Add a passkey before you save",
+                Moment::PasskeyNeeded,
             ),
             (
                 CURegWarning::NoValidCredentials,
@@ -641,6 +680,7 @@ mod tests {
                 CUCredState::Modifiable,
                 "Add a passkey, or a password.",
                 "Add a way to sign in",
+                Moment::NothingYet,
             ),
             (
                 CURegWarning::Unsatisfiable,
@@ -648,6 +688,7 @@ mod tests {
                 CUCredState::PolicyDeny,
                 "Contact support.",
                 "Your credentials cannot be saved",
+                Moment::RulesConflict,
             ),
         ] {
             let status = CUStatus {
@@ -657,9 +698,7 @@ mod tests {
                 primary_state,
                 ..status()
             };
-            let policy = Editor::new(status.clone()).guide_policy();
-            assert_eq!(policy == "conflict", what == "Contact support.");
-            assert_ne!(policy, "ok");
+            assert_eq!(Editor::new(status.clone()).moment(false), Some(moment));
             let html = page(status.clone());
             assert!(html.contains(what), "{warning:?}: {html}");
             assert!(!html.contains("k-savebar"), "{warning:?}");

@@ -32,6 +32,7 @@ mod errors;
 mod failure;
 mod guard;
 pub(crate) mod guide;
+pub(crate) mod guide_texts;
 mod login;
 mod navbar;
 mod oauth2;

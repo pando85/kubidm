@@ -1,6 +1,7 @@
 (% extends "user_settings_partial_base.html" %)
 
 (% block settings_window %)
+(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::AddDevice) %)(( tip|safe ))(% endif %)
 <section id="intentInfo">
 	<div class="k-head"><div><h2>Open this on the other device</h2><p>It lets you add a passkey there without signing in first.</p></div></div>
 	<div class="k-card k-pad">

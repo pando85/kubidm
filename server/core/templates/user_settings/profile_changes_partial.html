@@ -3,7 +3,8 @@
 (% block settings_window %)
 (% let name_changed = person.name != new_attrs.account_name %)
 (% let displayname_changed = person.displayname != new_attrs.display_name %)
-<form class="k-stack"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="(% if can_rw %)guide(% else %)protect(% endif %)" data-guide-action="profile_review"(% endif %)>
+(% if can_rw && (name_changed || displayname_changed || !emails_are_same) %)(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::ProfileReview) %)(( tip|safe ))(% endif %)(% endif %)
+<form class="k-stack">
 	(% if name_changed %)
 	<input type="hidden" name="account_name" value="(( new_attrs.account_name ))"/>
 	(% endif %)
@@ -26,12 +27,6 @@
 		<a class="btn btn-secondary btn-sm" href="(( Urls::Profile ))">Go back</a>
 	</div>
 	(% else %)
-	(% if crate::https::views::guide::guided_ui_full() %)
-	<section class="crab-dialog" data-variant="orient" data-guide-story-id="profile-review">
-		<strong class="crab-dialog-title">Review before applying</strong>
-		<p>Below are the exact changes to your profile. Confirm only when the old and new values match what you intended.</p>
-	</section>
-	(% endif %)
 	<section>
 		<div class="k-head"><div><h2>Check your changes</h2><p>Nothing is saved yet.</p></div></div>
 		<div class="k-card">

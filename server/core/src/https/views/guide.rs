@@ -1,3 +1,4 @@
+use super::guide_texts::{self as texts, Moment, Text};
 use askama::Template;
 use std::fmt;
 
@@ -26,16 +27,31 @@ pub(crate) fn guided_ui_mode() -> GuidedUiMode {
         .unwrap_or(GuidedUiMode::Off)
 }
 
+/// What the guide needs to know about a request. Only the pages with a guide have it.
+#[derive(Debug, Clone, Copy, Default)]
+struct Visitor {
+    /// They did not turn it off.
+    wants_tips: bool,
+    /// They change the credentials of an account with a reset link, and not with its session.
+    is_reset_link: bool,
+}
+
+tokio::task_local! {
+    // Like the brand in branding.rs: not a field of each view, since every step needs it.
+    static VISITOR: Visitor;
+}
+
+fn visitor() -> Visitor {
+    VISITOR.try_with(|visitor| *visitor).unwrap_or_default()
+}
+
+/// Is there a guide on the page that is being rendered?
 pub(crate) fn guided_ui_enabled() -> bool {
-    guided_ui_mode() != GuidedUiMode::Off
+    visitor().wants_tips && guided_ui_mode() != GuidedUiMode::Off
 }
 
-pub(crate) fn guided_ui_full() -> bool {
-    guided_ui_mode() == GuidedUiMode::Full
-}
-
-pub(crate) fn guided_ui_subtle() -> bool {
-    guided_ui_mode() == GuidedUiMode::Subtle
+pub(crate) fn is_reset_link() -> bool {
+    visitor().is_reset_link
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +90,52 @@ pub(crate) fn guided_motion_mode() -> GuidedMotionMode {
         .ok()
         .map(|value| GuidedMotionMode::from_value(&value))
         .unwrap_or(GuidedMotionMode::Auto)
+}
+
+/// One message of the guide, with the crab beside it. See [texts] for the words.
+#[derive(Template)]
+#[template(path = "guide/tip.html")]
+pub(crate) struct TipView {
+    moment: Moment,
+    text: Text,
+    mode: &'static str,
+    /// Move the focus here: the person asked for the message, with "Undo".
+    focus: bool,
+}
+
+/// What the guide says at this moment, if it says anything.
+pub(crate) fn tip(moment: Moment) -> Option<TipView> {
+    if !guided_ui_enabled() {
+        return None;
+    }
+    let mode = match guided_ui_mode() {
+        GuidedUiMode::Full => "full",
+        GuidedUiMode::Subtle if moment.is_in_subtle() => "subtle",
+        GuidedUiMode::Subtle | GuidedUiMode::Off => return None,
+    };
+    Some(TipView {
+        moment,
+        text: moment.text(),
+        mode,
+        focus: false,
+    })
+}
+
+/// In place of the message that was turned off, with the way back.
+#[derive(Template)]
+#[template(path = "guide/tips_off.html")]
+struct TipsOffView {
+    moment: Moment,
+    words: &'static str,
+}
+
+/// The switch in the profile.
+#[derive(Template)]
+#[template(path = "guide/tips_switch.html")]
+struct TipsSwitchView {
+    on: bool,
+    /// What the profile page is about to explain.
+    moment: Moment,
 }
 
 // These typed Askama primitives are the shared component API for subsequent

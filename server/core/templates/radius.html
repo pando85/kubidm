@@ -1,6 +1,7 @@
 (% extends "user_settings_partial_base.html" %)
 
 (% block settings_window %)
+(% if radius_password.is_some() %)(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::Wifi) %)(( tip|safe ))(% endif %)(% else %)(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::WifiNone) %)(( tip|safe ))(% endif %)(% endif %)
 <section id="radiusUpdateDynamicSection">
 	<div class="k-head"><div><h2>Wi-Fi password</h2><p>For networks that ask for a username and a password. It is not the password you sign in with.</p></div></div>
 	(% if let Some(radius_password) = radius_password %)

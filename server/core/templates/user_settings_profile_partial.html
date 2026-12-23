@@ -17,10 +17,11 @@
 (% if saved %)(% include "kit/saved_note.html" %)(% endif %)
 (% let can_edit_email = rw_active && scim_effective_access.modify_present.check(&Attribute::Mail) %)
 (% if rw_active %)
+(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::ProfileEdit) %)(( tip|safe ))(% endif %)
 <form id="user_settings_container" class="k-stack"
 	hx-post="/ui/api/user_settings/edit_profile"
 	hx-target="#main"
-	hx-swap="outerHTML"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="idle" data-guide-action="profile_edit"(% endif %)>
+	hx-swap="outerHTML">
 	<div class="k-card k-pad">
 		<div class="k-grid2">
 			(% call edit_field("persondisplayname", "Display name", "displayname", person.displayname, "name", Attribute::DisplayName) %)(% endcall %)
@@ -63,13 +64,8 @@
 	</div>
 </form>
 (% else %)
-(% if crate::https::views::guide::guided_ui_full() %)
-<section class="crab-dialog" data-variant="orient" data-guide-story-id="profile-unlock">
-	<strong class="crab-dialog-title">Editing is protected</strong>
-	<p>Your profile is currently read-only. Unlocking edit asks you to confirm your identity before allowing changes.</p>
-</section>
-(% endif %)
-<div class="k-note"(% if crate::https::views::guide::guided_ui_enabled() %) data-guide-scene="profile" data-guide-mode="(% if crate::https::views::guide::guided_ui_subtle() %)subtle(% else %)full(% endif %)" data-guide-state="protect" data-guide-action="profile_readonly"(% endif %)>
+(% if rw_possible %)(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::ProfileLocked) %)(( tip|safe ))(% endif %)(% else %)(% if let Some(tip) = crate::https::views::guide::tip(crate::https::views::guide_texts::Moment::ProfileReadOnly) %)(( tip|safe ))(% endif %)(% endif %)
+<div class="k-note">
 	(% include "kit/icons/lock.html" %)
 	(% if rw_possible %)
 	<div class="k-min0"><p><b>Locked.</b> Confirm that it is you, then you can edit for a few minutes.</p></div>
