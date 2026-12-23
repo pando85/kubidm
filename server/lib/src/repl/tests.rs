@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use webauthn_rs_core::proto::Credential as WebauthnCredential;
 
+mod extension_level_8;
 mod jit_access;
 
 fn repl_initialise(

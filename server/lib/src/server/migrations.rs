@@ -402,7 +402,7 @@ impl QueryServerWriteTransaction<'_> {
                 KUBIDM_EXTENSION_LEVEL_5 => self.kubidm_migrate_extension_level_5()?,
                 KUBIDM_EXTENSION_LEVEL_6 => self.kubidm_migrate_extension_level_6()?,
                 KUBIDM_EXTENSION_LEVEL_7 => self.kubidm_migrate_extension_level_7()?,
-                // Only schema, which is in memory.
+                // Only schema, which is in memory, and a value that is read either way.
                 KUBIDM_EXTENSION_LEVEL_8 => {}
                 _ => {
                     error!(
@@ -1771,7 +1771,11 @@ mod tests {
     // use super::{ProtoDomainUpgradeCheckItem, ProtoDomainUpgradeCheckStatus};
     use std::collections::BTreeSet;
 
-    use crate::{prelude::*, value::CredentialType, valueset::ValueSetCredentialType};
+    use crate::{
+        prelude::*,
+        value::{CredUpdateSessionPerms, CredentialType, IntentTokenState},
+        valueset::ValueSetCredentialType,
+    };
 
     /// A migration error must fail startup in release builds as well as debug builds.
     /// In particular, a failed ACP patch must never be mistaken for a completed upgrade.
@@ -3673,6 +3677,76 @@ mod tests {
             .get_modify()
             .iter()
             .any(|acs| acs.acp.uuid() == UUID_IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE));
+    }
+
+    /// Upgrade from extension level 7: level 8 only adds data. A credential reset link from
+    /// before stays as it is, without an issuer.
+    #[qs_test]
+    async fn test_kubidm_extension_level_8_from_level_7(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let person = Uuid::new_v4();
+        let link = IntentTokenState::Valid {
+            max_ttl: ct + Duration::from_secs(3600),
+            perms: CredUpdateSessionPerms {
+                ext_cred_portal_can_view: false,
+                primary_can_edit: true,
+                passkeys_can_edit: true,
+                attested_passkeys_can_edit: true,
+                unixcred_can_edit: false,
+                sshpubkey_can_edit: false,
+            },
+            issuer: None,
+        };
+
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Account.to_value()),
+                (Attribute::Class, EntryClass::Person.to_value()),
+                (Attribute::Name, Value::new_iname("level_7_person")),
+                (Attribute::Uuid, Value::Uuid(person)),
+                (Attribute::DisplayName, Value::new_utf8s("Level 7 Person")),
+                (
+                    Attribute::CredentialUpdateIntentToken,
+                    Value::IntentToken("level-7-link".to_string(), link.clone())
+                )
+            )])
+            .expect("failed to create person");
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_7),
+                ),
+            )
+            .expect("failed to lower the marker");
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        let entry = write_txn
+            .internal_search_uuid(person)
+            .expect("person missing");
+        assert!(!entry.attribute_pres(Attribute::UiGuideHidden));
+        assert_eq!(
+            entry
+                .get_ava_as_intenttokens(Attribute::CredentialUpdateIntentToken)
+                .and_then(|links| links.get("level-7-link")),
+            Some(&link)
+        );
+        // The person can store the choice now.
+        write_txn
+            .internal_modify_uuid(
+                person,
+                &ModifyList::new_purge_and_set(Attribute::UiGuideHidden, Value::Bool(true)),
+            )
+            .expect("failed to store the choice");
     }
 
     /// A database at the target levels, whose index tables predate an indexed attribute of
