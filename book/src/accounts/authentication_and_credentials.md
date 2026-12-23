@@ -89,6 +89,10 @@ kubidm person credential create-reset-token demo_user 86400 --name idm_admin
 If the user wishes you can direct them to `https://idm.mydomain.name/ui/reset` where they can manually enter their token
 value.
 
+The page keeps changes for 15 minutes. Nothing is saved until the person selects **Save changes**: after that time, or
+when they leave the page, unsaved changes are gone, and they can open the link again while it is valid. A link that was
+used, that expired or that is wrong shows the same message.
+
 If you have [configured outbound email](/email_setup.md) you can send the reset link directly to the user's email with:
 
 ```bash

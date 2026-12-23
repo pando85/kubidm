@@ -576,9 +576,14 @@ html:has(.k-savebar) {
 [data-bs-theme="dark"] .toast .btn-close {
   filter: none;
 }
-.toast.bg-body-tertiary {
-  color: var(--k-text);
-} /* the commit bar of the credentials page */
+.toast .btn-close {
+  padding: 0.5rem;
+}
+/* not on top of the buttons that save */
+html:has(.k-savebar) .toast-container {
+  top: 0;
+  bottom: auto !important;
+}
 .kubidm_logo {
   background: var(--k-plate);
   border-radius: var(--k-r2);
@@ -1654,6 +1659,35 @@ body {
 .k-pad {
   padding: 1.25rem;
 }
+/* one step of a task, with its form */
+.k-step {
+  max-width: 34rem;
+}
+.k-qr {
+  margin-block: 1rem;
+}
+.k-qr svg {
+  display: block;
+  width: 13rem;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--k-r2);
+}
+.k-more {
+  margin-bottom: 1.5rem;
+}
+.k-more summary {
+  color: var(--k-link);
+  font-weight: 600;
+}
+.k-more .k-facts > div,
+.k-qr + .k-facts > div {
+  padding-inline: 0;
+}
+/* more rows of the list above, which htmx adds to */
+.k-rows:has(> li) + .k-rows-more {
+  border-top: 1px solid var(--k-line);
+}
 .k-grid2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
@@ -1941,7 +1975,8 @@ body:has(> .k-solo) {
     justify-self: start;
     margin-top: 0.125rem;
   }
-  .k-rows > li > .k-grow ~ .btn {
+  .k-rows > li > .k-grow ~ .btn,
+  .k-rows > li > .k-grow + form:last-child {
     grid-column: 3;
     grid-row: 1 / span 2;
     margin-block: -0.25rem;
@@ -1960,8 +1995,11 @@ body:has(> .k-solo) {
   .k-savebar .k-actions {
     flex: 1 1 auto;
   }
-  .k-savebar .btn {
+  .k-savebar :is(.btn, form) {
     flex: 1 1 auto;
+  }
+  .k-savebar form > .btn {
+    width: 100%;
   }
   .k-find {
     max-width: none;
@@ -2089,7 +2127,7 @@ body:has(> .k-solo) {
 
 /* 8 Pages not rebuilt yet ---------------------------------------------------------------------- */
 /* Pages without .k-band, and older content inside the new navigation, which is in .k-old.
-   :where() keeps these rules as weak as the ones above, so the class rules of guide.css and ui_lab.css still win. */
+   :where() keeps these rules as weak as the ones above, so any class rule still wins. */
 :where(body:not(:has(.k-band)), .k-old) {
   h2,
   h2.h3 {

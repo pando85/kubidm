@@ -1,15 +1,18 @@
 (% extends "user_settings_partial_base.html" %)
 
 (% block settings_window %)
-<p>You can enrol another device to your account by scanning the QR code or following the link below.</p>
-
-<div id="intentInfo">
-    <div>((qr_code_svg|safe))</div>
-    <dl>
-        <dt>URL</dt>
-        <dd><code>((uri|safe))</code></dd>
-        <dt>Secret</dt>
-        <dd><code>(( secret ))</code></dd>
-    </dl>
-</div>
+<section id="intentInfo">
+	<div class="k-head"><div><h2>Open this on the other device</h2><p>It lets you add a passkey there without signing in first.</p></div></div>
+	<div class="k-card k-pad">
+		<div class="k-note wait">
+			(% include "kit/icons/alert.html" %)
+			<div class="k-min0"><p><b>Do not share it.</b> Whoever opens it can change how you sign in. It works once, for 15 minutes.</p></div>
+		</div>
+		<div class="k-qr" role="img" aria-label="QR code with the link below">((qr_code_svg|safe))</div>
+		<dl class="k-facts is-stacked">
+			<div><dt>Link</dt><dd><span class="k-mono" id="enrol-link">(( uri ))</span> (% let copy_from = "enrol-link" %)(% let copy_what = "link" %)(% include "kit/copy_button.html" %)</dd></div>
+			<div><dt>Reset code, if you open (( Urls::CredReset )) yourself</dt><dd><span class="k-mono" id="enrol-code">(( secret ))</span> (% let copy_from = "enrol-code" %)(% let copy_what = "reset code" %)(% include "kit/copy_button.html" %)</dd></div>
+		</dl>
+	</div>
+</section>
 (% endblock %)

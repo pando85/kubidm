@@ -1,7 +1,8 @@
 # Guided Web UI (Experimental)
 
 Kubidm has an experimental guided presentation of the web UI: a mascot that explains the credential setup and profile
-pages as users go through them. It is off by default. The other pages have no guide.
+pages as users go through them, reset links included. It is off by default. The other pages, such as signing in, the
+apps page and the administration, have no explanations.
 
 The guided UI changes presentation only. It does not change which sign-in methods are offered, how credentials are
 checked, how sessions are issued, or what any endpoint does. It is experimental: its look and wording may change between

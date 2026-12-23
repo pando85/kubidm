@@ -23,6 +23,8 @@
   "scripts": {
     "prettier": "prettier --ignore-path 'prettier-ignore' ./static ./tests ./scripts --check",
     "prettier:fix": "prettier --ignore-path 'prettier-ignore' ./static ./tests ./scripts --write",
+    "test:ui": "node --test tests/ui/*.test.mjs",
+    "test:browser": "playwright test -c tests/ui/playwright.config.mjs",
     "test:guide": "node --test tests/guide/*.test.mjs",
     "test:guide:e2e": "playwright test -c tests/guide/playwright.config.mjs",
     "guide:evidence": "node tests/guide/capture_evidence.mjs",

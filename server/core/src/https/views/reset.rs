@@ -1,6 +1,8 @@
 #![allow(clippy::result_large_err)]
 
 use super::{
+    account::{self, CredentialsPage, Editor, ResetPage, RevokedView, SavedParam},
+    band::Band,
     constants::Urls,
     navbar::{NavbarCtx, Page},
     UnrecoverableErrorView,
@@ -28,14 +30,12 @@ use axum::{
 };
 use axum_extra::extract::{cookie::SameSite, CookieJar};
 use axum_htmx::{
-    HxEvent, HxLocation, HxPushUrl, HxRequest, HxReselect, HxResponseTrigger, HxReswap, HxRetarget,
-    SwapOption,
+    HxEvent, HxPushUrl, HxRequest, HxReselect, HxResponseTrigger, HxReswap, HxRetarget, SwapOption,
 };
 use base64::{engine::general_purpose, Engine as _};
 use futures_util::TryFutureExt;
 use kubidm_proto::internal::{
-    CUCredState, CUExtPortal, CURegState, CURegWarning, CURequest, CUSessionToken, CUStatus,
-    CredentialDetail, OperationError, PasskeyDetail, PasswordFeedback, TotpAlgo,
+    CURegState, CURequest, CUSessionToken, CUStatus, OperationError, PasswordFeedback, TotpAlgo,
     COOKIE_CU_SESSION_TOKEN,
 };
 use kubidmd_lib::prelude::ClientAuthInfo;
@@ -44,7 +44,6 @@ use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
 use serde_with::skip_serializing_none;
 use std::{
-    collections::BTreeMap,
     fmt,
     fmt::{Display, Formatter},
     str::FromStr,
@@ -52,14 +51,6 @@ use std::{
 use uuid::Uuid;
 
 pub use sshkey_attest::proto::PublicKey as SshPublicKey;
-pub use sshkeys::KeyType;
-
-#[derive(Template, WebTemplate)]
-#[template(path = "user_settings.html")]
-struct ProfileView {
-    navbar_ctx: NavbarCtx,
-    profile_partial: CredStatusView,
-}
 
 #[derive(Template, WebTemplate)]
 #[template(path = "credentials_reset_form.html")]
@@ -68,12 +59,12 @@ struct ResetCredFormView {
     wrong_code: bool,
 }
 
-#[derive(Template, WebTemplate)]
-#[template(path = "credentials_reset.html")]
-struct CredResetView {
-    domain_info: DomainInfoRead,
-    names: String,
-    credentials_update_partial: CredResetPartialView,
+impl ResetCredFormView {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("Enter your ")
+            .strong("reset code")
+    }
 }
 
 #[derive(Template, WebTemplate)]
@@ -83,44 +74,13 @@ struct RevokeCredFormView {
     token: String,
 }
 
-#[derive(Template, WebTemplate)]
-#[template(path = "credentials_status.html")]
-struct CredStatusView {
-    domain_info: DomainInfoRead,
-    names: String,
-    credentials_update_partial: CredResetPartialView,
-}
-
-struct SshKey {
-    key_type: KeyType,
-    key: String,
-    comment: Option<String>,
-}
-
-#[derive(Template, WebTemplate)]
-#[template(path = "credentials_update_partial.html")]
-struct CredResetPartialView {
-    ext_cred_portal: CUExtPortal,
-    can_commit: bool,
-    warnings: Vec<CURegWarning>,
-    dirty: bool,
-    attested_passkeys_state: CUCredState,
-    passkeys_state: CUCredState,
-    primary_state: CUCredState,
-    attested_passkeys: Vec<PasskeyDetail>,
-    passkeys: Vec<PasskeyDetail>,
-    primary: Option<CredentialDetail>,
-    unixcred_state: CUCredState,
-    unixcred: Option<CredentialDetail>,
-    sshkeys_state: CUCredState,
-    sshkeys: BTreeMap<String, SshKey>,
-    // Pending changes tracking
-    has_pending_changes: bool,
-    primary_has_pending_changes: bool,
-    passkeys_have_pending_changes: bool,
-    attested_passkeys_have_pending_changes: bool,
-    unixcred_has_pending_changes: bool,
-    sshkeys_have_pending_changes: bool,
+impl RevokeCredFormView {
+    fn band(&self) -> Band {
+        Band::new(&self.domain_info)
+            .text("Revoke this ")
+            .strong("reset link")
+            .text("?")
+    }
 }
 
 #[skip_serializing_none]
@@ -317,27 +277,29 @@ impl Display for PasskeyClass {
 
 /// When the credential update session is ended through a commit or discard of the changes
 /// we need to redirect the user to a relevant location. This location depends on the sessions
-/// current authentication state. If they are authenticated, they are sent to their profile. If
+/// current authentication state. If they are authenticated, they are sent to their credentials. If
 /// they are not authenticated, they are sent to the login screen.
 async fn end_session_response(
     state: ServerState,
     kopid: KOpId,
     client_auth_info: ClientAuthInfo,
     jar: CookieJar,
+    is_htmx: bool,
+    saved: bool,
 ) -> axum::response::Result<Response> {
     let is_logged_in = state
         .qe_r_ref
-        .handle_auth_valid(client_auth_info, kopid.eventid)
+        .handle_auth_valid(client_auth_info.clone(), kopid.eventid)
         .await
         .is_ok();
 
     let redirect_location = if is_logged_in {
-        Urls::Profile.as_ref()
+        account::after_session(&client_auth_info, saved)
     } else {
-        Urls::Login.as_ref()
+        Urls::Login.to_string()
     };
 
-    Ok((jar, HxLocation::from(redirect_location), "").into_response())
+    Ok((jar, account::go_to(is_htmx, &redirect_location)).into_response())
 }
 
 pub(crate) async fn commit(
@@ -359,7 +321,7 @@ pub(crate) async fn commit(
     // No longer need the cookie jar.
     let jar = cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, &state);
 
-    end_session_response(state, kopid, client_auth_info, jar).await
+    end_session_response(state, kopid, client_auth_info, jar, true, true).await
 }
 
 pub(crate) async fn cancel_cred_update(
@@ -381,7 +343,7 @@ pub(crate) async fn cancel_cred_update(
     // No longer need the cookie jar.
     let jar = cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, &state);
 
-    end_session_response(state, kopid, client_auth_info, jar).await
+    end_session_response(state, kopid, client_auth_info, jar, true, false).await
 }
 
 pub(crate) async fn cancel_mfareg(
@@ -554,7 +516,7 @@ pub(crate) async fn finish_passkey(
                 // No longer need the cookie jar.
                 let jar = cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, &state);
 
-                return end_session_response(state, kopid, client_auth_info, jar).await;
+                return end_session_response(state, kopid, client_auth_info, jar, true, true).await;
             }
 
             Ok(get_cu_partial_response(cu_status))
@@ -824,7 +786,8 @@ pub(crate) async fn view_new_pwd(
                     // No longer need the cookie jar.
                     let jar = cookies::destroy(jar, COOKIE_CU_SESSION_TOKEN, &state);
 
-                    return end_session_response(state, kopid, client_auth_info, jar).await;
+                    return end_session_response(state, kopid, client_auth_info, jar, true, true)
+                        .await;
                 }
                 return Ok(get_cu_partial_response(cu_status));
             }
@@ -923,6 +886,7 @@ pub(crate) async fn view_self_reset_get(
     HxRequest(_hx_request): HxRequest,
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     DomainInfo(domain_info): DomainInfo,
+    Query(saved): Query<SavedParam>,
     mut jar: CookieJar,
 ) -> axum::response::Result<Response> {
     let session_md = client_auth_info
@@ -960,8 +924,10 @@ pub(crate) async fn view_self_reset_get(
 
     let cu_resp = get_cu_response(
         credentials_nav(&state, &kopid, &client_auth_info, &domain_info).await,
-        domain_info,
+        &client_auth_info,
+        &domain_info,
         cu_status,
+        saved.is_set(),
     );
 
     jar = add_cu_cookie(jar, &state, cu_session_token);
@@ -1091,7 +1057,7 @@ pub(crate) async fn view_add_ssh_publickey(
                     key_title: Some(new_key.title),
                     title_error: None,
                     key_value: Some(new_key.key),
-                    key_error: Some("Key cannot be parsed".to_string()),
+                    key_error: Some("This is not an SSH public key.".to_string()),
                 },)
                     .into_response());
             }
@@ -1109,14 +1075,14 @@ pub(crate) async fn view_add_ssh_publickey(
             Ok(cu_status) => return Ok(get_cu_partial_response(cu_status)),
             Err(e @ (OperationError::InvalidLabel | OperationError::DuplicateLabel)) => (
                 AddSshPublicKeyError {
-                    title: Some(e.to_string()),
+                    title: Some(account::ssh_key_error(&e)),
                     key: None,
                 },
                 StatusCode::UNPROCESSABLE_ENTITY,
             ),
             Err(e @ OperationError::DuplicateKey) => (
                 AddSshPublicKeyError {
-                    key: Some(e.to_string()),
+                    key: Some(account::ssh_key_error(&e)),
                     title: None,
                 },
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -1198,7 +1164,13 @@ pub(crate) async fn view_reset_get(
         };
 
         // CU Session cookie is okay
-        let cu_resp = get_cu_response(navbar_ctx, domain_info, cu_status);
+        let cu_resp = get_cu_response(
+            navbar_ctx,
+            &client_auth_info,
+            &domain_info,
+            cu_status,
+            false,
+        );
 
         Ok(cu_resp)
     } else if let Some(token) = params.token {
@@ -1209,7 +1181,13 @@ pub(crate) async fn view_reset_get(
             .await
         {
             Ok((cu_session_token, cu_status)) => {
-                let cu_resp = get_cu_response(navbar_ctx, domain_info, cu_status);
+                let cu_resp = get_cu_response(
+                    navbar_ctx,
+                    &client_auth_info,
+                    &domain_info,
+                    cu_status,
+                    false,
+                );
 
                 jar = add_cu_cookie(jar, &state, cu_session_token);
                 Ok((jar, cu_resp).into_response())
@@ -1245,7 +1223,7 @@ pub(crate) async fn view_reset_get(
 pub(crate) async fn view_revoke_get(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
-    HxRequest(_hx_request): HxRequest,
+    HxRequest(is_htmx): HxRequest,
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     DomainInfo(domain_info): DomainInfo,
     Query(params): Query<ResetTokenParam>,
@@ -1257,7 +1235,7 @@ pub(crate) async fn view_revoke_get(
         Ok(view.into_response())
     } else {
         // No token, trigger the end of session response (aka login or profile)
-        end_session_response(state, kopid, client_auth_info, jar).await
+        end_session_response(state, kopid, client_auth_info, jar, is_htmx, false).await
     }
 }
 
@@ -1269,10 +1247,7 @@ pub struct RevokeForm {
 pub(crate) async fn view_revoke_post(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
-    HxRequest(_hx_request): HxRequest,
-    VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     DomainInfo(domain_info): DomainInfo,
-    jar: CookieJar,
     Form(revoke_form): Form<RevokeForm>,
 ) -> axum::response::Result<Response> {
     match state
@@ -1280,85 +1255,20 @@ pub(crate) async fn view_revoke_post(
         .handle_idm_credential_revoke_intent(revoke_form.token, kopid.eventid)
         .await
     {
-        Ok(()) => end_session_response(state, kopid, client_auth_info, jar).await,
+        Ok(()) => Ok(RevokedView { domain_info }.into_response()),
         Err(op_err) => Err(ErrorResponse::from(
             HtmxError::new(&kopid, op_err, domain_info).into_response(),
         )),
     }
 }
 
-fn get_cu_partial(cu_status: CUStatus) -> CredResetPartialView {
-    let CUStatus {
-        ext_cred_portal,
-        can_commit,
-        warnings,
-        dirty,
-        passkeys_state,
-        attested_passkeys_state,
-        attested_passkeys,
-        passkeys,
-        primary_state,
-        primary,
-        unixcred_state,
-        unixcred,
-        sshkeys_state,
-        sshkeys,
-        has_pending_changes,
-        primary_has_pending_changes,
-        passkeys_have_pending_changes,
-        attested_passkeys_have_pending_changes,
-        unixcred_has_pending_changes,
-        sshkeys_have_pending_changes,
-        ..
-    } = cu_status;
-
-    let sshkeyss: BTreeMap<String, SshKey> = sshkeys
-        .iter()
-        .filter_map(|(k, v)| {
-            let key_type = KeyType::from_name(v.key_type.name).ok()?;
-            Some((
-                k.clone(),
-                SshKey {
-                    key_type,
-                    key: v.fingerprint().hash,
-                    comment: v.comment.clone(),
-                },
-            ))
-        })
-        .collect();
-
-    CredResetPartialView {
-        ext_cred_portal,
-        can_commit,
-        warnings,
-        dirty,
-        attested_passkeys_state,
-        passkeys_state,
-        attested_passkeys,
-        passkeys,
-        primary_state,
-        primary,
-        unixcred_state,
-        unixcred,
-        sshkeys_state,
-        sshkeys: sshkeyss,
-        has_pending_changes,
-        primary_has_pending_changes,
-        passkeys_have_pending_changes,
-        attested_passkeys_have_pending_changes,
-        unixcred_has_pending_changes,
-        sshkeys_have_pending_changes,
-    }
-}
-
 fn get_cu_partial_response(cu_status: CUStatus) -> Response {
-    let credentials_update_partial = get_cu_partial(cu_status);
     (
         HxPushUrl(Urls::CredReset.to_string()),
         HxRetarget("#credentialUpdateDynamicSection".to_string()),
         HxReselect("#credentialUpdateDynamicSection".to_string()),
         HxReswap(SwapOption::OuterHtml),
-        credentials_update_partial,
+        Editor::update(cu_status),
     )
         .into_response()
 }
@@ -1383,38 +1293,21 @@ async fn credentials_nav(
 /// With the navigation for someone who is signed in, and on a page of its own without it.
 fn get_cu_response(
     navbar_ctx: Option<NavbarCtx>,
-    domain_info: DomainInfoRead,
+    client_auth_info: &ClientAuthInfo,
+    domain_info: &DomainInfoRead,
     cu_status: CUStatus,
+    saved: bool,
 ) -> Response {
-    let spn = cu_status.spn.clone();
-    let displayname = cu_status.displayname.clone();
-    let (username, _domain) = spn.split_once('@').unwrap_or(("", &spn));
-    let names = format!("{displayname} ({username})");
-    let credentials_update_partial = get_cu_partial(cu_status);
-
     if let Some(navbar_ctx) = navbar_ctx {
-        let cred_status_view = CredStatusView {
-            domain_info,
-            names,
-            credentials_update_partial,
-        };
-
         (
             HxPushUrl(Urls::UpdateCredentials.to_string()),
-            ProfileView {
-                navbar_ctx,
-                profile_partial: cred_status_view,
-            },
+            CredentialsPage::new(navbar_ctx, client_auth_info, cu_status, saved),
         )
             .into_response()
     } else {
         (
             HxPushUrl(Urls::CredReset.to_string()),
-            CredResetView {
-                domain_info,
-                names,
-                credentials_update_partial,
-            },
+            ResetPage::new(domain_info, cu_status),
         )
             .into_response()
     }
@@ -1455,3 +1348,8 @@ async fn get_cu_session(jar: &CookieJar) -> axum::response::Result<CUSessionToke
             .into())
     }
 }
+
+// Kubidm
+#[cfg(test)]
+#[path = "reset_tests.rs"]
+mod tests;

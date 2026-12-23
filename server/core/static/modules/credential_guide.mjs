@@ -28,14 +28,13 @@ function hasConfiguredPasskey(dynamicSection) {
     return Boolean(dynamicSection?.querySelector('[hx-post="/ui/api/remove_passkey"]'));
 }
 
-function hasVisiblePrimaryCredential(dynamicSection) {
-    if (!dynamicSection) return false;
+// The page says both in words. These are the same facts from the server, for the guide.
+function hasPrimaryCredential(dynamicSection) {
+    return dynamicSection.dataset.guidePrimary === "true";
+}
 
-    if (dynamicSection.querySelector('[hx-post="/ui/api/delete_alt_creds"]')) {
-        return true;
-    }
-
-    return [...dynamicSection.querySelectorAll("h6")].some((heading) => heading.textContent.trim() === "Password");
+function policy(dynamicSection) {
+    return dynamicSection.dataset.guidePolicy || "ok";
 }
 
 function milestone(name) {
@@ -53,8 +52,8 @@ function setMilestone(name, complete, detail) {
 
 function syncMilestones(dynamicSection) {
     const hasPasskey = hasConfiguredPasskey(dynamicSection);
-    const hasPrimary = hasVisiblePrimaryCredential(dynamicSection);
-    const hasWarnings = Boolean(dynamicSection.querySelector(".alert-warning, .alert-danger"));
+    const hasPrimary = hasPrimaryCredential(dynamicSection);
+    const hasWarnings = policy(dynamicSection) !== "ok";
     const pending = hasPendingChanges(dynamicSection);
 
     setMilestone(
@@ -167,9 +166,32 @@ function syncCredentialGuide() {
     const dynamicSection = scene.querySelector("#credentialUpdateDynamicSection");
     if (!dynamicSection) return;
 
+    const isGone = dynamicSection.querySelector("#credentials-gone") !== null;
+    const progress = stateNode.querySelector("[data-guide-credential-progress]");
+    if (progress) progress.hidden = isGone;
+    if (isGone) {
+        setDialog({
+            heading: "Time to start again",
+            text: "Changes that were not saved are gone. What was saved before still works. Start again below when you are ready.",
+        });
+        setState({
+            action: "credential_session_gone",
+            mascotState: MascotState.GUIDE,
+            severity: Severity.NEUTRAL,
+        });
+        finishSync();
+        return;
+    }
+
+    // A step takes the place of the list, so there is nothing to read the progress from.
+    if (syncCredentialStep(dynamicSection)) {
+        finishSync();
+        return;
+    }
+
     syncMilestones(dynamicSection);
 
-    if (dynamicSection.querySelector(".alert-danger")) {
+    if (policy(dynamicSection) === "conflict") {
         setDialog({
             heading: "Policy needs attention",
             text: "The credential editor reports a blocking policy conflict. Follow the authoritative warning below before trying to save.",
@@ -183,7 +205,7 @@ function syncCredentialGuide() {
         return;
     }
 
-    if (dynamicSection.querySelector(".alert-warning")) {
+    if (policy(dynamicSection) === "attention") {
         setDialog({
             variant: "suggest",
             heading: "A requirement needs attention",
@@ -194,11 +216,6 @@ function syncCredentialGuide() {
             mascotState: MascotState.PROTECT,
             severity: Severity.CAUTION,
         });
-        finishSync();
-        return;
-    }
-
-    if (syncCredentialStep(dynamicSection)) {
         finishSync();
         return;
     }

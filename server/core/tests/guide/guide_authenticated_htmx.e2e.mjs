@@ -57,34 +57,63 @@ test.beforeEach(({ browserName }) => {
     test.skip(!fixturePassword, "requires the deterministic normal-person password provisioned by CI");
 });
 
-test("Profile survives 20 HTMX cycles without guide DOM leaks", async ({ page }) => {
+const slotSize = (page) => page.locator("[data-guide-slot]").evaluate((slot) => slot.querySelectorAll("*").length);
+
+// A page load would lose this, and with it every leak.
+const markDocument = (page) =>
+    page.evaluate(() => {
+        globalThis.__sameDocument = true;
+    });
+
+async function assertNothingStayedBehind(page, renderedSlot) {
+    await expect.poll(() => slotSize(page)).toBe(renderedSlot);
+    expect(await page.evaluate(() => globalThis.__sameDocument)).toBe(true);
+    for (const once of ["main", "header", "#toast-container", "#signoutModal", "#confirm-dialog"]) {
+        await expect(page.locator(once), once).toHaveCount(1);
+    }
+}
+
+test("Profile and its review swap without guide DOM leaks", async ({ page }) => {
     test.setTimeout(120_000);
     const pageErrors = collectPageErrors(page);
 
     await loginAsFixture(page);
-    await page.goto("/ui/profile");
-    // The password of the fixture gives a session that may edit without confirming again.
-    await assertStableGuide(page, "profile_edit");
-    // A page load would lose this, and with it every leak.
-    await page.evaluate(() => {
-        globalThis.__sameDocument = true;
-    });
-    const slotSize = () => page.locator("[data-guide-slot]").evaluate((slot) => slot.querySelectorAll("*").length);
-    const renderedSlot = await slotSize();
+    for (let cycle = 0; cycle < 10; cycle += 1) {
+        await page.goto("/ui/profile");
+        // The password of the fixture gives a session that may edit without confirming again.
+        await assertStableGuide(page, "profile_edit");
+        await markDocument(page);
+        const renderedSlot = await slotSize(page);
+
+        await page.locator("#persondisplayname").fill(`Guide cycle ${cycle}`);
+        await page.getByRole("button", { name: "Save profile" }).click();
+        await assertStableGuide(page, "profile_review");
+        await assertNothingStayedBehind(page, renderedSlot);
+
+        // A link: it loads the page again.
+        await page.getByRole("link", { name: "Discard" }).click();
+        await assertStableGuide(page, "profile_edit");
+    }
+    expect(pageErrors, `unexpected page errors after HTMX churn: ${pageErrors.join(" | ")}`).toEqual([]);
+});
+
+test("Credentials survive 20 HTMX cycles without guide DOM leaks", async ({ page }) => {
+    test.setTimeout(120_000);
+    const pageErrors = collectPageErrors(page);
+
+    await loginAsFixture(page);
+    await page.goto("/ui/update_credentials");
+    await assertStableGuide(page, credentialAction);
+    await markDocument(page);
+    const renderedSlot = await slotSize(page);
 
     for (let cycle = 0; cycle < 20; cycle += 1) {
-        await page.locator("#persondisplayname").fill(`Guide cycle ${cycle}`);
-        await page.getByRole("button", { name: "Save" }).click();
-        await assertStableGuide(page, "profile_review");
-
-        await page.getByRole("button", { name: "Discard Changes" }).click();
-        await assertStableGuide(page, "profile_edit");
-        await expect.poll(slotSize).toBe(renderedSlot);
-    }
-
-    expect(await page.evaluate(() => globalThis.__sameDocument)).toBe(true);
-    for (const once of ["main", "header", "#toast-container", "#signoutModal"]) {
-        await expect(page.locator(once), once).toHaveCount(1);
+        await page.getByRole("button", { name: "Add passkey", exact: true }).click();
+        await assertStableGuide(page, "passkey_enrolment");
+        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        await assertStableGuide(page, credentialAction);
+        await expect(page.locator("[data-guide-milestone]")).toHaveCount(4);
+        await assertNothingStayedBehind(page, renderedSlot);
     }
     expect(pageErrors, `unexpected page errors after HTMX churn: ${pageErrors.join(" | ")}`).toEqual([]);
 });

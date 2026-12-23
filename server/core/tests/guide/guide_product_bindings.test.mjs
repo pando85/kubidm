@@ -66,6 +66,7 @@ test("guided settings bindings remain present", async () => {
 test("guided credential-enrolment subflows keep semantic steps and primary actions", async () => {
     const passkey = await source("templates/credential_update_add_passkey_partial.html");
     const password = await source("templates/credential_update_add_password_partial.html");
+    const passwordFields = await source("templates/kit/new_password_fields.html");
     const totp = await source("templates/credential_update_add_totp_partial.html");
 
     includesAll(passkey, "templates/credential_update_add_passkey_partial.html", [
@@ -77,6 +78,9 @@ test("guided credential-enrolment subflows keep semantic steps and primary actio
         'data-guide-credential-step="password_setup"',
         'data-guide-story-id="password-alternative"',
         'data-guide-target="primary-action"',
+        '(% include "kit/new_password_fields.html" %)',
+    ]);
+    includesAll(passwordFields, "templates/kit/new_password_fields.html", [
         'hx-post="/ui/api/check_password_strength"',
     ]);
     includesAll(totp, "templates/credential_update_add_totp_partial.html", [
@@ -84,6 +88,42 @@ test("guided credential-enrolment subflows keep semantic steps and primary actio
         'data-guide-story-id="totp-basics"',
         'data-guide-target="primary-action"',
     ]);
+});
+
+test("the guide leaves no trace when it is off", async () => {
+    // Everything of it in the pages of "My account" stands between a condition and its end.
+    for (const path of [
+        "base_htmx",
+        "user_settings",
+        "user_settings_partial_base",
+        "user_settings_profile_partial",
+        "user_settings/profile_changes_partial",
+        "credentials_status",
+        "credentials_reset",
+        "credentials_update_partial",
+        "credential_update_add_passkey_partial",
+        "credential_update_add_password_partial",
+        "credential_update_add_totp_partial",
+    ]) {
+        let depth = 0;
+        const always = (await source(`templates/${path}.html`))
+            .split(/(\(%.*?%\))/s)
+            .filter((part) => {
+                if (depth > 0) {
+                    if (/^\(% if /.test(part)) depth += 1;
+                    if (/^\(% endif /.test(part)) depth -= 1;
+                    return false;
+                }
+                if (/^\(% if crate::https::views::guide::guided_ui_\w+\(\) %\)$/.test(part)) {
+                    depth = 1;
+                    return false;
+                }
+                return true;
+            })
+            .join("");
+        assert.equal(depth, 0, path);
+        assert.doesNotMatch(always, /guide|crab/, path);
+    }
 });
 
 test("no page fades into the next one", async () => {

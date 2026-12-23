@@ -1,44 +1,22 @@
 (% extends "recover_base.html" %)
 
-(% block head %)
-<script
-    src="/pkg/csrf.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
-    defer></script>
-(% endblock %)
+(% block head %)(% include "kit/protected_form_head.html" %)(% endblock %)
 
 (% block content %)
-		<p>Enter your email to recover your account</p>
-
-		<form
-			id="protected_form"
-			action="#"
-			method="post"
-			data-nonce-hex="(( csrf.nonce_hex ))"
-			data-mask-hex="(( csrf.mask_hex ))"
-			data-related-input-id="(( csrf.related_input_id ))"
-			>
-			<input type="hidden" id="protected_form_solution_hex" name="solution_hex" type="text" />
-			<input
-				type="hidden"
-				id="protected_form_timestamp_hex"
-				name="timestamp_hex"
-				type="text"
-			/>
-			<div class="input-group mb-3">
-				<input
-					autofocus=true
-					class="autofocus form-control"
-					id="email"
-					name="email"
-					type="email"
-					autocomplete="email"
-					required="true"
-				/>
-			</div>
-			<div class="input-group mb-3 justify-content-md-center">
-				<button id="protected_form_submit"
-					class="btn btn-primary"
-					type="submit">Submit</button>
-			</div>
-		</form>
+<form
+	id="protected_form"
+	action="#"
+	method="post"
+	data-nonce-hex="(( csrf.nonce_hex ))"
+	data-mask-hex="(( csrf.mask_hex ))"
+	data-related-input-id="(( csrf.related_input_id ))">
+	(% include "kit/protected_form_fields.html" %)
+	<div class="k-field">
+		<label for="email" class="form-label">Email address of your account</label>
+		<input autofocus class="form-control" id="email" name="email" type="email" autocomplete="email" aria-describedby="email-help" required />
+		<p class="k-help" id="email-help">We send a link to this address. With it you can set up a new way to sign in.</p>
+	</div>
+	<button id="protected_form_submit" class="btn btn-primary" type="submit">Send the link</button>
+</form>
+<ul class="k-alt"><li><a href="(( Urls::Login ))">Go back to sign in</a></li></ul>
 (% endblock %)

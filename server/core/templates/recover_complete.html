@@ -1,7 +1,10 @@
 (% extends "recover_base.html" %)
 
 (% block content %)
-	<div class="alert alert-info" role="alert">
-		An email has been sent to the specified address if it exists in our system.
-	</div>
+<p>If an account has this address, we sent a message with a link to it. Open the link to set up a new way to sign in.</p>
+<p class="k-muted">Nothing there after a few minutes? Look in your spam folder, and check that you typed the address of your account.</p>
+<div class="k-actions">
+	<a class="btn btn-primary" href="(( Urls::Login ))">Go to sign in</a>
+	<a class="btn btn-secondary" href="(( Urls::Recover ))">Try another address</a>
+</div>
 (% endblock %)

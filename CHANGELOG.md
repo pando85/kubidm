@@ -137,6 +137,17 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 **Fixed:**
 
+- Web interface: the page that sets up an authenticator app was kept, with its secret, in the storage of the browser
+  (htmx history), where it stayed after signing out. These pages are no longer stored
+- Web interface: browsers are told not to store pages that show secrets or personal data (`Cache-Control: no-store`), as
+  for the API
+- Web interface: credentials whose name has a quotation mark could not be removed
+- Web interface: a credentials page whose time was up did nothing, or showed the apps page inside itself
+- Web interface: `/ui/revoke` without a token was an empty page
+- Web interface: the server refuses changes of credentials, the profile and the Wi-Fi password that do not come from its
+  own pages before it makes them. Before, it made the change and refused afterwards
+- The experimental guide (`KUBIDM_GUIDED_UI`) explains the steps for a passkey, a password and an authenticator app. The
+  texts were hidden again as soon as they appeared
 - Replication: when two replicas created the same system entry, the conflict entry kept for it could be missing on the
   other replicas if the server that recorded it restarted before they replicated
 
@@ -192,6 +203,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Helm chart: `config.onlineBackup.encryption` encrypts the backups with a passphrase or key from a Secret, and
   `networkPolicy` limits who can connect to the server. Both are off by default. The pod of `helm test` no longer gets a
   service account token
+- Web interface: new pages for credentials, profile, "Add a device" and Wi-Fi, for reset links, and for account recovery
+  and sign-up. The credentials page says how you can sign in, and names the changes that are not saved. Every removal
+  asks first, and says so when it is the last way to sign in. After 13 minutes the page warns that unsaved changes are
+  lost after 15, and when the time is up it says that they are gone. As before, saving a change of the password or of
+  the authenticator apps signs out the sessions that began with them, and the page now says so first. The UNIX password
+  can now be changed there without removing it first. Saving leads back to the credentials and no longer to the profile.
+  The experimental guide (`KUBIDM_GUIDED_UI`) works on the new pages, and stays off by default
+- Web interface: when the server answers a button with an error, or not at all, a message says so, with an ID for
+  support. Before, nothing happened on most pages
 - Uploaded images, of the domain and of OAuth2 applications, are served with a sandbox content security policy
 - `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
 - An indexed attribute added by a new version gets its index at the first start, without a manual reindex
