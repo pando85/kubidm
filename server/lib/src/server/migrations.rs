@@ -323,14 +323,14 @@ impl QueryServer {
                 profiles = ?skipped_acps,
                 "Some access control profiles, including built-in ones, are invalid and were skipped, they grant nothing until they are fixed or disabled"
             );
-            // Kubidm: the re-migration of the current level repairs built-ins (see
-            // `kubidm_migrate_builtin_acp_batch`). Pre-release builds run it on every start
-            // up; release builds only when the domain level changes.
-            if !current_devel_flag {
-                error!(
-                    "To repair the built-in access control profiles, run `kubidmd domain remigrate` on this server"
-                );
-            }
+            // Kubidm: a re-migration repairs built-ins (see `kubidm_migrate_builtin_acp_batch`
+            // and `kubidm_remigrate_extension_access_controls`). Start up doesn't replace it:
+            // release builds only migrate when the domain level changes, and pre-release
+            // builds re-run the domain migration of the current level on every start, which
+            // leaves the built-ins of the extension levels as they are.
+            error!(
+                "To repair the built-in access control profiles, run `kubidmd domain remigrate` on this server"
+            );
         } else if !skipped_acps.is_empty() {
             warn!(
                 count = skipped_acps.len(),
@@ -721,6 +721,9 @@ impl QueryServerWriteTransaction<'_> {
     ///   - on a built-in that receives through a group, the
     ///     `access_control_receiver_entry_manager` class (an entry manager receiver),
     ///     which excludes the group receiver;
+    ///   - on a built-in that receives through an entry manager, the
+    ///     `access_control_receiver_group` class (a group receiver) with its receivers,
+    ///     which excludes the entry manager receiver;
     ///   - on a built-in that targets a scope, the `access_control_target_delegated_scope`
     ///     class (a delegated target scope), which excludes the target scope;
     /// - with either delegated class removed, the delegated scope, template and grantor
@@ -779,6 +782,19 @@ impl QueryServerWriteTransaction<'_> {
             && stored_only(&Attribute::Class, &receiver_entry_manager)
         {
             mods.push(Modify::Removed(Attribute::Class, receiver_entry_manager));
+        }
+        // And a group receiver excludes the entry manager receiver.
+        let receiver_group = PartialValue::from(EntryClass::AccessControlReceiverGroup);
+        if builtin_has_class(EntryClass::AccessControlReceiverEntryManager)
+            && stored_only(&Attribute::Class, &receiver_group)
+        {
+            mods.push(Modify::Removed(Attribute::Class, receiver_group));
+            // Only the group receiver class allows these.
+            for attr in [Attribute::AcpReceiverGroup, Attribute::AcpReceiver] {
+                if stored_only_attr(&attr) {
+                    mods.push(Modify::Purged(attr));
+                }
+            }
         }
         // A delegated target excludes the target scope the rewrite restores.
         let target_delegated = PartialValue::from(EntryClass::AccessControlTargetDelegatedScope);

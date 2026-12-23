@@ -5886,6 +5886,94 @@ mod tests {
         assert!(remig_refused(qs_write.commit()));
     }
 
+    /// Kubidm: a re-migration that leaves a built-in profile invalid is refused, even one
+    /// that was already skipped. No migration ships the profile used here, so nothing
+    /// rewrites it, but its uuid makes it a built-in one.
+    #[qs_test]
+    async fn test_access_remigrate_refused_for_an_invalid_builtin_acp(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let group = Uuid::new_v4();
+        let unshipped = uuid::uuid!("00000000-0000-0000-0000-7e5700000001");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .internal_create(vec![
+                dg_group("remig_group", group, &[]),
+                remig_custom_acp(unshipped, group),
+            ])
+            .expect("create");
+        qs_write.commit().expect("commit");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write.replication_apply = true;
+        qs_write
+            .internal_modify_uuid(unshipped, &remig_invalid_create())
+            .expect("modify");
+        qs_write.commit().expect("commit");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        assert_eq!(remig_skipped(&qs_write), BTreeSet::from([unshipped]));
+        qs_write
+            .domain_remigrate(super::RELEASE_REMIGRATION_LEVEL)
+            .expect("remigrate");
+        assert!(remig_refused(qs_write.commit()));
+    }
+
+    /// Kubidm: a built-in profile that receives through the entry manager and was changed
+    /// to a group receiver is valid, but the rewrite restores a class that excludes the
+    /// group one. A re-migration reverts the change, rather than failing on the schema.
+    #[qs_test]
+    async fn test_access_remigrate_restores_builtin_acp_receiver(qs: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        // One that the domain migrations rewrite, and one of an extension level.
+        let builtins = [
+            UUID_IDM_ACP_GROUP_ENTRY_MANAGER_V1,
+            UUID_IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE,
+        ];
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        for uuid in builtins {
+            qs_write
+                .internal_modify_uuid(
+                    uuid,
+                    &ModifyList::new_list(vec![
+                        Modify::Removed(
+                            Attribute::Class,
+                            EntryClass::AccessControlReceiverEntryManager.into(),
+                        ),
+                        Modify::Present(
+                            Attribute::Class,
+                            EntryClass::AccessControlReceiverGroup.to_value(),
+                        ),
+                        Modify::Present(Attribute::AcpReceiverGroup, Value::Refer(UUID_IDM_ADMINS)),
+                    ]),
+                )
+                .expect("modify");
+        }
+        qs_write.commit().expect("commit");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        qs_write
+            .domain_remigrate(super::RELEASE_REMIGRATION_LEVEL)
+            .expect("remigrate");
+        qs_write.commit().expect("commit the re-migration");
+
+        let mut qs_write = qs.write(ct).await.unwrap();
+        for uuid in builtins {
+            let entry = qs_write.internal_search_uuid(uuid).expect("acp");
+            assert!(entry.attribute_equality(
+                Attribute::Class,
+                &EntryClass::AccessControlReceiverEntryManager.into()
+            ));
+            assert!(!entry.attribute_equality(
+                Attribute::Class,
+                &EntryClass::AccessControlReceiverGroup.into()
+            ));
+            assert!(!entry.attribute_pres(Attribute::AcpReceiverGroup));
+        }
+        super::assert_builtin_acps_all_loaded(&mut qs_write);
+    }
+
     /// Kubidm: a re-migration that would leave a valid profile invalid is refused as a
     /// whole. No shipped migration breaks a valid custom profile, so the change is made in
     /// the re-migrating transaction, before the migrations run.
