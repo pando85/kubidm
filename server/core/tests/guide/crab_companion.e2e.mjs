@@ -40,6 +40,26 @@ test("It comes at the thing that it is about, on every screen", async ({ page, r
     expect(errors).toEqual([]);
 });
 
+test("In a step it stands on its card, and not on the way back", async ({ page, request, browserName }) => {
+    test.setTimeout(300_000);
+    await visitor(page, request, browserName, "steps");
+    for (const size of ["landscape", "desktop", "wide", "huge"]) {
+        await page.setViewportSize(SIZES[size]);
+        for (const [name, field, moment] of [
+            ["Add passkey", "#passkeyNamingSafariBtn, #passkeyNamingSubmitBtn", "add-passkey"],
+            ["Set UNIX password", "#new-password", "unix-password"],
+        ]) {
+            await open(page, CREDENTIALS, { seen: { "first-passkey": 9 } });
+            await settled(page);
+            await page.getByRole("button", { name, exact: true }).first().click();
+            await ready(page.locator(field).first());
+            await expect(inline(page)).toHaveAttribute("data-guide-action", moment);
+            await settled(page, /^(talking|waiting)$/);
+            await rules(page, `${name} on ${size}`);
+        }
+    }
+});
+
 test("Got it, the small crab, Escape and a click beside it", async ({ page, request, browserName }) => {
     await visitor(page, request, browserName, "people");
     await open(page, CREDENTIALS);

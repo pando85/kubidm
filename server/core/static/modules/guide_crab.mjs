@@ -15,8 +15,9 @@ const PREFIX = "kubidm-guide-crab.";
 const LOADING_LIMIT = 4000;
 /** After so long without typing, clicking or scrolling, somebody hesitates. */
 const HESITATION = 4000;
-/** "Tips are off" stays for so long, and longer while somebody is at it. */
+/** "Tips are off" stays for so long, and up to six times as long while somebody is at it. */
 const GOODBYE = 10_000;
+const GOODBYES = 6;
 const FALL = "cubic-bezier(.1,.7,.3,1)";
 const RISE = "cubic-bezier(.3,1.4,.5,1)";
 const forwards = { fill: "forwards" };
@@ -455,14 +456,14 @@ class Companion {
         crab.look();
         if (this.act.entrance === "peek") this.holdOn();
         else crab.wave(2);
-        const goodbye = () =>
+        const goodbye = (times) =>
             this.pauses.later(GOODBYE, () => {
                 const isInUse =
                     this.bubble.querySelector(":focus-visible") || (hover.matches && this.mate.matches(":hover"));
-                if (isInUse) goodbye();
+                if (isInUse && times > 1) goodbye(times - 1);
                 else this.tuck();
             });
-        goodbye();
+        goodbye(GOODBYES);
     }
 
     /** A short glow around the thing that the message is about. */

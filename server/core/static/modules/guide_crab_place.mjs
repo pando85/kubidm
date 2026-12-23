@@ -17,12 +17,14 @@ export const FIELDS =
     "main :is(input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=hidden]), textarea, select)";
 /** Better not covered: links and buttons count more than words. */
 const WORDS = [
-    [".k-nav a, .k-out, .k-side a, .breadcrumb a, main a, main button, main summary", 6],
+    [".k-nav a, .k-out, .k-side a, main a, main button, main summary", 6],
     [
         ".k-say h1, .k-say p, main :is(h2, h3, p, label, dt, dd, small, legend), main li b, main .k-state, #unsaved-text",
         3,
     ],
 ];
+/** On a phone there is too little room to spare these too. */
+const PATH = [".breadcrumb-item", 3];
 /** How far the bubble may be from what it is about, on a wide screen. */
 const NEAR = 190;
 const ROOF = 4;
@@ -62,7 +64,7 @@ export class Place {
 
     others() {
         const list = [];
-        for (const [selector, weight] of WORDS) {
+        for (const [selector, weight] of phone.matches ? WORDS : [...WORDS, PATH]) {
             for (const element of document.querySelectorAll(selector)) {
                 if (this.mate.contains(element) || this.rest.contains(element)) continue;
                 if (!inView(box(element))) continue;
@@ -205,12 +207,13 @@ export class Place {
         const width = this.stand.offsetWidth;
         const height = this.stand.offsetHeight;
         const main = box(document.querySelector("main"));
+        const thing = this.thing() && box(this.thing());
         const list = [];
         for (let x = main.left; x + width <= Math.min(pageWidth() - 12, main.right + width + 24); x += 64) {
             for (let y = innerHeight - 10; y - height > ROOF; y -= 64) {
                 const crab = rect(x, y - height, width, height);
                 for (const place of this.bubblesAround(crab, sizes, { gap: 18 })) {
-                    list.push({ ...place, crab, order: 4000 });
+                    list.push({ ...place, crab, order: 4000 + (thing ? gapOf(place.bubble, thing) * 20 : 0) });
                 }
             }
         }

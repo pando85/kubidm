@@ -6,6 +6,8 @@ import { expect } from "./playwright.mjs";
 export const SIZES = {
     phone: { width: 390, height: 844 },
     small: { width: 320, height: 568 },
+    tablet: { width: 768, height: 1024 },
+    landscape: { width: 1024, height: 768 },
     desktop: { width: 1280, height: 800 },
     wide: { width: 1920, height: 1080 },
     huge: { width: 2560, height: 1440 },
@@ -91,6 +93,7 @@ function measure() {
         .map((element) => ({ name: element.id || element.textContent.trim(), ...plain(element) }));
     const thing = first(tip?.dataset.crabNear) ?? target;
     return {
+        path: [...document.querySelectorAll(".breadcrumb-item")].filter(isShown).map(plain),
         entrance: one?.dataset.entrance,
         act: one?.dataset.act,
         isSheet: Boolean(one?.classList.contains("is-sheet")),
@@ -140,6 +143,10 @@ export async function rules(page, where) {
     }
     if (now.bubble && !now.isSheet && now.thing) {
         is(distance(now.bubble, now.thing), "it is at what it explains").toBeLessThanOrEqual(NEAR);
+    }
+    // The way back stands right above the card of a step. The bubble may touch it, since there is little room.
+    if (now.crab && !now.isSheet) {
+        is(now.path.filter((part) => across(parts.crab, part)).length, "it stands on no path").toBe(0);
     }
     return now;
 }

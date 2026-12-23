@@ -93,5 +93,5 @@ Everything else shows the still pictures in the page.
 - `guide_crab_director.test.mjs`: the rules of the director, with 6000 arrivals.
 - `guide_crab_files.test.mjs`: the limit of 60 KB, no inline styles, no words in the scripts, and that everything a
   message is about exists in a template.
-- `crab_companion.e2e.mjs`: the rules above on the real pages, in Chromium and WebKit, on five sizes of screen.
+- `crab_companion.e2e.mjs`: the rules above on the real pages, in Chromium and WebKit, on seven sizes of screen.
 - `crab_pictures.e2e.mjs`: pictures of the pages, and strips of every way to come, for people to look at.
