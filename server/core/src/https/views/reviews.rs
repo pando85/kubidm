@@ -66,6 +66,15 @@ pub(super) fn day(time: OffsetDateTime) -> String {
     format!("{} {} {}", time.day(), time.month(), time.year())
 }
 
+/// Why a review was cancelled, as a sentence. The server wrote the reason, as part of one.
+fn why_cancelled(reason: Option<&str>) -> String {
+    match reason {
+        Some("cancelled by an administrator") => "An administrator cancelled it.".to_string(),
+        Some(reason) => format!("The reason: {reason}."),
+        None => "No reason is known.".to_string(),
+    }
+}
+
 /// The name without the domain. An entry that was gone when the review started has none.
 fn name_of(uuid: Uuid, spn: Option<&str>) -> String {
     spn.map_or_else(|| uuid.to_string(), |spn| short(spn).to_string())
@@ -155,11 +164,8 @@ impl RunRow {
                 )
             }
             AccessReviewRunState::Cancelled => (
-                format!(
-                    "Cancelled: {}.",
-                    run.cancel_reason.as_deref().unwrap_or("no reason is known")
-                ),
-                Label::new("", format!("Cancelled {}", day(over))),
+                why_cancelled(run.cancel_reason.as_deref()),
+                Label::new("off", format!("Cancelled {}", day(over))),
             ),
         };
         RunRow {
@@ -457,11 +463,14 @@ impl Shown<'_> {
     fn finished(&self) -> String {
         let summary = &self.view.run.summary;
         let time = at(summary.finished.unwrap_or(summary.deadline));
-        let reason = summary
-            .cancel_reason
-            .as_deref()
-            .map_or_else(String::new, |reason| format!(" The reason: {reason}."));
-        format!("It ended on {time}.{reason}")
+        let ended = format!("It ended on {time}.");
+        if summary.state != AccessReviewRunState::Cancelled {
+            return ended;
+        }
+        format!(
+            "{ended} {}",
+            why_cancelled(summary.cancel_reason.as_deref())
+        )
     }
 
     fn rule(&self) -> String {
@@ -601,7 +610,7 @@ impl Shown<'_> {
             return Label::new("", "Not carried out");
         }
         if self.view.can_decide && self.is_conflict(member.uuid) {
-            return Label::new("", "Not yours");
+            return Label::new("own", "Not yours");
         }
         match member.decision.as_ref().map(|decision| decision.action) {
             Some(AccessReviewAction::Keep) => Label::new("ok", "Keep"),

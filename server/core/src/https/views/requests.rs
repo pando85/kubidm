@@ -264,7 +264,7 @@ pub(super) struct RequestRow {
     pub(super) state: Label,
 }
 
-/// A state in words, with its colour.
+/// A state in words. The class chooses the colour and the icon, see `kit/state.html`.
 pub(super) struct Label {
     pub(super) class: &'static str,
     pub(super) words: String,
@@ -326,7 +326,7 @@ impl RequestRow {
             },
             Phase::Approved | Phase::Done => Label::new("ok", "Approved"),
             Phase::Rejected => Label::new("bad", "Rejected"),
-            Phase::Cancelled => Label::new("", "Cancelled"),
+            Phase::Cancelled => Label::new("off", "Cancelled"),
             Phase::Expired => Label::new("", "Expired"),
             _ => Label::new("", "No longer valid"),
         };
