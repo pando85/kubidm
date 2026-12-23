@@ -12,7 +12,7 @@ use crate::server::QueryServerReadTransaction;
 use crate::value::SessionScope;
 use kubidm_proto::internal::{
     AuthorizationAction, AuthorizationDecision, AuthorizationExplanation, AuthorizationRequest,
-    AuthorizationResponse, AUTHORIZATION_BATCH_MAX,
+    AuthorizationResponse, AUTHORIZATION_ATTRIBUTES_MAX, AUTHORIZATION_BATCH_MAX,
 };
 use std::collections::BTreeSet;
 
@@ -69,7 +69,7 @@ impl Evaluation {
 ///
 /// Fails with `NoMatchingEntries` if the resource does not exist or is not visible to
 /// the caller (even after re-authentication), and with `InvalidRequestState` if the
-/// request names a subject other than the caller.
+/// request names a subject other than the caller, or too many attributes.
 ///
 /// A privilege capable session gets `ReauthRequired` when re-authentication would allow
 /// the request: a read-only one that needs a privileged session, or a privileged one whose
@@ -80,6 +80,8 @@ pub fn make_authorization_decision(
     ident: &Identity,
     req: &AuthorizationRequest,
 ) -> Result<AuthorizationResponse, OperationError> {
+    check_authorization_attributes_len(req)?;
+
     // Only the caller's own permissions can be queried.
     if let Some(subject) = req.subject {
         if subject != ident.get_uuid() {
@@ -147,7 +149,7 @@ pub fn make_batch_authorization_decision(
     ident: &Identity,
     reqs: &[AuthorizationRequest],
 ) -> Result<Vec<AuthorizationResponse>, OperationError> {
-    check_authorization_batch_len(reqs.len())?;
+    check_authorization_batch(reqs)?;
 
     reqs.iter()
         .map(|req| match make_authorization_decision(qs, ident, req) {
@@ -159,15 +161,33 @@ pub fn make_batch_authorization_decision(
         .collect()
 }
 
-/// Reject a batch of `len` authorization requests that is larger than
-/// [`AUTHORIZATION_BATCH_MAX`]. Callers should check this before doing any other work
-/// for the batch, such as opening a transaction or validating the identity.
-pub fn check_authorization_batch_len(len: usize) -> Result<(), OperationError> {
+/// Reject a batch of more than [`AUTHORIZATION_BATCH_MAX`] authorization requests, and one
+/// with a request that names too many attributes. Callers should check this before doing any
+/// other work for the batch, such as opening a transaction or validating the identity.
+pub fn check_authorization_batch(reqs: &[AuthorizationRequest]) -> Result<(), OperationError> {
+    let len = reqs.len();
     if len > AUTHORIZATION_BATCH_MAX {
         request_error!(
             len,
             max = AUTHORIZATION_BATCH_MAX,
             "batch authorization request is too large"
+        );
+        return Err(OperationError::InvalidRequestState);
+    }
+    reqs.iter().try_for_each(check_authorization_attributes_len)
+}
+
+/// Reject an authorization request that names more than [`AUTHORIZATION_ATTRIBUTES_MAX`]
+/// attributes. Callers should check this before doing any other work for the request.
+pub fn check_authorization_attributes_len(
+    req: &AuthorizationRequest,
+) -> Result<(), OperationError> {
+    let len = req.attributes.as_ref().map_or(0, BTreeSet::len);
+    if len > AUTHORIZATION_ATTRIBUTES_MAX {
+        request_error!(
+            len,
+            max = AUTHORIZATION_ATTRIBUTES_MAX,
+            "authorization request names too many attributes"
         );
         return Err(OperationError::InvalidRequestState);
     }
@@ -659,7 +679,8 @@ mod pdp_tests {
         ApiToken, ApiTokenScope, AuthType, Session, SessionExtMetadata, SessionScope, SessionState,
     };
     use kubidm_proto::internal::{
-        AuthorizationAction, AuthorizationDecision, AuthorizationRequest, AUTHORIZATION_BATCH_MAX,
+        AuthorizationAction, AuthorizationDecision, AuthorizationRequest,
+        AUTHORIZATION_ATTRIBUTES_MAX, AUTHORIZATION_BATCH_MAX,
     };
     use std::collections::BTreeSet;
     use std::sync::Arc;
@@ -1201,13 +1222,55 @@ mod pdp_tests {
         assert!(explanation.matched_rules.contains(&"pdp_acp".to_string()));
     }
 
+    /// A request for `len` attributes that do not exist.
+    fn wide_request(resource: Uuid, len: usize) -> AuthorizationRequest {
+        AuthorizationRequest::new(None, resource, AuthorizationAction::Search)
+            .with_attributes((0..len).map(|i| format!("attribute_{i}")).collect())
+    }
+
     #[test]
-    fn test_pdp_batch_len_check() {
-        assert!(super::check_authorization_batch_len(0).is_ok());
-        assert!(super::check_authorization_batch_len(AUTHORIZATION_BATCH_MAX).is_ok());
+    fn test_pdp_batch_check() {
+        let request = wide_request(Uuid::new_v4(), 0);
+        let batch = |len: usize| vec![request.clone(); len];
+        assert!(super::check_authorization_batch(&[]).is_ok());
+        assert!(super::check_authorization_batch(&batch(AUTHORIZATION_BATCH_MAX)).is_ok());
         assert_eq!(
-            super::check_authorization_batch_len(AUTHORIZATION_BATCH_MAX + 1),
+            super::check_authorization_batch(&batch(AUTHORIZATION_BATCH_MAX + 1)),
             Err(OperationError::InvalidRequestState)
+        );
+    }
+
+    #[qs_test]
+    async fn test_pdp_attributes_max(qs: &QueryServer) {
+        let fx = setup(qs).await;
+        let ident = identity(&fx, &[fx.group], None, AccessScope::ReadWrite);
+        let mut qs_read = qs.read().await.unwrap();
+
+        // At the limit the request is decided: the attributes are unknown, so denied.
+        let at_max = wide_request(fx.target, AUTHORIZATION_ATTRIBUTES_MAX);
+        assert_eq!(
+            make_authorization_decision(&mut qs_read, &ident, &at_max)
+                .expect("decision")
+                .decision,
+            AuthorizationDecision::Deny
+        );
+        assert_eq!(
+            make_batch_authorization_decision(&mut qs_read, &ident, std::slice::from_ref(&at_max))
+                .expect("batch")
+                .len(),
+            1
+        );
+
+        // Above it the request is refused, and so is a batch that contains it.
+        let too_wide = wide_request(fx.target, AUTHORIZATION_ATTRIBUTES_MAX + 1);
+        assert_eq!(
+            make_authorization_decision(&mut qs_read, &ident, &too_wide).unwrap_err(),
+            OperationError::InvalidRequestState
+        );
+        assert_eq!(
+            make_batch_authorization_decision(&mut qs_read, &ident, &[at_max, too_wide])
+                .unwrap_err(),
+            OperationError::InvalidRequestState
         );
     }
 

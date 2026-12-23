@@ -23,7 +23,7 @@ mod default_values;
 mod delegation_guard;
 mod domain;
 pub(crate) mod dyngroup;
-mod dyngroup_admin;
+pub(crate) mod dyngroup_admin;
 mod eckeygen;
 mod federation_link;
 pub(crate) mod gidnumber;

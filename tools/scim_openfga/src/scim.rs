@@ -799,21 +799,32 @@ struct FullSyncRequest {
     groups: Vec<ScimGroupResource>,
 }
 
+/// The id of a resource in a full sync: its externalId (the Kubidm UUID), as for resources
+/// created one by one, or else its id. The id becomes part of the OpenFGA user and object
+/// names, where characters such as `:`, `#` and `*` have a meaning, so nothing but a UUID is
+/// accepted. A resource with neither gets a new one.
+fn full_sync_id(external_id: Option<&str>, id: Option<&str>) -> Result<String, ApiError> {
+    let given = [external_id, id];
+    if let Some(uuid) = given
+        .iter()
+        .flatten()
+        .find_map(|id| Uuid::parse_str(id).ok())
+    {
+        return Ok(uuid.to_string());
+    }
+    if given.iter().any(Option::is_some) {
+        return Err(ApiError::invalid_value(
+            "the externalId or the id of every resource must be a UUID",
+        ));
+    }
+    Ok(Uuid::new_v4().to_string())
+}
+
 /// Build a store from a complete list of users and groups.
 fn store_from(request: FullSyncRequest) -> Result<Store, ApiError> {
     let mut store = Store::default();
-    // The externalId (the Kubidm UUID) is the id, as for resources created one by one.
-    let id_of = |external_id: Option<&str>, id: Option<&str>| -> String {
-        external_id
-            .or(id)
-            .map(|id| match Uuid::parse_str(id) {
-                Ok(uuid) => uuid.to_string(),
-                Err(_) => id.to_string(),
-            })
-            .unwrap_or_else(|| Uuid::new_v4().to_string())
-    };
     for user in request.users {
-        let id = id_of(user.external_id.as_deref(), user.id.as_deref());
+        let id = full_sync_id(user.external_id.as_deref(), user.id.as_deref())?;
         check_user_unique(&store, &user, &id)?;
         if store.contains(&id) {
             return Err(ApiError::invalid_value(format!("{id} is listed twice")));
@@ -822,7 +833,7 @@ fn store_from(request: FullSyncRequest) -> Result<Store, ApiError> {
     }
     let mut groups = Vec::new();
     for group in request.groups {
-        let id = id_of(group.external_id.as_deref(), group.id.as_deref());
+        let id = full_sync_id(group.external_id.as_deref(), group.id.as_deref())?;
         if store.contains(&id) {
             return Err(ApiError::invalid_value(format!("{id} is listed twice")));
         }
@@ -1028,5 +1039,35 @@ mod tests {
         .expect("request");
         let store = store_from(request).ok().expect("store");
         assert_eq!(store.all_tuples().len(), 2);
+    }
+
+    #[test]
+    fn full_sync_ids_must_be_uuids() {
+        fn id(external_id: Option<&str>, id: Option<&str>) -> Option<String> {
+            full_sync_id(external_id, id).ok()
+        }
+
+        let uuid = Uuid::new_v4();
+        let text = uuid.to_string();
+        // Any notation of the UUID gives the same id, and the externalId comes first.
+        let upper = text.to_uppercase();
+        let other = Uuid::new_v4().to_string();
+        assert_eq!(id(Some(&upper), None), Some(text.clone()));
+        assert_eq!(id(None, Some(&text)), Some(text.clone()));
+        assert_eq!(id(Some("employee-7"), Some(&text)), Some(text.clone()));
+        assert_eq!(id(Some(&text), Some(&other)), Some(text.clone()));
+        assert!(id(None, None).is_some_and(|id| Uuid::parse_str(&id).is_ok()));
+
+        for refused in ["alice", "*", "group:admins#member", ""] {
+            assert_eq!(id(Some(refused), None), None, "{refused}");
+            assert_eq!(id(None, Some(refused)), None, "{refused}");
+            for list in ["Users", "Groups"] {
+                let request: FullSyncRequest = serde_json::from_value(serde_json::json!({
+                    list: [{"userName": "a", "displayName": "a", "externalId": refused}],
+                }))
+                .expect("request");
+                assert!(store_from(request).is_err(), "{list}: {refused}");
+            }
+        }
     }
 }

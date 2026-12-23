@@ -41,19 +41,24 @@ fn has_time_bounded_member_attr<'a, T: QueryServerTransactionPrivate<'a>>(qs: &T
         .contains_key(&Attribute::TimeBoundedMemberAttr)
 }
 
-/// Kubidm: whether the time-bounded grants of `group` grant nothing because the group is
-/// high privilege: `idm_high_privilege` itself, or a group nested in it. Grants on such
-/// groups are refused when written (see `server::time_bounded`), but a group can become
-/// high privilege after grants on it were written, including grants that start later.
-/// Those are treated as inactive for as long as the group is high privilege, so that they
-/// can not bypass the approvals that high privilege membership is meant to require. They
-/// can still be revoked.
+/// Kubidm: whether the time-bounded grants of `group` grant nothing, because
+///
+/// - the group is high privilege: `idm_high_privilege` itself, or a group nested in it.
+///   Grants that bypass the approvals that high privilege membership is meant to require
+///   must not have an effect.
+/// - the group is dynamic: its members come from its rule only.
+///
+/// Grants on such groups are refused when written (see `server::time_bounded`), but a group
+/// can become high privilege after grants on it were written, including grants that start
+/// later, and released versions accepted grants on dynamic groups. Those are treated as
+/// inactive for as long as the group is one of these. They can still be revoked.
 pub(crate) fn time_bounded_grants_suppressed(group: &EntrySealedCommitted) -> bool {
     group.get_uuid() == UUID_IDM_HIGH_PRIVILEGE
         || group.attribute_equality(
             Attribute::MemberOf,
             &PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE),
         )
+        || group.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
 }
 
 fn get_valid_time_bounded_members(

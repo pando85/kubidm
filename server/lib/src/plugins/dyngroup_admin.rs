@@ -13,8 +13,18 @@
 //! - Members come from the rule only: `member` can't be set on these groups.
 //! - At most [MAX_ADMIN_DYNGROUPS] of them may exist, because every change re-evaluates
 //!   every rule.
+//! - A rule has at most [MAX_RULE_TERMS] terms, for the same reason.
 //! - They may never be members (directly or through nesting) of a built-in group, so a
 //!   rule can never grant a built-in privilege.
+//! - A rule can't depend on the membership that it produces: it may not refer, through
+//!   `memberof` or `directmemberof`, to its own group, to a group that contains it, or to
+//!   another dynamic group that depends on it. The members of such a group would depend on
+//!   the order of past changes, and could stay after they no longer qualify.
+//!
+//! The last two are about how groups relate, so they are checked on the change that relates
+//! them: a change is refused when it adds such a relation. A relation that is already
+//! stored (written by an earlier version, or received by replication) is only logged, so
+//! that it never blocks changes that have nothing to do with it.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -28,6 +38,12 @@ use crate::server::access::AccessControlsTransaction;
 
 /// The most administrator-managed dynamic groups a domain may hold.
 pub(crate) const MAX_ADMIN_DYNGROUPS: usize = 100;
+
+/// The most terms (comparisons and the operators that combine them) one rule may have. Every
+/// changed entry is compared with every rule, so this and [MAX_ADMIN_DYNGROUPS] bound the
+/// work that rules add to a write. It is 4 times what a search by a user may have
+/// (`DEFAULT_LIMIT_FILTER_MAX_ELEMENTS`), enough to list more than 100 names in a rule.
+pub(crate) const MAX_RULE_TERMS: usize = 128;
 
 /// The directory attributes a rule may refer to, besides administrator-defined schema
 /// attributes.
@@ -61,12 +77,36 @@ fn rule_error(message: String) -> OperationError {
     OperationError::InvalidAttribute(message)
 }
 
+fn rule_terms(filter: &ProtoFilter) -> usize {
+    match filter {
+        ProtoFilter::Eq(..)
+        | ProtoFilter::Cnt(..)
+        | ProtoFilter::Pres(_)
+        | ProtoFilter::SelfUuid => 1,
+        ProtoFilter::Or(filters) | ProtoFilter::And(filters) => {
+            1 + filters.iter().map(rule_terms).sum::<usize>()
+        }
+        ProtoFilter::AndNot(filter) => 1 + rule_terms(filter),
+    }
+}
+
 /// Check that a rule refers only to attributes a rule may use.
 fn validate_rule(
     qs: &mut QueryServerWriteTransaction,
     filter: &ProtoFilter,
 ) -> Result<(), OperationError> {
     match filter {
+        // Being in any group includes the group of this rule: it would depend on itself.
+        ProtoFilter::Pres(attr)
+            if matches!(
+                Attribute::from(attr.as_str()),
+                Attribute::MemberOf | Attribute::DirectMemberOf
+            ) =>
+        {
+            Err(rule_error(format!(
+                "a dynamic group rule can't test whether {attr} is present: name the group"
+            )))
+        }
         ProtoFilter::Eq(attr, _) | ProtoFilter::Cnt(attr, _) | ProtoFilter::Pres(attr) => {
             let attr = Attribute::from(attr.as_str());
             let allowed = RULE_ATTRIBUTES.contains(&attr)
@@ -213,6 +253,12 @@ fn validate_entry<VALID, STATE>(
         before.and_then(|before| before.get_ava_single_protofilter(Attribute::DynGroupFilter));
     match rule {
         Some(rule) if Some(rule) != rule_before => {
+            let terms = rule_terms(rule);
+            if terms > MAX_RULE_TERMS {
+                return Err(rule_error(format!(
+                    "a dynamic group rule can have at most {MAX_RULE_TERMS} terms: this one has {terms}"
+                )));
+            }
             validate_rule(qs, rule)?;
             validate_rule_readable(qs, ident, rule)
         }
@@ -229,32 +275,268 @@ fn count_admin_dyngroups(qs: &mut QueryServerWriteTransaction) -> Result<usize, 
         .count())
 }
 
-/// Refuse when an administrator-managed dynamic group is a member of a built-in group.
-/// Called after the membership plugin has updated `memberof`.
-fn check_memberships(qs: &mut QueryServerWriteTransaction) -> Result<(), OperationError> {
+/// An administrator-managed dynamic group, as far as its relations to other groups matter.
+struct AdminDynGroup {
+    uuid: Uuid,
+    display_id: String,
+    /// The groups it is in, directly or through nesting.
+    memberof: BTreeSet<Uuid>,
+    /// The groups its rule refers to with `memberof`.
+    refers: BTreeSet<Uuid>,
+    /// The groups its rule refers to with `directmemberof`.
+    refers_direct: BTreeSet<Uuid>,
+}
+
+impl AdminDynGroup {
+    /// Whether the members of `other` can decide the members of this group.
+    fn depends_on(&self, other: &AdminDynGroup) -> bool {
+        self.refers.contains(&other.uuid)
+            || self.refers_direct.contains(&other.uuid)
+            || !self.refers.is_disjoint(&other.memberof)
+    }
+
+    /// The built-in group that this group is in, if any.
+    fn builtin_parent(&self) -> Option<Uuid> {
+        self.memberof
+            .iter()
+            .copied()
+            .find(|group| *group < DYNAMIC_RANGE_MINIMUM_UUID)
+    }
+}
+
+/// Collect the groups that a rule refers to by membership.
+fn collect_references(
+    qs: &mut QueryServerWriteTransaction,
+    rule: &ProtoFilter,
+    group: &mut AdminDynGroup,
+) -> Result<(), OperationError> {
+    match rule {
+        ProtoFilter::Eq(attr, value) | ProtoFilter::Cnt(attr, value) => {
+            let attr = Attribute::from(attr.as_str());
+            if matches!(attr, Attribute::MemberOf | Attribute::DirectMemberOf) {
+                if let PartialValue::Refer(uuid) = qs.clone_partialvalue(&attr, value)? {
+                    if attr == Attribute::MemberOf {
+                        group.refers.insert(uuid);
+                    } else {
+                        group.refers_direct.insert(uuid);
+                    }
+                }
+            }
+            Ok(())
+        }
+        ProtoFilter::Or(filters) | ProtoFilter::And(filters) => filters
+            .iter()
+            .try_for_each(|filter| collect_references(qs, filter, group)),
+        ProtoFilter::AndNot(filter) => collect_references(qs, filter, group),
+        ProtoFilter::Pres(_) | ProtoFilter::SelfUuid => Ok(()),
+    }
+}
+
+fn load_admin_dyngroups(
+    qs: &mut QueryServerWriteTransaction,
+) -> Result<Vec<AdminDynGroup>, OperationError> {
     let filter = filter!(f_eq(Attribute::Class, EntryClass::DynGroup.into()));
+    let mut groups = Vec::new();
     for entry in qs.internal_search(filter)?.iter() {
         if !entry_is_admin_dyngroup(entry.as_ref(), Some(entry.get_uuid())) {
             continue;
         }
-        let builtin = entry.get_ava_refer(Attribute::MemberOf).and_then(|groups| {
-            groups
+        let mut group = AdminDynGroup {
+            uuid: entry.get_uuid(),
+            display_id: entry.get_display_id(),
+            memberof: entry
+                .get_ava_refer(Attribute::MemberOf)
+                .cloned()
+                .unwrap_or_default(),
+            refers: BTreeSet::new(),
+            refers_direct: BTreeSet::new(),
+        };
+        if let Some(rule) = entry.get_ava_single_protofilter(Attribute::DynGroupFilter) {
+            collect_references(qs, rule, &mut group)?;
+        }
+        groups.push(group);
+    }
+    Ok(groups)
+}
+
+/// Whether the rule of `start` depends, directly or through others of `groups`, on the
+/// membership that it produces.
+fn is_self_dependent(groups: &[AdminDynGroup], start: &AdminDynGroup) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![start];
+    while let Some(group) = stack.pop() {
+        for next in groups.iter().filter(|next| group.depends_on(next)) {
+            if next.uuid == start.uuid {
+                return true;
+            }
+            if seen.insert(next.uuid) {
+                stack.push(next);
+            }
+        }
+    }
+    false
+}
+
+/// The groups for which [is_self_dependent] holds.
+fn self_dependent(groups: &[AdminDynGroup]) -> BTreeSet<Uuid> {
+    groups
+        .iter()
+        .filter(|group| is_self_dependent(groups, group))
+        .map(|group| group.uuid)
+        .collect()
+}
+
+fn builtin_error(group: &AdminDynGroup, builtin: Uuid) -> OperationError {
+    rule_error(format!(
+        "the dynamic group {} can't be a member of the built-in group {builtin}",
+        group.display_id
+    ))
+}
+
+fn self_dependent_error() -> OperationError {
+    rule_error(
+        "the rule of a dynamic group can't depend on its own membership, directly or through other groups"
+            .to_string(),
+    )
+}
+
+fn members_of(entry: &EntrySealedCommitted) -> BTreeSet<Uuid> {
+    entry
+        .get_ava_refer(Attribute::Member)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Refuse a change that puts an administrator-managed dynamic group in a built-in group, or
+/// that makes a rule depend on the membership it produces. Called after the membership
+/// plugin has updated `memberof`. `changes` holds the changed groups, before (`None` when
+/// created) and after the change.
+fn check_relations(
+    qs: &mut QueryServerWriteTransaction,
+    changes: &[(Option<&EntrySealedCommitted>, &EntrySealedCommitted)],
+) -> Result<(), OperationError> {
+    let groups = load_admin_dyngroups(qs)?;
+    if groups.is_empty() {
+        return Ok(());
+    }
+    let self_dependent = self_dependent(&groups);
+
+    for (before, after) in changes {
+        let uuid = after.get_uuid();
+
+        // A new rule, for a group that is already in such a relation.
+        let rule = after.get_ava_single_protofilter(Attribute::DynGroupFilter);
+        let rule_before =
+            before.and_then(|before| before.get_ava_single_protofilter(Attribute::DynGroupFilter));
+        if rule != rule_before {
+            if let Some(group) = groups.iter().find(|group| group.uuid == uuid) {
+                if let Some(builtin) = group.builtin_parent() {
+                    return Err(builtin_error(group, builtin));
+                }
+                if self_dependent.contains(&uuid) {
+                    return Err(self_dependent_error());
+                }
+            }
+        }
+
+        // The dynamic groups that the new members of this group bring into it, and every
+        // group they are now in because of that.
+        let mut added = members_of(after);
+        if let Some(before) = before {
+            for member in members_of(before) {
+                added.remove(&member);
+            }
+        }
+        let mut within = after
+            .get_ava_refer(Attribute::MemberOf)
+            .cloned()
+            .unwrap_or_default();
+        within.insert(uuid);
+        for group in groups
+            .iter()
+            .filter(|group| added.contains(&group.uuid) || !group.memberof.is_disjoint(&added))
+        {
+            if let Some(builtin) = within
                 .iter()
                 .find(|group| **group < DYNAMIC_RANGE_MINIMUM_UUID)
+            {
+                return Err(builtin_error(group, *builtin));
+            }
+            if self_dependent.contains(&group.uuid)
+                && groups.iter().any(|other| {
+                    self_dependent.contains(&other.uuid) && !other.refers.is_disjoint(&within)
+                })
+            {
+                return Err(self_dependent_error());
+            }
+        }
+
+        // Rules refer to groups by name: a rename can change what they refer to.
+        let renamed = before.is_some_and(|before| {
+            before.get_ava_single_iname(Attribute::Name)
+                != after.get_ava_single_iname(Attribute::Name)
         });
-        if let Some(group) = builtin {
-            return Err(rule_error(format!(
-                "the dynamic group {} can't be a member of the built-in group {group}",
-                entry.get_display_id()
-            )));
+        if renamed
+            && groups.iter().any(|group| {
+                self_dependent.contains(&group.uuid)
+                    && (group.refers.contains(&uuid) || group.refers_direct.contains(&uuid))
+            })
+        {
+            return Err(self_dependent_error());
+        }
+    }
+
+    // Whatever remains was there before this change.
+    for group in &groups {
+        if let Some(builtin) = group.builtin_parent() {
+            admin_warn!(
+                group = %group.display_id, %builtin,
+                "a dynamic group is a member of a built-in group: remove it from that group"
+            );
+        }
+        if self_dependent.contains(&group.uuid) {
+            admin_warn!(
+                group = %group.display_id,
+                "the rule of a dynamic group depends on its own membership: correct the rule"
+            );
         }
     }
     Ok(())
 }
 
-fn touches_groups<VALID, STATE>(cand: &[Entry<VALID, STATE>]) -> bool {
-    cand.iter()
-        .any(|entry| entry.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
+/// Refuse a time-bounded grant of `member` on `group` that would create one of the relations
+/// that [check_relations] refuses: grants are written with the internal identity.
+pub(crate) fn check_time_bounded_grant(
+    qs: &mut QueryServerWriteTransaction,
+    group: &EntrySealedCommitted,
+    member: Uuid,
+) -> Result<(), OperationError> {
+    let mut within = group
+        .get_ava_refer(Attribute::MemberOf)
+        .cloned()
+        .unwrap_or_default();
+    within.insert(group.get_uuid());
+
+    // The relations as they are while the grant is active.
+    let mut groups = load_admin_dyngroups(qs)?;
+    let mut brought = BTreeSet::new();
+    for dyngroup in groups
+        .iter_mut()
+        .filter(|dyngroup| dyngroup.uuid == member || dyngroup.memberof.contains(&member))
+    {
+        if let Some(builtin) = within
+            .iter()
+            .find(|group| **group < DYNAMIC_RANGE_MINIMUM_UUID)
+        {
+            return Err(builtin_error(dyngroup, *builtin));
+        }
+        dyngroup.memberof.extend(within.iter().copied());
+        brought.insert(dyngroup.uuid);
+    }
+    if !brought.is_empty() && !brought.is_disjoint(&self_dependent(&groups)) {
+        return Err(self_dependent_error());
+    }
+    Ok(())
 }
 
 fn modify_pre(
@@ -277,12 +559,27 @@ fn modify_pre(
 fn post(
     qs: &mut QueryServerWriteTransaction,
     ident: &Identity,
+    pre_cand: Option<&[Arc<EntrySealedCommitted>]>,
     cand: &[EntrySealedCommitted],
 ) -> Result<(), OperationError> {
-    if ident.is_internal() || !touches_groups(cand) {
+    if ident.is_internal() {
         return Ok(());
     }
-    check_memberships(qs)
+    let changes: Vec<_> = cand
+        .iter()
+        .enumerate()
+        .filter(|(_, after)| after.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
+        .map(|(i, after)| {
+            let before = pre_cand
+                .and_then(|pre_cand| pre_cand.get(i))
+                .map(|before| before.as_ref());
+            (before, after)
+        })
+        .collect();
+    if changes.is_empty() {
+        return Ok(());
+    }
+    check_relations(qs, &changes)
 }
 
 impl Plugin for DynGroupAdmin {
@@ -344,34 +641,35 @@ impl Plugin for DynGroupAdmin {
         cand: &[EntrySealedCommitted],
         ce: &CreateEvent,
     ) -> Result<(), OperationError> {
-        post(qs, &ce.ident, cand)
+        post(qs, &ce.ident, None, cand)
     }
 
     #[instrument(level = "debug", name = "dyngroup_admin_post_modify", skip_all)]
     fn post_modify(
         qs: &mut QueryServerWriteTransaction,
-        _pre_cand: &[Arc<EntrySealedCommitted>],
+        pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         me: &ModifyEvent,
     ) -> Result<(), OperationError> {
-        post(qs, &me.ident, cand)
+        post(qs, &me.ident, Some(pre_cand), cand)
     }
 
     #[instrument(level = "debug", name = "dyngroup_admin_post_batch_modify", skip_all)]
     fn post_batch_modify(
         qs: &mut QueryServerWriteTransaction,
-        _pre_cand: &[Arc<EntrySealedCommitted>],
+        pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         me: &BatchModifyEvent,
     ) -> Result<(), OperationError> {
-        post(qs, &me.ident, cand)
+        post(qs, &me.ident, Some(pre_cand), cand)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::MAX_ADMIN_DYNGROUPS;
+    use super::{self_dependent, AdminDynGroup, MAX_ADMIN_DYNGROUPS, MAX_RULE_TERMS};
     use crate::prelude::*;
+    use std::collections::BTreeSet;
 
     const ADMIN_UUID: Uuid = uuid!("b5f4a9a6-2d8c-4cd7-9a50-0d9e9a1f7c01");
     const PERSON_UUID: Uuid = uuid!("b5f4a9a6-2d8c-4cd7-9a50-0d9e9a1f7c02");
@@ -654,6 +952,8 @@ mod tests {
             r#"{"pres":"primary_credential"}"#,
             r#"{"and":[{"eq":["class","person"]},{"eq":["password_import","x"]}]}"#,
             r#"{"andnot":{"pres":"oauth2_rs_basic_secret"}}"#,
+            r#"{"pres":"memberof"}"#,
+            r#"{"and":[{"eq":["class","person"]},{"pres":"directmemberof"}]}"#,
         ] {
             assert!(
                 matches!(
@@ -727,23 +1027,255 @@ mod tests {
         )
         .expect("nesting into an ordinary group was refused");
 
-        // Nested (through the ordinary group) into a built-in group: refused on the next
-        // change made by a user.
+        server_txn.commit().unwrap();
+
+        // Nested (through the ordinary group) into a built-in group: refused.
+        let nest = ModifyList::new_append(Attribute::Member, Value::ReferN(GROUP_UUID));
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
         server_txn
             .internal_modify_uuid(
-                UUID_IDM_PEOPLE_SELF_NAME_WRITE,
-                &ModifyList::new_append(Attribute::Member, Value::ReferN(GROUP_UUID)),
+                UUID_IDM_GROUP_ADMINS,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(ADMIN_UUID)),
             )
             .unwrap();
+        server_txn.commit().unwrap();
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let ident = identity(&mut server_txn);
+        assert!(matches!(
+            modify(
+                &mut server_txn,
+                &ident,
+                UUID_IDM_PEOPLE_SELF_NAME_WRITE,
+                nest.clone(),
+            ),
+            Err(OperationError::InvalidAttribute(msg)) if msg.contains("built-in")
+        ));
+        drop(server_txn);
+
+        // Such a membership that is already stored blocks no other change to a group ...
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        server_txn
+            .internal_modify_uuid(UUID_IDM_PEOPLE_SELF_NAME_WRITE, &nest)
+            .unwrap();
+        let ident = identity(&mut server_txn);
+        modify(
+            &mut server_txn,
+            &ident,
+            DYNGROUP_UUID,
+            ModifyList::new_purge_and_set(Attribute::Description, Value::new_utf8s("again")),
+        )
+        .expect("an unrelated change was refused");
+        modify(
+            &mut server_txn,
+            &ident,
+            GROUP_UUID,
+            ModifyList::new_append(Attribute::Member, Value::ReferN(PERSON_UUID)),
+        )
+        .expect("an unrelated member was refused");
+        // ... but the rule, which decides who gets the built-in group, can't change.
         assert!(matches!(
             modify(
                 &mut server_txn,
                 &ident,
                 DYNGROUP_UUID,
-                ModifyList::new_purge_and_set(Attribute::Description, Value::new_utf8s("again")),
+                set_rule(r#"{"eq":["class","person"]}"#),
             ),
-            Err(OperationError::InvalidAttribute(_))
+            Err(OperationError::InvalidAttribute(msg)) if msg.contains("built-in")
         ));
+    }
+
+    #[qs_test]
+    async fn test_dyngroup_admin_rule_terms(server: &QueryServer) {
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let ident = setup_admin(
+            &mut server_txn,
+            &[UUID_IDM_DYNGROUP_ADMINS, UUID_IDM_SERVICE_DESK],
+        );
+        // The `or` is a term too.
+        let rule = |terms: usize| {
+            let names: Vec<_> = (1..terms)
+                .map(|i| format!(r#"{{"eq":["name","nobody_{i}"]}}"#))
+                .collect();
+            format!(r#"{{"or":[{}]}}"#, names.join(","))
+        };
+
+        assert!(matches!(
+            create(
+                &mut server_txn,
+                &ident,
+                dyngroup("dyn_large", None, &rule(MAX_RULE_TERMS + 1)),
+            ),
+            Err(OperationError::InvalidAttribute(msg)) if msg.contains("at most")
+        ));
+        create(
+            &mut server_txn,
+            &ident,
+            dyngroup("dyn_large", None, &rule(MAX_RULE_TERMS)),
+        )
+        .expect("a rule at the limit was refused");
+    }
+
+    const LOOP: &str = "depend on its own membership";
+
+    fn is_loop_error(res: &Result<(), OperationError>) -> bool {
+        matches!(res, Err(OperationError::InvalidAttribute(msg)) if msg.contains(LOOP))
+    }
+
+    #[test]
+    fn test_self_dependent() {
+        let [a, b, c, group] = [(); 4].map(|()| Uuid::new_v4());
+        let node = |uuid: Uuid, memberof: &[Uuid], refers: &[Uuid], refers_direct: &[Uuid]| {
+            AdminDynGroup {
+                uuid,
+                display_id: uuid.to_string(),
+                memberof: memberof.iter().copied().collect(),
+                refers: refers.iter().copied().collect(),
+                refers_direct: refers_direct.iter().copied().collect(),
+            }
+        };
+        let check = |groups: &[AdminDynGroup], expected: &[Uuid]| {
+            assert_eq!(
+                self_dependent(groups),
+                expected.iter().copied().collect::<BTreeSet<_>>()
+            );
+        };
+        // Itself, with either attribute, or through the group it is in.
+        check(&[node(a, &[], &[a], &[])], &[a]);
+        check(&[node(a, &[], &[], &[a])], &[a]);
+        check(&[node(a, &[group], &[group], &[])], &[a]);
+        // The members of `a` are not direct members of `group`.
+        check(&[node(a, &[group], &[], &[group])], &[]);
+        // A chain is fine until it closes. `c` only depends on the loop.
+        check(&[node(a, &[], &[b], &[]), node(b, &[], &[], &[])], &[]);
+        check(
+            &[
+                node(a, &[], &[b], &[]),
+                node(b, &[], &[], &[a]),
+                node(c, &[], &[a], &[]),
+            ],
+            &[a, b],
+        );
+    }
+
+    /// Kubidm: a rule can't depend on the membership it produces.
+    #[qs_test]
+    async fn test_dyngroup_admin_self_dependent_rule(server: &QueryServer) {
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        setup_admin(
+            &mut server_txn,
+            &[UUID_IDM_DYNGROUP_ADMINS, UUID_IDM_PEOPLE_PII_READ],
+        );
+        server_txn
+            .internal_create(vec![
+                entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (Attribute::Class, EntryClass::Group.to_value()),
+                    (Attribute::Name, Value::new_iname("plain")),
+                    (Attribute::Uuid, Value::Uuid(GROUP_UUID))
+                ),
+                dyngroup(
+                    "dyn_plain",
+                    Some(DYNGROUP_UUID),
+                    r#"{"eq":["memberof","plain"]}"#,
+                ),
+            ])
+            .unwrap();
+        server_txn.commit().unwrap();
+
+        // By its own name, on create, and on change by name, UUID and in a negation.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let ident = identity(&mut server_txn);
+        let res = create(
+            &mut server_txn,
+            &ident,
+            dyngroup("dyn_self", None, r#"{"eq":["memberof","dyn_self"]}"#),
+        );
+        assert!(is_loop_error(&res), "{res:?}");
+        drop(server_txn);
+        for rule in [
+            r#"{"eq":["memberof","dyn_plain"]}"#.to_string(),
+            format!(r#"{{"eq":["memberof","{DYNGROUP_UUID}"]}}"#),
+            r#"{"and":[{"eq":["class","person"]},{"andnot":{"eq":["memberof","dyn_plain"]}}]}"#
+                .to_string(),
+        ] {
+            let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+            let res = modify(&mut server_txn, &ident, DYNGROUP_UUID, set_rule(&rule));
+            assert!(is_loop_error(&res), "{rule}: {res:?}");
+        }
+
+        // Through another dynamic group.
+        let second = uuid!("b5f4a9a6-2d8c-4cd7-9a50-0d9e9a1f7c05");
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        create(
+            &mut server_txn,
+            &ident,
+            dyngroup(
+                "dyn_second",
+                Some(second),
+                r#"{"eq":["memberof","dyn_plain"]}"#,
+            ),
+        )
+        .expect("a rule can depend on another dynamic group");
+        server_txn.commit().unwrap();
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let res = modify(
+            &mut server_txn,
+            &ident,
+            DYNGROUP_UUID,
+            set_rule(r#"{"eq":["memberof","dyn_second"]}"#),
+        );
+        assert!(is_loop_error(&res), "{res:?}");
+        drop(server_txn);
+
+        // By making it a member of the group that the rule refers to.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        server_txn
+            .internal_modify_uuid(
+                UUID_IDM_GROUP_ADMINS,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(ADMIN_UUID)),
+            )
+            .unwrap();
+        let ident = identity(&mut server_txn);
+        server_txn.commit().unwrap();
+        for member in [DYNGROUP_UUID, second] {
+            let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+            let res = modify(
+                &mut server_txn,
+                &ident,
+                GROUP_UUID,
+                ModifyList::new_append(Attribute::Member, Value::ReferN(member)),
+            );
+            assert!(is_loop_error(&res), "{member}: {res:?}");
+        }
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        modify(
+            &mut server_txn,
+            &ident,
+            GROUP_UUID,
+            ModifyList::new_append(Attribute::Member, Value::ReferN(PERSON_UUID)),
+        )
+        .expect("a person was refused");
+
+        // A stored rule of this kind keeps working, and blocks no other change.
+        server_txn
+            .internal_modify_uuid(
+                DYNGROUP_UUID,
+                &set_rule(
+                    r#"{"or":[{"eq":["memberof","dyn_plain"]},{"eq":["name","dyn_person"]}]}"#,
+                ),
+            )
+            .unwrap();
+        for uuid in [DYNGROUP_UUID, GROUP_UUID] {
+            modify(
+                &mut server_txn,
+                &ident,
+                uuid,
+                ModifyList::new_purge_and_set(Attribute::Description, Value::new_utf8s("kept")),
+            )
+            .expect("an unrelated change was refused");
+        }
+        let group = server_txn.internal_search_uuid(DYNGROUP_UUID).unwrap();
+        assert!(group.attribute_equality(Attribute::DynMember, &PartialValue::Refer(PERSON_UUID)));
     }
 
     #[qs_test]

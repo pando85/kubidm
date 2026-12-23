@@ -5,7 +5,11 @@ use std::{
 
 use kubidm_proto::internal::Filter as ProtoFilter;
 
-use crate::{filter::FilterInvalid, prelude::*, server::ServerPhase};
+use crate::{
+    filter::{FilterInvalid, FilterValidResolved},
+    prelude::*,
+    server::ServerPhase,
+};
 
 #[derive(Clone, Default)]
 pub struct DynGroupCache {
@@ -15,6 +19,37 @@ pub struct DynGroupCache {
 pub struct DynGroup;
 
 impl DynGroup {
+    /// Kubidm: check a rule against the current schema and make it ready to be matched.
+    fn resolve_rule(
+        qs: &mut QueryServerWriteTransaction,
+        ident_internal: &Identity,
+        rule: &Filter<FilterInvalid>,
+    ) -> Result<Filter<FilterValidResolved>, OperationError> {
+        rule.validate(qs.get_schema())
+            .map_err(OperationError::SchemaViolation)
+            .and_then(|f| f.resolve(ident_internal, None, qs.get_resolve_filter_cache()))
+    }
+
+    /// Kubidm: load the rule of a dynamic group. Fails if the rule can't be evaluated, for
+    /// example because it refers to an attribute that is no longer in the schema.
+    fn load_rule(
+        qs: &mut QueryServerWriteTransaction,
+        ident_internal: &Identity,
+        group: &EntrySealedCommitted,
+    ) -> Result<Filter<FilterInvalid>, OperationError> {
+        let scope_f: ProtoFilter = group
+            .get_ava_single_protofilter(Attribute::DynGroupFilter)
+            .cloned()
+            .ok_or_else(|| {
+                error!("Missing {}", Attribute::DynGroupFilter);
+                OperationError::InvalidEntryState
+            })?;
+
+        let scope_i = Filter::from_rw(ident_internal, &scope_f, qs)?;
+        Self::resolve_rule(qs, ident_internal, &scope_i)?;
+        Ok(scope_i)
+    }
+
     /// Determine if any dynamic groups changed as part of this operation.
     #[allow(clippy::too_many_arguments)]
     fn apply_dyngroup_change(
@@ -22,9 +57,11 @@ impl DynGroup {
         // The uuids that are affected by the dyngroup change. This is both addition
         // and removal of the uuids as members.
         affected_uuids: &mut BTreeSet<Uuid>,
-        // If we should error when a dyngroup we thought should be cached is in fact,
-        // not cached.
-        expect: bool,
+        // Kubidm: the dyn groups whose rule this operation wrote. A rule that can't be
+        // evaluated is refused for these. For any other group, a stored rule can't fail an
+        // operation that did not write it: the group is logged, left out of the cache, and
+        // keeps the members it has.
+        written: &BTreeSet<Uuid>,
         // The identity in use.
         ident_internal: &Identity,
         // The dyn group cache
@@ -61,23 +98,28 @@ impl DynGroup {
         // Go through them all and update the groups.
         for (ref pre, ref mut nd_group) in work_set.iter_mut() {
             trace!(dyngroup_id = %nd_group.get_display_id());
-            // Load the dyngroups filter
-            let scope_f: ProtoFilter = nd_group
-                .get_ava_single_protofilter(Attribute::DynGroupFilter)
-                .cloned()
-                .ok_or_else(|| {
-                    error!("Missing {}", Attribute::DynGroupFilter);
-                    OperationError::InvalidEntryState
-                })?;
+            let uuid = pre.get_uuid();
 
-            let scope_i = Filter::from_rw(ident_internal, &scope_f, qs).map_err(|e| {
-                error!("{} validation failed {:?}", Attribute::DynGroupFilter, e);
-                e
-            })?;
+            // Load the dyngroups filter
+            let scope_i = match Self::load_rule(qs, ident_internal, pre) {
+                Ok(scope_i) => scope_i,
+                Err(err) if written.contains(&uuid) => {
+                    error!(?err, "{} validation failed", Attribute::DynGroupFilter);
+                    return Err(err);
+                }
+                Err(err) => {
+                    error!(
+                        ?err,
+                        dyngroup_id = %pre.get_display_id(),
+                        "The rule of a dynamic group can't be evaluated. Its members are left as they are until the rule is corrected."
+                    );
+                    dyn_groups.insts.remove(&uuid);
+                    continue;
+                }
+            };
 
             trace!(dyngroup_filter = ?scope_i);
 
-            let uuid = pre.get_uuid();
             // Add our uuid as affected.
             affected_uuids.insert(uuid);
 
@@ -89,7 +131,13 @@ impl DynGroup {
 
             trace!(entries_len = %entries.len());
 
-            let members = ValueSetReferN::from_iter(entries.iter().map(|e| e.get_uuid()));
+            // Kubidm: a group is never a member of itself through its own rule.
+            let members = ValueSetReferN::from_iter(
+                entries
+                    .iter()
+                    .map(|e| e.get_uuid())
+                    .filter(|member| *member != uuid),
+            );
             trace!(?members);
 
             if let Some(uuid_iter) = members.as_ref().and_then(|a| a.as_ref_uuid_iter()) {
@@ -111,10 +159,10 @@ impl DynGroup {
 
             // Insert it to the dyngroup cache with the parsed filter for
             // fast matching in other paths.
-            if dyn_groups.insts.insert(uuid, scope_i).is_none() == expect {
-                error!("{} cache uuid conflict {}", Attribute::DynGroup, uuid);
-                return Err(OperationError::InvalidState);
-            }
+            //
+            // Kubidm: the group may be missing from the cache here even though it is not new,
+            // when its previous rule could not be evaluated.
+            dyn_groups.insts.insert(uuid, scope_i);
         }
 
         if !work_set.is_empty() {
@@ -139,21 +187,35 @@ impl DynGroup {
 
         let mut reload_groups = BTreeMap::default();
 
+        // Kubidm: a local change of the schema may not break a rule that works. In any other
+        // case (start up, migrations, replication) a stored rule that can't be evaluated is
+        // logged and skipped, because it must not stop the server.
+        let refuse_broken = qs.get_phase() >= ServerPhase::Running && !qs.is_replication_apply();
+
         for nd_group in entries.into_iter() {
-            let scope_f: ProtoFilter = nd_group
-                .get_ava_single_protofilter(Attribute::DynGroupFilter)
-                .cloned()
-                .ok_or_else(|| {
-                    error!("Missing {}", Attribute::DynGroupFilter);
-                    OperationError::InvalidEntryState
-                })?;
-
-            let scope_i = Filter::from_rw(&ident_internal, &scope_f, qs).map_err(|e| {
-                error!("dyngroup_filter validation failed {:?}", e);
-                e
-            })?;
-
             let uuid = nd_group.get_uuid();
+
+            let worked = qs.get_dyngroup_cache().insts.contains_key(&uuid);
+
+            let scope_i = match Self::load_rule(qs, &ident_internal, &nd_group) {
+                Ok(scope_i) => scope_i,
+                Err(err) if refuse_broken && worked => {
+                    error!(
+                        ?err,
+                        dyngroup_id = %nd_group.get_display_id(),
+                        "The schema change breaks the rule of a dynamic group"
+                    );
+                    return Err(err);
+                }
+                Err(err) => {
+                    error!(
+                        ?err,
+                        dyngroup_id = %nd_group.get_display_id(),
+                        "The rule of a dynamic group can't be evaluated. Its members are left as they are until the rule is corrected."
+                    );
+                    continue;
+                }
+            };
 
             if reload_groups.insert(uuid, scope_i).is_some() {
                 error!("dyngroup cache uuid conflict {}", uuid);
@@ -204,10 +266,15 @@ impl DynGroup {
         // Apply existing dyn_groups to entries.
         trace!(?dyn_groups.insts);
         for (dg_uuid, dg_filter) in dyn_groups.insts.iter() {
-            let dg_filter_valid = dg_filter
-                .validate(qs.get_schema())
-                .map_err(OperationError::SchemaViolation)
-                .and_then(|f| f.resolve(&ident_internal, None, qs.get_resolve_filter_cache()))?;
+            // Kubidm: rules are checked when they are cached, so this only fails when the
+            // schema changed since, in this transaction. The reload that follows reports it.
+            let dg_filter_valid = match Self::resolve_rule(qs, &ident_internal, dg_filter) {
+                Ok(dg_filter_valid) => dg_filter_valid,
+                Err(err) => {
+                    warn!(?err, %dg_uuid, "skipping a dynamic group rule that can't be evaluated");
+                    continue;
+                }
+            };
 
             // Did any of our modified entries match our dyn group filter?
             let matches: Vec<_> = entries
@@ -271,10 +338,15 @@ impl DynGroup {
 
         if !n_dyn_groups.is_empty() {
             trace!("considering new dyngroups");
+            let written = if qs.is_replication_apply() {
+                BTreeSet::new()
+            } else {
+                n_dyn_groups.iter().map(|e| e.get_uuid()).collect()
+            };
             Self::apply_dyngroup_change(
                 qs,
                 &mut affected_uuids,
-                false,
+                &written,
                 &ident_internal,
                 dyn_groups,
                 n_dyn_groups.as_slice(),
@@ -328,10 +400,23 @@ impl DynGroup {
         // changed in this op.
 
         if !n_dyn_groups.is_empty() {
+            let written = if qs.is_replication_apply() {
+                BTreeSet::new()
+            } else {
+                pre_cand
+                    .iter()
+                    .zip(cand.iter())
+                    .filter(|(pre, post)| {
+                        pre.get_ava_single_protofilter(Attribute::DynGroupFilter)
+                            != post.get_ava_single_protofilter(Attribute::DynGroupFilter)
+                    })
+                    .map(|(_, post)| post.get_uuid())
+                    .collect()
+            };
             Self::apply_dyngroup_change(
                 qs,
                 &mut affected_uuids,
-                true,
+                &written,
                 &ident_internal,
                 dyn_groups,
                 n_dyn_groups.as_slice(),
@@ -343,10 +428,15 @@ impl DynGroup {
         trace!(?force_cand_updates, ?dyn_groups.insts);
 
         for (dg_uuid, dg_filter) in dyn_groups.insts.iter() {
-            let dg_filter_valid = dg_filter
-                .validate(qs.get_schema())
-                .map_err(OperationError::SchemaViolation)
-                .and_then(|f| f.resolve(&ident_internal, None, qs.get_resolve_filter_cache()))?;
+            // Kubidm: rules are checked when they are cached, so this only fails when the
+            // schema changed since, in this transaction. The reload that follows reports it.
+            let dg_filter_valid = match Self::resolve_rule(qs, &ident_internal, dg_filter) {
+                Ok(dg_filter_valid) => dg_filter_valid,
+                Err(err) => {
+                    warn!(?err, %dg_uuid, "skipping a dynamic group rule that can't be evaluated");
+                    continue;
+                }
+            };
 
             let matches: Vec<_> = pre_entries
                 .iter()
@@ -435,6 +525,7 @@ mod tests {
     use kubidm_proto::internal::Filter as ProtoFilter;
 
     use crate::prelude::*;
+    use crate::schema::SchemaTransaction;
 
     const UUID_TEST_GROUP: Uuid = uuid::uuid!("7bfd9931-06c2-4608-8a46-78719bb746fe");
 
@@ -1048,5 +1139,180 @@ mod tests {
                 assert!(d_group.get_ava_set(Attribute::MemberOf).is_none());
             }
         );
+    }
+
+    const UUID_RULE_GROUP: Uuid = uuid::uuid!("7bfd9931-06c2-4608-8a46-78719bb746f0");
+    const UUID_RULE_PERSON: Uuid = uuid::uuid!("7bfd9931-06c2-4608-8a46-78719bb746f1");
+    const UUID_RULE_ATTR: Uuid = uuid::uuid!("7bfd9931-06c2-4608-8a46-78719bb746f2");
+
+    fn rule_person(name: &str, uuid: Uuid) -> EntryInitNew {
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Person.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (Attribute::Name, Value::new_iname(name)),
+            (Attribute::Uuid, Value::Uuid(uuid)),
+            (Attribute::DisplayName, Value::new_utf8s(name))
+        )
+    }
+
+    fn rule_members(server_txn: &mut QueryServerWriteTransaction) -> Vec<Uuid> {
+        server_txn
+            .internal_search_uuid(UUID_RULE_GROUP)
+            .expect("group missing")
+            .get_ava_refer(Attribute::DynMember)
+            .map(|members| members.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    fn write_rule(
+        server_txn: &mut QueryServerWriteTransaction,
+        rule: ProtoFilter,
+    ) -> Result<(), OperationError> {
+        server_txn.internal_modify_uuid(
+            UUID_RULE_GROUP,
+            &ModifyList::new_purge_and_set(Attribute::DynGroupFilter, Value::JsonFilt(rule)),
+        )
+    }
+
+    /// Kubidm: a stored rule that can no longer be evaluated does not block other writes,
+    /// and its group keeps its members. Such a rule can't be written, and a local schema
+    /// change can't break a rule that works.
+    #[qs_test]
+    async fn test_dyngroup_broken_rule_does_not_block_writes(server: &QueryServer) {
+        let test_attr = || Attribute::TestAttr.to_string();
+        let by_name = |name: &str| ProtoFilter::Eq(Attribute::Name.to_string(), name.to_string());
+
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        // The schema only lives in memory: attribute entries in the database are not loaded.
+        // This attribute lasts until the next schema reload, like one that an older version
+        // had and this one does not.
+        let attributes: Vec<_> = server_txn
+            .schema
+            .get_attributes()
+            .values()
+            .cloned()
+            .chain(std::iter::once(SchemaAttribute {
+                name: Attribute::TestAttr,
+                uuid: UUID_RULE_ATTR,
+                description: "Test Attribute".to_string(),
+                syntax: SyntaxType::Utf8String,
+                ..Default::default()
+            }))
+            .collect();
+        server_txn
+            .schema
+            .update_attributes(attributes.into_iter())
+            .expect("attribute");
+        server_txn.commit().expect("commit");
+
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        server_txn
+            .internal_create(vec![
+                rule_person("rule_person", UUID_RULE_PERSON),
+                entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (Attribute::Class, EntryClass::Group.to_value()),
+                    (Attribute::Class, EntryClass::DynGroup.to_value()),
+                    (Attribute::Name, Value::new_iname("rule_group")),
+                    (Attribute::Uuid, Value::Uuid(UUID_RULE_GROUP)),
+                    (
+                        Attribute::DynGroupFilter,
+                        Value::JsonFilt(ProtoFilter::Or(vec![
+                            by_name("rule_person"),
+                            ProtoFilter::Pres(test_attr()),
+                        ]))
+                    )
+                ),
+            ])
+            .expect("group");
+        assert_eq!(rule_members(&mut server_txn), vec![UUID_RULE_PERSON]);
+        server_txn.commit().expect("commit");
+
+        // Locally, a schema change can't remove an attribute that a rule needs.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        assert!(matches!(
+            server_txn.reload_schema(),
+            Err(OperationError::SchemaViolation(SchemaError::InvalidAttribute(attr)))
+                if attr == test_attr()
+        ));
+        drop(server_txn);
+
+        // A replica can still receive that state.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        server_txn.replication_apply = true;
+        server_txn
+            .reload_schema()
+            .expect("a broken rule was not skipped");
+        assert!(!server_txn
+            .schema
+            .get_attributes()
+            .contains_key(&Attribute::TestAttr));
+        server_txn.commit().expect("commit");
+
+        // Creating and changing other entries works, and so does changing the group.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let other = Uuid::new_v4();
+        server_txn
+            .internal_create(vec![rule_person("rule_other", other)])
+            .expect("create");
+        for (uuid, attr) in [
+            (other, Attribute::DisplayName),
+            (UUID_RULE_GROUP, Attribute::Description),
+        ] {
+            server_txn
+                .internal_modify_uuid(
+                    uuid,
+                    &ModifyList::new_purge_and_set(attr, Value::new_utf8s("changed")),
+                )
+                .expect("modify");
+        }
+        assert_eq!(rule_members(&mut server_txn), vec![UUID_RULE_PERSON]);
+        server_txn.commit().expect("commit");
+
+        // A rule that can't be evaluated is refused when it is written.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        assert!(write_rule(
+            &mut server_txn,
+            ProtoFilter::Eq(test_attr(), "value".to_string())
+        )
+        .is_err());
+        drop(server_txn);
+
+        // Correcting the rule brings the group back.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        write_rule(&mut server_txn, by_name("rule_other")).expect("corrected rule");
+        assert_eq!(rule_members(&mut server_txn), vec![other]);
+        let third = Uuid::new_v4();
+        write_rule(&mut server_txn, by_name("rule_third")).expect("rule");
+        server_txn
+            .internal_create(vec![rule_person("rule_third", third)])
+            .expect("create");
+        assert_eq!(rule_members(&mut server_txn), vec![third]);
+        server_txn.commit().expect("commit");
+    }
+
+    /// Kubidm: a rule that matches its own group does not make it a member of itself.
+    #[qs_test]
+    async fn test_dyngroup_never_its_own_member(server: &QueryServer) {
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        server_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Class, EntryClass::DynGroup.to_value()),
+                (Attribute::Name, Value::new_iname("rule_group")),
+                (Attribute::Uuid, Value::Uuid(UUID_RULE_GROUP)),
+                (
+                    Attribute::DynGroupFilter,
+                    Value::JsonFilt(ProtoFilter::Eq(
+                        Attribute::Name.to_string(),
+                        "rule_group".to_string()
+                    ))
+                )
+            )])
+            .expect("group");
+        assert!(rule_members(&mut server_txn).is_empty());
+        server_txn.commit().expect("commit");
     }
 }

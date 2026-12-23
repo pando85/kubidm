@@ -33,7 +33,11 @@ kubidm system approval policy delete high_priv_grants
   principle. High privilege accounts are protected from those admins.
 - `--pattern` is `any_one` (one slot), `majority` (more than half of the slots) or `all`.
 - After the escalation timeout, backup approvers may fill slots that are still open.
-- `--timeout` is the number of seconds before a request expires.
+- `--timeout` is the number of seconds before a request expires, from 1 to 31622400 (366 days). Older versions accepted
+  0, which meant never: requests under such a policy now expire after 30 days, including those filed before the upgrade.
+  To choose another time, create the policy again.
+- A requester can have at most 100 undecided requests at a time. Further ones are refused (HTTP 400) until some are
+  decided, cancelled or expired.
 - The parties of a request never count as approvers of it, whatever slot or group they would fill it through, including
   as a backup approver after the escalation timeout. The parties are the requester and, for a
   `group_membership_high_privilege` request, the member it adds and, when that member is a group, the nested members it
