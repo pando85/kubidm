@@ -86,6 +86,19 @@ export async function settled(page, wanted = /^(talking|waiting|resting|off)$/) 
     }
 }
 
+/** Turns the wheel, until the page is still and the crab has gone if something came to where it is. */
+export async function scroll(page, by) {
+    await page.mouse.wheel(0, by);
+    await page.waitForTimeout(500);
+    await page.evaluate(async () => {
+        for (let still = 0, last = scrollY; still < 10; last = scrollY) {
+            await new Promise(requestAnimationFrame);
+            still = scrollY === last ? still + 1 : 0;
+        }
+    });
+    await settled(page);
+}
+
 /** The same page with another message, as if the server had sent it. `undefined` takes something away. */
 export async function say(page, change) {
     await page.evaluate((changes) => {
@@ -151,9 +164,9 @@ function measure() {
     }
     const ours = ".crab-mate, .crab-rest, .visually-hidden";
     const isSheet = Boolean(one?.classList.contains("is-sheet"));
-    // On a wide screen the other fields stay free too.
+    // On a wide screen the other fields stay free too. A phone has no room for that.
     const fields = "main :is(input:not([type=checkbox], [type=radio], [type=hidden]), textarea, select)";
-    for (const element of isSheet ? [] : document.querySelectorAll(fields)) {
+    for (const element of innerWidth <= 640 ? [] : document.querySelectorAll(fields)) {
         if (isShown(element)) keep.push({ name: element.id, ...plain(element) });
     }
     // All that can be read or used on the page.

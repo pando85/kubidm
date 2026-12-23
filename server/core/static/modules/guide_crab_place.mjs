@@ -378,9 +378,11 @@ export class Place {
         if (!must && this.judge()({ crab: sheet }) === Infinity) return false;
         const target = this.target && box(this.target);
         const feet = top - stand.offsetHeight;
-        // Somebody asked for it: the thing stays in view above the sheet.
-        if (must && target && target.bottom + 14 > feet && target.top < sheet.bottom && target.top > 0) {
-            scrollBy({ top: Math.min(target.top - 8, target.bottom + 14 - feet), behavior: "instant" });
+        // Somebody asked for it: the thing and the main buttons stay in view above the sheet.
+        if (must && side !== "stay") {
+            const under = this.untouchable().filter((r) => r.top < floor);
+            const top = Math.max(0, ...under.map((r) => r.bottom + 14 - feet));
+            scrollBy({ top: Math.min(top, target ? Math.max(0, target.top - 8) : top), behavior: "instant" });
         }
         const all = this.everything();
         const free = () => {

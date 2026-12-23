@@ -12,6 +12,7 @@ import {
     rest,
     rules,
     say,
+    scroll,
     settled,
     visitor,
 } from "./crab_steps.mjs";
@@ -289,8 +290,7 @@ test("Never while somebody types, and after a success", async ({ page, request, 
     await rules(page, "not saved yet");
     // The bar stays where it is, and the page moves under the bubble on it.
     for (let at = 0; at < 8; at += 1) {
-        await page.mouse.wheel(0, at < 4 ? -160 : 160);
-        await page.waitForTimeout(500);
+        await scroll(page, at < 4 ? -160 : 160);
         await rules(page, `scrolled, ${at}`);
     }
     await page.getByRole("button", { name: "Save changes" }).click();
