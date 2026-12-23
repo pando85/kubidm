@@ -88,6 +88,10 @@ moments! {
     CodeNeeded "code-needed" "protect"
         "A password alone isn't enough here"
         "Somebody could guess or steal it. Add an app on your phone that shows a short code. You then need both to sign in, so the password alone doesn't let anyone in."
+    /// Only a password is possible, because no device for passkeys is approved.
+    PasswordNeeded "password-needed" "guide"
+        "This account needs a password"
+        "Your organisation hasn't approved any device for passkeys yet, so you sign in with a password. Set one below. If the page then asks for an authenticator app, add that too."
     /// There are changes, and they can be saved.
     Unsaved "unsaved" "guide"
         "Almost done"
@@ -175,6 +179,7 @@ impl Moment {
                 | Moment::PasskeyNeeded
                 | Moment::GeneratedPassword
                 | Moment::CodeNeeded
+                | Moment::PasswordNeeded
                 | Moment::AddPasskey
                 | Moment::AddApprovedPasskey
                 | Moment::NewPassword

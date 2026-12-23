@@ -90,13 +90,17 @@ impl Editor {
             let band = match needed {
                 Needed::Support => band.text("Your credentials ").strong("cannot be saved"),
                 // A passkey beside a password without codes would not be enough.
-                Needed::Passkey if self.lacks_only_codes() => band
+                Needed::Passkey | Needed::Password if self.lacks_only_codes() => band
                     .text("Add an ")
                     .strong("authenticator app")
                     .text(" before you save"),
                 Needed::Passkey => band
                     .text("Add a ")
                     .strong("passkey")
+                    .text(" before you save"),
+                Needed::Password => band
+                    .text("Set a ")
+                    .strong("password")
                     .text(" before you save"),
                 Needed::Any => band.text("Add ").strong("a way to sign in"),
             };
@@ -167,11 +171,20 @@ impl Editor {
             warnings,
             ..
         } = &self.status;
-        if warnings.iter().any(is_conflict) {
+        if warnings.contains(&CURegWarning::Unsatisfiable) {
             return Some(Needed::Support);
         }
         if *can_commit {
             return None;
+        }
+        if self.no_device_is_approved() {
+            return Some(
+                if matches!(self.status.primary_state, CUCredState::Modifiable) {
+                    Needed::Password
+                } else {
+                    Needed::Support
+                },
+            );
         }
         let password_possible = matches!(self.status.primary_state, CUCredState::Modifiable)
             && !warnings.contains(&CURegWarning::MfaRequired);
@@ -180,6 +193,14 @@ impl Editor {
         } else {
             Needed::Passkey
         })
+    }
+
+    /// Only approved devices may hold a passkey, and the list of them is empty. Nobody can add a
+    /// passkey then. The server still saves everything else, if there is another way to sign in.
+    fn no_device_is_approved(&self) -> bool {
+        self.status
+            .warnings
+            .contains(&CURegWarning::WebauthnAttestationUnsatisfiable)
     }
 
     /// What to do before the changes can be saved.
@@ -199,13 +220,20 @@ impl Editor {
                     _ => "Add an authenticator app, or delete the password and add a passkey.",
                 }
             }
+            Needed::Password => match self.status.primary.as_ref().map(|cred| &cred.type_) {
+                Some(CredentialDetailType::GeneratedPassword) => {
+                    "Delete the generated password, then set a password and add an authenticator app."
+                }
+                Some(_) => "Add an authenticator app.",
+                None => "Set a password.",
+            },
             Needed::Passkey => "Add a passkey.",
             Needed::Any => "Add a passkey, or a password.",
         })
     }
 
     fn is_conflict(&self) -> bool {
-        self.status.warnings.iter().any(is_conflict)
+        matches!(self.needed(), Some(Needed::Support))
     }
 
     fn passkey_unverified(&self) -> bool {
@@ -275,7 +303,10 @@ impl Editor {
             Some(Needed::Support) => Moment::RulesConflict,
             _ if self.passkey_unverified() => Moment::PasskeyUnchecked,
             Some(Needed::Any) => Moment::NothingYet,
-            Some(Needed::Passkey) if self.lacks_only_codes() => Moment::CodeNeeded,
+            Some(Needed::Passkey | Needed::Password) if self.lacks_only_codes() => {
+                Moment::CodeNeeded
+            }
+            Some(Needed::Password) => Moment::PasswordNeeded,
             Some(Needed::Passkey) if has_generated_password => Moment::GeneratedPassword,
             Some(Needed::Passkey) => Moment::PasskeyNeeded,
             None if status.has_pending_changes => Moment::Unsaved,
@@ -301,14 +332,9 @@ enum Needed {
     /// No credential is allowed, or can be: only an administrator can help.
     Support,
     Passkey,
+    /// A passkey would do too, but nobody can add one.
+    Password,
     Any,
-}
-
-fn is_conflict(warning: &CURegWarning) -> bool {
-    matches!(
-        warning,
-        CURegWarning::Unsatisfiable | CURegWarning::WebauthnAttestationUnsatisfiable
-    )
 }
 
 /// The credentials page of someone who is signed in.
@@ -711,6 +737,60 @@ mod tests {
             });
             assert!(html.contains("<b>You cannot save yet.</b>"), "{warning:?}");
             assert!(html.contains(r#"aria-describedby="unsaved-text" disabled>Save changes"#));
+        }
+    }
+
+    /// The server saves whatever else is changed, as long as there is a way to sign in: see
+    /// `CredentialUpdateSession::can_commit`.
+    #[test]
+    fn no_approved_device_only_rules_out_passkeys() {
+        let nothing = CUStatus {
+            warnings: vec![CURegWarning::WebauthnAttestationUnsatisfiable],
+            passkeys_state: CUCredState::PolicyDeny,
+            attested_passkeys_state: CUCredState::Modifiable,
+            ..status()
+        };
+        // The account has a password, and the rules allow that.
+        let with_password = CUStatus {
+            primary: primary(CredentialDetailType::Password),
+            has_pending_changes: true,
+            sshkeys_have_pending_changes: true,
+            ..nothing.clone()
+        };
+        let html = page(with_password.clone());
+        assert!(!html.contains("You cannot save"), "{html}");
+        assert!(!html.contains(" disabled"));
+        assert!(html.contains("Your organisation has not approved any devices yet"));
+        // It would fail.
+        assert!(!html.contains(r#"value="Attested""#));
+        assert_eq!(sentence(with_password), "Your changes are not saved yet");
+
+        // It has nothing, and only an administrator can help if a password is not allowed.
+        for (primary_state, what, moment) in [
+            (
+                CUCredState::Modifiable,
+                "Set a password.",
+                Moment::PasswordNeeded,
+            ),
+            (
+                CUCredState::PolicyDeny,
+                "Contact support.",
+                Moment::RulesConflict,
+            ),
+        ] {
+            let status = CUStatus {
+                can_commit: false,
+                warnings: vec![
+                    CURegWarning::WebauthnAttestationUnsatisfiable,
+                    CURegWarning::NoValidCredentials,
+                ],
+                primary_state,
+                ..nothing.clone()
+            };
+            let html = page(status.clone());
+            assert!(html.contains(what), "{html}");
+            assert!(!html.contains("Add a passkey"));
+            assert_eq!(Editor::new(status).moment(false), Some(moment));
         }
     }
 
