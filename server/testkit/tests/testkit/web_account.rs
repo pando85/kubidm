@@ -552,6 +552,8 @@ async fn test_web_profile(rsclient: &KubidmClient) {
     let page = locked.get("/ui/profile").await;
     page.assert_has("Colleagues and apps see you as <b>profile_user</b>");
     page.assert_has("Unlock to edit");
+    // Without it the browser doesn't say which page to come back to.
+    page.assert_has(r#"href="/ui/unlock" referrerpolicy="same-origin""#);
     // How long is up to the administrator.
     page.assert_has("After a while it locks again.");
     page.assert_has(r#"one@example.com <span class="k-muted">(primary)</span>"#);

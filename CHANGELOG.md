@@ -43,6 +43,7 @@ extension level from 7 to 8, after which 1.13.0-rc.2 refuses the database: going
 
 - Web UI: when only approved devices may hold a passkey and none is approved yet, the credentials page no longer says
   that nothing can be saved. A password can still be used if the rules allow one
+- Web UI: "Unlock to edit" and "Unlock to save" lead back to the profile, not to the apps
 
 ### Security
 
