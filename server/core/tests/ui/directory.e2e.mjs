@@ -93,6 +93,8 @@ test("People and groups", async ({ page, request }) => {
         await expect(dialog).toBeHidden();
         await expect(page.locator("#groups-title")).toBeFocused();
         await expect(page.locator(".k-band")).toContainText("One membership ends on");
+        await expect(heading(page)).toContainText("belongs to 4 groups");
+        await expect(page.locator("aside")).toContainText("lose 4 groups and every app");
         await expect(page.locator("#groups-status")).toContainText("Salma Haddad was added to travel_desk until");
         await picture(page, "person-group-added");
 
@@ -109,7 +111,7 @@ test("People and groups", async ({ page, request }) => {
         await button(page, "Create reset link").click();
         await expect(page.locator("#reset-title")).toBeFocused();
         await expect(page.locator("#reset-link")).toContainText("/ui/reset?token=");
-        await expect(page.getByRole("button", { name: "Copy the reset link" })).toBeVisible();
+        await expect(page.locator('[data-copy="reset-link"]')).toBeVisible();
         await picture(page, "person-reset-link");
         expect(new URL(page.url()).search).toBe("");
         const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));

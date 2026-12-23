@@ -163,7 +163,7 @@ with them.
 | 7: people and groups                                                                                         | search, paging, previous and next         | ✅     | [#728](https://github.com/pando85/kubidm/pull/728) |
 | 8: access requests, under "Decisions"                                                                        | UI routes on the existing API             | 🔄     | [#730](https://github.com/pando85/kubidm/pull/730) |
 | 9: access reviews, under "Decisions"                                                                         | UI routes; one save for several decisions | 🔄     |                                                    |
-| 10: people and groups: end dates of memberships, reset link, "Add to a group" from a person                  | what the reader may do; ends of members   | 🔄     |                                                    |
+| 10: people and groups: end dates of memberships, reset link, "Add to a group" from a person                  | what the reader may do; ends of members   | 🔄     | [#736](https://github.com/pando85/kubidm/pull/736) |
 
 ### U1: branding and customization
 

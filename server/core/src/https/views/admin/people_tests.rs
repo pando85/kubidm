@@ -194,6 +194,10 @@ fn names_are_escaped() {
     }
     .render()
     .expect("render");
+    // The words about deleting the person count the groups too.
+    let loses = "<span data-loses>1 group and every app</span>";
+    assert_eq!(whole.matches(loses).count(), 2);
+    assert!(changed.contains("innerHTML:[data-loses]\">1 group and every app</div>"));
     for html in [whole, changed, link] {
         assert!(!html.contains("<script>alert"), "{html}");
         assert!(html.contains("&#60;script&#62;alert(1)"), "{html}");

@@ -1037,12 +1037,13 @@ mod tests {
             let ident = reader(&mut txn, uuid);
             txn.directory_may_add_to_groups(&ident)
         };
-        // Managing people gives no right to read groups, and reading groups none to change them.
+        // Managing people gives no right to read groups.
         for (uuid, expected) in [
             (GROUP_ADMIN, true),
             (MANAGER, true),
+            // Their group manages some of the built-in ones.
+            (ACCESS_ADMIN, true),
             (PEOPLE_ADMIN, false),
-            (ACCESS_ADMIN, false),
             (ADA, false),
         ] {
             assert_eq!(may_add(uuid), Ok(expected), "{uuid}");

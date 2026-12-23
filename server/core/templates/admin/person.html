@@ -72,7 +72,7 @@
 				<p class="k-small k-muted mt-1 mb-0">Change or delete this person where they come from. The next sync brings it here.</p>
 				(% else %)
 				<h2>Delete (( name ))</h2>
-				<p class="k-small k-muted mt-1">They are signed out and lose (( page.loses() )). An administrator can restore them from the recycle bin.</p>
+				<p class="k-small k-muted mt-1">They are signed out and lose <span data-loses>(( page.loses() ))</span>. An administrator can restore them from the recycle bin.</p>
 				<button type="button" class="btn btn-secondary text-danger btn-sm" data-bs-toggle="modal" data-bs-target="#deleteModal">Delete person</button>
 				(% endif %)
 			</section>
@@ -111,7 +111,7 @@
 			<form class="modal-content" hx-post="/ui/api/admin/person/(( person.row.uuid ))/remove" hx-target="#delete-refusal" hx-sync="this:drop">
 				<div class="modal-header"><h2 id="delete-title">Delete (( name ))?</h2></div>
 				<div class="modal-body">
-					<p class="mb-0" id="delete-text">They are signed out everywhere and lose (( page.loses() )). An administrator can restore the account from the recycle bin for 7 days.</p>
+					<p class="mb-0" id="delete-text">They are signed out everywhere and lose <span data-loses>(( page.loses() ))</span>. An administrator can restore the account from the recycle bin for 7 days.</p>
 					<div id="delete-refusal" class="k-refusal" role="alert"></div>
 				</div>
 				<div class="modal-footer">
