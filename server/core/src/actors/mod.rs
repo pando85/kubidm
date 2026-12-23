@@ -49,6 +49,7 @@ pub(crate) mod directory;
 pub mod internal;
 pub mod models;
 pub mod read_action;
+pub(crate) mod ui_guide;
 pub mod v1_read;
 pub mod v1_scim;
 pub mod v1_write;

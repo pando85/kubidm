@@ -84,6 +84,8 @@ pub mod scim;
 pub mod scim_provisioning;
 // Kubidm: administration of time-bounded group memberships.
 pub mod time_bounded;
+// Kubidm: whether a person wants the guide of the web interface.
+pub mod ui_guide;
 pub(crate) mod utils;
 
 const RESOLVE_FILTER_CACHE_MAX: usize = 256;

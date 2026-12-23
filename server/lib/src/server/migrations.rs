@@ -402,6 +402,8 @@ impl QueryServerWriteTransaction<'_> {
                 KUBIDM_EXTENSION_LEVEL_5 => self.kubidm_migrate_extension_level_5()?,
                 KUBIDM_EXTENSION_LEVEL_6 => self.kubidm_migrate_extension_level_6()?,
                 KUBIDM_EXTENSION_LEVEL_7 => self.kubidm_migrate_extension_level_7()?,
+                // Only schema, which is in memory.
+                KUBIDM_EXTENSION_LEVEL_8 => {}
                 _ => {
                     error!(
                         level,
@@ -1187,6 +1189,7 @@ impl QueryServerWriteTransaction<'_> {
         // overrides win.
         all_attrs.extend(crate::schema::kubidm_schema_attributes());
         all_classes.extend(crate::schema::kubidm_schema_classes());
+        crate::schema::kubidm_extend_upstream_classes(&mut all_classes);
 
         self.schema.extend_in_memory(all_attrs, all_classes)
     }
@@ -1326,6 +1329,7 @@ impl QueryServerWriteTransaction<'_> {
         // overrides win.
         all_attrs.extend(crate::schema::kubidm_schema_attributes());
         all_classes.extend(crate::schema::kubidm_schema_classes());
+        crate::schema::kubidm_extend_upstream_classes(&mut all_classes);
 
         self.schema.extend_in_memory(all_attrs, all_classes)
     }
@@ -1543,6 +1547,7 @@ impl QueryServerWriteTransaction<'_> {
         // overrides win.
         all_attrs.extend(crate::schema::kubidm_schema_attributes());
         all_classes.extend(crate::schema::kubidm_schema_classes());
+        crate::schema::kubidm_extend_upstream_classes(&mut all_classes);
 
         self.schema.extend_in_memory(all_attrs, all_classes)
     }

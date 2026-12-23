@@ -303,6 +303,8 @@ pub const ATTR_SCIM_TARGET_RECONCILE_REQUEST: &str = "scim_target_reconcile_requ
 pub const ATTR_SCIM_TARGET_LAST_SUCCESS: &str = "scim_target_last_success";
 pub const ATTR_SCIM_TARGET_LAST_ERROR: &str = "scim_target_last_error";
 pub const ATTR_SCIM_TARGET_PENDING: &str = "scim_target_pending";
+/// Kubidm: a person does not want the guide of the web interface.
+pub const ATTR_UI_GUIDE_HIDDEN: &str = "ui_guide_hidden";
 /// Kubidm: the seconds between full reconciles of an outbound SCIM target that does not
 /// set `scim_target_reconcile_interval`.
 pub const SCIM_TARGET_DEFAULT_RECONCILE_INTERVAL_SECS: u32 = 3600;

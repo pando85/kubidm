@@ -586,6 +586,9 @@ pub const UUID_SCHEMA_ATTR_APPROVAL_GRANT_ENDED: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b55004b");
 pub const UUID_SCHEMA_ATTR_APPROVAL_POLICY_TARGET: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b55004d");
+// Kubidm: the choice of a person not to see the guide of the web interface (`server::ui_guide`,
+// extension level 8).
+pub const UUID_SCHEMA_ATTR_UI_GUIDE_HIDDEN: Uuid = uuid!("00000000-0000-0000-0000-ffff4b55004e");
 // Per-OAuth2-client sign-in policies (`idm::signin_policy`).
 pub const UUID_SCHEMA_ATTR_SIGN_IN_POLICY_CLIENT: Uuid =
     uuid!("00000000-0000-0000-0000-ffff4b550040");
