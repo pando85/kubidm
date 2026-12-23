@@ -7,74 +7,79 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
-## [Unreleased]
+## [v1.13.0-rc.2] - 2026-12-23
 
-Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+Second Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.2` (and `kubidm-tools`, `radius`). Stable 1.13.0 follows once the rc has soaked and
+upstream Kanidm finalises its 1.13 storage series.
+
+**Upgrading from 1.13.0-rc.1:** back up first, and upgrade all replicas together. The first start raises the Kubidm
+extension level from 5 to 7, after which 1.13.0-rc.1 refuses the database: going back means restoring the backup. The
+[release notes](RELEASE_NOTES.md) list what to check before. To migrate from Kanidm 1.12, see
+[Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
 
 **Behaviour changes operators must know:**
 
+- Approvals: **file open requests again after the upgrade**. Those from before it can't be decided or executed
+  (`AP0004ApprovalRequestOutdated`), only read and cancelled
+- Approvals: an approver must be independent of the parties of a request. The parties are the requester and, for a
+  `group_membership_high_privilege` request, the member it adds and that member's recorded nested members. They can't
+  decide or fill a slot, whatever group they are in, including as a backup approver after escalation. Nor can an
+  approver who controls the account of a party, for example as its entry manager, because they may reset its
+  credentials, or because they can read the mails that the server queues. Decisions by any of them don't count. A
+  request that nobody independent could approve is refused when it is created (`AP0001ApprovalQuorumUnreachable`)
+  - Members of `idm_admins`, `idm_unix_admins` and `idm_radius_service_admins` control all people and service accounts
+    in this sense, `idm_people_admins` all people, `idm_access_control_admins` (so also `system_admins`) high privilege
+    service accounts, and `idm_message_admins` and `idm_message_senders` all accounts. On a new installation nobody can
+    approve until you name a high privilege person without such rights
+  - The approvers of a policy can't be changed: if they are all in `idm_admins`, replace the policy. See
+    [Approval Workflows](book/src/access_control/approvals.md#naming-independent-approvers)
+  - Control is followed for one step, through an account that controls the account or a group whose members do, and
+    access through a temporary membership counts for 7 days after it ended. Who may decide is settled when the request
+    is created: after adding someone to a group of approvers, file open requests again
+- Approvals: a `group_membership_high_privilege` request can only be created by someone who may add members to the group
+  at that time (HTTP 403 otherwise), and a group it adds can have at most 500 nested members (HTTP 400)
+- Approvals: a policy needs a timeout between 1 second and 366 days. A stored timeout of 0, which meant never, now
+  counts as 30 days, and stored requests without an expiry end 30 days after they were created. A requester can have at
+  most 100 undecided requests (HTTP 400)
 - Dynamic group rules: creating or changing a rule needs read access to every attribute it refers to, on every entry it
   matches and on every account and group you can look up that holds one of those attributes. Otherwise the write fails
   and names the attributes. A rule on `mail`, for example, now needs `idm_people_pii_read`. Stored rules keep working,
   with no migration, and internal writes (migrations, replication) are not checked
-- High privilege accounts (members of `idm_high_privilege`, directly or nested) can't sign in through an OAuth2
-  federation, and can't be linked to one: administrators who signed in through an external IdP must now use local
-  credentials. An account that becomes high privilege loses federation login at once, also in the middle of a login.
-  Existing links are kept, and can still be removed
-- Approvals: the parties of a request can't decide on it or fill one of its slots, whatever group they are in, including
-  as a backup approver after escalation. The parties are the requester and, for a `group_membership_high_privilege`
-  request, the member it adds and that member's recorded nested members. An approver whose account a party manages can't
-  decide either, and decisions by a party are ignored. A request that only a party could approve is refused when it is
-  created (`AP0001ApprovalQuorumUnreachable`)
-- Approvals: an approver who controls the account of a party, for example because they may reset its credentials, can't
-  decide on the request, and their approval does not count when the request is used. **File open requests again after
-  the upgrade**: those from before it can't be decided or executed (`AP0004ApprovalRequestOutdated`), only read and
-  cancelled. Members of `idm_admins`, `idm_unix_admins` and `idm_radius_service_admins` control all people and service
-  accounts in this sense, `idm_people_admins` all people, and `idm_access_control_admins` (so also `system_admins`) high
-  privilege service accounts. On a new installation nobody can approve until you name a high privilege person without
-  account administration rights. The approvers of a policy can't be changed: if they are all in `idm_admins`, replace
-  the policy. See [Approval Workflows](book/src/access_control/approvals.md#naming-independent-approvers)
-- Approvals: control over the account of a party is followed for one step, through an account that controls it or a
-  group whose members do, and access through a temporary membership counts for 7 days after it ended. Who may decide on
-  a request is settled when it is created: after adding someone to a group of approvers, file open requests again
-- Approvals: reading the mails that the server queues, which include credential reset links, counts as control over all
-  accounts, also through a custom access control profile. Members of `idm_message_admins` and `idm_message_senders`, and
-  whoever controls such an account, can't approve any more, and their approvals of open requests do not count. The same
-  holds for just-in-time access, where nobody can approve a request made by one of them. Name other approvers
-- Approvals: a `group_membership_high_privilege` request can only be created by someone who may add members to the group
-  at that time (HTTP 403 otherwise), and a group it adds can have at most 500 nested members (HTTP 400)
+- Dynamic groups: a rule can have at most 128 terms, and can't depend on the membership it produces, directly or through
+  other groups, nor test only whether `memberof` is present. Stored rules keep working and are logged. A stored rule
+  that can't be evaluated, or a stored membership of a dynamic group in a built-in group, no longer blocks unrelated
+  changes
+- Dynamic groups: temporary memberships of a dynamic group are refused, and those already stored no longer make anyone a
+  member (they are listed as `suppressed`, and can be revoked). **Check for them before the upgrade** if you used them
+- Temporary memberships: `max_grant_duration` has a ceiling of 24 hours on a high privilege group and 366 days on any
+  other. A higher stored value counts as the ceiling
 - Delegated administration: while a delegation exists, its receiver group, its scope group and the groups nested in them
   can't be given an entry manager that is not high privilege (`DG0009DelegationEntryManaged`), nor a dynamic group or a
   group with such an entry manager as a member (`DG0010DelegationDynamicGroup`, `DG0009DelegationEntryManaged`).
   Previously this was only reported as drift. Replicated changes and SCIM synchronisations are still applied, and
   reported as drift
-- A node drained for maintenance refuses changes with HTTP 503 and `MT0001NodeInMaintenance`, and an overloaded one
-  answers HTTP 503. Both were HTTP 500, and the first one `InvalidState`
-- A node drained for maintenance also refuses logins and re-authentication, with the same error: it can't record the
-  session. Existing sessions keep reading, and anonymous logins, LDAP binds, RADIUS and Unix logins still work, because
-  they record no session. Maintenance is ended with `kubidmd maintenance resume`, which needs no login. With a single
-  node, nobody can log in to the web interface or the CLI while it is drained
-- Dynamic groups: temporary memberships of a dynamic group are refused, and those already stored no longer make anyone a
-  member (they are listed as `suppressed`, and can be revoked). **Check for them before the upgrade** if you used them
-- Dynamic groups: a rule can have at most 128 terms, and can't depend on the membership it produces, directly or through
-  other groups, nor test only whether `memberof` is present. Stored rules keep working and are logged. A stored rule
-  that can't be evaluated, or a stored membership of a dynamic group in a built-in group, no longer blocks unrelated
-  changes
-- Approvals: a policy needs a timeout between 1 second and 366 days. Requests under a stored policy with a timeout of 0,
-  which never expired, now expire 30 days after they were created: **those older than that expire with the upgrade**,
-  and just-in-time access that was approved later than that ends. A requester can have at most 100 undecided requests
-  (HTTP 400)
+- High privilege accounts (members of `idm_high_privilege`, directly or nested) can't sign in through an OAuth2
+  federation, and can't be linked to one: administrators who signed in through an external IdP must now use local
+  credentials. An account that becomes high privilege loses federation login at once, also in the middle of a login.
+  Existing links are kept, and can still be removed
 - OAuth2 federation: the client secret can be written but not read or searched for, not even by
   `idm_oauth2_client_admins` or a custom access control profile. Keep your own copy if a tool compares it
 - OAuth2 federation: an `id_token` that the IdP issued more than 15 minutes ago is refused, even if it has not expired
-- `/v1/authorize` refuses a request that names more than 256 attributes, and `/v1/authorize/batch` a batch with such a
-  request
-- `kubidm-scim-openfga`: a full sync refuses users and groups whose `externalId` and `id` are both not UUIDs (HTTP 400),
-  and such entries in the state file are dropped with a warning. Kubidm always sends UUIDs
 - Sign-in policies: `::/0` and other IPv6 source networks wider than `/96` no longer match IPv4 clients of a dual-stack
   listener, which are now seen with their IPv4 address. **If a policy uses `::/0` to allow every client, add
   `0.0.0.0/0`, or IPv4 clients are denied.** Networks of IPv4-mapped addresses, such as `::ffff:10.0.0.0/104`, are read
   as the IPv4 network and keep working
+- A node drained for maintenance refuses changes, logins and re-authentication with HTTP 503 and
+  `MT0001NodeInMaintenance`, because it can't record them. Changes were refused with HTTP 500 and `InvalidState`, and
+  logins worked. Existing sessions keep reading, and anonymous logins, LDAP binds, RADIUS and Unix logins still work,
+  because they record no session. Maintenance is ended with `kubidmd maintenance resume`, which needs no login. With a
+  single node, nobody can log in to the web interface or the CLI while it is drained
+- An overloaded node answers HTTP 503, not 500
+- `/v1/authorize` refuses a request that names more than 256 attributes, and `/v1/authorize/batch` a batch with such a
+  request
+- `kubidm-scim-openfga`: a full sync refuses users and groups whose `externalId` and `id` are both not UUIDs (HTTP 400),
+  and such entries in the state file are dropped with a warning. Kubidm always sends UUIDs
 - Point-in-time recovery with backup encryption: the archive manifest is sealed with the backup key. The first start
   seals the existing manifest and logs one warning. `recover` refuses a manifest without a valid seal, such as the one
   of a server that was not upgraded, unless you pass `--allow-unencrypted`. After going back to 1.13.0-rc.1 and
@@ -92,41 +97,6 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   that reads them from the log
 - The web interface has new colours, sizes and a new font (`/pkg/theme.css`). A custom `/hpkg/override.css` is still
   loaded last and still wins, but check how it looks: it was written against the old styles
-
-### Fixed
-
-- Backups: a gzip backup that expands without bound is refused (over 256 MiB and over 200 times its compressed size)
-- Backups: errors and logs show only the scheme, host and port of the key endpoint, never the rest of its URL. The
-  warning about a plain `http://` S3 endpoint no longer depends on static credentials
-- `kubidmd database recover`: a base backup that the configured key does not open is reported as an encryption error
-  with the name of the backup and of its key, not as a database error (`FsError`)
-- Web interface: when the server refuses a change, the message about it is shown. Before, nothing happened
-- Web interface: a group can be deleted (the button did nothing), and deleting a person that the server refuses no
-  longer looks as if it worked. The entry manager of a group can save its description. Someone who can change a group
-  but not read people can add members without an error
-- Web interface: the group links of a person led members of `idm_people_admins` to "not found". Only groups that you may
-  open have a link, and the page of any other group or person says that you may lack the right to see it
-- Web interface: the OAuth2 page no longer has links and buttons that lead nowhere
-- Web interface: "Admin" stays in the navigation while you change your credentials
-- The experimental guide (`KUBIDM_GUIDED_UI`) no longer freezes the page when part of it changes, such as after saving
-  the profile
-- Web interface: signing in with a password and a security key works again. After the key confirmed, the page failed
-  with HTTP 415
-- Signing in with a passkey or security key that counts its uses no longer ends other sessions of the account that
-  started with its password, and a sign-in with password and security key no longer ends its own session. Changing a
-  credential still ends the sessions that started with it
-- The credential reset page no longer asks for a script that does not exist (`cred_update.js`)
-- IPv4 clients of a dual-stack listener are seen with their IPv4 address, not `::ffff:a.b.c.d`: the source networks of a
-  sign-in policy now match them, and audit events show the same address for HTTPS and LDAP
-- Outbound SCIM: responses over 64 MiB are refused, and the operations of a run over one target stop after 10 minutes so
-  that the other targets are served. The next run goes on where it stopped
-- Audit: a full queue is logged once a minute with the number of dropped events, not once per event; at most 8 MiB of an
-  Elasticsearch bulk response is read
-- The trace logs of attribute values redact OAuth2 client secrets and SCIM bearer tokens
-- `kubidmd database verify` reports an entry that can not be loaded with its UUID, name and attribute (`EntryCorrupt`)
-  instead of `Unknown`
-- Replication: a node no longer stays in `refresh_required` when a peer that asked for a refresh turns out to be in
-  another domain
 
 **Security:**
 
@@ -161,79 +131,45 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - **Secrets in the request log.** The server log and OpenTelemetry traces contained the full URL of every request,
   including the token of a credential reset link. The values of query parameters are no longer logged. With the log
   level `debug` or `trace`, the passwords, reset tokens and stored credentials of a credential change, OAuth2 tokens and
-  codes, client secrets and session cookies are no longer logged either
+  codes, client secrets and session cookies are no longer logged either. At `trace`, the lines about a change made
+  through the generic API still show the change as it was sent, secrets included: don't use that level in production
   - What to do: older logs and traces may hold reset links, which work until they expire or are used. Limit who can read
     those logs, and delete the ones you don't need
 
-**Fixed:**
-
-- Web interface: the page that sets up an authenticator app was kept, with its secret, in the storage of the browser
-  (htmx history), where it stayed after signing out. These pages are no longer stored
-- Web interface: browsers are told not to store pages that show secrets or personal data (`Cache-Control: no-store`), as
-  for the API
-- Web interface: credentials whose name has a quotation mark could not be removed
-- Web interface: a credentials page whose time was up did nothing, or showed the apps page inside itself
-- Web interface: `/ui/revoke` without a token was an empty page
-- Web interface: the server refuses changes of credentials, the profile and the Wi-Fi password that do not come from its
-  own pages before it makes them. Before, it made the change and refused afterwards
-- The experimental guide (`KUBIDM_GUIDED_UI`) explains the steps for a passkey, a password and an authenticator app. The
-  texts were hidden again as soon as they appeared
-- Replication: when two replicas created the same system entry, the conflict entry kept for it could be missing on the
-  other replicas if the server that recorded it restarted before they replicated
-
 ### Added
 
-- Access reviews (`kubidm access-review`): reviewers decide, once or periodically, who stays a member of a group, and
-  the server removes the others after the deadline. Reviews are defined by the new built-in group
-  `idm_access_review_admins` (by default the members of `idm_admins`). Installed by Kubidm extension level 6
-
-**Added:**
-
-- [Just-in-time access](https://pando85.github.io/kubidm/master/access_control/just_in_time_access.html): temporary
-  membership of a high privilege group through an approved request, with `kubidm jit` and `/v1/jit_access`. It needs an
-  approval policy that covers the new `group_membership_just_in_time` operation and a `max_grant_duration` on the group,
-  which its entry managers can now set (Kubidm extension level 7, applied at the first start). Approvers must be
-  independent of the requester, and a policy can name the groups it decides on. Upgrade every replica before using it.
-  Direct time-bounded grants on these groups stay refused. Approval audit events now carry the decision and the
-  operation type
-- Web interface: first step of the redesign. Colours with readable contrast in light and dark, larger controls, a
-  visible keyboard focus, no white flash before a dark page, no animation for people who asked their system for reduced
-  motion, and the font Atkinson Hyperlegible, in which `I`, `l`, `1`, `O` and `0` differ. It is served by Kubidm itself
-  (SIL Open Font License 1.1). Page layout is unchanged for now
-- Web interface: the error and denied pages say in one sentence what happened and what to do next. A browser that opens
-  an address that does not exist, or that it may not open, now gets a page instead of an error code or a blank page. The
-  status codes stay the same. Error pages show the operation ID as an ID for support, and no longer the error code,
-  which is in the server log with the same ID
+- Web interface: a new design for sign-in, consent, apps, account, people and groups, with readable contrast in light
+  and dark, larger controls, a visible keyboard focus, no white flash before a dark page, no animation for people who
+  asked their system for reduced motion, and the font Atkinson Hyperlegible, in which `I`, `l`, `1`, `O` and `0` differ.
+  It is served by Kubidm itself (SIL Open Font License 1.1). All addresses stay the same. The experimental guide
+  (`KUBIDM_GUIDED_UI`) stays off by default. When on, it appears on the account pages and for reset links, and no longer
+  when signing in or out or on the apps page
 - Web interface: new sign-in pages. Each step says in one sentence what is going on. When a passkey prompt is closed or
   fails, "Try again" opens it again and "Use another method" goes back to the list. The strongest method is marked as
-  recommended, passwords can be shown, and a pending sign-in that the server no longer has, usually because it took too
-  long, starts again with a notice and no longer with an error page. The experimental guide (`KUBIDM_GUIDED_UI`) no
-  longer appears on these pages
+  recommended, passwords can be shown, and a pending sign-in that the server no longer has starts again with a notice
+  and no longer with an error page
 - Web interface: new consent page. It shows the image of the application, where the browser goes next, who is signed in,
   and everything the application receives, with the current values. The old page listed the email address and SSH keys
   at most, and said that an application without them has no access to personal information, although it always receives
   the name, the username and the account ID. A new Cancel button goes back to the application with
   `error=access_denied`. Allow works as before. See [Consent page](book/src/integrations/oauth2.md#consent-page)
-- OAuth2: when the server sends an error back to an application, for example for `prompt=none`, it returns the `state`
-  of the request, as RFC 6749 requires, and keeps the query of the redirect URI. Both were lost
-- Web interface: [branding](https://pando85.github.io/kubidm/master/customising.html#branding) from the configuration.
-  The `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` or the `branding` values of the Helm chart set the
-  name, logo, icon, colours, colour mode, sign-in texts and footer links. They win over the display name and image that
-  are stored in the domain, which keep working without them. `kubidmd configtest` checks the values
-- Web interface: new pages for people and groups, with search, pages of 50, a link to the next and previous record, and
-  dialogs before deleting or removing. A list shows only what you may see, counts included, and a control that you may
-  not use is absent or says why. Deleting and UUIDs moved from the lists to the page of the person or group
-- Web interface: adding a member to a high privilege group that needs approval explains how to request it, instead of
-  "something went wrong"
+- Web interface: new navigation and apps page. Apps are grouped by their tags (`kubidm system oauth2 set-tags`), and an
+  app without an image shows its first letter. "Persons" is now "People", "RADIUS" is "Wi-Fi" and "Enrol Device" is "Add
+  a device". The apps page and signing out work without scripts
+- Web interface: new pages for credentials, profile, "Add a device" and Wi-Fi, for reset links, and for account recovery
+  and sign-up. The credentials page says how you can sign in, and names the changes that are not saved. It warns two
+  minutes before the time to save them is up. Every removal asks first, and says so when it is the last way to sign in.
+  The page now says before saving when a change signs out other sessions. The UNIX password can be changed without
+  removing it first
+- Web interface: new pages for people and groups, with search, pages of 50, and dialogs before deleting or removing. A
+  list shows only what you may see, counts included, and a control that you may not use is absent or says why. Deleting
+  and UUIDs moved from the lists to the page of the person or group
 - Web interface: the pages for people and groups show until when each membership lasts, and a member can be added with
   an end date if the [group allows it](book/src/accounts/time_bounded_membership.md). The page of a person has "Add to a
-  group" and "Create reset link", for those with the rights. A reset link is shown once, with a warning and a copy
-  button, and works once, for 1 hour. The number of members of a group now includes those with an end date
-- Web interface: new navigation and apps page. Apps are grouped by their tags (`kubidm system oauth2 set-tags`), and an
-  app without an image shows its first letter. "Decisions" appears while access requests or access reviews wait for you,
-  with their number, and lists them. "Persons" is now "People", "RADIUS" is "Wi-Fi" and "Enrol Device" is "Add a
-  device". All addresses stay the same. The page works without scripts, signing out included. The experimental guide
-  (`KUBIDM_GUIDED_UI`) no longer appears on the apps page and when signing out
+  group" and "Create reset link", for those with the rights. A reset link is shown once and works once, for 1 hour.
+  Adding a member to a group that needs approval explains how to request it
+- Web interface: "Decisions" lists the access requests and access reviews that wait for you, and the navigation shows
+  their number
 - Web interface: approve or reject access requests in the browser, under "Decisions". The page of a request shows who
   asks, for whom, the group, the time, the reason, the policy, the decisions so far and what is still needed. The same
   rules apply as on the command line, a privileged session included. "Decisions" also lists your own requests and those
@@ -242,21 +178,82 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   removed for several members, and save them together. If another reviewer decided on one of them in the meantime,
   nothing is saved, and the page shows what they decided. Reviews that are over show what became of each member. See
   [Access reviews](book/src/access_control/access_reviews.md#in-the-web-interface)
+- Web interface: [branding](https://pando85.github.io/kubidm/master/customising.html#branding) from the configuration.
+  The `[branding]` section of `server.toml`, `KUBIDM_BRANDING_*` or the `branding` values of the Helm chart set the
+  name, logo, icon, colours, colour mode, sign-in texts and footer links. They win over the display name and image that
+  are stored in the domain, which keep working without them. `kubidmd configtest` checks the values
+- Web interface: the error and denied pages say in one sentence what happened and what to do next. An address that does
+  not exist, or that you may not open, shows a page instead of an error code or a blank page. The status codes stay the
+  same. When the server answers a button with an error, or not at all, a message says so. Both show an ID for support,
+  which is in the server log with the error code
+- Access reviews (`kubidm access-review`): reviewers decide, once or periodically, who stays a member of a group, and
+  the server removes the others after the deadline. Reviews are defined by the new built-in group
+  `idm_access_review_admins` (by default the members of `idm_admins`). Installed by Kubidm extension level 6
+- [Just-in-time access](https://pando85.github.io/kubidm/master/access_control/just_in_time_access.html): temporary
+  membership of a high privilege group through an approved request, with `kubidm jit` and `/v1/jit_access`. It needs an
+  approval policy that covers the new `group_membership_just_in_time` operation and a `max_grant_duration` on the group,
+  which its entry managers can now set (Kubidm extension level 7, applied at the first start). Approvers must be
+  independent of the requester, and a policy can name the groups it decides on. Upgrade every replica before using it.
+  Direct time-bounded grants on these groups stay refused. Approval audit events now carry the decision and the
+  operation type
 - Helm chart: `config.onlineBackup.encryption` encrypts the backups with a passphrase or key from a Secret, and
   `networkPolicy` limits who can connect to the server. Both are off by default. The pod of `helm test` no longer gets a
   service account token
-- Web interface: new pages for credentials, profile, "Add a device" and Wi-Fi, for reset links, and for account recovery
-  and sign-up. The credentials page says how you can sign in, and names the changes that are not saved. Every removal
-  asks first, and says so when it is the last way to sign in. After 13 minutes the page warns that unsaved changes are
-  lost after 15, and when the time is up it says that they are gone. As before, saving a change of the password or of
-  the authenticator apps signs out the sessions that began with them, and the page now says so first. The UNIX password
-  can now be changed there without removing it first. Saving leads back to the credentials and no longer to the profile.
-  The experimental guide (`KUBIDM_GUIDED_UI`) works on the new pages, and stays off by default
-- Web interface: when the server answers a button with an error, or not at all, a message says so, with an ID for
-  support. Before, nothing happened on most pages
+
+### Changed
+
+- Includes the changes of upstream Kanidm up to 2026-12-21, among them tags for OAuth2 applications, a choice of the
+  algorithm that signs ID tokens, and a separate built-in group, `idm_people_self_display_name_write`, for people who
+  may change their own display name and legal name. Members of `idm_people_self_name_write` keep that right
+- OAuth2: when the server sends an error back to an application, for example for `prompt=none`, it returns the `state`
+  of the request, as RFC 6749 requires, and keeps the query of the redirect URI. Both were lost
 - Uploaded images, of the domain and of OAuth2 applications, are served with a sandbox content security policy
-- `max_grant_duration` has a ceiling: 24 hours on a high privilege group, 366 days on any other
 - An indexed attribute added by a new version gets its index at the first start, without a manual reindex
+
+### Fixed
+
+- Web interface: signing in with a password and a security key works. After the key confirmed, the page failed with HTTP
+  415
+- Signing in with a passkey or security key that counts its uses no longer ends other sessions of the account that
+  started with its password, and a sign-in with password and security key no longer ends its own session. Changing a
+  credential still ends the sessions that started with it
+- Web interface: the page that sets up an authenticator app was kept, with its secret, in the storage of the browser
+  (htmx history), where it stayed after signing out. These pages are no longer stored
+- Web interface: browsers are told not to store pages that show secrets or personal data (`Cache-Control: no-store`), as
+  for the API
+- Web interface: the server refuses changes of credentials, the profile and the Wi-Fi password that do not come from its
+  own pages before it makes them. Before, it made the change and refused afterwards
+- Web interface: credentials whose name has a quotation mark could not be removed
+- Web interface: a credentials page whose time was up did nothing, or showed the apps page inside itself
+- Web interface: `/ui/revoke` without a token was an empty page
+- Web interface: a group can be deleted (the button did nothing), and deleting a person that the server refuses no
+  longer looks as if it worked. The entry manager of a group can save its description. Someone who can change a group
+  but not read people can add members without an error
+- Web interface: the group links of a person led members of `idm_people_admins` to "not found". Only groups that you may
+  open have a link, and the page of any other group or person says that you may lack the right to see it
+- Web interface: the OAuth2 page no longer has links and buttons that lead nowhere
+- Web interface: "Admin" stays in the navigation while you change your credentials
+- The experimental guide (`KUBIDM_GUIDED_UI`) no longer freezes the page when part of it changes, and explains the steps
+  for a passkey, a password and an authenticator app. Those texts were hidden again as soon as they appeared
+- The credential reset page no longer asks for a script that does not exist (`cred_update.js`)
+- IPv4 clients of a dual-stack listener are seen with their IPv4 address, not `::ffff:a.b.c.d`: the source networks of a
+  sign-in policy now match them, and audit events show the same address for HTTPS and LDAP
+- Backups: a gzip backup that expands without bound is refused (over 256 MiB and over 200 times its compressed size)
+- Backups: errors and logs show only the scheme, host and port of the key endpoint, never the rest of its URL. The
+  warning about a plain `http://` S3 endpoint no longer depends on static credentials
+- `kubidmd database recover`: a base backup that the configured key does not open is reported as an encryption error
+  with the name of the backup and of its key, not as a database error (`FsError`)
+- `kubidmd database verify` reports an entry that can not be loaded with its UUID, name and attribute (`EntryCorrupt`)
+  instead of `Unknown`
+- Outbound SCIM: responses over 64 MiB are refused, and the operations of a run over one target stop after 10 minutes so
+  that the other targets are served. The next run goes on where it stopped
+- Audit: a full queue is logged once a minute with the number of dropped events, not once per event; at most 8 MiB of an
+  Elasticsearch bulk response is read
+- The trace logs of attribute values redact OAuth2 client secrets and SCIM bearer tokens
+- Replication: when two replicas created the same system entry, the conflict entry kept for it could be missing on the
+  other replicas if the server that recorded it restarted before they replicated
+- Replication: a node no longer stays in `refresh_required` when a peer that asked for a refresh turns out to be in
+  another domain
 
 ## [v1.13.0-rc.1] - 2026-12-20
 
