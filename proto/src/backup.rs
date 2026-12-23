@@ -35,6 +35,16 @@ impl BackupCompression {
         }
     }
 
+    /// Kubidm: the compression `value` names, in the configuration or on the command line.
+    /// `None` when it names none.
+    pub fn parse_value(value: &str) -> Option<Self> {
+        match value.to_lowercase().as_str() {
+            "gzip" => Some(BackupCompression::Gzip),
+            "none" | "nocompression" => Some(BackupCompression::NoCompression),
+            _ => None,
+        }
+    }
+
     /// The compression a backup file name announces. An encrypted artifact carries the
     /// compression suffix of its plaintext before [`BACKUP_ENCRYPTED_SUFFIX`], so
     /// `backup.json.gz.enc` identifies as gzip.
@@ -79,18 +89,14 @@ impl From<Option<String>> for BackupCompression {
 
 impl From<String> for BackupCompression {
     fn from(s: String) -> Self {
-        match s.to_lowercase().as_str() {
-            "gzip" => BackupCompression::Gzip,
-            "none" | "nocompression" => BackupCompression::NoCompression,
-            _ => {
-                warn!(
-                    "Unknown compression type '{}', should be one of nocompression, gzip - defaulting to {}",
-                    s,
-                    BackupCompression::default()
-                );
+        BackupCompression::parse_value(&s).unwrap_or_else(|| {
+            warn!(
+                "Unknown compression type '{}', should be one of nocompression, gzip - defaulting to {}",
+                s,
                 BackupCompression::default()
-            }
-        }
+            );
+            BackupCompression::default()
+        })
     }
 }
 
