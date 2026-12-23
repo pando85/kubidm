@@ -87,6 +87,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   because the Ingress would serve `/metrics` to everyone. Set a token, or
   `config.onlineBackup.metrics.allowUnauthenticatedIngress: true` to keep it as it was
 - `kubidmd domain rename`, `database reindex` and every `db-scan` command exit 1 when they fail. Some failures exited 0
+- The `uri` of a request in the log and in OpenTelemetry traces is now the path and the names of the query parameters,
+  such as `/ui/reset?token=<hidden>`. The values, and the host that HTTP/2 requests showed, are gone. Adapt anything
+  that reads them from the log
 - The web interface has new colours, sizes and a new font (`/pkg/theme.css`). A custom `/hpkg/override.css` is still
   loaded last and still wins, but check how it looks: it was written against the old styles
 
@@ -155,6 +158,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     privilege memberships that were added through approvals (`kubidm system approval request list --state consumed`),
     and remove those that a second, independent person does not confirm. The upgrade does not change existing
     memberships
+- **Secrets in the request log.** The server log and OpenTelemetry traces contained the full URL of every request,
+  including the token of a credential reset link. The values of query parameters are no longer logged. With the log
+  level `debug` or `trace`, the passwords, reset tokens and stored credentials of a credential change, OAuth2 tokens and
+  codes, client secrets and session cookies are no longer logged either
+  - What to do: older logs and traces may hold reset links, which work until they expire or are used. Limit who can read
+    those logs, and delete the ones you don't need
 
 **Fixed:**
 

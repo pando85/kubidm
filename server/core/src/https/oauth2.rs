@@ -161,7 +161,7 @@ pub(crate) async fn oauth2_image_get(
 //  valid Kubidm instance in the topology can handle these request.
 //
 
-#[instrument(level = "debug", skip(state, kopid))]
+#[instrument(level = "debug", skip_all)]
 pub async fn oauth2_authorise_post(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
@@ -178,7 +178,7 @@ pub async fn oauth2_authorise_post(
     res
 }
 
-#[instrument(level = "debug", skip(state, kopid))]
+#[instrument(level = "debug", skip_all)]
 pub async fn oauth2_authorise_get(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
@@ -477,7 +477,7 @@ async fn oauth2_authorise_reject(
 }
 
 #[axum_macros::debug_handler]
-#[instrument(skip(state, kopid, client_auth_info), level = "DEBUG")]
+#[instrument(level = "debug", skip_all)]
 pub async fn oauth2_token_post(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
@@ -643,7 +643,6 @@ pub async fn oauth2_token_introspect_post(
     Extension(kopid): Extension<KOpId>,
     Form(intr_req): Form<AccessTokenIntrospectRequest>,
 ) -> impl IntoResponse {
-    request_trace!("Introspect Request - {:?}", intr_req);
     let res = state
         .qe_r_ref
         .handle_oauth2_token_introspect(intr_req, kopid.eventid)
@@ -704,8 +703,6 @@ pub async fn oauth2_token_revoke_post(
     Extension(kopid): Extension<KOpId>,
     Form(intr_req): Form<TokenRevokeRequest>,
 ) -> impl IntoResponse {
-    request_trace!("Revoke Request - {:?}", intr_req);
-
     let res = state
         .qe_w_ref
         .handle_oauth2_token_revoke(intr_req, kopid.eventid)
@@ -765,7 +762,7 @@ pub(crate) struct DeviceFlowForm {
 
 /// Device flow! [RFC8628](https://datatracker.ietf.org/doc/html/rfc8628)
 #[cfg(feature = "dev-oauth2-device-flow")]
-#[instrument(level = "info", skip(state, kopid, client_auth_info))]
+#[instrument(level = "info", skip_all)]
 pub(crate) async fn oauth2_authorise_device_post(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,

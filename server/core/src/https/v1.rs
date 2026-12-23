@@ -237,7 +237,7 @@ pub async fn logout(
 
 // // =============== REST generics ========================
 
-#[instrument(level = "trace", skip(state, kopid))]
+#[instrument(level = "trace", skip_all)]
 pub async fn json_rest_event_get(
     state: ServerState,
     attrs: Option<Vec<String>>,
@@ -1221,7 +1221,7 @@ pub async fn person_id_credential_update_get(
     security(("token_jwt" = [])),
     tag = "person/credential",
 )]
-#[instrument(level = "trace", skip(state, kopid))]
+#[instrument(level = "trace", skip_all)]
 pub async fn person_id_credential_update_intent_ttl_get(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
@@ -1251,7 +1251,7 @@ pub async fn person_id_credential_update_intent_ttl_get(
     security(("token_jwt" = [])),
     tag = "person/credential",
 )]
-#[instrument(level = "trace", skip(state, kopid))]
+#[instrument(level = "trace", skip_all)]
 pub async fn person_id_credential_update_intent_get(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
@@ -1276,7 +1276,7 @@ pub async fn person_id_credential_update_intent_get(
     security(("token_jwt" = [])),
     tag = "person/credential",
 )]
-#[instrument(level = "trace", skip(state, kopid))]
+#[instrument(level = "trace", skip_all)]
 pub async fn person_id_credential_update_intent_send_post(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
@@ -1401,7 +1401,7 @@ pub async fn credential_update_status(
     security(("token_jwt" = [])),
     tag = "credential",
 )]
-#[instrument(level = "debug", skip(state, kopid))]
+#[instrument(level = "debug", skip_all)]
 pub async fn credential_update_update(
     State(state): State<ServerState>,
     Extension(kopid): Extension<KOpId>,
@@ -1432,7 +1432,6 @@ pub async fn credential_update_update(
             return Err(WebError::InternalServerError(errmsg));
         }
     };
-    trace!("session_token: {:?}", session_token);
     debug!("scr: {:?}", scr);
 
     state
@@ -3099,8 +3098,6 @@ fn auth_session_state_management(
             jar
         };
 
-        trace!(?jar);
-
         let mut res = (jar, Json::from(response)).into_response();
 
         match auth_session_id_tok {
@@ -3112,7 +3109,7 @@ fn auth_session_state_management(
                         res.headers_mut().insert(KSESSIONID, val);
                     }
                     Err(err) => {
-                        admin_error!(?err, "Failed to add sessionid {} to header", tok);
+                        admin_error!(?err, "Failed to add the auth session id to a header");
                     }
                 }
                 res

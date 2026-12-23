@@ -30,6 +30,12 @@ Example:
 otel_grpc_endpoint = "http://my-otel-host:4317"
 ```
 
+### Request URLs
+
+The server log and the traces have a `uri` for each request: the path and the names of the query parameters. The values
+are replaced, for example `/ui/reset?token=<hidden>`, because some of them are secrets. Logs and traces of versions
+before 1.13.0 may hold credential reset links. These links only work until they expire or are used.
+
 ### Relevant environment variables
 
 We're trying to align with the

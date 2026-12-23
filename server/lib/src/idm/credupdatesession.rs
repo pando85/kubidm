@@ -248,7 +248,8 @@ impl fmt::Debug for CredentialUpdateSession {
             .field("account.spn", &self.account.spn())
             .field("account.unix", &self.account.unix_extn().is_some())
             .field("resolved_account_policy", &self.resolved_account_policy)
-            .field("intent_token_id", &self.intent_token_id)
+            // The id is the token of the reset link.
+            .field("intent_token_id", &self.intent_token_id.is_some())
             .field("primary.detail()", &primary)
             .field("primary.state", &self.primary_state)
             .field("passkeys.list()", &passkeys)
@@ -1890,7 +1891,7 @@ impl IdmServerProxyWriteTransaction<'_> {
         };
 
         // Apply to the account!
-        trace!(?modlist, "processing change");
+        trace!("processing change");
 
         if modlist.is_empty() {
             trace!("no changes to apply");
@@ -1970,7 +1971,7 @@ impl IdmServerProxyWriteTransaction<'_> {
 
         // Apply to the account!
         if !modlist.is_empty() {
-            trace!(?modlist, "processing change");
+            trace!("processing change");
 
             self.qs_write
                 .internal_modify(
@@ -2050,7 +2051,7 @@ impl IdmServerCredUpdateTransaction<'_> {
         Ok(status)
     }
 
-    #[instrument(level = "trace", skip(self))]
+    #[instrument(level = "trace", skip_all)]
     fn check_password_quality(
         &self,
         cleartext: &str,
@@ -2221,7 +2222,7 @@ impl IdmServerCredUpdateTransaction<'_> {
         }
     }
 
-    #[instrument(level = "trace", skip(cust, self))]
+    #[instrument(level = "trace", skip_all)]
     pub fn credential_check_password_quality(
         &self,
         cust: &CredentialUpdateSessionToken,
@@ -2260,7 +2261,7 @@ impl IdmServerCredUpdateTransaction<'_> {
         Ok(session.deref().into())
     }
 
-    #[instrument(level = "trace", skip(cust, self))]
+    #[instrument(level = "trace", skip_all)]
     pub fn credential_primary_set_password(
         &self,
         cust: &CredentialUpdateSessionToken,
@@ -2891,7 +2892,7 @@ impl IdmServerCredUpdateTransaction<'_> {
         Ok(session.deref().into())
     }
 
-    #[instrument(level = "trace", skip(cust, self))]
+    #[instrument(level = "trace", skip_all)]
     pub fn credential_unix_set_password(
         &self,
         cust: &CredentialUpdateSessionToken,
