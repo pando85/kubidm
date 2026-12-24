@@ -161,6 +161,11 @@ test/upgrade-from-release: ## Upgrade the previous Kubidm release to the local i
 test/upgrade-from-release:
 	./scripts/test-upgrade-from-release.sh
 
+.PHONY: test/upgrade-two-nodes
+test/upgrade-two-nodes: ## Upgrade two replicating nodes of the previous Kubidm release to the local image, one by one
+test/upgrade-two-nodes:
+	./scripts/test-upgrade-two-nodes.sh
+
 .PHONY: test/radius/e2e
 test/radius/e2e: ## Run end-to-end RADIUS integration tests
 test/radius/e2e:

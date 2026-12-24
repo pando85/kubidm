@@ -314,6 +314,7 @@ jobs:
           name: kanidm-image-swap-image-server
           path: ${{ runner.temp }}/images
       - name: Load the server image
+        id: load
         env:
           IMAGES_DIR: ${{ runner.temp }}/images
         run: |
@@ -324,12 +325,22 @@ jobs:
           NEW_SERVER_IMAGE: kubidm/server:devel
           ARTIFACT_DIR: ${{ runner.temp }}/upgrade-from-release
         run: ./scripts/test-upgrade-from-release.sh
+      # In this job, because it needs the same images and takes about a minute. It says
+      # something else than the test above, so it also runs when that one failed.
+      - name: Run rolling upgrade test with two replicating nodes
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        env:
+          NEW_SERVER_IMAGE: kubidm/server:devel
+          ARTIFACT_DIR: ${{ runner.temp }}/upgrade-two-nodes
+        run: ./scripts/test-upgrade-two-nodes.sh
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: upgrade-from-release-logs
-          path: ${{ runner.temp }}/upgrade-from-release
+          path: |
+            ${{ runner.temp }}/upgrade-from-release
+            ${{ runner.temp }}/upgrade-two-nodes
           if-no-files-found: warn
           retention-days: 14
 

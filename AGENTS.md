@@ -51,6 +51,9 @@ make test/kanidm-image-swap
 # Upgrade the previous release to the local server image and go back (needs docker: CI runs it)
 make test/upgrade-from-release
 
+# The same for two replicating nodes, one after the other (needs docker: CI runs it)
+make test/upgrade-two-nodes
+
 # Spell check
 make codespell
 
@@ -213,7 +216,7 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 3. Update RELEASE_NOTES.md and CHANGELOG.md (Kubidm changes only; upstream history stays upstream)
 4. Build release binaries
 5. Build and push Docker images with version tags
-6. Set `OLD_VERSION` and `OLD_LEVEL` in `scripts/test-upgrade-from-release.sh` to the new release
+6. Set `OLD_VERSION` and `OLD_LEVEL` in `scripts/upgrade-test-lib.sh` to the new release
 
 **Extension level rule.** Within a stable `MAJOR.MINOR` series, a patch release never raises
 `KUBIDM_EXTENSION_TGT_LEVEL` and never adds stored data that an earlier patch release of the series can't read (a fork
@@ -258,6 +261,11 @@ The "Upgrade from the previous Kubidm release" job of `kanidm-image-swap.yml` (`
 is not a required check. It upgrades the previous release to the built server image, checks that the previous release
 refuses the result, or starts on it and reads it when the extension level is the same, and goes back as
 [the upgrade runbook](book/src/runbooks/upgrade_kubidm.md#roll-back) says: change both together.
+
+The same job then runs `scripts/test-upgrade-two-nodes.sh`: two replicating nodes of the previous release are upgraded
+one after the other, with changes, deletions and logouts in both directions while the versions differ, and a refresh
+each way. Versions that must not replicate with each other (another `MAJOR.MINOR`, or a pre-release and a stable
+release) have to refuse each other instead, and converge once both nodes are upgraded.
 
 ### Merge policy
 
