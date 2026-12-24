@@ -29,7 +29,7 @@ struct Node<'a> {
     qs: &'a QueryServer,
 }
 
-fn node(name: &'static str, qs: &QueryServer) -> Node<'_> {
+fn node<'a>(name: &'static str, qs: &'a QueryServer) -> Node<'a> {
     Node { name, qs }
 }
 
