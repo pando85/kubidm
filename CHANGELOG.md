@@ -48,6 +48,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   [What the person sees](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#what-the-person-sees)
 - Web interface: the sign-in page says when an application needs a stronger or a more recent sign-in, and offers "Sign
   in with a passkey" if that is what it needs
+- Web interface: "My access", under "My account", shows people which groups they are in, which of these memberships end
+  and when, which come through another group, and which of their access requests wait. It shows nothing about others.
+  See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
 
 ## [v1.13.0-rc.3] - 2026-12-24
 

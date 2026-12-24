@@ -11,7 +11,8 @@ use kubidmd_lib::{
         access_review::{
             AccessReviewChoice, AccessReviewRunRow, AccessReviewRunView, AccessReviewSaved,
         },
-        approval::{ApprovalRequestSummary, ApprovalRequestView},
+        approval::{ApprovalRequestSummary, ApprovalRequestView, OwnApprovalRequests},
+        my_access::MyGroup,
     },
 };
 use std::time::Duration;
@@ -26,6 +27,12 @@ pub(crate) struct OpenDecisions {
     pub(crate) reviews: Vec<AccessReviewRunSummary>,
     /// When this was read, to tell how much time is left.
     pub(crate) now: OffsetDateTime,
+}
+
+/// What the signed in account has access to, and has asked for.
+pub(crate) struct MyAccess {
+    pub(crate) groups: Vec<MyGroup>,
+    pub(crate) requests: OwnApprovalRequests,
 }
 
 impl OpenDecisions {
@@ -87,6 +94,22 @@ impl QueryServerReadV1 {
     ) -> Result<(OpenDecisions, Vec<ApprovalRequestSummary>), OperationError> {
         self.read_decisions(client_auth_info, |qs, ident, ct| {
             qs.approval_request_history(ident, HISTORY, ct)
+        })
+        .await
+    }
+
+    /// What waits, and the groups and the requests of the signed in account itself.
+    #[instrument(level = "debug", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_my_access(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+    ) -> Result<(OpenDecisions, MyAccess), OperationError> {
+        self.read_decisions(client_auth_info, |qs, ident, ct| {
+            Ok(MyAccess {
+                groups: qs.my_access(ident, ct)?,
+                requests: qs.approval_request_own(ident, ct)?,
+            })
         })
         .await
     }
