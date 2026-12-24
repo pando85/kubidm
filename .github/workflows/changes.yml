@@ -1,0 +1,32 @@
+---
+name: Changes
+# Tells the caller if a pull request changes only documentation (scripts/ci-docs-only.py).
+# Without a clear "true" the caller runs everything, so a failure here skips nothing: callers use
+# `!cancelled() && needs.changes.outputs.docs_only != 'true'`, and their gates accept "skipped"
+# only after this job succeeded and said "true".
+"on":
+  workflow_call:
+    outputs:
+      docs_only:
+        description: '"true" only for a pull request that changes nothing but documentation'
+        value: ${{ jobs.changes.outputs.docs_only }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Look for a docs-only change
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.changes.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@v7
+        continue-on-error: true
+        with:
+          # The merge commit of the pull request and its parents.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: changes
+        continue-on-error: true
+        run: python3 scripts/ci-docs-only.py

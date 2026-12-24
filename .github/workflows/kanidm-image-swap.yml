@@ -22,8 +22,13 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   build:
     name: Build ${{ matrix.image.name }} image (linux/amd64)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -68,6 +73,7 @@ jobs:
   image-swap:
     name: Swap upstream Kanidm 1.12 images for Kubidm
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -112,6 +118,7 @@ jobs:
     # Not in the needs of kanidm-image-swap-required.
     name: Upgrade from the previous Kubidm release
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -148,6 +155,8 @@ jobs:
     # Host package swap: an upstream Kanidm unix integration host (/etc/kanidm/unixd,
     # `passwd: kanidm`, pam_kanidm.so) keeps working with the Kubidm Debian packages.
     name: Swap upstream Kanidm unix packages for Kubidm (Debian trixie)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -182,19 +191,27 @@ jobs:
   kanidm-image-swap-required:
     name: kanidm-image-swap-required
     if: always()
-    needs: [build, image-swap, unix-drop-in]
+    needs: [changes, build, image-swap, unix-drop-in]
     runs-on: ubuntu-latest
     steps:
       - name: Require a successful image swap and unix package swap
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           BUILD_RESULT: ${{ needs.build.result }}
           SWAP_RESULT: ${{ needs.image-swap.result }}
           UNIX_RESULT: ${{ needs.unix-drop-in.result }}
         run: |
+          echo "changes: ${CHANGES_RESULT} (docs only: ${DOCS_ONLY})"
           echo "build: ${BUILD_RESULT}, image-swap: ${SWAP_RESULT}, unix-drop-in: ${UNIX_RESULT}"
-          # Anything but success (failure, cancelled or skipped) blocks the merge.
-          if [ "${BUILD_RESULT}" != "success" ] || [ "${SWAP_RESULT}" != "success" ] \
-            || [ "${UNIX_RESULT}" != "success" ]; then
+          # Only a docs-only pull request may, and must, skip the tests.
+          expected=success
+          if [ "${CHANGES_RESULT}" = success ] && [ "${DOCS_ONLY}" = true ]; then
+            expected=skipped
+          fi
+          # Anything else (failure, cancelled or an unexpected skip) blocks the merge.
+          if [ "${BUILD_RESULT}" != "${expected}" ] || [ "${SWAP_RESULT}" != "${expected}" ] \
+            || [ "${UNIX_RESULT}" != "${expected}" ]; then
             echo "::error::Kanidm -> Kubidm drop-in tests did not succeed"
             exit 1
           fi

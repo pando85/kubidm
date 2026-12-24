@@ -24,7 +24,12 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   image:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     name: kubidm-tools
     permissions:
       contents: read
@@ -43,16 +48,23 @@ jobs:
   kubidm_tools_build:
     name: Build kubidm-tools Docker image
     if: always()
-    needs: image
+    needs: [changes, image]
     runs-on: ubuntu-latest
     steps:
       - name: Require every architecture to build
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           RESULT: ${{ needs.image.result }}
         run: |
-          echo "image: ${RESULT}"
-          # Anything but success (failure, cancelled or skipped) fails the check.
-          if [ "${RESULT}" != "success" ]; then
+          echo "changes: ${CHANGES_RESULT} (docs only: ${DOCS_ONLY}), image: ${RESULT}"
+          # Only a docs-only pull request may, and must, skip the builds.
+          expected=success
+          if [ "${CHANGES_RESULT}" = success ] && [ "${DOCS_ONLY}" = true ]; then
+            expected=skipped
+          fi
+          # Anything else (failure, cancelled or an unexpected skip) fails the check.
+          if [ "${RESULT}" != "${expected}" ]; then
             echo "::error::the kubidm-tools image did not build for every architecture"
             exit 1
           fi

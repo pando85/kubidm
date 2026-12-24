@@ -18,6 +18,9 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   uuid-parity:
     runs-on: ubuntu-latest
     steps:
@@ -70,9 +73,13 @@ jobs:
           python3 scripts/test-check-kanidm-uuids.py
           python3 scripts/test-check-storage-contract.py
           python3 scripts/test-check-storage-backup-identity.py
+          python3 scripts/test-ci-docs-only.py
   database-migration:
     name: database-migration (${{ matrix.leg }})
-    needs: uuid-parity
+    needs: [changes, uuid-parity]
+    if: >-
+      !cancelled() && needs.uuid-parity.result == 'success' &&
+      needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 150
     strategy:
@@ -206,16 +213,24 @@ jobs:
           retention-days: 14
   compatibility-required:
     if: always()
-    needs: [uuid-parity, database-migration]
+    needs: [changes, uuid-parity, database-migration]
     runs-on: ubuntu-latest
     steps:
       # A matrix result is success only if every leg succeeded; skipped,
       # cancelled or failed legs (or a skipped job) fail this required check.
+      # Only a docs-only pull request may, and must, skip the migrations.
       - name: Fail unless all compatibility jobs passed
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           STATIC_RESULT: ${{ needs.uuid-parity.result }}
           MIGRATION_RESULT: ${{ needs.database-migration.result }}
         run: |
+          echo "changes: $CHANGES_RESULT (docs only: $DOCS_ONLY)"
           echo "uuid-parity: $STATIC_RESULT, database-migration: $MIGRATION_RESULT"
+          expected=success
+          if [ "$CHANGES_RESULT" = success ] && [ "$DOCS_ONLY" = true ]; then
+            expected=skipped
+          fi
           test "$STATIC_RESULT" = success
-          test "$MIGRATION_RESULT" = success
+          test "$MIGRATION_RESULT" = "$expected"
