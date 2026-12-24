@@ -687,7 +687,7 @@ impl QueryServerWriteTransaction<'_> {
         // are only added to change ids that the RUV has. See update_entry_changestate.
         self.be_txn
             .get_ruv_write()
-            .refresh_update_ruv(ctx_ranges)
+            .refresh_restore_ruv(ctx_ranges)
             .inspect_err(|err| {
                 error!(?err, "Unable to update RUV with supplier ranges.");
             })?;

@@ -633,17 +633,23 @@ So `trim_up_to` keeps the last change ID of a server whose range it drops, in th
   `ReplInvalidRUVState`. If the supplier still has the change that we knew last, nothing is missing.
 - The result is an error, not "refresh required". The ranges don't tell which of the two servers was away, and
   `automatic_refresh` could replace the right content with the old one. An operator has to choose.
-- The ID has no entries, and it is not a range. It is never sent, never supplied, and not part of any comparison between
+- The ID has no entries, and it is not a range. It is never supplied by a pull, and not part of any comparison between
   two servers. A server that is accepted again leaves `expired`.
+- A refresh does send it, as a range with one ID (`expired_ruv_range`). The content of the supplier can miss the
+  deletions of a server that it has trimmed, so the refreshed server has to refuse that server too.
+  `refresh_restore_ruv` puts these ranges into `expired`. The format of a refresh did not change.
 - The table of the RUV in the database and the RUV in a backup keep their format. They have one more row for each server
   in `expired`. `restore` recognises it: it is the only change ID of its server, and older than `CHANGELOG_MAX_AGE`
   before the newest change ID. The clock is not used, so the ranges of a server that was off for long stay as they were.
-- An older version reads the row as a normal range that is too old, and trims it with its first purge. Until then a
-  supplier can tell that server to refresh.
+- A tombstone can have such an ID too, see the rule for tombstones above. So `rebuild` adds a tombstone to its change ID
+  if that ID is in `expired`. Otherwise no purge would find it.
+- An older version reads the row, or the range in a refresh, as a normal range that is too old, and trims it with its
+  first purge. Until then a supplier can tell that server to refresh.
 
 What it does not cover:
 
-- A refresh starts with an empty `expired`. The content is that of the supplier, so nothing is missing.
+- Only servers that were trimmed by a version with this rule are remembered. A server that is refreshed from an older
+  version does not get the IDs.
 - A server purges every 10 minutes. If one server has trimmed a server that comes back after almost exactly 7 days, and
   another one has not yet, the second one can be told to refresh when it pulls from the server that came back. Its next
   purge ends that.

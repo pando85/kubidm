@@ -35,12 +35,19 @@ pub struct ReplicationUpdateVector {
     // first.
     ranged: BptreeMap<Uuid, BTreeSet<Duration>>,
     // Kubidm: the last change of each server whose whole range was trimmed. It has no entries, it
-    // is in none of the maps above, and it is never sent or supplied. It only tells that we knew
-    // that server, so that we don't take a part of its changes for all of them. See
-    // incremental_validate_expired.
+    // is in none of the maps above, and no pull sends or supplies it. Only a refresh does. It tells
+    // that we knew that server, so that we don't take a part of its changes for all of them. See
+    // incremental_validate_expired and expired_ruv_range.
     //
     // It is stored in the db ruv and in backups like any other cid, see restore.
     expired: BptreeMap<Uuid, Duration>,
+}
+
+/// Kubidm: a purge at the newest change that is known has trimmed all changes before this.
+fn expired_before(newest: Option<Duration>) -> Duration {
+    newest
+        .and_then(|ts| ts.checked_sub(Duration::from_secs(CHANGELOG_MAX_AGE)))
+        .unwrap_or_default()
 }
 
 /// The status of replication after investigating the RUV states.
@@ -339,6 +346,39 @@ pub trait ReplicationUpdateVectorTransaction {
                 }
             })
             .collect::<Result<BTreeMap<_, _>, _>>()
+    }
+
+    /// Kubidm: the last change of each server that `filter_ruv_range` leaves out, as a range with
+    /// only that change. A refresh sends them next to the real ranges, so that the refreshed server
+    /// also refuses a part of the changes of these servers. See `refresh_restore_ruv`.
+    fn expired_ruv_range(&self, trim_cid: &Cid) -> BTreeMap<Uuid, ReplAnchoredCidRange> {
+        let mut last_known: BTreeMap<Uuid, Duration> = self
+            .expired_snapshot()
+            .iter()
+            .map(|(s_uuid, ts)| (*s_uuid, *ts))
+            .collect();
+
+        // The next purge trims these.
+        for (s_uuid, range) in self.range_snapshot().iter() {
+            if let Some(last) = range.last().filter(|last| **last < trim_cid.ts) {
+                let known = last_known.entry(*s_uuid).or_insert(*last);
+                *known = (*known).max(*last);
+            }
+        }
+
+        last_known
+            .into_iter()
+            .map(|(s_uuid, ts)| {
+                (
+                    s_uuid,
+                    ReplAnchoredCidRange {
+                        ts_min: ts,
+                        anchors: Vec::with_capacity(0),
+                        ts_max: ts,
+                    },
+                )
+            })
+            .collect()
     }
 
     /// Return the complete set of RUV ranges present on this replica
@@ -761,19 +801,49 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
         // since ever, and hide a consumer that was away for too long. The anchors have the real
         // start.
         for (ctx_s_uuid, ctx_range) in ctx_ranges.iter() {
-            let cid_iter = std::iter::once(&ctx_range.ts_min)
-                .chain(ctx_range.anchors.iter())
-                .chain(std::iter::once(&ctx_range.ts_max))
-                .filter(|ts| !ts.is_zero())
-                .map(|ts| Cid::new(*ctx_s_uuid, *ts));
-
-            for cid in cid_iter {
-                self.insert_change(&cid, IDLBitRange::default())?;
-            }
-
-            // Its range is known again.
-            self.expired.remove(ctx_s_uuid);
+            self.insert_ctx_range(ctx_s_uuid, ctx_range)?;
         }
+
+        Ok(())
+    }
+
+    /// Kubidm: like `refresh_update_ruv`, but for a refresh. The supplier also sends the last change
+    /// of each server whose range it has trimmed, see `expired_ruv_range`.
+    #[instrument(level = "trace", name = "ruv::refresh_restore_ruv", skip_all)]
+    pub(crate) fn refresh_restore_ruv(
+        &mut self,
+        ctx_ranges: &BTreeMap<Uuid, ReplAnchoredCidRange>,
+    ) -> Result<(), OperationError> {
+        let expired_before = expired_before(ctx_ranges.values().map(|range| range.ts_max).max());
+
+        for (ctx_s_uuid, ctx_range) in ctx_ranges.iter() {
+            if ctx_range.ts_min == ctx_range.ts_max && ctx_range.ts_max < expired_before {
+                self.expired.insert(*ctx_s_uuid, ctx_range.ts_max);
+            } else {
+                self.insert_ctx_range(ctx_s_uuid, ctx_range)?;
+            }
+        }
+
+        Ok(())
+    }
+
+    fn insert_ctx_range(
+        &mut self,
+        ctx_s_uuid: &Uuid,
+        ctx_range: &ReplAnchoredCidRange,
+    ) -> Result<(), OperationError> {
+        let cid_iter = std::iter::once(&ctx_range.ts_min)
+            .chain(ctx_range.anchors.iter())
+            .chain(std::iter::once(&ctx_range.ts_max))
+            .filter(|ts| !ts.is_zero())
+            .map(|ts| Cid::new(*ctx_s_uuid, *ts));
+
+        for cid in cid_iter {
+            self.insert_change(&cid, IDLBitRange::default())?;
+        }
+
+        // Its range is known again.
+        self.expired.remove(ctx_s_uuid);
 
         Ok(())
     }
@@ -808,16 +878,13 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
         // than what a purge at the last change that we know leaves. All other old changes are left
         // for the next purge. The clock does not matter here: if this server was off for a long
         // time, its ranges are still what they were.
-        let trimmed_before = rebuild_ruv
-            .last_key_value()
-            .and_then(|(cid, _)| cid.ts.checked_sub(Duration::from_secs(CHANGELOG_MAX_AGE)))
-            .unwrap_or_default();
+        let expired_before = expired_before(rebuild_ruv.last_key_value().map(|(cid, _)| cid.ts));
 
         let expired: Vec<Cid> = rebuild_range
             .iter()
             .filter(|(_, ts_set)| ts_set.len() == 1)
             .filter_map(|(s_uuid, ts_set)| ts_set.last().map(|ts| Cid::new(*s_uuid, *ts)))
-            .filter(|cid| cid.ts < trimmed_before)
+            .filter(|cid| cid.ts < expired_before)
             .collect();
 
         for cid in expired {
@@ -854,12 +921,22 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
                 if let Some(idl) = self.data.get_mut(cid) {
                     // We can't guarantee id order, so we have to do this properly.
                     idl.insert_id(eid);
+                    continue;
                     /*
                     } else {
                         let mut idl = IDLBitRange::new();
                         idl.insert_id(eid);
                         rebuild_ruv.insert(cid.clone(), idl);
                     */
+                }
+
+                // Kubidm: restore can't tell the change id of a tombstone, which
+                // update_entry_changestate added without a range, from one that trim_up_to kept.
+                // Without it a purge would never find the tombstone.
+                if !ecstate.is_live() && self.expired.get(&cid.s_uuid) == Some(&cid.ts) {
+                    let mut idl = IDLBitRange::new();
+                    idl.insert_id(eid);
+                    self.insert_change(cid, idl)?;
                 }
 
                 /*

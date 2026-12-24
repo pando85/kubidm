@@ -9,11 +9,13 @@
 //! A starts the domain. C is the server that is away for longer than `CHANGELOG_MAX_AGE`.
 
 use super::{
-    repl_modify, repl_open_server, repl_qs_write, repl_revoke_session, repl_server_uuid,
-    repl_session_live, repl_session_setup, repl_settle, ReplSessionSetup,
+    repl_modify, repl_open_backend, repl_open_server, repl_qs_write, repl_revoke_session,
+    repl_server_uuid, repl_session_live, repl_session_setup, repl_settle, ReplSessionSetup,
 };
+use crate::be::BackendTransaction;
 use crate::prelude::*;
 use crate::repl::proto::{ReplCidRange, ReplIncrementalContext, ReplRuvRange};
+use kubidm_proto::backup::BackupCompression;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Changed on several servers before C goes away, and on B when C is about to return.
@@ -87,6 +89,27 @@ async fn purge(server: &QueryServer, ct: Duration) {
 /// starts the purge first, but does not wait for it.
 async fn restart(server: QueryServer, dir: &std::path::Path, ct: Duration) -> QueryServer {
     drop(server);
+    repl_open_server(dir, ct).await
+}
+
+async fn backup(server: &QueryServer) -> Vec<u8> {
+    let mut backup = Vec::new();
+    let mut txn = server.read().await.unwrap();
+    txn.get_be_txn()
+        .backup(&mut backup, BackupCompression::NoCompression)
+        .expect("Failed to back up");
+    backup
+}
+
+/// Restore a backup into an empty directory and start the server.
+async fn restore(backup: &[u8], dir: &std::path::Path, ct: Duration) -> QueryServer {
+    {
+        let (be, _schema) = repl_open_backend(dir);
+        let mut txn = be.write().expect("Failed to open the backend");
+        txn.restore(backup, BackupCompression::NoCompression)
+            .expect("Failed to restore");
+        txn.commit().expect("Failed to commit");
+    }
     repl_open_server(dir, ct).await
 }
 
@@ -694,10 +717,12 @@ async fn test_repl_trimmed_ids_after_refresh(a: &QueryServer, b: &QueryServer) {
 
 /// A server is refreshed from A while A still has a tombstone of B, and B has made no change for
 /// longer than the changelog age. So the ranges of A no longer have B. The refreshed server must
-/// still delete the tombstone at its next purge, also after a restart.
+/// still delete the tombstone at its next purge, also after a restart, and also if it is restored
+/// from a backup that it made before that purge.
 #[qs_pair_test]
 async fn test_repl_trimmed_ids_tombstone_after_refresh(a: &QueryServer, b: &QueryServer) {
     let dir = tempfile::tempdir().expect("Failed to create a temporary directory");
+    let dir_restored = tempfile::tempdir().expect("Failed to create a temporary directory");
     let (a, b) = (node("A", a), node("B", b));
     let mut world = World::new(&[a, b], &[]).await;
 
@@ -725,20 +750,24 @@ async fn test_repl_trimmed_ids_tombstone_after_refresh(a: &QueryServer, b: &Quer
     let d = repl_open_server(dir.path(), ct).await;
     let ct = world.advance(1);
     refresh(a.qs, &d, ct).await.expect("Failed to refresh D");
+    let backup = backup(&d).await;
     let ct = world.advance(1);
     let d = restart(d, dir.path(), ct).await;
-    world.note("D started again", &[node("D", &d)]).await;
-    let before = entry_state(&d, DELETED).await;
-    let ct = world.advance(1);
-    purge(&d, ct).await;
-    let after = entry_state(&d, DELETED).await;
+    let restored = restore(&backup, dir_restored.path(), ct).await;
 
-    assert_eq!(
-        (before, after),
-        ("tombstone", "absent"),
-        "{}",
-        world.report()
-    );
+    for (name, server) in [("D", &d), ("restored D", &restored)] {
+        world.note("started again", &[node(name, server)]).await;
+        let before = entry_state(server, DELETED).await;
+        let ct = world.advance(1);
+        purge(server, ct).await;
+        let after = entry_state(server, DELETED).await;
+        assert_eq!(
+            (before, after),
+            ("tombstone", "absent"),
+            "{name} {}",
+            world.report()
+        );
+    }
 }
 
 /// A was away for too long and has just started. Until its first purge it has no ranges to give. A
@@ -764,8 +793,9 @@ async fn test_repl_trimmed_ids_refresh_before_first_purge(a: &QueryServer, b: &Q
     assert_eq!(pull_once(a, b, ct).await, Pull::NoChanges);
 }
 
-/// T was away for almost as long as the changelog age, and is accepted. But A had just trimmed the
-/// changes of T, so A gets the range of T as if it had never known T. A was also refreshed while C
+/// T was cut off for almost as long as the changelog age, and is accepted, because it still has its
+/// last change that A knew. But A had just trimmed the changes of T, so A gets the range of T as if
+/// it had never known T. A was also refreshed while C
 /// was away, so T is the only server that A and C both know, and only that range can show that C was
 /// away for too long.
 #[qs_pair_test]
@@ -789,21 +819,23 @@ async fn test_repl_trimmed_ids_range_of_a_server_trimmed_before(a: &QueryServer,
     purge(a.qs, ct).await;
     assert_eq!(world.pull(a, t).await, Pull::Applied);
 
-    // T is away until A has just trimmed it.
+    // T is cut off until A has just trimmed it. It still purges, the last time just before that. So
+    // it has recent changes, and still the last one that A knew.
     let t_uuid = repl_server_uuid(t.qs, world.ct).await;
     let trimmed = t_last + Duration::from_secs(CHANGELOG_MAX_AGE + 1);
     while world.ct + Duration::from_secs(PURGE_FREQUENCY) < trimmed {
         let ct = world.advance(PURGE_FREQUENCY);
         purge(a.qs, ct).await;
+        purge(t.qs, ct).await;
     }
     world.ct = trimmed;
     purge(a.qs, trimmed).await;
-    world.note("A trimmed T", &[a]).await;
+    world.note("A trimmed T", &[a, t]).await;
     assert!(!ranges(a.qs).await.contains_key(&t_uuid));
 
-    // T is back in time. It still has its last change that A knew, so A misses nothing.
+    // T is back in time.
     assert_eq!(world.pull(t, a).await, Pull::Applied);
-    assert!(ranges(a.qs).await.contains_key(&t_uuid));
+    assert_eq!(range_starts(a.qs).await.get(&t_uuid), Some(&t_last));
 
     let ct = world.advance(1);
     let c = restart(c, dir.path(), ct).await;
@@ -912,6 +944,34 @@ async fn test_repl_trimmed_ids_one_way_three_servers(a: &QueryServer, b: &QueryS
         "{}",
         world.report()
     );
+}
+
+/// Nobody can pull from A for too long. In that time E joins, or is repaired, with a refresh from D.
+/// The content of D misses the deletion on A, and D has trimmed A. So E must refuse A like D does.
+#[qs_pair_test]
+async fn test_repl_trimmed_ids_refresh_during_outage(a: &QueryServer, d: &QueryServer) {
+    let dir = tempfile::tempdir().expect("Failed to create a temporary directory");
+    let (a, d) = (node("A", a), node("D", d));
+    let mut world = World::new(&[a, d], &[d]).await;
+    one_way_outage(&mut world, a, d, &[a, d], &[(d, a)]).await;
+
+    let ct = world.advance(1);
+    let e = repl_open_server(dir.path(), ct).await;
+    let ct = world.advance(1);
+    refresh(d.qs, &e, ct).await.expect("Failed to refresh E");
+    // It is not a range on E either.
+    assert_eq!(ranges(&e).await, ranges(d.qs).await);
+    let after_refresh = world.pull(a, node("E", &e)).await;
+
+    let ct = world.advance(1);
+    let e = restart(e, dir.path(), ct).await;
+    let e = node("E", &e);
+    let after_restart = world.pull(a, e).await;
+    world.note_content("refused", &[a, d, e]).await;
+
+    let refused = Pull::Failed(OperationError::ReplInvalidRUVState);
+    assert_eq!(after_refresh, refused, "{}", world.report());
+    assert_eq!(after_restart, refused, "{}", world.report());
 }
 
 /// T was away for almost exactly the changelog age, and has purged its last change that the others
