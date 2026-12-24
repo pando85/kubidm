@@ -389,12 +389,12 @@ mod tests {
         )
     }
 
-    fn eq(attr: Attribute, value: &str) -> ProtoFilter {
+    fn eq(attr: &Attribute, value: &str) -> ProtoFilter {
         ProtoFilter::Eq(attr.to_string(), value.to_string())
     }
 
     fn all_persons_and(rule: ProtoFilter) -> ProtoFilter {
-        ProtoFilter::And(vec![eq(Attribute::Class, "person"), rule])
+        ProtoFilter::And(vec![eq(&Attribute::Class, "person"), rule])
     }
 
     fn add_member(txn: &mut QueryServerWriteTransaction<'_>, group: Uuid, member: Uuid) {
@@ -745,7 +745,7 @@ mod tests {
         txn.internal_create(vec![dynamic_group(
             "rota",
             ROTA,
-            all_persons_and(eq(Attribute::MemberOf, "on_call")),
+            all_persons_and(eq(&Attribute::MemberOf, "on_call")),
         )])
         .expect("dynamic group");
         txn.internal_create(vec![group("door", DOOR, &[ROTA]), group("keys", KEYS, &[])])
@@ -782,9 +782,9 @@ mod tests {
         let ct = duration_from_epoch_now();
         let mut txn = server.write(ct).await.unwrap();
         setup(&mut txn);
-        let not_in_the_team = ProtoFilter::AndNot(Box::new(eq(Attribute::DirectMemberOf, "team")));
+        let not_in_the_team = ProtoFilter::AndNot(Box::new(eq(&Attribute::DirectMemberOf, "team")));
         txn.internal_create(vec![
-            dynamic_group("staff", STAFF, eq(Attribute::Class, "person")),
+            dynamic_group("staff", STAFF, eq(&Attribute::Class, "person")),
             dynamic_group("guests", GUESTS, all_persons_and(not_in_the_team)),
         ])
         .expect("dynamic groups");
@@ -797,9 +797,9 @@ mod tests {
 
     #[test]
     fn rules_about_memberships() {
-        let name = || eq(Attribute::Name, "ada");
+        let name = || eq(&Attribute::Name, "ada");
         for rule in [
-            eq(Attribute::MemberOf, "team"),
+            eq(&Attribute::MemberOf, "team"),
             ProtoFilter::Eq("MemberOf".to_string(), "team".to_string()),
             ProtoFilter::Cnt("directmemberof".to_string(), "team".to_string()),
             ProtoFilter::Pres("memberof".to_string()),
@@ -807,7 +807,7 @@ mod tests {
                 name(),
                 ProtoFilter::And(vec![
                     name(),
-                    ProtoFilter::AndNot(Box::new(eq(Attribute::MemberOf, "team"))),
+                    ProtoFilter::AndNot(Box::new(eq(&Attribute::MemberOf, "team"))),
                 ]),
             ]),
         ] {
@@ -818,7 +818,7 @@ mod tests {
             ProtoFilter::SelfUuid,
             ProtoFilter::And(vec![]),
             // The words are only a value here.
-            eq(Attribute::Name, "memberof"),
+            eq(&Attribute::Name, "memberof"),
             ProtoFilter::AndNot(Box::new(ProtoFilter::Or(vec![name()]))),
         ] {
             assert!(!refers_to_memberships(&rule), "{rule:?}");
