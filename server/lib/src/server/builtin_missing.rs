@@ -19,6 +19,47 @@ const REQUIRED_BUILTINS: [(Uuid, &str); 3] = [
     (UUID_KEY_PROVIDER_INTERNAL, "internal key provider"),
 ];
 
+/// The built-in entries that restrict others: without one, people can do more than before.
+/// With the name, and what that means until the entry is back.
+const PROTECTING_BUILTINS: [(Uuid, &str, &str); 3] = [
+    (
+        UUID_IDM_HIGH_PRIVILEGE,
+        "idm_high_privilege",
+        "No account or group counts as privileged. Members of the lower administrator groups, such as idm_service_desk, idm_people_admins and idm_group_admins, can change the accounts and groups of full administrators, reset their credentials and take them over. The approval rules for privileged groups don't apply either. Until the group is back, only leave people in these groups whom you trust with the whole server.",
+    ),
+    (
+        UUID_IDM_ALL_PERSONS,
+        "idm_all_persons",
+        "The account policy of this group does not apply, so persons can use a password without a second factor. Until the group is back, set that policy on another group that has all persons as members.",
+    ),
+    (
+        UUID_IDM_ALL_ACCOUNTS,
+        "idm_all_accounts",
+        "The account policy of this group does not apply, so sessions have no time limit unless another group sets one. Until the group is back, set that policy on another group that has all accounts as members.",
+    ),
+];
+
+/// How to get an entry back from the recycle bin.
+const REVIVE: &str = "It is still in the recycle bin, for a week from its deletion, and only from there it can be restored with its content. As a member of idm_recycle_bin_admins, run `kubidm recycle-bin revive --name admin <uuid>`, and then `kubidmd domain remigrate` on this server.";
+
+/// How to get an entry back that is a tombstone or gone.
+const CREATE_AGAIN: &str = "It can be created again with `kubidmd domain remigrate` on one server, once its tombstone is gone from EVERY replica, about a week after it became one. Doing that earlier can damage the other replicas. See https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html#get-the-entry-back";
+
+/// Log that a migration updates built-in entries that are in the recycle bin, and leaves them
+/// there.
+pub(super) fn report_recycled_builtins(stored: &[Arc<EntrySealedCommitted>]) {
+    for entry in stored
+        .iter()
+        .filter(|entry| entry.mask_recycled().is_none())
+    {
+        error!(
+            uuid = %entry.get_uuid(),
+            name = %entry.get_display_id(),
+            "A built-in entry was deleted. The server runs without it. {REVIVE}"
+        );
+    }
+}
+
 impl QueryServerWriteTransaction<'_> {
     /// The stored entry with this uuid, also if it is recycled or a tombstone.
     pub(super) fn kubidm_stored_builtin(
@@ -52,10 +93,33 @@ impl QueryServerWriteTransaction<'_> {
             error!(
                 %uuid,
                 %name,
-                "UNABLE TO PROCEED. A built-in entry that the server can't work without was deleted. Restore a backup from before that, or refresh this server from a replica that still has the entry."
+                "UNABLE TO PROCEED. A built-in entry that the server can't work without was deleted. Restore a backup from before that. If a replica still has the entry, you can also move the database file of this server aside, start it with an empty database and refresh it from that replica. See https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html#entries-the-server-cant-work-without"
             );
         }
         Err(OperationError::InvalidDbState)
+    }
+
+    /// Log an error for each of [PROTECTING_BUILTINS] that is not live, and return them. Every
+    /// start up does this, as the server runs without them.
+    pub(super) fn kubidm_report_missing_protections(
+        &mut self,
+    ) -> Result<Vec<Uuid>, OperationError> {
+        let mut missing = Vec::new();
+        for (uuid, name, consequence) in PROTECTING_BUILTINS {
+            let stored = self.kubidm_stored_builtin(uuid)?;
+            let restore = match &stored {
+                Some(stored) if stored.mask_recycled_ts().is_some() => continue,
+                Some(stored) if stored.mask_tombstone().is_some() => REVIVE,
+                _ => CREATE_AGAIN,
+            };
+            error!(
+                %uuid,
+                %name,
+                "SECURITY: a built-in group that protects others was deleted. {consequence} {restore}"
+            );
+            missing.push(uuid);
+        }
+        Ok(missing)
     }
 
     /// Prepare the definition of a built-in entry, so that writing it can't fail because this
@@ -86,7 +150,7 @@ impl QueryServerWriteTransaction<'_> {
             error!(
                 %uuid,
                 %name,
-                "A built-in entry was deleted, and can't be created again while its tombstone exists. The server runs without it. About a week after the entry became a tombstone, when it is purged on all replicas, run `kubidmd domain remigrate` on one of them to create the entry again."
+                "A built-in entry was deleted, and only its tombstone is left. The server runs without it. {CREATE_AGAIN}"
             );
             return Ok(false);
         }
@@ -452,6 +516,81 @@ pub(crate) mod tests {
         }
     }
 
+    /// A start up that runs the domain migrations again, as the first one after a pre-release
+    /// does, creates a purged `idm_high_privilege`. The privileged groups that the extension
+    /// levels added are members of it again.
+    #[qs_test]
+    async fn test_kubidm_start_up_restores_high_privilege_members(server: &QueryServer) {
+        const GROUP: Uuid = UUID_IDM_HIGH_PRIVILEGE;
+        let ct = duration_from_epoch_now();
+        let ct = delete(server, ct, &[GROUP], Deleted::Tombstone).await;
+        let ct = reap(server, ct).await;
+        let mut txn = server.write(ct).await.unwrap();
+        txn.internal_modify_uuid(
+            UUID_DOMAIN_INFO,
+            &ModifyList::new_purge_and_set(Attribute::DomainDevelopmentTaint, Value::Bool(true)),
+        )
+        .expect("modify");
+        txn.commit().expect("commit");
+        assert!(live(server, GROUP).await.is_none());
+
+        start_up(server, ct + Duration::from_secs(1)).await;
+
+        let high_privilege = live(server, GROUP).await.expect("group");
+        for member in [
+            UUID_IDM_ADMINS,
+            UUID_IDM_APPROVAL_ADMINS,
+            UUID_IDM_SCIM_PROVISIONING_ADMINS,
+            UUID_IDM_DYNGROUP_ADMINS,
+            UUID_IDM_ACCESS_REVIEW_ADMINS,
+        ] {
+            assert!(has_member(&high_privilege, member), "{member}");
+        }
+    }
+
+    /// A group that restricts others is reported for as long as it is missing: in the recycle
+    /// bin, as a tombstone, and once that is gone.
+    #[qs_test]
+    async fn test_kubidm_missing_protections_are_reported(server: &QueryServer) {
+        const GROUP: Uuid = UUID_IDM_HIGH_PRIVILEGE;
+        async fn check(server: &QueryServer, ct: Duration, missing: Vec<Uuid>) {
+            let mut txn = server.write(ct).await.unwrap();
+            assert_eq!(txn.kubidm_report_missing_protections(), Ok(missing));
+        }
+        let ct = duration_from_epoch_now();
+        check(server, ct, Vec::new()).await;
+
+        let ct = delete(server, ct, &[GROUP], Deleted::Recycled).await;
+        check(server, ct, vec![GROUP]).await;
+
+        let ct = ct + Duration::from_secs(RECYCLEBIN_MAX_AGE + 1);
+        let mut txn = server.write(ct).await.unwrap();
+        txn.purge_recycled().expect("purge");
+        txn.commit().expect("commit");
+        let ct = ct + Duration::from_secs(1);
+        assert!(stored(server, &[GROUP]).await[0].mask_tombstone().is_none());
+        check(server, ct, vec![GROUP]).await;
+
+        let ct = reap(server, ct).await;
+        check(server, ct, vec![GROUP]).await;
+    }
+
+    /// The running server has applied all extension levels, so a re-migration restores what
+    /// they installed also while the marker is a tombstone.
+    #[qs_test]
+    async fn test_kubidm_remigrate_with_tombstoned_extension_marker(server: &QueryServer) {
+        const PROFILE: Uuid = UUID_IDM_ACP_DYNGROUP_MANAGE;
+        let ct = duration_from_epoch_now();
+        let ct = delete(server, ct, &[PROFILE], Deleted::Tombstone).await;
+        let ct = reap(server, ct).await;
+        let marker = [UUID_KUBIDM_EXTENSION_INFO];
+        let ct = delete(server, ct, &marker, Deleted::Tombstone).await;
+        assert!(live(server, PROFILE).await.is_none());
+
+        remigrate(server, ct).await;
+        assert!(live(server, PROFILE).await.is_some());
+    }
+
     /// Without a marker, start up runs all extension levels. It can record that again once
     /// the tombstone is purged.
     #[qs_test]
@@ -500,18 +639,45 @@ pub(crate) mod tests {
         assert_eq!(level(&after[0]), Some(KUBIDM_EXTENSION_TGT_LEVEL));
     }
 
-    /// The server refuses to start without the entries it can't work without.
+    /// Move an entry to the recycle bin or back in the database only, as a running server
+    /// could not reload without some of them.
+    async fn set_recycled(server: &QueryServer, ct: Duration, uuid: Uuid, recycled: bool) {
+        let mut txn = server.write(ct).await.unwrap();
+        let cid = *txn.get_cid();
+        let before = txn.internal_search_all_uuid(uuid).expect("entry");
+        let after = (*before).clone().invalidate(cid, &txn.trim_cid);
+        let after = if recycled {
+            after.to_recycled()
+        } else {
+            after.to_revived()
+        };
+        let after = after
+            .validate(&txn.schema)
+            .expect("valid")
+            .seal(&txn.schema);
+        txn.be_txn
+            .modify(&cid, &[before], &[after])
+            .expect("modify");
+        txn.commit().expect("commit");
+    }
+
+    /// The server refuses to start without the entries it can't work without, and starts
+    /// once they are back.
     #[qs_test]
-    async fn test_kubidm_required_builtins(server: &QueryServer) {
-        for uuid in [UUID_DOMAIN_INFO, UUID_SYSTEM_CONFIG] {
-            let mut txn = server.write(duration_from_epoch_now()).await.unwrap();
-            assert_eq!(txn.kubidm_check_required_builtins(), Ok(()));
-            txn.internal_delete(&filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid))))
-                .expect("delete");
+    async fn test_kubidm_start_up_without_required_builtins(server: &QueryServer) {
+        let mut ct = duration_from_epoch_now();
+        for (uuid, name) in REQUIRED_BUILTINS {
+            ct += Duration::from_secs(1);
+            set_recycled(server, ct, uuid, true).await;
             assert_eq!(
-                txn.kubidm_check_required_builtins(),
-                Err(OperationError::InvalidDbState)
+                server.initialise_helper(ct, DOMAIN_TGT_LEVEL).await,
+                Err(OperationError::InvalidDbState),
+                "{name}"
             );
+            ct += Duration::from_secs(1);
+            set_recycled(server, ct, uuid, false).await;
+            ct += Duration::from_secs(1);
+            start_up(server, ct).await;
         }
     }
 

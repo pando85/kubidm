@@ -278,9 +278,9 @@ impl QueryServer {
         // have earlier ones. Only tests bootstrap below the target domain level, whose
         // schema and built-ins the extension levels rely on.
         if write_txn.get_domain_version() == DOMAIN_TGT_LEVEL {
-            // The domain migrations create a missing `idm_high_privilege` again, without the
-            // members that the extension levels added.
-            if db_domain_version < domain_target_level {
+            // The domain migrations, if any ran above, create a missing `idm_high_privilege`
+            // again, without the members that the extension levels added.
+            if db_domain_version < domain_target_level || domain_development_taint {
                 write_txn.kubidm_restore_extension_entries(db_extension_level)?;
             }
             write_txn.kubidm_apply_extension_migrations(db_extension_level)?;
@@ -322,6 +322,9 @@ impl QueryServer {
         let (skipped_builtin, skipped_acps) =
             super::acp_skipped_report(&write_txn.get_accesscontrols().get_skipped_profiles());
 
+        // Kubidm: at every start up, as the server runs with less protection until they are back.
+        write_txn.kubidm_report_missing_protections()?;
+
         // We are ready to run
         write_txn.set_phase(ServerPhase::Running);
 
@@ -340,7 +343,7 @@ impl QueryServer {
             // release builds only migrate when the domain level changes (apart from the few
             // profiles in `KUBIDM_CHANGED_BUILTIN_ACPS`), and pre-release
             // builds re-run the domain migration of the current level on every start, which
-            // leaves the built-ins of the extension levels as they are.
+            // leaves the profiles of the extension levels as they are.
             error!(
                 "To repair the built-in access control profiles, run `kubidmd domain remigrate` on this server"
             );
@@ -405,9 +408,15 @@ impl QueryServerWriteTransaction<'_> {
         match self.internal_search_all_uuid(UUID_KUBIDM_EXTENSION_INFO) {
             Ok(entry) => match entry.get_ava_single_uint32(Attribute::KubidmExtensionLevel) {
                 Some(level) => Ok(level),
+                None if entry.mask_tombstone().is_none() => {
+                    error!(
+                        "The Kubidm extension marker was deleted, so nothing stops an older Kubidm version from starting on this database. Don't start one. This ends at the first start after the tombstone of the marker is gone, about a week after it became one"
+                    );
+                    Ok(KUBIDM_EXTENSION_LEVEL_0)
+                }
                 None => {
-                    // Schema requires the level, so this is damage or a tombstone.
-                    // Re-running every (idempotent) level is the safe repair.
+                    // Schema requires the level, so this is damage. Re-running every
+                    // (idempotent) level is the safe repair.
                     warn!("Kubidm extension marker has no level, treating it as level 0");
                     Ok(KUBIDM_EXTENSION_LEVEL_0)
                 }
@@ -479,10 +488,8 @@ impl QueryServerWriteTransaction<'_> {
     ) -> Result<(), OperationError> {
         if let Some(marker) = self.kubidm_stored_builtin(UUID_KUBIDM_EXTENSION_INFO)? {
             if marker.mask_tombstone().is_none() {
-                warn!(
-                    level,
-                    "The Kubidm extension marker was deleted, not recording the level until its tombstone is purged"
-                );
+                // Reading the level has logged the error.
+                debug!(level, "Not recording the level in a tombstone");
                 return Ok(());
             }
             // Also in the recycle bin.
@@ -660,7 +667,11 @@ impl QueryServerWriteTransaction<'_> {
         if self.get_domain_version() != DOMAIN_TGT_LEVEL {
             return Ok(());
         }
-        let level = self.kubidm_extension_level()?;
+        // A running server has applied all levels. A tombstone doesn't record that.
+        let level = match self.kubidm_stored_builtin(UUID_KUBIDM_EXTENSION_INFO)? {
+            Some(marker) if marker.mask_tombstone().is_none() => KUBIDM_EXTENSION_TGT_LEVEL,
+            _ => self.kubidm_extension_level()?,
+        };
         self.kubidm_restore_extension_entries(level)?;
         self.kubidm_migrate_builtin_acp_batch(
             "built-in access controls of the Kubidm extension levels",
@@ -1015,6 +1026,12 @@ impl QueryServerWriteTransaction<'_> {
 
             self.internal_create(vec![e])
         } else if results.len() == 1 {
+            // Kubidm: it may be in the recycle bin, and stays there. A definition without a
+            // class only adds values to an entry that has its own definition.
+            if e.attribute_pres(Attribute::Class) {
+                super::builtin_missing::report_recycled_builtins(&results);
+            }
+
             // This is always ignored during migration.
             e.remove_ava(&Attribute::MemberCreateOnce);
 

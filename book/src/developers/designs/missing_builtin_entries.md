@@ -20,7 +20,7 @@ another week. After that it is gone.
 
 | State of the built-in entry | The migration                                                   |
 | --------------------------- | --------------------------------------------------------------- |
-| In the recycle bin          | Updates it, and leaves it in the recycle bin                    |
+| In the recycle bin          | Updates it, leaves it in the recycle bin, and logs an error     |
 | Tombstone                   | Skips it, and logs an error. A tombstone never becomes an entry |
 | Gone                        | Creates it again, with the same UUID                            |
 
@@ -34,13 +34,42 @@ Everything else is written as usual. The migration only removes or skips, so rep
 the same result.
 
 If the marker of the extension level is a tombstone, the server can't record the level. It then runs all extension
-levels at each start, until the tombstone is gone.
+levels at each start, until the first start after the tombstone is gone. Until then, nothing stops an older Kubidm
+version from starting on the database, and the log warns about it: don't start one.
+
+## Groups That Protect Others
+
+Most deleted entries only take access away. Without one of these groups, people can do **more** than before:
+
+- **`idm_high_privilege`**: the access rules of lower administrators leave out the members of this group. Without it,
+  they leave out no one: lower administrators can change full administrators, reset their credentials and take them
+  over. The approval rules for privileged groups don't apply either.
+- **`idm_all_persons`**: its account policy asks every person for multi-factor authentication, by default.
+- **`idm_all_accounts`**: its account policy limits how long a session lasts, by default.
+
+The server still starts, as only a running server purges a tombstone. It logs an error with the word `SECURITY` at every
+start, until the group is back. What to do meanwhile:
+
+- **`idm_high_privilege`**: only leave people whom you trust with the whole server in `idm_service_desk`,
+  `idm_people_admins`, `idm_people_on_boarding`, `idm_group_admins`, `idm_unix_admins`, `idm_service_account_admins`,
+  `idm_oauth2_account_admins` and `idm_access_control_admins`. The same goes for delegated administrators.
+- **`idm_all_persons` and `idm_all_accounts`**: set the same account policy on another group that has all of them as
+  members.
+
+If you set an account policy on another built-in group, it is lost with that group too. The server doesn't report that.
 
 ## Entries the Server Can't Work Without
 
 The domain info, the system config and the internal key provider are needed before any migration. If one of them was
-deleted, the server does not start. The log names the entry. Restore a backup from before it was deleted, or refresh the
-server from a replica that still has it.
+deleted, the server does not start. The log names the entry. There are two ways out:
+
+- **Restore a backup** from before the entry was deleted.
+- **Refresh from a replica** that still has the entry. A server that doesn't start can't be refreshed, so give it an
+  empty database first:
+  1. Move the database file aside, with its `-wal`, `-shm` and `-journal` files. Keep them until the server works again.
+  2. Start the server. It creates an empty database, with a new replication certificate.
+  3. Exchange the certificate with the other nodes, as for [a new node](../../repl/deployment.md).
+  4. [Refresh the server](../../runbooks/replication.md#fix) from that replica.
 
 ## Get the Entry Back
 
@@ -51,12 +80,33 @@ server from a replica that still has it.
 kubidm recycle-bin revive --name admin <uuid>
 ```
 
-**Once it is a tombstone**, wait until it is gone on every replica. That takes about two weeks from the day it was
-deleted. Then run `kubidmd domain remigrate` on **one** replica, and let it replicate:
+This is the only stage at which the entry comes back as it was. Later, it is created with what Kubidm ships.
 
-- Two replicas that create the same entry are in conflict.
-- A replica that still has the tombstone ignores the new entry. If the entry is missing on a replica, run the command
-  again on the one that has it.
+**Once it is a tombstone**, there are three steps:
 
-The new entry has the members that Kubidm ships. Members that you added to the old one are lost. If another entry uses
-its name by now, the migration fails and changes nothing: rename the other entry first.
+1. **Wait until the tombstone is gone on EVERY replica.** That takes about two weeks from the day the entry was deleted.
+   A replica only purges while it runs, so one that was stopped can still have it. Check each one: stop the server, or
+   use [a restored copy of a new backup](../../database_maintenance.md#inspecting-the-database), and run
+
+   ```bash
+   kubidmd db-scan list-id2entry -c /etc/kubidm/server.toml | grep <uuid>
+   ```
+
+   A line with `tombstoned` means wait. No line means that it is gone.
+
+2. **Run `kubidmd domain remigrate` on one replica only**, and let it replicate. Two replicas that create the same entry
+   are in conflict.
+3. **Check that every replica has the entry.** If one lacks it,
+   [refresh that replica](../../runbooks/replication.md#fix) from the one that has it. Don't run the command again, and
+   don't change the entry before that.
+
+Don't skip the first step. A replica that still has the tombstone ignores the new entry, and never asks for it again.
+The next change of the entry then only sends what changed. The replica stores that part as an entry without a UUID,
+which it can't load.
+
+An upgrade to a new domain level also creates entries that are gone, and so does every start of a pre-release. So if a
+built-in entry was deleted, check the first step before you upgrade too.
+
+The new entry has the members and settings that Kubidm ships. Those that you added to the old one are lost. For
+`idm_high_privilege`, this means that your own privileged groups are not protected until you add them again. If another
+entry uses the name by now, the migration fails and changes nothing: rename the other entry first.
