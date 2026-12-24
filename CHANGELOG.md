@@ -53,6 +53,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   file system with hard links. A failed restore changes nothing, and a database that is locked, in use, not readable or
   damaged as a file is never replaced. See
   [Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back)
+- OAuth2: ID tokens say how the person signed in, with the `acr` and `amr` claims, and discovery lists
+  `acr_values_supported`. The consent page tells the person. Access tokens and userinfo don't change, and a custom claim
+  named `acr` or `amr` keeps its values. See
+  [How the person signed in](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#how-the-person-signed-in-acr-and-amr)
 - Web interface: the sign-in page says when an application needs a stronger or a more recent sign-in, and offers "Sign
   in with a passkey" if that is what it needs
 - Web interface: "My access", under "My account", shows people which groups they are in, which of these memberships end

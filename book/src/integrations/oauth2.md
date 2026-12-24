@@ -549,18 +549,19 @@ The first time someone opens an application, and again when its scopes change, K
 know who they are. The page shows the application with its [image](../customising.md), the account that is signed in,
 where the browser goes next, and what the application receives:
 
-| Row                             | Shown when                                                              |
-| ------------------------------- | ----------------------------------------------------------------------- |
-| Name and username               | Always                                                                  |
-| Account ID and time of sign-in  | Always. With the scope `profile`, also when the account last changed    |
-| Access while you are away       | Always: every application gets a refresh token                          |
-| Email address                   | The scope `email` is granted                                            |
-| Groups                          | One of the scopes `groups`, `groups_uuid`, `groups_name`, `groups_spn`  |
-| Public SSH keys                 | The scope `ssh_publickeys` is granted                                   |
-| Other data, with the claim name | A [claim map](custom_claims.md) applies to the account                  |
-| Other permissions               | Any other scope is granted, including one from a supplemental scope map |
+| Row                             | Shown when                                                                                                                                                                                      |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name and username               | Always                                                                                                                                                                                          |
+| Account ID and time of sign-in  | Always. With the scope `openid`, also [how the person signed in](oauth2/sign_in_policies.md#how-the-person-signed-in-acr-and-amr). With the scope `profile`, also when the account last changed |
+| Access while you are away       | Always: every application gets a refresh token                                                                                                                                                  |
+| Email address                   | The scope `email` is granted                                                                                                                                                                    |
+| Groups                          | One of the scopes `groups`, `groups_uuid`, `groups_name`, `groups_spn`                                                                                                                          |
+| Public SSH keys                 | The scope `ssh_publickeys` is granted                                                                                                                                                           |
+| Other data, with the claim name | A [claim map](custom_claims.md) applies to the account                                                                                                                                          |
+| Other permissions               | Any other scope is granted, including one from a supplemental scope map                                                                                                                         |
 
-The scope `openid` does not change the list: without it there is no ID token, but the userinfo endpoint still answers.
+Without the scope `openid` there is no ID token, which is the only place that says how the person signed in. The
+userinfo endpoint still answers with the rest.
 
 The list shows the values at that moment. Later the application receives the current ones. Kubidm asks again when the
 granted scopes change, but not when you add or change a claim map.
