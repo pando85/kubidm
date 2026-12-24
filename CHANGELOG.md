@@ -72,13 +72,19 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Web interface: "My access", under "My account", shows people which groups they are in, which of these memberships end
   and when, which come through another group, and which of their access requests wait. It shows nothing about others.
   See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
+- The server restores `idm_high_privilege`, `idm_all_persons` and `idm_all_accounts` by itself if one of them is in the
+  recycle bin. Nobody can delete these groups, but two servers that change one at the same time can still end up without
+  it, and then people can do more than before. The server checks at the start and every minute. If a group can't be
+  restored, the log repeats the `SECURITY` error every hour, and the new metric `kubidm_protecting_groups_missing`
+  counts it. See
+  [Groups That Protect Others](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html#groups-that-protect-others)
 
 ### Fixed
 
 - An upgrade to a new domain level and `kubidmd domain remigrate` no longer stop the server if a built-in entry was
   deleted. Before, a tombstone of one made the server panic, and a group in the recycle bin that other built-in entries
   refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If
-  people can do more without it, as without `idm_high_privilege`, each start logs an error that says so. See
+  people can do more without it, as without `idm_high_privilege`, the log has an error that says so. See
   [Deleted Built-in Entries](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html)
 - Replication: an entry that is created with the UUID of a deleted one now reaches servers that have not purged the
   deletion yet. Until now they ignored it, and a later change left them with a part of the entry. Such a server could

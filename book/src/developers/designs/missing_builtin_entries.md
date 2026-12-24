@@ -47,8 +47,47 @@ Most deleted entries only take access away. Without one of these groups, people 
 - **`idm_all_persons`**: its account policy asks every person for multi-factor authentication, by default.
 - **`idm_all_accounts`**: its account policy limits how long a session lasts, by default.
 
-The server still starts, as only a running server purges a tombstone. It logs an error with the word `SECURITY` at every
-start, until the group is back. What to do meanwhile:
+The server still starts, as only a running server can restore the group or purge its tombstone.
+
+### Automatic Restore
+
+A server checks these three groups before it accepts connections, and then every minute. If one is in the recycle bin,
+it restores it. Nobody can delete these groups on purpose, so this undoes nobody's choice. Other built-in entries are
+not restored: those only take access away.
+
+- **After an invalid merge**, a plain restore can fail. For example, one server made the group a Unix group while
+  another one gave it an account policy: the merged entry has both settings, but only one of the two classes. The server
+  first adds the class that is missing. It never removes anything from the group to make it valid.
+- **It tries once an hour for each group**, whether that worked or not. A failure changes nothing, and the log has the
+  reason, such as a Unix ID that another group uses by now. Fix that, and the next try works.
+- **Several servers can restore the group at the same time.** They end up with the same entry. For an older version, it
+  looks like a restore by hand. If one server already made a tombstone of it, the tombstone wins on all of them. As with
+  any change on two servers, the newer one of two member lists wins: after a restore, wait until the servers have
+  replicated before you change the members.
+- **A read-only replica doesn't restore the group**, as what it writes stays there. It gets the group from the server
+  that it replicates from.
+- **In maintenance** a server refuses writes, so it restores the group after that.
+
+What comes back:
+
+| What                                                                               | After a deletion | After an invalid merge |
+| ---------------------------------------------------------------------------------- | ---------------- | ---------------------- |
+| Its members and its settings, with those of the merge                              | Yes              | Yes                    |
+| Its own membership in `idm_high_privilege`, which protects `idm_high_privilege`    | Yes              | Yes                    |
+| The groups that it was a member of                                                 | Yes              | No                     |
+| Other references to it, such as OAuth2 scope maps or the manager of an entry       | No               | No                     |
+| Members that were deleted meanwhile, and a parent group that was deleted before it | No               | No                     |
+
+Check the rest by hand. `kubidmd domain remigrate` adds the references that Kubidm ships.
+
+### If It Can't Be Restored
+
+Once the group is a tombstone or gone, the server doesn't create it again: see
+[Get the Entry Back](#get-the-entry-back).
+
+While a group is missing, the server logs an error with the word `SECURITY`: at the start, when it notices, and then
+every hour. The [metric](../../runbooks/health_and_metrics.md#node-state-metrics) `kubidm_protecting_groups_missing` is
+the number of missing groups. What to do meanwhile:
 
 - **`idm_high_privilege`**: only leave people whom you trust with the whole server in `idm_service_desk`,
   `idm_people_admins`, `idm_people_on_boarding`, `idm_group_admins`, `idm_unix_admins`, `idm_service_account_admins`,
@@ -74,8 +113,9 @@ deleted, the server does not start. The log names the entry. There are two ways 
 
 ## Get the Entry Back
 
-**While it is in the recycle bin**, revive it as a member of `idm_recycle_bin_admins`, and then run
-`kubidmd domain remigrate`, which adds the references that a migration left out:
+**While it is in the recycle bin**, a server restores the [groups that protect others](#groups-that-protect-others) by
+itself. Revive any other entry as a member of `idm_recycle_bin_admins`, and then run `kubidmd domain remigrate`, which
+adds the references that a migration left out:
 
 ```bash
 kubidm recycle-bin revive --name admin <uuid>

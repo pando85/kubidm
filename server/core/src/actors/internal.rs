@@ -18,6 +18,7 @@ use kubidmd_lib::{
     },
     idm::delayed::DelayedAction,
     prelude::*,
+    server::builtin_missing::{MissingProtection, ProtectionWatch},
     server::scim::ScimAssertEvent,
 };
 use tracing::{Instrument, Level};
@@ -189,6 +190,64 @@ impl QueryServerWriteV1 {
                 Err(err)
             }
         }
+    }
+
+    /// Kubidm: check that the built-in groups that protect others are there. Restore those in
+    /// the recycle bin if `can_restore`, and log the ones that are still missing. Returns how
+    /// many that are. `watch` limits how often a group is restored and logged.
+    ///
+    /// This runs every minute, so it only opens a write transaction to restore a group.
+    pub(crate) async fn handle_protecting_groups_check(
+        &self,
+        watch: &mut ProtectionWatch,
+        can_restore: bool,
+        ct: Duration,
+    ) -> Result<usize, OperationError> {
+        let mut missing = self.missing_protections().await?;
+        let due = if can_restore {
+            watch.restores_due(&missing, ct)
+        } else {
+            Vec::with_capacity(0)
+        };
+        if !due.is_empty() {
+            for uuid in due {
+                // One transaction each, so that a failure doesn't undo the others.
+                let mut idms_prox_write = match self.idms.proxy_write(ct).await {
+                    Ok(txn) => txn,
+                    Err(err) => {
+                        // Such as in maintenance. Nothing was tried, so the next check does.
+                        debug!(?err, "Unable to restore a protecting group now");
+                        break;
+                    }
+                };
+                watch.record_attempt(uuid, ct);
+                let restored = idms_prox_write
+                    .qs_write
+                    .kubidm_restore_protection(uuid)
+                    .and_then(|restored| {
+                        if restored {
+                            idms_prox_write.commit()
+                        } else {
+                            Ok(())
+                        }
+                    });
+                if let Err(err) = restored {
+                    error!(
+                        ?err,
+                        %uuid,
+                        "Unable to restore a built-in group that protects others, will retry in an hour"
+                    );
+                }
+            }
+            missing = self.missing_protections().await?;
+        }
+        watch.report(&missing, can_restore, ct);
+        Ok(missing.len())
+    }
+
+    async fn missing_protections(&self) -> Result<Vec<MissingProtection>, OperationError> {
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        idms_prox_read.qs_read.kubidm_missing_protections()
     }
 
     #[instrument(

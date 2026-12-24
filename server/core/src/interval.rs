@@ -23,12 +23,15 @@ use crate::{CoreAction, TaskName};
 
 use crate::actors::{QueryServerReadV1, QueryServerWriteV1};
 use kubidm_proto::backup::{ReplicationConfig, S3Config};
-use kubidmd_lib::constants::{PURGE_FREQUENCY, TIME_BOUNDED_REFRESH_FREQUENCY};
+use kubidmd_lib::constants::{
+    PROTECTING_GROUPS_CHECK_FREQUENCY, PURGE_FREQUENCY, TIME_BOUNDED_REFRESH_FREQUENCY,
+};
 use kubidmd_lib::event::{
     ApprovalSweepEvent, PurgeDeleteAfterEvent, PurgeRecycledEvent, PurgeTombstoneEvent,
     RefreshTimeBoundedMembershipEvent,
 };
 use kubidmd_lib::prelude::duration_from_epoch_now;
+use kubidmd_lib::server::builtin_missing::ProtectionWatch;
 
 pub(crate) struct IntervalActor;
 
@@ -121,6 +124,41 @@ impl IntervalActor {
             }
 
             info!("Stopped {}", super::TaskName::TimeBoundedRefresh);
+        })
+    }
+
+    /// Kubidm: check the built-in groups that protect others, restore them from the recycle
+    /// bin if `can_restore`, and record in `metrics` how many are missing. The first check
+    /// ends before this returns, so that the server doesn't accept connections without them.
+    pub async fn start_protecting_groups_check(
+        server: &'static QueryServerWriteV1,
+        metrics: Arc<NodeMetrics>,
+        can_restore: bool,
+        mut rx: broadcast::Receiver<CoreAction>,
+    ) -> tokio::task::JoinHandle<()> {
+        let mut watch = ProtectionWatch::default();
+        check_protecting_groups(server, &metrics, &mut watch, can_restore).await;
+
+        tokio::spawn(async move {
+            let period = Duration::from_secs(PROTECTING_GROUPS_CHECK_FREQUENCY);
+            let mut inter = interval_at(Instant::now() + period, period);
+            inter.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+            loop {
+                tokio::select! {
+                    Ok(action) = rx.recv() => {
+                        match action {
+                            CoreAction::Shutdown => break,
+                            CoreAction::Reload => continue,
+                        }
+                    }
+                    _ = inter.tick() => {
+                        check_protecting_groups(server, &metrics, &mut watch, can_restore).await;
+                    }
+                }
+            }
+
+            info!("Stopped {}", super::TaskName::ProtectingGroupsCheck);
         })
     }
 
@@ -317,6 +355,24 @@ impl IntervalActor {
             }
         })
     }
+}
+
+async fn check_protecting_groups(
+    server: &QueryServerWriteV1,
+    metrics: &NodeMetrics,
+    watch: &mut ProtectionWatch,
+    can_restore: bool,
+) {
+    let outcome = server
+        .handle_protecting_groups_check(watch, can_restore, duration_from_epoch_now())
+        .await
+        .inspect_err(|err| {
+            error!(
+                ?err,
+                "Unable to check the built-in groups that protect others, will retry"
+            );
+        });
+    metrics.record_protecting_groups(&outcome);
 }
 
 /// Start the task that runs `run` at every time of `schedule`, until the schedule has no

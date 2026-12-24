@@ -70,7 +70,7 @@ pub mod batch_modify;
 // Kubidm: built-in access rules that a patch release changed.
 pub(crate) mod builtin_acp_repair;
 // Kubidm: migrations of a database in which a built-in entry was deleted.
-pub(crate) mod builtin_missing;
+pub mod builtin_missing;
 pub mod create;
 // Kubidm: template driven delegated administration.
 pub mod delegation;

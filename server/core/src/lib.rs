@@ -1030,6 +1030,7 @@ pub(crate) enum TaskName {
     TlsAcceptorReload,
     MigrationReload,
     TimeBoundedRefresh,
+    ProtectingGroupsCheck,
     WalArchive,
     ScimProvisioning,
 }
@@ -1054,6 +1055,7 @@ impl Display for TaskName {
                 TaskName::TlsAcceptorReload => "TlsAcceptor Reload Monitor",
                 TaskName::MigrationReload => "Migration Reload Monitor",
                 TaskName::TimeBoundedRefresh => "Time Bounded Membership Refresh",
+                TaskName::ProtectingGroupsCheck => "Protecting Groups Check",
                 TaskName::WalArchive => "WAL Archive",
                 TaskName::ScimProvisioning => "Outbound SCIM Provisioning",
             }
@@ -1137,6 +1139,20 @@ impl CoreHandle {
     pub async fn approval_sweep_at(&self, ct: Duration) -> Result<usize, OperationError> {
         self.server_write_ref
             .handle_approval_sweep_event_at(ApprovalSweepEvent::new(), ct)
+            .await
+    }
+
+    /// Kubidm: check the built-in groups that protect others, as a server that starts at `ct`
+    /// does. Returns how many are missing after that. This exists so tests can drive it
+    /// without a restart.
+    #[doc(hidden)]
+    pub async fn protecting_groups_check_at(
+        &self,
+        can_restore: bool,
+        ct: Duration,
+    ) -> Result<usize, OperationError> {
+        self.server_write_ref
+            .handle_protecting_groups_check(&mut Default::default(), can_restore, ct)
             .await
     }
 
@@ -1668,6 +1684,19 @@ async fn launch_server_tasks(
             node_metrics.clone(),
             broadcast_tx.subscribe(),
         ),
+    ));
+
+    // Kubidm: before anything accepts connections, restore the built-in groups that protect
+    // others. What a read only replica writes stays there, so it gets them by replication.
+    handles.push((
+        TaskName::ProtectingGroupsCheck,
+        IntervalActor::start_protecting_groups_check(
+            server_write_ref,
+            node_metrics.clone(),
+            config.role != ServerRole::ReadOnlyReplica,
+            broadcast_tx.subscribe(),
+        )
+        .await,
     ));
 
     // WAL archiving runs in every mode, integration tests included: it only ships what

@@ -1,5 +1,6 @@
 //! Kubidm: the gauges of the state of this node on `/metrics`, for alerting: replication,
-//! maintenance and the check of the time-bounded memberships. What each value means is in
+//! maintenance, the check of the time-bounded memberships and the built-in groups that protect
+//! others. What each value means is in
 //! `book/src/runbooks/health_and_metrics.md`.
 //!
 //! The endpoint may be open to anyone who reaches the listener, so the only label is
@@ -25,6 +26,10 @@ const REPLICATION_PEERS_FOREIGN: &str = "kubidm_replication_peers_foreign";
 const MAINTENANCE_STATE: &str = "kubidm_maintenance_state";
 const TIME_BOUNDED_CHECK_LAST_SUCCESS: &str =
     "kubidm_time_bounded_check_last_success_timestamp_seconds";
+const PROTECTING_GROUPS_MISSING: &str = "kubidm_protecting_groups_missing";
+
+/// The value of [`NodeMetrics::protecting_groups_missing`] before the first check.
+const NOT_CHECKED: u64 = u64::MAX;
 
 const REPLICATION_STATES: [ReplicationState; 6] = [
     ReplicationState::Healthy,
@@ -64,6 +69,8 @@ pub struct NodeMetrics {
     /// Unix time in milliseconds of the last successful check of the time-bounded
     /// memberships, 0 before the first one.
     time_bounded_check_last_success_ms: AtomicU64,
+    /// How many of the built-in groups that protect others are missing, or [`NOT_CHECKED`].
+    protecting_groups_missing: AtomicU64,
 }
 
 impl NodeMetrics {
@@ -71,6 +78,7 @@ impl NodeMetrics {
         Self {
             tracker,
             time_bounded_check_last_success_ms: AtomicU64::new(0),
+            protecting_groups_missing: AtomicU64::new(NOT_CHECKED),
         }
     }
 
@@ -81,6 +89,16 @@ impl NodeMetrics {
             let millis = u64::try_from(ct.as_millis()).unwrap_or(u64::MAX);
             self.time_bounded_check_last_success_ms
                 .store(millis, Ordering::Relaxed);
+        }
+    }
+
+    /// Record how many protecting groups a check found missing. A check that failed keeps the
+    /// last value.
+    pub fn record_protecting_groups(&self, outcome: &Result<usize, OperationError>) {
+        if let Ok(missing) = outcome {
+            let missing = u64::try_from(*missing).unwrap_or(NOT_CHECKED);
+            self.protecting_groups_missing
+                .store(missing, Ordering::Relaxed);
         }
     }
 
@@ -146,6 +164,16 @@ impl NodeMetrics {
             "Unix time of the last successful check of the time-bounded memberships, 0 before the first one.",
             &timestamp_value((last_success != 0).then(|| Duration::from_millis(last_success))),
         );
+        // Left out while unknown, as 0 would say that all is well.
+        let missing = self.protecting_groups_missing.load(Ordering::Relaxed);
+        if missing != NOT_CHECKED {
+            write_value(
+                &mut out,
+                PROTECTING_GROUPS_MISSING,
+                "Built-in groups that protect others and are missing. The log names them.",
+                &missing,
+            );
+        }
         out
     }
 }
@@ -363,5 +391,24 @@ kubidm_time_bounded_check_last_success_timestamp_seconds 0
             Duration::from_secs(200),
         );
         assert_eq!(timestamp().as_deref(), Some("100.250"));
+    }
+
+    #[test]
+    fn the_missing_protecting_groups_are_counted_once_known() {
+        let metrics = unreplicated();
+        let missing = || {
+            let text = metrics.render_at(T0, MaintenanceState::Serving);
+            sample(&text, PROTECTING_GROUPS_MISSING).map(str::to_string)
+        };
+        let failed = Err(OperationError::DatabaseLockAcquisitionTimeout);
+
+        metrics.record_protecting_groups(&failed);
+        assert_eq!(missing(), None);
+        metrics.record_protecting_groups(&Ok(2));
+        assert_eq!(missing().as_deref(), Some("2"));
+        metrics.record_protecting_groups(&failed);
+        assert_eq!(missing().as_deref(), Some("2"));
+        metrics.record_protecting_groups(&Ok(0));
+        assert_eq!(missing().as_deref(), Some("0"));
     }
 }
