@@ -287,7 +287,7 @@ async fn test_repl_tombstone_uuid_reuse_consumer_database(a: &QueryServer, b: &Q
         .is_some_and(|groups| groups.contains(&GROUP)));
 }
 
-/// B starts again on its database, and has the entry.
+/// B starts again on its database, has the entry, and gets the next change of it.
 #[qs_pair_test]
 async fn test_repl_tombstone_uuid_reuse_consumer_restart(a: &QueryServer, _b: &QueryServer) {
     let dir = tempfile::tempdir().expect("Failed to create a temporary directory");
@@ -306,7 +306,15 @@ async fn test_repl_tombstone_uuid_reuse_consumer_restart(a: &QueryServer, _b: &Q
 
     let ct = timeline.advance(10);
     let b = repl_open_server(dir.path(), ct).await;
-    repl_settle(&[a, &b], ct).await;
+    assert_repl_entry_equal(&[a, &b], PERSON).await;
+
+    // Replication goes on. Only B pulls: its start also changed built-in entries, and A has
+    // already trimmed the first change ids of these. Pulling them would add those ids to the RUV
+    // of A again, but only for the pulled entries, which the check at the end of the test reports.
+    let ct = timeline.advance(1);
+    rename_person(a, ct, "changed after the restart").await;
+    let ct = timeline.advance(1);
+    assert!(repl_pull(a, &b, ct).await);
     assert_repl_entry_equal(&[a, &b], PERSON).await;
 }
 
