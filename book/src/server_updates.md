@@ -55,6 +55,9 @@ Downgrades are not possible. To go back, move the database file aside and restor
 with the old version, into a new file: see [Roll back](runbooks/upgrade_kubidm.md#roll-back). Restoring over the
 upgraded database file may fail.
 
+Follow the procedure for your installation: [Docker](#docker-update-procedure), [packages](#package-update-procedure) or
+the [Helm chart](#helm-chart-update-procedure).
+
 ## Docker Update Procedure
 
 Docker doesn't follow a "traditional" method of updates. Rather you remove the old version of the container and recreate
@@ -132,7 +135,15 @@ docker run [Your Arguments Here] -v kubidmd:/data \
     ghcr.io/pando85/kubidmd:latest
 ```
 
-Once you confirm the upgrade is successful you can delete the previous instance
+Once you confirm the upgrade is successful, take a new backup with the new version, because a server only restores
+backups of its own version series. With WAL archiving, see
+[step 6 of the upgrade runbook](runbooks/upgrade_kubidm.md#fix) for the name that makes the backup a recovery base.
+
+```bash
+docker exec <new instance name> kubidmd database backup /data/post-upgrade.json.gz
+```
+
+Then you can delete the previous instance
 
 ```bash
 docker rm <previous instance name>
@@ -156,3 +167,50 @@ docker run [Your Arguments Here] -v kubidmd:/data \
 
 Once the new version has started, the previous one may refuse the database. To go back then, or if the previous version
 fails to start, don't just start it again: follow [Roll back](runbooks/upgrade_kubidm.md#roll-back).
+
+## Package Update Procedure
+
+1. Run `kubidmd domain upgrade-check`, take a backup and keep the old package
+   ([step 1 of the upgrade runbook](runbooks/upgrade_kubidm.md#fix)).
+2. Stop the server, install the new package, check the configuration with the new version and start it:
+
+   ```bash
+   systemctl stop kubidmd
+   # install the new package
+   kubidmd configtest -c /etc/kubidm/server.toml
+   systemctl start kubidmd
+   ```
+
+3. Check that it serves (`/readyz` answers 200).
+4. Take a new backup right after the upgrade ([step 6 of the upgrade runbook](runbooks/upgrade_kubidm.md#fix)):
+
+   ```bash
+   kubidmd database backup -c /etc/kubidm/server.toml /var/lib/kubidm/post-upgrade.json.gz
+   ```
+
+## Helm Chart Update Procedure
+
+1. Run the upgrade check and take a backup with the version that is running:
+
+   ```bash
+   kubectl exec <release>-0 -- kubidmd domain upgrade-check
+   kubectl exec <release>-0 -- kubidmd database backup /data/pre-upgrade.json.gz
+   helm history <release>   # note the revision, to roll back
+   ```
+
+2. From a checkout of the new release, upgrade with the values you installed with. If they set `image.tag` or
+   `image.digest`, set the new one.
+
+   ```bash
+   helm upgrade <release> ./charts/kubidm -f <your values file>
+   kubectl rollout status statefulset <release>
+   ```
+
+3. Take a new backup right after the upgrade ([step 6 of the upgrade runbook](runbooks/upgrade_kubidm.md#fix)):
+
+   ```bash
+   kubectl exec <release>-0 -- kubidmd database backup /data/post-upgrade.json.gz
+   ```
+
+To go back, follow [Roll back](runbooks/upgrade_kubidm.md#roll-back): `helm rollback` alone doesn't restore the
+database.

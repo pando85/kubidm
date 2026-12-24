@@ -290,6 +290,15 @@ fn read_artifact_head(path: &Path) -> Result<ArtifactHead, BackupOpenError> {
     Ok(ArtifactHead::Encrypted { file, head, header })
 }
 
+/// The key identifier in the header of the artifact at `path`, None when it is not
+/// encrypted. Only the header is read, and no key is needed.
+pub(crate) fn backup_file_key_identifier(path: &Path) -> Result<Option<String>, BackupOpenError> {
+    match read_artifact_head(path)? {
+        ArtifactHead::Plain(_) => Ok(None),
+        ArtifactHead::Encrypted { header, .. } => Ok(Some(header.key_identifier)),
+    }
+}
+
 /// Read the rest of an encrypted artifact behind its `head` and decrypt it.
 fn open_encrypted_rest(
     path: &Path,

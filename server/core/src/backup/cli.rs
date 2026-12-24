@@ -26,6 +26,7 @@ use kubidmd_lib::{
 };
 use time::format_description::well_known::Rfc3339;
 
+use super::artifact::backup_file_key_identifier;
 use super::{
     backup_identity, backup_name_timestamp, compare_backup_names, is_backup_artifact_name,
     lag_metrics_from_health,
@@ -872,7 +873,7 @@ fn list_local_backups(config: &Configuration, out: &mut String) -> bool {
         }
     };
 
-    let mut rows: Vec<(String, u64, String, &str)> = Vec::new();
+    let mut rows: Vec<(String, u64, String, String)> = Vec::new();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -909,10 +910,12 @@ fn list_local_backups(config: &Configuration, out: &mut String) -> bool {
                 return false;
             }
         };
-        let encrypted = if is_encrypted_backup_name(name) {
-            "yes"
-        } else {
-            "no"
+        // The key is named as in the S3 listing. A file whose header can not be read is
+        // listed by what its name says: verify-backup tells what is wrong with it.
+        let encrypted = match backup_file_key_identifier(&entry_path) {
+            Ok(Some(key_identifier)) => format!("yes, key '{key_identifier}'"),
+            Ok(None) | Err(_) if is_encrypted_backup_name(name) => "yes".to_string(),
+            Ok(None) | Err(_) => "no".to_string(),
         };
         rows.push((name.to_string(), size, modified, encrypted));
     }
@@ -1809,6 +1812,32 @@ mod tests {
         assert!(!ok);
         assert!(report.contains("error: unable to read"), "{report}");
         assert!(report.contains("S3 backups: none configured"), "{report}");
+    }
+
+    #[tokio::test]
+    async fn list_backups_names_the_key_of_a_local_backup() {
+        use crate::backup::encryption::test_encryptor;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = Configuration {
+            online_backup: Some(OnlineBackup {
+                path: Some(dir.path().to_path_buf()),
+                ..OnlineBackup::default()
+            }),
+            ..Configuration::new_for_test()
+        };
+        let encryptor = test_encryptor(b"passphrase");
+        let path = dir.path().join(LOCAL_NEWER);
+        let artifact = encryptor
+            .encrypt(b"backup", BackupCompression::Gzip, &backup_identity(&path))
+            .expect("encrypt");
+        std::fs::write(&path, artifact).expect("write");
+
+        // The configuration holds no key: the header alone names it.
+        let (ok, report) = list_backups_report(&config, true, false, None).await;
+        assert!(ok, "{report}");
+        let expected = format!(" yes, key '{}'", encryptor.key_identifier());
+        assert!(row(&report, LOCAL_NEWER).ends_with(&expected), "{report}");
     }
 
     #[tokio::test]

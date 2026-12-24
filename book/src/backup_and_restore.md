@@ -395,9 +395,8 @@ artifacts made with the same key always carry the same identifier. A passphrase 
 fingerprint of a passphrase would let an attacker test guesses against a precomputed dictionary; without a configured
 identifier its artifacts record the identifier `passphrase`. Configure a `key_identifier` to tell passphrases apart. The
 identifier is public information: it tells an operator which key a backup needs. `pitr-list` shows it for every WAL
-segment and `list-backups` for every S3 backup (the local listing only says whether a backup is encrypted),
-`verify-backup` and `verify-s3` show it, and it is named in every error about a key that could not be obtained or does
-not fit.
+segment, `list-backups` for every local and S3 backup, `verify-backup` and `verify-s3` show it, and it is named in every
+error about a key that could not be obtained or does not fit.
 
 When a `key_identifier` is configured, a restore refuses an artifact whose header names a different one before trying to
 decrypt it. Without a configured identifier the key is simply tried.
@@ -758,9 +757,12 @@ docker start <container name>
   transaction it would replay, and `pitr-list` prints the recoverable window as CIDs too (`As --target-cid`): pass
   either to `--target-cid` as printed.
 - `--latest` recovers everything the archive holds.
-- `--dry-run` prints the plan (base backup, segments, number of records, resulting point) and changes nothing. It reads,
-  decrypts and checks every segment the recovery would replay, so it also proves that the archive up to the target is
-  intact and that the configured key opens it.
+- `--dry-run` prints the plan (base backup, segments, number of records, resulting point) and changes nothing. A record
+  is one change of one entry. `Records` counts the records of those segments that are replayed, and those that are
+  skipped because they are in the base backup already, after the target, or abandoned. `Entries` is the number of
+  entries they write or remove: only the last state of each entry is written. It reads, decrypts and checks every
+  segment the recovery would replay, so it also proves that the archive up to the target is intact and that the
+  configured key opens it.
 - `--region <name>` recovers from a replication region's copy, see
   [The WAL Archive and Replication](#the-wal-archive-and-replication).
 
