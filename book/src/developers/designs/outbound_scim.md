@@ -211,9 +211,9 @@ the time memberships are patched, whatever the nesting.
   not log request bodies or the token it sends; for a token that a target repeats, see Errors.
 - **Errors.** The error of a run is stored, logged and audited, so the only text of a response it carries is the SCIM
   error `detail`, cut to 256 characters on one line. The `detail` of a `401` is always dropped: a target would repeat a
-  refused credential there. Any other `detail` that holds the bearer token, or 8 characters of it in a row (ignoring case
-  and backslashes), is withheld as a whole. Transport errors leave out the URL, and an unreadable response is reported by
-  line and column only. This has limits:
+  refused credential there. Any other `detail` that holds the bearer token, or 8 characters of it in a row (ignoring
+  case and backslashes), is withheld as a whole. Transport errors leave out the URL, and an unreadable response is
+  reported by line and column only. This has limits:
   - A target that repeats the token in another form in an error other than `401`, such as base64, reversed or split by
     separators, is not recognized.
   - Someone who can choose text the target repeats (a user name), reads the errors and already knows 7 characters of the

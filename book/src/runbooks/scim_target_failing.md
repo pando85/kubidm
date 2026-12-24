@@ -83,8 +83,8 @@ releases drop the `detail` of a `401`, and withhold any other that repeats the t
 `[detail withheld: it repeats the bearer token]`. A token made of ordinary words can have a harmless detail withheld.
 
 The last error of an enabled target is replaced or cleared by the next run that differs. A disabled target keeps it.
-Server logs, audit logs and backups are not rewritten. If the token may be in any of them, issue a new one on the target,
-revoke the old one, and set it with `kubidm system scim-target set-bearer-token my_app --name admin`.
+Server logs, audit logs and backups are not rewritten. If the token may be in any of them, issue a new one on the
+target, revoke the old one, and set it with `kubidm system scim-target set-bearer-token my_app --name admin`.
 
 ## Verify recovery
 
