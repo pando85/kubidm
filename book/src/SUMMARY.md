@@ -116,6 +116,7 @@
   - [Architecture](developers/designs/architecture.md)
   - [Audit Events](developers/designs/audit_events.md)
   - [Authentication flow](developers/designs/authentication_flow.md)
+  - [Changing Built-in Access Rules in a Patch Release](developers/designs/builtin_access_rule_repair.md)
   - [Cryptography Key Domains (2024)](developers/designs/cryptography_key_domains.md)
   - [Domain Join - Machine Accounts](developers/designs/domain_join_machine_accounts.md)
   - [Elevated Priv Mode](developers/designs/elevated_priv_mode.md)

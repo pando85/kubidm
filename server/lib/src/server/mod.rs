@@ -67,6 +67,8 @@ pub mod approval;
 pub mod assert;
 pub mod authorization;
 pub mod batch_modify;
+// Kubidm: built-in access rules that a patch release changed.
+pub(crate) mod builtin_acp_repair;
 pub mod create;
 // Kubidm: template driven delegated administration.
 pub mod delegation;

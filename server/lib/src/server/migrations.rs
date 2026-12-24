@@ -7,6 +7,7 @@ use kubidm_proto::internal::{
     // DomainUpgradeCheckStatus as ProtoDomainUpgradeCheckStatus,
 };
 
+use super::builtin_acp_repair::KUBIDM_CHANGED_BUILTIN_ACPS;
 use super::ServerPhase;
 
 impl QueryServer {
@@ -275,6 +276,9 @@ impl QueryServer {
         // schema and built-ins the extension levels rely on.
         if write_txn.get_domain_version() == DOMAIN_TGT_LEVEL {
             write_txn.kubidm_apply_extension_migrations(db_extension_level)?;
+            // Built-in access rules that a patch release changed: no level changes there,
+            // so nothing above rewrites them.
+            write_txn.kubidm_repair_builtin_acps(KUBIDM_CHANGED_BUILTIN_ACPS)?;
         } else {
             debug!("Skipping Kubidm extension migrations below the target domain level");
         }
@@ -325,7 +329,8 @@ impl QueryServer {
             );
             // Kubidm: a re-migration repairs built-ins (see `kubidm_migrate_builtin_acp_batch`
             // and `kubidm_remigrate_extension_access_controls`). Start up doesn't replace it:
-            // release builds only migrate when the domain level changes, and pre-release
+            // release builds only migrate when the domain level changes (apart from the few
+            // profiles in `KUBIDM_CHANGED_BUILTIN_ACPS`), and pre-release
             // builds re-run the domain migration of the current level on every start, which
             // leaves the built-ins of the extension levels as they are.
             error!(
@@ -342,6 +347,27 @@ impl QueryServer {
         debug!("Database version check and migrations success! ☀️  ");
         Ok(())
     }
+}
+
+/// Kubidm: the built-in access control profiles that only the extension levels up to
+/// `level` install.
+pub(super) fn kubidm_extension_access_control_profiles(
+    level: KubidmExtensionLevel,
+) -> Vec<EntryInitNew> {
+    let mut profiles = Vec::new();
+    if level >= KUBIDM_EXTENSION_LEVEL_3 {
+        profiles.extend(migration_data::dl14::kubidm_scim_provisioning_access_control_profiles());
+    }
+    if level >= KUBIDM_EXTENSION_LEVEL_4 {
+        profiles.extend(migration_data::dl14::kubidm_extension_level_4_access_control_profiles());
+    }
+    if level >= KUBIDM_EXTENSION_LEVEL_5 {
+        profiles.extend(migration_data::dl14::kubidm_extension_level_5_access_control_profiles());
+    }
+    if level >= KUBIDM_EXTENSION_LEVEL_7 {
+        profiles.extend(migration_data::dl14::kubidm_extension_level_7_access_control_profiles());
+    }
+    profiles
 }
 
 impl QueryServerWriteTransaction<'_> {
@@ -572,26 +598,9 @@ impl QueryServerWriteTransaction<'_> {
             return Ok(());
         }
         let level = self.kubidm_extension_level()?;
-        let mut profiles = Vec::new();
-        if level >= KUBIDM_EXTENSION_LEVEL_3 {
-            profiles
-                .extend(migration_data::dl14::kubidm_scim_provisioning_access_control_profiles());
-        }
-        if level >= KUBIDM_EXTENSION_LEVEL_4 {
-            profiles
-                .extend(migration_data::dl14::kubidm_extension_level_4_access_control_profiles());
-        }
-        if level >= KUBIDM_EXTENSION_LEVEL_5 {
-            profiles
-                .extend(migration_data::dl14::kubidm_extension_level_5_access_control_profiles());
-        }
-        if level >= KUBIDM_EXTENSION_LEVEL_7 {
-            profiles
-                .extend(migration_data::dl14::kubidm_extension_level_7_access_control_profiles());
-        }
         self.kubidm_migrate_builtin_acp_batch(
             "built-in access controls of the Kubidm extension levels",
-            profiles,
+            kubidm_extension_access_control_profiles(level),
         )
     }
 
