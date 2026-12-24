@@ -49,7 +49,11 @@
 		/>
 		<label class="form-check-label" for="remember_me_check">Remember my username on this device</label>
 	</div>
+	(% if self.needs_passkey() %)
+	<button type="submit" name="mech" value="passkey" class="btn btn-primary">(% include "kit/icons/passkey.html" %)Sign in with a passkey</button>
+	(% else %)
 	<button type="submit" class="btn btn-primary">Continue</button>
+	(% endif %)
 </form>
 (% if display_ctx.domain_info.allow_account_recovery() || display_ctx.domain_info.allow_account_signup() %)
 <ul class="k-alt">

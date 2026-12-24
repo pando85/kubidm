@@ -4,6 +4,7 @@ use super::{
     cookies, empty_string_as_none,
     failure::{Denial, SIGN_IN_GONE},
     signin::{method_text, Ask, SignInStep},
+    signin_policy::{begin_with, too_weak_text},
     UnrecoverableErrorView,
 };
 use crate::https::{
@@ -37,6 +38,7 @@ use kubidmd_lib::{
         event::AuthResult,
     },
     prelude::{OperationError, *},
+    value::CredentialType,
 };
 use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr, time::Instant};
@@ -79,6 +81,8 @@ pub enum LoginError {
     SessionExpired,
     // Kubidm: this server does not know the pending sign-in, see `sign_in_gone`.
     Gone,
+    // Kubidm: a sign-in policy needs a stronger credential, see `signin_policy.rs`.
+    TooWeak(CredentialType),
 }
 
 impl fmt::Display for LoginError {
@@ -90,6 +94,7 @@ impl fmt::Display for LoginError {
                 f,
                 "We could not continue this sign-in. It may have taken too long. Please start again."
             ),
+            Self::TooWeak(minimum) => f.write_str(&too_weak_text(*minimum)),
         }
     }
 }
@@ -527,6 +532,9 @@ pub struct LoginBeginForm {
     totp: Option<String>,
     #[serde(default)]
     remember_me: Option<u8>,
+    // Kubidm: the button of the page asked for this method, see `signin_policy.rs`.
+    #[serde(default)]
+    mech: Option<AuthMech>,
 }
 
 pub async fn view_login_begin_post(
@@ -542,6 +550,7 @@ pub async fn view_login_begin_post(
         password,
         totp,
         remember_me,
+        mech,
     } = login_begin_form;
 
     trace!(?remember_me);
@@ -560,6 +569,7 @@ pub async fn view_login_begin_post(
             client_auth_info.clone(),
         )
         .await;
+    let inter = begin_with(&state, inter, mech, kopid.eventid, &client_auth_info).await;
 
     let remember_me = remember_me.is_some();
 

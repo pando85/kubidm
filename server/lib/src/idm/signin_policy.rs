@@ -65,6 +65,9 @@ use crate::idm::server::{IdmServerProxyReadTransaction, IdmServerProxyWriteTrans
 use crate::prelude::*;
 use crate::value::{AuthType, CredentialType, SessionState};
 
+mod cause;
+pub use self::cause::{ExplainedAuthorisation, SignInCause};
+
 /// The `acr` values for each credential strength, weakest first.
 pub const ACR_VALUES: [(&str, CredentialType); 4] = [
     ("urn:kubidm:acr:any", CredentialType::Any),
@@ -330,7 +333,11 @@ impl fmt::Display for Outcome {
 
 /// A requirement of a sign-in policy that a request did not meet. The names of
 /// [`SignInPolicyReason::as_str`] are stable: they are in the server log and in the audit
-/// events. They are never sent to the client.
+/// events, and nowhere else.
+///
+/// They are never sent to the OAuth2 client: not in the parameters of a redirect, not by the
+/// token endpoint, and not by the JSON authorise API. The person who signs in is told a general
+/// cause on their own page of the web UI, see [`SignInCause`], and never these names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SignInPolicyReason {
     /// The policy has values that can't be read.
@@ -575,6 +582,21 @@ impl SignInPolicy {
     }
 }
 
+/// What the enforced policies of a request come to.
+struct Enforced {
+    /// The strongest outcome.
+    outcome: Outcome,
+    /// What to tell the person, unless the outcome is [`Outcome::Allow`].
+    cause: Option<SignInCause>,
+}
+
+impl Enforced {
+    fn add(&mut self, outcome: Outcome, cause: Option<SignInCause>) {
+        self.outcome = self.outcome.max(outcome);
+        self.cause = self.cause.into_iter().chain(cause).reduce(SignInCause::or);
+    }
+}
+
 /// The sign-in policy entries of the client `client_uuid`.
 fn client_policies<'a, T: QueryServerTransaction<'a>>(
     qs: &mut T,
@@ -604,8 +626,8 @@ struct EvaluatedRequest<'a> {
 
 impl EvaluatedRequest<'_> {
     /// Evaluate the policies in `entries` that apply to a member of `memberof`, log each
-    /// result, and report the policies that deny the request to `audit`. Returns the
-    /// strongest outcome of the enforced policies.
+    /// result, and report the policies that deny the request to `audit`. Returns what the
+    /// enforced policies come to: those that only report have no part in it.
     fn evaluate(
         &self,
         entries: &[Arc<EntrySealedCommitted>],
@@ -613,8 +635,11 @@ impl EvaluatedRequest<'_> {
         facts: &SignInFacts,
         audit: &AuditSender,
         ct: Duration,
-    ) -> Outcome {
-        let mut enforced = Outcome::Allow;
+    ) -> Enforced {
+        let mut enforced = Enforced {
+            outcome: Outcome::Allow,
+            cause: None,
+        };
         for policy in entries
             .iter()
             .map(|entry| SignInPolicy::from_entry(entry.as_ref()))
@@ -637,7 +662,7 @@ impl EvaluatedRequest<'_> {
             if policy.report_only {
                 continue;
             }
-            enforced = enforced.max(outcome);
+            enforced.add(outcome, SignInCause::of(&policy, &reasons));
             if outcome == Outcome::Deny {
                 audit.emit(self.denial_event(&policy, &reasons, ct));
             }
@@ -707,8 +732,8 @@ impl IdmServerProxyReadTransaction<'_> {
     /// [`IdmServerProxyReadTransaction::check_oauth2_authorisation`], then the client's
     /// sign-in policies and the requested `acr_values`: when the request would proceed
     /// (to consent, or straight to the client), they may ask the user to sign in or
-    /// re-authenticate first, or deny it. The HTTP and web UI authorise flows go through
-    /// here.
+    /// re-authenticate first, or deny it. The JSON authorise API goes through here, and learns
+    /// nothing about the cause.
     pub fn kubidm_check_oauth2_authorisation(
         &mut self,
         maybe_ident: Option<&Identity>,
@@ -716,39 +741,56 @@ impl IdmServerProxyReadTransaction<'_> {
         auth_req_ctx: &AuthorisationRequestContext,
         ct: Duration,
     ) -> Result<AuthoriseResponse, Oauth2Error> {
-        let response = self.check_oauth2_authorisation(maybe_ident, auth_req, auth_req_ctx, ct)?;
-        let Some(ident) = maybe_ident else {
-            return Ok(response);
-        };
-        if !matches!(
+        self.kubidm_explain_oauth2_authorisation(maybe_ident, auth_req, auth_req_ctx, ct)
+            .answer
+    }
+
+    /// The same decision, with the cause if the policies did not let the request proceed. Only
+    /// for the web UI, which tells it to the person who is signed in.
+    pub fn kubidm_explain_oauth2_authorisation(
+        &mut self,
+        maybe_ident: Option<&Identity>,
+        auth_req: &AuthorisationRequest,
+        auth_req_ctx: &AuthorisationRequestContext,
+        ct: Duration,
+    ) -> ExplainedAuthorisation {
+        let response = self.check_oauth2_authorisation(maybe_ident, auth_req, auth_req_ctx, ct);
+        let proceeds = matches!(
             response,
-            AuthoriseResponse::ConsentRequested { .. } | AuthoriseResponse::Permitted(_)
-        ) {
-            return Ok(response);
-        }
-        let step_up = check_authorise(
+            Ok(AuthoriseResponse::ConsentRequested { .. } | AuthoriseResponse::Permitted(_))
+        );
+        let Some(ident) = maybe_ident.filter(|_| proceeds) else {
+            return response.into();
+        };
+        match check_authorise(
             &mut self.qs_read,
             ident,
             auth_req,
             auth_req_ctx.is_resumed(),
             ct,
-        )?;
-        Ok(step_up.unwrap_or(response))
+        ) {
+            Ok(None) => response.into(),
+            Ok(Some(stopped)) => stopped,
+            Err(err) => ExplainedAuthorisation {
+                answer: Err(err),
+                cause: None,
+            },
+        }
     }
 }
 
 /// Evaluate the sign-in policies of the client, and the requested `acr_values`, for an
 /// authorisation request of `ident` that would otherwise proceed.
 ///
-/// `Ok(None)` lets the request proceed, `Ok(Some(_))` asks the user to sign in or
-/// re-authenticate first, and `Err(Oauth2Error::AccessDenied)` denies it.
+/// `Ok(None)` lets the request proceed. Otherwise the answer asks the user to sign in or
+/// re-authenticate first, or is `Err(Oauth2Error::AccessDenied)`, which denies it.
 fn check_authorise(
     qs: &mut QueryServerReadTransaction<'_>,
     ident: &Identity,
     auth_req: &AuthorisationRequest,
     resumed: bool,
     ct: Duration,
-) -> Result<Option<AuthoriseResponse>, Oauth2Error> {
+) -> Result<Option<ExplainedAuthorisation>, Oauth2Error> {
     let client_name = auth_req.client_id.as_str();
     let client = qs
         .internal_search(filter!(f_and!([
@@ -794,7 +836,10 @@ fn check_authorise(
 
     if let Some(minimum) = requested_minimum {
         let outcome = facts.check_strength(minimum);
-        enforced = enforced.max(outcome);
+        enforced.add(
+            outcome,
+            (outcome != Outcome::Allow).then_some(SignInCause::Credential(minimum)),
+        );
         info!(
             client = %client_name,
             %client_uuid,
@@ -805,7 +850,15 @@ fn check_authorise(
         );
     }
 
-    request.log_result(enforced);
+    request.log_result(enforced.outcome);
+
+    // A session is recorded a moment after the sign-in, and until then it has no known strength.
+    // Someone who just used a passkey must not be told to use one.
+    let session_pending = ident.get_session().is_none() && ident.last_verified_at().is_some();
+    let cause = enforced.cause.map(|cause| match cause {
+        SignInCause::Credential(_) if session_pending => SignInCause::SessionPending,
+        cause => cause,
+    });
 
     let display_name = || {
         client
@@ -813,17 +866,18 @@ fn check_authorise(
             .unwrap_or(client_name)
             .to_string()
     };
-    match enforced {
-        Outcome::Allow => Ok(None),
-        Outcome::Reauthenticate => Ok(Some(AuthoriseResponse::ReauthenticationRequired {
+    let answer = match enforced.outcome {
+        Outcome::Allow => return Ok(None),
+        Outcome::Reauthenticate => Ok(AuthoriseResponse::ReauthenticationRequired {
             client_name: display_name(),
-        })),
-        Outcome::Authenticate => Ok(Some(AuthoriseResponse::AuthenticationRequired {
+        }),
+        Outcome::Authenticate => Ok(AuthoriseResponse::AuthenticationRequired {
             client_name: display_name(),
             login_hint: auth_req.oidc_ext.login_hint.clone(),
-        })),
+        }),
         Outcome::Deny => Err(Oauth2Error::AccessDenied),
-    }
+    };
+    Ok(Some(ExplainedAuthorisation { answer, cause }))
 }
 
 fn source_address(source: &Source) -> Option<IpAddr> {
@@ -956,9 +1010,10 @@ impl IdmServerProxyWriteTransaction<'_> {
             self.qs_write.audit(),
             ct,
         );
-        request.log_result(enforced);
+        // The client learns nothing about the cause.
+        request.log_result(enforced.outcome);
 
-        if enforced == Outcome::Allow {
+        if enforced.outcome == Outcome::Allow {
             Ok(())
         } else {
             Err(Oauth2Error::InvalidGrant)
@@ -1362,6 +1417,9 @@ mod tests {
 }
 
 #[cfg(test)]
+mod cause_tests;
+
+#[cfg(test)]
 mod token_tests;
 
 #[cfg(test)]
@@ -1525,7 +1583,7 @@ mod idm_tests {
         idms_prox_write.commit()
     }
 
-    fn request(acr_values: Option<&str>) -> AuthorisationRequest {
+    pub(super) fn request(acr_values: Option<&str>) -> AuthorisationRequest {
         AuthorisationRequest {
             response_type: ResponseType::Code,
             response_mode: None,

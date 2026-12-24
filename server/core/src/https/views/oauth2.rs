@@ -4,6 +4,7 @@ use super::{
     constants::Urls,
     cookies,
     login::{LoginDisplayCtx, Oauth2Ctx},
+    signin_policy::{stronger_sign_in, SignInDeniedView},
     UnrecoverableErrorView,
 };
 use crate::https::{
@@ -27,8 +28,11 @@ use axum_extra::extract::cookie::{CookieJar, SameSite};
 use axum_htmx::HX_REDIRECT;
 use kubidm_proto::internal::COOKIE_OAUTH2_REQ;
 use kubidmd_lib::{
-    idm::oauth2::{
-        AuthorisationRequest, AuthorisationRequestContext, AuthoriseResponse, Oauth2Error,
+    idm::{
+        oauth2::{
+            AuthorisationRequest, AuthorisationRequestContext, AuthoriseResponse, Oauth2Error,
+        },
+        signin_policy::{ExplainedAuthorisation, SignInCause},
     },
     prelude::*,
 };
@@ -134,15 +138,22 @@ async fn oauth2_auth_req(
         }
     };
 
-    let res: Result<AuthoriseResponse, Oauth2Error> = state
+    // Kubidm: with the cause if the sign-in policies stopped the person. It is only for the pages
+    // of this person: never put it into a redirect, which the client would read.
+    let ExplainedAuthorisation { answer: res, cause } = state
         .qe_r_ref
-        .handle_oauth2_authorise(
+        .handle_oauth2_authorise_explained(
             client_auth_info.clone(),
-            auth_req.clone(),
-            auth_req_ctx,
+            &auth_req,
+            &auth_req_ctx,
             kopid.eventid,
         )
         .await;
+    let denied = matches!(res, Err(Oauth2Error::AccessDenied));
+    if let Some(cause) = cause.filter(|c| denied || *c == SignInCause::SessionPending) {
+        let view = SignInDeniedView::new(domain_info, kopid.eventid, cause, &auth_req);
+        return (jar, view).into_response();
+    }
 
     match res {
         Ok(AuthoriseResponse::Permitted(success)) => {
@@ -282,6 +293,11 @@ async fn oauth2_auth_req(
                         reauth: None,
                         error: None,
                     };
+
+                    // Kubidm: say why someone who is signed in has to sign in again.
+                    if let Some(SignInCause::Credential(minimum)) = cause {
+                        return stronger_sign_in(new_jar, display_ctx, minimum, &client_auth_info);
+                    }
 
                     super::login::view_oauth2_get(new_jar, display_ctx, login_hint)
                 }
