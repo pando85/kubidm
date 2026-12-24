@@ -6,8 +6,9 @@ name: Container - Radiusd
 # attested on trusted push events:
 # - master: ghcr.io/<owner>/radius:devel
 # - release tag vX.Y.Z: ghcr.io/<owner>/radius:X.Y.Z, :X.Y and :latest (prereleases: :X.Y.Z-pre)
+# Pull requests don't run this: kanidm-image-swap.yml builds the same image there and has the
+# check of the same name (scripts/test-container-builds.py keeps the two builds the same).
 "on":
-  pull_request:
   push:
     branches:
       - master
@@ -17,8 +18,8 @@ name: Container - Radiusd
 permissions:
   contents: read
 
-# PR and branch runs cancel superseded runs. Master runs are queued, never cancelled in
-# progress, so an older run cannot publish after a newer one.
+# Tag runs cancel superseded runs. Master runs are queued, never cancelled in progress, so an
+# older run cannot publish after a newer one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}

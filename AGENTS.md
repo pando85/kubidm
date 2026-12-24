@@ -196,6 +196,12 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 
 - Multi-arch: amd64, arm64. CI builds each arch on a native runner (`ubuntu-24.04-arm` for arm64, no QEMU) in
   `reusable_container_build.yml`, then merges them into one image index
+- A pull request builds each image once per architecture, in `kanidm-image-swap.yml`. That run has the
+  `Build <image> Docker image` checks and runs the drop-in and upgrade tests on its own amd64 images
+  (`scripts/ci-load-test-image.sh` refuses an image built from another commit). The `kubidm` image is the same build as
+  `kubidm-tools`, so pull requests build it only once
+- Pushes to master and release tags build and publish in `docker_build_*.yml`. Change a build there and in
+  `kanidm-image-swap.yml` together: `scripts/test-container-builds.py` fails otherwise
 - Registry: `ghcr.io/pando85` (see [Container Registry](#container-registry))
 - Build profile: `container_generic`
 - Use `CONTAINER_IMAGE_ARCH` for cross-compilation
@@ -225,7 +231,7 @@ The guard is `scripts/kubidm-extension-level.json`, compared with the code by `t
 
 - **Linting**: clippy, rustfmt, codespell, ESLint, Prettier, ruff, mypy
 - **Testing**: Rust tests, Python tests, Windows builds
-- **Docker**: Multi-arch builds on PRs and pushes
+- **Docker**: Multi-arch builds on PRs and pushes (see [Docker Builds](#docker-builds))
 - **Helm**: `helm-lint` job in `.github/workflows/helm.yml` (lint, template, kubeconform, helm-unittest and
   `kubidmd configtest` on every rendered `server.toml`); non-required `helm-kind` job in
   `.github/workflows/helm-kind.yml`
@@ -243,6 +249,9 @@ Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python
 (`kanidm-image-swap.yml`: Kanidm 1.12 containers swapped for the Kubidm images, plus the Debian unix package drop-in
 test `scripts/test-unix-drop-in.sh`) and `javascript_lint` (`javascript_lint.yml`: ESLint, Prettier and the guide tests;
 it also gates Renovate automerge of JS tooling).
+
+On pull requests the three `Build ... Docker image` checks come from `kanidm-image-swap.yml`, on master and release tags
+from `docker_build_*.yml`.
 
 The "Upgrade from the previous Kubidm release" job of `kanidm-image-swap.yml` (`scripts/test-upgrade-from-release.sh`)
 is not a required check. It upgrades the previous release to the built server image, checks that the previous release

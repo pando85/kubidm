@@ -33,6 +33,14 @@ name: Reusable Container Build
         required: false
         type: string
         default: ""
+      swap_image:
+        description: >-
+          Name of the image in the drop-in tests (server, tools or radius). If set, the linux/amd64
+          image is also uploaded as a docker archive tagged kubidm/<name>:devel, for the test jobs
+          of the same run.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -132,6 +140,31 @@ jobs:
           fi
           # shellcheck disable=SC2086 # the command is split on whitespace on purpose
           docker run --rm --platform "${PLATFORM}" "${IMAGE}" ${SMOKE_COMMAND}
+      # Same build again, from the builder's cache, as the docker archive that the drop-in tests
+      # load. Only after the smoke test passed.
+      - name: Export ${{ inputs.container_name }} for the drop-in tests
+        if: inputs.swap_image != '' && matrix.arch == 'amd64'
+        uses: docker/build-push-action@v7
+        with:
+          platforms: ${{ matrix.platform }}
+          tags: kubidm/${{ inputs.swap_image }}:devel
+          build-args: ${{ inputs.build_args }}
+          file: ${{ inputs.docker_file }}
+          context: .
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: false
+          provenance: false
+          outputs: type=docker,dest=${{ runner.temp }}/kubidm-${{ inputs.swap_image }}.tar
+      - name: Upload the image for the drop-in tests
+        if: inputs.swap_image != '' && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: kanidm-image-swap-image-${{ inputs.swap_image }}
+          path: ${{ runner.temp }}/kubidm-${{ inputs.swap_image }}.tar
+          retention-days: 1
+          compression-level: 0
+          # A re-run of this job replaces the archive of the earlier attempt.
+          overwrite: true
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
