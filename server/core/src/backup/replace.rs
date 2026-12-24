@@ -315,7 +315,9 @@ fn copy_owner_and_mode(_wanted: &Metadata, _path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, unix))]
+// Two attributes: clippy only knows test code by a plain `cfg(test)`.
+#[cfg(test)]
+#[cfg(unix)]
 mod tests {
     use super::*;
     use crate::config::Configuration;
