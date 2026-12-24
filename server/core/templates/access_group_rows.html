@@ -1,0 +1,12 @@
+/* Some of the groups of the signed in person, for access_groups.html. Needs `rows`, a list of GroupRow. */
+<div class="k-card">
+	<ul class="k-rows">
+		(% for row in rows %)
+		<li>
+			<span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span>
+			<div class="k-grow"><b>(( row.name ))</b>(% if let Some(detail) = row.detail %)<small>(( detail ))</small>(% endif %)</div>
+			(% if let Some(label) = &row.label %)(% include "kit/state.html" %)(% endif %)
+		</li>
+		(% endfor %)
+	</ul>
+</div>

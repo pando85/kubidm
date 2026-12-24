@@ -35,6 +35,8 @@ cargo install  --force \
 - [ ] check for breaking db entry changes.
 - [ ] patch release: no new extension level and no new stored data (`scripts/check-extension-level.py`, rule in
       `AGENTS.md`).
+- [ ] patch release: a changed built-in access rule is
+      [on the list](designs/builtin_access_rule_repair.md#put-a-rule-on-the-list) and in the release notes.
 
 ### Administration
 

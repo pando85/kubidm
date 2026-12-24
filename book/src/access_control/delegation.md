@@ -126,7 +126,9 @@ scope.
 
 `user_admin` can set `displayname`, `legalname`, `account_expire` and `account_valid_from` on the persons in its scope,
 so its receivers can steer any dynamic group whose filter uses those attributes: they decide which of those persons it
-holds. Do not nest such dynamic groups into privileged groups, nor use them where membership grants access.
+holds. Do not nest such dynamic groups into privileged groups, nor use them where membership grants access. In the same
+way, whoever can change the members of a group decides who is in a dynamic group whose rule names that group with
+`memberof`.
 
 ### Receivers Are Never Targets
 

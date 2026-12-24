@@ -11,6 +11,7 @@ use time::OffsetDateTime;
 
 use crate::be::BackendTransaction;
 use crate::idm::account::Account;
+use crate::plugins::dyngroup::rule_refers_to_membership;
 use crate::plugins::memberof::time_bounded_grants_suppressed;
 use crate::prelude::*;
 use crate::repl::ruv::ReplicationUpdateVectorTransaction;
@@ -384,6 +385,27 @@ impl QueryServerReadTransaction<'_> {
                 },
             );
         }
+
+        // Kubidm: a rule on membership follows the grants of any group, not only of those in
+        // scope. The refresh that applies the end of a grant writes no replicated change, so
+        // the cursor does not show it: look again shortly while it is still due.
+        let by_membership = cache.values().flatten().any(|entry| {
+            entry
+                .get_ava_single_protofilter(Attribute::DynGroupFilter)
+                .is_some_and(rule_refers_to_membership)
+        });
+        if by_membership {
+            for group in self.internal_search(filter!(f_and!([
+                f_eq(Attribute::Class, EntryClass::Group.into()),
+                f_pres(Attribute::TimeBoundedMemberAttr)
+            ])))? {
+                direct_members(&group, &mut boundary);
+            }
+            if self.time_bounded_refresh_needed(now)? {
+                boundary.note(Some(boundary.now + time::Duration::seconds(1)));
+            }
+        }
+
         desired.next_boundary = boundary.next.and_then(odt_to_duration);
         Ok(desired)
     }
@@ -613,6 +635,84 @@ mod tests {
         );
         assert_eq!(desired.groups[&T_DYN].members, BTreeSet::from([T_CAROL]));
         assert_eq!(desired.groups[&T_TB].members, BTreeSet::from([T_DAVE]));
+    }
+
+    /// The scope is a dynamic group whose rule refers to a group with a temporary member. The
+    /// end of the grant does not move the cursor, and the grant is on a group out of scope.
+    #[qs_test]
+    async fn test_scim_dynamic_group_follows_grant(server: &QueryServer) {
+        // In the past, because the check after the test uses the wall clock.
+        let base = duration_from_epoch_now() - Duration::from_secs(86_400);
+        let end = base + Duration::from_secs(100);
+        let mut tb_group = group(T_TB, "scim_tb", &[]);
+        tb_group.add_ava(Attribute::Class, EntryClass::TimeBoundedGrant.to_value());
+        tb_group.add_ava(
+            Attribute::TimeBoundedMemberAttr,
+            Value::TimeBoundedMember(TimeBoundedMember::new(
+                T_DAVE,
+                None,
+                OffsetDateTime::UNIX_EPOCH + end,
+            )),
+        );
+        let mut dyn_group = group(T_DYN, "scim_dyn", &[]);
+        dyn_group.add_ava(Attribute::Class, EntryClass::DynGroup.to_value());
+        dyn_group.add_ava(
+            Attribute::DynGroupFilter,
+            Value::new_json_filter_s(r#"{"eq":["memberof","scim_tb"]}"#).expect("rule"),
+        );
+        let mut write = server.write(base).await.expect("txn");
+        write
+            .internal_create(vec![person(T_DAVE, "dave"), tb_group])
+            .expect("create");
+        write.internal_create(vec![dyn_group]).expect("create");
+        write.commit().expect("commit");
+
+        let target = ScimTargetConfig {
+            uuid: T_TARGET,
+            name: "t".to_string(),
+            url: Url::parse("https://scim.example.com/v2").expect("url"),
+            bearer_token: None,
+            scope_groups: BTreeSet::from([T_DYN]),
+            groups: BTreeSet::new(),
+            push_scope_groups: true,
+            enabled: true,
+            dry_run: false,
+            deprovision_delete: false,
+            reconcile_interval: Duration::from_secs(3600),
+            reconcile_request: None,
+            last_success: None,
+            last_error: None,
+            pending: None,
+        };
+
+        let mut read = server.read().await.expect("read");
+        let desired = read
+            .scim_provisioning_desired_state(&target, base)
+            .expect("desired");
+        assert!(desired.users.contains_key(&T_DAVE));
+        assert_eq!(desired.groups[&T_DYN].members, BTreeSet::from([T_DAVE]));
+        assert_eq!(desired.next_boundary, Some(end));
+
+        // Until the refresh has run, look again a second later.
+        let desired = read
+            .scim_provisioning_desired_state(&target, end)
+            .expect("desired");
+        assert_eq!(desired.next_boundary, Some(end + Duration::from_secs(1)));
+        let cursor = read.scim_provisioning_cursor().expect("cursor");
+        drop(read);
+
+        let mut write = server.write(end).await.expect("txn");
+        assert_eq!(write.refresh_time_bounded_memberships(), Ok(1));
+        write.commit().expect("commit");
+
+        let mut read = server.read().await.expect("read");
+        assert_eq!(read.scim_provisioning_cursor().expect("cursor"), cursor);
+        let desired = read
+            .scim_provisioning_desired_state(&target, end + Duration::from_secs(1))
+            .expect("desired");
+        assert!(desired.users.is_empty());
+        assert!(desired.groups[&T_DYN].members.is_empty());
+        assert_eq!(desired.next_boundary, None);
     }
 
     #[qs_test]

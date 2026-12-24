@@ -2,7 +2,8 @@
 //! `approval_request_decision` accepts.
 
 use super::super::view::{
-    approval_request_history_at, approval_request_view_at, ApprovalRequestView,
+    approval_request_history_at, approval_request_own_at, approval_request_view_at,
+    ApprovalRequestView,
 };
 use super::*;
 
@@ -207,4 +208,47 @@ async fn test_approval_view_history(server: &QueryServer) {
         assert_eq!(history(&mut txn, approver, 9), BTreeSet::from([first]));
     }
     assert!(history(&mut txn, people.outsider, 9).is_empty());
+}
+
+#[qs_test]
+async fn test_approval_view_own(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let mut txn = server.write(ct).await.unwrap();
+    let people = setup(&mut txn, ApprovalPattern::AnyOne);
+    let own = |txn: &mut QueryServerWriteTransaction<'_>, who, ct| {
+        let ident = identity(txn, who);
+        let own = approval_request_own_at(txn, &ident, odt(ct)).expect("failed to list");
+        assert!(own.open.iter().all(|summary| summary.is_own));
+        let open: BTreeSet<_> = own
+            .open
+            .iter()
+            .map(|summary| summary.request.uuid)
+            .collect();
+        (open, own.has_closed)
+    };
+    let nothing = (BTreeSet::new(), false);
+    assert_eq!(own(&mut txn, people.requester, ct), nothing);
+
+    let [first, second] = [(); 2].map(|()| {
+        create_request(&mut txn, people.requester, "both", ct).expect("failed to create request")
+    });
+    assert_eq!(
+        own(&mut txn, people.requester, ct),
+        (BTreeSet::from([first, second]), false)
+    );
+    // Only their own, also for who decides on them or administers them all.
+    for other in [people.a, people.outsider, UUID_IDM_ADMIN] {
+        assert_eq!(own(&mut txn, other, ct), nothing);
+    }
+
+    decide_as(&mut txn, people.b, first, approve(), ct).expect("failed to approve");
+    assert_eq!(
+        own(&mut txn, people.requester, ct),
+        (BTreeSet::from([second]), true)
+    );
+    // Its time is over, although nothing has recorded that yet.
+    assert_eq!(
+        own(&mut txn, people.requester, ct + Duration::from_secs(3601)),
+        (BTreeSet::new(), true)
+    );
 }

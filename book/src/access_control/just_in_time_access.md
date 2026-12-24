@@ -101,7 +101,8 @@ kubidm jit revoke <request uuid>
 ```
 
 Approvers can also decide in the web interface, under **Decisions**. The person who asked finds the request there too,
-and can follow it. See [Decisions](approvals.md#decisions).
+and can follow it. See [Decisions](approvals.md#decisions). While the membership is active,
+[My Access](../accounts/my_access.md) shows them when it ends.
 
 - The request needs a justification, which the approvers see.
 - The duration is capped to the maximum of the group, and to 24 hours, when the request is made, so approvers see the

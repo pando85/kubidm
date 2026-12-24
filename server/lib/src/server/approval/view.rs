@@ -43,6 +43,15 @@ pub struct ApprovalRequestView {
     pub member_names: BTreeMap<Uuid, String>,
 }
 
+/// The requests that one account made.
+#[derive(Debug, Clone)]
+pub struct OwnApprovalRequests {
+    /// Those that wait for a decision, the newest first.
+    pub open: Vec<ApprovalRequestSummary>,
+    /// Are there others, that are decided or over?
+    pub has_closed: bool,
+}
+
 /// Summarise `resolved`, which `ident` may read, whether as one of its approvers or not.
 pub(super) fn approval_summary<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
@@ -244,6 +253,61 @@ pub(super) fn approval_request_history_at<'a, T: QueryServerTransactionPrivate<'
     Ok(summaries)
 }
 
+/// See `QueryServerReadTransaction::approval_request_own`, as of `now`.
+pub(super) fn approval_request_own_at<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    now: OffsetDateTime,
+) -> Result<OwnApprovalRequests, OperationError> {
+    let open_states = [
+        ApprovalRequestState::Pending,
+        ApprovalRequestState::Escalated,
+    ];
+    let mut own = OwnApprovalRequests {
+        open: Vec::new(),
+        has_closed: false,
+    };
+    if ident.is_internal() {
+        return Ok(own);
+    }
+    let entries = qs.internal_search(filter!(f_and!([
+        f_eq(Attribute::Class, EntryClass::ApprovalRequest.into()),
+        f_eq(
+            Attribute::ApprovalRequestor,
+            PartialValue::Refer(ident.get_uuid())
+        )
+    ])))?;
+    for entry in entries {
+        // One that is stored as decided never opens again, so the old ones cost nothing more.
+        let may_be_open = open_states.iter().any(|state| {
+            entry.attribute_equality(
+                Attribute::ApprovalState,
+                &PartialValue::new_iutf8(state.as_str()),
+            )
+        });
+        if !may_be_open {
+            own.has_closed = true;
+            continue;
+        }
+        match approval_readable_summary(qs, ident, &entry, true, now) {
+            Ok(Some(summary)) if open_states.contains(&summary.request.state) => {
+                own.open.push(summary)
+            }
+            Ok(_) => own.has_closed = true,
+            Err(err) => {
+                warn!(?err, request = %entry.get_uuid(), "skipping malformed approval request");
+            }
+        }
+    }
+    own.open.sort_by_key(|summary| {
+        (
+            std::cmp::Reverse(summary.request.created_at),
+            summary.request.uuid,
+        )
+    });
+    Ok(own)
+}
+
 impl QueryServerReadTransaction<'_> {
     /// Kubidm: one request for the web interface, to whoever [Self::approval_request_get] returns
     /// it to, and with the same errors otherwise.
@@ -265,5 +329,14 @@ impl QueryServerReadTransaction<'_> {
         ct: Duration,
     ) -> Result<Vec<ApprovalRequestSummary>, OperationError> {
         approval_request_history_at(self, ident, limit, OffsetDateTime::UNIX_EPOCH + ct)
+    }
+
+    /// Kubidm: the requests that `ident` made, whatever they ask for.
+    pub fn approval_request_own(
+        &mut self,
+        ident: &Identity,
+        ct: Duration,
+    ) -> Result<OwnApprovalRequests, OperationError> {
+        approval_request_own_at(self, ident, OffsetDateTime::UNIX_EPOCH + ct)
     }
 }
