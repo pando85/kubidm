@@ -611,6 +611,8 @@ did the same for every entry. In that time:
   missing there would never be deleted.
 - A change ID that is newer than the range of its server is added too. It can't have been trimmed, and
   `refresh_validate_ruv` refuses the changes because of it.
+- A supplier sends the range of a server that the consumer does not know from zero. The zero is not stored, because the
+  range would then start before every change. The anchors have the real start.
 - A refresh from a supplier without any range is refused. The refreshed server would have no overlap with it.
 
 Every server has to follow the rule, because a supplier passes the start of its ranges on in a refresh. No storage or

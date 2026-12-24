@@ -676,10 +676,16 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
         // Previously this would just add in the ranges, and then the actual entries
         // from the changestate would populate the data/ranges. Now we add empty idls
         // to each of these so that they are db persisted allowing ruv reload.
+        //
+        // Kubidm: a supplier sends a range from zero if this server had nothing of that s_uuid.
+        // Zero is not a change id. As the start of our range it would say that we know all changes
+        // since ever, and hide a consumer that was away for too long. The anchors have the real
+        // start.
         for (ctx_s_uuid, ctx_range) in ctx_ranges.iter() {
             let cid_iter = std::iter::once(&ctx_range.ts_min)
                 .chain(ctx_range.anchors.iter())
                 .chain(std::iter::once(&ctx_range.ts_max))
+                .filter(|ts| !ts.is_zero())
                 .map(|ts| Cid::new(*ctx_s_uuid, *ts));
 
             for cid in cid_iter {

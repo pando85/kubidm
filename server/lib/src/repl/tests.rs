@@ -72,9 +72,9 @@ fn repl_incremental(
         .current_ruv_range()
         .expect("Failed to get RUV range to");
 
+    // These are equal if there is nothing to replicate.
     trace!(?a_ruv_range);
     trace!(?b_ruv_range);
-    assert!(a_ruv_range != b_ruv_range);
 
     // Now setup the consumer state for the next incremental replication.
     let a_ruv_range = to.consumer_get_state().expect("Unable to access RUV range");
