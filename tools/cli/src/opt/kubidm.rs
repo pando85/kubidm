@@ -723,6 +723,22 @@ fn parse_provider_identity(input: &str) -> Result<String, &'static str> {
     }
 }
 
+/// Kubidm: a subject can start with `-`, so clap takes whatever follows `--subject` as its
+/// value. Refuses what reads as an option, so that a forgotten subject never links one.
+fn parse_provider_subject(input: &str) -> Result<String, &'static str> {
+    let short_option = matches!(input.as_bytes(), [b'-', c] if c.is_ascii_alphabetic());
+    let long_option = input.strip_prefix("--").is_some_and(|rest| {
+        rest.chars()
+            .take_while(|c| *c != '=')
+            .all(|c| c.is_ascii_lowercase() || c == '-')
+    });
+    if short_option || long_option {
+        Err("reads as an option, not as a subject")
+    } else {
+        parse_provider_identity(input)
+    }
+}
+
 // Kubidm: the sign-in provider link of a person.
 #[derive(Debug, Subcommand, Clone)]
 pub enum PersonFederationOpt {
@@ -738,7 +754,7 @@ pub enum PersonFederationOpt {
         /// The name of the federation
         federation: String,
         /// The person's subject (the `sub` claim) at the provider
-        #[clap(long, value_parser = parse_provider_identity)]
+        #[clap(long, allow_hyphen_values = true, value_parser = parse_provider_subject)]
         subject: String,
         /// The name the person signs in with at the provider, sent to it as `login_hint`
         #[clap(long, value_parser = parse_provider_identity)]

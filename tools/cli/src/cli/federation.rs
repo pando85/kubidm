@@ -519,7 +519,7 @@ impl PersonFederationOpt {
                     );
                     return;
                 }
-                // Names the link that is shown, so that no other one is removed.
+                // Names the credential of the shown link, so that a newer link is never removed.
                 let Some(credential_uuid) = single(&entry, ATTR_OAUTH2_ACCOUNT_CREDENTIAL_UUID)
                 else {
                     error!(
@@ -789,6 +789,39 @@ mod tests {
             parse_person(&["unlink", "alice"]),
             Ok(PersonFederationOpt::Unlink(_))
         ));
+    }
+
+    #[test]
+    fn test_person_federation_subject_with_hyphen() {
+        for wanted in ["-abc", "--Ab_1"] {
+            let link = [
+                "link",
+                "alice",
+                "idp",
+                "--subject",
+                wanted,
+                "--login-name",
+                "a",
+            ];
+            match parse_person(&link).expect("parse") {
+                PersonFederationOpt::Link { subject, .. } => assert_eq!(subject, wanted),
+                other => panic!("parsed as {other:?}"),
+            }
+        }
+        // A forgotten subject must not link the option that follows it.
+        for option in ["--debug", "--name=idm_admin", "-d", "--"] {
+            let link = [
+                "link",
+                "alice",
+                "idp",
+                "--login-name",
+                "a",
+                "--subject",
+                option,
+            ];
+            assert!(parse_person(&link).is_err(), "{option}");
+        }
+        assert!(parse_person(&["link", "alice", "idp", "--subject", "--login-name", "a"]).is_err());
     }
 
     #[test]

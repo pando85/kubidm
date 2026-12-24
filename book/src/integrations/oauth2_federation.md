@@ -208,8 +208,10 @@ kubidm person federation unlink alice --name idm_admin
 An existing link is never replaced. To change the federation or the subject, unlink first. `--subject` and
 `--login-name` are kept as typed, and may not start or end with whitespace or contain control characters.
 
-`unlink` asks for confirmation, and also ends the sessions that were started through the link. It removes only the link
-it showed: if that one changed or was removed in the meantime, nothing is changed and the command fails.
+`unlink` asks for confirmation, and also ends the sessions that were started through the link. It knows the link it
+showed by its credential ID (`oauth2_account_credential_uuid`), which `link` makes new each time: if the person was
+unlinked, or linked again, in the meantime, nothing is changed and the command fails. A raw modify that changes the
+federation or the subject but keeps the credential ID is not noticed.
 
 `delete` and `unlink` need a terminal for the confirmation. Without one they change nothing and fail.
 
