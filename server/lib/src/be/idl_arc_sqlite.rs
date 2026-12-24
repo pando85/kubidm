@@ -1121,12 +1121,16 @@ impl IdlArcSqliteWriteTransaction<'_> {
     }
 
     pub fn write_name2uuid_rem(&mut self, rem: BTreeSet<String>) -> Result<(), OperationError> {
-        rem.into_iter().for_each(|k| {
-            // why not just a for loop here...
+        rem.into_iter().try_for_each(|k| {
+            // Kubidm: remove it from the database now, not only at commit. The cache doesn't
+            // tell a removed name from a miss, so a lookup later in this transaction reads the
+            // database. It would find the old name, and cache it again in place of the
+            // removal, which would then never be written.
+            self.db.write_name2uuid_rem(&k)?;
             let cache_key = NameCacheKey::Name2Uuid(k);
-            self.name_cache.remove_dirty(cache_key)
-        });
-        Ok(())
+            self.name_cache.remove_dirty(cache_key);
+            Ok(())
+        })
     }
 
     pub fn create_externalid2uuid(&self) -> Result<(), OperationError> {

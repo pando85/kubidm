@@ -340,9 +340,16 @@ async fn test_repl_dynamic_group_follows_rename_and_delete(
         .expect("rename");
         txn.commit().expect("commit");
         replicate(server_a, server_b, ct).await;
-        for server in [server_a, server_b] {
-            assert_eq!(is_follower(server, &f, within).await, resolves);
-            assert!(!is_follower(server, &f, without).await);
+        for (server, replica) in [(server_a, "a"), (server_b, "b")] {
+            assert_eq!(
+                is_follower(server, &f, within).await,
+                resolves,
+                "{name} on {replica}"
+            );
+            assert!(
+                !is_follower(server, &f, without).await,
+                "{name} on {replica}"
+            );
         }
     }
 
