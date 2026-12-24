@@ -11,6 +11,20 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+**Behaviour changes operators must know:**
+
+- Dynamic groups with a rule on `memberof` or `directmemberof` now follow the membership they name. Until now such a
+  rule was evaluated only when the dynamic group itself was changed. People who left the named group stayed in the
+  dynamic group, also after a temporary membership or just-in-time access ended, and people who joined later were
+  missing. Now they join and leave in the same transaction as the change, and outbound SCIM provisioning follows. Rules
+  on other attributes were not affected
+  - **Each server corrects its dynamic groups at the first start after the upgrade. This takes access away from people
+    who no longer match a rule, and gives it to people who match and were missing.** Before the upgrade, look at the
+    dynamic groups that have such a rule. The log then has
+    `Corrected the members of a dynamic group that did not follow its rule` for each group that changed
+  - If a group was renamed after a rule named it, set that rule again before the upgrade. Otherwise the rule matches
+    nobody. See [Dynamic Groups](https://pando85.github.io/kubidm/master/accounts/groups.html#rule-based-dynamic-groups)
+
 ## [v1.13.0-rc.3] - 2026-12-24
 
 Third Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

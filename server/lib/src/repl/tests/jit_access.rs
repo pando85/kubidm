@@ -165,6 +165,21 @@ async fn is_member(server: &QueryServer, f: &Fixture) -> bool {
         .attribute_equality(Attribute::MemberOf, &PartialValue::Refer(f.group))
 }
 
+/// Whether the requester is in the dynamic group `dynamic`, which both entries must agree on.
+async fn is_follower(server: &QueryServer, f: &Fixture, dynamic: Uuid) -> bool {
+    let mut txn = server.read().await.unwrap();
+    let reflected = txn
+        .internal_search_uuid(f.requester)
+        .unwrap()
+        .attribute_equality(Attribute::MemberOf, &PartialValue::Refer(dynamic));
+    let listed = txn
+        .internal_search_uuid(dynamic)
+        .unwrap()
+        .attribute_equality(Attribute::DynMember, &PartialValue::Refer(f.requester));
+    assert_eq!(listed, reflected);
+    listed
+}
+
 async fn status(server: &QueryServer, f: &Fixture, ct: Duration) -> JitAccessStatus {
     let mut txn = server.write(ct).await.unwrap();
     let requester = ident(&mut txn, f.requester);
@@ -208,6 +223,53 @@ async fn test_repl_jit_expiry_while_partitioned(server_a: &QueryServer, server_b
             status(server, &f, end + Duration::from_secs(2)).await,
             JitAccessStatus::Ended
         );
+    }
+}
+
+/// A dynamic group whose rule refers to the group follows the membership on each replica: when
+/// it is replicated, and when both end it at the same time.
+#[qs_pair_test]
+async fn test_repl_dynamic_group_follows_jit(server_a: &QueryServer, server_b: &QueryServer) {
+    let f = setup(server_a, server_b, ApprovalPattern::AnyOne).await;
+    let dynamic = Uuid::new_v4();
+    let mut txn = server_a.write(f.ct).await.unwrap();
+    txn.internal_create(vec![entry_init!(
+        (Attribute::Class, EntryClass::Object.to_value()),
+        (Attribute::Class, EntryClass::Group.to_value()),
+        (Attribute::Class, EntryClass::DynGroup.to_value()),
+        (Attribute::Name, Value::new_iname("jit_followers")),
+        (Attribute::Uuid, Value::Uuid(dynamic)),
+        (
+            Attribute::DynGroupFilter,
+            Value::new_json_filter_s(r#"{"eq":["memberof","jit_group"]}"#).expect("rule")
+        )
+    )])
+    .expect("dynamic group");
+    txn.commit().expect("commit");
+    replicate(server_a, server_b, f.ct).await;
+
+    decide(
+        server_a,
+        &f,
+        f.approver_a,
+        ApprovalDecisionAction::Approve,
+        f.ct,
+    )
+    .await;
+    assert!(is_follower(server_a, &f, dynamic).await);
+    assert!(!is_follower(server_b, &f, dynamic).await);
+    replicate(server_a, server_b, f.ct).await;
+    assert!(is_follower(server_b, &f, dynamic).await);
+
+    let end = f.ct + Duration::from_secs(1800);
+    for server in [server_a, server_b] {
+        assert!(is_follower(server, &f, dynamic).await);
+        refresh(server, end).await;
+        assert!(!is_follower(server, &f, dynamic).await);
+    }
+    converge(server_a, server_b, end + Duration::from_secs(1)).await;
+    for server in [server_a, server_b] {
+        assert!(!is_follower(server, &f, dynamic).await);
     }
 }
 

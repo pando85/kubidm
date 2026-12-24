@@ -74,6 +74,19 @@ kubidm group delete engineering --name idm_admin
 
 The members are listed in the `dynmember` attribute of the group.
 
+A rule on `memberof` or `directmemberof` follows the membership it names, whatever changes it: someone is added or
+removed, a nested group moves, a [temporary membership](time_bounded_membership.md) or
+[just-in-time access](../access_control/just_in_time_access.md) starts, ends or is revoked, or the change arrives from
+another server. The person joins or leaves the dynamic group at the same moment. So whoever can change the members of a
+group also decides who is in the dynamic groups whose rule names it.
+
+A rule can name a group by its name or by its UUID. The name is looked up when the rule is set and each time the server
+starts, so after you rename a group, set the rules that name it again.
+
+Versions up to 1.13.0-rc.3 evaluated such a rule only when the dynamic group itself was changed: people who joined the
+named group later were missing, and people who left it stayed. Every server corrects this when it starts, and logs
+`Corrected the members of a dynamic group that did not follow its rule` for each group it changed.
+
 Safety rules:
 
 - A rule may only use these attributes: `class`, `name`, `spn`, `uuid`, `displayname`, `description`, `mail`,
