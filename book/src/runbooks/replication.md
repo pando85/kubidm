@@ -61,10 +61,85 @@ kubidmd show-replication-certificate-metadata -c /etc/kubidm/server.toml   # exp
    (`... is not a replication supplier of this node, refusing to refresh`), and fails if the refresh cannot start within
    15 seconds (supplier unreachable); run it again once the supplier is reachable. Without
    `--i-want-to-refresh-this-servers-database` it only prints `Unwilling to proceed. Check --help.`
+
 4. **Several nodes.** Refresh one node at a time. After each one, check `kubidmd domain show` on it before using it as
    the source of the next refresh.
 5. **Expired replication certificate** (`expired : true` above, TLS errors in the logs): renew it as described in
    [TLS rotation](tls_rotation.md#replication-certificates), then go back to step 1.
+
+## Entries that are not complete
+
+A node can hold only a part of an entry, without its UUID. Older versions stored one when an entry was created with the
+UUID of a deleted one, on a node that had already purged the deletion, while another node had not. A node with such an
+entry keeps running, but can't start again.
+
+**Check first**, on every node, before you restart or upgrade it:
+
+- Online backups fail, and the log of the node has `DB0005BackupEntrySemanticInvalid`.
+- An entry is visible on one node and missing on another, although `replication_state` is `healthy`.
+
+**If the node is still running**, do not restart it, and act immediately. [Save its own changes](#before-you-refresh),
+then refresh it from a node that has the entry, with steps 2 and 3 of [Fix](#fix). You have at most 7 days after the
+last change of that entry, and that change can be older than the first failed backup. Then the node turns the entry into
+a deletion, which removes it on the other nodes too.
+
+**If the node does not start any more:**
+
+1. Stop the service. Move the database file (`db_path`) to another directory, with the `-wal`, `-shm` and `-journal`
+   files beside it where they exist. Keep them: they are the only copy of changes that this node had not sent.
+2. Start the node. It creates an empty database with a new replication certificate.
+3. Exchange the certificates with the other nodes again, as described in
+   [TLS rotation](tls_rotation.md#replication-certificates).
+4. Refresh the node, with steps 2 and 3 of [Fix](#fix).
+
+Then check the entry on every node. If it is missing everywhere, create it again. Add it to its groups again if they
+lost it.
+
+### The node refuses changes
+
+The node stores no more entries like that. Instead it refuses all changes from that supplier, and changes nothing. The
+refusal does not start an automatic refresh, because that could lose changes. The log has this line, with the UUID of
+the entry:
+
+```text
+Unable to proceed with consumer incremental - the supplier sent a change of an entry that this server does not have.
+```
+
+**Alert on this log line.** `/readyz` is not enough:
+
+| Suppliers of the node                        | `replication_state`                 | `/readyz` |
+| -------------------------------------------- | ----------------------------------- | --------- |
+| Only the refused one                         | `failed`, after 5 minutes           | 503       |
+| Others too, and changes from them still work | `degraded`, for as long as it lasts | 200       |
+
+**You have 7 days.** After that, one of these happens:
+
+- The node is refreshed from that supplier without asking, if the supplier has `automatic_refresh = true` in the
+  `server.toml` of this node.
+- The node still refuses all changes from that supplier, but the log line is now
+  `this server has missed changes of another server for too long`. Only a refresh by hand ends this.
+
+If the log line changed or stopped without a refresh by hand, refresh one of the two nodes all the same.
+
+Look up the UUID on the other nodes, and decide which node to refresh:
+
+- If the entry was deleted on purpose, **the supplier is out of date**. Refresh the supplier from this node or from
+  another good one. Do not refresh this node from it: that brings deleted entries back.
+- If the entry should exist, refresh this node from a node that has it.
+
+Then [save the changes](#before-you-refresh) of the node that you refresh, and refresh it by hand, with steps 2 and 3 of
+[Fix](#fix).
+
+### Before you refresh
+
+A refresh loses every change that only the refreshed node has. This includes logouts, revoked sessions and revoked keys.
+
+1. Stop making changes on that node. Take it out of the load balancer if there is one.
+2. Let the other nodes pull from it. They still can while it refuses changes itself.
+3. Check that they did: make a change on that node, such as the probe group in [Verify recovery](#verify-recovery), and
+   wait until every other node shows it.
+4. If a node can't pull from it, for example because it refuses changes too, look at what was changed on the node that
+   you refresh. Repeat it after the refresh.
 
 ## A node was away for more than 7 days
 

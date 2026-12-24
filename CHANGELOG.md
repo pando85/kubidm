@@ -84,6 +84,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If
   people can do more without it, as without `idm_high_privilege`, each start logs an error that says so. See
   [Deleted Built-in Entries](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html)
+- Replication: an entry that is created with the UUID of a deleted one now reaches servers that have not purged the
+  deletion yet. Until now they ignored it, and a later change left them with a part of the entry. Such a server could
+  not start again. Before you upgrade, check that online backups succeed on every server: see
+  [Entries That Are Not Complete](https://pando85.github.io/kubidm/master/runbooks/replication.html#entries-that-are-not-complete)
+- Replication: a server that gets a change of an entry that it does not have now refuses it and changes nothing. An
+  administrator has 7 days to refresh one of the two by hand. After that `automatic_refresh` can apply, or the server
+  keeps refusing that supplier with another log line. **Alert on the log line**
+  `the supplier sent a change of an entry that this server does not have`, because `/readyz` can stay 200. See
+  [The Node Refuses Changes](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-node-refuses-changes)
 - If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
   and says what to do. Before, a deleted domain info was taken for a new database
 

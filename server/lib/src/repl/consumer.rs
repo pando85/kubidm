@@ -391,6 +391,43 @@ impl QueryServerWriteTransaction<'_> {
         }
     }
 
+    /// Kubidm: check that we have the entries that the incoming changes belong to. Otherwise an
+    /// entry without a uuid would be stored, and this server could not start again.
+    ///
+    /// This is always an error, and never `ConsumerState::RefreshRequired`, because that can start
+    /// a refresh at once. A refresh would lose what the other servers have not pulled from this one
+    /// yet, such as revocations. And if the supplier missed a deletion, it would bring deleted
+    /// entries back. So an administrator has to decide.
+    fn consumer_check_missing_base(
+        &mut self,
+        ctx_entries: &[&[ReplIncrementalEntryV1]],
+    ) -> Result<(), OperationError> {
+        let mut missing_base = false;
+
+        for ctx_entry in ctx_entries.iter().copied().flatten() {
+            if ctx_entry.partial_created_at().is_none() {
+                continue;
+            }
+            let db_entry = match self.internal_search_all_uuid(ctx_entry.uuid) {
+                Ok(entry) => Some(entry),
+                Err(OperationError::NoMatchingEntries) => None,
+                Err(err) => return Err(err),
+            };
+            if ctx_entry.is_missing_base(db_entry.as_deref()) {
+                missing_base = true;
+                // The runbook tells operators to alert on this text.
+                error!(uuid = ?ctx_entry.uuid, "Unable to proceed with consumer incremental - the supplier sent a change of an entry that this server does not have.");
+            }
+        }
+
+        if missing_base {
+            error!("Nothing was changed, and this server takes no more changes from this supplier until one of them is refreshed by hand. If the entry was deleted, refresh the supplier. If not, refresh this server. A refresh loses all changes that only the refreshed server has, including logouts, revoked sessions and revoked keys. So first let the other servers pull from it, and check that they did. Do this within 7 days: after that `automatic_refresh` can replace the content of this server without asking, or this server keeps refusing this supplier with another message.");
+            Err(OperationError::InvalidEntryState)
+        } else {
+            Ok(())
+        }
+    }
+
     #[instrument(level = "debug", skip_all)]
     fn consumer_apply_changes_v1(
         &mut self,
@@ -446,6 +483,21 @@ impl QueryServerWriteTransaction<'_> {
         // Kubidm: keep this before the first change on an upstream sync, see "Trimmed Change
         // Identifiers" in replication_design_and_notes.md.
         ruv.incremental_validate_expired(ctx_ranges)?;
+
+        // Kubidm: keep this before the first change on an upstream sync, see "An Entry Is Created
+        // Again" in replication_design_and_notes.md.
+        let used_schema_entries: &[ReplIncrementalEntryV1] =
+            if ctx_domain_version < DOMAIN_LEVEL_1_11 {
+                ctx_schema_entries.as_slice()
+            } else {
+                // These are ignored below.
+                &[]
+            };
+        self.consumer_check_missing_base(&[
+            used_schema_entries,
+            ctx_meta_entries.as_slice(),
+            ctx_entries.as_slice(),
+        ])?;
 
         // == ⚠️  Below this point we begin to make changes! ==
         debug!(

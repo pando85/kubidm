@@ -1084,6 +1084,43 @@ impl Entry<EntryIncremental, EntryNew> {
                     attrs: eattrs,
                 }
             }
+            // Kubidm: the entry was created again after the tombstone was purged elsewhere. Keep
+            // these two arms on an upstream sync, see "An Entry Is Created Again" in
+            // replication_design_and_notes.md.
+            (State::Live { at: left_at, .. }, State::Tombstone { .. })
+                if db_cs.is_purged_at(left_at) && self.attrs.contains_key(&Attribute::Uuid) =>
+            {
+                // There is nothing to merge with, so the incoming entry is taken as it is,
+                // with its change ids.
+                let mut attrs = self.attrs.clone();
+                attrs.insert(Attribute::LastModifiedCid, vs_cid![*self_cs.get_max_cid()]);
+                attrs.insert(Attribute::CreatedAtCid, vs_cid![*left_at]);
+
+                Entry {
+                    valid: EntryIncremental {
+                        uuid: self.valid.uuid,
+                        ecstate: self_cs.clone(),
+                    },
+                    state: EntryCommitted {
+                        id: db_ent.state.id,
+                    },
+                    attrs,
+                }
+            }
+            (State::Tombstone { .. }, State::Live { at: right_at, .. })
+                if self_cs.is_purged_at(right_at) =>
+            {
+                Entry {
+                    valid: EntryIncremental {
+                        uuid: db_ent.valid.uuid,
+                        ecstate: db_cs.clone(),
+                    },
+                    state: EntryCommitted {
+                        id: db_ent.state.id,
+                    },
+                    attrs: db_ent.attrs.clone(),
+                }
+            }
             (State::Tombstone { at: left_at }, State::Live { .. }) => {
                 // We have to generate the attrs here, since on replication
                 // we just send the tombstone ecstate rather than attrs. Our
@@ -1133,7 +1170,16 @@ impl Entry<EntryIncremental, EntryNew> {
                 // lower of the two AT values. This way replicas always have the
                 // earliest TS value. It's a rare case but needs handling.
 
-                let (at, ecstate) = if left_at < right_at {
+                let take_left = left_at < right_at;
+                // Kubidm: unless the lower one was purged before the higher one was made. Then
+                // the higher one is for an entry that was created again, and must win over it.
+                let take_left = if take_left {
+                    !self_cs.is_purged_at(right_at)
+                } else {
+                    db_cs.is_purged_at(left_at)
+                };
+
+                let (at, ecstate) = if take_left {
                     (left_at, self.valid.ecstate.clone())
                 } else {
                     (right_at, db_ent.valid.ecstate.clone())
