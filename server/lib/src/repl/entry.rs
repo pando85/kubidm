@@ -515,6 +515,31 @@ mod tests {
         assert_eq!(ecs.at(), &ts_cid);
     }
 
+    /// Kubidm: the same limit as a purge, which keeps a tombstone that is exactly at the trim
+    /// change id.
+    #[test]
+    fn test_entry_change_state_is_purged_at() {
+        let server_a = uuid!("00000000-0000-0000-0000-000000000001");
+        let server_b = uuid!("00000000-0000-0000-0000-000000000002");
+        let made = Duration::from_secs(1000);
+        let limit = made + Duration::from_secs(CHANGELOG_MAX_AGE);
+        let nano = Duration::from_nanos(1);
+
+        let tombstone = EntryChangeState::build(State::Tombstone {
+            at: Cid::new(server_a, made),
+        });
+        for server in [server_a, server_b] {
+            assert!(tombstone.is_purged_at(&Cid::new(server, limit + nano)));
+            assert!(!tombstone.is_purged_at(&Cid::new(server, limit)));
+            assert!(!tombstone.is_purged_at(&Cid::new(server, made)));
+            // Before the epoch.
+            assert!(!tombstone.is_purged_at(&Cid::new(server, Duration::ZERO)));
+        }
+
+        // A live entry is never purged.
+        assert!(!make_live_ecstate().is_purged_at(&Cid::new(server_b, limit + limit)));
+    }
+
     #[test]
     fn test_entry_change_state_tombstone_idempotent() {
         let original_cid = make_cid(uuid!("00000000-0000-0000-0000-000000000001"), 20);

@@ -3,6 +3,11 @@
 //!
 //! Each replica purges tombstones on its own schedule, so this order of events is possible. The
 //! replicas are named by their position: A creates the entry, B still has the tombstone.
+//!
+//! If one of these tests fails, do not adapt the test. Either a replica stores an entry that it
+//! can't load, or a deleted entry can come back. An upstream sync that changed `merge_state` or
+//! `consumer_apply_changes_v1` is a likely cause. See "An Entry Is Created Again" in
+//! book/src/developers/designs/replication_design_and_notes.md.
 
 use super::{
     assert_repl_entry_equal, repl_entry, repl_group, repl_initialise, repl_modify,
@@ -10,9 +15,15 @@ use super::{
 };
 use crate::be::{Backend, BackendConfig, BackendTransaction};
 use crate::prelude::*;
+use crate::repl::proto::{
+    ConsumerState, ReplCidRange, ReplIncrementalContext, ReplIncrementalEntryV1,
+};
+use crate::repl::ruv::ReplicationUpdateVectorTransaction;
 use crate::schema::Schema;
 use kubidm_proto::backup::BackupCompression;
 use kubidm_proto::internal::FsType;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 const PERSON: Uuid = uuid::uuid!("5b0f3c52-7a0e-4a5c-9d6e-0c1f5f1f7a01");
 const GROUP: Uuid = uuid::uuid!("5b0f3c52-7a0e-4a5c-9d6e-0c1f5f1f7a02");
@@ -103,10 +114,7 @@ async fn purge_tombstones(server: &QueryServer, ct: Duration) {
 /// `PERSON` was deleted, and all replicas have its tombstone. It is older than the trim window
 /// one second after the returned time plus half of that window.
 async fn setup_tombstone(servers: &[&QueryServer]) -> Timeline {
-    let mut timeline = Timeline {
-        ct: duration_from_epoch_now(),
-        steps: Vec::new(),
-    };
+    let mut timeline = new_timeline();
     let a = servers[0];
     repl_qs_write(a, timeline.ct, |txn| {
         txn.internal_create(vec![person(), repl_group(GROUP, "reuse_group")])
@@ -151,13 +159,8 @@ async fn setup_tombstone(servers: &[&QueryServer]) -> Timeline {
 }
 
 /// The replicas in `purged` purge the tombstone. Then A creates `PERSON` again as a member of
-/// `GROUP`, and B pulls.
-async fn create_again_on_a(
-    timeline: &mut Timeline,
-    servers: &[&QueryServer],
-    purged: &[&QueryServer],
-) {
-    let (a, b) = (servers[0], servers[1]);
+/// `GROUP`.
+async fn create_again(timeline: &mut Timeline, servers: &[&QueryServer], purged: &[&QueryServer]) {
     let ct = timeline.advance(CHANGELOG_MAX_AGE / 2 + 1);
     for server in purged {
         purge_tombstones(server, ct).await;
@@ -165,7 +168,7 @@ async fn create_again_on_a(
     timeline.note("tombstone purged", servers).await;
 
     let ct = timeline.advance(1);
-    repl_qs_write(a, ct, |txn| {
+    repl_qs_write(servers[0], ct, |txn| {
         txn.internal_create(vec![person()])
             .expect("Failed to create the entry again");
         txn.internal_modify_uuid(
@@ -176,9 +179,17 @@ async fn create_again_on_a(
     })
     .await;
     timeline.note("created again on A", servers).await;
+}
 
+/// As `create_again`, and B pulls.
+async fn create_again_on_a(
+    timeline: &mut Timeline,
+    servers: &[&QueryServer],
+    purged: &[&QueryServer],
+) {
+    create_again(timeline, servers, purged).await;
     let ct = timeline.advance(1);
-    assert!(repl_pull(a, b, ct).await);
+    assert!(repl_pull(servers[0], servers[1], ct).await);
     timeline.note("B pulled from A", servers).await;
 }
 
@@ -220,7 +231,15 @@ async fn test_repl_tombstone_uuid_reuse_after_all_purged(a: &QueryServer, b: &Qu
     assert_repl_entry_equal(&[a, b], GROUP).await;
 }
 
-/// B can load everything that it stored, can make a backup, and has the entry.
+async fn has_member(server: &QueryServer) -> bool {
+    repl_entry(server, GROUP)
+        .await
+        .get_ava_refer(Attribute::Member)
+        .is_some_and(|members| members.contains(&PERSON))
+}
+
+/// B can load everything that it stored, can make a backup, and has the entry. It finds the entry
+/// by name, and knows its groups.
 #[qs_pair_test]
 async fn test_repl_tombstone_uuid_reuse_consumer_database(a: &QueryServer, b: &QueryServer) {
     let mut timeline = setup_tombstone(&[a, b]).await;
@@ -250,6 +269,16 @@ async fn test_repl_tombstone_uuid_reuse_consumer_database(a: &QueryServer, b: &Q
         timeline.report()
     );
     assert_repl_entry_equal(&[a, b], PERSON).await;
+    assert_repl_entry_equal(&[a, b], GROUP).await;
+    assert!(has_member(b).await);
+
+    let mut b_txn = b.read().await.unwrap();
+    assert_eq!(b_txn.name_to_uuid("reused_person"), Ok(PERSON));
+    assert!(b_txn
+        .internal_search_uuid(PERSON)
+        .expect("Failed to find the entry")
+        .get_ava_refer(Attribute::MemberOf)
+        .is_some_and(|groups| groups.contains(&GROUP)));
 }
 
 /// B starts again on its database, and has the entry.
@@ -312,10 +341,7 @@ async fn test_repl_tombstone_uuid_reuse_supplier_keeps_membership(
     timeline.note("A pulled from B", &[a, b]).await;
 
     assert!(
-        repl_entry(a, GROUP)
-            .await
-            .get_ava_refer(Attribute::Member)
-            .is_some_and(|members| members.contains(&PERSON)),
+        has_member(a).await,
         "the group lost its member on A: {}",
         timeline.report()
     );
@@ -346,4 +372,430 @@ async fn test_repl_tombstone_uuid_reuse_through_other_replica(a: &QueryServer, b
         "C does not have the entry: {}",
         timeline.report()
     );
+}
+
+/// `B` and `C` still have the tombstone when `A` creates the entry. Whatever the order of the
+/// pulls, all have the entry afterwards, with the change ids of A, and the exchange ends.
+async fn created_again_in_order(a: &QueryServer, b: &QueryServer, pulls: &[(usize, usize)]) {
+    let c = &crate::testkit::setup_test(Default::default()).await;
+    let servers = [a, b, c];
+    let mut timeline = setup_tombstone(&servers).await;
+    create_again(&mut timeline, &servers, &[a]).await;
+    let created = repl_entry(a, PERSON).await;
+
+    for (from, to) in pulls {
+        let ct = timeline.advance(1);
+        repl_pull(servers[*from], servers[*to], ct).await;
+    }
+    let ct = timeline.advance(1);
+    repl_settle(&servers, ct).await;
+    timeline.note("settled", &servers).await;
+
+    assert_eq!(
+        repl_entry(a, PERSON).await.get_changestate(),
+        created.get_changestate(),
+        "{}",
+        timeline.report()
+    );
+    assert_repl_entry_equal(&servers, PERSON).await;
+    assert_repl_entry_equal(&servers, GROUP).await;
+    assert!(has_member(c).await);
+
+    // The purge of the tombstone comes too late now. The entry stays, and replicates.
+    let ct = timeline.advance(10);
+    for server in servers {
+        purge_tombstones(server, ct).await;
+    }
+    let ct = timeline.advance(1);
+    rename_person(c, ct, "changed on C").await;
+    repl_settle(&servers, ct).await;
+    assert_repl_entry_equal(&servers, PERSON).await;
+    assert!(repl_entry(a, PERSON).await.mask_recycled_ts().is_some());
+    assert!(c.verify().await.is_empty());
+}
+
+#[qs_pair_test]
+async fn test_repl_tombstone_uuid_reuse_order_chain(a: &QueryServer, b: &QueryServer) {
+    created_again_in_order(a, b, &[(0, 1), (1, 2)]).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_tombstone_uuid_reuse_order_star(a: &QueryServer, b: &QueryServer) {
+    created_again_in_order(a, b, &[(0, 2), (0, 1)]).await;
+}
+
+/// The replicas with the tombstone pull from each other, and A from them, before they pull from A.
+#[qs_pair_test]
+async fn test_repl_tombstone_uuid_reuse_order_tombstones_first(a: &QueryServer, b: &QueryServer) {
+    created_again_in_order(a, b, &[(1, 2), (2, 1), (1, 0), (2, 0), (0, 2), (2, 1)]).await;
+}
+
+/// One state of `PERSON`, as it is stored and as a replica that has nothing of it would get it.
+struct Snapshot {
+    stored: Arc<EntrySealedCommitted>,
+    sent: EntryIncrementalNew,
+}
+
+impl Snapshot {
+    fn at(&self) -> Cid {
+        *self.stored.get_changestate().at()
+    }
+}
+
+/// What a supplier sends of an entry to a consumer that has all changes up to `after`.
+async fn send_after(
+    server: &QueryServer,
+    entry: &EntrySealedCommitted,
+    after: Duration,
+) -> ReplIncrementalEntryV1 {
+    let txn = server.read().await.unwrap();
+    let ranges: BTreeMap<Uuid, ReplCidRange> = entry
+        .get_changestate()
+        .cid_iter()
+        .into_iter()
+        .map(|cid| {
+            let range = ReplCidRange {
+                ts_min: after,
+                ts_max: Duration::MAX,
+            };
+            (cid.s_uuid, range)
+        })
+        .collect();
+    ReplIncrementalEntryV1::new(entry, txn.get_schema(), &ranges)
+}
+
+async fn snapshot(server: &QueryServer) -> Snapshot {
+    let stored = repl_entry(server, PERSON).await;
+    let sent = send_after(server, &stored, Duration::ZERO).await;
+    Snapshot {
+        stored,
+        sent: EntryIncrementalNew::rehydrate(sent).expect("Failed to rehydrate"),
+    }
+}
+
+/// Every order of merging `states` has the result `expected`.
+async fn assert_merge(server: &QueryServer, states: &[&Snapshot], expected: &Snapshot) {
+    let orders: &[&[usize]] = match states.len() {
+        2 => &[&[0, 1], &[1, 0]],
+        3 => &[
+            &[0, 1, 2],
+            &[0, 2, 1],
+            &[1, 0, 2],
+            &[1, 2, 0],
+            &[2, 0, 1],
+            &[2, 1, 0],
+        ],
+        _ => panic!("Unsupported number of states"),
+    };
+    let txn = server.read().await.unwrap();
+    let schema = txn.get_schema();
+    let txn_cid = Cid::new_count(u64::MAX);
+    let trim_cid = Cid::new_zero();
+
+    for order in orders {
+        // As `incremental_prepare` does for an entry that is not known yet.
+        let mut merged = EntrySealedCommitted::stub_sealed_committed_id(1, &states[order[0]].sent);
+        for i in order.iter() {
+            merged = states[*i]
+                .sent
+                .merge_state(&merged, schema, &txn_cid, &trim_cid)
+                .validate_repl(schema)
+                .seal(schema);
+        }
+        assert_eq!(
+            merged.get_changestate(),
+            expected.stored.get_changestate(),
+            "order {order:?}"
+        );
+        assert_eq!(
+            merged.get_ava_set(Attribute::Class),
+            expected.stored.get_ava_set(Attribute::Class),
+            "order {order:?}"
+        );
+        assert!(merged.attribute_equality(Attribute::Uuid, &PartialValue::Uuid(PERSON)));
+    }
+}
+
+/// Delete `PERSON`, and wait until it is a tombstone.
+async fn delete_to_tombstone(timeline: &mut Timeline, server: &QueryServer) {
+    let ct = timeline.advance(1);
+    repl_qs_write(server, ct, |txn| {
+        txn.internal_delete_uuid(PERSON).expect("Failed to delete");
+    })
+    .await;
+    let ct = timeline.advance(RECYCLEBIN_MAX_AGE + 1);
+    repl_qs_write(server, ct, |txn| {
+        txn.purge_recycled().expect("Failed to purge recycled");
+    })
+    .await;
+}
+
+async fn create_person(server: &QueryServer, ct: Duration) {
+    repl_qs_write(server, ct, |txn| {
+        txn.internal_create(vec![person()])
+            .expect("Failed to create the entry");
+    })
+    .await;
+}
+
+fn new_timeline() -> Timeline {
+    Timeline {
+        ct: duration_from_epoch_now(),
+        steps: Vec::new(),
+    }
+}
+
+/// The states of an entry that is deleted, created again, and deleted again. The latest state
+/// wins in every order, and a change can't be applied without the entry that it belongs to.
+#[qs_pair_test]
+async fn test_repl_tombstone_uuid_reuse_merge_order(a: &QueryServer, _b: &QueryServer) {
+    let mut timeline = new_timeline();
+    create_person(a, timeline.ct).await;
+    let old = snapshot(a).await;
+    delete_to_tombstone(&mut timeline, a).await;
+    let old_tombstone = snapshot(a).await;
+
+    let ct = timeline.advance(CHANGELOG_MAX_AGE + 1);
+    purge_tombstones(a, ct).await;
+    let ct = timeline.advance(1);
+    create_person(a, ct).await;
+    let new = snapshot(a).await;
+    delete_to_tombstone(&mut timeline, a).await;
+    let new_tombstone = snapshot(a).await;
+
+    assert_merge(a, &[&old, &old_tombstone], &old_tombstone).await;
+    assert_merge(a, &[&old_tombstone, &new], &new).await;
+    assert_merge(a, &[&new, &new_tombstone], &new_tombstone).await;
+    assert_merge(a, &[&old_tombstone, &new_tombstone], &new_tombstone).await;
+    assert_merge(a, &[&old_tombstone, &new, &new_tombstone], &new_tombstone).await;
+    assert_merge(a, &[&old, &old_tombstone, &new_tombstone], &new_tombstone).await;
+
+    // A change that came after the creation is sent without the uuid.
+    let old_change = send_after(a, &old.stored, old.at().ts).await;
+    assert!(old_change.is_missing_base(None));
+    assert!(!old_change.is_missing_base(Some(&old.stored)));
+    assert!(!old_change.is_missing_base(Some(&old_tombstone.stored)));
+    // The older one of two live entries wins, and would replace ours.
+    assert!(old_change.is_missing_base(Some(&new.stored)));
+
+    let new_change = send_after(a, &new.stored, new.at().ts).await;
+    assert!(new_change.is_missing_base(None));
+    assert!(!new_change.is_missing_base(Some(&new.stored)));
+    assert!(new_change.is_missing_base(Some(&old_tombstone.stored)));
+    assert!(!new_change.is_missing_base(Some(&new_tombstone.stored)));
+    assert!(!new_change.is_missing_base(Some(&old.stored)));
+
+    // Complete entries and tombstones need nothing.
+    for state in [&old, &old_tombstone, &new, &new_tombstone] {
+        let sent = send_after(a, &state.stored, Duration::ZERO).await;
+        assert!(!sent.is_missing_base(None));
+    }
+}
+
+/// No copy of the deleted entry wins over its tombstone: not the original, not one that another
+/// replica created at the same time, not one from a refresh, and not a revived one.
+#[qs_pair_test]
+async fn test_repl_tombstone_uuid_reuse_old_copies_stay_deleted(a: &QueryServer, b: &QueryServer) {
+    let refresh_b = async |ct: Duration| {
+        let mut a_txn = a.read().await.unwrap();
+        let mut b_txn = b.write(ct).await.unwrap();
+        repl_initialise(&mut a_txn, &mut b_txn).expect("Failed to refresh");
+        b_txn.commit().expect("Failed to commit");
+    };
+
+    let mut timeline = new_timeline();
+    refresh_b(timeline.ct).await;
+
+    // Both create it. The one of B is later and becomes a conflict copy, with another uuid.
+    let ct = timeline.advance(1);
+    create_person(a, ct).await;
+    let ct = timeline.advance(10);
+    create_person(b, ct).await;
+    let original = snapshot(a).await;
+    let concurrent = snapshot(b).await;
+    let ct = timeline.advance(1);
+    repl_pull(a, b, ct).await;
+    let copies = {
+        let mut b_txn = b.read().await.unwrap();
+        b_txn
+            .internal_search_conflict_uuid(PERSON)
+            .expect("Failed to search conflicts")
+    };
+    assert_eq!(copies.len(), 1);
+    assert_ne!(copies[0].get_uuid(), PERSON);
+    assert_eq!(*copies[0].get_changestate().at(), concurrent.at());
+
+    // A refresh keeps the creation change id.
+    let ct = timeline.advance(1);
+    refresh_b(ct).await;
+    let refreshed = snapshot(b).await;
+    assert_eq!(refreshed.at(), original.at());
+
+    // So does the recycle bin.
+    let ct = timeline.advance(1);
+    repl_qs_write(a, ct, |txn| {
+        txn.internal_delete_uuid(PERSON).expect("Failed to delete");
+    })
+    .await;
+    let ct = timeline.advance(1);
+    repl_qs_write(a, ct, |txn| {
+        txn.internal_revive_uuid(PERSON).expect("Failed to revive");
+    })
+    .await;
+    let revived = snapshot(a).await;
+    assert!(revived.stored.mask_recycled_ts().is_some());
+    assert_eq!(revived.at(), original.at());
+
+    delete_to_tombstone(&mut timeline, a).await;
+    let tombstone = snapshot(a).await;
+    for copy in [&original, &concurrent, &refreshed, &revived] {
+        assert!(copy.at() < tombstone.at());
+        assert_merge(a, &[copy, &tombstone], &tombstone).await;
+    }
+}
+
+/// Pull like the replication task does: an error rolls back, everything else is committed.
+async fn try_pull(
+    from: &QueryServer,
+    to: &QueryServer,
+    ct: Duration,
+) -> Result<ConsumerState, OperationError> {
+    let mut from_txn = from.read().await.unwrap();
+    let mut to_txn = to.write(ct).await.unwrap();
+    let state = to_txn.consumer_get_state().expect("Failed to get state");
+    let changes = from_txn
+        .supplier_provide_changes(state)
+        .expect("Failed to provide changes");
+    assert!(matches!(changes, ReplIncrementalContext::V1 { .. }));
+    let state = to_txn.consumer_apply_changes(changes)?;
+    to_txn.commit().expect("Failed to commit");
+    Ok(state)
+}
+
+async fn ruv_range(server: &QueryServer) -> BTreeMap<Uuid, ReplCidRange> {
+    let mut txn = server.read().await.unwrap();
+    txn.get_be_txn()
+        .get_ruv()
+        .current_ruv_range()
+        .expect("Failed to get the RUV range")
+}
+
+/// B pulls from A, but A can't pull from B, so A never sees that the entry was deleted. It never
+/// comes back on B, and B is not refreshed from A.
+#[qs_pair_test]
+async fn test_repl_tombstone_uuid_reuse_stale_supplier(a: &QueryServer, b: &QueryServer) {
+    let mut timeline = new_timeline();
+    create_person(a, timeline.ct).await;
+    {
+        let mut a_txn = a.read().await.unwrap();
+        let mut b_txn = b.write(timeline.ct).await.unwrap();
+        repl_initialise(&mut a_txn, &mut b_txn).expect("Failed to refresh");
+        b_txn.commit().expect("Failed to commit");
+    }
+    delete_to_tombstone(&mut timeline, b).await;
+
+    // Both purge all the time, and B pulls.
+    let ct = timeline.advance(CHANGELOG_MAX_AGE / 2);
+    purge_tombstones(a, ct).await;
+    purge_tombstones(b, ct).await;
+    assert!(repl_pull(a, b, ct).await);
+
+    // While B has the tombstone, a change of the old entry is ignored.
+    let ct = timeline.advance(1);
+    rename_person(a, ct, "first change").await;
+    assert!(repl_pull(a, b, ct).await);
+    timeline.note("changed on A, B pulled", &[a, b]).await;
+    assert!(repl_entry(b, PERSON)
+        .await
+        .attribute_equality(Attribute::Class, &EntryClass::Tombstone.into()));
+
+    // Once it is purged, the change is refused, and nothing is stored.
+    let ct = timeline.advance(CHANGELOG_MAX_AGE / 2 + 1);
+    purge_tombstones(b, ct).await;
+    let ct = timeline.advance(1);
+    rename_person(a, ct, "second change").await;
+    let before = ruv_range(b).await;
+    let ct = timeline.advance(1);
+    assert!(matches!(
+        try_pull(a, b, ct).await,
+        Err(OperationError::InvalidEntryState)
+    ));
+    assert_eq!(ruv_range(b).await, before);
+    assert_eq!(person_state(b).await, "absent, without uuid: Ok(0)");
+}
+
+/// B has ignored the new entry, as servers without the fix do. The next change of it is refused
+/// as a whole, until B is refreshed.
+#[qs_pair_test]
+async fn test_repl_tombstone_uuid_reuse_missing_entry_needs_refresh(
+    a: &QueryServer,
+    b: &QueryServer,
+) {
+    let mut timeline = new_timeline();
+    repl_qs_write(a, timeline.ct, |txn| {
+        txn.internal_create(vec![repl_group(GROUP, "reuse_group")])
+            .expect("Failed to create the group");
+    })
+    .await;
+    let refresh_b = async |ct: Duration| {
+        let mut a_txn = a.read().await.unwrap();
+        let mut b_txn = b.write(ct).await.unwrap();
+        repl_initialise(&mut a_txn, &mut b_txn).expect("Failed to refresh");
+        b_txn.commit().expect("Failed to commit");
+    };
+    refresh_b(timeline.ct).await;
+
+    // B gets the ranges, but not the entry.
+    let ct = timeline.advance(1);
+    create_person(a, ct).await;
+    {
+        let mut a_txn = a.read().await.unwrap();
+        let mut b_txn = b.write(ct).await.unwrap();
+        let state = b_txn.consumer_get_state().expect("Failed to get state");
+        let mut changes = a_txn
+            .supplier_provide_changes(state)
+            .expect("Failed to provide changes");
+        let ReplIncrementalContext::V1 { entries, .. } = &mut changes else {
+            panic!("incremental replication is not possible");
+        };
+        entries.retain(|entry| entry.uuid != PERSON);
+        assert!(matches!(
+            b_txn.consumer_apply_changes(changes),
+            Ok(ConsumerState::Ok)
+        ));
+        b_txn.commit().expect("Failed to commit");
+    }
+
+    let ct = timeline.advance(1);
+    repl_modify(
+        a,
+        ct,
+        GROUP,
+        vec![Modify::Present(
+            Attribute::Description,
+            Value::new_utf8s("changed"),
+        )],
+    )
+    .await;
+    let ct = timeline.advance(1);
+    rename_person(a, ct, "changed").await;
+
+    let before = ruv_range(b).await;
+    for _ in 0..2 {
+        let ct = timeline.advance(1);
+        assert!(matches!(
+            try_pull(a, b, ct).await,
+            Ok(ConsumerState::RefreshRequired)
+        ));
+        assert_eq!(ruv_range(b).await, before);
+        assert_eq!(person_state(b).await, "absent, without uuid: Ok(0)");
+        assert!(!repl_entry(b, GROUP)
+            .await
+            .attribute_pres(Attribute::Description));
+    }
+
+    let ct = timeline.advance(1);
+    refresh_b(ct).await;
+    assert_repl_entry_equal(&[a, b], PERSON).await;
+    assert_repl_entry_equal(&[a, b], GROUP).await;
 }
