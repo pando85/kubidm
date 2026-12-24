@@ -114,9 +114,18 @@ This is the only stage at which the entry comes back as it was. Later, it is cre
    [refresh that replica](../../runbooks/replication.md#fix) from the one that has it. Don't run the command again, and
    don't change the entry before that.
 
-Don't skip the first step. A replica that still has the tombstone ignores the new entry, and never asks for it again.
-The next change of the entry then only sends what changed. The replica stores that part as an entry without a UUID,
-which it can't load.
+Don't skip the first step unless **every** replica has the fix of [#766](https://github.com/pando85/kubidm/pull/766). A
+replica with the fix takes the new entry, even if it still has the tombstone. The tombstone must still be gone on the
+replica that runs the command. An older replica ignores it, and never asks for it again. Then:
+
+- A later change of the entry only sends what changed. The older replica stores that part as an entry without a UUID.
+- It keeps running, but **can't start again**, because it can't load that part.
+- About a week later it can turn the part into a tombstone, which **deletes the new entry on the other replicas too**,
+  also on those with the fix.
+- Groups **lose the entry as a member** on the other replicas, even before that.
+
+If this may have happened, don't restart the replica. See
+[Entries that are not complete](../../runbooks/replication.md#entries-that-are-not-complete).
 
 An upgrade to a new domain level also creates entries that are gone, and so does every start of a pre-release. So if a
 built-in entry was deleted, check the first step before you upgrade too.

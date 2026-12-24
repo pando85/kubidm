@@ -45,8 +45,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - **The upgrade does not repair servers that already differ.** If a server was ever away for more than 7 days and was
     not refreshed after that, refresh it by hand from one that was not away. See
     [A Node Was Away for More Than 7 Days](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-node-was-away-for-more-than-7-days)
+  - This includes a server that could not pull from another one for more than 7 days, while the other direction still
+    worked. It now refuses the changes of that server instead of taking only a part of them
   - `automatic_refresh` does not repair every such server. If its log says
-    `the supplier has indicated that our RUV is ahead`, refresh it by hand
+    `the supplier has indicated that our RUV is ahead` or
+    `this server has missed changes of another server for too long`, a server must be refreshed by hand. The page above
+    says which one
 - Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
   deployment, and a revived group gives its members their memberships back at once
 
@@ -85,6 +89,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If
   people can do more without it, as without `idm_high_privilege`, each start logs an error that says so. See
   [Deleted Built-in Entries](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html)
+- Replication: an entry that is created with the UUID of a deleted one now reaches servers that have not purged the
+  deletion yet. Until now they ignored it, and a later change left them with a part of the entry. Such a server could
+  not start again. Before you upgrade, check that online backups succeed on every server: see
+  [Entries That Are Not Complete](https://pando85.github.io/kubidm/master/runbooks/replication.html#entries-that-are-not-complete)
+- Replication: a server that gets a change of an entry that it does not have now refuses it and changes nothing. An
+  administrator has 7 days to refresh one of the two by hand. After that `automatic_refresh` can apply, or the server
+  keeps refusing that supplier with another log line. **Alert on the log line**
+  `the supplier sent a change of an entry that this server does not have`, because `/readyz` can stay 200. See
+  [The Node Refuses Changes](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-node-refuses-changes)
 - If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
   and says what to do. Before, a deleted domain info was taken for a new database
 
