@@ -379,14 +379,15 @@ mod tests {
     }
 
     fn dynamic_group(name: &str, uuid: Uuid, rule: ProtoFilter) -> EntryInitNew {
-        entry_init!(
+        let mut entry = entry_init!(
             (Attribute::Class, EntryClass::Object.to_value()),
             (Attribute::Class, EntryClass::Group.to_value()),
             (Attribute::Class, EntryClass::DynGroup.to_value()),
             (Attribute::Name, Value::new_iname(name)),
-            (Attribute::Uuid, Value::Uuid(uuid)),
-            (Attribute::DynGroupFilter, Value::JsonFilt(rule))
-        )
+            (Attribute::Uuid, Value::Uuid(uuid))
+        );
+        entry.add_ava(Attribute::DynGroupFilter, Value::JsonFilt(rule));
+        entry
     }
 
     fn eq(attr: &Attribute, value: &str) -> ProtoFilter {
