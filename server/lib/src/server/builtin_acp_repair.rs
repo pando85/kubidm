@@ -227,7 +227,7 @@ pub(crate) mod tests {
     }
 
     /// Whether the entry has every part of [older_definition].
-    pub(crate) fn is_older_definition(entry: &EntrySealedCommitted) -> bool {
+    pub(crate) fn is_older_definition(entry: &Arc<EntrySealedCommitted>) -> bool {
         !entry.attribute_equality(Attribute::AcpSearchAttr, &Attribute::Spn.into())
             && entry.attribute_equality(Attribute::AcpSearchAttr, &Attribute::LegalName.into())
             && entry.attribute_equality(Attribute::Class, &EntryClass::AccessControlCreate.into())
@@ -240,7 +240,7 @@ pub(crate) mod tests {
     }
 
     /// Assert that the listed profile grants what this version ships.
-    pub(crate) fn assert_repaired(entry: &EntrySealedCommitted) {
+    pub(crate) fn assert_repaired(entry: &Arc<EntrySealedCommitted>) {
         assert!(entry.attribute_equality(Attribute::AcpSearchAttr, &Attribute::Spn.into()));
         assert!(!entry.attribute_equality(Attribute::AcpSearchAttr, &Attribute::LegalName.into()));
         assert!(entry.attribute_equality(Attribute::Class, &EntryClass::AccessControlSearch.into()));
