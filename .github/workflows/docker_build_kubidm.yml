@@ -6,8 +6,9 @@ name: Container - Kubidm
 # attested on trusted push events:
 # - master: ghcr.io/<owner>/kubidm:devel
 # - release tag vX.Y.Z: ghcr.io/<owner>/kubidm:X.Y.Z, :X.Y and :latest (prereleases: :X.Y.Z-pre)
+# Only pushes run this. For pull requests kanidm-image-swap.yml builds the same image and has the
+# check of the same name (scripts/test-container-builds.py keeps the two builds the same).
 "on":
-  pull_request:
   push:
     branches:
       - master
@@ -17,8 +18,8 @@ name: Container - Kubidm
 permissions:
   contents: read
 
-# PR and branch runs cancel superseded runs. Master runs are queued, never cancelled in
-# progress, so an older run cannot publish after a newer one.
+# Tag runs cancel superseded runs. Master runs are queued, never cancelled in progress, so an
+# older run cannot publish after a newer one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
