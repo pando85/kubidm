@@ -52,6 +52,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and when, which come through another group, and which of their access requests wait. It shows nothing about others.
   See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
 
+### Fixed
+
+- Replication: an entry that is created with the UUID of a deleted one now reaches servers that have not purged the
+  deletion yet. Until now they ignored it, and a later change left them with a part of the entry. Such a server could not
+  start again. Before you upgrade, check that online backups succeed on every server: see
+  [Entries That Are Not Complete](https://pando85.github.io/kubidm/master/runbooks/replication.html#entries-that-are-not-complete)
+- Replication: a server that gets a change of an entry that it does not have now refuses it and changes nothing. The log
+  names the entry and says which server to refresh
+
 ## [v1.13.0-rc.3] - 2026-12-24
 
 Third Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
