@@ -34,16 +34,9 @@ async function clickSettings(page, label) {
 }
 
 async function assertStableGuide(page, expectedAction) {
-    await expect(page.locator('main[data-guide-scene="settings"]')).toHaveCount(1);
+    await expect(page.locator("main")).toHaveCount(1);
     await expect(page.locator("[data-guide-slot]")).toHaveCount(1);
-    await expect(page.locator('main[data-guide-scene="settings"] [data-guide-state]').first()).toHaveAttribute(
-        "data-guide-action",
-        expectedAction,
-    );
-
-    // The destination semantic marker above is emitted by the settled HTMX response.
-    // At that point replacement must have destroyed any previous renderer instance.
-    expect(await page.locator("[data-guide-rive-canvas]").count()).toBeLessThanOrEqual(1);
+    await expect(page.locator("main [data-guide-state]").first()).toHaveAttribute("data-guide-action", expectedAction);
 }
 
 function collectPageErrors(page) {

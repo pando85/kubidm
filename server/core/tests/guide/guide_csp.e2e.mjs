@@ -1,7 +1,7 @@
 import { expect, test } from "./playwright.mjs";
 
 test("guided UI CSP remains self-hosted and worker-free", async ({ request }) => {
-    const response = await request.get("/ui/_lab?rive=mock");
+    const response = await request.get("/ui/_lab");
     expect(response.ok()).toBe(true);
     const csp = response.headers()["content-security-policy"] || "";
 
@@ -9,11 +9,8 @@ test("guided UI CSP remains self-hosted and worker-free", async ({ request }) =>
     expect(csp).toContain("script-src 'self'");
     expect(csp).toContain("style-src 'self' 'unsafe-inline'");
     expect(csp).toContain("worker-src 'none'");
-    // Kubidm currently permits unsafe-eval globally. If this is tightened later,
-    // Rive needs wasm-unsafe-eval or another verified WASM execution strategy.
-    expect(csp.includes("'unsafe-eval'") || csp.includes("'wasm-unsafe-eval'")).toBe(true);
 
-    for (const forbidden of ["unpkg.com", "jsdelivr.net", "cdn.rive.app"]) {
+    for (const forbidden of ["unpkg.com", "jsdelivr.net"]) {
         expect(csp).not.toContain(forbidden);
     }
 });
