@@ -2,11 +2,14 @@ use super::{
     band::Band,
     constants::Urls,
     navbar::{NavbarCtx, Page},
+    signin_policy::SignInDeniedView,
 };
 use crate::https::extractors::DomainInfo;
 use askama::Template;
 use askama_web::WebTemplate;
+use axum::{extract::Path, http::StatusCode};
 use kubidm_proto::internal::UiHint;
+use kubidmd_lib::{idm::signin_policy::SignInCause, prelude::Uuid, value::CredentialType};
 
 #[derive(Template, WebTemplate)]
 #[template(path = "ui_lab.html")]
@@ -61,6 +64,32 @@ pub(super) async fn view_band_facing_get(DomainInfo(domain_info): DomainInfo) ->
     ExampleFacingView {
         band: example_band(&domain_info),
     }
+}
+
+/// The page of someone whom a sign-in policy stopped, with each cause. Some can't be made with a
+/// real policy: the server does not store a broken one.
+pub(super) async fn view_sign_in_denied_get(
+    DomainInfo(domain_info): DomainInfo,
+    Path(cause): Path<String>,
+) -> Result<SignInDeniedView, StatusCode> {
+    let cause = match cause.as_str() {
+        "rules" => SignInCause::BrokenRules,
+        "account" => SignInCause::AccountState,
+        "time" => SignInCause::Time,
+        "network" => SignInCause::Network,
+        "pending" => SignInCause::SessionPending,
+        "stronger" => SignInCause::Credential(CredentialType::Mfa),
+        "passkey" => SignInCause::Credential(CredentialType::Passkey),
+        "approved-passkey" => SignInCause::Credential(CredentialType::AttestedPasskey),
+        "recent" => SignInCause::AuthAge,
+        _ => return Err(StatusCode::NOT_FOUND),
+    };
+    Ok(SignInDeniedView {
+        domain_info,
+        operation_id: Uuid::nil(),
+        cause,
+        request_url: Some(Urls::Apps.to_string()),
+    })
 }
 
 #[cfg(test)]

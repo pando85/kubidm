@@ -128,9 +128,13 @@ groups must be groups. A stored value that still fails to parse (say, from repli
   - **sign in**: the credential is too weak. Re-authentication reuses the session's credential, so the person is sent to
     sign in again instead (a new session, with the credential they choose);
   - **deny**: the network or the time window is not allowed, or a step-up was already asked for this request and the
-    requirement still fails (the flow can not loop). The client gets `access_denied` (HTTP 403 on the JSON API) and the
-    person sees the access denied page with the operation ID; the failed condition is in the server log, not in the
-    response.
+    requirement still fails (the flow can not loop). The JSON API answers with HTTP 403 and no reason. The web UI shows
+    the person a page with a general cause and the operation ID; the failed conditions are only in the server log and
+    the audit events.
+- **The cause for the person** (`SignInCause`): the one that the person can do least about, over all enforced policies
+  that did not pass, whatever their order: broken policy, account state, time, network, credential, age of the
+  authentication. Of several credentials, the strongest. It has no values of the policies except that credential, and
+  only the web UI asks for it (`kubidm_explain_oauth2_authorisation`), for the page of the person who is signed in.
 - The source address is the one the server already trusts for the request (including `trust_x_forward_for`). Times use
   the server's clock, injected like everywhere else.
 - **Report-only** policies are evaluated in full and logged, but never change the outcome.
@@ -144,9 +148,11 @@ groups must be groups. A stored value that still fails to parse (say, from repli
 To keep rebases against upstream cheap (see below), the policy store, evaluation and logging live in a new
 self-contained module (`server/lib/src/idm/signin_policy.rs`). It wraps the upstream decision:
 `IdmServerProxyReadTransaction::kubidm_check_oauth2_authorisation` calls the unchanged `check_oauth2_authorisation` and,
-when that would let the request proceed (to consent, or straight to the client), evaluates the policies. The HTTP and
-web UI authorise flows (`server/core/src/actors/v1_read.rs`) call the wrapper. The diff in `oauth2.rs` is a read-only
-accessor for the "resumed after sign-in" flag of the request.
+when that would let the request proceed (to consent, or straight to the client), evaluates the policies. The JSON
+authorise API (`server/core/src/actors/v1_read.rs`) calls the wrapper. The web UI
+(`server/core/src/actors/signin_policy.rs`) calls `kubidm_explain_oauth2_authorisation`, which makes the same decision
+and also returns the cause. The diff in `oauth2.rs` is a read-only accessor for the "resumed after sign-in" flag of the
+request.
 
 ### At the token endpoint
 

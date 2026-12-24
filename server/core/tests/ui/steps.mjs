@@ -23,7 +23,7 @@ export function totpCode(secret) {
 }
 
 /** The password, and the code before it if the account has one. */
-async function confirm(page, password, secret) {
+export async function confirm(page, password, secret) {
     if (secret) {
         await page.locator('form[action="/ui/login/totp"] #totp').fill(totpCode(secret));
         await page.locator('form[action="/ui/login/totp"] button[type="submit"]').click();

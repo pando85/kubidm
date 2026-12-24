@@ -200,12 +200,12 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 
 ### U2: end-user essentials
 
-| Item                                                                                                                                                                                                                                                                        | Backend                                                                     | Status | PR                                                 |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
-| "Sign in with {IdP}" buttons on the login page. After upstream token rework if the login-flow change needs a new token format or field                                                                                                                                      | ⚠️ federation is API only; needs a public provider list and login-flow work | ⏳     |                                                    |
-| Approvals inbox: approve or reject with a comment, plus a "my requests" view                                                                                                                                                                                                | ✅ (#683)                                                                   | ✅     | [#730](https://github.com/pando85/kubidm/pull/730) |
-| "My access" page: my groups, time-bounded expiry and pending requests                                                                                                                                                                                                       | ✅ mostly; check that users can read their own expiry                       | ⏳     |                                                    |
-| Sign-in policy denied page with the reason. Today #668 returns a bare `AccessDenied` and only logs the reasons (`source_cidr`, `time_window`, `invalid_policy`). Strength and auth-age failures already ask the user to sign in again: offer "sign in with a passkey" there | ⚠️ denial reasons in the authorise response                                 | ⏳     |                                                    |
+| Item                                                                                                                                                                                            | Backend                                                                     | Status | PR                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
+| "Sign in with {IdP}" buttons on the login page. After upstream token rework if the login-flow change needs a new token format or field                                                          | ⚠️ federation is API only; needs a public provider list and login-flow work | ⏳     |                                                    |
+| Approvals inbox: approve or reject with a comment, plus a "my requests" view                                                                                                                    | ✅ (#683)                                                                   | ✅     | [#730](https://github.com/pando85/kubidm/pull/730) |
+| "My access" page: my groups, time-bounded expiry and pending requests                                                                                                                           | ✅ mostly; check that users can read their own expiry                       | ⏳     |                                                    |
+| Sign-in policy denied page with the reason, in general words (#668 only logged it). When a policy needs a stronger or more recent sign-in, the page says so and offers "Sign in with a passkey" | ✅                                                                          | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
 
 ### U3: admin console GA
 
@@ -240,16 +240,16 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 
 ### Backend prerequisites for the UI
 
-| Item                                                                                                                                                | Unblocks | Status | PR |
-| --------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ | -- |
-| Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                 | U2, U3   | ⏳     |    |
-| Public list of enabled federation providers for the login page                                                                                      | U2       | ⏳     |    |
-| Sign-in denial reasons carried in the authorise response                                                                                            | U2       | ⏳     |    |
-| CLI and SDK for ACP conditions (today raw API only)                                                                                                 | U5       | ⏳     |    |
-| Dedicated REST routes for sign-in policies and dynamic groups (optional; today `/v1/raw` and generic attributes)                                    | U3, U5   | ⏳     |    |
-| Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand) | U4       | ⏳     |    |
-| Audit sink status API (today metrics only)                                                                                                          | U4       | ⏳     |    |
-| Structured replication-health endpoint (today only in the `/readyz` body)                                                                           | U4       | ⏳     |    |
+| Item                                                                                                                                                | Unblocks | Status | PR                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ | -------------------------------------------------- |
+| Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                 | U2, U3   | ⏳     |                                                    |
+| Public list of enabled federation providers for the login page                                                                                      | U2       | ⏳     |                                                    |
+| Sign-in denial reasons carried in the authorise response, for the web UI only                                                                       | U2       | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
+| CLI and SDK for ACP conditions (today raw API only)                                                                                                 | U5       | ⏳     |                                                    |
+| Dedicated REST routes for sign-in policies and dynamic groups (optional; today `/v1/raw` and generic attributes)                                    | U3, U5   | ⏳     |                                                    |
+| Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand) | U4       | ⏳     |                                                    |
+| Audit sink status API (today metrics only)                                                                                                          | U4       | ⏳     |                                                    |
+| Structured replication-health endpoint (today only in the `/readyz` body)                                                                           | U4       | ⏳     |                                                    |
 
 ## Operations backlog ⏳
 
