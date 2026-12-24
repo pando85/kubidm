@@ -16,6 +16,9 @@ use crate::prelude::*;
 /// While a profile is listed, every start up resets what it grants, to whom and on what:
 /// a customisation of these parts, which earlier versions allowed, is lost. Never list one
 /// that did not change.
+///
+/// `scripts/check-builtin-acp-list.py` fails CI if a profile that differs from a stable release
+/// of this series is missing here. It reads this list from the source, so write UUID constants.
 pub(crate) const KUBIDM_CHANGED_BUILTIN_ACPS: &[Uuid] = &[
     // In unit tests only, so that they cover the start up while no profile is listed.
     #[cfg(test)]
@@ -267,6 +270,87 @@ pub(crate) mod tests {
         let mut txn = server.write(ct).await.unwrap();
         txn.kubidm_repair_builtin_acps(&[LISTED]).expect("repair");
         txn.commit().expect("commit");
+    }
+
+    /// Where the shipped definitions are recorded, for `scripts/check-builtin-acp-list.py`.
+    const SNAPSHOT: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/kubidm-builtin-acps.json"
+    );
+    const UPDATE_ENV: &str = "KUBIDM_UPDATE_BUILTIN_ACP_SNAPSHOT";
+
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    struct ShippedAcp {
+        name: String,
+        /// The parts of the profile that the start up repair compares.
+        grants: BTreeMap<String, BTreeSet<String>>,
+    }
+
+    fn current_snapshot() -> BTreeMap<Uuid, ShippedAcp> {
+        shipped_builtin_acps()
+            .into_iter()
+            .map(|entry| {
+                let classes: BTreeSet<String> = GRANT_CLASSES
+                    .into_iter()
+                    .filter(|class| {
+                        entry.attribute_equality(Attribute::Class, &PartialValue::from(*class))
+                    })
+                    .map(|class| <&str>::from(class).to_string())
+                    .collect();
+                let mut grants = BTreeMap::from([(Attribute::Class.to_string(), classes)]);
+                grants.extend(GRANT_ATTRS.into_iter().filter_map(|attr| {
+                    let values = entry.get_ava_set(&attr)?.to_proto_string_clone_iter();
+                    Some((attr.to_string(), values.collect()))
+                }));
+                let uuid = entry.get_uuid().expect("uuid");
+                let name = entry
+                    .get_ava_set(Attribute::Name)
+                    .and_then(|names| names.to_proto_string_single())
+                    .expect("name");
+                (uuid, ShippedAcp { name, grants })
+            })
+            .collect()
+    }
+
+    /// Ties the snapshot to the code, so that CI can compare the built-in profiles with
+    /// those of the stable releases.
+    #[test]
+    fn test_kubidm_builtin_acp_snapshot() {
+        let code = current_snapshot();
+
+        if std::env::var_os(UPDATE_ENV).is_some() {
+            let mut json = serde_json::to_string_pretty(&code).expect("Failed to serialise");
+            json.push('\n');
+            std::fs::write(SNAPSHOT, json).expect("Failed to write the snapshot");
+            return;
+        }
+
+        let recorded = std::fs::read_to_string(SNAPSHOT).expect("Failed to read the snapshot");
+        let recorded: BTreeMap<Uuid, ShippedAcp> =
+            serde_json::from_str(&recorded).expect("Invalid snapshot");
+
+        let changed: Vec<String> = code
+            .keys()
+            .chain(recorded.keys())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|uuid| code.get(uuid) != recorded.get(uuid))
+            .filter_map(|uuid| {
+                let acp = code.get(uuid).or_else(|| recorded.get(uuid))?;
+                Some(format!("  {} {uuid}", acp.name))
+            })
+            .collect();
+
+        assert!(
+            changed.is_empty(),
+            "built-in access control profiles differ from scripts/kubidm-builtin-acps.json:\n\
+             {}\n\n\
+             Update the snapshot with: {UPDATE_ENV}=1 cargo test -p kubidmd_lib --lib \
+             builtin_acp_snapshot\n\
+             In a stable MAJOR.MINOR series, also see \
+             book/src/developers/designs/builtin_access_rule_repair.md",
+            changed.join("\n")
+        );
     }
 
     async fn stored(server: &QueryServer, uuid: Uuid) -> Arc<EntrySealedCommitted> {

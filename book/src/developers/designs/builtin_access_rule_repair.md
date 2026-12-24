@@ -30,7 +30,10 @@ So while a rule is listed, each start reverts these changes too.
 1. Change the definition in the migration data of the current domain level, `migration_data/dl_1_13/access.rs`. The
    rules that only Kubidm has are in `migration_data/dl14/access.rs`, and its changes to upstream rules in
    `kubidm_patch_builtin_acp`.
-2. Add the UUID of the rule to `KUBIDM_CHANGED_BUILTIN_ACPS`, with the release that changed it in a comment.
+2. Add the UUID of the rule to `KUBIDM_CHANGED_BUILTIN_ACPS`, with the release that changed it in a comment. Update
+   the snapshot of the shipped rules, `scripts/kubidm-builtin-acps.json`, as `test_kubidm_builtin_acp_snapshot` says.
+   CI compares it with every stable release of the series (`scripts/check-builtin-acp-list.py`) and fails while a rule
+   that differs is not listed.
 3. Check that earlier patch releases can use the new definition: only attributes, classes and groups that they know.
 4. Avoid adding or removing a kind of operation (search, create, modify, delete) or another kind of receiver or target.
    These are classes of the entry. If an older node writes the rule before it has received the repair, the merged entry
