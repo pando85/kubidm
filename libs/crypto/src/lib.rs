@@ -819,6 +819,14 @@ impl TryFrom<&str> for Password {
     }
 }
 
+impl std::str::FromStr for Password {
+    type Err = PasswordError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
+    }
+}
+
 impl Password {
     fn bench_argon2id(params: Params) -> Option<Duration> {
         let mut rng = rand::rng();
