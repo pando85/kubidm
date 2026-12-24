@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A pull request must build and test what a push publishes.
 
-Pull requests build the images in kanidm-image-swap.yml; pushes to master and tags build them in
-the docker_build_*.yml workflows. Both use reusable_container_build.yml. This checks that their
+Pull requests (and every event but a push) build the images in kanidm-image-swap.yml; pushes to
+master and tags build them in the docker_build_*.yml workflows. Both use reusable_container_build.yml. This checks that their
 inputs match, so that one list can't change without the other. No YAML library: the job blocks
 are read by their indentation.
 """
@@ -43,6 +43,18 @@ def build(inputs):
     return inputs["docker_file"], inputs.get("smoke_command"), args
 
 
+def conditions(text):
+    """The `if:` of every job, by job id. A folded value is joined into one line."""
+    found = {}
+    parts = re.split(r"^  ([\w-]+):\n", text.split("\njobs:\n", 1)[1], flags=re.MULTILINE)
+    for job, block in zip(parts[1::2], parts[2::2]):
+        entry = re.search(r"^    if: (>-\n(?:      .*\n)+|.*)", block, re.MULTILINE)
+        if entry:
+            value = entry.group(1).removeprefix(">-")
+            found[job] = " ".join(line.strip() for line in value.split("\n")).strip()
+    return found
+
+
 def publish_workflows():
     return {path.name: path.read_text() for path in sorted(WORKFLOWS.glob("docker_build_*.yml"))}
 
@@ -71,6 +83,30 @@ class ContainerBuildsTest(unittest.TestCase):
         published = [name for text in publish_workflows().values() for name in gate.findall(text)]
         self.assertEqual(4, len(published))
         self.assertEqual(sorted(published), sorted(gate.findall(self.tests)))
+
+    def test_only_a_push_skips_the_image_jobs_and_gates(self):
+        # A skipped required check counts as passed: a manual run of a pull request's branch or
+        # a merge queue must not skip one. Only a push may, the "Container - *" workflows report
+        # there.
+        found = conditions(self.tests)
+        for job in ["kubidmd_build", "kubidm_build", "kubidm_tools_build", "radius_build"]:
+            with self.subTest(job=job):
+                self.assertEqual("always() && github.event_name != 'push'", found[job])
+        images = (
+            "!cancelled() && github.event_name != 'push' && "
+            "needs.changes.outputs.docs_only != 'true'"
+        )
+        for job in self.tested:
+            with self.subTest(job=job):
+                self.assertEqual(images, found[job])
+        self.assertEqual(images.replace("!= 'push'", "== 'push'"), found["build"])
+
+    def test_only_a_push_publishes(self):
+        reusable = (WORKFLOWS / "reusable_container_build.yml").read_text()
+        self.assertIn(
+            "&& github.event_name == 'push' && (github.ref ==",
+            conditions(reusable)["container_push"],
+        )
 
     def test_a_different_build_is_seen(self):
         call = f"    {REUSABLE}\n    with:\n      container_name: a\n      docker_file: b\n"

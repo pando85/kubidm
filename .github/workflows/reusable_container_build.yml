@@ -212,7 +212,8 @@ jobs:
   container_push:
     name: Push ${{ inputs.container_name }} Docker image
     runs-on: ubuntu-latest
-    # Never runs for pull requests.
+    # Never runs for pull requests, the merge queue or manual runs, on any ref: this is the only
+    # job that logs in to the registry, pushes, signs and attests.
     if: >-
       !cancelled() && needs.container_merge.result == 'success' &&
       github.event_name == 'push' &&

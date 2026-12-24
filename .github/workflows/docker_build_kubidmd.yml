@@ -6,7 +6,7 @@ name: Container - Kubidmd
 # attested on trusted push events:
 # - master: ghcr.io/<owner>/kubidmd:devel
 # - release tag vX.Y.Z: ghcr.io/<owner>/kubidmd:X.Y.Z, :X.Y and :latest (prereleases: :X.Y.Z-pre)
-# Pull requests don't run this: kanidm-image-swap.yml builds the same image there and has the
+# Only pushes run this. For pull requests kanidm-image-swap.yml builds the same image and has the
 # check of the same name (scripts/test-container-builds.py keeps the two builds the same).
 "on":
   push:

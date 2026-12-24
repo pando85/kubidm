@@ -196,10 +196,10 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 
 - Multi-arch: amd64, arm64. CI builds each arch on a native runner (`ubuntu-24.04-arm` for arm64, no QEMU) in
   `reusable_container_build.yml`, then merges them into one image index
-- A pull request builds each image once per architecture, in `kanidm-image-swap.yml`. That run has the
-  `Build <image> Docker image` checks and runs the drop-in and upgrade tests on its own amd64 images
-  (`scripts/ci-load-test-image.sh` refuses an image built from another commit). The `kubidm` image is the same build as
-  `kubidm-tools`, so pull requests build it only once
+- A pull request builds each image once per architecture, in `kanidm-image-swap.yml` (the merge queue and manual runs do
+  the same). That run has the `Build <image> Docker image` checks and runs the drop-in and upgrade tests on its own
+  amd64 images (`scripts/ci-load-test-image.sh` refuses an image built from another commit). The `kubidm` image is the
+  same build as `kubidm-tools`, so pull requests build it only once
 - Pushes to master and release tags build and publish in `docker_build_*.yml`. Change a build there and in
   `kanidm-image-swap.yml` together: `scripts/test-container-builds.py` fails otherwise
 - Registry: `ghcr.io/pando85` (see [Container Registry](#container-registry))
@@ -250,8 +250,9 @@ Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python
 test `scripts/test-unix-drop-in.sh`) and `javascript_lint` (`javascript_lint.yml`: ESLint, Prettier and the guide tests;
 it also gates Renovate automerge of JS tooling).
 
-On pull requests the three `Build ... Docker image` checks come from `kanidm-image-swap.yml`, on master and release tags
-from `docker_build_*.yml`.
+On pushes to master and release tags the three `Build ... Docker image` checks come from `docker_build_*.yml`, for every
+other event from `kanidm-image-swap.yml`. Their jobs there must exclude `push` only: a required check that is skipped
+counts as passed (`scripts/test-container-builds.py` checks it). Nothing is published except on a push.
 
 The "Upgrade from the previous Kubidm release" job of `kanidm-image-swap.yml` (`scripts/test-upgrade-from-release.sh`)
 is not a required check. It upgrades the previous release to the built server image, checks that the previous release
