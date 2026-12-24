@@ -240,8 +240,8 @@ it also gates Renovate automerge of JS tooling).
 
 The "Upgrade from the previous Kubidm release" job of `kanidm-image-swap.yml` (`scripts/test-upgrade-from-release.sh`)
 is not a required check. It upgrades the previous release to the built server image, checks that the previous release
-refuses the result, and goes back as [the upgrade runbook](book/src/runbooks/upgrade_kubidm.md#roll-back) says: change
-both together.
+refuses the result, or starts on it and reads it when the extension level is the same, and goes back as
+[the upgrade runbook](book/src/runbooks/upgrade_kubidm.md#roll-back) says: change both together.
 
 ### Merge policy
 

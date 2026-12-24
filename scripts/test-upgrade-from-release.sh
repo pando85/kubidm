@@ -7,13 +7,12 @@
 #      test itself is broken.
 #   2. Upgrade: start the new image on the same volume. Data, logins, reset links and the
 #      new features are checked. These checks are not fatal, so one run reports every gap.
-#   3. The old release must refuse the upgraded database and change nothing in it.
+#   3. The old release on the upgraded database. If the upgrade raised the extension level,
+#      it must refuse the database and change nothing in it. If both have the same level,
+#      as for a patch release, it must start on it and read what the new one wrote.
 #   4. The way back, as documented in book/src/runbooks/upgrade_kubidm.md: move the database
-#      aside and restore the backup with the old release. Restoring straight over the
-#      upgraded database is tried first and only reported.
-#
-# A patch release does not raise the extension level. Then the old release must start on
-# the upgraded database instead of refusing it (step 3).
+#      aside and restore the backup with the old release. Where the old release refuses the
+#      upgraded database, restoring straight over it is tried first and only reported.
 #
 # Every input can be overridden through the environment, see CONFIG.
 
@@ -27,8 +26,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # CONFIG
 # ----------------------------------------------------------------------------
 # Change these two lines after every release.
-OLD_VERSION="${OLD_VERSION:-1.13.0-rc.2}"
-OLD_LEVEL="${OLD_LEVEL:-7}"
+OLD_VERSION="${OLD_VERSION:-1.13.0-rc.3}"
+OLD_LEVEL="${OLD_LEVEL:-8}"
 OLD_SERVER_IMAGE="${OLD_SERVER_IMAGE:-ghcr.io/pando85/kubidmd:${OLD_VERSION}}"
 OLD_TOOLS_IMAGE="${OLD_TOOLS_IMAGE:-ghcr.io/pando85/kubidm-tools:${OLD_VERSION}}"
 NEW_SERVER_IMAGE="${NEW_SERVER_IMAGE:-kubidm/server:devel}"
@@ -409,8 +408,8 @@ offline() {
 }
 
 # dump <image> <name>: the whole database as plain JSON in ${STATE}/<name>.json. The backup
-# is compressed as configured (gzip here) and unpacked here. `--compression` isn't passed:
-# 1.13.0-rc.2 accepts it and ignores it, and this dumps with both images.
+# is compressed as configured (gzip here) and unpacked here. `--compression` isn't passed,
+# so that this also dumps with a release that ignores it.
 dump() {
     offline "$1" database backup "/data/dump-$2.json.gz"
     docker create --name "${RUN_ID}-cp-$2" --label "${LABEL}" -v "${VOL}:/data" "$1" >/dev/null
@@ -666,9 +665,10 @@ v_stored_upgraded() {
         '.entries[].ent.V3.attrs | select(.uuid.US == $u) | .ui_guide_hidden.BO == [true]' \
         "${STATE}/upgraded.json" >/dev/null
     echo "ok ui_guide_hidden is stored on upg_person"
-    grep -q upg_after "${STATE}/upgraded.json"
-    grep -q '"KUBIDM_ISSUED"' "${STATE}/upgraded.json"
-    echo "ok upg_after and a link with its issuer (KUBIDM_ISSUED) are stored"
+    # In the entry of upg_after: links of the old release can carry an issuer too.
+    jq -e 'any(.entries[].ent.V3.attrs | tostring; contains("upg_after") and contains("\"KUBIDM_ISSUED\""))' \
+        "${STATE}/upgraded.json" >/dev/null
+    echo "ok upg_after is stored, and its reset link records its issuer (KUBIDM_ISSUED)"
 }
 
 # The old release on the upgraded database: it must stop with an error. It can fail at
@@ -899,12 +899,13 @@ check_srv "upgraded: idm_admin login" v_admin_login
 check_srv "upgraded: persons, groups, temporary grant, OAuth2 client, secret and keys unchanged" v_data_unchanged upgraded
 check_srv "upgraded: password login" v_password
 check_srv "upgraded: a reset link from before the upgrade works once" use_link upg_link "${STATE}/link-upg_link"
-# A link made before extension level 8 has no issuer on record.
+# A link made before extension level 8 has no issuer on record, and ends if the account is high
+# privilege now. A later one ends only if its issuer may no longer reset the account, and
+# idm_admin, who made this one, still may.
 if ((OLD_LEVEL < 8)); then
     check_srv "upgraded: an old link of a now high privilege account is refused" v_high_privilege_link_refused
 else
-    record "N/A" "upgraded: an old link of a now high privilege account is refused" "" \
-        "links of ${OLD_VERSION} already record who made them"
+    check_srv "upgraded: an old link of a now high privilege account opens for its issuer" v_link_opens upg_hp
 fi
 check_srv "upgraded: turning the guide off is stored on the account" v_guide_saved
 check_srv "upgraded: a new person and a new reset link" v_new_data
@@ -921,7 +922,14 @@ if ((OLD_LEVEL < NEW_LEVEL)); then
     check "the refusal changed nothing" v_refusal_changed_nothing
 else
     start_checked "${OLD_VERSION} starts on the upgraded database (same extension level)" old-again "${OLD_SERVER_IMAGE}"
+    check_srv "${OLD_VERSION} again: ready" v_ready
+    check_srv "${OLD_VERSION} again: persons, groups, temporary grant, OAuth2 client, secret and keys unchanged" \
+        v_data_unchanged old-again
+    check_srv "${OLD_VERSION} again: password login" v_password
+    check_srv "${OLD_VERSION} again: the guide is still off" v_guide_still_off
+    check_srv "${OLD_VERSION} again: a reset link made by the new version opens" v_link_opens upg_after
     stop_server
+    check "${OLD_VERSION} again: database verifies" v_verify "${OLD_SERVER_IMAGE}"
 fi
 start_checked "new version starts again" upgraded-again "${NEW_SERVER_IMAGE}"
 check_srv "again: ready" v_ready
@@ -931,11 +939,16 @@ check_srv "again: the guide is still off" v_guide_still_off
 stop_server
 
 phase "4. The way back to ${OLD_VERSION}"
-new_check_log "restore straight over the upgraded database"
-if (restore_over_report) >"${CHECK_LOG}" 2>&1; then
-    record INFO "restore straight over the upgraded database" "${CHECK_LOG}"
+if ((OLD_LEVEL < NEW_LEVEL)); then
+    new_check_log "restore straight over the upgraded database"
+    if (restore_over_report) >"${CHECK_LOG}" 2>&1; then
+        record INFO "restore straight over the upgraded database" "${CHECK_LOG}"
+    else
+        record INFO "restore straight over the upgraded database: the report itself failed" "${CHECK_LOG}"
+    fi
 else
-    record INFO "restore straight over the upgraded database: the report itself failed" "${CHECK_LOG}"
+    record "N/A" "restore straight over the upgraded database" "" \
+        "${OLD_VERSION} reads it: this would undo the upgrade before the way back is tried"
 fi
 check "documented way back: move the database aside, restore with ${OLD_VERSION}" v_documented_rollback
 start_checked "${OLD_VERSION} starts on the restored database" rolled-back "${OLD_SERVER_IMAGE}"
