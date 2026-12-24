@@ -80,6 +80,18 @@
       ],
       versioningTemplate: '{{#if versioning}}{{{versioning}}}{{else}}semver{{/if}}',
     },
+    {
+      customType: 'regex',
+      description: 'Track the upstream Kanidm images that the drop-in tests start from',
+      managerFilePatterns: [
+        '/^scripts/test-kanidm-image-swap\\.sh$/',
+        '/^scripts/test-helm-chart-kind\\.sh$/',
+      ],
+      matchStrings: [
+        '(?<depName>docker\\.io/kanidm/(?:server|tools|radius)):(?<currentValue>\\d+\\.\\d+\\.\\d+)',
+      ],
+      datasourceTemplate: 'docker',
+    },
   ],
   packageRules: [
     {
@@ -246,6 +258,16 @@
       matchUpdateTypes: [
         'major',
       ],
+      automerge: false,
+    },
+    // After the Docker automerge rule above, which this has to override.
+    {
+      description: 'Upstream Kanidm test images: only the 1.12 series that Kubidm replaces, reviewed by hand',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['/^docker\\.io/kanidm//'],
+      allowedVersions: '/^1\\.12\\.\\d+$/',
+      groupName: 'upstream kanidm test images',
+      groupSlug: 'kanidm-test-images',
       automerge: false,
     },
     {
