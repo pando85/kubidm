@@ -101,6 +101,9 @@ not refreshed after that:
    them again.
 3. Refresh the node that was away by hand, from a node that was not away, with steps 2 and 3 of [Fix](#fix).
 
+Upgrade a node before you refresh it. An older node that was just refreshed can be told to refresh again, and with
+`automatic_refresh` it could take the content of a node that was away.
+
 A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
 first. Otherwise repeat the changes afterwards.
 
