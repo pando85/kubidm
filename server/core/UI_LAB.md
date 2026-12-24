@@ -380,6 +380,10 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
 that wait. `server/lib/src/server/my_access.rs` decides what is in it. It takes no account, only the identity of the
 caller. Keep it like that, and don't add who else is in a group, who granted something, or what starts later.
 
+The built-in groups that every account gets (`MyGroup::everyone`) are folded at the end and not counted. `idm_admins`
+and the like are real access and stay in the lists. Ends always show the time and "UTC", also at the end of a day: the
+reader may be in another time zone.
+
 A list of more than 20 groups is folded with `<details>`. `tests/ui/access.e2e.mjs` takes pictures of a short page, of a
 long one and of the open list: `my-access…` in the CI artifact `web-ui-pictures-…`.
 

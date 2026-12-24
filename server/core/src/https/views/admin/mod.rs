@@ -11,7 +11,7 @@ use axum_htmx::HxRequestGuardLayer;
 #[cfg(test)]
 mod example;
 pub(crate) mod group;
-pub(super) mod membership;
+mod membership;
 pub(crate) mod oauth2;
 pub(crate) mod people;
 pub(crate) mod persons;

@@ -18,6 +18,9 @@
 //! without an end, has no end. A membership through another group ends when the caller leaves that
 //! group, or when that group leaves, whichever is first.
 //!
+//! [`MyGroup::nested`] is about the way in that this end belongs to. Someone who is in a group for
+//! an hour, and for good through their team, is in it through another group: that is what stays.
+//!
 //! The rules are those of `plugins::memberof`: a grant on a high privilege or dynamic group gives
 //! nothing, and temporary access to a high privilege group comes from an approved request. A
 //! membership that is over is left out at once, even if `memberof` still has it for a second.
@@ -36,10 +39,40 @@ use time::OffsetDateTime;
 pub struct MyGroup {
     /// The name, without the domain.
     pub name: String,
-    /// They are only in it because another one of their groups is.
+    /// What keeps them in it until `until` is another one of their groups. They may also be in it
+    /// directly, for a shorter time.
     pub nested: bool,
     /// When they leave it. `None` if that is not planned.
     pub until: Option<OffsetDateTime>,
+    /// It is built in and comes with the account, so it says nothing about this person.
+    pub everyone: bool,
+}
+
+/// If the built-in `group` comes with the account of somebody who is in `groups`.
+///
+/// These are the two dynamic groups, and those that let people change their own names as long as they
+/// have all persons in them, which is the default. Other built-in groups, such as `idm_admins`, are
+/// real access, also if a site gives them to everyone.
+fn is_for_everyone(
+    group: &EntrySealedCommitted,
+    groups: &BTreeMap<Uuid, Arc<EntrySealedCommitted>>,
+    now: OffsetDateTime,
+) -> bool {
+    let through = |member: Uuid| {
+        end_in(group, member, now) == Some(End::Never)
+            && groups
+                .get(&member)
+                .is_some_and(|member| is_for_everyone(member, groups, now))
+    };
+    match group.get_uuid() {
+        UUID_IDM_ALL_PERSONS | UUID_IDM_ALL_ACCOUNTS => true,
+        UUID_IDM_PEOPLE_SELF_NAME_WRITE => through(UUID_IDM_ALL_PERSONS),
+        // Nested in this order only, so this ends, also if a site puts them in each other.
+        UUID_IDM_PEOPLE_SELF_DISPLAY_NAME_WRITE => {
+            through(UUID_IDM_ALL_PERSONS) || through(UUID_IDM_PEOPLE_SELF_NAME_WRITE)
+        }
+        _ => false,
+    }
 }
 
 /// When a membership ends. No end is later than every end.
@@ -155,11 +188,12 @@ pub(crate) fn my_access_at<'a, T: QueryServerTransactionPrivate<'a>>(
             let end = ends.get(uuid)?;
             Some(MyGroup {
                 name: group.get_ava_single_iname(Attribute::Name)?.to_string(),
-                nested: !direct.contains_key(uuid),
+                nested: direct.get(uuid) != Some(end),
                 until: match end {
                     End::At(until) => Some(*until),
                     End::Never => None,
                 },
+                everyone: is_for_everyone(group, &groups, now),
             })
         })
         .collect();
@@ -267,7 +301,7 @@ mod tests {
         .expect("grant");
     }
 
-    /// The groups of the tests, without those that every account is in.
+    /// The groups of an account, without those that come with it.
     fn mine(
         txn: &mut QueryServerWriteTransaction<'_>,
         uuid: Uuid,
@@ -277,7 +311,7 @@ mod tests {
         my_access_at(txn, &ident, odt(ct))
             .expect("my access")
             .into_iter()
-            .filter(|group| !group.name.starts_with("idm_"))
+            .filter(|group| !group.everyone)
             .map(|group| (group.name, group.nested, group.until))
             .collect()
     }
@@ -419,10 +453,13 @@ mod tests {
         grant(&mut txn, TEAM, ADA, None, soon);
         // For a time, and for good through the team.
         grant(&mut txn, COMPANY, ADA, None, soon);
-        assert_eq!(
-            mine(&mut txn, ADA, ct),
-            [row("company", false, None), row("team", false, None)]
-        );
+        // What is shown is the way that stays, so nothing changes when the other one ends.
+        for now in [ct, soon] {
+            assert_eq!(
+                mine(&mut txn, ADA, now),
+                [row("company", true, None), row("team", false, None)]
+            );
+        }
 
         // Directly for a time, and longer through a group.
         grant(&mut txn, PAGER, BEN, None, soon);
@@ -431,7 +468,7 @@ mod tests {
             mine(&mut txn, BEN, ct),
             [
                 row("on_call", false, Some(later)),
-                row("pager", false, Some(later)),
+                row("pager", true, Some(later)),
             ]
         );
         // The group itself is there for a time.
@@ -441,7 +478,63 @@ mod tests {
             [
                 row("company", true, Some(soon)),
                 row("on_call", false, Some(later)),
-                row("pager", false, Some(later)),
+                row("pager", true, Some(later)),
+            ]
+        );
+        // Directly for longer than through the group.
+        let last = ct + secs(10800);
+        grant(&mut txn, COMPANY, BEN, None, last);
+        assert!(mine(&mut txn, BEN, ct).contains(&row("company", false, Some(last))));
+    }
+
+    #[qs_test]
+    async fn groups_that_come_with_the_account(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        setup(&mut txn);
+        let everyone = |txn: &mut QueryServerWriteTransaction<'_>, uuid| -> Vec<String> {
+            let ident = ident(txn, uuid);
+            my_access_at(txn, &ident, odt(ct))
+                .expect("my access")
+                .into_iter()
+                .filter(|group| group.everyone)
+                .map(|group| group.name)
+                .collect()
+        };
+        assert_eq!(
+            everyone(&mut txn, BEN),
+            [
+                "idm_all_accounts",
+                "idm_all_persons",
+                "idm_people_self_display_name_write",
+                "idm_people_self_name_write",
+            ]
+        );
+        // Somebody new has nothing else.
+        assert!(mine(&mut txn, BEN, ct).is_empty());
+        assert_eq!(everyone(&mut txn, ROBOT), ["idm_all_accounts"]);
+
+        // Being an administrator is real access, although the group is built in.
+        assert_eq!(everyone(&mut txn, UUID_IDM_ADMIN), ["idm_all_accounts"]);
+        assert!(mine(&mut txn, UUID_IDM_ADMIN, ct).contains(&row("idm_admins", false, None)));
+
+        // So is a group of the site with everybody in it, and what somebody was given by hand.
+        for (group, member) in [
+            (COMPANY, UUID_IDM_ALL_PERSONS),
+            (UUID_IDM_PEOPLE_SELF_NAME_WRITE, ROBOT),
+        ] {
+            txn.internal_modify_uuid(
+                group,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(member)),
+            )
+            .expect("modify");
+        }
+        assert_eq!(mine(&mut txn, BEN, ct), [row("company", true, None)]);
+        assert_eq!(
+            mine(&mut txn, ROBOT, ct),
+            [
+                row("idm_people_self_display_name_write", true, None),
+                row("idm_people_self_name_write", false, None),
             ]
         );
     }

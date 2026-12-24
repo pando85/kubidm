@@ -27,7 +27,7 @@ const END_OF_DAY: Time = match Time::from_hms(23, 59, 59) {
 };
 
 /// When a membership ends. A membership that ends with a day needs no time.
-pub(in crate::https::views) fn end(until: OffsetDateTime) -> String {
+fn end(until: OffsetDateTime) -> String {
     let utc = until
         .checked_to_offset(time::UtcOffset::UTC)
         .unwrap_or(until);

@@ -19,6 +19,13 @@
 		<p>Groups decide which apps you can open.</p>
 	</div>
 	(% endif %)
+	(% if !everyone.is_empty() %)
+	<details class="k-more mb-0">
+		<summary class="mb-2">(( self.everyone_words() ))</summary>
+		<p class="k-small k-muted">These are built in, and nobody had to add you. They are not counted above.</p>
+		(% let rows = &everyone %)(% include "access_group_rows.html" %)
+	</details>
+	(% endif %)
 	(% if has_closed %)
 	<p class="k-small k-muted mb-0">Your requests that are over are under <a href="(( Urls::Decisions ))">Decisions</a>.</p>
 	(% endif %)

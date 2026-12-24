@@ -25,10 +25,11 @@ test("My access, short and long", async ({ page, browser, request }) => {
         await page.goto("/ui/profile");
         await page.getByRole("link", { name: "My access" }).click();
         await expect(page).toHaveURL(/\/ui\/access$/);
-        await expect(heading(page)).toHaveText(/^You are in \d+ groups$/);
+        await expect(heading(page)).toHaveText("You are in 2 groups");
         await expect(section(page, "Your groups")).toContainText("design_team");
         await expect(section(page, "Through another group")).toContainText("berlin_office");
         await expect(page.locator("main")).not.toContainText("Until");
+        await expect(page.getByText("idm_all_persons")).toBeHidden();
         await picture(page, "my-access");
     });
 
@@ -37,11 +38,12 @@ test("My access, short and long", async ({ page, browser, request }) => {
         const other = await context.newPage();
         await signIn(other, "oskar.nyberg", PASSWORD, secrets["oskar.nyberg"]);
         await other.goto("/ui/access");
-        await expect(heading(other)).toHaveText(/^You are in \d+ groups, 3 of them for a limited time$/);
+        await expect(heading(other)).toHaveText("You are in 29 groups, 3 of them for a limited time");
         const ending = section(other, "For a limited time").locator("li");
         await expect(ending).toHaveCount(3);
         await expect(ending.first()).toContainText("release_managers");
         await expect(ending.first()).toContainText("6 days left");
+        await expect(ending.first()).toContainText(/Until \d+ \w+ \d{4}, \d\d:\d\d UTC/);
         await expect(ending.nth(1)).toContainText("Through another group");
         await picture(other, "my-access-many");
 

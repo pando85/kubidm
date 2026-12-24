@@ -136,7 +136,7 @@ async fn test_web_access_of_a_person(rsclient: &KubidmClient) {
     let html = page(&person).await;
     for text in [
         "<title>My access</title>",
-        "<b>1</b> of them for a limited time",
+        "You are in <b>3 groups</b>, <b>1</b> of them for a limited time",
         "<h2>For a limited time</h2>",
         "<b>acc_on_call</b><small>6 days left</small>",
         "<h2>Without an end date</h2>",
@@ -163,9 +163,15 @@ async fn test_web_access_of_a_person(rsclient: &KubidmClient) {
     assert!(html.contains("<b>acc_on_call</b><small>36 days left</small>"));
     assert!(html.contains("<b>acc_foreign</b>"));
 
-    // Someone with nothing but everyday groups.
+    // Someone new. The built-in groups of every account are apart.
     let html = page(&signed_in(rsclient, MANAGER, NOT_ADMIN_TEST_PASSWORD).await).await;
-    assert!(html.contains("None of them has an end date."));
+    for text in [
+        "<h1>You are in <b>no group</b></h1>",
+        "Show 4 groups that come with your account",
+        "<b>idm_all_persons</b>",
+    ] {
+        assert!(html.contains(text), "{text}");
+    }
     // Managing the groups does not put them on this page.
     for text in ["limited time", "acc_team", "acc_on_call"] {
         assert!(!html.contains(text), "{text}");
@@ -201,7 +207,12 @@ async fn test_web_access_of_other_sessions(rsclient: &KubidmClient) {
 
     // The built-in administrators are service accounts that sign in here. They see their own.
     let html = page(rsclient).await;
-    assert!(html.contains("<b>idm_admins</b>"));
+    let (own, everyone) = html
+        .split_once("Show 1 group that comes with your account")
+        .expect("No groups that come with the account");
+    assert!(own.contains("<b>idm_admins</b>"));
+    assert!(!own.contains("idm_all_accounts"));
+    assert!(everyone.contains("<b>idm_all_accounts</b>"));
     assert!(!html.contains("acc_"));
 }
 

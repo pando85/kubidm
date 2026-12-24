@@ -5,13 +5,12 @@
 //! tokens are no sessions, and are sent to the sign-in page as on the other pages of "My account".
 
 use super::{
-    admin::membership::end,
     band::Band,
     constants::Urls,
     decisions::time_left,
     errors::HtmxError,
     navbar::{NavbarCtx, Page},
-    requests::{count, Label, RequestRow},
+    requests::{at, count, Label, RequestRow},
 };
 use crate::https::{
     extractors::{DomainInfo, VerifiedClientInformation},
@@ -41,8 +40,10 @@ struct AccessView {
     lasting: Option<GroupList>,
     /// The person is in these because another one of their groups is.
     nested: Option<GroupList>,
-    /// There is no group at all.
+    /// There is no group besides those of `everyone`.
     is_empty: bool,
+    /// The built-in groups that come with the account. They are folded, and not counted.
+    everyone: Vec<GroupRow>,
     requests: Vec<RequestRow>,
     /// There are requests that are over.
     has_closed: bool,
@@ -75,7 +76,7 @@ impl GroupRow {
                     } else {
                         left
                     }),
-                    label: Some(Label::new("wait", format!("Until {}", end(until)))),
+                    label: Some(Label::new("wait", format!("Until {}", at(until)))),
                 }
             }
             None => GroupRow {
@@ -135,9 +136,9 @@ fn sentence(band: Band, all: usize, ending: &[&MyGroup]) -> Band {
             .text(" of them for a limited time")
     };
     band.note(if ending.len() == 1 {
-        format!("That one ends on {}.", end(first))
+        format!("That one ends on {}.", at(first))
     } else {
-        format!("The first one ends on {}.", end(first))
+        format!("The first one ends on {}.", at(first))
     })
 }
 
@@ -148,14 +149,16 @@ impl AccessView {
         requests: &OwnApprovalRequests,
         now: OffsetDateTime,
     ) -> Self {
+        let (everyone, own): (Vec<_>, Vec<_>) = groups.iter().partition(|group| group.everyone);
+        let all = own.len();
         let (mut ending, rest): (Vec<_>, Vec<_>) =
-            groups.iter().partition(|group| group.until.is_some());
+            own.into_iter().partition(|group| group.until.is_some());
         // They come sorted by name, which stays for the same time.
         ending.sort_by_key(|group| group.until);
         let (nested, lasting): (Vec<_>, Vec<_>) = rest.into_iter().partition(|group| group.nested);
 
         AccessView {
-            navbar_ctx: navbar_ctx.say(|band| sentence(band, groups.len(), &ending)),
+            navbar_ctx: navbar_ctx.say(|band| sentence(band, all, &ending)),
             lasting: GroupList::new(
                 if ending.is_empty() {
                     "Your groups"
@@ -178,7 +181,11 @@ impl AccessView {
                 &ending,
                 now,
             ),
-            is_empty: groups.is_empty(),
+            is_empty: all == 0,
+            everyone: everyone
+                .into_iter()
+                .map(|group| GroupRow::new(group, now))
+                .collect(),
             requests: requests
                 .open
                 .iter()
@@ -186,6 +193,15 @@ impl AccessView {
                 .collect(),
             has_closed: requests.has_closed,
         }
+    }
+
+    fn everyone_words(&self) -> String {
+        let number = self.everyone.len();
+        format!(
+            "Show {} that {} with your account",
+            count(number, "group"),
+            if number == 1 { "comes" } else { "come" }
+        )
     }
 }
 
@@ -223,6 +239,14 @@ mod tests {
             name: name.to_string(),
             nested,
             until: days.map(|days| NOW + Duration::days(days)),
+            everyone: false,
+        }
+    }
+
+    fn everyone(name: &str) -> MyGroup {
+        MyGroup {
+            everyone: true,
+            ..group(name, false, None)
         }
     }
 
@@ -334,7 +358,55 @@ mod tests {
 
         let html = page(&[group("on_call", false, Some(6))], &no_requests());
         assert!(html.contains("<h1>You are in <b>1 group</b>, for a limited time</h1>"));
-        assert!(html.contains("That one ends on 7 January 1970"));
+        assert!(html.contains("That one ends on 7 January 1970, 00:00 UTC."));
+    }
+
+    /// The admin pages store the last second of the day that somebody chose. Elsewhere in the world
+    /// that is in the middle of the day, or on the next one.
+    #[test]
+    fn the_end_of_a_day_has_a_time() {
+        let mut on_call = group("on_call", false, Some(7));
+        on_call.until = on_call.until.map(|until| until - Duration::seconds(1));
+        let html = page(&[on_call], &no_requests());
+        assert!(html.contains("That one ends on 7 January 1970, 23:59 UTC."));
+        assert!(html.contains("Until 7 January 1970, 23:59 UTC"));
+    }
+
+    #[test]
+    fn groups_that_come_with_the_account_are_apart() {
+        let html = page(
+            &[
+                everyone("idm_all_accounts"),
+                everyone("idm_all_persons"),
+                group("idm_admins", false, None),
+            ],
+            &no_requests(),
+        );
+        in_order(
+            &html,
+            &[
+                "<h1>You are in <b>1 group</b></h1>",
+                "<h2>Your groups</h2>",
+                "<b>idm_admins</b>",
+                "Show 2 groups that come with your account</summary>",
+                "<b>idm_all_accounts</b>",
+                "<b>idm_all_persons</b>",
+            ],
+        );
+        assert!(!html.contains("You are in no group"));
+
+        // Somebody new.
+        let html = page(&[everyone("idm_all_accounts")], &no_requests());
+        in_order(
+            &html,
+            &[
+                "<h1>You are in <b>no group</b></h1>",
+                "Groups decide which apps you can open.",
+                "Show 1 group that comes with your account</summary>",
+                "<b>idm_all_accounts</b>",
+            ],
+        );
+        assert!(!html.contains("<h2>Your groups</h2>"));
     }
 
     #[test]

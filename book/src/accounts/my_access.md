@@ -5,8 +5,8 @@ Everyone who signs in to the web interface can see what they have access to: ope
 
 ## What It Shows
 
-- **For a limited time**: the groups that you leave by yourself, the first one first, with the day and how much time is
-  left. This covers [temporary memberships](time_bounded_membership.md) and
+- **For a limited time**: the groups that you leave by yourself, the first one first, with the day, the time in UTC and
+  how much time is left. This covers [temporary memberships](time_bounded_membership.md) and
   [just-in-time access](../access_control/just_in_time_access.md). If you need one for longer, ask before it ends.
 - **Requests that wait**: the access requests that you made and that nobody has decided yet. Each one leads to its page
   under **Decisions**. Your requests that are decided or expired are there too, see
@@ -14,13 +14,19 @@ Everyone who signs in to the web interface can see what they have access to: ope
 - **Your groups**, or **Without an end date** if you also have some for a limited time: the groups that you are in
   directly, until somebody changes it.
 - **Through another group**: you are in these because another group of yours is a member of them.
+- **Groups that come with your account**: built-in groups such as `idm_all_accounts` and `idm_all_persons`. They are
+  folded at the end and not counted. Other built-in groups, such as `idm_admins`, are in the lists above.
 
 Someone without temporary access and without requests sees only their groups. Lists of more than 20 groups are folded:
 select **Show more** to see the rest.
 
-If there is more than one way into a group, the longest one counts. A permanent membership has no end, also when there
-is a temporary one next to it. A group that you are in through a temporary membership of another group ends together
-with it. Times are in UTC.
+If there is more than one way into a group, the page shows the longest one. For example, if you are in a group for an
+hour, and for good because your team is in it, it is under **Through another group**. A permanent membership has no end,
+also when there is a temporary one next to it. A group that you are in through a temporary membership of another group
+ends together with it.
+
+All times are in UTC. A membership that ends with a day ends at 23:59 UTC, which can be earlier or later in the day
+where you are.
 
 ## Who Sees What
 
