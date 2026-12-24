@@ -21,9 +21,21 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - **Each server corrects its dynamic groups at the first start after the upgrade. This takes access away from people
     who no longer match a rule, and gives it to people who match and were missing.** Before the upgrade, look at the
     dynamic groups that have such a rule. The log then has
-    `Corrected the members of a dynamic group that did not follow its rule` for each group that changed
-  - If a group was renamed after a rule named it, set that rule again before the upgrade. Otherwise the rule matches
-    nobody. See [Dynamic Groups](https://pando85.github.io/kubidm/master/accounts/groups.html#rule-based-dynamic-groups)
+    `Corrected the members of a dynamic group that did not follow its rule` for each group that changed, with who joined
+    and who left
+  - **A rule that refers to a group that does not exist now matches nobody**, wherever the group stands in the rule.
+    Until now "persons who are not in `contractors`" matched everyone once `contractors` was renamed or deleted. The log
+    has an error with the rule and the missing name. If a group was renamed after a rule named it, set that rule again
+    before the upgrade. See
+    [Dynamic Groups](https://pando85.github.io/kubidm/master/accounts/groups.html#rule-based-dynamic-groups)
+  - **A group can't be renamed while a dynamic group rule names it, and can't be deleted while a rule refers to it.**
+    The error says which rule to change first. A rule with the UUID of the group allows the rename. This also applies to
+    tools that manage groups, such as Kaniop
+- Reviving a person or a group from the recycle bin no longer adds it as a static member of the dynamic groups it was
+  in. It stayed there when it no longer matched the rule. Now only the rule decides. Static members that an earlier
+  revive left in the `member` attribute of a dynamic group are not removed: remove them by hand
+- Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
+  deployment, and a revived group gives its members their memberships back at once
 
 ## [v1.13.0-rc.3] - 2026-12-24
 

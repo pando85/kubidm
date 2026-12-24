@@ -80,12 +80,19 @@ removed, a nested group moves, a [temporary membership](time_bounded_membership.
 another server. The person joins or leaves the dynamic group at the same moment. So whoever can change the members of a
 group also decides who is in the dynamic groups whose rule names it.
 
-A rule can name a group by its name or by its UUID. The name is looked up when the rule is set and each time the server
-starts, so after you rename a group, set the rules that name it again.
+A rule can name a group by its name or by its UUID. The group has to exist: a rule that refers to something that does
+not exist matches nobody, wherever the reference stands in the rule, and the server logs an error with the rule and the
+missing name. Without this, "persons who are not in `contractors`" would match every contractor once `contractors` is
+gone. The rule works again when the name exists.
+
+So that nobody can take over a name that a rule uses, a group can't be renamed while a rule names it, and can't be
+deleted while a rule refers to it. The error says which dynamic group to change first, if you can read its rule. If the
+rule has the UUID of the group, you can rename the group.
 
 Versions up to 1.13.0-rc.3 evaluated such a rule only when the dynamic group itself was changed: people who joined the
 named group later were missing, and people who left it stayed. Every server corrects this when it starts, and logs
-`Corrected the members of a dynamic group that did not follow its rule` for each group it changed.
+`Corrected the members of a dynamic group that did not follow its rule` for each group it changed, with the names and
+UUIDs of who joined and who left (at most 50 for each).
 
 Safety rules:
 
@@ -107,7 +114,9 @@ Safety rules:
   own group, to a group that contains it, or to another dynamic group whose rule depends on it. A change that would
   create such a loop is refused, also when you add a member to a group or rename one. A dynamic group is never a member
   of itself through its own rule. For the same reason a rule can't test only whether `memberof` or `directmemberof` is
-  present: name the group.
+  present: name the group. With replication, two servers can each accept one half of such a loop at the same time. Then
+  the servers can show different members until you correct one of the rules, because each server computes its own. After
+  a few steps entries can only leave such a group, and the log has an error that names it.
 - A domain can hold at most 100 dynamic groups, and a rule can have at most 128 terms (each comparison, `and`, `or` and
   `andnot` counts as one). Every write re-evaluates the rules, so prefer indexed attributes such as `class`, `name` and
   `memberof`.

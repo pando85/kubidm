@@ -464,17 +464,21 @@ pub(super) fn apply_memberof(
     qs: &mut QueryServerWriteTransaction,
     mut affected_uuids: BTreeSet<Uuid>,
 ) -> Result<(), OperationError> {
+    // Referential integrity already wrote the memberof of these, so the recompute sees no
+    // change for them.
+    let mut changed = DynGroup::take_stripped(qs);
+    let mut looped = BTreeSet::new();
     let mut round = 0;
     loop {
-        let mut changed = BTreeSet::new();
         apply_memberof_inner(qs, affected_uuids, &mut changed)?;
         if changed.is_empty() {
             return Ok(());
         }
-        affected_uuids = DynGroup::post_memberof(qs, &changed, round)?;
+        affected_uuids = DynGroup::post_memberof(qs, &changed, round, &mut looped)?;
         if affected_uuids.is_empty() {
             return Ok(());
         }
+        changed.clear();
         round += 1;
     }
 }
@@ -1014,6 +1018,8 @@ impl Plugin for MemberOf {
         {
             jit_affected.extend(jit_live_members(qs)?);
         }
+        // Kubidm: a rule can refer to a deleted group.
+        let dyngroup_change = DynGroup::post_delete(qs)?;
 
         let affected_uuids = cand
             .iter()
@@ -1048,6 +1054,7 @@ impl Plugin for MemberOf {
                     .flatten(),
             )
             .chain(jit_affected)
+            .chain(dyngroup_change)
             .collect();
 
         apply_memberof(qs, affected_uuids)
@@ -1349,6 +1356,17 @@ impl MemberOf {
                 }
                 (None, None) => {}
             };
+
+            // Kubidm: a group that is recycled or revived loses or gets all its members, although
+            // it lists the same ones. A replicated delete arrives here, not in post_delete.
+            if pre.mask_recycled_ts().is_some() != post.mask_recycled_ts().is_some() {
+                for group in [pre.as_ref(), post] {
+                    for attr in [Attribute::Member, Attribute::DynMember] {
+                        affected_uuids.extend(group.get_ava_as_refuuid(attr).into_iter().flatten());
+                    }
+                    affected_uuids.extend(time_bounded_member_uuids(group));
+                }
+            }
 
             // Compare the full grant, not just the member uuid, so that a change to
             // the validity window of an existing grant also recomputes memberof.

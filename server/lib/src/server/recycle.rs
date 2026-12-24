@@ -338,6 +338,14 @@ impl QueryServerWriteTransaction<'_> {
 
         let norm_cand: Vec<Entry<_, _>> = res?;
 
+        // Kubidm: the members of a dynamic group come from its rule, which adds the revived
+        // entries again if they match. A static member would stay when they no longer do.
+        let dyngroups: BTreeSet<Uuid> = self
+            .internal_search(filter!(f_eq(Attribute::Class, EntryClass::DynGroup.into())))?
+            .iter()
+            .map(|group| group.get_uuid())
+            .collect();
+
         // Finally, setup the mod for restoring memberships from direct member of
         let mut dm_mods: BTreeMap<Uuid, ModifyList<ModifyInvalid>> = Default::default();
 
@@ -346,7 +354,7 @@ impl QueryServerWriteTransaction<'_> {
             let u: Uuid = entry.get_uuid();
 
             if let Some(riter) = entry.get_ava_as_refuuid(Attribute::RecycledDirectMemberOf) {
-                for g_uuid in riter {
+                for g_uuid in riter.filter(|g_uuid| !dyngroups.contains(g_uuid)) {
                     dm_mods
                         .entry(g_uuid)
                         .and_modify(|mlist| {
