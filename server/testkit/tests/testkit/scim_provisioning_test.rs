@@ -3,31 +3,40 @@
 //! Covers creates, updates, membership changes, nested groups, dynamic groups,
 //! time-bounded membership expiry, account expiry, deprovisioning by deactivation and by
 //! deletion, and a requested full reconcile that repairs changes made on the target.
+//!
+//! Also dry run, and targets that fail: they are down, ask to be retried later, lose the
+//! answer to a request they applied, or reject the bearer token.
 #![deny(warnings)]
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::header::RETRY_AFTER;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use kubidm_client::KubidmClient;
 use kubidm_proto::constants::{
-    ATTR_ACCOUNT_EXPIRE, ATTR_MAIL, ATTR_SCIM_TARGET_DEPROVISION_DELETE, ATTR_SCIM_TARGET_ENABLED,
-    ATTR_SCIM_TARGET_GROUP, ATTR_SCIM_TARGET_LAST_ERROR, ATTR_SCIM_TARGET_LAST_SUCCESS,
-    ATTR_SCIM_TARGET_PENDING, ATTR_SCIM_TARGET_RECONCILE_REQUEST, ATTR_SCIM_TARGET_SCOPE_GROUP,
-    ATTR_UUID,
+    ATTR_ACCOUNT_EXPIRE, ATTR_MAIL, ATTR_SCIM_TARGET_DEPROVISION_DELETE, ATTR_SCIM_TARGET_DRY_RUN,
+    ATTR_SCIM_TARGET_ENABLED, ATTR_SCIM_TARGET_GROUP, ATTR_SCIM_TARGET_LAST_ERROR,
+    ATTR_SCIM_TARGET_LAST_SUCCESS, ATTR_SCIM_TARGET_PENDING, ATTR_SCIM_TARGET_PUSH_SCOPE_GROUPS,
+    ATTR_SCIM_TARGET_RECONCILE_REQUEST, ATTR_SCIM_TARGET_SCOPE_GROUP, ATTR_UUID,
 };
 use kubidm_proto::scim_v1::provisioning::{
     ScimErrorResponse, ScimGroupResource, ScimListResponse, ScimMemberRef, ScimPatchOpKind,
     ScimPatchRequest, ScimUserResource,
 };
+use kubidm_proto::v1::Entry;
 use kubidmd_testkit::{
-    ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
+    allocate_port, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD,
+    IDM_ADMIN_TEST_USER,
 };
 use time::OffsetDateTime;
+use tokio::net::TcpListener;
+use tokio::time::Instant;
 use url::Url;
 
 const TOKEN: &str = "scim-test-bearer-token";
@@ -36,6 +45,10 @@ const SCOPE: &str = "scim_e2e_scope";
 const PUSHED: &str = "scim_e2e_pushed";
 const NESTED: &str = "scim_e2e_nested";
 const TIMED: &str = "scim_e2e_timed";
+/// A token the mock service provider rejects.
+const REJECTED_TOKEN: &str = "scim-rejected-bearer-token";
+/// The `Retry-After` of the mock: far longer than the first backoff of the engine.
+const RETRY_AFTER_SECS: u64 = 10;
 /// Wait this long at most for the engine to apply a change.
 const WAIT: Duration = Duration::from_secs(45);
 
@@ -46,6 +59,30 @@ struct Provider {
     users: BTreeMap<String, ScimUserResource>,
     groups: BTreeMap<String, ScimGroupResource>,
     requests: Vec<String>,
+    /// Every request received, whatever the answer.
+    received: Vec<Received>,
+    /// The `userName` of every user creation that reached the provider, refused ones too.
+    posted_users: Vec<String>,
+    /// The failure to answer a coming write with.
+    fault: Option<Fault>,
+}
+
+#[derive(Debug)]
+struct Received {
+    method: Method,
+    at: Instant,
+    /// Answered with the injected failure.
+    faulted: bool,
+}
+
+/// One `503 Service Unavailable` to a write.
+#[derive(Debug)]
+struct Fault {
+    /// The writes answered normally before it.
+    skip: usize,
+    /// Whether the write is applied all the same: the answer is lost, not the request.
+    applied: bool,
+    retry_after: Option<u64>,
 }
 
 type Shared = Arc<Mutex<Provider>>;
@@ -55,6 +92,27 @@ fn lock(provider: &Shared) -> std::sync::MutexGuard<'_, Provider> {
 }
 
 impl Provider {
+    fn reads(&self) -> usize {
+        self.received
+            .iter()
+            .filter(|request| request.method == Method::GET)
+            .count()
+    }
+
+    fn writes(&self) -> usize {
+        self.received.len() - self.reads()
+    }
+
+    /// The fault to answer this write with, if it is due.
+    fn take_fault(&mut self) -> Option<Fault> {
+        let fault = self.fault.as_mut()?;
+        if fault.skip > 0 {
+            fault.skip -= 1;
+            return None;
+        }
+        self.fault.take()
+    }
+
     fn user_by_external_id(&self, uuid: &str) -> Option<&ScimUserResource> {
         self.users
             .values()
@@ -152,6 +210,7 @@ async fn create_user(
         return error(StatusCode::UNAUTHORIZED, "bad token");
     }
     let mut provider = lock(&provider);
+    provider.posted_users.push(user.user_name.clone());
     if provider
         .users
         .values()
@@ -333,8 +392,48 @@ async fn group(
     }
 }
 
+/// Record every request, and answer with the injected failure when one is due.
+async fn intercept(State(provider): State<Shared>, request: Request, next: Next) -> Response {
+    let fault = {
+        let mut provider = lock(&provider);
+        let method = request.method().clone();
+        let fault = if method == Method::GET {
+            None
+        } else {
+            provider.take_fault()
+        };
+        provider.received.push(Received {
+            method,
+            at: Instant::now(),
+            faulted: fault.is_some(),
+        });
+        fault
+    };
+    let Some(fault) = fault else {
+        return next.run(request).await;
+    };
+    if fault.applied {
+        let _ = next.run(request).await;
+    }
+    let mut response = error(StatusCode::SERVICE_UNAVAILABLE, "try again later");
+    if let Some(seconds) = fault.retry_after {
+        response
+            .headers_mut()
+            .insert(RETRY_AFTER, HeaderValue::from(seconds));
+    }
+    response
+}
+
 /// Start the mock service provider, returning its base URL.
 async fn start_provider(provider: Shared) -> Url {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("Failed to bind the mock provider");
+    serve_provider(provider, listener)
+}
+
+/// Serve the mock service provider on `listener`, returning its base URL.
+fn serve_provider(provider: Shared, listener: TcpListener) -> Url {
     let app = Router::new()
         .route("/scim/v2/Users", get(list_users).post(create_user))
         .route(
@@ -346,10 +445,8 @@ async fn start_provider(provider: Shared) -> Url {
             "/scim/v2/Groups/{id}",
             get(group).patch(group).delete(group),
         )
+        .layer(from_fn_with_state(provider.clone(), intercept))
         .with_state(provider);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("Failed to bind the mock provider");
     let addr = listener.local_addr().expect("No local address");
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
@@ -368,6 +465,127 @@ async fn eventually(provider: &Shared, what: &str, check: impl Fn(&Provider) -> 
             panic!("Timed out waiting until {what}: {:#?}", lock(provider));
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Wait until `check` holds for the status that the target entry shows, returning the entry.
+async fn status_eventually(
+    admin: &KubidmClient,
+    what: &str,
+    check: impl Fn(&Entry) -> bool,
+) -> Entry {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let entry = admin
+            .idm_scim_target_get(TARGET)
+            .await
+            .expect("Failed to get target")
+            .expect("No target");
+        if check(&entry) {
+            return entry;
+        }
+        if Instant::now() > deadline {
+            panic!("Timed out waiting until {what}: {entry:#?}");
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+fn status_value<'a>(entry: &'a Entry, attr: &str) -> Option<&'a str> {
+    entry
+        .attrs
+        .get(attr)
+        .and_then(|values| values.first())
+        .map(String::as_str)
+}
+
+/// Whether the last pass succeeded and left nothing to apply.
+fn up_to_date(entry: &Entry) -> bool {
+    status_value(entry, ATTR_SCIM_TARGET_PENDING) == Some("0")
+        && status_value(entry, ATTR_SCIM_TARGET_LAST_SUCCESS).is_some()
+        && status_value(entry, ATTR_SCIM_TARGET_LAST_ERROR).is_none()
+}
+
+/// A second session, logged in as `admin`: it manages the targets while `rsclient` manages
+/// the people and groups.
+async fn admin_session(rsclient: &KubidmClient) -> KubidmClient {
+    let admin = rsclient.new_session().expect("Failed to create a session");
+    login(&admin, ADMIN_TEST_USER, ADMIN_TEST_PASSWORD).await;
+    admin
+}
+
+/// Create the target for the members of `SCOPE`, still disabled.
+async fn create_target(admin: &KubidmClient, url: &Url, token: &str) {
+    admin
+        .idm_scim_target_create(TARGET, url, None)
+        .await
+        .expect("Failed to create target");
+    admin
+        .idm_scim_target_set_bearer_token(TARGET, token)
+        .await
+        .expect("Failed to set token");
+    admin
+        .idm_scim_target_add_attr(TARGET, ATTR_SCIM_TARGET_SCOPE_GROUP, &[SCOPE])
+        .await
+        .expect("Failed to add scope group");
+}
+
+async fn set_target(admin: &KubidmClient, attr: &str, value: &str) {
+    admin
+        .idm_scim_target_set_attr(TARGET, attr, &[value])
+        .await
+        .expect("Failed to set the target attribute");
+}
+
+async fn create_group(rsclient: &KubidmClient, name: &str) -> String {
+    rsclient
+        .idm_group_create(name, None)
+        .await
+        .expect("Failed to create group");
+    uuid_of_group(rsclient, name).await
+}
+
+async fn add_members(rsclient: &KubidmClient, group: &str, members: &[&str]) {
+    rsclient
+        .idm_group_add_members(group, members)
+        .await
+        .expect("Failed to add members");
+}
+
+/// The log of this thread, which runs the server and the provisioning engine.
+#[derive(Clone, Default)]
+struct Logs(Arc<Mutex<Vec<u8>>>);
+
+impl Logs {
+    /// Capture every level until the guard is dropped.
+    fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
+        let logs = Self::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        (logs, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn text(&self) -> String {
+        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+impl std::io::Write for Logs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -660,4 +878,288 @@ async fn test_scim_provisioning_end_to_end(rsclient: &KubidmClient) {
         .await
         .expect("Failed to remove group");
     eventually(&provider, "the groups are deleted", |p| p.groups.is_empty()).await;
+}
+
+#[kubidmd_testkit::test(scim_provisioning_node = true)]
+async fn test_scim_provisioning_dry_run(rsclient: &KubidmClient) {
+    let provider: Shared = Arc::default();
+    let url = start_provider(provider.clone()).await;
+    let admin = admin_session(rsclient).await;
+    login(rsclient, IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD).await;
+
+    let alice = person(rsclient, "dry_alice").await;
+    let bob = person(rsclient, "dry_bob").await;
+    let carol = person(rsclient, "dry_carol").await;
+    let erin = person(rsclient, "dry_erin").await;
+    create_group(rsclient, SCOPE).await;
+    let pushed = create_group(rsclient, PUSHED).await;
+    add_members(rsclient, SCOPE, &["dry_alice", "dry_bob", "dry_carol"]).await;
+    add_members(rsclient, PUSHED, &["dry_alice"]).await;
+
+    create_target(&admin, &url, TOKEN).await;
+    admin
+        .idm_scim_target_add_attr(TARGET, ATTR_SCIM_TARGET_GROUP, &[PUSHED])
+        .await
+        .expect("Failed to add group");
+    set_target(&admin, ATTR_SCIM_TARGET_DRY_RUN, "true").await;
+    set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
+
+    // Three users, the group and its membership are pending. The target was only read.
+    let entry = status_eventually(&admin, "the first changes are pending", |entry| {
+        status_value(entry, ATTR_SCIM_TARGET_PENDING) == Some("5")
+    })
+    .await;
+    assert_eq!(status_value(&entry, ATTR_SCIM_TARGET_LAST_ERROR), None);
+    {
+        let p = lock(&provider);
+        assert!(p.reads() > 0);
+        assert_eq!(p.writes(), 0, "{:#?}", p.received);
+    }
+
+    set_target(&admin, ATTR_SCIM_TARGET_DRY_RUN, "false").await;
+    eventually(&provider, "the first changes are applied", |p| {
+        [&alice, &bob, &carol]
+            .iter()
+            .all(|uuid| p.user_by_external_id(uuid).is_some_and(|user| user.active))
+            && p.members_of(&pushed) == Some(set(&[&alice]))
+    })
+    .await;
+    status_eventually(&admin, "nothing is pending", up_to_date).await;
+
+    // Dry run again, on a target that now holds resources: one change of each kind of write.
+    set_target(&admin, ATTR_SCIM_TARGET_DRY_RUN, "true").await;
+    set_target(&admin, ATTR_SCIM_TARGET_DEPROVISION_DELETE, "true").await;
+    // A full reconcile lists the target: once it does, the engine has seen the dry run.
+    let reads = lock(&provider).reads();
+    set_target(
+        &admin,
+        ATTR_SCIM_TARGET_RECONCILE_REQUEST,
+        "5c1a0000-0000-4000-8000-000000000001",
+    )
+    .await;
+    eventually(&provider, "the dry run reconciles", |p| p.reads() > reads).await;
+    let (writes, received) = {
+        let p = lock(&provider);
+        (p.writes(), p.received.len())
+    };
+
+    rsclient
+        .idm_person_account_set_attr("dry_bob", "displayname", &["Bob Renamed"])
+        .await
+        .expect("Failed to rename");
+    add_members(rsclient, PUSHED, &["dry_bob"]).await;
+    rsclient
+        .idm_group_remove_members(SCOPE, &["dry_carol"])
+        .await
+        .expect("Failed to remove member");
+    add_members(rsclient, SCOPE, &["dry_erin"]).await;
+
+    status_eventually(&admin, "the later changes are pending", |entry| {
+        status_value(entry, ATTR_SCIM_TARGET_PENDING) == Some("4")
+    })
+    .await;
+    {
+        let p = lock(&provider);
+        assert_eq!(p.writes(), writes, "{:#?}", p.received);
+        assert!(p.user_by_external_id(&erin).is_none());
+        assert!(p
+            .user_by_external_id(&carol)
+            .is_some_and(|user| user.active));
+        assert_eq!(p.members_of(&pushed), Some(set(&[&alice])));
+    }
+
+    set_target(&admin, ATTR_SCIM_TARGET_DRY_RUN, "false").await;
+    eventually(&provider, "the later changes are applied", |p| {
+        p.user_by_external_id(&erin).is_some_and(|user| user.active)
+            && p.user_by_external_id(&carol).is_none()
+            && p.user_by_external_id(&bob)
+                .is_some_and(|user| user.display_name.as_deref() == Some("Bob Renamed"))
+            && p.members_of(&pushed) == Some(set(&[&alice, &bob]))
+    })
+    .await;
+    status_eventually(&admin, "nothing is pending", up_to_date).await;
+    let p = lock(&provider);
+    for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+        assert!(
+            p.received[received..]
+                .iter()
+                .any(|request| request.method == method),
+            "no {method}: {:#?}",
+            p.received
+        );
+    }
+}
+
+#[kubidmd_testkit::test(scim_provisioning_node = true)]
+async fn test_scim_provisioning_retries_a_failing_target(rsclient: &KubidmClient) {
+    let provider: Shared = Arc::default();
+    let url = start_provider(provider.clone()).await;
+    let admin = admin_session(rsclient).await;
+    login(rsclient, IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD).await;
+
+    let names = ["flaky_alice", "flaky_bob", "flaky_carol", "flaky_dave"];
+    let mut uuids = Vec::new();
+    for name in names {
+        uuids.push(person(rsclient, name).await);
+    }
+    let erin = person(rsclient, "flaky_erin").await;
+    let scope = create_group(rsclient, SCOPE).await;
+
+    create_target(&admin, &url, TOKEN).await;
+    set_target(&admin, ATTR_SCIM_TARGET_PUSH_SCOPE_GROUPS, "true").await;
+    set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
+    // The first pass creates the empty group. The ones after it do not list the target.
+    status_eventually(&admin, "the group is created", up_to_date).await;
+
+    // The third creation is refused.
+    lock(&provider).fault = Some(Fault {
+        skip: 2,
+        applied: false,
+        retry_after: Some(RETRY_AFTER_SECS),
+    });
+    add_members(rsclient, SCOPE, &names).await;
+    // Two creations are left, and the membership change.
+    status_eventually(&admin, "the failure is recorded", |entry| {
+        status_value(entry, ATTR_SCIM_TARGET_LAST_ERROR) == Some("HTTP 503: try again later")
+            && status_value(entry, ATTR_SCIM_TARGET_PENDING) == Some("3")
+    })
+    .await;
+    eventually(&provider, "the target recovers", |p| {
+        uuids
+            .iter()
+            .all(|uuid| p.user_by_external_id(uuid).is_some_and(|user| user.active))
+            && p.members_of(&scope)
+                .is_some_and(|members| members.len() == 4)
+    })
+    .await;
+    status_eventually(&admin, "the error is cleared", up_to_date).await;
+    {
+        let p = lock(&provider);
+        let failed = p
+            .received
+            .iter()
+            .position(|request| request.faulted)
+            .expect("no failed request");
+        let retried = p.received.get(failed + 1).expect("no retry");
+        // The wait counts from the start of the pass, a moment before the failed request.
+        let waited = retried.at.duration_since(p.received[failed].at);
+        assert!(
+            waited >= Duration::from_secs(RETRY_AFTER_SECS - 2),
+            "retried after {waited:?}"
+        );
+        // What was created before the failure was not sent again.
+        let mut posted = p.posted_users.clone();
+        posted.sort();
+        assert_eq!(posted, names);
+    }
+
+    // The target applies a creation, and the answer is lost: the retry finds the user there.
+    lock(&provider).fault = Some(Fault {
+        skip: 0,
+        applied: true,
+        retry_after: None,
+    });
+    add_members(rsclient, SCOPE, &["flaky_erin"]).await;
+    eventually(&provider, "the lost creation is adopted", |p| {
+        p.fault.is_none()
+            && p.user_by_external_id(&erin).is_some_and(|user| user.active)
+            && p.members_of(&scope)
+                .is_some_and(|members| members.len() == 5)
+    })
+    .await;
+    status_eventually(&admin, "the error is cleared", up_to_date).await;
+    let p = lock(&provider);
+    assert_eq!(p.users.len(), 5);
+    assert_eq!(p.groups.len(), 1);
+    for name in names {
+        assert_eq!(
+            p.posted_users
+                .iter()
+                .filter(|posted| *posted == name)
+                .count(),
+            1,
+            "{name} was created again"
+        );
+    }
+}
+
+#[kubidmd_testkit::test(scim_provisioning_node = true)]
+async fn test_scim_provisioning_rejected_token(rsclient: &KubidmClient) {
+    let provider: Shared = Arc::default();
+    let url = start_provider(provider.clone()).await;
+    let admin = admin_session(rsclient).await;
+    login(rsclient, IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD).await;
+
+    let alice = person(rsclient, "denied_alice").await;
+    create_group(rsclient, SCOPE).await;
+    add_members(rsclient, SCOPE, &["denied_alice"]).await;
+    create_target(&admin, &url, REJECTED_TOKEN).await;
+
+    let (logs, _guard) = Logs::capture();
+    set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
+    let entry = status_eventually(&admin, "the rejection is recorded", |entry| {
+        status_value(entry, ATTR_SCIM_TARGET_LAST_ERROR) == Some("HTTP 401: bad token")
+    })
+    .await;
+    assert_eq!(status_value(&entry, ATTR_SCIM_TARGET_LAST_SUCCESS), None);
+    assert!(
+        !format!("{entry:?}").contains(REJECTED_TOKEN),
+        "the token is in the status: {entry:#?}"
+    );
+    assert_eq!(lock(&provider).writes(), 0);
+
+    // The right token: the target is provisioned and the error is cleared.
+    admin
+        .idm_scim_target_set_bearer_token(TARGET, TOKEN)
+        .await
+        .expect("Failed to set token");
+    eventually(&provider, "alice is created", |p| {
+        p.user_by_external_id(&alice)
+            .is_some_and(|user| user.active)
+    })
+    .await;
+    status_eventually(&admin, "the error is cleared", up_to_date).await;
+
+    let logs = logs.text();
+    // The capture sees what the engine logs.
+    assert!(logs.contains("Outbound SCIM provisioning failed"));
+    assert!(logs.contains("HTTP 401: bad token"));
+    for token in [REJECTED_TOKEN, TOKEN] {
+        let line = logs.lines().find(|line| line.contains(token));
+        assert_eq!(line, None, "a bearer token was logged");
+    }
+}
+
+#[kubidmd_testkit::test(scim_provisioning_node = true)]
+async fn test_scim_provisioning_unreachable_target(rsclient: &KubidmClient) {
+    // Nothing listens on the port yet, and no other test is given it.
+    let port = allocate_port();
+    let url = Url::parse(&format!("http://127.0.0.1:{port}/scim/v2")).expect("Invalid url");
+    let admin = admin_session(rsclient).await;
+    login(rsclient, IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD).await;
+
+    let alice = person(rsclient, "down_alice").await;
+    create_group(rsclient, SCOPE).await;
+    add_members(rsclient, SCOPE, &["down_alice"]).await;
+    create_target(&admin, &url, TOKEN).await;
+    set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
+
+    let entry = status_eventually(&admin, "the failure is recorded", |entry| {
+        status_value(entry, ATTR_SCIM_TARGET_LAST_ERROR) == Some("unable to connect")
+    })
+    .await;
+    assert_eq!(status_value(&entry, ATTR_SCIM_TARGET_LAST_SUCCESS), None);
+
+    // The target comes up, and nothing else changes: the retry finds it.
+    let provider: Shared = Arc::default();
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .await
+        .expect("Failed to bind the mock provider");
+    serve_provider(provider.clone(), listener);
+    eventually(&provider, "alice is created", |p| {
+        p.user_by_external_id(&alice)
+            .is_some_and(|user| user.active)
+    })
+    .await;
+    status_eventually(&admin, "the error is cleared", up_to_date).await;
 }
