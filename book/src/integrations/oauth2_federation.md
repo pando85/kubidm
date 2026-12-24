@@ -135,6 +135,96 @@ administrator account.
 - **The IdP is trusted for the linked accounts.** Anyone who can obtain an access token (or an `id_token` for this
   client) for a linked subject from the IdP can log in as the linked account.
 
+## Managing federations
+
+Federations are managed by members of `idm_oauth2_client_admins` (`admin` is one). The issuer and endpoints of an IdP
+are listed in its discovery document, at `<issuer>/.well-known/openid-configuration`. Kubidm does not read it, so copy
+`issuer`, `authorization_endpoint`, `token_endpoint` and `jwks_uri` from it.
+
+The redirect URL to register at the IdP is `https://<your kubidm origin>/ui/login/oauth2_landing`.
+
+Create a federation that verifies the `id_token` (Google). The command asks for the client secret:
+
+```bash
+kubidm system federation create google --name admin \
+  --client-id "....apps.googleusercontent.com" \
+  --issuer https://accounts.google.com \
+  --authorisation-endpoint https://accounts.google.com/o/oauth2/v2/auth \
+  --token-endpoint https://oauth2.googleapis.com/token \
+  --jwks-uri https://www.googleapis.com/oauth2/v3/certs
+```
+
+Or one that uses introspection (Keycloak), with the client secret read from a file:
+
+```bash
+kubidm system federation create corporate_idp --name admin \
+  --client-id kubidm \
+  --client-secret-file /run/secrets/idp_client_secret \
+  --issuer https://idp.example.com/realms/main \
+  --authorisation-endpoint https://idp.example.com/realms/main/protocol/openid-connect/auth \
+  --token-endpoint https://idp.example.com/realms/main/protocol/openid-connect/token \
+  --token-introspect-endpoint https://idp.example.com/realms/main/protocol/openid-connect/token/introspect \
+  --scope openid
+```
+
+The client secret can't be given as an argument, so it stays out of your shell history. The command asks for it, or
+reads it from `--client-secret-file`. It can be replaced, but not read back: it is never part of a response, whatever
+the access control profiles allow, and can't be used in a search filter. Keep your own copy if you need one, or create a
+new secret at the IdP.
+
+List, read, change and delete federations:
+
+```bash
+kubidm system federation list --name admin
+kubidm system federation get google --name admin
+kubidm system federation set google scope openid email --name admin
+kubidm system federation set google description "Staff accounts" --name admin
+kubidm system federation set-client-secret google --name admin
+kubidm system federation delete google --name admin
+```
+
+`set` replaces every value of one setting: `client-id`, `issuer`, `authorisation-endpoint`, `token-endpoint`,
+`jwks-uri`, `token-introspect-endpoint`, `scope` or `description`. With no value it clears the setting. A change that
+would leave the federation invalid is refused, so to move from introspection to the `id_token`, set `jwks-uri` first and
+then clear `token-introspect-endpoint`.
+
+`delete` asks for confirmation. A federation can't be deleted while accounts are linked to it: unlink them first.
+
+## Linking an account
+
+Members of `idm_oauth2_account_admins` (`idm_admin` is one) link persons:
+
+```bash
+kubidm person federation link alice google --name idm_admin \
+  --subject 114823000000000000000 \
+  --login-name alice@example.com
+kubidm person federation show alice --name idm_admin
+kubidm person federation unlink alice --name idm_admin
+```
+
+- `--subject` is the user's subject at the IdP (`sub` of the id_token or introspection).
+- `--login-name` is the user's login name at the IdP. It is sent to the IdP as `login_hint`.
+
+An existing link is never replaced. To change the federation or the subject, unlink first. `--subject` and
+`--login-name` are kept as typed, and may not start or end with whitespace or contain control characters.
+
+`unlink` asks for confirmation, and also ends the sessions that were started through the link. It knows the link it
+showed by its credential ID (`oauth2_account_credential_uuid`), which `link` makes new each time: if the person was
+unlinked, or linked again, in the meantime, nothing is changed and the command fails. A raw modify that changes the
+federation or the subject but keeps the credential ID is not noticed.
+
+`delete` and `unlink` need a terminal for the confirmation. Without one they change nothing and fail.
+
+Reading federations needs `idm_oauth2_client_admins`. `link` refuses a name that is not one of the federations you can
+read. If you only link accounts, you can read none: `link` warns that it could not check the name, and the server
+resolves it. A name that does not exist is refused, but check it with a federation administrator: a link to another kind
+of entry can't be used to sign in.
+
+The link is required with both verifiers: Kubidm never links an account from the claims of an `id_token` (for example
+its `email`). A valid `id_token` for a subject that is not the one linked to the account logging in is denied.
+
+High privilege accounts can't be linked, see [High privilege accounts](#high-privilege-accounts).
+
 ## Attributes
 
 | Attribute                          | Required | Meaning                                          |
@@ -152,12 +242,6 @@ administrator account.
 | `description`                      | no       | Free text                                        |
 
 (1) At least one of `oauth2_jwks_uri` and `oauth2_token_introspect_endpoint` is required. See [The model](#the-model).
-
-The client secret can be set and replaced, but not read back: it is never part of a response, whatever the access
-control profiles allow, and can't be used in a search filter. Keep your own copy if you need one, or create a new secret
-at the IdP.
-
-The redirect URL to register at the IdP is `https://<your kubidm origin>/ui/login/oauth2_landing`.
 
 ### Reserved attributes
 
@@ -181,22 +265,6 @@ These are reserved too, but setting them to a value that would enable an unimple
 | `oauth2_auto_discovery`        | unset, `false`  | `true` (the discovery document is never fetched) |
 | `oauth2_idp_initiated_enabled` | unset, `false`  | `true` (every login starts at Kubidm)            |
 
-## Linking an account
-
-A member of `idm_oauth2_account_admins` links a person by adding the `oauth2_account` class and these attributes:
-
-| Attribute                        | Value                                                                  |
-| -------------------------------- | ---------------------------------------------------------------------- |
-| `oauth2_account_provider`        | The federation                                                         |
-| `oauth2_account_unique_user_id`  | The user's login name at the IdP (sent as `login_hint`)                |
-| `oauth2_account_unique_user_sub` | The user's subject at the IdP (`sub` of the id_token or introspection) |
-| `oauth2_account_credential_uuid` | A new random UUID                                                      |
-
-The link is required with both verifiers: Kubidm never links an account from the claims of an `id_token` (for example
-its `email`). A valid `id_token` for a subject that is not the one linked to the account logging in is denied.
-
-High privilege accounts can't be linked, see [High privilege accounts](#high-privilege-accounts).
-
 ## API
 
 Federations are managed under `/v1/federation/oauth2`:
@@ -211,43 +279,9 @@ Federations are managed under `/v1/federation/oauth2`:
 
 `/v1/oauth2/{name}` always refers to an OAuth2 resource server, including one named `federation`.
 
-For example, to create a federation that verifies the `id_token` (Google):
-
-```bash
-curl -X POST "https://idm.example.com/v1/federation/oauth2" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"attrs": {
-    "name": ["google"],
-    "oauth2_client_id": ["....apps.googleusercontent.com"],
-    "oauth2_client_secret": ["..."],
-    "oauth2_issuer": ["https://accounts.google.com"],
-    "oauth2_authorisation_endpoint": ["https://accounts.google.com/o/oauth2/v2/auth"],
-    "oauth2_token_endpoint": ["https://oauth2.googleapis.com/token"],
-    "oauth2_jwks_uri": ["https://www.googleapis.com/oauth2/v3/certs"]
-  }}'
-```
-
-The issuer and endpoints of an IdP are listed in its discovery document, at `<issuer>/.well-known/openid-configuration`.
-Kubidm does not read it, so copy `issuer`, `authorization_endpoint`, `token_endpoint` and `jwks_uri` from it.
-
-Or to create a federation that uses introspection (Keycloak):
-
-```bash
-curl -X POST "https://idm.example.com/v1/federation/oauth2" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"attrs": {
-    "name": ["corporate_idp"],
-    "oauth2_client_id": ["kubidm"],
-    "oauth2_client_secret": ["..."],
-    "oauth2_issuer": ["https://idp.example.com/realms/main"],
-    "oauth2_authorisation_endpoint": ["https://idp.example.com/realms/main/protocol/openid-connect/auth"],
-    "oauth2_token_endpoint": ["https://idp.example.com/realms/main/protocol/openid-connect/token"],
-    "oauth2_token_introspect_endpoint": ["https://idp.example.com/realms/main/protocol/openid-connect/token/introspect"],
-    "oauth2_request_scopes": ["openid"]
-  }}'
-```
+The link of a person is a set of attributes of the person entry (`oauth2_account_provider`,
+`oauth2_account_unique_user_id`, `oauth2_account_unique_user_sub`, `oauth2_account_credential_uuid` and the
+`oauth2_account` class), so it has no route of its own.
 
 ## IdP compatibility
 

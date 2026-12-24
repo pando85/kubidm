@@ -61,6 +61,7 @@ mod approval;
 mod delegation;
 mod domain;
 mod feature;
+mod federation;
 mod group;
 mod message;
 mod oauth;
@@ -72,6 +73,8 @@ mod service_account;
 mod sign_in_policy;
 mod sync_account;
 mod system;
+
+pub use federation::Oauth2Federation;
 
 const EXPECT_VERSION: &str = env!("CARGO_PKG_VERSION");
 

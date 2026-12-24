@@ -230,10 +230,12 @@ The guard is `scripts/kubidm-extension-level.json`, compared with the code by `t
   `kubidmd configtest` on every rendered `server.toml`); non-required `helm-kind` job in
   `.github/workflows/helm-kind.yml`
 - **Docs**: mdBook deployed to GitHub Pages at https://pando85.github.io/kubidm/ (book under `/master/`)
-- **Docs-only pull requests** skip the Rust tests, image builds, compatibility and drop-in tests, Windows and browser
-  jobs; the required checks still report. Docs are what `scripts/ci-docs-only.py` lists: `book/` and a few root `*.md`.
-  Anything else, and every push, tag, merge group and manual run, runs everything. Never make a required check job
-  depend on the `changes` job: a skipped job counts as passed
+- **Triggers**: `push` starts checks only for `master` and release tags. Other branches are checked through their pull
+  request, so a branch without one gets no checks
+- **Docs-only pull requests** skip clippy, the Rust tests, image builds, compatibility and drop-in tests, Windows and
+  browser jobs; the required checks still report. Docs are what `scripts/ci-docs-only.py` lists: `book/` and a few root
+  `*.md`. Anything else, and every push, tag, merge group and manual run, runs everything. Never make a required check
+  job depend on the `changes` job: a skipped job counts as passed
 
 Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python_tests`, `cargo-deny`, `helm-lint`,
 `Build kubidmd Docker image`, `Build kubidm Docker image`, `Build radius Docker image`, `compatibility-required`
