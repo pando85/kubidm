@@ -467,7 +467,16 @@ impl QueryServerReadTransaction<'_> {
 
         // Finally, populate the ranges with anchors from the RUV
         let supplier_ruv = self.get_be_txn().get_ruv();
-        let ranges = supplier_ruv.get_anchored_ranges(ranges)?;
+        let mut ranges = supplier_ruv.get_anchored_ranges(ranges)?;
+
+        // Kubidm: the content that we send can miss changes of servers that we have trimmed. The
+        // refreshed server has to know them like we do. Without any real range the consumer must
+        // refuse the refresh, so don't add them then.
+        if !ranges.is_empty() {
+            for (s_uuid, range) in supplier_ruv.expired_ruv_range(&trim_cid) {
+                ranges.entry(s_uuid).or_insert(range);
+            }
+        }
 
         Ok(ReplRefreshContext::V1 {
             domain_version,

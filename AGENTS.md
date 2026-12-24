@@ -297,13 +297,18 @@ refuses the result, or starts on it and reads it when the extension level is the
 - Admin-merging without `--match-head-commit` (see [Merge policy](#merge-policy))
 - Adding trimmed change IDs of a stored entry to the RUV, or storing replicated entries before the supplier's anchors
   are in the RUV (#767): a server that was away for over 7 days keeps deleted accounts and revoked sessions, and can
-  bring them back elsewhere. An upstream sync can revert this in `repl/ruv.rs` or `repl/consumer.rs` without a conflict.
-  See
+  bring them back elsewhere. The same goes for forgetting the last change ID of a server that a purge trimmed (`expired`
+  in the RUV). An upstream sync can revert this in `repl/ruv.rs` or `repl/consumer.rs` without a conflict. See
   [Trimmed Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#trimmed-change-identifiers)
 - Letting a replication merge that adds content keep a change ID that another replica has already seen: it silently
   loses logouts and key revocations (#708). An upstream sync can revert this in `entry.rs`, `repl/consumer.rs` or
   `valueset/session.rs` without a conflict. See
   [Merged Attributes and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#merged-attributes-and-change-identifiers)
+- Letting a tombstone or a live entry win by another rule than `is_purged_at` in `merge_state`, dropping the check for
+  missing entries in `consumer_apply_changes_v1`, or letting it start an automatic refresh (#766): deleted accounts come
+  back, revocations are lost, or a server can't start again. An upstream sync can revert this in `entry.rs` or
+  `repl/consumer.rs` without a conflict. See
+  [An Entry Is Created Again](book/src/developers/designs/replication_design_and_notes.md#an-entry-is-created-again)
 
 ## Environment Variables
 
