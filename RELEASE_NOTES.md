@@ -83,7 +83,8 @@ candidate, read its steps as well.
 - **Servers that already differ need a refresh by hand.** The upgrade does not repair them. If a server was ever away
   for more than 7 days, or could not pull from another one for that long, and was not refreshed after that, follow
   [a node was away for more than 7 days]. It also says which server to refresh.
-- **Alert on two new log lines.** `/readyz` can stay 200 with both, and `automatic_refresh` does not repair them:
+- **Alert on two new log lines.** `/readyz` can stay 200 with both. Each means that one of two servers must be
+  refreshed by hand, and the runbook says which. For the second one, do it within 7 days:
   - `this server has missed changes of another server for too long`
   - `the supplier sent a change of an entry that this server does not have`
 
