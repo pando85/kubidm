@@ -30,12 +30,11 @@ use kubidm_proto::scim_v1::provisioning::{
     ScimPatchRequest, ScimUserResource,
 };
 use kubidm_proto::v1::Entry;
+use kubidmd_core::config::{AuditConfig, AuditJsonConfig, Configuration};
 use kubidmd_testkit::{
-    allocate_port, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD,
+    allocate_port, setup_async_test, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD,
     IDM_ADMIN_TEST_USER,
 };
-use sketching::tracing_forest::ForestLayer;
-use sketching::tracing_subscriber::{self, prelude::*};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::time::Instant;
@@ -554,43 +553,18 @@ async fn add_members(rsclient: &KubidmClient, group: &str, members: &[&str]) {
         .expect("Failed to add members");
 }
 
-/// The log of this thread, which runs the server and the provisioning engine.
-#[derive(Clone, Default)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
-
-impl Logs {
-    /// Capture every level until the guard is dropped.
-    fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
-        let logs = Self::default();
-        let writer = logs.clone();
-        // The server reads the id of the current span, which needs the forest layer.
-        let subscriber = tracing_subscriber::Registry::default()
-            .with(ForestLayer::sink())
-            .with(
-                tracing_subscriber::fmt::layer()
-                    .with_ansi(false)
-                    .with_writer(move || writer.clone()),
-            );
-        (logs, tracing::subscriber::set_default(subscriber))
-    }
-
-    fn text(&self) -> String {
-        let bytes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        String::from_utf8_lossy(&bytes).into_owned()
-    }
-}
-
-impl std::io::Write for Logs {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+/// Wait until the audit file has a line that holds `text`, returning the whole file.
+async fn audit_eventually(path: &std::path::Path, text: &str) -> String {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let raw = std::fs::read_to_string(path).unwrap_or_default();
+        if raw.lines().any(|line| line.contains(text)) {
+            return raw;
+        }
+        if Instant::now() > deadline {
+            panic!("Timed out waiting for {text} in the audit file: {raw}");
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
 
@@ -1088,8 +1062,25 @@ async fn test_scim_provisioning_retries_a_failing_target(rsclient: &KubidmClient
     }
 }
 
-#[kubidmd_testkit::test(scim_provisioning_node = true)]
-async fn test_scim_provisioning_rejected_token(rsclient: &KubidmClient) {
+#[tokio::test]
+async fn test_scim_provisioning_rejected_token() {
+    // The test macro has no audit settings: the server is started here.
+    let workdir = tempfile::tempdir().expect("Failed to create a directory");
+    let audit_path = workdir.path().join("audit.jsonl");
+    let config = Configuration {
+        scim_provisioning_node: true,
+        audit: AuditConfig {
+            json: Some(AuditJsonConfig {
+                path: Some(audit_path.clone()),
+                ..AuditJsonConfig::default()
+            }),
+            ..AuditConfig::default()
+        },
+        ..Configuration::new_for_test()
+    };
+    let mut test_env = setup_async_test(config).await;
+    let rsclient = &test_env.rsclient;
+
     let provider: Shared = Arc::default();
     let url = start_provider(provider.clone()).await;
     let admin = admin_session(rsclient).await;
@@ -1099,9 +1090,8 @@ async fn test_scim_provisioning_rejected_token(rsclient: &KubidmClient) {
     new_group(rsclient, SCOPE).await;
     add_members(rsclient, SCOPE, &["denied_alice"]).await;
     create_target(&admin, &url, REJECTED_TOKEN).await;
-
-    let (logs, _guard) = Logs::capture();
     set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
+
     let entry = status_eventually(&admin, "the rejection is recorded", |entry| {
         status_value(entry, ATTR_SCIM_TARGET_LAST_ERROR) == Some("HTTP 401: bad token")
     })
@@ -1125,14 +1115,14 @@ async fn test_scim_provisioning_rejected_token(rsclient: &KubidmClient) {
     .await;
     status_eventually(&admin, "the error is cleared", up_to_date).await;
 
-    let logs = logs.text();
-    // The capture sees what the engine logs.
-    assert!(logs.contains("Outbound SCIM provisioning failed"));
-    assert!(logs.contains("HTTP 401: bad token"));
+    // The audit log records the failed pass with its error, and no token.
+    let audit = audit_eventually(&audit_path, r#""reason":"HTTP 401: bad token""#).await;
     for token in [REJECTED_TOKEN, TOKEN] {
-        let line = logs.lines().find(|line| line.contains(token));
-        assert_eq!(line, None, "a bearer token was logged");
+        let line = audit.lines().find(|line| line.contains(token));
+        assert_eq!(line, None, "a bearer token is in the audit log");
     }
+
+    test_env.core_handle.shutdown().await;
 }
 
 #[kubidmd_testkit::test(scim_provisioning_node = true)]
