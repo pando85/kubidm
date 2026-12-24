@@ -1350,6 +1350,10 @@ pub async fn create_server_core(
         _ => None,
     };
 
+    if let Some(db_path) = config.db_path.as_ref() {
+        backup::replace::warn_about_unfinished(db_path);
+    }
+
     // Setup the be for the qs.
     let be = match setup_backend_inner(&config, &schema, false, backend_wal_config) {
         Ok(be) => be,

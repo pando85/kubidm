@@ -28,7 +28,7 @@ use super::store::{PitrStore, SegmentKeys};
 use super::{blocking, PitrError, PitrLocation, PitrSettings};
 use crate::backup::cli::RestoreStatus;
 use crate::backup::encryption::{is_encrypted_artifact, read_encryption_header, MAX_HEADER_LEN};
-use crate::backup::restore::RestoreError;
+use crate::backup::restore::{RestoreError, RestoreOutcome};
 use crate::backup::BackupOpenError;
 use crate::config::Configuration;
 
@@ -1136,7 +1136,7 @@ pub async fn pitr_recover_server_core(
         after_ts: recovered_ts,
         server_uuid: committed.outcome.server_uuid,
         reason: "recover",
-        now: duration_from_epoch_now(),
+        now: committed.outcome.committed_at,
     };
     let archive = match record_abandoned_history(&opened, &restored, trust_manifest).await {
         Ok(AbandonedHistory::Recorded | AbandonedHistory::NotConfigured) => RestoreStatus::Complete,
@@ -1329,6 +1329,7 @@ pub(super) struct RestoredDatabase<'a> {
     pub server_uuid: Uuid,
     /// The command, for display.
     pub reason: &'a str,
+    /// When the restored content was committed, which ends the abandoned history.
     pub now: Duration,
 }
 
@@ -1485,19 +1486,18 @@ pub(super) async fn record_timeline_break(
 /// After `kubidmd database restore` or `restore-s3`: when WAL archiving is configured,
 /// record that the history after the watermark of the restored backup was abandoned.
 /// Without WAL archiving this does nothing.
-pub async fn note_restore(
+pub(crate) async fn note_restore(
     config: &Configuration,
-    watermark: Duration,
-    server_uuid: Uuid,
+    outcome: &RestoreOutcome,
 ) -> Result<AbandonedHistory, PitrError> {
     let Some(settings) = PitrSettings::from_config(config)? else {
         return Ok(AbandonedHistory::NotConfigured);
     };
     let restored = RestoredDatabase {
-        after_ts: watermark,
-        server_uuid,
+        after_ts: outcome.watermark,
+        server_uuid: outcome.server_uuid,
         reason: "restore",
-        now: duration_from_epoch_now(),
+        now: outcome.committed_at,
     };
     record_timeline_break(&settings, &restored).await
 }

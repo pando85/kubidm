@@ -125,6 +125,6 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 ^proto/src/scim_v1/synch\.rs$	kanidm-(ipa|ldap)-sync
 ^book/src/developers/designs/outbound_scim\.md$	[Kk]anidm
 # A migration from Kanidm keeps this database file name, and going back names it.
-^book/src/runbooks/upgrade_kubidm\.md$	/data/kanidm\.db
+^book/src/runbooks/(upgrade_kubidm|restore_and_pitr)\.md$	(/data/)?kanidm\.db
 # Renovate tracks the upstream images that the drop-in tests start from.
 ^renovate\.json5$	io/kanidm/|kanidm-test-images
