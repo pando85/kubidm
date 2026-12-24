@@ -853,12 +853,20 @@ fn check_authorise(
     request.log_result(enforced.outcome);
 
     // A session is recorded a moment after the sign-in, and until then it has no known strength.
-    // Someone who just used a passkey must not be told to use one.
-    let session_pending = ident.get_session().is_none() && ident.last_verified_at().is_some();
-    let cause = enforced.cause.map(|cause| match cause {
-        SignInCause::Credential(_) if session_pending => SignInCause::SessionPending,
-        cause => cause,
-    });
+    // Someone who just used a passkey must not be told to use one. A client certificate never has a
+    // recorded session: it uses the UUID of the certificate's entry, so there is nothing to wait
+    // for.
+    let session_pending = matches!(enforced.cause, Some(SignInCause::Credential(_)))
+        && ident.get_session().is_none()
+        && ident.last_verified_at().is_some()
+        && !qs
+            .internal_exists_uuid(ident.get_session_id())
+            .unwrap_or(true);
+    let cause = if session_pending {
+        Some(SignInCause::SessionPending)
+    } else {
+        enforced.cause
+    };
 
     let display_name = || {
         client

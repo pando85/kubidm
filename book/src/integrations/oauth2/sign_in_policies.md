@@ -39,7 +39,8 @@ Every policy that applies to the client and the person must pass, so the stricte
 policy wins over everything else.
 
 - **Credential too weak**: the person is asked to sign in again. The page says that the app needs a stronger sign-in,
-  and if it has to be a passkey, the button leads straight to it.
+  and if it has to be a passkey, the button leads straight to it. Someone without a passkey can sign in as usual there,
+  and is then told how to add one.
 - **Authentication too old**: the person is asked to re-authenticate.
 - **Wrong network or time**: the sign-in is denied.
 

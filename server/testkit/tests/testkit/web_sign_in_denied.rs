@@ -169,6 +169,8 @@ async fn open(browser: &Browser, path: &str) -> Page {
         if !page.has("We are still finishing your sign-in</h1>") {
             break;
         }
+        assert!(page.has("Try again</a>"));
+        assert!(!page.has("give support this ID"));
         tokio::time::sleep(Duration::from_millis(200)).await;
         page = browser.get(&again(&page)).await;
     }
@@ -296,6 +298,7 @@ async fn test_web_sign_in_with_a_passkey_for_a_policy(rsclient: &KubidmClient) {
     assert!(page.has(ASKS_FOR_PASSKEY), "{}", page.html);
     assert!(page.has(&format!(r#"value="{USER}""#)));
     assert!(page.has(PASSKEY_BUTTON));
+    assert!(page.has("No passkey yet?"));
     let page = browser
         .post(
             "/ui/login/begin",

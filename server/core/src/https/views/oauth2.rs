@@ -4,7 +4,7 @@ use super::{
     constants::Urls,
     cookies,
     login::{LoginDisplayCtx, Oauth2Ctx},
-    signin_policy::{stronger_sign_in, SignInDeniedView},
+    signin_policy::{cause_to_show, stronger_sign_in, SignInDeniedView},
     UnrecoverableErrorView,
 };
 use crate::https::{
@@ -149,8 +149,7 @@ async fn oauth2_auth_req(
             kopid.eventid,
         )
         .await;
-    let denied = matches!(res, Err(Oauth2Error::AccessDenied));
-    if let Some(cause) = cause.filter(|c| denied || *c == SignInCause::SessionPending) {
+    if let Some(cause) = cause_to_show(&res, cause) {
         let view = SignInDeniedView::new(domain_info, kopid.eventid, cause, &auth_req);
         return (jar, view).into_response();
     }

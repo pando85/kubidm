@@ -63,6 +63,38 @@ fn every_cause_has_a_page_of_its_own() {
     }
 }
 
+/// A session that is not recorded yet gets its page whether or not the request follows a sign-in.
+#[test]
+fn which_causes_take_the_place_of_the_app() {
+    let sign_in_again = || {
+        Ok(AuthoriseResponse::AuthenticationRequired {
+            client_name: "Team Wiki".to_string(),
+            login_hint: None,
+        })
+    };
+    let pending = Some(SignInCause::SessionPending);
+    assert_eq!(cause_to_show(&sign_in_again(), pending), pending);
+    assert_eq!(
+        cause_to_show(&Err(Oauth2Error::AccessDenied), pending),
+        pending
+    );
+    for cause in CAUSES {
+        let shown = cause_to_show(&Err(Oauth2Error::AccessDenied), Some(cause));
+        assert_eq!(shown, Some(cause));
+    }
+    let passkey = Some(SignInCause::Credential(CredentialType::Passkey));
+    assert_eq!(cause_to_show(&sign_in_again(), passkey), None);
+    assert_eq!(cause_to_show(&Err(Oauth2Error::AccessDenied), None), None);
+
+    // Nothing is wrong, so there is nothing to tell the support.
+    let html = page(SignInCause::SessionPending);
+    assert!(html.contains("We are still finishing your sign-in</h1>"));
+    assert!(html.contains("Try again</a>"));
+    assert!(!html.contains("give support this ID"));
+    let passkey = page(SignInCause::Credential(CredentialType::Passkey));
+    assert!(passkey.contains("give support this ID"));
+}
+
 #[test]
 fn asking_again_is_offered_unless_it_can_not_help() {
     for cause in CAUSES {
@@ -128,11 +160,23 @@ fn the_sign_in_page_says_what_is_needed() {
     assert!(passkey.contains(button));
     assert!(passkey.contains("Sign in with a passkey</button>"));
     assert!(!passkey.contains("Continue</button>"));
+    // The way without a passkey sends no method.
+    let without = r#"<button type="submit" class="btn btn-secondary w-100">"#;
+    assert!(passkey.contains("No passkey yet?"));
+    assert!(passkey.contains(without));
+
+    // Adding any passkey would not help here.
+    let approved = html(Some(LoginError::TooWeak(CredentialType::AttestedPasskey)));
+    assert!(approved.contains(button));
+    assert!(approved.contains("Ask your administrator"));
+    assert!(!approved.contains("No passkey yet?"));
+    assert!(!approved.contains(without));
 
     // More than one method is strong enough.
     let stronger = html(Some(LoginError::TooWeak(CredentialType::Mfa)));
     assert!(stronger.contains("this app needs a stronger sign-in."));
     assert!(!stronger.contains(button));
+    assert!(!stronger.contains("No passkey yet?"));
     assert!(stronger.contains("Continue</button>"));
 
     let usual = html(None);

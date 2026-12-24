@@ -55,8 +55,9 @@ test("An app that needs a passkey", async ({ page, request }) => {
     await expect(page.locator("#username")).toHaveValue("petra.novak");
     await picture(page, "sign-in-passkey-needed");
 
-    // This account has no passkey, so it is asked for what it has, and then told what is missing.
-    await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+    // Without a passkey they sign in as usual, and are then told what is missing.
+    await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+    await page.getByRole("button", { name: "I don't have a passkey yet" }).click();
     await confirm(page, PASSWORD, secret);
     await expect(heading(page)).toHaveText(/This app needs a passkey|We are still finishing your sign-in/);
 });

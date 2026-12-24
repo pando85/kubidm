@@ -2,6 +2,11 @@
 
 use std::net::IpAddr;
 
+use crypto_glue::{
+    traits::DecodePem,
+    x509::{x509_digest_public_key_sha256, Certificate},
+};
+
 use super::idm_tests::{request, session, setup_client_of_class, TEST_CURRENT_TIME};
 use super::{ExplainedAuthorisation, SignInCause, SignInPolicy, SignInPolicyReason};
 use crate::idm::accountpolicy::ResolvedAccountPolicy;
@@ -271,7 +276,73 @@ async fn test_sign_in_cause_of_a_session_not_recorded_yet(
         .expect("identity");
     drop(idms_prox_write);
 
-    // It is still stopped, as its strength is not known.
+    // It is still stopped, as its strength is not known. This is so for a request that does not
+    // follow a sign-in as well.
+    let explained = explain(idms, Some(&person), None, None, false).await;
+    assert!(matches!(
+        explained.answer,
+        Ok(AuthoriseResponse::AuthenticationRequired { .. })
+    ));
+    assert_eq!(explained.cause, Some(SignInCause::SessionPending));
     let explained = explain(idms, Some(&person), None, None, true).await;
     assert_denied(&explained, Some(SignInCause::SessionPending));
+}
+
+/// A client certificate has no session to wait for, now or later.
+#[idm_test]
+async fn test_sign_in_cause_of_a_client_certificate(
+    idms: &IdmServer,
+    _idms_delayed: &mut IdmServerDelayed,
+) {
+    let client = setup_client_of_class(idms, NOW, EntryClass::OAuth2ResourceServerBasic).await;
+    let certificate = Certificate::from_pem(TEST_X509_CERT_DATA).expect("certificate");
+    let public_key_s256 = x509_digest_public_key_sha256(&certificate).expect("public key");
+
+    let mut idms_prox_write = idms.proxy_write(NOW).await.expect("write txn");
+    idms_prox_write
+        .qs_write
+        .internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::ClientCertificate.to_value()),
+            (Attribute::Refers, Value::Refer(UUID_TESTPERSON_1)),
+            (
+                Attribute::Certificate,
+                Value::Certificate(Box::new(certificate.clone()))
+            )
+        )])
+        .expect("create");
+    idms_prox_write.commit().expect("commit");
+
+    let client_auth_info = ClientAuthInfo::from(ClientCertInfo {
+        public_key_s256,
+        certificate,
+    });
+    let mut idms_prox_read = idms.proxy_read().await.expect("read txn");
+    let person = idms_prox_read
+        .validate_client_auth_info_to_ident(client_auth_info, NOW)
+        .expect("identity");
+    drop(idms_prox_read);
+
+    // The same decision and cause for a policy and for what the client asks for.
+    let passkey = Some(SignInCause::Credential(CredentialType::Passkey));
+    let acr_values = Some("urn:kubidm:acr:passkey");
+    let explained = explain(idms, Some(&person), acr_values, None, true).await;
+    assert_denied(&explained, passkey);
+
+    create_policy(
+        idms,
+        client,
+        "strong",
+        Attribute::SignInPolicyCredentialTypeMinimum,
+        CredentialType::Passkey.into(),
+    )
+    .await;
+    let explained = explain(idms, Some(&person), None, None, false).await;
+    assert!(matches!(
+        explained.answer,
+        Ok(AuthoriseResponse::AuthenticationRequired { .. })
+    ));
+    assert_eq!(explained.cause, passkey);
+    let explained = explain(idms, Some(&person), None, None, true).await;
+    assert_denied(&explained, passkey);
 }

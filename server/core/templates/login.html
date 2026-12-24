@@ -4,7 +4,12 @@
 (% if let Some(error) = self.notice() %)
 <div class="k-note wait" role="alert">
 	(% include "kit/icons/clock.html" %)
-	<div class="k-min0"><p>(( error ))</p></div>
+	<div class="k-min0">
+		<p>(( error ))</p>
+		(% if let Some(help) = self.without_passkey() %)
+		<p>(( help ))</p>
+		(% endif %)
+	</div>
 </div>
 (% endif %)
 (% if let Some(notice) = &crate::https::branding::site().login_notice %)
@@ -51,6 +56,9 @@
 	</div>
 	(% if self.needs_passkey() %)
 	<button type="submit" name="mech" value="passkey" class="btn btn-primary">(% include "kit/icons/passkey.html" %)Sign in with a passkey</button>
+	(% if self.can_add_passkey() %)
+	<button type="submit" class="btn btn-secondary w-100">I don't have a passkey yet</button>
+	(% endif %)
 	(% else %)
 	<button type="submit" class="btn btn-primary">Continue</button>
 	(% endif %)

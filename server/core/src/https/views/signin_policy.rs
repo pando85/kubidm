@@ -19,7 +19,7 @@ use kubidmd_lib::{
     idm::{
         authentication::{AuthState, AuthStep},
         event::AuthResult,
-        oauth2::AuthorisationRequest,
+        oauth2::{AuthorisationRequest, AuthoriseResponse, Oauth2Error},
         signin_policy::SignInCause,
     },
     prelude::*,
@@ -114,6 +114,17 @@ fn words(cause: SignInCause) -> Words {
             again: Some("Sign in again"),
         },
     }
+}
+
+/// The cause that takes the place of the application: the person is denied, or has to wait a moment
+/// before the server can tell whether they have to sign in again. In the other cases they are sent
+/// to sign in.
+pub(super) fn cause_to_show(
+    answer: &Result<AuthoriseResponse, Oauth2Error>,
+    cause: Option<SignInCause>,
+) -> Option<SignInCause> {
+    let denied = matches!(answer, Err(Oauth2Error::AccessDenied));
+    cause.filter(|cause| denied || *cause == SignInCause::SessionPending)
 }
 
 /// What to sign in with.
@@ -234,6 +245,28 @@ impl LoginView {
             Some(LoginError::TooWeak(
                 CredentialType::Passkey | CredentialType::AttestedPasskey
             ))
+        )
+    }
+
+    /// Shown to everybody, because nobody has signed in on this page yet: it must not tell whether
+    /// the account has a passkey.
+    pub(super) fn without_passkey(&self) -> Option<&'static str> {
+        match self.display_ctx.error {
+            Some(LoginError::TooWeak(CredentialType::Passkey)) => Some(
+                "No passkey yet? Sign in the way you usually do. After that we show you how to add one.",
+            ),
+            Some(LoginError::TooWeak(CredentialType::AttestedPasskey)) => {
+                Some("You don't have one? Ask your administrator how to get it.")
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether signing in without a passkey leads to a page that helps to add one.
+    pub(super) fn can_add_passkey(&self) -> bool {
+        matches!(
+            self.display_ctx.error,
+            Some(LoginError::TooWeak(CredentialType::Passkey))
         )
     }
 }
