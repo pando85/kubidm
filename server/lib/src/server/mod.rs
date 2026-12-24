@@ -3868,6 +3868,78 @@ mod tests {
         assert!(server_txn.name_to_uuid("name_second").is_err());
     }
 
+    /// Kubidm: the same for the external id of a synchronised entry.
+    #[qs_test]
+    async fn test_external_id_to_uuid_after_change_and_delete(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let t_uuid = Uuid::new_v4();
+        let mut server_txn = server.write(ct).await.unwrap();
+        server_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::ExtensibleObject.to_value()),
+                (Attribute::Uuid, Value::Uuid(t_uuid)),
+                (Attribute::SyncExternalId, Value::new_iutf8("uid=first"))
+            )])
+            .expect("create");
+        server_txn.commit().expect("commit");
+
+        let mut server_txn = server.write(ct).await.unwrap();
+        server_txn
+            .internal_modify_uuid(
+                t_uuid,
+                &ModifyList::new_purge_and_set(
+                    Attribute::SyncExternalId,
+                    Value::new_iutf8("uid=second"),
+                ),
+            )
+            .expect("change");
+        assert_eq!(server_txn.sync_external_id_to_uuid("uid=first"), Ok(None));
+        assert_eq!(
+            server_txn.sync_external_id_to_uuid("uid=second"),
+            Ok(Some(t_uuid))
+        );
+        server_txn.commit().expect("commit");
+
+        let mut server_txn = server.write(ct).await.unwrap();
+        assert_eq!(server_txn.sync_external_id_to_uuid("uid=first"), Ok(None));
+        server_txn.internal_delete_uuid(t_uuid).expect("delete");
+        assert_eq!(server_txn.sync_external_id_to_uuid("uid=second"), Ok(None));
+        server_txn.commit().expect("commit");
+
+        let mut server_txn = server.write(ct).await.unwrap();
+        assert_eq!(server_txn.sync_external_id_to_uuid("uid=second"), Ok(None));
+    }
+
+    /// Kubidm: a deleted entry has no spn and no rdn in the same transaction, and looking them up
+    /// there doesn't bring them back.
+    #[qs_test]
+    async fn test_uuid_to_spn_and_rdn_after_delete(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let t_uuid = Uuid::new_v4();
+        let no_rdn = format!("uuid={}", t_uuid.as_hyphenated());
+        let mut server_txn = server.write(ct).await.unwrap();
+        server_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Name, Value::new_iname("deleted_group")),
+                (Attribute::Uuid, Value::Uuid(t_uuid))
+            )])
+            .expect("create");
+        server_txn.commit().expect("commit");
+
+        let mut server_txn = server.write(ct).await.unwrap();
+        server_txn.internal_delete_uuid(t_uuid).expect("delete");
+        assert_eq!(server_txn.uuid_to_spn(t_uuid), Ok(None));
+        assert_eq!(server_txn.uuid_to_rdn(t_uuid), Ok(no_rdn.clone()));
+        server_txn.commit().expect("commit");
+
+        let mut server_txn = server.write(ct).await.unwrap();
+        assert_eq!(server_txn.uuid_to_spn(t_uuid), Ok(None));
+        assert_eq!(server_txn.uuid_to_rdn(t_uuid), Ok(no_rdn));
+    }
+
     #[qs_test]
     async fn test_external_id_to_uuid(server: &QueryServer) {
         let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
