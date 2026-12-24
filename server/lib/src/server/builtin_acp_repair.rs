@@ -287,7 +287,7 @@ pub(crate) mod tests {
     }
 
     /// Every UUID constant, by the form of its value. The snapshot names them, as CI refuses
-    /// fork UUIDs written out outside their constants (`scripts/check-kanidm-uuids.py`).
+    /// fork UUIDs written out outside their constants (the UUID parity guard).
     fn uuid_names() -> BTreeMap<String, String> {
         include_str!("../constants/uuids.rs")
             .split(';')
