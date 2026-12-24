@@ -4854,7 +4854,6 @@ dependencies = [
  "tokio-util",
  "toml",
  "tracing",
- "tracing-subscriber",
  "url",
  "uuid",
  "webauthn-authenticator-rs",

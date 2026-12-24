@@ -34,6 +34,8 @@ use kubidmd_testkit::{
     allocate_port, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD,
     IDM_ADMIN_TEST_USER,
 };
+use sketching::tracing_forest::ForestLayer;
+use sketching::tracing_subscriber::{self, prelude::*};
 use time::OffsetDateTime;
 use tokio::net::TcpListener;
 use tokio::time::Instant;
@@ -561,11 +563,14 @@ impl Logs {
     fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
         let logs = Self::default();
         let writer = logs.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
+        // The server reads the id of the current span, which needs the forest layer.
+        let subscriber = tracing_subscriber::Registry::default()
+            .with(ForestLayer::sink())
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_writer(move || writer.clone()),
+            );
         (logs, tracing::subscriber::set_default(subscriber))
     }
 
