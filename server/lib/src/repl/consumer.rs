@@ -421,7 +421,7 @@ impl QueryServerWriteTransaction<'_> {
         }
 
         if missing_base {
-            error!("Nothing was changed, and this server takes no more changes from this supplier until one of them is refreshed by hand. If the entry was deleted, refresh the supplier. If not, refresh this server. A refresh loses all changes that only the refreshed server has, including logouts, revoked sessions and revoked keys. So first let the other servers pull from it, and check that they did. Do this within 7 days: after that `automatic_refresh` can replace the content of this server without asking, or this server goes on without the changes that it missed, and nothing reports it.");
+            error!("Nothing was changed, and this server takes no more changes from this supplier until one of them is refreshed by hand. If the entry was deleted, refresh the supplier. If not, refresh this server. A refresh loses all changes that only the refreshed server has, including logouts, revoked sessions and revoked keys. So first let the other servers pull from it, and check that they did. Do this within 7 days: after that `automatic_refresh` can replace the content of this server without asking, or this server keeps refusing this supplier with another message.");
             Err(OperationError::InvalidEntryState)
         } else {
             Ok(())
@@ -479,6 +479,10 @@ impl QueryServerWriteTransaction<'_> {
                     "Incoming RUV failed preflight checks, unable to proceed."
                 );
             })?;
+
+        // Kubidm: keep this before the first change on an upstream sync, see "Trimmed Change
+        // Identifiers" in replication_design_and_notes.md.
+        ruv.incremental_validate_expired(ctx_ranges)?;
 
         // Kubidm: keep this before the first change on an upstream sync, see "An Entry Is Created
         // Again" in replication_design_and_notes.md.
@@ -735,7 +739,7 @@ impl QueryServerWriteTransaction<'_> {
         // are only added to change ids that the RUV has. See update_entry_changestate.
         self.be_txn
             .get_ruv_write()
-            .refresh_update_ruv(ctx_ranges)
+            .refresh_restore_ruv(ctx_ranges)
             .inspect_err(|err| {
                 error!(?err, "Unable to update RUV with supplier ranges.");
             })?;
