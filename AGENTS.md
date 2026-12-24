@@ -290,6 +290,11 @@ refuses the result, or starts on it and reads it when the extension level is the
   [Release Workflow](#release-workflow))
 - Missing spell check fixes (run `make codespell`)
 - Admin-merging without `--match-head-commit` (see [Merge policy](#merge-policy))
+- Adding trimmed change IDs of a stored entry to the RUV, or storing replicated entries before the supplier's anchors
+  are in the RUV (#767): a server that was away for over 7 days keeps deleted accounts and revoked sessions, and can
+  bring them back elsewhere. An upstream sync can revert this in `repl/ruv.rs` or `repl/consumer.rs` without a conflict.
+  See
+  [Trimmed Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#trimmed-change-identifiers)
 - Letting a replication merge that adds content keep a change ID that another replica has already seen: it silently
   loses logouts and key revocations (#708). An upstream sync can revert this in `entry.rs`, `repl/consumer.rs` or
   `valueset/session.rs` without a conflict. See

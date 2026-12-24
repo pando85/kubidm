@@ -136,6 +136,28 @@ A refresh loses every change that only the refreshed node has. This includes log
 4. If a node can't pull from it, for example because it refuses changes too, look at what was changed on the node that
    you refresh. Repeat it after the refresh.
 
+## A node was away for more than 7 days
+
+Servers keep the record of a deletion for 7 days. A node that was off or cut off for longer has missed deletions,
+logouts and revoked sessions, and must be refreshed. **Refresh the node that was away, never a node from it**: that
+brings deleted accounts back.
+
+- Upgraded nodes stop replicating with it. If it gets `refresh_required`, `automatic_refresh` repairs it.
+- If the log of a node says `the supplier has indicated that our RUV is ahead`, or the log of its supplier says
+  `Consumers RUV has desynchronised and diverged`, nothing repairs it by itself, also with `automatic_refresh`.
+  `/readyz` can stay 200 with `replication_state` `healthy`. Refresh the node that was away by hand, with steps 2 and 3
+  of [Fix](#fix).
+
+**Versions up to 1.13.0-rc.3 could accept such a node** and go on replicating. The upgrade does not repair that. If a
+node was ever away for more than 7 days and was not refreshed after that:
+
+1. Upgrade all nodes.
+2. Look for accounts that exist on one node only. Deleted accounts can also have come back on the other nodes: delete
+   them again.
+3. Refresh the node that was away by hand, from a node that was not away, with steps 2 and 3 of [Fix](#fix).
+
+A refresh loses the changes that only the refreshed node has. Repeat them afterwards.
+
 ## Verify recovery
 
 - `/readyz` on the refreshed node: `"serving_ready":"ready"`, `"replication_state":"healthy"`, `peers.healthy` equal to

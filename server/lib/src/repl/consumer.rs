@@ -191,23 +191,14 @@ impl QueryServerWriteTransaction<'_> {
         //   * entries that have survived a uuid conflict and need inplace write. Unlikely to become invalid.
         //   * entries that were merged and are schema valid.
         //   * entries that were merged and their attribute state has now become invalid and are conflicts.
-        //
-        // incremental_apply here handles both the creations and the update processes to ensure that
-        // everything is updated in a single consistent operation.
-        let created_conflicts = !conflict_create.is_empty();
-        self.be_txn
-            .incremental_apply(&all_updates_valid, conflict_create)
-            .map_err(|e| {
-                admin_error!("betxn create failure {:?}", e);
-                e
-            })?;
 
         // Kubidm: merging may have created changes of our own (see merge_state), and so do the
-        // conflict entries that we created. The entries are already in the RUV, but the change
-        // id must also be recorded as added in this transaction. Otherwise it isn't persisted,
-        // and after a restart we would not supply these changes.
+        // conflict entries that we create. The change id must be in the RUV before the entries are
+        // stored, because they are only added to change ids that the RUV has. This also records it
+        // as added in this transaction. Otherwise it isn't persisted, and after a restart we would
+        // not supply these changes.
         let txn_cid = *self.get_cid();
-        if created_conflicts
+        if !conflict_create.is_empty()
             || all_updates_valid
                 .iter()
                 .any(|(ent, _)| ent.get_changestate().contains_tail_cid(&txn_cid))
@@ -216,6 +207,15 @@ impl QueryServerWriteTransaction<'_> {
                 .get_ruv_write()
                 .insert_change(&txn_cid, IDLBitRange::default())?;
         }
+
+        // incremental_apply here handles both the creations and the update processes to ensure that
+        // everything is updated in a single consistent operation.
+        self.be_txn
+            .incremental_apply(&all_updates_valid, conflict_create)
+            .map_err(|e| {
+                admin_error!("betxn create failure {:?}", e);
+                e
+            })?;
 
         Plugins::run_post_repl_incremental_conflict(
             self,
@@ -502,6 +502,15 @@ impl QueryServerWriteTransaction<'_> {
 
         debug!(?ctx_ranges);
 
+        // Kubidm: the anchors of the supplier go first, because entries are only added to change
+        // ids that the RUV has. See update_entry_changestate.
+        self.be_txn
+            .get_ruv_write()
+            .refresh_update_ruv(ctx_ranges)
+            .inspect_err(|err| {
+                error!(?err, "Unable to update RUV with supplier ranges.");
+            })?;
+
         if ctx_domain_version < DOMAIN_LEVEL_1_11 {
             // Schema is an in memory property attached to domain level from 1_11, and so the meta entries
             // will trigger the schema to reload if required.
@@ -562,16 +571,12 @@ impl QueryServerWriteTransaction<'_> {
             })?;
         }
 
-        // Finally, confirm that the ranges that we have added match the ranges from our
+        // Finally, confirm that no entry has a change that is newer than the ranges from our
         // context. Note that we get this in a writeable form!
         let ruv = self.be_txn.get_ruv_write();
 
         ruv.refresh_validate_ruv(ctx_ranges).inspect_err(|err| {
             error!(?err, "RUV ranges were not rebuilt correctly.");
-        })?;
-
-        ruv.refresh_update_ruv(ctx_ranges).inspect_err(|err| {
-            error!(?err, "Unable to update RUV with supplier ranges.");
         })?;
 
         Ok(ConsumerState::Ok)
@@ -693,6 +698,14 @@ impl QueryServerWriteTransaction<'_> {
             );
         };
 
+        // Kubidm: without any range, this server would have no overlap with its supplier, and could
+        // not pull from it. A supplier that was away for too long has none until its first purge,
+        // which it starts together with replication.
+        if ctx_ranges.is_empty() {
+            error!("Unable to proceed with consumer refresh - the supplier has no recent changes. This can occur when it has just started after a long time. Nothing was changed. Check that the supplier has the right content, and try again.");
+            return Err(OperationError::ReplInvalidRUVState);
+        }
+
         // Kubidm: what this server would otherwise forget to report the end of.
         let jit_active = self.jit_active_before_refresh();
 
@@ -716,6 +729,15 @@ impl QueryServerWriteTransaction<'_> {
             .danger_delete_all_db_content()
             .inspect_err(|err| {
                 error!(?err, "Failed to clear existing server database content");
+            })?;
+
+        // Kubidm: this also cleared the RUV. The anchors of the supplier go first, because entries
+        // are only added to change ids that the RUV has. See update_entry_changestate.
+        self.be_txn
+            .get_ruv_write()
+            .refresh_update_ruv(ctx_ranges)
+            .inspect_err(|err| {
+                error!(?err, "Unable to update RUV with supplier ranges.");
             })?;
 
         // Reset this transactions schema to a completely clean slate.
@@ -793,16 +815,12 @@ impl QueryServerWriteTransaction<'_> {
                 error!(?err, "Failed to refresh main db entries");
             })?;
 
-        // Finally, confirm that the ranges that we have recreated match the ranges from our
+        // Finally, confirm that no entry has a change that is newer than the ranges from our
         // context. Note that we get this in a writeable form!
         let ruv = self.be_txn.get_ruv_write();
 
         ruv.refresh_validate_ruv(ctx_ranges).inspect_err(|err| {
             error!(?err, "RUV ranges were not rebuilt correctly.");
-        })?;
-
-        ruv.refresh_update_ruv(ctx_ranges).inspect_err(|err| {
-            error!(?err, "Unable to update RUV with supplier ranges.");
         })?;
 
         // Refresh complete
