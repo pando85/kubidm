@@ -160,6 +160,7 @@ async fn test_web_navigation_by_role(rsclient: &KubidmClient) {
         .clone();
     for (path, title) in [
         ("/ui/profile", "Profile"),
+        ("/ui/access", "My access"),
         ("/ui/enrol", "Add a device"),
         ("/ui/radius", "Wi-Fi"),
         ("/ui/admin/persons", "People"),

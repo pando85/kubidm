@@ -1,0 +1,26 @@
+(% extends "base_htmx_with_nav.html" %)
+(% block title %)(( navbar_ctx.page.title() ))(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	(% if let Some(list) = &ending %)(% include "access_groups.html" %)(% endif %)
+	(% if !requests.is_empty() %)
+	<section>
+		<div class="k-head"><div><h2>Requests that wait</h2><p>You asked for these. Someone else decides.</p></div></div>
+		(% let rows = &requests %)(% include "kit/request_rows.html" %)
+	</section>
+	(% endif %)
+	(% if let Some(list) = &lasting %)(% include "access_groups.html" %)(% endif %)
+	(% if let Some(list) = &nested %)(% include "access_groups.html" %)(% endif %)
+	(% if is_empty %)
+	<div class="k-card k-empty">
+		(% include "kit/icons/group.html" %)
+		<h2>You are in no group</h2>
+		<p>Groups decide which apps you can open.</p>
+	</div>
+	(% endif %)
+	(% if has_closed %)
+	<p class="k-small k-muted mb-0">Your requests that are over are under <a href="(( Urls::Decisions ))">Decisions</a>.</p>
+	(% endif %)
+</main>
+(% endblock %)

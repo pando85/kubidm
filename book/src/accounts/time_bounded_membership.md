@@ -76,6 +76,9 @@ new one if the group is enabled for it. The membership ends at the end of that d
 the group allows if that is earlier. Adding a member again with another day replaces the end. A membership without an
 end stays as it is: remove it first. **Remove** takes away both kinds.
 
+People see their own temporary memberships and when they end under **My account > My access**, also if they may not read
+the group. See [My Access](my_access.md).
+
 Enabling a group, its maximum, and a membership that starts later need the command line tool.
 
 ## Commands

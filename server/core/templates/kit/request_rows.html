@@ -1,0 +1,12 @@
+/* Access requests, each a link to its page. Needs `rows`, a list of RequestRow. */
+<div class="k-card">
+	<ul class="k-rows">
+		(% for row in rows %)
+		<li class="k-link-row">
+			<span class="k-face" aria-hidden="true">(% if let Some(initials) = row.initials %)(( initials ))(% else %)(% include "kit/icons/person.html" %)(% endif %)</span>
+			<div class="k-grow"><a class="k-cover" href="(( row.href ))">(( row.what ))</a><small>(( row.detail ))</small></div>
+			(% let label = &row.state %)(% include "kit/state.html" %)
+		</li>
+		(% endfor %)
+	</ul>
+</div>

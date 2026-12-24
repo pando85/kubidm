@@ -374,6 +374,15 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
   errors also appear if that header names an element by id.
 - If the history of htmx has lost a page, going back loads it again as a whole page (`refreshOnHistoryMiss`).
 
+## My access
+
+`src/https/views/access.rs` shows the groups of the signed in person, the ends of their memberships and their requests
+that wait. `server/lib/src/server/my_access.rs` decides what is in it. It takes no account, only the identity of the
+caller. Keep it like that, and don't add who else is in a group, who granted something, or what starts later.
+
+A list of more than 20 groups is folded with `<details>`. `tests/ui/access.e2e.mjs` takes pictures of a short page, of a
+long one and of the open list: `my-access…` in the CI artifact `web-ui-pictures-…`.
+
 ## People and groups
 
 The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `membership.rs` and `shared.rs` for what both

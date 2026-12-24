@@ -11,6 +11,12 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+### Added
+
+- Web interface: "My access", under "My account", shows people which groups they are in, which of these memberships end
+  and when, which come through another group, and which of their access requests wait. It shows nothing about others.
+  See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
+
 ## [v1.13.0-rc.3] - 2026-12-24
 
 Third Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

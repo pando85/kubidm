@@ -21,6 +21,7 @@ pub(crate) enum Page {
     Review,
     Credentials,
     Profile,
+    Access,
     EnrolDevice,
     Radius,
     People,
@@ -53,7 +54,7 @@ impl Page {
         match self {
             Page::Apps => Section::Apps,
             Page::Decisions | Page::Request | Page::Reviews | Page::Review => Section::Decisions,
-            Page::Credentials | Page::Profile | Page::EnrolDevice | Page::Radius => {
+            Page::Credentials | Page::Profile | Page::Access | Page::EnrolDevice | Page::Radius => {
                 Section::Account
             }
             Page::People | Page::Person(_) | Page::Groups | Page::Group(_) | Page::OAuth2 => {
@@ -72,6 +73,7 @@ impl Page {
             Page::Review => "Access review",
             Page::Credentials => "Credentials",
             Page::Profile => "Profile",
+            Page::Access => "My access",
             Page::EnrolDevice => "Add a device",
             Page::Radius => "Wi-Fi",
             Page::People => "People",
@@ -100,6 +102,7 @@ impl Page {
             Page::Group(name) => band.group(name),
             Page::Credentials => band.text("Your ").strong("credentials"),
             Page::Profile => band.text("Your ").strong("profile"),
+            Page::Access => band.text("Your ").strong("access"),
             Page::EnrolDevice => band.text("Add ").strong("another device"),
             Page::Radius => band.text("Your ").strong("Wi-Fi password"),
             Page::Apps
@@ -318,6 +321,11 @@ mod tests {
                 Page::Profile,
                 ("page", "/ui/profile"),
                 Some(("page", "/ui/profile")),
+            ),
+            (
+                Page::Access,
+                ("true", "/ui/profile"),
+                Some(("page", "/ui/access")),
             ),
             (
                 Page::EnrolDevice,
