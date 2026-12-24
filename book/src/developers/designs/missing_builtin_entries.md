@@ -52,7 +52,8 @@ start, until the group is back. What to do meanwhile:
 
 - **`idm_high_privilege`**: only leave people whom you trust with the whole server in `idm_service_desk`,
   `idm_people_admins`, `idm_people_on_boarding`, `idm_group_admins`, `idm_unix_admins`, `idm_service_account_admins`,
-  `idm_oauth2_account_admins` and `idm_access_control_admins`. The same goes for delegated administrators.
+  `idm_oauth2_account_admins`, `idm_dyngroup_admins` and `idm_access_control_admins`. The same goes for delegated
+  administrators.
 - **`idm_all_persons` and `idm_all_accounts`**: set the same account policy on another group that has all of them as
   members.
 
@@ -85,17 +86,30 @@ This is the only stage at which the entry comes back as it was. Later, it is cre
 **Once it is a tombstone**, there are three steps:
 
 1. **Wait until the tombstone is gone on EVERY replica.** That takes about two weeks from the day the entry was deleted.
-   A replica only purges while it runs, so one that was stopped can still have it. Check each one: stop the server, or
-   use [a restored copy of a new backup](../../database_maintenance.md#inspecting-the-database), and run
+   A replica only purges while it runs, so one that was stopped can still have it. Check each one. The command does not
+   run next to a server: stop the server first, or use
+   [a restored copy of a new backup](../../database_maintenance.md#inspecting-the-database).
 
    ```bash
-   kubidmd db-scan list-id2entry -c /etc/kubidm/server.toml | grep <uuid>
+   if kubidmd db-scan list-id2entry -c /etc/kubidm/server.toml > entries.txt; then
+       grep -e 00000000-0000-0000-0000-ffffff000025 -e "<uuid>" entries.txt
+   else
+       echo "The scan failed, this says nothing about the entry. See entries.txt"
+   fi
    ```
 
-   A line with `tombstoned` means wait. No line means that it is gone.
+   The first UUID is the domain info, which every database has. What the lines mean:
+   - **No line for the domain info, or the scan failed**: the check did not work. Fix that and run it again. The errors
+     are in `entries.txt`.
+   - **A line for the entry with `tombstoned`**: wait.
+   - **A line for the entry without `tombstoned`**: the entry still exists on this replica, maybe in the recycle bin.
+     Don't create it again. Revive it if it is in the recycle bin. If only this replica has it, refresh the others from
+     this one.
+   - **Only the line for the domain info**: the tombstone is gone here.
 
 2. **Run `kubidmd domain remigrate` on one replica only**, and let it replicate. Two replicas that create the same entry
-   are in conflict.
+   are in conflict. If the log also said that the marker of the extension level was deleted, restart that replica first:
+   without a marker, the command skips the entries that the extension levels added.
 3. **Check that every replica has the entry.** If one lacks it,
    [refresh that replica](../../runbooks/replication.md#fix) from the one that has it. Don't run the command again, and
    don't change the entry before that.
