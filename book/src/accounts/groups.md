@@ -80,10 +80,15 @@ removed, a nested group moves, a [temporary membership](time_bounded_membership.
 another server. The person joins or leaves the dynamic group at the same moment. So whoever can change the members of a
 group also decides who is in the dynamic groups whose rule names it.
 
-A rule can name a group by its name or by its UUID. The group has to exist: a rule that refers to something that does
-not exist matches nobody, wherever the reference stands in the rule, and the server logs an error with the rule and the
-missing name. Without this, "persons who are not in `contractors`" would match every contractor once `contractors` is
-gone. The rule works again when the name exists.
+A rule can name a group by its name or by its UUID. To refer to anything that is not a group, for example a person in
+`entry_managed_by`, use the UUID: people can rename themselves, and someone else could then take the name. What a rule
+refers to has to exist when you write the rule, so create the group first. Rules from earlier versions that have the
+name of a person keep working, but replace that name with the UUID.
+
+A group can still disappear later, for example when a sync connector deletes it. A rule that refers to something that
+does not exist matches nobody, wherever the reference stands in the rule, and the server logs an error with the rule and
+the missing name. Without this, "persons who are not in `contractors`" would match every contractor once `contractors`
+is gone. The rule works again when the name exists.
 
 So that nobody can take over a name that a rule uses, a group can't be renamed while a rule names it, and can't be
 deleted while a rule refers to it. The error says which dynamic group to change first, if you can read its rule. If the

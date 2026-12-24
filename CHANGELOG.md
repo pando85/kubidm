@@ -31,6 +31,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - **A group can't be renamed while a dynamic group rule names it, and can't be deleted while a rule refers to it.**
     The error says which rule to change first. A rule with the UUID of the group allows the rename. This also applies to
     tools that manage groups, such as Kaniop
+  - **A new or changed rule can only name groups that exist.** Create the group before the rule: this also applies to
+    tools. To refer to anything else, such as a person in `entry_managed_by`, use the UUID, because people can rename
+    themselves. Rules that are already stored keep working, but replace the name of a person in them with the UUID
 - Reviving a person or a group from the recycle bin no longer adds it as a static member of the dynamic groups it was
   in. It stayed there when it no longer matched the rule. Now only the rule decides. Static members that an earlier
   revive left in the `member` attribute of a dynamic group are not removed: remove them by hand

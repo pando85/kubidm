@@ -368,6 +368,45 @@ async fn test_repl_dynamic_group_follows_rename_and_delete(
     }
 }
 
+/// A rule that is replicated before the group that it names is accepted, and matches nobody
+/// until the group arrives.
+#[qs_pair_test]
+async fn test_repl_dynamic_group_before_its_group(server_a: &QueryServer, server_b: &QueryServer) {
+    let f = setup(server_a, server_b, ApprovalPattern::AnyOne).await;
+    let [within, without] = [(); 2].map(|()| Uuid::new_v4());
+    let mut txn = server_a.write(f.ct).await.unwrap();
+    txn.internal_create(vec![
+        following_group("within", within, r#"{"eq":["memberof","followed"]}"#),
+        following_group(
+            "without",
+            without,
+            r#"{"and":[{"eq":["class","person"]},{"andnot":{"eq":["memberof","followed"]}}]}"#,
+        ),
+    ])
+    .expect("dynamic groups");
+    txn.commit().expect("commit");
+    replicate(server_a, server_b, f.ct).await;
+    for server in [server_a, server_b] {
+        assert!(!is_follower(server, &f, within).await);
+        assert!(!is_follower(server, &f, without).await);
+    }
+
+    let ct = f.ct + Duration::from_secs(1);
+    let mut txn = server_a.write(ct).await.unwrap();
+    txn.internal_create(vec![followed_group(
+        "followed",
+        Uuid::new_v4(),
+        &[f.requester],
+    )])
+    .expect("group");
+    txn.commit().expect("commit");
+    replicate(server_a, server_b, ct).await;
+    for server in [server_a, server_b] {
+        assert!(is_follower(server, &f, within).await);
+        assert!(!is_follower(server, &f, without).await);
+    }
+}
+
 /// Two replicas create a group with the same UUID. The members of the one that loses leave the
 /// dynamic groups whose rule names the UUID, which still exists.
 #[qs_pair_test]
