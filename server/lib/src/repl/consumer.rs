@@ -443,6 +443,10 @@ impl QueryServerWriteTransaction<'_> {
                 );
             })?;
 
+        // Kubidm: keep this before the first change on an upstream sync, see "Trimmed Change
+        // Identifiers" in replication_design_and_notes.md.
+        ruv.incremental_validate_expired(ctx_ranges)?;
+
         // == ⚠️  Below this point we begin to make changes! ==
         debug!(
             "Proceeding to apply incremental with {change_count} changes from domain {ctx_domain_uuid:?} at level {ctx_domain_version}"

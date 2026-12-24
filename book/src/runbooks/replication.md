@@ -77,6 +77,16 @@ brings deleted accounts back.
   `Consumers RUV has desynchronised and diverged`, nothing repairs it by itself, also with `automatic_refresh`.
   `/readyz` can stay 200 with `replication_state` `healthy`. Refresh the node that was away by hand, with steps 2 and 3
   of [Fix](#fix).
+- If the log of a node says `this server has missed changes of another server for too long`, the node refuses to pull
+  from that supplier, and nothing repairs it by itself. After 5 minutes `/readyz` shows `failed`. Alert on this text.
+  - If the node that has this log could not pull for more than 7 days, refresh this node. This also happens when only
+    one direction was broken: the supplier could still pull from this node.
+  - If the supplier was away, refresh the supplier.
+
+For up to 10 minutes after a node comes back from almost exactly 7 days, a healthy node that pulls from it can get
+`refresh_required`. With `automatic_refresh` the healthy node then loses the changes that only it has. To be safe, turn
+`automatic_refresh` off on the other nodes before you start a node that was away for about 7 days, or refresh that node
+first.
 
 **Versions up to 1.13.0-rc.3 could accept such a node** and go on replicating. The upgrade does not repair that. If a
 node was ever away for more than 7 days and was not refreshed after that:
@@ -86,7 +96,8 @@ node was ever away for more than 7 days and was not refreshed after that:
    them again.
 3. Refresh the node that was away by hand, from a node that was not away, with steps 2 and 3 of [Fix](#fix).
 
-A refresh loses the changes that only the refreshed node has. Repeat them afterwards.
+A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
+first. Otherwise repeat the changes afterwards.
 
 ## Verify recovery
 

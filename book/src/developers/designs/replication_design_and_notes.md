@@ -618,5 +618,38 @@ did the same for every entry. In that time:
 Every server has to follow the rule, because a supplier passes the start of its ranges on in a refresh. No storage or
 replication format changed.
 
+#### The last change of a trimmed server
+
+A purge drops the whole range of a server if nothing came from it for `CHANGELOG_MAX_AGE`. After that, a supplier can't
+tell a consumer that never knew the server from one that missed its changes: the consumer lacks the range in both cases,
+and gets all that the supplier has, from zero. For the second one that is not all. Example: B can't pull from A for 8
+days, while A pulls from B. When B can pull again, it gets the changes of A, but not the deletions and revocations that
+A has already trimmed.
+
+So `trim_up_to` keeps the last change ID of a server whose range it drops, in the `expired` map of the RUV:
+
+- `incremental_validate_expired` runs before a pull changes anything. If a range from zero belongs to a server in
+  `expired`, and the oldest change of that range is newer than the last one we knew, the pull fails with
+  `ReplInvalidRUVState`. If the supplier still has the change that we knew last, nothing is missing.
+- The result is an error, not "refresh required". The ranges don't tell which of the two servers was away, and
+  `automatic_refresh` could replace the right content with the old one. An operator has to choose.
+- The ID has no entries, and it is not a range. It is never sent, never supplied, and not part of any comparison between
+  two servers. A server that is accepted again leaves `expired`.
+- The table of the RUV in the database and the RUV in a backup keep their format. They have one more row for each server
+  in `expired`. `restore` recognises it: it is the only change ID of its server, and older than `CHANGELOG_MAX_AGE`
+  before the newest change ID. The clock is not used, so the ranges of a server that was off for long stay as they were.
+- An older version reads the row as a normal range that is too old, and trims it with its first purge. Until then a
+  supplier can tell that server to refresh.
+
+What it does not cover:
+
+- A refresh starts with an empty `expired`. The content is that of the supplier, so nothing is missing.
+- A server purges every 10 minutes. If one server has trimmed a server that comes back after almost exactly 7 days, and
+  another one has not yet, the second one can be told to refresh when it pulls from the server that came back. Its next
+  purge ends that.
+- A consumer that has not purged yet keeps a range that is a little older than `CHANGELOG_MAX_AGE`. It is compared with
+  the supplier like any other range.
+- A server that was removed for good, or that got a new server UUID, leaves one row behind.
+
 The tests are in `server/lib/src/repl/tests/trimmed_change_ids.rs`. When an upstream sync touches one of these
 functions, keep the behaviour described here, also if git reports no conflict.

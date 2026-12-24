@@ -45,8 +45,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - **The upgrade does not repair servers that already differ.** If a server was ever away for more than 7 days and was
     not refreshed after that, refresh it by hand from one that was not away. See
     [A Node Was Away for More Than 7 Days](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-node-was-away-for-more-than-7-days)
+  - This includes a server that could not pull from another one for more than 7 days, while the other direction still
+    worked. It now refuses the changes of that server instead of taking only a part of them
   - `automatic_refresh` does not repair every such server. If its log says
-    `the supplier has indicated that our RUV is ahead`, refresh it by hand
+    `the supplier has indicated that our RUV is ahead` or
+    `this server has missed changes of another server for too long`, a server must be refreshed by hand. The page above
+    says which one
 - Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
   deployment, and a revived group gives its members their memberships back at once
 

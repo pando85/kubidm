@@ -801,11 +801,9 @@ async fn test_repl_trimmed_ids_range_of_a_server_trimmed_before(a: &QueryServer,
     world.note("A trimmed T", &[a]).await;
     assert!(!ranges(a.qs).await.contains_key(&t_uuid));
 
-    // T is back in time.
-    assert_eq!(world.pull(a, t).await, Pull::Applied);
-    let ct = world.advance(1);
-    purge(t.qs, ct).await;
+    // T is back in time. It still has its last change that A knew, so A misses nothing.
     assert_eq!(world.pull(t, a).await, Pull::Applied);
+    assert!(ranges(a.qs).await.contains_key(&t_uuid));
 
     let ct = world.advance(1);
     let c = restart(c, dir.path(), ct).await;
@@ -815,4 +813,157 @@ async fn test_repl_trimmed_ids_range_of_a_server_trimmed_before(a: &QueryServer,
     world.note_content("after the pull of C", &[a, t, c]).await;
 
     assert_eq!(from_a, Pull::RefreshRequired, "{}", world.report());
+}
+
+/// `to` does not get the changes of `from`, directly or through others, until the purge of `to` has
+/// dropped the range of `from`. In that time an entry is deleted on `from`, and its tombstone is
+/// purged there. The other way still works, and `links` too.
+async fn one_way_outage(
+    world: &mut World,
+    from: Node<'_>,
+    to: Node<'_>,
+    nodes: &[Node<'_>],
+    links: &[(Node<'_>, Node<'_>)],
+) {
+    let ct = world.advance(10);
+    repl_qs_write(from.qs, ct, |txn| {
+        txn.internal_delete_uuid(DELETED).expect("Failed to delete");
+    })
+    .await;
+
+    for _ in 0..(RECYCLEBIN_MAX_AGE + CHANGELOG_MAX_AGE) / PURGE_FREQUENCY + 5 {
+        let ct = world.advance(PURGE_FREQUENCY);
+        for node in nodes {
+            purge(node.qs, ct).await;
+        }
+        for (link_from, link_to) in links {
+            assert_eq!(
+                pull_once(link_from.qs, link_to.qs, ct).await,
+                Pull::Applied,
+                "{} from {}",
+                link_to.name,
+                link_from.name
+            );
+        }
+    }
+    world.note("one way only", nodes).await;
+    assert_eq!(entry_state(from.qs, DELETED).await, "absent");
+    let from_uuid = repl_server_uuid(from.qs, world.ct).await;
+    assert!(!ranges(to.qs).await.contains_key(&from_uuid));
+}
+
+/// B can't pull from A for too long, but A can pull from B. So A knows the range of B, and there is
+/// an overlap. B must not take the changes that A still has for all changes of A, also after a
+/// restart. A refresh repairs it.
+#[qs_pair_test]
+async fn test_repl_trimmed_ids_one_way_two_servers(a: &QueryServer, _b: &QueryServer) {
+    let dir = tempfile::tempdir().expect("Failed to create a temporary directory");
+    let b = repl_open_server(dir.path(), duration_from_epoch_now()).await;
+    let a = node("A", a);
+    let mut world = {
+        let b = node("B", &b);
+        let mut world = World::new(&[a, b], &[b]).await;
+        one_way_outage(&mut world, a, b, &[a, b], &[(b, a)]).await;
+        world
+    };
+
+    let refused = Pull::Failed(OperationError::ReplInvalidRUVState);
+    let before = ranges(&b).await;
+    assert_eq!(world.pull(a, node("B", &b)).await, refused);
+    assert_eq!(ranges(&b).await, before);
+
+    let ct = world.advance(1);
+    let b = restart(b, dir.path(), ct).await;
+    let b = node("B", &b);
+    let after_restart = world.pull(a, b).await;
+    let ct = world.advance(PURGE_FREQUENCY);
+    purge(b.qs, ct).await;
+    let after_purge = world.pull(a, b).await;
+    world.note_content("refused", &[a, b]).await;
+    assert_eq!(after_restart, refused, "{}", world.report());
+    assert_eq!(after_purge, refused, "{}", world.report());
+
+    // A still gets the changes of B, so nothing is lost by the refresh.
+    assert_eq!(world.pull(b, a).await, Pull::Applied);
+    let ct = world.advance(1);
+    refresh(a.qs, b.qs, ct).await.expect("Failed to refresh B");
+    assert_eq!(entry_state(b.qs, DELETED).await, "absent");
+    let ct = world.advance(PURGE_FREQUENCY);
+    purge(a.qs, ct).await;
+    purge(b.qs, ct).await;
+    assert_eq!(world.pull(a, b).await, Pull::Applied);
+    assert_eq!(world.pull(b, a).await, Pull::Applied);
+}
+
+/// As before, but A and B only have the range of D in common. D does not pull from A, so B can't
+/// get the changes of A from D.
+#[qs_pair_test]
+async fn test_repl_trimmed_ids_one_way_three_servers(a: &QueryServer, b: &QueryServer) {
+    let d = crate::testkit::setup_test(Default::default()).await;
+    let (a, b, d) = (node("A", a), node("B", b), node("D", &d));
+    let mut world = World::new(&[a, b, d], &[b]).await;
+    one_way_outage(&mut world, a, b, &[a, b, d], &[(d, a), (d, b)]).await;
+
+    let from_a = world.pull(a, b).await;
+    world.note_content("after the pull of B", &[a, b]).await;
+    assert_eq!(
+        from_a,
+        Pull::Failed(OperationError::ReplInvalidRUVState),
+        "{}",
+        world.report()
+    );
+}
+
+/// T was away for almost exactly the changelog age, and has purged its last change that the others
+/// know. A has trimmed it too, D has not yet. A refuses T, so A does not pass the short range of T
+/// on to D. Only D itself, until its next purge, is told to refresh if it pulls from T.
+#[qs_pair_test]
+async fn test_repl_trimmed_ids_returned_at_the_limit(a: &QueryServer, t: &QueryServer) {
+    let d = crate::testkit::setup_test(Default::default()).await;
+    let (a, t, d) = (node("A", a), node("T", t), node("D", &d));
+    let mut world = World::new(&[a, t, d], &[]).await;
+
+    let t_last = world.advance(PURGE_FREQUENCY);
+    purge(t.qs, t_last).await;
+    repl_settle(&[a.qs, t.qs, d.qs], t_last).await;
+    let ct = world.advance(PURGE_FREQUENCY / 2);
+    purge(a.qs, ct).await;
+    purge(d.qs, ct).await;
+    repl_settle(&[a.qs, t.qs, d.qs], ct).await;
+
+    let trimmed = t_last + Duration::from_secs(CHANGELOG_MAX_AGE + 1);
+    while world.ct + Duration::from_secs(PURGE_FREQUENCY) < trimmed {
+        let ct = world.advance(PURGE_FREQUENCY);
+        purge(a.qs, ct).await;
+        purge(d.qs, ct).await;
+        repl_settle(&[a.qs, d.qs], ct).await;
+    }
+    world.ct = trimmed;
+    purge(a.qs, trimmed).await;
+    assert_eq!(world.pull(a, t).await, Pull::Applied);
+    let ct = world.advance(1);
+    purge(t.qs, ct).await;
+    world.note("T is back", &[a, t, d]).await;
+
+    let a_from_t = world.pull(t, a).await;
+    let d_from_a = world.pull(a, d).await;
+    let d_from_t = world.pull(t, d).await;
+    assert_eq!(
+        (a_from_t, d_from_a, d_from_t),
+        (
+            Pull::Failed(OperationError::ReplInvalidRUVState),
+            Pull::Applied,
+            Pull::RefreshRequired
+        ),
+        "{}",
+        world.report()
+    );
+
+    // After its next purge D refuses T like A does.
+    let ct = world.advance(PURGE_FREQUENCY);
+    purge(d.qs, ct).await;
+    assert_eq!(
+        world.pull(t, d).await,
+        Pull::Failed(OperationError::ReplInvalidRUVState)
+    );
 }
