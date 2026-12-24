@@ -208,7 +208,7 @@ pub(crate) mod tests {
     pub(crate) const LISTED: Uuid = UUID_IDM_ACP_RADIUS_SERVERS_V1;
     const UNLISTED: Uuid = UUID_IDM_ACP_MAIL_SERVERS;
 
-    fn iutf8(attr: Attribute) -> Value {
+    fn iutf8(attr: &Attribute) -> Value {
         Value::new_iutf8n(attr.as_str())
     }
 
@@ -218,9 +218,9 @@ pub(crate) mod tests {
     pub(crate) fn older_definition() -> Vec<Modify> {
         vec![
             Modify::Removed(Attribute::AcpSearchAttr, Attribute::Spn.into()),
-            Modify::Present(Attribute::AcpSearchAttr, iutf8(Attribute::LegalName)),
+            Modify::Present(Attribute::AcpSearchAttr, iutf8(&Attribute::LegalName)),
             Modify::Present(Attribute::Class, EntryClass::AccessControlCreate.to_value()),
-            Modify::Present(Attribute::AcpCreateAttr, iutf8(Attribute::Name)),
+            Modify::Present(Attribute::AcpCreateAttr, iutf8(&Attribute::Name)),
             Modify::Present(Attribute::AcpCreateClass, EntryClass::Person.to_value()),
             Modify::Present(Attribute::AcpReceiverGroup, Value::ReferN(UUID_IDM_ADMINS)),
         ]
@@ -416,7 +416,7 @@ pub(crate) mod tests {
             LISTED,
             &ModifyList::new_list(vec![
                 Modify::Present(Attribute::Class, EntryClass::AccessControlCreate.to_value()),
-                Modify::Present(Attribute::AcpCreateAttr, iutf8(Attribute::MemberOf)),
+                Modify::Present(Attribute::AcpCreateAttr, iutf8(&Attribute::MemberOf)),
                 Modify::Removed(
                     Attribute::Class,
                     EntryClass::AccessControlReceiverGroup.into(),
