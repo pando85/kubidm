@@ -612,6 +612,13 @@ impl Filter<FilterValid> {
         r_set
     }
 
+    /// Kubidm: can this match some entry that is not the one who asks? All that is known of the
+    /// entry is its classes: `has_class` says whether it has one, or `None` if it may. Whatever
+    /// depends on the rest of the entry counts as possible, so only `false` is certain.
+    pub fn may_match_another(&self, has_class: impl Fn(&str) -> Option<bool>) -> bool {
+        self.state.inner.matches_another(&has_class) != Some(false)
+    }
+
     /*
      * CORRECTNESS: This is a transform on the "immutable" filtervalid type.
      * We know this is correct because internally we can assert that the hidden
@@ -826,6 +833,42 @@ impl FromStr for Filter<FilterInvalid> {
 }
 
 impl FilterComp {
+    /// Kubidm: see [`Filter::may_match_another`]. `None` if it depends on the entry.
+    fn matches_another(&self, has_class: &impl Fn(&str) -> Option<bool>) -> Option<bool> {
+        match self {
+            FilterComp::SelfUuid | FilterComp::Invalid(_) => Some(false),
+            FilterComp::Eq(Attribute::Class, value) => value.to_str().and_then(has_class),
+            FilterComp::Pres(Attribute::Class | Attribute::Uuid) => Some(true),
+            FilterComp::And(terms) => terms
+                .iter()
+                .map(|term| term.matches_another(has_class))
+                .try_fold(Some(true), |all, term| match (all, term) {
+                    // One that does not match settles it.
+                    (_, Some(false)) => Err(()),
+                    (Some(true), Some(true)) => Ok(Some(true)),
+                    _ => Ok(None),
+                })
+                .unwrap_or(Some(false)),
+            FilterComp::Or(terms) => terms
+                .iter()
+                .map(|term| term.matches_another(has_class))
+                .try_fold(Some(false), |any, term| match (any, term) {
+                    (_, Some(true)) => Err(()),
+                    (Some(false), Some(false)) => Ok(Some(false)),
+                    _ => Ok(None),
+                })
+                .unwrap_or(Some(true)),
+            FilterComp::AndNot(term) => term.matches_another(has_class).map(|matches| !matches),
+            FilterComp::Eq(..)
+            | FilterComp::Cnt(..)
+            | FilterComp::Stw(..)
+            | FilterComp::Enw(..)
+            | FilterComp::Pres(_)
+            | FilterComp::LessThan(..)
+            | FilterComp::Inclusion(_) => None,
+        }
+    }
+
     fn new(fc: FC) -> Self {
         match fc {
             FC::Eq(a, v) => FilterComp::Eq(a, v),

@@ -52,6 +52,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Added
 
+- Web interface: "Admin" no longer needs the group `idm_ui_enable_experimental_features`. It appears for everyone who
+  can manage people, groups or OAuth2 clients, also for the entry manager of a single group, and has only the pages that
+  are of use to them. **Members of that group without such rights no longer see it.** No access rights change: the pages
+  show and do what the rights of the person allow, as before. See
+  [Who Sees the Administration](https://pando85.github.io/kubidm/master/accounts/groups.html#who-sees-the-administration)
 - Web interface: when a sign-in policy denies a sign-in, the page says why in general words: not from this network, not
   at this time, a stronger or more recent sign-in is needed, or the policy is broken. It never shows the networks, the
   times or the policy. OAuth2 clients and the JSON authorise API get the same answers as before. See

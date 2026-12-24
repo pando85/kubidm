@@ -540,7 +540,7 @@ impl RevokedView {
 mod tests {
     use super::*;
     use kubidm_proto::internal::{CURegState, PasskeyDetail};
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
     use uuid::Uuid;
 
     const EVIL: &str = r#""><script>alert(1)</script>'{"#;
@@ -955,7 +955,7 @@ mod tests {
         let domain_info = kubidmd_lib::server::DomainInfo::new_test().read();
         let navbar_ctx = NavbarCtx::from_parts(
             &domain_info,
-            &BTreeSet::new(),
+            Default::default(),
             "tom@idm.example.com",
             super::super::navbar::Page::Credentials,
             0,

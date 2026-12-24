@@ -166,7 +166,6 @@ mod tests {
         AccessReviewAction, AccessReviewPrincipal, AccessReviewRunState, ApprovalOperationType,
         ApprovalRequestState,
     };
-    use std::collections::BTreeSet;
     use time::Duration;
     use uuid::Uuid;
 
@@ -175,7 +174,7 @@ mod tests {
     fn page(open: &OpenDecisions, history: &[ApprovalRequestSummary]) -> String {
         let navbar_ctx = NavbarCtx::from_parts(
             &kubidmd_lib::server::DomainInfo::new_test().read(),
-            &BTreeSet::new(),
+            Default::default(),
             "ines.varga@example.com",
             Page::Decisions,
             open.count(),
@@ -212,6 +211,7 @@ mod tests {
                     member_count: 14,
                     decided_count: 9,
                 }],
+                admin: Default::default(),
                 now: NOW,
             },
             &[],
@@ -249,6 +249,7 @@ mod tests {
             &OpenDecisions {
                 requests: Vec::new(),
                 reviews: Vec::new(),
+                admin: Default::default(),
                 now: NOW,
             },
             &[
@@ -277,6 +278,7 @@ mod tests {
             &OpenDecisions {
                 requests: Vec::new(),
                 reviews: Vec::new(),
+                admin: Default::default(),
                 now: NOW,
             },
             &[],

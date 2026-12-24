@@ -63,6 +63,8 @@ use tracing::trace;
 
 pub(crate) mod access;
 pub mod access_review;
+// Kubidm: which pages of the administration to offer in the navigation.
+pub mod admin_pages;
 pub mod approval;
 pub mod assert;
 pub mod authorization;

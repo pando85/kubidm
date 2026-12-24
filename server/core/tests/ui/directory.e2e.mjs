@@ -36,7 +36,7 @@ test("People and groups", async ({ page, request }) => {
         await createPerson(idmAdmin, name, displayname);
     }
     const secret = await setCredentials(idmAdmin, "pat.admin");
-    for (const group of ["idm_ui_enable_experimental_features", "idm_people_admins", "idm_group_admins"]) {
+    for (const group of ["idm_people_admins", "idm_group_admins"]) {
         await idmAdmin.addMembers(group, ["pat.admin"]);
     }
     await createGroup(idmAdmin, "office_vienna", { description: ["Doors and printers of the office in Vienna."] });

@@ -209,12 +209,13 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 
 ### U3: admin console GA
 
-The admin console (`/ui/admin`) shows only for members with the experimental-features UI hint and has Persons and Groups
-pages. Its OAuth2 page is a list: clients are created, changed and deleted with the command line tool.
+The admin console (`/ui/admin`) shows for everyone who can manage people, groups or OAuth2 clients, and has only the
+pages that are of use to them. Its OAuth2 page is a list: clients are created, changed and deleted with the command line
+tool.
 
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
-| Remove the experimental-features gate                 | ✅                                              | ⏳     |                                                    |
+| Remove the experimental-features gate                 | ✅                                              | ✅     |                                                    |
 | Add OAuth2 create, view and delete pages              | ✅ upstream OAuth2 API                          | ⏳     |                                                    |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ⏳     |                                                    |

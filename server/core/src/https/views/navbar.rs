@@ -5,9 +5,7 @@ use crate::{
     actors::decisions::OpenDecisions,
     https::{extractors::DomainInfoRead, middleware::KOpId, ServerState},
 };
-use kubidm_proto::internal::UiHint;
-use kubidmd_lib::idm::authentication::ClientAuthInfo;
-use std::collections::BTreeSet;
+use kubidmd_lib::{idm::authentication::ClientAuthInfo, server::admin_pages::AdminPages};
 
 /// The signed in pages. Each has its place in the navigation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,12 +115,20 @@ impl Page {
     }
 }
 
+/// The lists of the administration, in the order of the section menu.
+const ADMIN_PAGES: [(Page, &str); 3] = [
+    (Page::People, "/ui/admin/persons"),
+    (Page::Groups, "/ui/admin/groups"),
+    (Page::OAuth2, "/ui/admin/oauth2"),
+];
+
 pub(crate) struct NavbarCtx {
     pub(crate) band: Band,
     pub(crate) page: Page,
     /// Who is signed in, without the domain.
     pub(crate) username: String,
-    pub(crate) is_admin: bool,
+    /// The pages of the administration that are of use to them.
+    pub(crate) admin: AdminPages,
     /// How many decisions wait for this person.
     pub(crate) decisions: usize,
     /// How many of them are access reviews.
@@ -154,20 +160,21 @@ impl NavbarCtx {
         open: Option<&OpenDecisions>,
     ) -> NavbarCtx {
         // Every page with a navigation has a valid session. Without one, show the least.
-        let (ui_hints, spn) = match client_auth_info.pre_validated_session_metadata() {
-            Ok(session) => (session.ui_hints.clone(), session.spn.clone()),
-            Err(_) => Default::default(),
-        };
+        let spn = client_auth_info
+            .pre_validated_session_metadata()
+            .map(|session| session.spn.clone())
+            .unwrap_or_default();
+        let admin = open.map(|open| open.admin).unwrap_or_default();
         let decisions = open.map_or(0, OpenDecisions::count);
         NavbarCtx {
             reviews: open.map_or(0, |open| open.reviews.len()),
-            ..Self::from_parts(domain_info, &ui_hints, &spn, page, decisions)
+            ..Self::from_parts(domain_info, admin, &spn, page, decisions)
         }
     }
 
     pub(super) fn from_parts(
         domain_info: &DomainInfoRead,
-        ui_hints: &BTreeSet<UiHint>,
+        admin: AdminPages,
         spn: &str,
         page: Page,
         decisions: usize,
@@ -176,7 +183,7 @@ impl NavbarCtx {
             band: page.band(Band::new(domain_info)),
             page,
             username: spn.split('@').next().unwrap_or_default().to_string(),
-            is_admin: ui_hints.contains(&UiHint::ExperimentalFeatures),
+            admin,
             decisions,
             reviews: 0,
         }
@@ -193,9 +200,38 @@ impl NavbarCtx {
     /// `true` if this page is one of its section.
     pub(crate) fn current(&self, section: &Section) -> Option<&'static str> {
         (self.page.section() == *section).then_some(match self.page {
-            Page::Apps | Page::Decisions | Page::Profile | Page::People => "page",
+            Page::Apps | Page::Decisions | Page::Profile => "page",
+            _ if self
+                .admin_start()
+                .is_some_and(|(page, _)| page == self.page) =>
+            {
+                "page"
+            }
             _ => "true",
         })
+    }
+
+    /// The page that "Admin" leads to, with its address: the first one that is of use. `None` if
+    /// there is none, and then there is no such entry.
+    pub(crate) fn admin_start(&self) -> Option<(Page, &'static str)> {
+        ADMIN_PAGES
+            .into_iter()
+            .find(|(page, _)| self.is_admin_of(page))
+    }
+
+    fn is_admin_of(&self, page: &Page) -> bool {
+        match page {
+            Page::People => self.admin.people,
+            Page::Groups => self.admin.groups,
+            Page::OAuth2 => self.admin.oauth2,
+            _ => false,
+        }
+    }
+
+    /// Is this list of the administration in the section menu? The one that is open always is, also
+    /// for someone who only knows its address.
+    pub(crate) fn has_admin_page(&self, page: &Page) -> bool {
+        self.is_admin_of(page) || self.current_page(page).is_some()
     }
 
     /// For the link on the apps page.
@@ -229,16 +265,22 @@ mod tests {
         title: &'static str,
     }
 
-    fn page(page: Page, admin: bool, decisions: usize) -> String {
-        let hints = if admin {
-            BTreeSet::from([UiHint::ExperimentalFeatures])
-        } else {
-            BTreeSet::new()
-        };
+    const NONE: AdminPages = AdminPages {
+        people: false,
+        groups: false,
+        oauth2: false,
+    };
+    const ALL: AdminPages = AdminPages {
+        people: true,
+        groups: true,
+        oauth2: true,
+    };
+
+    fn page(page: Page, admin: AdminPages, decisions: usize) -> String {
         Example {
             navbar_ctx: NavbarCtx::from_parts(
                 &kubidmd_lib::server::DomainInfo::new_test().read(),
-                &hints,
+                admin,
                 "ines.varga@idm.example.com",
                 page,
                 decisions,
@@ -266,22 +308,22 @@ mod tests {
 
     #[test]
     fn entries_by_role() {
-        let user = page(Page::Apps, false, 0);
+        let user = page(Page::Apps, NONE, 0);
         for entry in [">Apps<", ">My account<", ">Sign out<"] {
             assert!(user.contains(entry), "{entry}");
         }
         for hidden in ["Decisions", ">Admin<", "/ui/admin", "k-count"] {
             assert!(!user.contains(hidden), "{hidden}");
         }
-        assert!(page(Page::Apps, true, 0).contains(">Admin<"));
+        assert!(page(Page::Apps, ALL, 0).contains(">Admin<"));
 
-        let approver = page(Page::Apps, false, 3);
+        let approver = page(Page::Apps, NONE, 3);
         assert!(approver.contains(r#"<span class="k-count">3</span>"#));
         assert!(!approver.contains(">Admin<"));
 
         // Still there on its own pages, but without a number.
         for own in [Page::Decisions, Page::Request, Page::Reviews, Page::Review] {
-            let done = page(own, false, 0);
+            let done = page(own, NONE, 0);
             assert!(done.contains(r#"href="/ui/decisions""#));
             assert!(!done.contains("k-count"));
         }
@@ -358,7 +400,7 @@ mod tests {
                 Some(("page", "/ui/admin/oauth2")),
             ),
         ] {
-            let html = page(at.clone(), true, 1);
+            let html = page(at.clone(), ALL, 1);
             assert_eq!(current(&html, "aria-label=\"Main\""), mark(main.0, main.1));
             match section {
                 Some(section) => assert_eq!(
@@ -372,13 +414,57 @@ mod tests {
     }
 
     #[test]
+    fn administration_has_only_what_is_of_use() {
+        let groups = AdminPages {
+            groups: true,
+            ..NONE
+        };
+        let oauth2 = AdminPages {
+            oauth2: true,
+            ..NONE
+        };
+        // "Admin" leads to the first page, not to one that is empty.
+        for (admin, start) in [
+            (ALL, "/ui/admin/persons"),
+            (groups, "/ui/admin/groups"),
+            (oauth2, "/ui/admin/oauth2"),
+        ] {
+            let html = page(Page::Apps, admin, 0);
+            assert!(html.contains(&format!("<a href=\"{start}\">Admin</a>")));
+        }
+
+        let lists = |html: &str| -> Vec<&str> {
+            [">People<", ">Groups<", ">OAuth2<"]
+                .into_iter()
+                .filter(|list| html.contains(list))
+                .collect()
+        };
+        let html = page(Page::Groups, groups, 0);
+        assert_eq!(lists(&html), [">Groups<"]);
+        let here = [("page".to_string(), "/ui/admin/groups".to_string())];
+        assert_eq!(current(&html, "aria-label=\"Main\""), here);
+        assert_eq!(current(&html, "aria-label=\"Section\""), here);
+
+        // Someone who only knows the address sees where they are, and nothing else.
+        for (at, list) in [
+            (Page::People, ">People<"),
+            (Page::Person("ines".to_string()), ">People<"),
+            (Page::OAuth2, ">OAuth2<"),
+        ] {
+            let html = page(at.clone(), NONE, 0);
+            assert_eq!(lists(&html), [list], "{at:?}");
+            assert!(!html.contains(">Admin<"));
+        }
+    }
+
+    #[test]
     fn the_menu_counts_requests_and_reviews() {
         let html = Example {
             navbar_ctx: NavbarCtx {
                 reviews: 1,
                 ..NavbarCtx::from_parts(
                     &kubidmd_lib::server::DomainInfo::new_test().read(),
-                    &BTreeSet::new(),
+                    NONE,
                     "ines.varga@idm.example.com",
                     Page::Decisions,
                     3,
@@ -399,7 +485,7 @@ mod tests {
 
     #[test]
     fn one_frame_that_works_without_scripts() {
-        let html = page(Page::Profile, true, 2);
+        let html = page(Page::Profile, ALL, 2);
         for once in [
             "<h1",
             "<header",
@@ -427,7 +513,7 @@ mod tests {
             Page::Person(EVIL.to_string()),
             Page::Group(EVIL.to_string()),
         ] {
-            let html = page(at, true, 0);
+            let html = page(at, ALL, 0);
             assert!(!html.contains(EVIL));
             assert!(html.contains("&#60;script&#62;"));
         }

@@ -373,8 +373,11 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
   title, the section menu and the sentence of a page that does not call `say`.
 - Navigation and section menu are outside `main`, so a partial for htmx has only `main`. After a swap that replaces it,
   `static/swap.js` moves the focus there.
-- "Admin" is shown to members of `idm_ui_enable_experimental_features`. "Decisions" is shown while something waits for
-  the person, and on its own page. This only hides entries: each page still has to check what its reader may see.
+- "Admin" is shown to people who can manage something there besides their own account, and leads to the first page that
+  is of use to them. The section menu has only such pages, and the one that is open. `admin_pages`
+  (`server/lib/src/server/admin_pages.rs`) decides it from the access rights: a new page of the administration needs a
+  field there. "Decisions" is shown while something waits for the person, and on its own page. This only hides entries:
+  each page still has to check what its reader may see.
 - `handle_open_decisions` (`src/actors/decisions.rs`) returns what waits: the approval requests and access review runs
   that this person can decide on now. It runs for every full page, and leaves early for people who can't decide on
   anything. `/ui/decisions` lists the same, and what is over.
