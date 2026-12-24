@@ -1,11 +1,14 @@
 //! Kubidm: the `acr` and `amr` claims of the ID token.
 
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use compact_jwt::{
-    JweCompact, JwsEs256Verifier, JwsVerifier, OidcSubject, OidcToken, OidcUnverified,
+    JweCompact, JwsCompact, JwsEs256Verifier, JwsVerifier, OidcSubject, OidcToken, OidcUnverified,
 };
-use kubidm_proto::oauth2::{AccessTokenResponse, GrantTypeReq, OAUTH2_TOKEN_TYPE_ACCESS_TOKEN};
+use kubidm_proto::oauth2::{
+    AccessTokenIntrospectRequest, AccessTokenResponse, GrantTypeReq, OAUTH2_TOKEN_TYPE_ACCESS_TOKEN,
+};
 
 use super::idm_tests::{authorise, session, RS_NAME};
 use super::token_tests::{
@@ -54,8 +57,8 @@ const SIGN_INS: [(AuthType, &str, &[&str]); 8] = [
     ),
 ];
 
-/// The claims of the ID token in a response. A claim that is there twice fails to parse.
-async fn id_token(idms: &IdmServer, tokens: &AccessTokenResponse, ct: Duration) -> OidcToken {
+/// Verifies the tokens that the test client gets.
+async fn verifier(idms: &IdmServer) -> JwsEs256Verifier {
     let public_key = idms
         .proxy_read()
         .await
@@ -65,17 +68,43 @@ async fn id_token(idms: &IdmServer, tokens: &AccessTokenResponse, ct: Duration) 
         .keys
         .pop()
         .expect("public key");
+    JwsEs256Verifier::try_from(&public_key).expect("verifier")
+}
+
+/// The claims of the ID token in a response. A claim that is there twice fails to parse.
+async fn id_token(idms: &IdmServer, tokens: &AccessTokenResponse, ct: Duration) -> OidcToken {
     let unverified = OidcUnverified::from_str(tokens.id_token.as_deref().expect("id token"))
         .expect("parse the id token");
-    JwsEs256Verifier::try_from(&public_key)
-        .expect("verifier")
+    verifier(idms)
+        .await
         .verify(&unverified)
         .expect("verify the id token")
         .verify_exp(ct.as_secs() as i64)
         .expect("valid id token")
 }
 
-/// The claims are in the ID token, and not in the answer of the userinfo endpoint.
+#[track_caller]
+fn assert_no_claims(value: &serde_json::Value) {
+    assert!(value.is_object());
+    assert_eq!(value.get("acr"), None);
+    assert_eq!(value.get("amr"), None);
+}
+
+/// The introspection of the access token does not have the claims.
+async fn assert_not_introspected(idms: &IdmServer, tokens: &AccessTokenResponse, ct: Duration) {
+    let request = AccessTokenIntrospectRequest::from(tokens.access_token.clone());
+    let introspection = idms
+        .proxy_read()
+        .await
+        .expect("read txn")
+        .check_oauth2_token_introspect(&request, ct)
+        .expect("introspection");
+    assert!(introspection.active);
+    assert_no_claims(&serde_json::to_value(&introspection).expect("json"));
+}
+
+/// The claims are in the ID token, and neither in the answer of the userinfo endpoint nor in the
+/// introspection of the access token.
 async fn assert_claims(
     idms: &IdmServer,
     tokens: &AccessTokenResponse,
@@ -99,6 +128,37 @@ async fn assert_claims(
         .expect("userinfo");
     assert_eq!(userinfo.acr, None);
     assert_eq!(userinfo.amr, None);
+    assert_not_introspected(idms, tokens, ct).await;
+}
+
+/// Without the `openid` scope the access token is an RFC 9068 JWT, which the client can read. It
+/// does not have the claims.
+async fn assert_no_claims_in_jwt_access_token(
+    idms: &IdmServer,
+    client: &TestClient,
+    previous: &AccessTokenResponse,
+    ct: Duration,
+) {
+    let grant_type = GrantTypeReq::RefreshToken {
+        refresh_token: previous.refresh_token.clone().expect("refresh token"),
+        scope: Some(BTreeSet::new()),
+    };
+    let tokens = client
+        .token_request(idms, grant_type, ct)
+        .await
+        .expect("refresh without openid");
+    assert_eq!(tokens.id_token, None);
+
+    let access_token = JwsCompact::from_str(&tokens.access_token).expect("a JWT access token");
+    let claims: serde_json::Value = verifier(idms)
+        .await
+        .verify(&access_token)
+        .expect("verify the access token")
+        .from_json()
+        .expect("json claims");
+    assert!(claims.get("parent_session_id").is_some());
+    assert_no_claims(&claims);
+    assert_not_introspected(idms, &tokens, ct).await;
 }
 
 /// The claims of every sign-in, for the code and for a refresh. The `acr` is exactly the
@@ -109,6 +169,19 @@ async fn test_id_token_claims_of_every_sign_in(
     _idms_delayed: &mut IdmServerDelayed,
 ) {
     let client = TestClient::new(idms, CONFIDENTIAL).await;
+    let mut idms_prox_write = idms.proxy_write(START).await.expect("write txn");
+    idms_prox_write
+        .qs_write
+        .internal_modify_uuid(
+            client.uuid,
+            &ModifyList::new_list(vec![Modify::Present(
+                Attribute::OAuth2RFC9068Tokens,
+                Value::new_bool(true),
+            )]),
+        )
+        .expect("RFC 9068 access tokens");
+    idms_prox_write.commit().expect("commit");
+
     let mut ct = START;
     for (auth_type, acr, amr) in SIGN_INS {
         let ident = session(idms, ct, ct, auth_type, Source::Internal).await;
@@ -133,6 +206,9 @@ async fn test_id_token_claims_of_every_sign_in(
         ct += MINUTE;
         let tokens = client.refresh(idms, &tokens, ct).await.expect("refresh");
         assert_claims(idms, &tokens, Some(acr), amr, ct).await;
+
+        ct += MINUTE;
+        assert_no_claims_in_jwt_access_token(idms, &client, &tokens, ct).await;
         ct += MINUTE;
     }
 }

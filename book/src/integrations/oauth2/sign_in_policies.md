@@ -149,8 +149,11 @@ enforced like a policy's `credential-type-minimum`. The discovery document lists
 The ID token tells the client how strong the sign-in was. Each claim is left out when Kubidm doesn't know its value.
 
 - `acr` is one of the values in the table above: the strongest one that the session meets.
-- `amr` is a list of the methods that were used, with the
-  [registered names](https://www.iana.org/assignments/authentication-method-reference-values/authentication-method-reference-values.xhtml).
+- `amr` is a list of the methods that were used. The names are from
+  [RFC 8176](https://www.rfc-editor.org/rfc/rfc8176.html#section-2), except `pop`, which is from
+  [OpenID Connect EAP ACR Values 1.0](https://openid.net/specs/openid-connect-eap-acr-values-1_0.html). All of them are
+  in the
+  [IANA registry](https://www.iana.org/assignments/authentication-method-reference-values/authentication-method-reference-values.xhtml).
 
 | Sign-in                                          | `acr`                             | `amr`                       |
 | ------------------------------------------------ | --------------------------------- | --------------------------- |
