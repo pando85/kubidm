@@ -116,10 +116,10 @@ Unable to proceed with consumer incremental - the supplier sent a change of an e
 
 - The node is refreshed from that supplier without asking, if the supplier has `automatic_refresh = true` in the
   `server.toml` of this node.
-- The node accepts changes again, but never gets the ones that it missed, such as revoked sessions. Nothing reports
-  this: `replication_state` is `healthy` again. Setting `automatic_refresh` to `false` does not prevent it.
+- The node still refuses all changes from that supplier, but the log line is now
+  `this server has missed changes of another server for too long`. Only a refresh by hand ends this.
 
-If the log line stopped without a refresh by hand, refresh one of the two nodes all the same.
+If the log line changed or stopped without a refresh by hand, refresh one of the two nodes all the same.
 
 Look up the UUID on the other nodes, and decide which node to refresh:
 
@@ -152,16 +152,35 @@ brings deleted accounts back.
   `Consumers RUV has desynchronised and diverged`, nothing repairs it by itself, also with `automatic_refresh`.
   `/readyz` can stay 200 with `replication_state` `healthy`. Refresh the node that was away by hand, with steps 2 and 3
   of [Fix](#fix).
+- If the log of a node says `this server has missed changes of another server for too long`, the node refuses to pull
+  from that supplier, and nothing repairs it by itself. Alert on this text. `/readyz` shows `degraded` if the node still
+  gets changes from another supplier. If this is its only supplier, it shows `failed` after 5 minutes and the node is
+  not ready, also if the node itself is the healthy one.
+  - If the node that has this log could not pull for more than 7 days, refresh this node. This also happens when only
+    one direction was broken: the supplier could still pull from this node.
+  - If the supplier was away, refresh the supplier. This is also needed when it was away for almost exactly 7 days, even
+    if nothing was missed: the node can't tell.
+  - Don't refresh from a third node that also has this log. It has missed the same changes.
 
-**Versions up to 1.13.0-rc.3 could accept such a node** and go on replicating. The upgrade does not repair that. If a
-node was ever away for more than 7 days and was not refreshed after that:
+For up to 10 minutes after a node comes back from almost exactly 7 days, a healthy node that pulls from it can get
+`refresh_required`. With `automatic_refresh` the healthy node then loses the changes that only it has. To be safe, turn
+`automatic_refresh` off on the other nodes before you start a node that was away for about 7 days, or refresh that node
+first.
+
+**Versions up to 1.13.0-rc.3 could accept such a node** and go on replicating. The upgrade does not repair that, and it
+does not find servers that an older version has already forgotten. If a node was ever away for more than 7 days and was
+not refreshed after that:
 
 1. Upgrade all nodes.
 2. Look for accounts that exist on one node only. Deleted accounts can also have come back on the other nodes: delete
    them again.
 3. Refresh the node that was away by hand, from a node that was not away, with steps 2 and 3 of [Fix](#fix).
 
-A refresh loses the changes that only the refreshed node has. Repeat them afterwards.
+Upgrade a node before you refresh it. An older node that was just refreshed can be told to refresh again, and with
+`automatic_refresh` it could take the content of a node that was away.
+
+A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
+first. Otherwise repeat the changes afterwards.
 
 ## Verify recovery
 
