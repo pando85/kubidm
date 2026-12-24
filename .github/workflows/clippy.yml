@@ -1,9 +1,12 @@
 ---
 name: Linting checks
 
-# Trigger the workflow on push
+# Branches are checked through their pull request only: a `push` run for them would run twice.
 "on":
   push:
+    branches: [master]
+    tags:
+      - "v*.*.*"
   pull_request:
 
 env:
@@ -19,12 +22,22 @@ concurrency:
 jobs:
   clippy:
     runs-on: ubuntu-latest
+    # clippy is a required check: never give this job `needs` or `if`, or it could be
+    # skipped, which counts as passed. The steps are skipped for a docs-only pull request.
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Look for a docs-only change
+        id: changes
+        continue-on-error: true
+        run: python3 scripts/ci-docs-only.py
       - name: Setup sccache
+        if: steps.changes.outputs.docs_only != 'true'
         uses: mozilla-actions/sccache-action@v0.0.11
         continue-on-error: true
       - name: Fallback if sccache unavailable
+        if: steps.changes.outputs.docs_only != 'true'
         run: |
           sccache_available=true
           if ! command -v sccache &>/dev/null; then
@@ -42,6 +55,7 @@ jobs:
             echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
           fi
       - name: Install dependencies
+        if: steps.changes.outputs.docs_only != 'true'
         run: |
           sudo apt-get update && \
           sudo apt-get install -y \
@@ -55,6 +69,7 @@ jobs:
             libtalloc-dev \
             tpm-udev
       - name: "Run clippy"
+        if: steps.changes.outputs.docs_only != 'true'
         run: |
           rustup component add clippy
           cargo clippy --quiet --all-targets -- -D warnings

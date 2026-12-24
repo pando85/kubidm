@@ -107,9 +107,9 @@ group first, then restart.
 Do it within a week, before the recycle bin is purged. `kubidmd domain remigrate` does not help: it rewrites the
 recycled rule, but leaves it in the recycle bin.
 
-After the purge, a tombstone of the rule remains for about another week. **Don't run `kubidmd domain remigrate` or
-upgrade to a new domain level in that time**: the server panics on the tombstone. Once the tombstone is gone, either of
-them creates the rule again. Run `domain remigrate` on one node only, and let it replicate, as two nodes that create the
-same entry are in conflict.
+After the purge, a tombstone of the rule remains for about another week. In that time `kubidmd domain remigrate` and an
+upgrade to a new domain level skip the rule. Once the tombstone is gone on **every** node, either of them creates the
+rule again. Doing that earlier can damage the other nodes. How to check it, and what to do then:
+[Deleted Built-in Entries](missing_builtin_entries.md#get-the-entry-back).
 
 Going back to an earlier patch release works: the repaired rule is ordinary data to it, and it keeps the new definition.

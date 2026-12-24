@@ -69,6 +69,8 @@ pub mod authorization;
 pub mod batch_modify;
 // Kubidm: built-in access rules that a patch release changed.
 pub(crate) mod builtin_acp_repair;
+// Kubidm: migrations of a database in which a built-in entry was deleted.
+pub(crate) mod builtin_missing;
 pub mod create;
 // Kubidm: template driven delegated administration.
 pub mod delegation;
@@ -3214,7 +3216,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
                 domain_info_version,
                 domain_info_patch_level,
             )
-            .and_then(|()| self.kubidm_remigrate_extension_access_controls())
+            .and_then(|()| self.kubidm_remigrate_extension_builtins())
             .and_then(|()| {
                 self.live_migration = LiveMigration::Checking(skipped_before);
                 self.changed_flags.insert(ChangeFlag::ACP);
