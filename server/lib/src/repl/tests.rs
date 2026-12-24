@@ -22,6 +22,7 @@ use webauthn_rs_core::proto::Credential as WebauthnCredential;
 mod builtin_acp_repair;
 mod extension_level_8;
 mod jit_access;
+mod tombstone_uuid_reuse;
 
 fn repl_initialise(
     from: &mut QueryServerReadTransaction<'_>,
