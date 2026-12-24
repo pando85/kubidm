@@ -513,7 +513,13 @@ async fn test_oauth2_openid_basic_flow_impl(
     eprintln!("userinfo {userinfo:?}");
     eprintln!("oidc {oidc:?}");
 
-    assert_eq!(userinfo, oidc);
+    // Only the ID token says how the person signed in.
+    let expected_userinfo = OidcToken {
+        acr: None,
+        amr: None,
+        ..oidc.clone()
+    };
+    assert_eq!(userinfo, expected_userinfo);
 
     let response = client
         .post(rsclient.make_url(&format!("/oauth2/openid/{TEST_INTEGRATION_RS_ID}/userinfo")))
@@ -1080,7 +1086,13 @@ async fn test_oauth2_openid_public_flow_impl(
     eprintln!("userinfo {userinfo:?}");
     eprintln!("oidc {oidc:?}");
 
-    assert_eq!(userinfo, oidc);
+    // Only the ID token says how the person signed in.
+    let expected_userinfo = OidcToken {
+        acr: None,
+        amr: None,
+        ..oidc.clone()
+    };
+    assert_eq!(userinfo, expected_userinfo);
 
     // auth back with admin so we can test deleting things
     let res = rsclient

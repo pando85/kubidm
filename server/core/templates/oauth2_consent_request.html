@@ -64,7 +64,7 @@
 		(% endif %)
 		<li>
 			(% include "kit/icons/list.html" %)
-			<div class="k-grow"><b>Your account ID</b><small><span class="k-mono">(( released.account_id ))</span>, and when you signed in(% if released.updated_at %) and when your account last changed(% endif %)</small></div>
+			<div class="k-grow"><b>Your account ID</b><small><span class="k-mono">(( released.account_id ))</span>, and when(% if released.sign_in_method %) and how(% endif %) you signed in(% if released.updated_at %) and when your account last changed(% endif %)</small></div>
 		</li>
 		<li>
 			(% include "kit/icons/clock.html" %)

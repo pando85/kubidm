@@ -30,7 +30,8 @@
 //! RFC 9470 `acr_values` on the authorisation request are honoured the same way as
 //! `sign_in_policy_credential_type_minimum`, through the `urn:kubidm:acr:*` values in [`ACR_VALUES`]:
 //! the weakest requested value the server knows is the minimum. Unknown values are
-//! ignored.
+//! ignored. The ID token tells the client the strongest value that the session meets, see
+//! `SignInClaims`.
 //!
 //! Policies are evaluated at sign-in by
 //! [`IdmServerProxyReadTransaction::kubidm_check_oauth2_authorisation`], which wraps the
@@ -67,6 +68,9 @@ use crate::value::{AuthType, CredentialType, SessionState};
 
 mod cause;
 pub use self::cause::{ExplainedAuthorisation, SignInCause};
+
+mod id_token;
+pub(crate) use self::id_token::{acr_values_supported, SignInClaims};
 
 /// The `acr` values for each credential strength, weakest first.
 pub const ACR_VALUES: [(&str, CredentialType); 4] = [
@@ -403,10 +407,18 @@ impl SignInFacts {
         }
     }
 
+    /// Whether a session of `strength` is as strong as `minimum`. The one rule for the policies,
+    /// for the requested `acr_values` and for the `acr` claim.
+    fn strength_meets(strength: CredentialType, minimum: CredentialType) -> bool {
+        strength >= minimum
+    }
+
     fn check_strength(&self, minimum: CredentialType) -> Outcome {
         match self.strength {
             Fact::NotChecked => Outcome::Allow,
-            Fact::Known(Some(strength)) if strength >= minimum => Outcome::Allow,
+            Fact::Known(Some(strength)) if Self::strength_meets(strength, minimum) => {
+                Outcome::Allow
+            }
             Fact::Known(_) => self.step_up(Outcome::Authenticate),
         }
     }
@@ -1426,6 +1438,9 @@ mod tests {
 
 #[cfg(test)]
 mod cause_tests;
+
+#[cfg(test)]
+mod id_token_tests;
 
 #[cfg(test)]
 mod token_tests;

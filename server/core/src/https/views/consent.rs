@@ -188,6 +188,7 @@ mod tests {
                     }),
                     ssh_keys: Some(vec![text.clone()]),
                     updated_at: true,
+                    sign_in_method: true,
                     claims: BTreeMap::from([(text.clone(), vec![text.clone()])]),
                     scopes: BTreeSet::from([text.clone()]),
                 },
@@ -255,7 +256,9 @@ mod tests {
         ] {
             assert!(html.contains(title), "{title}");
         }
-        assert!(html.contains("when your account last changed"));
+        assert!(html.contains(
+            ", and when and how you signed in and when your account last changed</small>"
+        ));
 
         let released = &mut view.details.released;
         released.email = Some(None);
@@ -264,7 +267,9 @@ mod tests {
         released.claims.clear();
         released.scopes.clear();
         released.updated_at = false;
+        released.sign_in_method = false;
         let html = render(&view);
+        assert!(html.contains(", and when you signed in</small>"));
         assert!(html.contains("Your email address"));
         assert!(html.contains("None yet"));
         assert!(html.contains("Your public SSH keys"));

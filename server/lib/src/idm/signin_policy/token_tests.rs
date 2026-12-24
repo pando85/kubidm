@@ -23,11 +23,11 @@ use crate::idm::serviceaccount::{DestroyApiTokenEvent, GenerateApiTokenEvent};
 use crate::prelude::*;
 use crate::value::{AuthType, CredentialType, OAuth2Session, SessionState};
 
-const CONFIDENTIAL: EntryClass = EntryClass::OAuth2ResourceServerBasic;
-const PUBLIC: EntryClass = EntryClass::OAuth2ResourceServerPublic;
+pub(super) const CONFIDENTIAL: EntryClass = EntryClass::OAuth2ResourceServerBasic;
+pub(super) const PUBLIC: EntryClass = EntryClass::OAuth2ResourceServerPublic;
 
 /// The start of the tests, Thursday 1970-01-01 01:40 UTC.
-const START: Duration = Duration::from_secs(TEST_CURRENT_TIME);
+pub(super) const START: Duration = Duration::from_secs(TEST_CURRENT_TIME);
 
 /// Thursday 1970-01-01 at `hour:minute` UTC.
 fn thursday(hour: u64, minute: u64) -> Duration {
@@ -38,14 +38,14 @@ fn ip(value: &str) -> IpAddr {
     value.parse().expect("ip address")
 }
 
-struct TestClient {
-    uuid: Uuid,
+pub(super) struct TestClient {
+    pub(super) uuid: Uuid,
     auth: ClientAuthInfo,
     client_id: Option<String>,
 }
 
 impl TestClient {
-    async fn new(idms: &IdmServer, class: EntryClass) -> Self {
+    pub(super) async fn new(idms: &IdmServer, class: EntryClass) -> Self {
         let uuid = setup_client_of_class(idms, START, class).await;
         let secret = idms
             .proxy_read()
@@ -82,7 +82,7 @@ impl TestClient {
     }
 
     /// What the token endpoint does with a request.
-    async fn token_request(
+    pub(super) async fn token_request(
         &self,
         idms: &IdmServer,
         grant_type: GrantTypeReq,
@@ -104,7 +104,7 @@ impl TestClient {
         result
     }
 
-    async fn exchange(
+    pub(super) async fn exchange(
         &self,
         idms: &IdmServer,
         code: &str,
@@ -118,7 +118,7 @@ impl TestClient {
         self.token_request(idms, grant_type, ct).await
     }
 
-    async fn refresh(
+    pub(super) async fn refresh(
         &self,
         idms: &IdmServer,
         previous: &AccessTokenResponse,
@@ -133,7 +133,7 @@ impl TestClient {
 }
 
 /// Authorise the client as `ident`, consenting if needed, for an authorisation code.
-async fn authorise_code(idms: &IdmServer, ident: &Identity, ct: Duration) -> String {
+pub(super) async fn authorise_code(idms: &IdmServer, ident: &Identity, ct: Duration) -> String {
     match authorise(idms, ident, None, false, ct)
         .await
         .expect("authorise")
@@ -425,14 +425,8 @@ async fn test_token_policy_strength_and_changed_policy(
         .expect("refresh with the token that was denied");
 }
 
-/// The person's session has not replicated to this server: the code, which was issued after
-/// the check at sign-in, is accepted, but a refresh token needs the session.
-#[idm_test]
-async fn test_token_policy_strength_of_an_unknown_session(
-    idms: &IdmServer,
-    _idms_delayed: &mut IdmServerDelayed,
-) {
-    let client = TestClient::new(idms, CONFIDENTIAL).await;
+/// A session of testperson1, signed in at [`START`], that this server has not recorded.
+pub(super) async fn unrecorded_session(idms: &IdmServer) -> Identity {
     let mut idms_prox_write = idms.proxy_write(START).await.expect("write txn");
     let uat = idms_prox_write
         .target_to_account(UUID_TESTPERSON_1)
@@ -447,8 +441,19 @@ async fn test_token_policy_strength_of_an_unknown_session(
     let ident = idms_prox_write
         .process_uat_to_identity(&uat, START, Source::Internal)
         .expect("identity");
-    drop(idms_prox_write);
     assert!(ident.get_session().is_none());
+    ident
+}
+
+/// The person's session has not replicated to this server: the code, which was issued after
+/// the check at sign-in, is accepted, but a refresh token needs the session.
+#[idm_test]
+async fn test_token_policy_strength_of_an_unknown_session(
+    idms: &IdmServer,
+    _idms_delayed: &mut IdmServerDelayed,
+) {
+    let client = TestClient::new(idms, CONFIDENTIAL).await;
+    let ident = unrecorded_session(idms).await;
 
     let code = authorise_code(idms, &ident, START).await;
     policy(
@@ -628,7 +633,10 @@ async fn test_token_policy_expired_session(idms: &IdmServer, _idms_delayed: &mut
 }
 
 /// Create a service account with an API token that expires at `expiry`.
-async fn service_account_token(idms: &IdmServer, expiry: Option<Duration>) -> (Uuid, JwsCompact) {
+pub(super) async fn service_account_token(
+    idms: &IdmServer,
+    expiry: Option<Duration>,
+) -> (Uuid, JwsCompact) {
     let service_account = Uuid::new_v4();
     let mut idms_prox_write = idms.proxy_write(START).await.expect("write txn");
     idms_prox_write
