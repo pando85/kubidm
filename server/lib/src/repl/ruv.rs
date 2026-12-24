@@ -812,6 +812,13 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
         Ok(())
     }
 
+    /// Add an entry that was stored by replication to the RUV, at each of its change ids that the
+    /// RUV has. The anchors of the supplier have to be in the RUV before this.
+    ///
+    /// Kubidm: an entry keeps the change ids of its attributes after they were trimmed. Those must
+    /// not be added again. The start of a range says since when this server knows all changes, and
+    /// that is how a supplier sees that a consumer was away for too long. Keep this on an upstream
+    /// sync, see "Trimmed Change Identifiers" in replication_design_and_notes.md.
     pub fn update_entry_changestate(
         &mut self,
         entry: &EntrySealedCommitted,
@@ -826,18 +833,28 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
             if let Some(idl) = self.data.get_mut(cid) {
                 // We can't guarantee id order, so we have to do this properly.
                 idl.insert_id(eid);
-            } else {
-                let mut idl = IDLBitRange::new();
-                idl.insert_id(eid);
-                self.data.insert(*cid, idl);
+                continue;
             }
 
-            if let Some(server_range) = self.ranged.get_mut(&cid.s_uuid) {
-                server_range.insert(cid.ts);
+            // A trimmed change id is older than all that the RUV still has of that server. A newer
+            // one must stay visible, so that refresh_validate_ruv can refuse it.
+            let is_newest = self
+                .ranged
+                .get(&cid.s_uuid)
+                .and_then(|server_range| server_range.last())
+                .is_some_and(|last| *last < cid.ts);
+
+            // A purge finds the tombstones to delete by their change id in the RUV. A refresh can
+            // bring one whose server is no longer in the ranges of the supplier. Without its
+            // change id it would stay for ever.
+            let is_tombstone = !ecstate.is_live();
+
+            if is_newest || is_tombstone {
+                let mut idl = IDLBitRange::new();
+                idl.insert_id(eid);
+                self.insert_change(cid, idl)?;
             } else {
-                let mut ts_range = BTreeSet::default();
-                ts_range.insert(cid.ts);
-                self.ranged.insert(cid.s_uuid, ts_range);
+                trace!(?cid, "change id was trimmed, not added to the RUV");
             }
         }
 

@@ -579,3 +579,42 @@ prevent the risk of data corruption / zombies.
 There is some harm to extending the RUV trim / tombstone reaping window. This window could be expanded even to values as
 long as years. It would increase the risk of conflicting changes however, where nodes that are segregated for extended
 periods have been accepting changes that may conflict with the other side of the topology.
+
+### Trimmed Change Identifiers
+
+> **Invariant:** the start of a range in the RUV never moves back to a change ID that was trimmed.
+
+An entry keeps the change IDs of its attributes for good, also after a purge trimmed them from the RUV. The start of a
+range says since when a server knows _all_ changes, including deletions. It is the only way to see that another server
+is lagging.
+
+#### What broke
+
+When a server stored an entry from replication, it added all change IDs of that entry to its RUV, also the trimmed ones.
+One change of an old entry was enough to move the start of the ranges back by months, until the next purge. A refresh
+did the same for every entry. In that time:
+
+- A server that was away for longer than `CHANGELOG_MAX_AGE` was not seen as lagging. It got the new changes, but never
+  the deletions and revocations that were already trimmed. Deleted accounts and revoked sessions stayed on it.
+- A healthy server could pull from the one that was away, and got deleted entries back.
+- A healthy server could be told that it is the lagging one. With `automatic_refresh` it then replaced its content with
+  the old one.
+
+#### The rule for stored entries
+
+- `consumer_apply_changes_v1` and `consumer_apply_refresh_v1` in `server/lib/src/repl/consumer.rs` put the anchors of
+  the supplier into the RUV **before** they store entries. The same goes for the change ID of the transaction, if a
+  merge or a conflict makes a change of its own.
+- `update_entry_changestate` in `server/lib/src/repl/ruv.rs` then adds an entry only to change IDs that the RUV has.
+  `rebuild` does the same at a start, so the RUV is the same before and after a restart.
+- A tombstone is always added. A purge finds the tombstones to delete by their change ID in the RUV, so one that is
+  missing there would never be deleted.
+- A change ID that is newer than the range of its server is added too. It can't have been trimmed, and
+  `refresh_validate_ruv` refuses the changes because of it.
+- A refresh from a supplier without any range is refused. The refreshed server would have no overlap with it.
+
+Every server has to follow the rule, because a supplier passes the start of its ranges on in a refresh. No storage or
+replication format changed.
+
+The tests are in `server/lib/src/repl/tests/trimmed_change_ids.rs`. When an upstream sync touches one of these
+functions, keep the behaviour described here, also if git reports no conflict.

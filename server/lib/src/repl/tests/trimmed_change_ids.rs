@@ -691,3 +691,75 @@ async fn test_repl_trimmed_ids_after_refresh(a: &QueryServer, b: &QueryServer) {
         world.report()
     );
 }
+
+/// A server is refreshed from A while A still has a tombstone of B, and B has made no change for
+/// longer than the changelog age. So the ranges of A no longer have B. The refreshed server must
+/// still delete the tombstone at its next purge, also after a restart.
+#[qs_pair_test]
+async fn test_repl_trimmed_ids_tombstone_after_refresh(a: &QueryServer, b: &QueryServer) {
+    let dir = tempfile::tempdir().expect("Failed to create a temporary directory");
+    let (a, b) = (node("A", a), node("B", b));
+    let mut world = World::new(&[a, b], &[]).await;
+
+    let ct = world.advance(1);
+    repl_qs_write(b.qs, ct, |txn| {
+        txn.internal_delete_uuid(DELETED).expect("Failed to delete");
+    })
+    .await;
+    for _ in 0..RECYCLEBIN_MAX_AGE / PURGE_FREQUENCY + 2 {
+        let ct = world.advance(PURGE_FREQUENCY);
+        purge(b.qs, ct).await;
+        repl_settle(&[a.qs, b.qs], ct).await;
+        if entry_state(b.qs, DELETED).await == "tombstone" {
+            break;
+        }
+    }
+
+    // B is gone. A has a change, but has not purged yet.
+    world.advance(CHANGELOG_MAX_AGE);
+    world.change_busy(a).await;
+    world.note("before the refresh", &[a]).await;
+    assert_eq!(entry_state(a.qs, DELETED).await, "tombstone");
+
+    let ct = world.advance(1);
+    let d = repl_open_server(dir.path(), ct).await;
+    let ct = world.advance(1);
+    refresh(a.qs, &d, ct).await.expect("Failed to refresh D");
+    let ct = world.advance(1);
+    let d = restart(d, dir.path(), ct).await;
+    world.note("D started again", &[node("D", &d)]).await;
+    let before = entry_state(&d, DELETED).await;
+    let ct = world.advance(1);
+    purge(&d, ct).await;
+    let after = entry_state(&d, DELETED).await;
+
+    assert_eq!(
+        (before, after),
+        ("tombstone", "absent"),
+        "{}",
+        world.report()
+    );
+}
+
+/// A was away for too long and has just started. Until its first purge it has no ranges to give. A
+/// server that is refreshed from it would have no overlap with it, and could never pull from it.
+#[qs_pair_test]
+async fn test_repl_trimmed_ids_refresh_before_first_purge(a: &QueryServer, b: &QueryServer) {
+    // The start only commits, it changes nothing.
+    let ct = duration_from_epoch_now() + Duration::from_secs(CHANGELOG_MAX_AGE + PURGE_FREQUENCY);
+    repl_qs_write(a, ct, |_txn| {}).await;
+
+    let before = ranges(b).await;
+    let ct = ct + Duration::from_secs(1);
+    assert_eq!(
+        refresh(a, b, ct).await,
+        Err(OperationError::ReplInvalidRUVState)
+    );
+    assert_eq!(ranges(b).await, before);
+
+    purge(a, ct).await;
+    let ct = ct + Duration::from_secs(1);
+    assert_eq!(refresh(a, b, ct).await, Ok(()));
+    assert_eq!(ranges(a).await, ranges(b).await);
+    assert_eq!(pull_once(a, b, ct).await, Pull::NoChanges);
+}

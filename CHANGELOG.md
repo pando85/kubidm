@@ -37,6 +37,16 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Reviving a person or a group from the recycle bin no longer adds it as a static member of the dynamic groups it was
   in. It stayed there when it no longer matched the rule. Now only the rule decides. Static members that an earlier
   revive left in the `member` attribute of a dynamic group are not removed: remove them by hand
+- Replication: a server that was off or cut off for more than 7 days is now always told to refresh, or refused. Until
+  now it could go on as if nothing had happened. It then **kept deleted accounts and revoked sessions**, and could bring
+  them back on a healthy server. With `automatic_refresh`, a healthy server could even replace its content with the old
+  one
+  - **Upgrade every server.** One that is not upgraded can still accept a server that was away for too long
+  - **The upgrade does not repair servers that already differ.** If a server was ever away for more than 7 days and was
+    not refreshed after that, refresh it by hand from one that was not away. See
+    [A Node Was Away for More Than 7 Days](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-node-was-away-for-more-than-7-days)
+  - `automatic_refresh` does not repair every such server. If its log says
+    `the supplier has indicated that our RUV is ahead`, refresh it by hand
 - Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
   deployment, and a revived group gives its members their memberships back at once
 
