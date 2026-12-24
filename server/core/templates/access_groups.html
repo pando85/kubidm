@@ -1,0 +1,11 @@
+/* One list on the page "My access". Needs `list`, a GroupList. A long one is folded, which works without scripts. */
+<section>
+	<div class="k-head"><div><h2>(( list.title ))</h2>(% if let Some(about) = list.about %)<p>(( about ))</p>(% endif %)</div></div>
+	(% let rows = &list.rows %)(% include "access_group_rows.html" %)
+	(% if !list.more.is_empty() %)
+	<details class="k-more mt-2 mb-0">
+		<summary class="mb-2">(( list.more_words() ))</summary>
+		(% let rows = &list.more %)(% include "access_group_rows.html" %)
+	</details>
+	(% endif %)
+</section>

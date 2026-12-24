@@ -81,6 +81,8 @@ pub mod identity;
 pub(crate) mod keys;
 pub(crate) mod migrations;
 pub mod modify;
+// Kubidm: the groups of the caller, and when they leave them.
+pub mod my_access;
 pub(crate) mod recycle;
 pub mod scim;
 // Kubidm: outbound SCIM provisioning targets.

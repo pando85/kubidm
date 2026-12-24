@@ -305,3 +305,61 @@ export async function accessReviews(request) {
     );
     return { secrets, runs, decide, cancel };
 }
+
+/**
+ * Two people and what they are in: one has only everyday groups, the other one many groups, some of
+ * them for a time, and a request that waits. Returns the secrets of both by name.
+ */
+export async function ownAccess(request) {
+    const { idmAdmin, admin } = await administrators(request);
+    const secrets = {};
+    for (const [name, displayname] of [
+        ["noor.haddad", "Noor Haddad"],
+        ["oskar.nyberg", "Oskar Nyberg"],
+        ["ama.boateng", "Ama Boateng"],
+    ]) {
+        await createPerson(idmAdmin, name, displayname);
+        if (name !== "ama.boateng") secrets[name] = await setCredentials(idmAdmin, name);
+    }
+
+    await createGroup(idmAdmin, "design_team", { member: ["noor.haddad", "oskar.nyberg"] });
+    await createGroup(idmAdmin, "berlin_office", { member: ["design_team"] });
+    for (let number = 1; number <= 24; number += 1) {
+        await createGroup(idmAdmin, `project_${String(number).padStart(2, "0")}`, { member: ["oskar.nyberg"] });
+    }
+    for (const [name, days] of [
+        ["release_managers", 6],
+        ["subsidiary_accounting_quarterly_closing_and_reporting_reviewers", 41],
+    ]) {
+        await createGroup(idmAdmin, name);
+        await idmAdmin.post(`/v1/group/${name}/_attr/class`, ["time_bounded_grant"]);
+        await idmAdmin.post(`/v1/group/${name}/_time_bounded_member`, {
+            member: "oskar.nyberg",
+            valid_until: new Date(Date.now() + days * 86_400_000 + 3_600_000).toISOString(),
+        });
+    }
+    await createGroup(idmAdmin, "release_notes_readers", { member: ["release_managers"] });
+
+    await createGroup(idmAdmin, "warehouse_admins");
+    await idmAdmin.post("/v1/group/warehouse_admins/_attr/class", ["time_bounded_grant"]);
+    await idmAdmin.post("/v1/group/warehouse_admins/_attr/max_grant_duration", ["14400"]);
+    await admin.addMembers("idm_high_privilege", ["ama.boateng", "warehouse_admins"]);
+    await idmAdmin.post("/v1/approval/policy", {
+        name: "warehouse",
+        description: null,
+        operation_types: ["groupmembershipjustintime"],
+        approvers: [await idmAdmin.uuid("person", "ama.boateng")],
+        backup_approvers: [],
+        pattern: "anyone",
+        timeout_seconds: 7200,
+        escalation_timeout_seconds: null,
+        target_groups: [await idmAdmin.uuid("group", "warehouse_admins")],
+    });
+    const oskar = await signInWithApi(request, "oskar.nyberg", secrets["oskar.nyberg"]);
+    await oskar.post("/v1/jit_access", {
+        group: "warehouse_admins",
+        duration_seconds: 3600,
+        justification: "The nightly stock import failed.",
+    });
+    return secrets;
+}

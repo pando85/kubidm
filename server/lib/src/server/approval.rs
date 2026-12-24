@@ -109,7 +109,7 @@ mod independence;
 pub(crate) mod jit;
 mod view;
 
-pub use view::{ApprovalRequestSummary, ApprovalRequestView};
+pub use view::{ApprovalRequestSummary, ApprovalRequestView, OwnApprovalRequests};
 
 /// The most nested members that the group which a `group_membership_high_privilege` request
 /// adds may have. Every one of them is a party of the request, so the approvers have to be
