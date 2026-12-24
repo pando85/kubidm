@@ -12,7 +12,9 @@
 #      as for a patch release, it must start on it and read what the new one wrote.
 #   4. The way back, as documented in book/src/runbooks/upgrade_kubidm.md: move the database
 #      aside and restore the backup with the old release. Where the old release refuses the
-#      upgraded database, restoring straight over it is tried first and only reported.
+#      upgraded database, restoring straight over it is tried first and only reported:
+#      releases up to 1.13.0-rc.3 can't do it, later ones must. Make it a check, and the
+#      documented way back, once OLD_VERSION is later than that.
 #
 # Every input can be overridden through the environment, see CONFIG.
 
@@ -707,8 +709,8 @@ db_checksums() {
         'cd /data && for f in kubidm.db kubidm.db-wal kubidm.db-journal; do if [ -e "$f" ]; then sha256sum "$f"; fi; done'
 }
 
-# Not a check: a later release may well restore straight over a newer database. What
-# happens is printed, so that the documentation can be held against it.
+# Not a check yet: 1.13.0-rc.3 and older can't restore straight over a newer database, later
+# releases can. What happens is printed, so that the documentation can be held against it.
 restore_over_report() {
     local rc=0
     dump "${NEW_SERVER_IMAGE}" before-restore-over >/dev/null
@@ -718,7 +720,7 @@ restore_over_report() {
     cp "${STATE}/restore-over.log" "${ARTIFACT_DIR}/containers/restore-over.log"
 
     echo "RESULT database restore of ${OLD_VERSION} over the upgraded database: exit ${rc}"
-    grep -E 'unknown variant|Failed to|Unable to|Restore Success' "${STATE}/restore-over.log" | head -n 10 || true
+    grep -E 'unknown variant|Failed to|Unable to|was replaced by|Restore Success' "${STATE}/restore-over.log" | head -n 10 || true
     if cmp -s "${STATE}/sums-before" "${STATE}/sums-after"; then
         echo "RESULT database files: same bytes as before"
     else

@@ -51,11 +51,13 @@ pub(crate) mod dbentry;
 pub(crate) mod dbrepl;
 pub(crate) mod dbvalue;
 
+mod exclusive_file;
 mod idl_arc_sqlite;
 mod idl_sqlite;
 pub(crate) mod idxkey;
 pub(crate) mod keystorage;
 
+pub use self::exclusive_file::{database_side_files, ExclusiveDatabaseFile};
 pub(crate) use self::idxkey::{IdxKey, IdxKeyRef, IdxKeyToRef, IdxSlope};
 use crate::be::idl_arc_sqlite::{
     IdlArcSqlite, IdlArcSqliteReadTransaction, IdlArcSqliteTransaction,

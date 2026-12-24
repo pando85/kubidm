@@ -1240,6 +1240,13 @@ docker run --rm -i -t -v kubidmd:/data -v kubidmd_backups:/backup \
 docker start <container name>
 ```
 
+A restore replaces the content of the database. If this version can't load the database at all, because a newer version
+stored something in it that this one doesn't know, or because an entry is broken, `restore`, `restore-s3` and `recover`
+restore into a new file instead. It takes the place of the database once it is complete, with the same owner and mode.
+The old database is kept next to it as `<database>.replaced-<time>`, and the command prints that name. This needs free
+space for a second database, see [Roll back](runbooks/upgrade_kubidm.md#restore-over-the-database). A database that is
+locked, in use, not readable or damaged as a file is never replaced: the restore fails and changes nothing.
+
 ### Restoring from S3
 
 `kubidmd database restore-s3` downloads a backup from the bucket configured in `[online_backup.s3]`, verifies its

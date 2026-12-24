@@ -330,7 +330,7 @@ pub fn write_verified_local_backup(
 
 /// Make the directory entries of the directory holding `path` durable.
 #[cfg(unix)]
-fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
+pub(super) fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
     match path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         Some(dir) => std::fs::File::open(dir)?.sync_all(),
         None => std::fs::File::open(".")?.sync_all(),
@@ -339,7 +339,7 @@ fn sync_parent_dir(path: &Path) -> std::io::Result<()> {
 
 /// Directories can not be opened for syncing on this platform.
 #[cfg(not(unix))]
-fn sync_parent_dir(_path: &Path) -> std::io::Result<()> {
+pub(super) fn sync_parent_dir(_path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 

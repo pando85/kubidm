@@ -75,6 +75,9 @@ database file with the backup directory and the WAL directory still in place. Fo
    When the database file is missing, the log shows `SQLite Error ... no such table: id2entry` once while the new
    database is created: that is expected.
 
+   When this version can't load the database, for example because a newer one wrote it, both commands put a new file in
+   its place and keep the old one as `<database>.replaced-<time>`. They print that name.
+
    With backup encryption enabled, the commands refuse a plain (unencrypted) backup or WAL segment, such as one written
    before encryption was turned on, and exit 1 without changing anything. The error says
    `A plain backup is not authenticated by the encryption key` or

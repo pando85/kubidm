@@ -5,6 +5,7 @@ pub mod finalize;
 pub mod metrics;
 pub mod online;
 pub mod pitr;
+mod replace;
 pub mod restore;
 pub mod retention;
 pub mod s3;

@@ -30,6 +30,7 @@ mod person;
 mod pitr_test;
 mod proto_v1_test;
 mod replication_health_test;
+mod restore_replace_test;
 mod s3_recovery_test;
 mod s3_replication_test;
 mod scim_openfga_test;
