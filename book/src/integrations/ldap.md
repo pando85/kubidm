@@ -145,11 +145,28 @@ ldapwhoami -H ldaps://idm.example.com -x -D "dn=token" -w "..."
 # u: demo_service@idm.example.com
 ```
 
-An application that only needs to read the `mail` attribute needs its service account in `idm_account_mail_read`:
+### Read Groups for Bind Accounts
+
+A new service account can read only its own entry, so a search with its token finds no users. An application that looks
+up users and groups needs its service account in `idm_unix_authentication_read`:
+
+```bash
+kubidm group add-members idm_unix_authentication_read demo_service --name idm_admin
+```
+
+That group reads only the accounts and groups that have POSIX enabled (see
+[POSIX Accounts and Groups](../accounts/posix_accounts_and_groups.md)): `name`, `spn`, `uuid`, `displayname`,
+`memberof`, `member`, `gidnumber`, `loginshell` and `sshpublickey`. The `anonymous` account is a member of it by
+default, which is why a POSIX password bind can search for the same entries.
+
+The group does not read `mail`. An application that needs it also needs the service account in `idm_account_mail_read`:
 
 ```bash
 kubidm group add-members idm_account_mail_read demo_service --name admin
 ```
+
+`idm_account_mail_read` also reads `name`, `spn`, `uuid`, `displayname` and `memberof` of every person, with or without
+POSIX.
 
 Don't use `idm_people_pii_read` for this. It also lets the account read legal names, and is a high privilege group.
 
