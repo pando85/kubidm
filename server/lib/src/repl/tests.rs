@@ -23,6 +23,7 @@ mod builtin_acp_repair;
 mod builtin_missing;
 mod extension_level_8;
 mod jit_access;
+mod tombstone_uuid_reuse;
 mod trimmed_change_ids;
 
 fn repl_initialise(
@@ -6659,6 +6660,17 @@ async fn test_repl_merge_without_new_content_is_not_a_change(a: &QueryServer, b:
 
 /// Open a server with its database in this directory, like a start of the daemon does.
 async fn repl_open_server(dir: &std::path::Path, ct: Duration) -> QueryServer {
+    let (be, schema) = repl_open_backend(dir);
+    let server = QueryServer::new(be, schema, "example.com".to_string(), ct)
+        .expect("Failed to setup Query Server");
+    server
+        .initialise_helper(ct, DOMAIN_TGT_LEVEL)
+        .await
+        .expect("init failed!");
+    server
+}
+
+fn repl_open_backend(dir: &std::path::Path) -> (crate::be::Backend, crate::schema::Schema) {
     use crate::be::{Backend, BackendConfig};
     use crate::schema::Schema;
     use kubidm_proto::internal::FsType;
@@ -6670,13 +6682,7 @@ async fn repl_open_server(dir: &std::path::Path, ct: Duration) -> QueryServer {
     };
     let config = BackendConfig::new(Some(&dir.join("test.db")), 1, FsType::Generic, Some(2048));
     let be = Backend::new(config, idxmeta, false).expect("Failed to init BE");
-    let server = QueryServer::new(be, schema, "example.com".to_string(), ct)
-        .expect("Failed to setup Query Server");
-    server
-        .initialise_helper(ct, DOMAIN_TGT_LEVEL)
-        .await
-        .expect("init failed!");
-    server
+    (be, schema)
 }
 
 /// A merge with new content is a change of the replica that merged. A restart of that replica
