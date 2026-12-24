@@ -36,6 +36,8 @@ struct AccessView {
     navbar_ctx: NavbarCtx,
     /// Groups that the person leaves by themselves, the first one first.
     ending: Option<GroupList>,
+    /// A rule about memberships decides on these, and there is no planned end.
+    ruled: Option<GroupList>,
     /// The person is in these directly.
     lasting: Option<GroupList>,
     /// The person is in these because another one of their groups is.
@@ -65,25 +67,26 @@ struct GroupRow {
 
 impl GroupRow {
     fn new(group: &MyGroup, now: OffsetDateTime) -> Self {
-        let name = group.name.clone();
-        match group.until {
-            Some(until) => {
-                let left = time_left(now, until);
-                GroupRow {
-                    name,
-                    detail: Some(if group.nested {
-                        format!("{left}. Through another group")
-                    } else {
-                        left
-                    }),
-                    label: Some(Label::new("wait", format!("Until {}", at(until)))),
-                }
+        let mut detail = Vec::new();
+        if let Some(until) = group.until {
+            let left = time_left(now, until);
+            if group.by_rule {
+                detail.push(format!("{left} at most"));
+                detail.push("A rule can end it earlier".to_string());
+            } else {
+                detail.push(left);
             }
-            None => GroupRow {
-                name,
-                detail: None,
-                label: None,
-            },
+        }
+        // The others have a list of their own.
+        if group.nested && (group.until.is_some() || group.by_rule) {
+            detail.push("Through another group".to_string());
+        }
+        GroupRow {
+            name: group.name.clone(),
+            detail: (!detail.is_empty()).then(|| detail.join(". ")),
+            label: group
+                .until
+                .map(|until| Label::new("wait", format!("Until {}", at(until)))),
         }
     }
 }
@@ -114,18 +117,22 @@ impl GroupList {
     }
 }
 
-/// `ending` has the groups that the person leaves, the first one first.
-fn sentence(band: Band, all: usize, ending: &[&MyGroup]) -> Band {
+/// `ending` has the groups that the person leaves, the first one first. `ruled` is how many of the
+/// others follow a rule.
+fn sentence(band: Band, all: usize, ending: &[&MyGroup], ruled: usize) -> Band {
     let band = band.text("You are in ");
     if all == 0 {
         return band.strong("no group");
     }
     let band = band.strong(count(all, "group"));
     let Some(first) = ending.first().and_then(|group| group.until) else {
-        return band.note(if all == 1 {
-            "It has no end date."
-        } else {
-            "None of them has an end date."
+        let can_end = "and can end when your other groups change.";
+        return band.note(match (ruled, all) {
+            (0, 1) => "It has no end date.".to_string(),
+            (0, _) => "None of them has an end date.".to_string(),
+            (1, 1) => format!("It follows a rule, {can_end}"),
+            (1, _) => format!("1 of them follows a rule, {can_end}"),
+            (ruled, _) => format!("{ruled} of them follow a rule, {can_end}"),
         });
     };
     let band = if ending.len() == all {
@@ -135,11 +142,17 @@ fn sentence(band: Band, all: usize, ending: &[&MyGroup]) -> Band {
             .strong(ending.len().to_string())
             .text(" of them for a limited time")
     };
-    band.note(if ending.len() == 1 {
-        format!("That one ends on {}.", at(first))
+    let which = if ending.len() == 1 {
+        "That one"
     } else {
-        format!("The first one ends on {}.", at(first))
-    })
+        "The first one"
+    };
+    let latest = if ending.iter().any(|group| group.by_rule) {
+        " at the latest"
+    } else {
+        ""
+    };
+    band.note(format!("{which} ends on {}{latest}.", at(first)))
 }
 
 impl AccessView {
@@ -155,12 +168,13 @@ impl AccessView {
             own.into_iter().partition(|group| group.until.is_some());
         // They come sorted by name, which stays for the same time.
         ending.sort_by_key(|group| group.until);
+        let (ruled, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|group| group.by_rule);
         let (nested, lasting): (Vec<_>, Vec<_>) = rest.into_iter().partition(|group| group.nested);
 
         AccessView {
-            navbar_ctx: navbar_ctx.say(|band| sentence(band, all, &ending)),
+            navbar_ctx: navbar_ctx.say(|band| sentence(band, all, &ending, ruled.len())),
             lasting: GroupList::new(
-                if ending.is_empty() {
+                if ending.is_empty() && ruled.is_empty() {
                     "Your groups"
                 } else {
                     "Without an end date"
@@ -173,6 +187,12 @@ impl AccessView {
                 "Through another group",
                 Some("You are in these because another group of yours is."),
                 &nested,
+                now,
+            ),
+            ruled: GroupList::new(
+                "By a rule",
+                Some("They can end when your other groups change, for example when one of them ends."),
+                &ruled,
                 now,
             ),
             ending: GroupList::new(
@@ -239,7 +259,15 @@ mod tests {
             name: name.to_string(),
             nested,
             until: days.map(|days| NOW + Duration::days(days)),
+            by_rule: false,
             everyone: false,
+        }
+    }
+
+    fn by_rule(name: &str, nested: bool, days: Option<i64>) -> MyGroup {
+        MyGroup {
+            by_rule: true,
+            ..group(name, nested, days)
         }
     }
 
@@ -370,6 +398,49 @@ mod tests {
         let html = page(&[on_call], &no_requests());
         assert!(html.contains("That one ends on 7 January 1970, 23:59 UTC."));
         assert!(html.contains("Until 7 January 1970, 23:59 UTC"));
+    }
+
+    #[test]
+    fn a_rule_is_never_lasting() {
+        let html = page(
+            &[
+                group("design", false, None),
+                by_rule("door", true, None),
+                by_rule("rota", false, None),
+            ],
+            &no_requests(),
+        );
+        in_order(
+            &html,
+            &[
+                "<h1>You are in <b>3 groups</b></h1>",
+                "2 of them follow a rule, and can end when your other groups change.",
+                "<h2>By a rule</h2>",
+                "They can end when your other groups change, for example when one of them ends.",
+                "<b>door</b><small>Through another group</small>",
+                "<b>rota</b>",
+                "<h2>Without an end date</h2>",
+                "<b>design</b>",
+            ],
+        );
+        for hidden in ["None of them", "limited time", "<h2>Your groups</h2>"] {
+            assert!(!html.contains(hidden), "{hidden}");
+        }
+
+        let html = page(&[by_rule("rota", false, None)], &no_requests());
+        assert!(html.contains("It follows a rule, and can end when your other groups change."));
+        assert!(!html.contains("end date"));
+
+        // With a last day.
+        let html = page(&[by_rule("keys", true, Some(6))], &no_requests());
+        for text in [
+            "That one ends on 7 January 1970, 00:00 UTC at the latest.",
+            "<small>6 days left at most. A rule can end it earlier. Through another group</small>",
+            "Until 7 January 1970, 00:00 UTC",
+        ] {
+            assert!(html.contains(text), "{text}");
+        }
+        assert!(!html.contains("<h2>By a rule</h2>"));
     }
 
     #[test]

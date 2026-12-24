@@ -21,6 +21,16 @@
 //! [`MyGroup::nested`] is about the way in that this end belongs to. Someone who is in a group for
 //! an hour, and for good through their team, is in it through another group: that is what stays.
 //!
+//! # Groups with a rule
+//!
+//! The rule of a dynamic group can refer to memberships. Then a membership in it can end when another
+//! one does. This does not work out when: [`MyGroup::by_rule`] says that a rule decides, and the page
+//! says so. The same goes for groups that are only reached through such a group. If there is also an
+//! end that holds in any case, `until` has it. A way in without such a rule that lasts at least as
+//! long wins. The rule itself is not in the answer.
+//!
+//! # Which memberships count
+//!
 //! The rules are those of `plugins::memberof`: a grant on a high privilege or dynamic group gives
 //! nothing, and temporary access to a high privilege group comes from an approved request. A
 //! membership that is over is left out at once, even if `memberof` still has it for a second.
@@ -30,6 +40,7 @@ use crate::server::access::AccessControlsTransaction;
 use crate::server::approval::jit::jit_memberships;
 use crate::server::directory::allows;
 use crate::server::time_bounded::active_grant_end;
+use kubidm_proto::internal::Filter as ProtoFilter;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -42,57 +53,150 @@ pub struct MyGroup {
     /// What keeps them in it until `until` is another one of their groups. They may also be in it
     /// directly, for a shorter time.
     pub nested: bool,
-    /// When they leave it. `None` if that is not planned.
+    /// When they leave it, at the latest. `None` if that is not planned.
     pub until: Option<OffsetDateTime>,
-    /// It is built in and comes with the account, so it says nothing about this person.
+    /// A rule about memberships decides, so it can end at any time before `until`: when their other
+    /// groups change.
+    pub by_rule: bool,
+    /// It is built in and came with the account, so it says nothing about this person.
     pub everyone: bool,
 }
 
-/// If the built-in `group` comes with the account of somebody who is in `groups`.
-///
-/// These are the two dynamic groups, and those that let people change their own names as long as they
-/// have all persons in them, which is the default. Other built-in groups, such as `idm_admins`, are
-/// real access, also if a site gives them to everyone.
-fn is_for_everyone(
-    group: &EntrySealedCommitted,
-    groups: &BTreeMap<Uuid, Arc<EntrySealedCommitted>>,
-    now: OffsetDateTime,
-) -> bool {
-    let through = |member: Uuid| {
-        end_in(group, member, now) == Some(End::Never)
-            && groups
-                .get(&member)
-                .is_some_and(|member| is_for_everyone(member, groups, now))
+/// A moment at which a membership can end. A later one is greater.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum When {
+    /// Any moment: it is not known here.
+    AnyTime,
+    At(OffsetDateTime),
+    Never,
+}
+
+/// When a membership ends: not before `surely`, and at `at_most` in any case. These are the same
+/// unless the rule of a dynamic group has a say in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct End {
+    surely: When,
+    at_most: When,
+}
+
+impl End {
+    /// Until somebody changes it.
+    const NEVER: End = End {
+        surely: When::Never,
+        at_most: When::Never,
     };
-    match group.get_uuid() {
-        UUID_IDM_ALL_PERSONS | UUID_IDM_ALL_ACCOUNTS => true,
-        UUID_IDM_PEOPLE_SELF_NAME_WRITE => through(UUID_IDM_ALL_PERSONS),
-        // Nested in this order only, so this ends, also if a site puts them in each other.
-        UUID_IDM_PEOPLE_SELF_DISPLAY_NAME_WRITE => {
-            through(UUID_IDM_ALL_PERSONS) || through(UUID_IDM_PEOPLE_SELF_NAME_WRITE)
+    /// As long as a rule about memberships says so.
+    const RULE: End = End {
+        surely: When::AnyTime,
+        at_most: When::Never,
+    };
+
+    fn at(until: OffsetDateTime) -> End {
+        End {
+            surely: When::At(until),
+            at_most: When::At(until),
         }
-        _ => false,
+    }
+
+    /// Of a membership that needs both of these.
+    fn both(self, other: End) -> End {
+        End {
+            surely: self.surely.min(other.surely),
+            at_most: self.at_most.min(other.at_most),
+        }
+    }
+
+    /// Of a membership for which one of these is enough.
+    fn either(self, other: End) -> End {
+        End {
+            surely: self.surely.max(other.surely),
+            at_most: self.at_most.max(other.at_most),
+        }
+    }
+
+    fn follows_rule(self) -> bool {
+        self.surely != self.at_most
     }
 }
 
-/// When a membership ends. No end is later than every end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum End {
-    At(OffsetDateTime),
-    Never,
+/// If the members of `group` come from a rule that refers to memberships, wherever that is in the
+/// rule. Such a membership can end when another one does.
+fn follows_memberships(group: &EntrySealedCommitted) -> bool {
+    group
+        .get_ava_single_protofilter(Attribute::DynGroupFilter)
+        .is_some_and(refers_to_memberships)
+}
+
+fn refers_to_memberships(rule: &ProtoFilter) -> bool {
+    match rule {
+        ProtoFilter::Eq(attr, _) | ProtoFilter::Cnt(attr, _) | ProtoFilter::Pres(attr) => matches!(
+            Attribute::from(attr.as_str()),
+            Attribute::MemberOf | Attribute::DirectMemberOf
+        ),
+        ProtoFilter::Or(rules) | ProtoFilter::And(rules) => rules.iter().any(refers_to_memberships),
+        ProtoFilter::AndNot(rule) => refers_to_memberships(rule),
+        ProtoFilter::SelfUuid => false,
+    }
+}
+
+fn is_in(group: &EntrySealedCommitted, attr: Attribute, member: Uuid) -> bool {
+    group
+        .get_ava_refer(attr)
+        .is_some_and(|members| members.contains(&member))
 }
 
 /// When the membership ends that `group` gives `member` directly. `None` if it gives none at
 /// `now`. Approved requests are not on the group, so they don't count here.
 fn end_in(group: &EntrySealedCommitted, member: Uuid, now: OffsetDateTime) -> Option<End> {
-    let is_lasting = [Attribute::Member, Attribute::DynMember]
+    let by_hand = is_in(group, Attribute::Member, member).then_some(End::NEVER);
+    let by_rule = is_in(group, Attribute::DynMember, member).then(|| {
+        if follows_memberships(group) {
+            End::RULE
+        } else {
+            End::NEVER
+        }
+    });
+    let for_a_time = active_grant_end(group, member, now).map(End::at);
+    [by_hand, by_rule, for_a_time]
         .into_iter()
-        .filter_map(|attr| group.get_ava_refer(attr))
-        .any(|members| members.contains(&member));
-    if is_lasting {
-        Some(End::Never)
-    } else {
-        active_grant_end(group, member, now).map(End::At)
+        .flatten()
+        .reduce(End::either)
+}
+
+/// If the built-in `group` came to `caller` with the account, and nobody gave it to them.
+///
+/// These are the two dynamic groups, and those that let people change their own names as long as they
+/// have all persons in them, which is the default. Other built-in groups, such as `idm_admins`, are
+/// real access, also if a site gives them to everyone. `direct` has the groups that the caller is in
+/// directly.
+fn came_with_the_account(
+    group: &EntrySealedCommitted,
+    caller: Uuid,
+    groups: &BTreeMap<Uuid, Arc<EntrySealedCommitted>>,
+    direct: &BTreeMap<Uuid, End>,
+    now: OffsetDateTime,
+) -> bool {
+    let through = |member: Uuid| {
+        end_in(group, member, now) == Some(End::NEVER)
+            && groups
+                .get(&member)
+                .is_some_and(|member| came_with_the_account(member, caller, groups, direct, now))
+    };
+    let uuid = group.get_uuid();
+    match uuid {
+        // By their rule, and not by hand. Temporary memberships give nothing here.
+        UUID_IDM_ALL_PERSONS | UUID_IDM_ALL_ACCOUNTS => {
+            is_in(group, Attribute::DynMember, caller) && !is_in(group, Attribute::Member, caller)
+        }
+        UUID_IDM_PEOPLE_SELF_NAME_WRITE => {
+            !direct.contains_key(&uuid) && through(UUID_IDM_ALL_PERSONS)
+        }
+        // Nested in this order only, so this ends, also if a site puts them in each other.
+        UUID_IDM_PEOPLE_SELF_DISPLAY_NAME_WRITE => {
+            !direct.contains_key(&uuid)
+                && (through(UUID_IDM_ALL_PERSONS) || through(UUID_IDM_PEOPLE_SELF_NAME_WRITE))
+        }
+        _ => false,
     }
 }
 
@@ -144,13 +248,13 @@ pub(crate) fn my_access_at<'a, T: QueryServerTransactionPrivate<'a>>(
     // Reading the approved requests costs more, and most people have none.
     if stored
         .iter()
-        .any(|uuid| direct.get(uuid) != Some(&End::Never))
+        .any(|uuid| direct.get(uuid) != Some(&End::NEVER))
     {
         for grant in jit_memberships(qs, now)? {
             if grant.member == caller && stored.contains(&grant.group) {
-                let end = End::At(grant.until);
+                let end = End::at(grant.until);
                 let known = direct.entry(grant.group).or_insert(end);
-                *known = end.max(*known);
+                *known = known.either(end);
             }
         }
     }
@@ -171,12 +275,14 @@ pub(crate) fn my_access_at<'a, T: QueryServerTransactionPrivate<'a>>(
             let Some(through) = groups
                 .get(parent)
                 .and_then(|parent| end_in(parent, member, now))
-                .map(|nested| nested.min(end))
+                .map(|nested| nested.both(end))
             else {
                 continue;
             };
-            if ends.get(parent).is_none_or(|known| *known < through) {
-                ends.insert(*parent, through);
+            let known = ends.get(parent).copied();
+            let longest = known.map_or(through, |known| known.either(through));
+            if known != Some(longest) {
+                ends.insert(*parent, longest);
                 todo.push(*parent);
             }
         }
@@ -185,15 +291,20 @@ pub(crate) fn my_access_at<'a, T: QueryServerTransactionPrivate<'a>>(
     let mut mine: Vec<MyGroup> = groups
         .iter()
         .filter_map(|(uuid, group)| {
-            let end = ends.get(uuid)?;
+            let end = *ends.get(uuid)?;
+            let is_direct = direct.get(uuid).is_some_and(|direct| {
+                *direct == end || (end.follows_rule() && direct.at_most == end.at_most)
+            });
             Some(MyGroup {
                 name: group.get_ava_single_iname(Attribute::Name)?.to_string(),
-                nested: direct.get(uuid) != Some(end),
-                until: match end {
-                    End::At(until) => Some(*until),
-                    End::Never => None,
+                nested: !is_direct,
+                until: match end.at_most {
+                    When::At(until) => Some(until),
+                    When::AnyTime | When::Never => None,
                 },
-                everyone: is_for_everyone(group, &groups, now),
+                by_rule: end.follows_rule(),
+                everyone: end == End::NEVER
+                    && came_with_the_account(group, caller, &groups, &direct, now),
             })
         })
         .collect();
@@ -228,6 +339,11 @@ mod tests {
     const COMPANY: Uuid = uuid::uuid!("5c0a1d3e-7f42-4b8e-9d15-2e6f8a7b0012");
     const ON_CALL: Uuid = uuid::uuid!("5c0a1d3e-7f42-4b8e-9d15-2e6f8a7b0013");
     const PAGER: Uuid = uuid::uuid!("5c0a1d3e-7f42-4b8e-9d15-2e6f8a7b0014");
+    const ROTA: Uuid = uuid::uuid!("5c0a1d3e-7f42-4b8e-9d15-2e6f8a7b0015");
+    const DOOR: Uuid = uuid::uuid!("5c0a1d3e-7f42-4b8e-9d15-2e6f8a7b0016");
+    const KEYS: Uuid = uuid::uuid!("5c0a1d3e-7f42-4b8e-9d15-2e6f8a7b0017");
+    const STAFF: Uuid = uuid::uuid!("5c0a1d3e-7f42-4b8e-9d15-2e6f8a7b0018");
+    const GUESTS: Uuid = uuid::uuid!("5c0a1d3e-7f42-4b8e-9d15-2e6f8a7b0019");
 
     fn secs(secs: u64) -> Duration {
         Duration::from_secs(secs)
@@ -260,6 +376,33 @@ mod tests {
             entry.add_ava(Attribute::Member, Value::ReferN(*member));
         }
         entry
+    }
+
+    fn dynamic_group(name: &str, uuid: Uuid, rule: ProtoFilter) -> EntryInitNew {
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Group.to_value()),
+            (Attribute::Class, EntryClass::DynGroup.to_value()),
+            (Attribute::Name, Value::new_iname(name)),
+            (Attribute::Uuid, Value::Uuid(uuid)),
+            (Attribute::DynGroupFilter, Value::JsonFilt(rule))
+        )
+    }
+
+    fn eq(attr: Attribute, value: &str) -> ProtoFilter {
+        ProtoFilter::Eq(attr.to_string(), value.to_string())
+    }
+
+    fn all_persons_and(rule: ProtoFilter) -> ProtoFilter {
+        ProtoFilter::And(vec![eq(Attribute::Class, "person"), rule])
+    }
+
+    fn add_member(txn: &mut QueryServerWriteTransaction<'_>, group: Uuid, member: Uuid) {
+        txn.internal_modify_uuid(
+            group,
+            &ModifyList::new_append(Attribute::Member, Value::ReferN(member)),
+        )
+        .expect("modify");
     }
 
     /// Ada is in the team, which is in the company. Whoever is on call is in the pager group.
@@ -301,18 +444,51 @@ mod tests {
         .expect("grant");
     }
 
-    /// The groups of an account, without those that come with it.
-    fn mine(
+    fn shown(
         txn: &mut QueryServerWriteTransaction<'_>,
         uuid: Uuid,
         ct: Duration,
+        by_rule: bool,
     ) -> Vec<(String, bool, Option<OffsetDateTime>)> {
         let ident = ident(txn, uuid);
         my_access_at(txn, &ident, odt(ct))
             .expect("my access")
             .into_iter()
-            .filter(|group| !group.everyone)
+            .filter(|group| !group.everyone && group.by_rule == by_rule)
             .map(|group| (group.name, group.nested, group.until))
+            .collect()
+    }
+
+    /// The groups of an account whose end is certain, without those that come with it.
+    fn mine(
+        txn: &mut QueryServerWriteTransaction<'_>,
+        uuid: Uuid,
+        ct: Duration,
+    ) -> Vec<(String, bool, Option<OffsetDateTime>)> {
+        shown(txn, uuid, ct, false)
+    }
+
+    /// The groups of an account that a rule can end.
+    fn ruled(
+        txn: &mut QueryServerWriteTransaction<'_>,
+        uuid: Uuid,
+        ct: Duration,
+    ) -> Vec<(String, bool, Option<OffsetDateTime>)> {
+        shown(txn, uuid, ct, true)
+    }
+
+    /// The names of the groups that came with an account.
+    fn everyone(
+        txn: &mut QueryServerWriteTransaction<'_>,
+        uuid: Uuid,
+        ct: Duration,
+    ) -> Vec<String> {
+        let ident = ident(txn, uuid);
+        my_access_at(txn, &ident, odt(ct))
+            .expect("my access")
+            .into_iter()
+            .filter(|group| group.everyone)
+            .map(|group| group.name)
             .collect()
     }
 
@@ -492,17 +668,8 @@ mod tests {
         let ct = duration_from_epoch_now();
         let mut txn = server.write(ct).await.unwrap();
         setup(&mut txn);
-        let everyone = |txn: &mut QueryServerWriteTransaction<'_>, uuid| -> Vec<String> {
-            let ident = ident(txn, uuid);
-            my_access_at(txn, &ident, odt(ct))
-                .expect("my access")
-                .into_iter()
-                .filter(|group| group.everyone)
-                .map(|group| group.name)
-                .collect()
-        };
         assert_eq!(
-            everyone(&mut txn, BEN),
+            everyone(&mut txn, BEN, ct),
             [
                 "idm_all_accounts",
                 "idm_all_persons",
@@ -512,23 +679,15 @@ mod tests {
         );
         // Somebody new has nothing else.
         assert!(mine(&mut txn, BEN, ct).is_empty());
-        assert_eq!(everyone(&mut txn, ROBOT), ["idm_all_accounts"]);
+        assert_eq!(everyone(&mut txn, ROBOT, ct), ["idm_all_accounts"]);
 
         // Being an administrator is real access, although the group is built in.
-        assert_eq!(everyone(&mut txn, UUID_IDM_ADMIN), ["idm_all_accounts"]);
+        assert_eq!(everyone(&mut txn, UUID_IDM_ADMIN, ct), ["idm_all_accounts"]);
         assert!(mine(&mut txn, UUID_IDM_ADMIN, ct).contains(&row("idm_admins", false, None)));
 
         // So is a group of the site with everybody in it, and what somebody was given by hand.
-        for (group, member) in [
-            (COMPANY, UUID_IDM_ALL_PERSONS),
-            (UUID_IDM_PEOPLE_SELF_NAME_WRITE, ROBOT),
-        ] {
-            txn.internal_modify_uuid(
-                group,
-                &ModifyList::new_append(Attribute::Member, Value::ReferN(member)),
-            )
-            .expect("modify");
-        }
+        add_member(&mut txn, COMPANY, UUID_IDM_ALL_PERSONS);
+        add_member(&mut txn, UUID_IDM_PEOPLE_SELF_NAME_WRITE, ROBOT);
         assert_eq!(mine(&mut txn, BEN, ct), [row("company", true, None)]);
         assert_eq!(
             mine(&mut txn, ROBOT, ct),
@@ -537,6 +696,133 @@ mod tests {
                 row("idm_people_self_name_write", false, None),
             ]
         );
+    }
+
+    /// What an administrator gave somebody is shown as such, also if it is a group for everyone.
+    #[qs_test]
+    async fn groups_for_everyone_that_were_given_by_hand(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        setup(&mut txn);
+
+        // A service account is no person.
+        add_member(&mut txn, UUID_IDM_ALL_PERSONS, ROBOT);
+        assert_eq!(everyone(&mut txn, ROBOT, ct), ["idm_all_accounts"]);
+        assert_eq!(
+            mine(&mut txn, ROBOT, ct),
+            [
+                row("idm_all_persons", false, None),
+                row("idm_people_self_display_name_write", true, None),
+                row("idm_people_self_name_write", true, None),
+            ]
+        );
+        // Nothing changes for people.
+        assert_eq!(everyone(&mut txn, BEN, ct).len(), 4);
+
+        // Through a group that is a member.
+        add_member(&mut txn, UUID_IDM_ALL_PERSONS, ON_CALL);
+        grant(&mut txn, ON_CALL, UUID_IDM_ADMIN, None, ct + secs(60));
+        assert!(mine(&mut txn, UUID_IDM_ADMIN, ct).contains(&row(
+            "idm_all_persons",
+            true,
+            Some(ct + secs(60))
+        )));
+
+        // Ben would be in it anyway, but somebody also added him.
+        add_member(&mut txn, UUID_IDM_PEOPLE_SELF_NAME_WRITE, BEN);
+        assert!(mine(&mut txn, BEN, ct).contains(&row("idm_people_self_name_write", false, None)));
+    }
+
+    /// A rule about memberships can end one at any time, so it is never called lasting.
+    #[qs_test]
+    async fn groups_with_a_rule_about_memberships(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        setup(&mut txn);
+        let (soon, later) = (ct + secs(3600), ct + secs(7200));
+        grant(&mut txn, ON_CALL, ADA, None, soon);
+        let before = mine(&mut txn, ADA, ct);
+        txn.internal_create(vec![dynamic_group(
+            "rota",
+            ROTA,
+            all_persons_and(eq(Attribute::MemberOf, "on_call")),
+        )])
+        .expect("dynamic group");
+        txn.internal_create(vec![group("door", DOOR, &[ROTA]), group("keys", KEYS, &[])])
+            .expect("groups");
+        grant(&mut txn, KEYS, ROTA, None, later);
+
+        // What is reached through it can end with it, and at the latest when its own time is over.
+        assert_eq!(
+            ruled(&mut txn, ADA, ct),
+            [
+                row("door", true, None),
+                row("keys", true, Some(later)),
+                row("rota", false, None),
+            ]
+        );
+        // The others are as they were.
+        assert_eq!(mine(&mut txn, ADA, ct), before);
+        assert!(ruled(&mut txn, BEN, ct).is_empty());
+
+        // For a time as well: the rule may still keep her in it for longer.
+        grant(&mut txn, DOOR, ADA, None, later);
+        assert!(ruled(&mut txn, ADA, ct).contains(&row("door", true, None)));
+        // As long as the other way at most: then the end is certain.
+        grant(&mut txn, KEYS, ADA, None, later);
+        assert!(mine(&mut txn, ADA, ct).contains(&row("keys", false, Some(later))));
+        // For good, whatever the rule says.
+        add_member(&mut txn, DOOR, ADA);
+        assert!(mine(&mut txn, ADA, ct).contains(&row("door", false, None)));
+        assert_eq!(ruled(&mut txn, ADA, ct), [row("rota", false, None)]);
+    }
+
+    #[qs_test]
+    async fn groups_with_other_rules(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        setup(&mut txn);
+        let not_in_the_team = ProtoFilter::AndNot(Box::new(eq(Attribute::DirectMemberOf, "team")));
+        txn.internal_create(vec![
+            dynamic_group("staff", STAFF, eq(Attribute::Class, "person")),
+            dynamic_group("guests", GUESTS, all_persons_and(not_in_the_team)),
+        ])
+        .expect("dynamic groups");
+        // A rule about something else has nothing to do with other groups.
+        assert_eq!(mine(&mut txn, BEN, ct), [row("staff", false, None)]);
+        // Joining another group ends this one.
+        assert_eq!(ruled(&mut txn, BEN, ct), [row("guests", false, None)]);
+        assert!(ruled(&mut txn, ADA, ct).is_empty());
+    }
+
+    #[test]
+    fn rules_about_memberships() {
+        let name = || eq(Attribute::Name, "ada");
+        for rule in [
+            eq(Attribute::MemberOf, "team"),
+            ProtoFilter::Eq("MemberOf".to_string(), "team".to_string()),
+            ProtoFilter::Cnt("directmemberof".to_string(), "team".to_string()),
+            ProtoFilter::Pres("memberof".to_string()),
+            ProtoFilter::Or(vec![
+                name(),
+                ProtoFilter::And(vec![
+                    name(),
+                    ProtoFilter::AndNot(Box::new(eq(Attribute::MemberOf, "team"))),
+                ]),
+            ]),
+        ] {
+            assert!(refers_to_memberships(&rule), "{rule:?}");
+        }
+        for rule in [
+            name(),
+            ProtoFilter::SelfUuid,
+            ProtoFilter::And(vec![]),
+            // The words are only a value here.
+            eq(Attribute::Name, "memberof"),
+            ProtoFilter::AndNot(Box::new(ProtoFilter::Or(vec![name()]))),
+        ] {
+            assert!(!refers_to_memberships(&rule), "{rule:?}");
+        }
     }
 
     /// Groups that are in each other don't keep each other going.

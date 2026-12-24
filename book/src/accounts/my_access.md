@@ -11,11 +11,15 @@ Everyone who signs in to the web interface can see what they have access to: ope
 - **Waiting for approval**: the access requests that you made and that nobody has decided yet. Each one leads to its
   page under **Decisions**. Your requests that are decided or expired are there too, see
   [Approval Workflows](../access_control/approvals.md#in-the-web-interface).
-- **Your groups**, or **Without an end date** if you also have some for a limited time: the groups that you are in
+- **By a rule**: a [dynamic group](groups.md#rule-based-dynamic-groups) can have a rule about other groups, for example
+  "everyone who is on call". You leave such a group when your other groups change, so the page does not say when. The
+  same goes for groups that you are in through such a group. The page does not show the rule.
+- **Your groups**, or **Without an end date** if you also have some of the kinds above: the groups that you are in
   directly, until somebody changes it.
 - **Through another group**: you are in these because another group of yours is a member of them.
 - **Groups that come with your account**: built-in groups such as `idm_all_accounts` and `idm_all_persons`. They are
-  folded at the end and not counted. Other built-in groups, such as `idm_admins`, are in the lists above.
+  folded at the end and not counted, unless an administrator added you by hand. Other built-in groups, such as
+  `idm_admins`, are in the lists above.
 
 Someone without temporary access and without requests sees only their groups. Lists of more than 20 groups are folded:
 select **Show more** to see the rest.

@@ -10,6 +10,7 @@
 		(% let rows = &requests %)(% include "kit/request_rows.html" %)
 	</section>
 	(% endif %)
+	(% if let Some(list) = &ruled %)(% include "access_groups.html" %)(% endif %)
 	(% if let Some(list) = &lasting %)(% include "access_groups.html" %)(% endif %)
 	(% if let Some(list) = &nested %)(% include "access_groups.html" %)(% endif %)
 	(% if is_empty %)

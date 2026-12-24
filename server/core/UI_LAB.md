@@ -395,6 +395,9 @@ The built-in groups that every account gets (`MyGroup::everyone`) are folded at 
 and the like are real access and stay in the lists. Ends always show the time and "UTC", also at the end of a day: the
 reader may be in another time zone.
 
+A dynamic group whose rule refers to memberships (`MyGroup::by_rule`) can end when another group does. Never call it
+lasting, and don't show the rule.
+
 A list of more than 20 groups is folded with `<details>`. `tests/ui/access.e2e.mjs` takes pictures of a short page, of a
 long one and of the open list: `my-access…` in the CI artifact `web-ui-pictures-…`.
 
