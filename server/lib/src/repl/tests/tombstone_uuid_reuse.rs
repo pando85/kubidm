@@ -103,6 +103,14 @@ async fn rename_person(server: &QueryServer, ct: Duration, display_name: &str) {
     .await;
 }
 
+/// Replace all content of `to` with that of `from`.
+async fn refresh(from: &QueryServer, to: &QueryServer, ct: Duration) {
+    let mut from_txn = from.read().await.unwrap();
+    let mut to_txn = to.write(ct).await.unwrap();
+    repl_initialise(&mut from_txn, &mut to_txn).expect("Failed to refresh");
+    to_txn.commit().expect("Failed to commit");
+}
+
 /// What the server does every `PURGE_FREQUENCY`.
 async fn purge_tombstones(server: &QueryServer, ct: Duration) {
     repl_qs_write(server, ct, |txn| {
@@ -122,10 +130,7 @@ async fn setup_tombstone(servers: &[&QueryServer]) -> Timeline {
     })
     .await;
     for server in &servers[1..] {
-        let mut from_txn = a.read().await.unwrap();
-        let mut to_txn = server.write(timeline.ct).await.unwrap();
-        repl_initialise(&mut from_txn, &mut to_txn).expect("Failed to refresh");
-        to_txn.commit().expect("Failed to commit");
+        refresh(a, server, timeline.ct).await;
     }
     repl_settle(servers, timeline.ct).await;
 
@@ -596,15 +601,8 @@ async fn test_repl_tombstone_uuid_reuse_merge_order(a: &QueryServer, _b: &QueryS
 /// replica created at the same time, not one from a refresh, and not a revived one.
 #[qs_pair_test]
 async fn test_repl_tombstone_uuid_reuse_old_copies_stay_deleted(a: &QueryServer, b: &QueryServer) {
-    let refresh_b = async |ct: Duration| {
-        let mut a_txn = a.read().await.unwrap();
-        let mut b_txn = b.write(ct).await.unwrap();
-        repl_initialise(&mut a_txn, &mut b_txn).expect("Failed to refresh");
-        b_txn.commit().expect("Failed to commit");
-    };
-
     let mut timeline = new_timeline();
-    refresh_b(timeline.ct).await;
+    refresh(a, b, timeline.ct).await;
 
     // Both create it. The one of B is later and becomes a conflict copy, with another uuid.
     let ct = timeline.advance(1);
@@ -627,7 +625,7 @@ async fn test_repl_tombstone_uuid_reuse_old_copies_stay_deleted(a: &QueryServer,
 
     // A refresh keeps the creation change id.
     let ct = timeline.advance(1);
-    refresh_b(ct).await;
+    refresh(a, b, ct).await;
     let refreshed = snapshot(b).await;
     assert_eq!(refreshed.at(), original.at());
 
@@ -686,15 +684,13 @@ async fn ruv_range(server: &QueryServer) -> BTreeMap<Uuid, ReplCidRange> {
 async fn test_repl_tombstone_uuid_reuse_stale_supplier(a: &QueryServer, b: &QueryServer) {
     let mut timeline = new_timeline();
     create_person(a, timeline.ct).await;
-    {
-        let mut a_txn = a.read().await.unwrap();
-        let mut b_txn = b.write(timeline.ct).await.unwrap();
-        repl_initialise(&mut a_txn, &mut b_txn).expect("Failed to refresh");
-        b_txn.commit().expect("Failed to commit");
-    }
+    refresh(a, b, timeline.ct).await;
     delete_to_tombstone(&mut timeline, b).await;
 
-    // Both purge all the time, and B pulls.
+    // A purges and B pulls all the time, so B is not lagging.
+    let ct = timeline.advance(1);
+    purge_tombstones(a, ct).await;
+    assert!(repl_pull(a, b, ct).await);
     let ct = timeline.advance(CHANGELOG_MAX_AGE / 2);
     purge_tombstones(a, ct).await;
     purge_tombstones(b, ct).await;
@@ -737,13 +733,7 @@ async fn test_repl_tombstone_uuid_reuse_missing_entry_needs_refresh(
             .expect("Failed to create the group");
     })
     .await;
-    let refresh_b = async |ct: Duration| {
-        let mut a_txn = a.read().await.unwrap();
-        let mut b_txn = b.write(ct).await.unwrap();
-        repl_initialise(&mut a_txn, &mut b_txn).expect("Failed to refresh");
-        b_txn.commit().expect("Failed to commit");
-    };
-    refresh_b(timeline.ct).await;
+    refresh(a, b, timeline.ct).await;
 
     // B gets the ranges, but not the entry.
     let ct = timeline.advance(1);
@@ -795,7 +785,7 @@ async fn test_repl_tombstone_uuid_reuse_missing_entry_needs_refresh(
     }
 
     let ct = timeline.advance(1);
-    refresh_b(ct).await;
+    refresh(a, b, ct).await;
     assert_repl_entry_equal(&[a, b], PERSON).await;
     assert_repl_entry_equal(&[a, b], GROUP).await;
 }

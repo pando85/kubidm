@@ -399,18 +399,12 @@ impl QueryServerWriteTransaction<'_> {
     /// it, which can be automatic, could bring deleted entries back.
     fn consumer_is_missing_base(
         &mut self,
-        ctx_meta_entries: &[ReplIncrementalEntryV1],
-        ctx_entries: &[ReplIncrementalEntryV1],
+        ctx_entries: &[&[ReplIncrementalEntryV1]],
     ) -> Result<bool, OperationError> {
-        // An entry spends RECYCLEBIN_MAX_AGE in the recycle bin before it is a tombstone, and
-        // the tombstone is purged CHANGELOG_MAX_AGE later. So an entry that was created after
-        // this can not be one that was deleted and purged here.
-        let oldest_new = self.trim_cid().sub_secs(RECYCLEBIN_MAX_AGE)?;
-
         let mut refresh_required = false;
         let mut maybe_deleted = false;
 
-        for ctx_entry in ctx_meta_entries.iter().chain(ctx_entries) {
+        for ctx_entry in ctx_entries.iter().copied().flatten() {
             let Some(created_at) = ctx_entry.partial_created_at() else {
                 continue;
             };
@@ -423,7 +417,10 @@ impl QueryServerWriteTransaction<'_> {
                 continue;
             }
 
-            if created_at < oldest_new {
+            // An entry spends RECYCLEBIN_MAX_AGE in the recycle bin before it is a tombstone, and
+            // the tombstone is purged CHANGELOG_MAX_AGE later. So an entry that was created after
+            // this can not be one that was deleted and purged here.
+            if created_at < self.trim_cid().sub_secs(RECYCLEBIN_MAX_AGE)? {
                 maybe_deleted = true;
                 error!(uuid = ?ctx_entry.uuid, %created_at, "Unable to proceed with consumer incremental - the supplier sent a change of an entry that this server does not have. Nothing was changed. Check whether this entry was deleted. If it was, the supplier is out of date and must be refreshed from another server. If it was not, this server must be refreshed.");
             } else {
@@ -498,7 +495,18 @@ impl QueryServerWriteTransaction<'_> {
         // Kubidm: this must stay before the first change, because the caller commits when a
         // refresh is required. See "An Entry Is Created Again" in
         // replication_design_and_notes.md.
-        if self.consumer_is_missing_base(&ctx_meta_entries, &ctx_entries)? {
+        let used_schema_entries: &[ReplIncrementalEntryV1] =
+            if ctx_domain_version < DOMAIN_LEVEL_1_11 {
+                ctx_schema_entries.as_slice()
+            } else {
+                // These are ignored below.
+                &[]
+            };
+        if self.consumer_is_missing_base(&[
+            used_schema_entries,
+            ctx_meta_entries.as_slice(),
+            ctx_entries.as_slice(),
+        ])? {
             return Ok(ConsumerState::RefreshRequired);
         }
 
