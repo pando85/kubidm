@@ -24,6 +24,10 @@ use kubidm_utils_users::{get_current_gid, get_current_uid, get_effective_gid, ge
 use whoami;
 
 use std::fs::{metadata, File};
+// prctl is only called by release builds.
+#[cfg(all(target_os = "linux", debug_assertions))]
+use prctl as _;
+
 // This works on both unix and windows.
 use clap::{Args, Parser, Subcommand};
 use futures::{SinkExt, StreamExt};
