@@ -8,8 +8,8 @@ Everyone who signs in to the web interface can see what they have access to: ope
 - **For a limited time**: the groups that you leave by yourself, the first one first, with the day, the time in UTC and
   how much time is left. This covers [temporary memberships](time_bounded_membership.md) and
   [just-in-time access](../access_control/just_in_time_access.md). If you need one for longer, ask before it ends.
-- **Requests that wait**: the access requests that you made and that nobody has decided yet. Each one leads to its page
-  under **Decisions**. Your requests that are decided or expired are there too, see
+- **Waiting for approval**: the access requests that you made and that nobody has decided yet. Each one leads to its
+  page under **Decisions**. Your requests that are decided or expired are there too, see
   [Approval Workflows](../access_control/approvals.md#in-the-web-interface).
 - **Your groups**, or **Without an end date** if you also have some for a limited time: the groups that you are in
   directly, until somebody changes it.

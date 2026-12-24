@@ -153,7 +153,7 @@ async fn test_web_access_of_a_person(rsclient: &KubidmClient) {
         MANAGER,
         "36 days left",
         "idm_admin",
-        "Requests that wait",
+        "Waiting for approval",
         "memberof",
     ] {
         assert!(!html.contains(text), "{text}");
@@ -277,7 +277,7 @@ async fn test_web_access_with_a_request(rsclient: &KubidmClient) {
     // It waits, and gives nothing yet.
     let html = page(&person).await;
     for text in [
-        "<h2>Requests that wait</h2>",
+        "<h2>Waiting for approval</h2>",
         "You ask to join acc_production for a time",
         &format!("href=\"/ui/decisions/request/{request}\""),
     ] {
@@ -298,7 +298,7 @@ async fn test_web_access_with_a_request(rsclient: &KubidmClient) {
     let html = page(&person).await;
     assert!(html.contains("<b>acc_production</b><small>9 minutes left</small>"));
     assert!(html.contains("Your requests that are over are under"));
-    for text in ["Requests that wait", "incident 42", APPROVER] {
+    for text in ["Waiting for approval", "incident 42", APPROVER] {
         assert!(!html.contains(text), "{text}");
     }
 }

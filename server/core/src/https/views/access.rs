@@ -299,7 +299,7 @@ mod tests {
         for hidden in [
             "limited time",
             "Until",
-            "Requests that wait",
+            "Waiting for approval",
             "/ui/decisions",
             "<details",
         ] {
@@ -334,7 +334,7 @@ mod tests {
                 "Until 2 January 1970, 00:00 UTC",
                 "<b>on_call</b><small>6 days left</small>",
                 "<b>pager</b><small>6 days left. Through another group</small>",
-                "<h2>Requests that wait</h2>",
+                "<h2>Waiting for approval</h2>",
                 r#"href="/ui/decisions/request/00000000-0000-0000-0000-000000000000""#,
                 "You ask to join idm_admins for a time",
                 "0 of 2 approvals",
