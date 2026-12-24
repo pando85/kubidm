@@ -142,7 +142,52 @@ request. The values are:
 | `urn:kubidm:acr:attested_passkey` | `attested_passkey`  |
 
 When several values are requested, the weakest one is required. Unknown values are ignored. A requested strength is
-enforced like a policy's `credential-type-minimum`. The ID token does not contain an `acr` claim yet.
+enforced like a policy's `credential-type-minimum`. The discovery document lists the values in `acr_values_supported`.
+
+## How the person signed in (`acr` and `amr`)
+
+The ID token tells the client how strong the sign-in was. Each claim is left out when Kubidm doesn't know its value.
+
+- `acr` is one of the values in the table above: the strongest one that the session meets.
+- `amr` is a list of the methods that were used, with the
+  [registered names](https://www.iana.org/assignments/authentication-method-reference-values/authentication-method-reference-values.xhtml).
+
+| Sign-in                                          | `acr`                             | `amr`                       |
+| ------------------------------------------------ | --------------------------------- | --------------------------- |
+| Password                                         | `urn:kubidm:acr:any`              | `pwd`                       |
+| Password and TOTP                                | `urn:kubidm:acr:mfa`              | `pwd`, `otp`, `mfa`         |
+| Password and backup code                         | `urn:kubidm:acr:mfa`              | `pwd`, `mfa`                |
+| Password and security key                        | `urn:kubidm:acr:mfa`              | `pwd`, `pop`, `user`, `mfa` |
+| Passkey                                          | `urn:kubidm:acr:passkey`          | `pop`, `user`, `mfa`        |
+| Attested passkey                                 | `urn:kubidm:acr:attested_passkey` | `hwk`, `user`, `mfa`        |
+| Another identity provider (OAuth2 federation)    | `urn:kubidm:acr:any`              | left out                    |
+| Service account, API token or client certificate | left out                          | left out                    |
+
+`pwd` is a password, `otp` a one-time password and `mfa` more than one factor. `user` means that the person had to touch
+or unlock the authenticator. `pop` is a key that may be in hardware or in software, and `hwk` is a key in hardware.
+Kubidm says `hwk` only for attested passkeys, because it has no proof for other keys.
+
+To configure an application:
+
+- **Ask for the strength, or set a policy.** Add `acr_values` to the authorisation request, or require the strength with
+  a sign-in policy. The claims alone don't make anybody sign in with a stronger credential.
+- **Accept every stronger value too.** `acr` is the strongest value that the session meets, not the one that was asked
+  for. An application that asks for `urn:kubidm:acr:mfa` and only accepts exactly that would refuse a passkey. List
+  `urn:kubidm:acr:mfa`, `urn:kubidm:acr:passkey` and `urn:kubidm:acr:attested_passkey`. If it can only compare with one
+  value, check that `amr` contains `mfa`.
+- **Treat a missing claim as unknown, never as strong.** A replica may not have received the session yet when it issues
+  the token. The claims are then missing, and are there again in a later token.
+- **Ignore values you don't know.** More may be added.
+
+The claims describe the session that the client was authorised with. They stay the same when the client renews its
+tokens, and when the person confirms who they are, which needs the same credential again. Signing in with a stronger
+credential starts a new session: the client gets the new values when it sends the person to Kubidm again, and tokens
+from the old session keep the old ones.
+
+Only ID tokens have these claims. Access tokens, userinfo and introspection don't.
+
+If you defined a [custom claim](custom_claims.md) with the name `acr` or `amr` for a client, that client gets only your
+claim, and accounts without a value for it get none.
 
 ## Managing policies
 

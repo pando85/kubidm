@@ -11,7 +11,7 @@ use crate::{
             IdmServerProxyReadTransaction, IdmServerProxyWriteTransaction, IdmServerTransaction,
             Token,
         },
-        signin_policy::TokenRequest,
+        signin_policy::{acr_values_supported, SignInClaims, TokenRequest},
     },
     prelude::*,
     server::keys::{KeyId, KeyObject, KeyProvidersTransaction, KeyProvidersWriteTransaction},
@@ -616,6 +616,14 @@ impl Oauth2RS {
     /// Kubidm: the uuid of the client's entry.
     pub(crate) fn uuid(&self) -> Uuid {
         self.uuid
+    }
+
+    /// Kubidm: whether an administrator defined a custom claim of this name for the client.
+    pub(crate) fn has_custom_claim(&self, name: &str) -> bool {
+        self.claim_map
+            .values()
+            .flatten()
+            .any(|(claim_name, _)| claim_name == name)
     }
 
     pub fn is_basic(&self) -> bool {
@@ -2189,10 +2197,8 @@ impl IdmServerProxyWriteTransaction<'_> {
             // TODO: Can the user consent to which claims are released? Today as we don't support most
             // of them anyway, no, but in the future, we can stash these to the consent req.
 
-            // amr == auth method
-            // We removed this from uat, and I think that it's okay here. AMR is a bit useless anyway
-            // since there is no standard for what it should look like wrt to cred strength.
-            let amr = None;
+            // Kubidm: how the person authenticated the session that this token belongs to.
+            let SignInClaims { acr, amr } = SignInClaims::new(o2rs, &entry, parent_session_id);
 
             let account = match Account::try_from_entry_rw(&entry, &mut self.qs_write) {
                 Ok(account) => account,
@@ -2212,7 +2218,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                 auth_time: auth_time.map(|at| at.unix_timestamp()),
                 nonce: session_ctx.nonce.clone(),
                 at_hash: None,
-                acr: None,
+                acr,
                 amr,
                 azp: Some(o2rs.name.clone()),
                 jti: Some(session_id.to_string()),
@@ -3585,7 +3591,7 @@ impl IdmServerProxyReadTransaction<'_> {
             response_types_supported,
             response_modes_supported,
             grant_types_supported,
-            acr_values_supported: None,
+            acr_values_supported: Some(acr_values_supported()),
             subject_types_supported,
             id_token_signing_alg_values_supported,
             id_token_encryption_alg_values_supported: None,
@@ -6060,7 +6066,15 @@ mod tests {
         assert!(discovery.service_documentation.is_some());
 
         assert!(discovery.registration_endpoint.is_none());
-        assert!(discovery.acr_values_supported.is_none());
+        assert_eq!(
+            discovery.acr_values_supported,
+            Some(vec![
+                "urn:kubidm:acr:any".to_string(),
+                "urn:kubidm:acr:mfa".to_string(),
+                "urn:kubidm:acr:passkey".to_string(),
+                "urn:kubidm:acr:attested_passkey".to_string(),
+            ])
+        );
         assert!(discovery.id_token_encryption_alg_values_supported.is_none());
         assert!(discovery.id_token_encryption_enc_values_supported.is_none());
         assert!(discovery.userinfo_encryption_alg_values_supported.is_none());
@@ -6223,8 +6237,16 @@ mod tests {
         // Is nonce correctly passed through?
         assert_eq!(oidc.nonce, Some("abcdef".to_string()));
         assert!(oidc.at_hash.is_none());
-        assert!(oidc.acr.is_none());
-        assert!(oidc.amr.is_none());
+        // Kubidm: the session signed in with a passkey.
+        assert_eq!(oidc.acr.as_deref(), Some("urn:kubidm:acr:passkey"));
+        assert_eq!(
+            oidc.amr,
+            Some(vec![
+                "pop".to_string(),
+                "user".to_string(),
+                "mfa".to_string()
+            ])
+        );
         assert_eq!(oidc.azp, Some("test_resource_server".to_string()));
         assert!(oidc.jti.is_some());
         if let Some(jti) = &oidc.jti {
@@ -6264,7 +6286,8 @@ mod tests {
         assert_eq!(userinfo.nonce, Some("abcdef".to_string()));
         assert!(userinfo.at_hash.is_none());
         assert!(userinfo.acr.is_none());
-        assert_eq!(oidc.amr, userinfo.amr);
+        // Kubidm: only the ID token has it.
+        assert!(userinfo.amr.is_none());
         assert_eq!(oidc.azp, userinfo.azp);
         assert!(userinfo.jti.is_some());
         if let Some(jti) = &userinfo.jti {
@@ -6316,7 +6339,8 @@ mod tests {
         assert_eq!(userinfo.nonce, Some("abcdef".to_string()));
         assert!(userinfo.at_hash.is_none());
         assert!(userinfo.acr.is_none());
-        assert_eq!(oidc.amr, userinfo.amr);
+        // Kubidm: only the ID token has it.
+        assert!(userinfo.amr.is_none());
         assert_eq!(oidc.azp, userinfo.azp);
         assert!(userinfo.jti.is_some());
         if let Some(jti) = &userinfo.jti {
@@ -8163,8 +8187,16 @@ mod tests {
         // Is nonce correctly passed through?
         assert_eq!(oidc.nonce, Some("abcdef".to_string()));
         assert!(oidc.at_hash.is_none());
-        assert!(oidc.acr.is_none());
-        assert!(oidc.amr.is_none());
+        // Kubidm: the session signed in with a passkey.
+        assert_eq!(oidc.acr.as_deref(), Some("urn:kubidm:acr:passkey"));
+        assert_eq!(
+            oidc.amr,
+            Some(vec![
+                "pop".to_string(),
+                "user".to_string(),
+                "mfa".to_string()
+            ])
+        );
         assert_eq!(oidc.azp, Some("test_resource_server".to_string()));
         assert!(oidc.jti.is_some());
         if let Some(jti) = &oidc.jti {
@@ -8218,7 +8250,8 @@ mod tests {
         if let Some(jti) = &userinfo.jti {
             assert!(Uuid::from_str(jti).is_ok());
         }
-        assert_eq!(oidc.amr, userinfo.amr);
+        // Kubidm: only the ID token has it.
+        assert!(userinfo.amr.is_none());
         assert_eq!(oidc.azp, userinfo.azp);
         assert!(userinfo.jti.is_some());
         if let Some(jti) = &userinfo.jti {

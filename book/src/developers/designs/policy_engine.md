@@ -194,9 +194,19 @@ finds none.
   (`urn:kubidm:acr:any`, `urn:kubidm:acr:mfa`, `urn:kubidm:acr:passkey`, `urn:kubidm:acr:attested_passkey`). The weakest
   known requested value is the minimum, enforced like a policy's; unknown values are ignored. Only the credential
   strength that the session already exposes is used.
-- `acr` (and `amr`) in the ID token is deferred: the ID token is built at the token endpoint, from the authorisation
-  code, which does not carry the session's credential strength today. Changing that is part of the deferred token work
-  below, and discovery does not advertise `acr_values_supported` until then.
+- `acr` and `amr` are in the ID token only (`SignInClaims`). The code does not carry the strength of the session, so
+  they are read from the stored session, on the account entry that the token endpoint has loaded anyway. No token format
+  changes and nothing new is stored.
+  - `acr` is the strongest `acr_values` value that the session meets, decided by the same comparison as the policies.
+    Discovery lists the values in `acr_values_supported`.
+  - `amr` never claims what the server can't prove. A passkey or a security key without attestation is `pop` and not
+    `hwk`, and a federated sign-in has no `amr`.
+  - Both are left out for a session that this server doesn't know (not replicated yet, an API token, a client
+    certificate) and for service accounts.
+  - A session never changes its credential. Re-authentication uses the same one, and a stronger sign-in is a new session
+    with its own OAuth2 sessions. A refresh reads the same session again.
+  - A custom claim map with the same name wins, for the whole client. Otherwise the token would have the claim twice,
+    and an application that trusts the administrator's values would get others.
 
 ### Attestation lists
 
@@ -225,7 +235,7 @@ Upstream Kanidm is replacing UATs, API tokens and OAuth2 access tokens (ES256 JW
 RFC 7662 introspection, deprecating RFC 9068 JWT access tokens, and adding token exchange later. ID tokens stay JWTs. To
 avoid conflicting with that work, these parts are deferred until it has landed:
 
-- new access-token or UAT claims or fields, including `acr`, `amr` and `auth_time` on access and ID tokens;
+- new access-token or UAT claims or fields, including `acr`, `amr` and `auth_time` on access tokens;
 - any change to UAT and session structures;
 - DPoP and other sender-constrained tokens.
 

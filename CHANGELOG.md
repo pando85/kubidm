@@ -19,6 +19,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   [What the person sees](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#what-the-person-sees)
 - Web interface: the sign-in page says when an application needs a stronger or a more recent sign-in, and offers "Sign
   in with a passkey" if that is what it needs
+- OAuth2: ID tokens say how the person signed in, with the `acr` and `amr` claims, and discovery lists
+  `acr_values_supported`. Access tokens and userinfo don't change, and a custom claim named `acr` or `amr` keeps its
+  values. See
+  [How the person signed in](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#how-the-person-signed-in-acr-and-amr)
 
 ## [v1.13.0-rc.3] - 2026-12-24
 
