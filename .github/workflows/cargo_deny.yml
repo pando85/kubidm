@@ -4,8 +4,12 @@ name: Cargo deny
 # Supply-chain checks for the Rust dependency graph: RustSec advisories, yanked crates, licenses,
 # banned crates and allowed sources. Configured in deny.toml. Runs without path filters so the
 # check is always reported.
+# Branches are checked through their pull request only: a `push` run for them would run twice.
 "on":
   push:
+    branches: [master]
+    tags:
+      - "v*.*.*"
   pull_request:
   merge_group:
   schedule:

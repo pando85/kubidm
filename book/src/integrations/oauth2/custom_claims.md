@@ -7,6 +7,10 @@ expect these values to be formatted (joined) in different ways.
 Claim values are mapped based on membership to groups. When an account is a member of multiple groups that would receive
 the same claim, the values of these maps are merged.
 
+To learn how a person signed in, an application needs no custom claim: see
+[`acr` and `amr`](sign_in_policies.md#how-the-person-signed-in-acr-and-amr). A custom claim with one of these names
+replaces the built-in one for the client.
+
 To create or update a claim map on a client:
 
 ```shell

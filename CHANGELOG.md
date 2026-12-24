@@ -46,11 +46,25 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   at this time, a stronger or more recent sign-in is needed, or the policy is broken. It never shows the networks, the
   times or the policy. OAuth2 clients and the JSON authorise API get the same answers as before. See
   [What the person sees](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#what-the-person-sees)
+- OAuth2: ID tokens say how the person signed in, with the `acr` and `amr` claims, and discovery lists
+  `acr_values_supported`. The consent page tells the person. Access tokens and userinfo don't change, and a custom claim
+  named `acr` or `amr` keeps its values. See
+  [How the person signed in](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#how-the-person-signed-in-acr-and-amr)
 - Web interface: the sign-in page says when an application needs a stronger or a more recent sign-in, and offers "Sign
   in with a passkey" if that is what it needs
 - Web interface: "My access", under "My account", shows people which groups they are in, which of these memberships end
   and when, which come through another group, and which of their access requests wait. It shows nothing about others.
   See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
+
+### Fixed
+
+- An upgrade to a new domain level and `kubidmd domain remigrate` no longer stop the server if a built-in entry was
+  deleted. Before, a tombstone of one made the server panic, and a group in the recycle bin that other built-in entries
+  refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If
+  people can do more without it, as without `idm_high_privilege`, each start logs an error that says so. See
+  [Deleted Built-in Entries](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html)
+- If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
+  and says what to do. Before, a deleted domain info was taken for a new database
 
 ## [v1.13.0-rc.3] - 2026-12-24
 

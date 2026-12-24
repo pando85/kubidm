@@ -202,6 +202,9 @@ async fn allow(
     (id_token.map(payload), userinfo)
 }
 
+/// Only an application that gets an ID token learns how the person signed in.
+const SIGN_IN_METHOD: &str = "and when and how you signed in";
+
 /// Every claim is on the page. A claim that this test does not know fails it.
 fn assert_page_covers(page: &Page, claims: &Map<String, Value>) {
     let strings = |value: &Value| -> Vec<String> {
@@ -218,7 +221,8 @@ fn assert_page_covers(page: &Page, claims: &Map<String, Value>) {
             // About the token, not about the person.
             "iss" | "aud" | "iat" | "nbf" | "exp" | "nonce" | "azp" | "jti" => {}
             "sub" => assert!(page.has("Your account ID") && page.has(text)),
-            "auth_time" => assert!(page.has("and when you signed in")),
+            "auth_time" => assert!(page.has("and when you signed in") || page.has(SIGN_IN_METHOD)),
+            "acr" | "amr" => assert!(page.has(SIGN_IN_METHOD)),
             "updated_at" => assert!(page.has("and when your account last changed")),
             "name" => {
                 assert_eq!(text, NAME);
@@ -314,6 +318,7 @@ async fn test_web_consent_lists_what_is_released(rsclient: &KubidmClient) {
     assert!(page.has("You are signed in as ines.varga and will go to"));
     assert!(page.has("wiki.example.com."));
     assert!(page.has("comment_pages, read_pages</small>"));
+    assert!(page.has(SIGN_IN_METHOD));
     assert!(!page.has("<i>") && !page.has("<b>Varga"));
     let (id_token, userinfo) = allow(&browser, "wiki", &page, pkce).await;
     let id_token = id_token.expect("No ID token");
@@ -351,6 +356,7 @@ async fn test_web_consent_lists_what_is_released(rsclient: &KubidmClient) {
     .await;
     assert!(page.has("You allowed it before."));
     assert!(!page.has(MAIL) && !page.has("The groups you belong to"));
+    assert!(!page.has(SIGN_IN_METHOD));
     let (id_token, userinfo) = allow(&browser, "wiki", &page, pkce).await;
     assert!(id_token.is_none());
     assert!(userinfo.contains_key("name"));
