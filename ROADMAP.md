@@ -242,7 +242,7 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 
 | Item                                                                                                                                                | Unblocks | Status | PR                                                 |
 | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ | -------------------------------------------------- |
-| Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                 | U2, U3   | ⏳     |                                                    |
+| Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                 | U2, U3   | ✅     | [#764](https://github.com/pando85/kubidm/pull/764) |
 | Public list of enabled federation providers for the login page                                                                                      | U2       | ⏳     |                                                    |
 | Sign-in denial reasons carried in the authorise response, for the web UI only                                                                       | U2       | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
 | CLI and SDK for ACP conditions (today raw API only)                                                                                                 | U5       | ⏳     |                                                    |
