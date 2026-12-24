@@ -91,15 +91,25 @@ a rule can be undone from an older node.
 
 ## Get a Rule Back from the Recycle Bin
 
-A rule in the recycle bin grants nothing. `kubidmd domain remigrate` does not bring it back: it is refused, because the
-entry still exists. The log of an upgraded node has an error with the UUID at every start. That start has also corrected
-the rule, which a rule that failed the schema needs before it can be revived. Then, as a member of
-`idm_recycle_bin_admins`, run this against that node:
+A rule in the recycle bin grants nothing. If it is a listed one, the log of an upgraded node has an error with the UUID
+at every start. That start has also corrected the rule, which a rule that failed the schema needs before it can be
+revived. If the receiver group of the rule is missing too, the start logs that and leaves the rule as it is: revive the
+group first, then restart.
 
-```bash
-kubidm recycle-bin revive --name admin <uuid>
-```
+1. Upgrade all nodes, and wait until they have replicated. Before that, a node that still has the recycled rule can
+   write it again after the revive, which recycles it on every node.
+2. As a member of `idm_recycle_bin_admins`, run:
 
-Do it within a week, before the recycle bin is purged. After that, the rule has to come from a backup.
+   ```bash
+   kubidm recycle-bin revive --name admin <uuid>
+   ```
+
+Do it within a week, before the recycle bin is purged. `kubidmd domain remigrate` does not help: it rewrites the
+recycled rule, but leaves it in the recycle bin.
+
+After the purge, a tombstone of the rule remains for about another week. **Don't run `kubidmd domain remigrate` or
+upgrade to a new domain level in that time**: the server panics on the tombstone. Once the tombstone is gone, either of
+them creates the rule again. Run `domain remigrate` on one node only, and let it replicate, as two nodes that create the
+same entry are in conflict.
 
 Going back to an earlier patch release works: the repaired rule is ordinary data to it, and it keeps the new definition.

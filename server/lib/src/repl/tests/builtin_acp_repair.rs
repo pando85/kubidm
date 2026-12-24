@@ -152,6 +152,14 @@ async fn test_repl_builtin_acp_repair_of_a_recycled_rule(a: &QueryServer, b: &Qu
     assert_eq!(revive(&mut txn), Ok(()));
     txn.commit().expect("commit");
 
+    // B starts before it has received that. Its write does not undo the revive.
+    let ct = ct + Duration::from_secs(1);
+    let stale = repl_entry(b, LISTED).await;
+    repair(b, ct).await;
+    let corrected = repl_entry(b, LISTED).await;
+    assert!(corrected.mask_recycled().is_none());
+    assert_ne!(corrected.get_changestate(), stale.get_changestate());
+
     repl_settle(&[a, b], ct).await;
     for server in [a, b] {
         let revived = repl_entry(server, LISTED).await;

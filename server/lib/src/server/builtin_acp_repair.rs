@@ -93,16 +93,19 @@ fn changed_grants(shipped: &EntryInitNew, stored: &EntrySealedCommitted) -> Vec<
 /// Set everything the profile grants to what `shipped` does, including what is the same
 /// already. Replication keeps the last write of each attribute, so writing only the
 /// differences could end up mixed with a concurrent write of an older definition, and the
-/// result may not even be valid.
-fn repair_modlist(shipped: &EntryInitNew) -> ModifyList<ModifyInvalid> {
-    let classes = GRANT_CLASSES.into_iter().map(|class| {
-        let value = PartialValue::from(class);
-        if shipped.attribute_equality(Attribute::Class, &value) {
-            Modify::Present(Attribute::Class, class.to_value())
-        } else {
-            Modify::Removed(Attribute::Class, value)
-        }
-    });
+/// result may not even be valid. The classes are only written `with_classes`.
+fn repair_modlist(shipped: &EntryInitNew, with_classes: bool) -> ModifyList<ModifyInvalid> {
+    let classes = GRANT_CLASSES
+        .into_iter()
+        .filter(|_| with_classes)
+        .map(|class| {
+            let value = PartialValue::from(class);
+            if shipped.attribute_equality(Attribute::Class, &value) {
+                Modify::Present(Attribute::Class, class.to_value())
+            } else {
+                Modify::Removed(Attribute::Class, value)
+            }
+        });
     let attrs = GRANT_ATTRS
         .into_iter()
         .map(|attr| match shipped.get_ava_set(&attr) {
@@ -143,15 +146,35 @@ impl QueryServerWriteTransaction<'_> {
                 }
                 Err(err) => return Err(err),
             };
-            if stored.mask_recycled().is_none() {
+            let recycled = stored.mask_recycled().is_none();
+            if recycled {
                 error!(
                     %uuid,
                     name = ?stored.get_ava_single_iname(Attribute::Name),
-                    "A built-in access control profile is in the recycle bin and grants nothing. To get it back, run `kubidm recycle-bin revive <uuid>` as a member of idm_recycle_bin_admins"
+                    "A built-in access control profile is in the recycle bin and grants nothing. To get it back, upgrade all replicas, wait until they have replicated, and run `kubidm recycle-bin revive <uuid>` as a member of idm_recycle_bin_admins"
                 );
             }
             let differs = changed_grants(&shipped, &stored);
             if differs.is_empty() {
+                continue;
+            }
+            // Referential integrity would refuse the write, and with it the start up.
+            let mut missing_group = None;
+            for group in shipped
+                .get_ava_refer(Attribute::AcpReceiverGroup)
+                .into_iter()
+                .flatten()
+            {
+                if !self.internal_exists_uuid(*group)? {
+                    missing_group = Some(*group);
+                }
+            }
+            if let Some(group) = missing_group {
+                error!(
+                    %uuid,
+                    %group,
+                    "Unable to update a built-in access control profile that this release changed, as its receiver group does not exist"
+                );
                 continue;
             }
             warn!(
@@ -163,7 +186,10 @@ impl QueryServerWriteTransaction<'_> {
             // A recycled one as well: if a replication conflict put it there, it is not
             // valid and could not be revived as it is.
             let filter = filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
-            self.internal_modify(&filter, &repair_modlist(&shipped))
+            // The classes of a recycled one include `recycled`. Another replica may have
+            // revived it already, which a newer write of the classes here would undo.
+            let with_classes = !recycled || differs.contains(&Attribute::Class);
+            self.internal_modify(&filter, &repair_modlist(&shipped, with_classes))
                 .inspect_err(
                     |err| error!(?err, %uuid, "Unable to update a built-in access control profile"),
                 )?;
@@ -419,5 +445,29 @@ pub(crate) mod tests {
             .expect("delete");
         txn.kubidm_repair_builtin_acps(&[LISTED]).expect("repair");
         assert_eq!(txn.internal_exists_uuid(LISTED), Ok(false));
+    }
+
+    /// If the receiver group of a listed profile is gone, the profile can't be corrected. This
+    /// does not stop the start up, and writes nothing.
+    #[qs_test]
+    async fn test_kubidm_builtin_acp_repair_without_its_group(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        modify(server, ct, LISTED, older_definition()).await;
+        let mut txn = server.write(ct).await.unwrap();
+        // In one operation, as the profile needs a receiver group while it is live.
+        txn.internal_delete(&filter!(f_or(vec![
+            f_eq(Attribute::Uuid, PartialValue::Uuid(LISTED)),
+            f_eq(Attribute::Uuid, PartialValue::Uuid(UUID_IDM_RADIUS_SERVERS)),
+        ])))
+        .expect("delete");
+        txn.commit().expect("commit");
+
+        let mut txn = server.write(ct + Duration::from_secs(1)).await.unwrap();
+        let before = txn.internal_search_all_uuid(LISTED).expect("profile");
+        assert!(before.mask_recycled().is_none());
+        assert_eq!(txn.kubidm_repair_builtin_acps(&[LISTED]), Ok(()));
+        let after = txn.internal_search_all_uuid(LISTED).expect("profile");
+        assert_eq!(after.get_changestate(), before.get_changestate());
+        txn.commit().expect("commit");
     }
 }
