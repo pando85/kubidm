@@ -18,7 +18,7 @@ use std::{
 use crate::{
     entry::{Entry, EntryCommitted, EntrySealed},
     event::{CreateEvent, DeleteEvent, ModifyEvent},
-    plugins::Plugin,
+    plugins::{dyngroup::DynGroup, Plugin},
     prelude::*,
     schema::SchemaTransaction,
     server::approval::jit::{
@@ -232,6 +232,8 @@ fn do_leaf_memberof(
     all_affected_uuids: BTreeSet<Uuid>,
     // Kubidm: the just-in-time members of each group, who are never groups themselves.
     jit_members: &BTreeMap<Uuid, BTreeSet<Uuid>>,
+    // Kubidm: collects the entries whose memberof changed.
+    changed: &mut BTreeSet<Uuid>,
 ) -> Result<(), OperationError> {
     trace!("---");
 
@@ -444,18 +446,52 @@ fn do_leaf_memberof(
             Ok(())
         })?;
 
+    changed.extend(changes.iter().map(|(pre, _)| pre.get_uuid()));
+
     // Write the batch out in a single stripe.
     qs.internal_apply_writable(changes)
     // Done! 🎉
 }
 
+/// Kubidm: recompute memberof for `affected_uuids`, then the members of the dynamic groups
+/// whose rule refers to membership, and so on until nothing changes. Everything that changes
+/// a membership ends here, so such a rule is followed in the transaction of the change,
+/// whether that is a write, the end of a grant or a replicated change.
+///
+/// Without a change of memberof, or without such a rule, this does nothing more than
+/// [`apply_memberof_inner`].
+pub(super) fn apply_memberof(
+    qs: &mut QueryServerWriteTransaction,
+    mut affected_uuids: BTreeSet<Uuid>,
+) -> Result<(), OperationError> {
+    // Referential integrity already wrote the memberof of these, so the recompute sees no
+    // change for them.
+    let mut changed = DynGroup::take_stripped(qs);
+    let mut looped = BTreeSet::new();
+    let mut round = 0;
+    loop {
+        apply_memberof_inner(qs, affected_uuids, &mut changed)?;
+        if changed.is_empty() {
+            return Ok(());
+        }
+        affected_uuids = DynGroup::post_memberof(qs, &changed, round, &mut looped)?;
+        if affected_uuids.is_empty() {
+            return Ok(());
+        }
+        changed.clear();
+        round += 1;
+    }
+}
+
 // This is how you know the good code is here.
 #[allow(clippy::cognitive_complexity)]
-fn apply_memberof(
+fn apply_memberof_inner(
     qs: &mut QueryServerWriteTransaction,
     // TODO: Experiment with HashSet/BTreeSet here instead of vec.
     // May require https://github.com/rust-lang/rust/issues/62924 to allow popping
     mut affected_uuids: BTreeSet<Uuid>,
+    // Kubidm: collects the entries whose memberof changed.
+    changed: &mut BTreeSet<Uuid>,
 ) -> Result<(), OperationError> {
     trace!(" => entering apply_memberof");
 
@@ -579,6 +615,7 @@ fn apply_memberof(
         // Write this stripe if populated.
         if !changes.is_empty() {
             trace!("wrote stripe {}", changes.len());
+            changed.extend(changes.iter().map(|(pre, _)| pre.get_uuid()));
             qs.internal_apply_writable(changes).map_err(|err| {
                 error!(?err, "Failed to commit memberof group set");
                 err
@@ -593,7 +630,7 @@ fn apply_memberof(
     }
 
     // ALL GROUP MOS + DMOS ARE NOW STABLE. We can update oul leaf entries as required.
-    do_leaf_memberof(qs, all_affected_uuids, &jit_members)
+    do_leaf_memberof(qs, all_affected_uuids, &jit_members, changed)
 }
 
 /// Kubidm: for each candidate, the groups that were granted to it just in time and that
@@ -981,6 +1018,8 @@ impl Plugin for MemberOf {
         {
             jit_affected.extend(jit_live_members(qs)?);
         }
+        // Kubidm: a rule can refer to a deleted group.
+        let dyngroup_change = DynGroup::post_delete(qs)?;
 
         let affected_uuids = cand
             .iter()
@@ -1015,6 +1054,7 @@ impl Plugin for MemberOf {
                     .flatten(),
             )
             .chain(jit_affected)
+            .chain(dyngroup_change)
             .collect();
 
         apply_memberof(qs, affected_uuids)
@@ -1316,6 +1356,17 @@ impl MemberOf {
                 }
                 (None, None) => {}
             };
+
+            // Kubidm: a group that is recycled or revived loses or gets all its members, although
+            // it lists the same ones. A replicated delete arrives here, not in post_delete.
+            if pre.mask_recycled_ts().is_some() != post.mask_recycled_ts().is_some() {
+                for group in [pre.as_ref(), post] {
+                    for attr in [Attribute::Member, Attribute::DynMember] {
+                        affected_uuids.extend(group.get_ava_as_refuuid(attr).into_iter().flatten());
+                    }
+                    affected_uuids.extend(time_bounded_member_uuids(group));
+                }
+            }
 
             // Compare the full grant, not just the member uuid, so that a change to
             // the validity window of an existing grant also recomputes memberof.

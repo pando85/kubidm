@@ -67,6 +67,8 @@ pub mod approval;
 pub mod assert;
 pub mod authorization;
 pub mod batch_modify;
+// Kubidm: built-in access rules that a patch release changed.
+pub(crate) mod builtin_acp_repair;
 pub mod create;
 // Kubidm: template driven delegated administration.
 pub mod delegation;
@@ -79,6 +81,8 @@ pub mod identity;
 pub(crate) mod keys;
 pub(crate) mod migrations;
 pub mod modify;
+// Kubidm: the groups of the caller, and when they leave them.
+pub mod my_access;
 pub(crate) mod recycle;
 pub mod scim;
 // Kubidm: outbound SCIM provisioning targets.
@@ -3822,6 +3826,44 @@ mod tests {
         // Name is a dn
         let r6 = server_txn.name_to_uuid("name=testperson1,o=example");
         assert_eq!(r6, Ok(t_uuid));
+    }
+
+    /// Kubidm: a name that was given up doesn't resolve in the same transaction, and looking it
+    /// up there doesn't bring it back.
+    #[qs_test]
+    async fn test_name_to_uuid_after_rename_and_delete(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let t_uuid = Uuid::new_v4();
+        let mut server_txn = server.write(ct).await.unwrap();
+        server_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Name, Value::new_iname("name_first")),
+                (Attribute::Uuid, Value::Uuid(t_uuid))
+            )])
+            .expect("create");
+        server_txn.commit().expect("commit");
+
+        let mut server_txn = server.write(ct).await.unwrap();
+        server_txn
+            .internal_modify_uuid(
+                t_uuid,
+                &ModifyList::new_purge_and_set(Attribute::Name, Value::new_iname("name_second")),
+            )
+            .expect("rename");
+        assert!(server_txn.name_to_uuid("name_first").is_err());
+        assert_eq!(server_txn.name_to_uuid("name_second"), Ok(t_uuid));
+        server_txn.commit().expect("commit");
+
+        let mut server_txn = server.write(ct).await.unwrap();
+        assert!(server_txn.name_to_uuid("name_first").is_err());
+        server_txn.internal_delete_uuid(t_uuid).expect("delete");
+        assert!(server_txn.name_to_uuid("name_second").is_err());
+        server_txn.commit().expect("commit");
+
+        let mut server_txn = server.write(ct).await.unwrap();
+        assert!(server_txn.name_to_uuid("name_second").is_err());
     }
 
     #[qs_test]

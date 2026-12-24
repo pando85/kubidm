@@ -269,7 +269,8 @@ fn restore_and_replay_blocking(
     let apply = if records.is_empty() {
         None
     } else {
-        info!("Replaying {} WAL records ...", records.len());
+        // Recovery passes one record per changed entry, holding its last state.
+        info!("Writing {} entries from the WAL records ...", records.len());
         Some(be_wr_txn.wal_apply(records).inspect_err(|err| {
             error!(
                 ?err,

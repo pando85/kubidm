@@ -68,4 +68,5 @@ distributor:
 ## Audit events
 
 Security relevant actions (logins, sessions, credential changes, ...) are reported as structured audit events, which can
-be sent to a file, an OpenTelemetry collector or a SIEM. See [Audit Events](audit_events.md).
+be sent to a file, an OpenTelemetry collector or a SIEM. See [Audit Events](audit_events.md). By default they are also
+written to the server log, which needs rotation: see [Log volume](audit_events.md#log-volume).

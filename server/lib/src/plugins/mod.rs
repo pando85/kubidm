@@ -432,6 +432,7 @@ impl Plugins {
     ) -> Result<(), OperationError> {
         approval::ApprovalProtect::pre_delete(qs, cand, de)?;
         access_review::AccessReviewProtect::pre_delete(qs, cand, de)?;
+        dyngroup_admin::DynGroupAdmin::pre_delete(qs, cand, de)?;
         memberof::MemberOf::pre_delete(qs, cand, de)
     }
 

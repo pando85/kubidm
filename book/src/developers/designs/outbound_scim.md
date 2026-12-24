@@ -144,7 +144,9 @@ The engine handles them with three triggers, and every trigger runs the same com
   not move the RUV. While computing, the engine records the earliest future instant at which the result can change: the
   next `valid_from` or `valid_until` of a time-bounded membership in scope, and the next `account_valid_from` or
   `account_expire` of a user in scope. It recomputes when that instant passes. This covers 3 and 4 without waiting for
-  the periodic memberof refresh.
+  the periodic memberof refresh. A dynamic group whose rule refers to `memberof` follows the grants of any group, and
+  its `dynmember` changes only when the memberof refresh runs. With such a group in reach the engine considers the
+  boundaries of every grant, and computes again every second while a refresh is due.
 - **Periodic full reconcile.** Every `scim_target_reconcile_interval`, the engine lists the target's resources and
   compares them with the desired state, so changes made on the target side, failed or lost requests and engine bugs are
   corrected. Setting `scim_target_reconcile_request` to a new value (`kubidm system scim-target reconcile`) asks for one

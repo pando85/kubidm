@@ -20,9 +20,14 @@
 //!   `memberof` or `directmemberof`, to its own group, to a group that contains it, or to
 //!   another dynamic group that depends on it. The members of such a group would depend on
 //!   the order of past changes, and could stay after they no longer qualify.
+//! - A group that a rule refers to by name can't be renamed, and a group that a rule refers
+//!   to can't be deleted. Whoever took the freed name would decide the members of the
+//!   dynamic group.
+//! - For the same reason a new rule can refer by name only to a group that exists. People can
+//!   rename themselves, so a rule refers to anything else by UUID.
 //!
-//! The last two are about how groups relate, so they are checked on the change that relates
-//! them: a change is refused when it adds such a relation. A relation that is already
+//! The rules on built-in groups and on self-dependence are about how groups relate, so they
+//! are checked on the change that relates them: a change is refused when it adds such a relation. A relation that is already
 //! stored (written by an earlier version, or received by replication) is only logged, so
 //! that it never blocks changes that have nothing to do with it.
 
@@ -30,7 +35,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use crate::filter::FilterValid;
-use crate::plugins::Plugin;
+use crate::plugins::{dyngroup::DynGroup, Plugin};
 use crate::prelude::*;
 use crate::schema::SchemaTransaction;
 use crate::server::access::protected::is_admin_dyngroup;
@@ -44,6 +49,9 @@ pub(crate) const MAX_ADMIN_DYNGROUPS: usize = 100;
 /// work that rules add to a write. It is 4 times what a search by a user may have
 /// (`DEFAULT_LIMIT_FILTER_MAX_ELEMENTS`), enough to list more than 100 names in a rule.
 pub(crate) const MAX_RULE_TERMS: usize = 128;
+
+/// The most dynamic groups that the refusal of a rename or a delete names.
+const MAX_NAMED_RULES: usize = 10;
 
 /// The directory attributes a rule may refer to, besides administrator-defined schema
 /// attributes.
@@ -276,15 +284,15 @@ fn count_admin_dyngroups(qs: &mut QueryServerWriteTransaction) -> Result<usize, 
 }
 
 /// An administrator-managed dynamic group, as far as its relations to other groups matter.
-struct AdminDynGroup {
-    uuid: Uuid,
-    display_id: String,
+pub(super) struct AdminDynGroup {
+    pub(super) uuid: Uuid,
+    pub(super) display_id: String,
     /// The groups it is in, directly or through nesting.
-    memberof: BTreeSet<Uuid>,
+    pub(super) memberof: BTreeSet<Uuid>,
     /// The groups its rule refers to with `memberof`.
-    refers: BTreeSet<Uuid>,
+    pub(super) refers: BTreeSet<Uuid>,
     /// The groups its rule refers to with `directmemberof`.
-    refers_direct: BTreeSet<Uuid>,
+    pub(super) refers_direct: BTreeSet<Uuid>,
 }
 
 impl AdminDynGroup {
@@ -378,7 +386,7 @@ fn is_self_dependent(groups: &[AdminDynGroup], start: &AdminDynGroup) -> bool {
 }
 
 /// The groups for which [is_self_dependent] holds.
-fn self_dependent(groups: &[AdminDynGroup]) -> BTreeSet<Uuid> {
+pub(super) fn self_dependent(groups: &[AdminDynGroup]) -> BTreeSet<Uuid> {
     groups
         .iter()
         .filter(|group| is_self_dependent(groups, group))
@@ -539,6 +547,126 @@ pub(crate) fn check_time_bounded_grant(
     Ok(())
 }
 
+/// Refuse a rule with a reference that doesn't resolve, or with the name of anything but a
+/// group: [check_named_groups] keeps only the names of groups. The error is the same for
+/// both, so that it doesn't tell whether a name exists.
+fn validate_references(
+    qs: &mut QueryServerWriteTransaction,
+    rule: &ProtoFilter,
+) -> Result<(), OperationError> {
+    match rule {
+        ProtoFilter::Eq(attr, value) | ProtoFilter::Cnt(attr, value) => {
+            let attr = Attribute::from(attr.as_str());
+            let Some(target) = DynGroup::resolve_reference(qs, &attr, value)? else {
+                // Not a reference.
+                return Ok(());
+            };
+            let valid = match target {
+                Some(_) if Uuid::parse_str(value).is_ok() => true,
+                Some(target) => qs.internal_exists(&filter!(f_and!([
+                    f_eq(Attribute::Uuid, PartialValue::Uuid(target)),
+                    f_eq(Attribute::Class, EntryClass::Group.into())
+                ])))?,
+                None => false,
+            };
+            if valid {
+                Ok(())
+            } else {
+                Err(rule_error(format!(
+                    "the dynamic group rule refers to \"{value}\" with {attr}, which is not an existing group: create the group first, or use the UUID to refer to an entry that is not a group"
+                )))
+            }
+        }
+        ProtoFilter::Or(rules) | ProtoFilter::And(rules) => rules
+            .iter()
+            .try_for_each(|rule| validate_references(qs, rule)),
+        ProtoFilter::AndNot(rule) => validate_references(qs, rule),
+        ProtoFilter::Pres(_) | ProtoFilter::SelfUuid => Ok(()),
+    }
+}
+
+/// Whether `rule` refers to one of the groups `deleted`, or by name to one of `renamed`.
+fn rule_names_group(
+    qs: &mut QueryServerWriteTransaction,
+    rule: &ProtoFilter,
+    renamed: &BTreeSet<Uuid>,
+    deleted: &BTreeSet<Uuid>,
+) -> bool {
+    match rule {
+        ProtoFilter::Eq(attr, value) | ProtoFilter::Cnt(attr, value) => {
+            let attr = Attribute::from(attr.as_str());
+            // A term that can't be evaluated refers to nothing.
+            let target = DynGroup::resolve_reference(qs, &attr, value)
+                .ok()
+                .flatten()
+                .flatten();
+            target.is_some_and(|target| {
+                deleted.contains(&target)
+                    || (renamed.contains(&target) && Uuid::parse_str(value).is_err())
+            })
+        }
+        ProtoFilter::Or(rules) | ProtoFilter::And(rules) => rules
+            .iter()
+            .any(|rule| rule_names_group(qs, rule, renamed, deleted)),
+        ProtoFilter::AndNot(rule) => rule_names_group(qs, rule, renamed, deleted),
+        ProtoFilter::Pres(_) | ProtoFilter::SelfUuid => false,
+    }
+}
+
+/// Refuse to rename the groups `renamed` or to delete the groups `deleted` while the rule of an
+/// administrator-managed dynamic group, that is not deleted too, refers to them.
+fn check_named_groups(
+    qs: &mut QueryServerWriteTransaction,
+    ident: &Identity,
+    renamed: &BTreeSet<Uuid>,
+    deleted: &BTreeSet<Uuid>,
+) -> Result<(), OperationError> {
+    if renamed.is_empty() && deleted.is_empty() {
+        return Ok(());
+    }
+    let mut naming = Vec::new();
+    for group in qs.internal_search(filter!(f_eq(Attribute::Class, EntryClass::DynGroup.into())))? {
+        if deleted.contains(&group.get_uuid())
+            || !entry_is_admin_dyngroup(group.as_ref(), Some(group.get_uuid()))
+        {
+            continue;
+        }
+        let names = group
+            .get_ava_single_protofilter(Attribute::DynGroupFilter)
+            .is_some_and(|rule| rule_names_group(qs, rule, renamed, deleted));
+        if names {
+            naming.push(group);
+        }
+    }
+    if naming.is_empty() {
+        return Ok(());
+    }
+
+    // Tell which rules only as far as the caller can read them.
+    let rule_f = filter!(f_and!([
+        f_pres(Attribute::Name),
+        f_pres(Attribute::DynGroupFilter)
+    ]))
+    .validate(qs.get_schema())
+    .map_err(OperationError::SchemaViolation)?;
+    let readable = qs
+        .get_accesscontrols()
+        .filter_entries(ident, &rule_f, naming)?;
+    let which = if readable.is_empty() {
+        "a dynamic group that you can't read".to_string()
+    } else {
+        let names: Vec<_> = readable
+            .iter()
+            .take(MAX_NAMED_RULES)
+            .map(|group| group.get_display_id())
+            .collect();
+        format!("the dynamic group(s) {}", names.join(", "))
+    };
+    Err(rule_error(format!(
+        "this group can't be renamed or deleted while a dynamic group rule refers to it: first change the rule of {which}"
+    )))
+}
+
 fn modify_pre(
     qs: &mut QueryServerWriteTransaction,
     ident: &Identity,
@@ -548,12 +676,19 @@ fn modify_pre(
     if ident.is_internal() {
         return Ok(());
     }
+    let mut renamed = BTreeSet::new();
     for (before, entry) in pre_cand.iter().zip(cand.iter()) {
         if entry_is_admin_dyngroup(entry, entry.get_uuid()) {
             validate_entry(qs, ident, entry, Some(before.as_ref()))?;
         }
+        if before.attribute_equality(Attribute::Class, &EntryClass::Group.into())
+            && before.get_ava_single_iname(Attribute::Name)
+                != entry.get_ava_single_iname(Attribute::Name)
+        {
+            renamed.insert(before.get_uuid());
+        }
     }
-    Ok(())
+    check_named_groups(qs, ident, &renamed, &BTreeSet::new())
 }
 
 fn post(
@@ -578,6 +713,15 @@ fn post(
         .collect();
     if changes.is_empty() {
         return Ok(());
+    }
+    // After the write, so that a rule that names its own new group is refused as a loop.
+    for (before, after) in &changes {
+        let rule = after.get_ava_single_protofilter(Attribute::DynGroupFilter);
+        let rule_before =
+            before.and_then(|before| before.get_ava_single_protofilter(Attribute::DynGroupFilter));
+        if let Some(rule) = rule.filter(|rule| Some(*rule) != rule_before) {
+            validate_references(qs, rule)?;
+        }
     }
     check_relations(qs, &changes)
 }
@@ -635,6 +779,23 @@ impl Plugin for DynGroupAdmin {
         modify_pre(qs, &me.ident, pre_cand, cand)
     }
 
+    #[instrument(level = "debug", name = "dyngroup_admin_pre_delete", skip_all)]
+    fn pre_delete(
+        qs: &mut QueryServerWriteTransaction,
+        cand: &mut Vec<EntryInvalidCommitted>,
+        de: &DeleteEvent,
+    ) -> Result<(), OperationError> {
+        if de.ident.is_internal() {
+            return Ok(());
+        }
+        let deleted = cand
+            .iter()
+            .filter(|entry| entry.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
+            .filter_map(|entry| entry.get_uuid())
+            .collect();
+        check_named_groups(qs, &de.ident, &BTreeSet::new(), &deleted)
+    }
+
     #[instrument(level = "debug", name = "dyngroup_admin_post_create", skip_all)]
     fn post_create(
         qs: &mut QueryServerWriteTransaction,
@@ -667,7 +828,9 @@ impl Plugin for DynGroupAdmin {
 
 #[cfg(test)]
 mod tests {
-    use super::{self_dependent, AdminDynGroup, MAX_ADMIN_DYNGROUPS, MAX_RULE_TERMS};
+    use super::{
+        self_dependent, validate_references, AdminDynGroup, MAX_ADMIN_DYNGROUPS, MAX_RULE_TERMS,
+    };
     use crate::prelude::*;
     use std::collections::BTreeSet;
 
@@ -1276,6 +1439,225 @@ mod tests {
         }
         let group = server_txn.internal_search_uuid(DYNGROUP_UUID).unwrap();
         assert!(group.attribute_equality(Attribute::DynMember, &PartialValue::Refer(PERSON_UUID)));
+    }
+
+    /// Kubidm: a rule that a user writes can only name groups that exist. Anyone can take a
+    /// name that is free, and people can give up theirs.
+    #[qs_test]
+    async fn test_dyngroup_admin_rule_references(server: &QueryServer) {
+        let refused = |res: &Result<(), OperationError>, reference: &str| {
+            assert!(
+                matches!(res, Err(OperationError::InvalidAttribute(msg))
+                    if msg.contains("not an existing group") && msg.contains(reference)),
+                "{reference}: {res:?}"
+            );
+        };
+        let missing = Uuid::new_v4();
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let ident = setup_admin(
+            &mut server_txn,
+            &[UUID_IDM_DYNGROUP_ADMINS, UUID_IDM_PEOPLE_PII_READ],
+        );
+        server_txn
+            .internal_create(vec![dyngroup(
+                "dyn_stored",
+                Some(DYNGROUP_UUID),
+                r#"{"eq":["uuid","dyn_person"]}"#,
+            )])
+            .unwrap();
+
+        // In any attribute that holds a reference, and anywhere in the rule.
+        for (rule, reference) in [
+            (
+                r#"{"or":[{"eq":["name","x"]},{"eq":["entry_managed_by","dyn_person"]}]}"#
+                    .to_string(),
+                "dyn_person".to_string(),
+            ),
+            (
+                r#"{"andnot":{"eq":["memberof","dyn_missing"]}}"#.to_string(),
+                "dyn_missing".to_string(),
+            ),
+            (
+                format!(r#"{{"and":[{{"eq":["directmemberof","{missing}"]}}]}}"#),
+                missing.to_string(),
+            ),
+        ] {
+            let rule = serde_json::from_str(&rule).unwrap();
+            refused(&validate_references(&mut server_txn, &rule), &reference);
+        }
+        for rule in [
+            r#"{"eq":["entry_managed_by","idm_admins"]}"#.to_string(),
+            format!(r#"{{"eq":["entry_managed_by","{PERSON_UUID}"]}}"#),
+            r#"{"eq":["name","dyn_missing"]}"#.to_string(),
+        ] {
+            let rule = serde_json::from_str(&rule).unwrap();
+            validate_references(&mut server_txn, &rule).expect("a valid reference was refused");
+        }
+        server_txn.commit().unwrap();
+
+        // On create and on change.
+        for (rule, reference) in [
+            (r#"{"eq":["uuid","dyn_person"]}"#, "dyn_person"),
+            (r#"{"eq":["memberof","dyn_missing"]}"#, "dyn_missing"),
+        ] {
+            let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+            let res = create(&mut server_txn, &ident, dyngroup("dyn_new", None, rule));
+            refused(&res, reference);
+        }
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let res = modify(
+            &mut server_txn,
+            &ident,
+            DYNGROUP_UUID,
+            set_rule(r#"{"eq":["memberof","dyn_missing"]}"#),
+        );
+        refused(&res, "dyn_missing");
+        drop(server_txn);
+
+        // A stored rule with the name of a person is loaded, works, and blocks no other change.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        server_txn.reload_schema().expect("reload");
+        modify(
+            &mut server_txn,
+            &ident,
+            DYNGROUP_UUID,
+            ModifyList::new_purge_and_set(Attribute::Description, Value::new_utf8s("kept")),
+        )
+        .expect("an unrelated change was refused");
+        let group = server_txn.internal_search_uuid(DYNGROUP_UUID).unwrap();
+        assert!(group.attribute_equality(Attribute::DynMember, &PartialValue::Refer(PERSON_UUID)));
+
+        // The person by UUID, and the group once it exists.
+        modify(
+            &mut server_txn,
+            &ident,
+            DYNGROUP_UUID,
+            set_rule(&format!(r#"{{"eq":["uuid","{PERSON_UUID}"]}}"#)),
+        )
+        .expect("a UUID was refused");
+        server_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Name, Value::new_iname("dyn_missing")),
+                (Attribute::Uuid, Value::Uuid(missing))
+            )])
+            .unwrap();
+        create(
+            &mut server_txn,
+            &ident,
+            dyngroup("dyn_new", None, r#"{"eq":["memberof","dyn_missing"]}"#),
+        )
+        .expect("the name of a group was refused");
+        server_txn.commit().unwrap();
+    }
+
+    /// Kubidm: a group that a rule names can't be renamed or deleted, because whoever takes the
+    /// name would decide who is in the dynamic group.
+    #[qs_test]
+    async fn test_dyngroup_admin_named_group_kept(server: &QueryServer) {
+        const REFUSED: &str = "can't be renamed or deleted";
+        let refused = |res: &Result<(), OperationError>, which: &str| {
+            assert!(
+                matches!(res, Err(OperationError::InvalidAttribute(msg))
+                    if msg.contains(REFUSED) && msg.contains(which)),
+                "{which}: {res:?}"
+            );
+        };
+        let rename =
+            |name: &str| ModifyList::new_purge_and_set(Attribute::Name, Value::new_iname(name));
+        let without = |group: &str| {
+            format!(
+                r#"{{"and":[{{"eq":["class","person"]}},{{"andnot":{{"eq":["memberof","{group}"]}}}}]}}"#
+            )
+        };
+
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        // May rename and delete groups, but not read their rules.
+        let ident = setup_admin(&mut server_txn, &[UUID_IDM_GROUP_ADMINS]);
+        let other = Uuid::new_v4();
+        server_txn
+            .internal_create(
+                [("plain", GROUP_UUID), ("other", other)]
+                    .into_iter()
+                    .map(|(name, uuid)| {
+                        entry_init!(
+                            (Attribute::Class, EntryClass::Object.to_value()),
+                            (Attribute::Class, EntryClass::Group.to_value()),
+                            (Attribute::Name, Value::new_iname(name)),
+                            (Attribute::Uuid, Value::Uuid(uuid))
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap();
+
+        // No rule names a group.
+        modify(&mut server_txn, &ident, GROUP_UUID, rename("plain_b")).expect("rename");
+        modify(&mut server_txn, &ident, GROUP_UUID, rename("plain")).expect("rename");
+
+        server_txn
+            .internal_create(vec![dyngroup(
+                "dyn_without",
+                Some(DYNGROUP_UUID),
+                &without("plain"),
+            )])
+            .unwrap();
+        server_txn.commit().unwrap();
+
+        // The refusal does not tell the rule to who can't read it.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let res = modify(&mut server_txn, &ident, GROUP_UUID, rename("plain_b"));
+        refused(&res, "a dynamic group that you can't read");
+        drop(server_txn);
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let res = delete(&mut server_txn, &ident, GROUP_UUID);
+        refused(&res, "a dynamic group that you can't read");
+        drop(server_txn);
+
+        // Other changes and other groups are not concerned.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        modify(
+            &mut server_txn,
+            &ident,
+            GROUP_UUID,
+            ModifyList::new_purge_and_set(Attribute::Description, Value::new_utf8s("changed")),
+        )
+        .expect("an unrelated change was refused");
+        modify(&mut server_txn, &ident, other, rename("other_b")).expect("rename");
+        delete(&mut server_txn, &ident, other).expect("delete");
+
+        // Who can read the rule learns which one it is.
+        server_txn
+            .internal_modify_uuid(
+                UUID_IDM_DYNGROUP_ADMINS,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(ADMIN_UUID)),
+            )
+            .unwrap();
+        let ident = identity(&mut server_txn);
+        server_txn.commit().unwrap();
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let res = modify(&mut server_txn, &ident, GROUP_UUID, rename("plain_b"));
+        refused(&res, "dyn_without");
+        drop(server_txn);
+
+        // A rule with the UUID allows the rename, not the delete.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        server_txn
+            .internal_modify_uuid(DYNGROUP_UUID, &set_rule(&without(&GROUP_UUID.to_string())))
+            .unwrap();
+        modify(&mut server_txn, &ident, GROUP_UUID, rename("plain_b")).expect("rename");
+        server_txn.commit().unwrap();
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let res = delete(&mut server_txn, &ident, GROUP_UUID);
+        refused(&res, "dyn_without");
+        drop(server_txn);
+
+        // Without the rule the group can go.
+        let mut server_txn = server.write(duration_from_epoch_now()).await.unwrap();
+        delete(&mut server_txn, &ident, DYNGROUP_UUID).expect("delete");
+        delete(&mut server_txn, &ident, GROUP_UUID).expect("delete");
+        server_txn.commit().unwrap();
     }
 
     #[qs_test]

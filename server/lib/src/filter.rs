@@ -638,6 +638,13 @@ impl Filter<FilterValid> {
 }
 
 impl Filter<FilterInvalid> {
+    /// Kubidm: whether this filter refers to `memberof` or `directmemberof`.
+    pub(crate) fn refers_to_membership(&self) -> bool {
+        let mut attrs = BTreeSet::new();
+        self.state.inner.get_attr_set(&mut attrs);
+        attrs.contains(&Attribute::MemberOf) || attrs.contains(&Attribute::DirectMemberOf)
+    }
+
     pub fn new(inner: FC) -> Self {
         let fc = FilterComp::new(inner);
         Filter {

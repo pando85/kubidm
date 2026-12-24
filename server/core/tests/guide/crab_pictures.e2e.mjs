@@ -171,8 +171,9 @@ for (const size of ["desktop", "phone"]) {
     test(`Every way to come, ${size}`, async ({ page, context, request, browserName }) => {
         test.setTimeout(420_000);
         await visitor(page, request, browserName, `ways.${size}`);
-        // Room beside the card, for the way that needs it.
-        await page.setViewportSize(SIZES[size === "desktop" ? "wide" : size]);
+        // Room beside the card, and above the sheet of a phone, for the ways that need it. Without it the
+        // crab sits in the sheet, and does not walk.
+        await page.setViewportSize(size === "desktop" ? SIZES.wide : { ...SIZES.phone, height: 888 });
         for (const [why, { entrance, variations, ms }] of Object.entries(WAYS)) {
             await open(page, CREDENTIALS, { seen: { "first-passkey": 9 } });
             await settled(page, /^resting$/);

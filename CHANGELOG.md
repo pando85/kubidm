@@ -11,18 +11,50 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+**Behaviour changes operators must know:**
+
+- Dynamic groups with a rule on `memberof` or `directmemberof` now follow the membership they name. Until now such a
+  rule was evaluated only when the dynamic group itself was changed. People who left the named group stayed in the
+  dynamic group, also after a temporary membership or just-in-time access ended, and people who joined later were
+  missing. Now they join and leave in the same transaction as the change, and outbound SCIM provisioning follows. Rules
+  on other attributes were not affected
+  - **Each server corrects its dynamic groups at the first start after the upgrade. This takes access away from people
+    who no longer match a rule, and gives it to people who match and were missing.** Before the upgrade, look at the
+    dynamic groups that have such a rule. The log then has
+    `Corrected the members of a dynamic group that did not follow its rule` for each group that changed, with who joined
+    and who left
+  - **A rule that refers to a group that does not exist now matches nobody**, wherever the group stands in the rule.
+    Until now "persons who are not in `contractors`" matched everyone once `contractors` was renamed or deleted. The log
+    has an error with the rule and the missing name. If a group was renamed after a rule named it, set that rule again
+    before the upgrade. See
+    [Dynamic Groups](https://pando85.github.io/kubidm/master/accounts/groups.html#rule-based-dynamic-groups)
+  - **A group can't be renamed while a dynamic group rule names it, and can't be deleted while a rule refers to it.**
+    The error says which rule to change first. A rule with the UUID of the group allows the rename. This also applies to
+    tools that manage groups, such as Kaniop
+  - **A new or changed rule can only name groups that exist.** Create the group before the rule: this also applies to
+    tools. To refer to anything else, such as a person in `entry_managed_by`, use the UUID, because people can rename
+    themselves. Rules that are already stored keep working, but replace the name of a person in them with the UUID
+- Reviving a person or a group from the recycle bin no longer adds it as a static member of the dynamic groups it was
+  in. It stayed there when it no longer matched the rule. Now only the rule decides. Static members that an earlier
+  revive left in the `member` attribute of a dynamic group are not removed: remove them by hand
+- Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
+  deployment, and a revived group gives its members their memberships back at once
+
 ### Added
 
 - Web interface: when a sign-in policy denies a sign-in, the page says why in general words: not from this network, not
   at this time, a stronger or more recent sign-in is needed, or the policy is broken. It never shows the networks, the
   times or the policy. OAuth2 clients and the JSON authorise API get the same answers as before. See
   [What the person sees](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#what-the-person-sees)
-- Web interface: the sign-in page says when an application needs a stronger or a more recent sign-in, and offers "Sign
-  in with a passkey" if that is what it needs
 - OAuth2: ID tokens say how the person signed in, with the `acr` and `amr` claims, and discovery lists
   `acr_values_supported`. The consent page tells the person. Access tokens and userinfo don't change, and a custom claim
   named `acr` or `amr` keeps its values. See
   [How the person signed in](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#how-the-person-signed-in-acr-and-amr)
+- Web interface: the sign-in page says when an application needs a stronger or a more recent sign-in, and offers "Sign
+  in with a passkey" if that is what it needs
+- Web interface: "My access", under "My account", shows people which groups they are in, which of these memberships end
+  and when, which come through another group, and which of their access requests wait. It shows nothing about others.
+  See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
 
 ## [v1.13.0-rc.3] - 2026-12-24
 

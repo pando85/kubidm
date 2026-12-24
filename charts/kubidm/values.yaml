@@ -107,6 +107,10 @@ config:
   #
   #     [http_client_address_info]
   #     x-forward-for = ["10.0.0.0/8"]
+  #
+  # Point-in-time recovery ([online_backup.wal_archive]) is also set here. Its default open_segment_journal = "Commit"
+  # adds a disk sync to every write: about 37 % fewer writes in our load test, about 10 % with "Interval". See
+  # https://pando85.github.io/kubidm/master/performance.html#cost-of-kubidm-features
   extra: ""
 
 # The look of the web UI. Works with every configuration source: the values are passed as KUBIDM_BRANDING_* environment

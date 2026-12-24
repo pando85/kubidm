@@ -730,7 +730,7 @@ impl QueryServerReadTransaction<'_> {
     }
 }
 
-fn allows(access: &Access, attr: &Attribute) -> bool {
+pub(super) fn allows(access: &Access, attr: &Attribute) -> bool {
     match access {
         Access::Grant => true,
         Access::Deny => false,

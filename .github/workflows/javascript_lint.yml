@@ -32,9 +32,15 @@ jobs:
         working-directory: server/core
         run: pnpm test:ui
 
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   guide_browser:
     name: Guide browser and Rive verification
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
+    needs: changes
+    if: >-
+      !cancelled() && needs.changes.outputs.docs_only != 'true' &&
+      (github.event_name == 'pull_request' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:

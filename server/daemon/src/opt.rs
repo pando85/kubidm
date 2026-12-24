@@ -439,8 +439,64 @@ enum DbScanOpt {
     },
 }
 
+/// Kubidm: the server settings of `KubidmdCli` have no `long` name, so clap takes them as
+/// positional arguments. Command lines that give them by position must keep working, as they are
+/// part of the drop-in contract. Only the help differs: it leaves them out, and lists their
+/// environment variables instead.
+fn is_server_setting(arg: &clap::Arg) -> bool {
+    arg.is_positional() && arg.get_env().is_some()
+}
+
+fn hide_server_setting(arg: clap::Arg) -> clap::Arg {
+    if is_server_setting(&arg) {
+        arg.hide(true)
+    } else {
+        arg
+    }
+}
+
+/// The list at the end of `kubidmd --help`.
+fn server_settings_help() -> String {
+    let command = <kubidm_proto::cli::KubidmdCli as clap::Args>::augment_args(clap::Command::new(
+        "kubidmd",
+    ));
+    let settings: Vec<(String, String)> = command
+        .get_arguments()
+        .filter(|arg| is_server_setting(arg) && !arg.is_hide_set())
+        .filter_map(|arg| {
+            let name = arg.get_env()?.to_string_lossy().into_owned();
+            Some((name, arg.get_help()?.to_string()))
+        })
+        .collect();
+    let width = settings.iter().map(|(name, _)| name.len()).max();
+    let width = width.unwrap_or_default();
+
+    let mut help = String::from(
+        "Server settings, as environment variables. They override the configuration file:",
+    );
+    for (name, description) in settings {
+        help.push_str(&format!("\n  {name:width$}  {description}"));
+    }
+    help
+}
+
+/// The help of every subcommand points to that list.
+fn point_to_server_settings(command: clap::Command) -> clap::Command {
+    command
+        .after_help(
+            "Server settings can be given as KUBIDM_* environment variables: `kubidmd --help` \
+             lists them.",
+        )
+        .mut_subcommands(point_to_server_settings)
+}
+
 #[derive(Debug, Parser)]
-#[command(name = "kubidmd")]
+#[command(
+    name = "kubidmd",
+    mut_args = hide_server_setting,
+    mut_subcommands = point_to_server_settings,
+    after_help = server_settings_help()
+)]
 struct KubidmdParser {
     #[command(subcommand)]
     commands: KubidmdOpt,

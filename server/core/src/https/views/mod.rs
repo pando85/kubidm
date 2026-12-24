@@ -18,6 +18,7 @@ use kubidmd_lib::{
     prelude::{OperationError, Uuid},
 };
 
+mod access;
 mod account;
 mod admin;
 mod apps;
@@ -127,6 +128,7 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             get(|| async { Redirect::permanent(Urls::Login.as_ref()) }),
         )
         .route("/apps", get(apps::view_apps_get))
+        .route("/access", get(access::view_access_get))
         .route("/decisions", get(decisions::view_decisions_get))
         .route("/decisions/request/{uuid}", get(requests::view_request_get))
         .route(

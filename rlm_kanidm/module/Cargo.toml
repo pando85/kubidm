@@ -18,7 +18,6 @@ path = "src/lib.rs"
 extern-freeradius-module = []
 
 [dependencies]
-anyhow = { workspace = true }
 concread = { workspace = true }
 kubidm_client = { workspace = true }
 kubidm_proto = { workspace = true }

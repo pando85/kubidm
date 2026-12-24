@@ -4,6 +4,7 @@ use crate::event::{CreateEvent, DeleteEvent, ReviveRecycledEvent};
 use crate::prelude::*;
 use crate::schema::SchemaTransaction;
 use crate::server::batch_modify::BatchModifyEvent;
+use crate::server::my_access::my_access_at;
 use kubidm_proto::v1::{
     ApprovalDecisionAction, ApprovalDecisionRequest, ApprovalOperationType, ApprovalPattern,
     ApprovalPolicyCreateRequest, JitAccess, JitAccessRequestCreate, JitAccessStatus,
@@ -1123,6 +1124,45 @@ async fn test_jit_read_access(server: &QueryServer) {
     assert_eq!(
         txn.jit_access_list(&anonymous).err(),
         Some(OperationError::AccessDenied)
+    );
+}
+
+/// The person sees the end of what was approved for them, and nobody else does.
+#[qs_test]
+async fn test_jit_own_end(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let mut txn = server.write(ct).await.unwrap();
+    let f = setup(&mut txn, ApprovalPattern::AnyOne);
+    let own = |txn: &mut Txn<'_>, who: Uuid, ct: Duration| {
+        let who = ident(txn, who);
+        my_access_at(txn, &who, odt(ct))
+            .expect("my access")
+            .into_iter()
+            .filter(|group| group.name == GROUP_NAME || group.name == "idm_high_privilege")
+            .map(|group| (group.nested, group.until))
+            .collect::<Vec<_>>()
+    };
+
+    let no_end: Option<OffsetDateTime> = None;
+
+    // Asking gives nothing.
+    request_as(&mut txn, f.outsider, &ask(GROUP_NAME, 600), ct).expect("request");
+    activate(&mut txn, &f, 1800, ct);
+    assert!(own(&mut txn, f.outsider, ct).is_empty());
+
+    let end = ct + secs(1800);
+    let expected = [(true, Some(odt(end))), (false, Some(odt(end)))];
+    assert_eq!(own(&mut txn, f.requester, ct), expected);
+    // An approver is in the first of these groups for good.
+    assert_eq!(own(&mut txn, f.approver_a, ct), [(false, no_end)]);
+    // Over is over, also before `memberof` is refreshed.
+    assert!(own(&mut txn, f.requester, end).is_empty());
+
+    // A permanent membership wins.
+    add_member(&mut txn, f.group, f.requester);
+    assert_eq!(
+        own(&mut txn, f.requester, ct),
+        [(true, no_end), (false, no_end)]
     );
 }
 

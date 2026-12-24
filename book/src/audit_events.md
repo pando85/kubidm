@@ -87,6 +87,41 @@ These variables override the `[audit]` section. The `KANIDM_` names work too.
 | `KUBIDM_AUDIT_WEBHOOK_FORMAT`             | `splunk_hec`                               |
 | `KUBIDM_AUDIT_WEBHOOK_AUTHORIZATION_FILE` | `/data/audit-webhook-token`                |
 
+## Log volume
+
+With `log = true` every audit event is one more line in the server log, next to the lines the server writes for each
+request. A busy server writes a lot: a load test with 10 000 persons wrote a 1.7 GB server log.
+
+The server writes its log to standard output and does not rotate it. Set the limit where the log is collected:
+
+| Installation | Who keeps the log  | How to limit it                                                                                                                                 |
+| ------------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Packages     | journald           | `SystemMaxUse=` in `/etc/systemd/journald.conf`                                                                                                 |
+| Docker       | the logging driver | The default `json-file` driver never rotates: create the container with `--log-opt max-size=100m --log-opt max-file=5`                          |
+| Kubernetes   | the kubelet        | `containerLogMaxSize` and `containerLogMaxFiles` of the kubelet. Old lines are soon gone, so ship the logs to a log store if you must keep them |
+
+### A Dedicated Sink for Audit Events
+
+To keep audit events apart from the server log, send them to their own sink and turn `log` off:
+
+```toml
+[audit]
+log = false
+
+[audit.json]
+# The data directory of a container. With packages use /var/lib/private/kubidmd/audit.jsonl.
+path = "/data/audit.jsonl"
+max_file_size_bytes = 104857600
+max_files = 5
+```
+
+The server rotates this file itself. It takes up to `max_file_size_bytes` times `max_files + 1` on disk, here 600 MiB.
+The directory of the file must exist. A [log shipper](#log-shippers) can follow the file, or use `[audit.webhook]` or
+`[audit.otlp]` to send the events straight to another system. The settings are read at startup, so restart the server.
+
+Never turn `log` off without another sink: the events are then kept nowhere. Without the copy in the server log, you
+also can't [recover events a sink has lost](runbooks/audit_sink_down.md#fix) from it, so watch the [metrics](#metrics).
+
 ## Event schema
 
 ```json
