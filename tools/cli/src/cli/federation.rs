@@ -11,12 +11,12 @@ use crate::{
 use dialoguer::{Confirm, Password};
 use kubidm_client::{ClientError, KubidmClient, Oauth2Federation};
 use kubidm_proto::constants::{
-    ATTR_CLASS, ATTR_DESCRIPTION, ATTR_NAME, ATTR_OAUTH2_ACCOUNT_PROVIDER,
-    ATTR_OAUTH2_ACCOUNT_UNIQUE_USER_ID, ATTR_OAUTH2_ACCOUNT_UNIQUE_USER_SUB,
-    ATTR_OAUTH2_AUTHORISATION_ENDPOINT, ATTR_OAUTH2_CLIENT_ID, ATTR_OAUTH2_CLIENT_SECRET,
-    ATTR_OAUTH2_ISSUER, ATTR_OAUTH2_JWKS_URI, ATTR_OAUTH2_REQUEST_SCOPES,
-    ATTR_OAUTH2_TOKEN_ENDPOINT, ATTR_OAUTH2_TOKEN_INTROSPECT_ENDPOINT, ATTR_SPN, ATTR_UUID,
-    ENTRYCLASS_OAUTH2_ACCOUNT,
+    ATTR_CLASS, ATTR_DESCRIPTION, ATTR_NAME, ATTR_OAUTH2_ACCOUNT_CREDENTIAL_UUID,
+    ATTR_OAUTH2_ACCOUNT_PROVIDER, ATTR_OAUTH2_ACCOUNT_UNIQUE_USER_ID,
+    ATTR_OAUTH2_ACCOUNT_UNIQUE_USER_SUB, ATTR_OAUTH2_AUTHORISATION_ENDPOINT, ATTR_OAUTH2_CLIENT_ID,
+    ATTR_OAUTH2_CLIENT_SECRET, ATTR_OAUTH2_ISSUER, ATTR_OAUTH2_JWKS_URI,
+    ATTR_OAUTH2_REQUEST_SCOPES, ATTR_OAUTH2_TOKEN_ENDPOINT, ATTR_OAUTH2_TOKEN_INTROSPECT_ENDPOINT,
+    ATTR_SPN, ATTR_UUID, ENTRYCLASS_OAUTH2_ACCOUNT,
 };
 use kubidm_proto::internal::{OperationError, PluginError, SchemaError};
 use kubidm_proto::v1::Entry;
@@ -160,11 +160,58 @@ fn read_client_secret(file: Option<&Path>) -> Option<String> {
     }
 }
 
-fn confirmed(prompt: String) -> bool {
-    matches!(
-        Confirm::new().default(false).with_prompt(prompt).interact(),
-        Ok(true)
-    )
+fn ask(prompt: String) -> Result<bool, dialoguer::Error> {
+    Confirm::new().default(false).with_prompt(prompt).interact()
+}
+
+/// Whether the answer to a confirmation is yes. A no changes nothing. A question that could
+/// not be asked (there is no terminal) fails the command, so that a script does not take it
+/// for done.
+fn confirmed(answer: Result<bool, dialoguer::Error>, output_mode: OutputMode) -> bool {
+    match answer {
+        Ok(true) => true,
+        Ok(false) => {
+            output_mode.print_message("No changes were made");
+            false
+        }
+        Err(err) => {
+            error!(
+                ?err,
+                "Could not ask for confirmation, so no changes were made. Run this in a terminal."
+            );
+            false
+        }
+    }
+}
+
+/// Which federation a name stands for.
+#[derive(Debug, PartialEq, Eq)]
+enum Provider {
+    /// The uuid of the federation.
+    Found(String),
+    /// Federations can be read, and none of them is it.
+    Missing,
+    /// No federation can be read: there is none, or the caller may not read them.
+    Unchecked,
+}
+
+/// Find the federation with the name or uuid `wanted`.
+fn find_provider(federations: &[Entry], wanted: &str) -> Provider {
+    let mut readable = false;
+    for entry in federations {
+        let (Some(name), Some(uuid)) = (single(entry, ATTR_NAME), single(entry, ATTR_UUID)) else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case(wanted) || uuid.eq_ignore_ascii_case(wanted) {
+            return Provider::Found(uuid);
+        }
+        readable = true;
+    }
+    if readable {
+        Provider::Missing
+    } else {
+        Provider::Unchecked
+    }
 }
 
 /// Report a refusal of the server in the words of `explain`, where it has some.
@@ -183,8 +230,24 @@ fn handle_refusal(
     handle_client_error(err, output_mode);
 }
 
-/// Why the server refused to create or change a federation.
-fn settings_refusal(reason: &OperationError) -> Option<String> {
+/// Who manages federations, for the refusals that may come from missing rights.
+const FEDERATION_ADMINS: &str = "Federations are managed by members of idm_oauth2_client_admins.";
+
+/// Why the server refused to find or change the federation `name`.
+fn access_refusal(name: &str, reason: &OperationError) -> Option<String> {
+    match reason {
+        OperationError::NoMatchingEntries => Some(format!(
+            "There is no federation named {name} that you can change. {FEDERATION_ADMINS}"
+        )),
+        OperationError::AccessDenied => Some(format!(
+            "The server refused: access denied. {FEDERATION_ADMINS}"
+        )),
+        _ => None,
+    }
+}
+
+/// Why the server refused to create or change the federation `name`.
+fn settings_refusal(name: &str, reason: &OperationError) -> Option<String> {
     match reason {
         OperationError::InvalidValueState => Some(
             "The server refused these settings. Endpoints must use https (plain http only on a \
@@ -192,7 +255,7 @@ fn settings_refusal(reason: &OperationError) -> Option<String> {
              introspection endpoint or a JWKS URI. The server log has the exact reason."
                 .to_string(),
         ),
-        _ => None,
+        _ => access_refusal(name, reason),
     }
 }
 
@@ -203,7 +266,7 @@ fn delete_refusal(name: &str, reason: &OperationError) -> Option<String> {
             "The server refused to delete {name}: accounts are still linked to it. Unlink each \
              of them first with `kubidm person federation unlink <account_id>`."
         )),
-        _ => None,
+        _ => access_refusal(name, reason),
     }
 }
 
@@ -231,9 +294,15 @@ fn link_refusal(account_id: &str, federation: &str, reason: &OperationError) -> 
     }
 }
 
-/// Why the server refused to remove a link.
-fn unlink_refusal(reason: &OperationError) -> Option<String> {
+/// Why the server refused to remove the link of `account_id`.
+fn unlink_refusal(account_id: &str, reason: &OperationError) -> Option<String> {
     match reason {
+        // The link that was shown is not there any more.
+        OperationError::NoMatchingEntries => Some(format!(
+            "The link of {account_id} was changed or removed since it was read, or you may not \
+             change it. Nothing was changed. Look again with \
+             `kubidm person federation show {account_id}`."
+        )),
         OperationError::AccessDenied => Some(
             "The server refused to remove the link: access denied. It needs membership of \
              idm_oauth2_account_admins, which can't change high privilege accounts."
@@ -251,6 +320,10 @@ impl FederationOpt {
                 match client.idm_oauth2_federation_list().await {
                     Ok(entries) => {
                         let entries: Vec<Entry> = entries.into_iter().map(without_secret).collect();
+                        if entries.is_empty() {
+                            // On stderr: the output stays parseable.
+                            warn!("No federations to show. {FEDERATION_ADMINS}");
+                        }
                         match opt.output_mode {
                             OutputMode::Json => {
                                 let attrs: Vec<_> =
@@ -273,7 +346,10 @@ impl FederationOpt {
                 let client = opt.to_client(OpType::Read).await;
                 match client.idm_oauth2_federation_get(&nopt.name).await {
                     Ok(Some(entry)) => opt.output_mode.print_message(without_secret(entry)),
-                    Ok(None) => crate::print_not_found(opt.output_mode, "No matching entries"),
+                    Ok(None) => crate::print_not_found(
+                        opt.output_mode,
+                        format!("No matching entries. {FEDERATION_ADMINS}"),
+                    ),
                     Err(e) => handle_client_error(e, opt.output_mode),
                 }
             }
@@ -287,7 +363,9 @@ impl FederationOpt {
                     .await
                 {
                     Ok(()) => opt.output_mode.print_message("Success"),
-                    Err(e) => handle_refusal(e, opt.output_mode, settings_refusal),
+                    Err(e) => handle_refusal(e, opt.output_mode, |reason| {
+                        settings_refusal(&create.name, reason)
+                    }),
                 }
             }
             FederationOpt::Set {
@@ -302,7 +380,9 @@ impl FederationOpt {
                     .await
                 {
                     Ok(()) => opt.output_mode.print_message("Success"),
-                    Err(e) => handle_refusal(e, opt.output_mode, settings_refusal),
+                    Err(e) => {
+                        handle_refusal(e, opt.output_mode, |reason| settings_refusal(name, reason))
+                    }
                 }
             }
             FederationOpt::SetClientSecret {
@@ -318,15 +398,17 @@ impl FederationOpt {
                     .await
                 {
                     Ok(()) => opt.output_mode.print_message("Success"),
-                    Err(e) => handle_refusal(e, opt.output_mode, settings_refusal),
+                    Err(e) => {
+                        handle_refusal(e, opt.output_mode, |reason| settings_refusal(name, reason))
+                    }
                 }
             }
             FederationOpt::Delete(nopt) => {
                 let name = nopt.name.as_str();
-                if !confirmed(format!(
+                let answer = ask(format!(
                     "Delete the federation {name}? This operation can NOT be undone."
-                )) {
-                    opt.output_mode.print_message("No changes were made");
+                ));
+                if !confirmed(answer, opt.output_mode) {
                     return;
                 }
                 let client = opt.to_client(OpType::Write).await;
@@ -393,18 +475,24 @@ impl PersonFederationOpt {
                     );
                     return;
                 }
-                let provider = match client.idm_oauth2_federation_get(federation).await {
-                    Ok(Some(entry)) => {
-                        single(&entry, ATTR_UUID).unwrap_or_else(|| federation.clone())
+                // The server takes the name of any entry, so check it here.
+                let federations = match client.idm_oauth2_federation_list().await {
+                    Ok(federations) => federations,
+                    Err(e) => return handle_client_error(e, opt.output_mode),
+                };
+                let provider = match find_provider(&federations, federation) {
+                    Provider::Found(uuid) => uuid,
+                    Provider::Missing => {
+                        error!("There is no federation named {federation}. Nothing was changed.");
+                        return;
                     }
-                    Ok(None) => {
+                    Provider::Unchecked => {
                         warn!(
-                            "Could not check that {federation} is a federation: only \
-                             idm_oauth2_client_admins can read them. The server resolves the name."
+                            "Could not check that {federation} is a federation: reading them needs \
+                             idm_oauth2_client_admins. The server resolves the name."
                         );
                         federation.clone()
                     }
-                    Err(e) => return handle_client_error(e, opt.output_mode),
                 };
                 match client
                     .idm_person_account_federation_link(account_id, &provider, login_name, subject)
@@ -431,23 +519,35 @@ impl PersonFederationOpt {
                     );
                     return;
                 }
-                if !confirmed(format!(
+                // Names the link that is shown, so that no other one is removed.
+                let Some(credential_uuid) = single(&entry, ATTR_OAUTH2_ACCOUNT_CREDENTIAL_UUID)
+                else {
+                    error!(
+                        "You may not read the link of {}, so it can't be removed. Nothing was \
+                         changed.",
+                        status.person
+                    );
+                    return;
+                };
+                let answer = ask(format!(
                     "Unlink {} from {}? They can no longer sign in through it.",
                     status.person,
                     status
                         .federation
                         .as_deref()
                         .unwrap_or("their sign-in provider")
-                )) {
-                    opt.output_mode.print_message("No changes were made");
+                ));
+                if !confirmed(answer, opt.output_mode) {
                     return;
                 }
                 match client
-                    .idm_person_account_federation_unlink(account_id)
+                    .idm_person_account_federation_unlink(account_id, Some(&credential_uuid))
                     .await
                 {
                     Ok(()) => opt.output_mode.print_message("Success"),
-                    Err(e) => handle_refusal(e, opt.output_mode, unlink_refusal),
+                    Err(e) => handle_refusal(e, opt.output_mode, |reason| {
+                        unlink_refusal(account_id, reason)
+                    }),
                 }
             }
         }
@@ -457,15 +557,21 @@ impl PersonFederationOpt {
 #[cfg(test)]
 #[allow(clippy::panic)]
 mod tests {
-    use super::{client_secret_from, link_refusal, FederationLinkStatus};
+    use super::{
+        client_secret_from, confirmed, find_provider, link_refusal, settings_refusal,
+        unlink_refusal, FederationLinkStatus, Provider,
+    };
     use crate::{
-        FederationField, FederationOpt, KubidmClientOpt, KubidmClientParser, PersonFederationOpt,
-        PersonOpt, SystemOpt,
+        FailOnErrorLayer, FederationField, FederationOpt, KubidmClientOpt, KubidmClientParser,
+        OutputMode, PersonFederationOpt, PersonOpt, SystemOpt,
     };
     use clap::Parser;
     use kubidm_proto::internal::OperationError;
     use kubidm_proto::v1::Entry;
     use std::collections::BTreeMap;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tracing_subscriber::layer::SubscriberExt;
 
     const CREATE: &[&str] = &[
         "create",
@@ -555,6 +661,105 @@ mod tests {
             }
             other => panic!("parsed as {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_federation_set_client_secret_parse() {
+        match parse_system(&["set-client-secret", "idp"]).expect("parse") {
+            FederationOpt::SetClientSecret {
+                name,
+                client_secret_file,
+            } => {
+                assert_eq!(name, "idp");
+                assert!(client_secret_file.is_none());
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        let args = [
+            "set-client-secret",
+            "idp",
+            "--client-secret-file",
+            "/run/secrets/idp",
+        ];
+        match parse_system(&args).expect("parse") {
+            FederationOpt::SetClientSecret {
+                client_secret_file, ..
+            } => assert_eq!(
+                client_secret_file.as_deref(),
+                Some(Path::new("/run/secrets/idp"))
+            ),
+            other => panic!("parsed as {other:?}"),
+        }
+        assert!(parse_system(&["set-client-secret"]).is_err());
+    }
+
+    #[test]
+    fn test_confirmation_that_can_not_be_asked_fails() {
+        static DECLINED: AtomicBool = AtomicBool::new(false);
+        static NOT_ASKED: AtomicBool = AtomicBool::new(false);
+        let failed_after = |failed: &'static AtomicBool, answer: Result<bool, dialoguer::Error>| {
+            let subscriber = tracing_subscriber::registry().with(FailOnErrorLayer { failed });
+            tracing::subscriber::with_default(subscriber, || {
+                assert!(!confirmed(answer, OutputMode::Text));
+            });
+            failed.load(Ordering::Relaxed)
+        };
+        assert!(!failed_after(&DECLINED, Ok(false)));
+        let no_terminal = std::io::Error::from(std::io::ErrorKind::NotConnected);
+        assert!(failed_after(&NOT_ASKED, Err(no_terminal.into())));
+        assert!(confirmed(Ok(true), OutputMode::Text));
+    }
+
+    #[test]
+    fn test_person_federation_link_values() {
+        let parse = |subject: &str| {
+            parse_person(&[
+                "link",
+                "alice",
+                "idp",
+                "--login-name",
+                "Alice",
+                "--subject",
+                subject,
+            ])
+        };
+        for subject in ["", " 1234", "1234 ", "12\t34", "1234\n"] {
+            assert!(parse(subject).is_err(), "{subject:?}");
+        }
+        match parse("AbC 12").expect("parse") {
+            PersonFederationOpt::Link {
+                subject,
+                login_name,
+                ..
+            } => {
+                assert_eq!(subject, "AbC 12");
+                assert_eq!(login_name, "Alice");
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_find_provider() {
+        let federations = [entry(&[("name", "idp"), ("uuid", "1234-ab")])];
+        let found = Provider::Found("1234-ab".to_string());
+        assert_eq!(find_provider(&federations, "IdP"), found);
+        assert_eq!(find_provider(&federations, "1234-AB"), found);
+        assert_eq!(find_provider(&federations, "alice"), Provider::Missing);
+        assert_eq!(find_provider(&[], "idp"), Provider::Unchecked);
+    }
+
+    #[test]
+    fn test_refusals_name_the_group() {
+        for reason in [
+            OperationError::NoMatchingEntries,
+            OperationError::AccessDenied,
+        ] {
+            assert!(settings_refusal("idp", &reason)
+                .is_some_and(|words| words.contains("idm_oauth2_client_admins")));
+        }
+        assert!(unlink_refusal("alice", &OperationError::NoMatchingEntries)
+            .is_some_and(|words| words.contains("changed or removed")));
     }
 
     #[test]

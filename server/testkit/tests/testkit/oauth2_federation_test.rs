@@ -1602,6 +1602,27 @@ async fn test_oauth2_federation_sdk_create_link_login_unlink(rsclient: &KubidmCl
         .await
         .expect("A federation that may not be read is not an error")
         .is_none());
+    assert!(rsclient
+        .idm_oauth2_federation_list()
+        .await
+        .expect("Failed to list the federations")
+        .is_empty());
+
+    // There is no link to remove yet.
+    let unlinked = rsclient
+        .idm_person_account_federation_unlink("fed_sdk_user", None)
+        .await;
+    assert!(
+        matches!(
+            unlinked,
+            Err(ClientError::Http(
+                StatusCode::NOT_FOUND,
+                Some(OperationError::NoMatchingEntries),
+                _
+            ))
+        ),
+        "{unlinked:?}"
+    );
 
     let missing = rsclient
         .idm_person_account_federation_link(
@@ -1694,8 +1715,42 @@ async fn test_oauth2_federation_sdk_create_link_login_unlink(rsclient: &KubidmCl
     );
 
     login_idm_admin(rsclient).await;
+    let read_link = person_attr(rsclient, "fed_sdk_user", "oauth2_account_credential_uuid").await;
+    assert_eq!(read_link.len(), 1);
+    // The person is linked again after the link was read, so that one is no longer there.
     rsclient
-        .idm_person_account_federation_unlink("fed_sdk_user")
+        .idm_person_account_federation_unlink("fed_sdk_user", None)
+        .await
+        .expect("Failed to unlink the account");
+    rsclient
+        .idm_person_account_federation_link(
+            "fed_sdk_user",
+            SELF_IDP_FEDERATION_NAME,
+            SELF_IDP_USER,
+            &idp_user_uuid,
+        )
+        .await
+        .expect("Failed to link the account again");
+    let stale = rsclient
+        .idm_person_account_federation_unlink("fed_sdk_user", read_link.first().map(String::as_str))
+        .await;
+    assert!(
+        matches!(
+            stale,
+            Err(ClientError::Http(
+                StatusCode::NOT_FOUND,
+                Some(OperationError::NoMatchingEntries),
+                _
+            ))
+        ),
+        "{stale:?}"
+    );
+
+    let link = person_attr(rsclient, "fed_sdk_user", "oauth2_account_credential_uuid").await;
+    assert_eq!(link.len(), 1, "the new link must be kept");
+    assert_ne!(link, read_link);
+    rsclient
+        .idm_person_account_federation_unlink("fed_sdk_user", link.first().map(String::as_str))
         .await
         .expect("Failed to unlink the account");
     assert!(

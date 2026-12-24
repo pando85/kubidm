@@ -120,8 +120,8 @@ fn federation_filter(name: &str) -> Filter {
     ])
 }
 
-/// The person with the name, spn or uuid `id`.
-fn person_filter(id: &str) -> Filter {
+/// The terms that select the person with the name, spn or uuid `id`.
+fn person_terms(id: &str) -> Vec<Filter> {
     let attr = if Uuid::parse_str(id).is_ok() {
         ATTR_UUID
     } else if id.contains('@') {
@@ -129,10 +129,27 @@ fn person_filter(id: &str) -> Filter {
     } else {
         ATTR_NAME
     };
-    Filter::And(vec![
+    vec![
         Filter::Eq(ATTR_CLASS.to_string(), ENTRYCLASS_PERSON.to_string()),
         Filter::Eq(attr.to_string(), id.to_string()),
-    ])
+    ]
+}
+
+/// The person `id`, only while they are linked, and if `credential_uuid` is given only while
+/// the link is still that one.
+fn linked_person_filter(id: &str, credential_uuid: Option<&str>) -> Filter {
+    let mut terms = person_terms(id);
+    terms.push(Filter::Eq(
+        ATTR_CLASS.to_string(),
+        ENTRYCLASS_OAUTH2_ACCOUNT.to_string(),
+    ));
+    if let Some(credential_uuid) = credential_uuid {
+        terms.push(Filter::Eq(
+            ATTR_OAUTH2_ACCOUNT_CREDENTIAL_UUID.to_string(),
+            credential_uuid.to_string(),
+        ));
+    }
+    Filter::And(terms)
 }
 
 /// The changes that link a person. They only add values: a person that already has a link
@@ -240,15 +257,22 @@ impl KubidmClient {
         subject: &str,
     ) -> Result<(), ClientError> {
         self.modify(
-            person_filter(id),
+            Filter::And(person_terms(id)),
             link_modlist(provider, login_name, subject),
         )
         .await
     }
 
-    /// Remove the link of the person `id` (name, spn or uuid) to their federation.
-    pub async fn idm_person_account_federation_unlink(&self, id: &str) -> Result<(), ClientError> {
-        self.modify(person_filter(id), unlink_modlist()).await
+    /// Remove the link of the person `id` (name, spn or uuid) to their federation. Give the
+    /// `oauth2_account_credential_uuid` of the link to remove only that one. Fails with
+    /// `NoMatchingEntries` if there is no such link.
+    pub async fn idm_person_account_federation_unlink(
+        &self,
+        id: &str,
+        credential_uuid: Option<&str>,
+    ) -> Result<(), ClientError> {
+        self.modify(linked_person_filter(id, credential_uuid), unlink_modlist())
+            .await
     }
 }
 

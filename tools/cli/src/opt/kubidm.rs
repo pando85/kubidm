@@ -709,6 +709,20 @@ pub enum AccountUserAuthToken {
     },
 }
 
+/// Kubidm: a value that names a person at an identity provider. It is compared exactly, so
+/// stray whitespace would give a link that can't be used.
+fn parse_provider_identity(input: &str) -> Result<String, &'static str> {
+    if input.is_empty() {
+        Err("must not be empty")
+    } else if input.chars().any(char::is_control) {
+        Err("must not contain control characters, such as a tab or a line break")
+    } else if input.trim() != input {
+        Err("must not start or end with whitespace")
+    } else {
+        Ok(input.to_string())
+    }
+}
+
 // Kubidm: the sign-in provider link of a person.
 #[derive(Debug, Subcommand, Clone)]
 pub enum PersonFederationOpt {
@@ -724,10 +738,10 @@ pub enum PersonFederationOpt {
         /// The name of the federation
         federation: String,
         /// The person's subject (the `sub` claim) at the provider
-        #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        #[clap(long, value_parser = parse_provider_identity)]
         subject: String,
         /// The name the person signs in with at the provider, sent to it as `login_hint`
-        #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        #[clap(long, value_parser = parse_provider_identity)]
         login_name: String,
     },
     /// Remove the link of a person to their sign-in provider

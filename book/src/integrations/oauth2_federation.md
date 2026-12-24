@@ -205,12 +205,18 @@ kubidm person federation unlink alice --name idm_admin
 - `--subject` is the user's subject at the IdP (`sub` of the id_token or introspection).
 - `--login-name` is the user's login name at the IdP. It is sent to the IdP as `login_hint`.
 
-An existing link is never replaced. To change the federation or the subject, unlink first. `unlink` asks for
-confirmation, and also ends the sessions that were started through the link.
+An existing link is never replaced. To change the federation or the subject, unlink first. `--subject` and
+`--login-name` are kept as typed, and may not start or end with whitespace or contain control characters.
 
-Reading federations needs `idm_oauth2_client_admins`. If you only link accounts, `link` warns that it could not check
-the federation name, and the server resolves it. A name that does not exist is refused. Check the name with a federation
-administrator: a link to anything else can't be used to sign in.
+`unlink` asks for confirmation, and also ends the sessions that were started through the link. It removes only the link
+it showed: if that one changed or was removed in the meantime, nothing is changed and the command fails.
+
+`delete` and `unlink` need a terminal for the confirmation. Without one they change nothing and fail.
+
+Reading federations needs `idm_oauth2_client_admins`. `link` refuses a name that is not one of the federations you can
+read. If you only link accounts, you can read none: `link` warns that it could not check the name, and the server
+resolves it. A name that does not exist is refused, but check it with a federation administrator: a link to another kind
+of entry can't be used to sign in.
 
 The link is required with both verifiers: Kubidm never links an account from the claims of an `id_token` (for example
 its `email`). A valid `id_token` for a subject that is not the one linked to the account logging in is denied.
