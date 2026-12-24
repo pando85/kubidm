@@ -5,6 +5,13 @@ name: Kanidm image swap
 # nothing else (volume, server.toml, KANIDM_* env, command, healthcheck,
 # `docker exec` admin commands, upstream clients). See
 # scripts/test-kanidm-image-swap.sh for the full list of checks.
+#
+# For every event but a push (pull requests, the merge queue, manual runs) this workflow is also
+# where the container images are built (every architecture, once), so that the tests run on them
+# without building them again. The "Build <image> Docker image" required checks are gates here.
+# Nothing here publishes: reusable_container_build.yml logs in, pushes, signs and attests only on
+# a push. Pushes to master and release tags build and publish in the "Container - *" workflows.
+# scripts/test-container-builds.py keeps the two lists of builds the same.
 "on":
   pull_request:
   push:
@@ -25,10 +32,177 @@ jobs:
   changes:
     uses: ./.github/workflows/changes.yml
 
+  # The images, built as they are published. See the header.
+  kubidmd:
+    name: kubidmd
+    needs: changes
+    if: >-
+      !cancelled() && github.event_name != 'push' &&
+      needs.changes.outputs.docs_only != 'true'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable_container_build.yml
+    with:
+      container_name: kubidmd
+      docker_file: server/Dockerfile
+      smoke_command: /sbin/kubidmd version
+      swap_image: server
+
+  # Also the `kubidm` image: docker_build_kubidm.yml builds the same Dockerfile with the same
+  # arguments (an empty KUBIDM_FEATURES is the default) under another name.
+  kubidm-tools:
+    name: kubidm-tools
+    needs: changes
+    if: >-
+      !cancelled() && github.event_name != 'push' &&
+      needs.changes.outputs.docs_only != 'true'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable_container_build.yml
+    with:
+      container_name: kubidm-tools
+      docker_file: tools/Dockerfile
+      smoke_command: /sbin/kubidm --help
+      swap_image: tools
+
+  radius:
+    name: radius
+    needs: changes
+    if: >-
+      !cancelled() && github.event_name != 'push' &&
+      needs.changes.outputs.docs_only != 'true'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reusable_container_build.yml
+    with:
+      container_name: radius
+      docker_file: rlm_kanidm/Dockerfile
+      smoke_command: /usr/local/bin/kanidm_radiusd --help
+      swap_image: radius
+
+  # The gates of the image builds. Each passes only when every architecture built and passed its
+  # smoke test and the multi-arch index was assembled. They must run for every event but a push
+  # (the "Container - *" workflows have them there): a required check that is skipped counts as
+  # passed, for example on a manual run of a pull request's branch.
+
+  # Do not rename: "Build kubidmd Docker image" is a required status check.
+  kubidmd_build:
+    name: Build kubidmd Docker image
+    if: always() && github.event_name != 'push'
+    needs: [changes, kubidmd]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every architecture to build
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          RESULT: ${{ needs.kubidmd.result }}
+        run: |
+          echo "changes: ${CHANGES_RESULT} (docs only: ${DOCS_ONLY}), image: ${RESULT}"
+          # Only a docs-only pull request may, and must, skip the builds.
+          expected=success
+          if [ "${CHANGES_RESULT}" = success ] && [ "${DOCS_ONLY}" = true ]; then
+            expected=skipped
+          fi
+          # Anything else (failure, cancelled or an unexpected skip) fails the check.
+          if [ "${RESULT}" != "${expected}" ]; then
+            echo "::error::the kubidmd image did not build for every architecture"
+            exit 1
+          fi
+
+  # Do not rename: "Build kubidm Docker image" is a required status check.
+  kubidm_build:
+    name: Build kubidm Docker image
+    if: always() && github.event_name != 'push'
+    # The kubidm image is the kubidm-tools build.
+    needs: [changes, kubidm-tools]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every architecture to build
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          RESULT: ${{ needs.kubidm-tools.result }}
+        run: |
+          echo "changes: ${CHANGES_RESULT} (docs only: ${DOCS_ONLY}), image: ${RESULT}"
+          # Only a docs-only pull request may, and must, skip the builds.
+          expected=success
+          if [ "${CHANGES_RESULT}" = success ] && [ "${DOCS_ONLY}" = true ]; then
+            expected=skipped
+          fi
+          # Anything else (failure, cancelled or an unexpected skip) fails the check.
+          if [ "${RESULT}" != "${expected}" ]; then
+            echo "::error::the kubidm image did not build for every architecture"
+            exit 1
+          fi
+
+  # Not a required status check.
+  kubidm_tools_build:
+    name: Build kubidm-tools Docker image
+    if: always() && github.event_name != 'push'
+    needs: [changes, kubidm-tools]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every architecture to build
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          RESULT: ${{ needs.kubidm-tools.result }}
+        run: |
+          echo "changes: ${CHANGES_RESULT} (docs only: ${DOCS_ONLY}), image: ${RESULT}"
+          # Only a docs-only pull request may, and must, skip the builds.
+          expected=success
+          if [ "${CHANGES_RESULT}" = success ] && [ "${DOCS_ONLY}" = true ]; then
+            expected=skipped
+          fi
+          # Anything else (failure, cancelled or an unexpected skip) fails the check.
+          if [ "${RESULT}" != "${expected}" ]; then
+            echo "::error::the kubidm-tools image did not build for every architecture"
+            exit 1
+          fi
+
+  # Do not rename: "Build radius Docker image" is a required status check.
+  radius_build:
+    name: Build radius Docker image
+    if: always() && github.event_name != 'push'
+    needs: [changes, radius]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every architecture to build
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          RESULT: ${{ needs.radius.result }}
+        run: |
+          echo "changes: ${CHANGES_RESULT} (docs only: ${DOCS_ONLY}), image: ${RESULT}"
+          # Only a docs-only pull request may, and must, skip the builds.
+          expected=success
+          if [ "${CHANGES_RESULT}" = success ] && [ "${DOCS_ONLY}" = true ]; then
+            expected=skipped
+          fi
+          # Anything else (failure, cancelled or an unexpected skip) fails the check.
+          if [ "${RESULT}" != "${expected}" ]; then
+            echo "::error::the radius image did not build for every architecture"
+            exit 1
+          fi
+
+  # The images for the drop-in tests of a push to master (amd64 only). Other events take them
+  # from the builds above.
   build:
     name: Build ${{ matrix.image.name }} image (linux/amd64)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -57,6 +231,8 @@ jobs:
           build-args: |
             KUBIDM_BUILD_PROFILE=container_generic
           tags: kubidm/${{ matrix.image.name }}:devel
+          # Checked by the test jobs before they run.
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=kanidm-image-swap-${{ matrix.image.name }}
           cache-to: type=gha,mode=max,scope=kanidm-image-swap-${{ matrix.image.name }}
           # Equivalent of `load: true`, written to a tarball so the parallel
@@ -70,10 +246,16 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  # The image artifacts below are the ones of this run, built from the commit of this run:
+  # download-artifact reads no other run, and scripts/ci-load-test-image.sh checks the commit.
   image-swap:
     name: Swap upstream Kanidm 1.12 images for Kubidm
-    needs: build
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [changes, build, kubidmd, kubidm-tools, radius]
+    # Also when a multi-arch build failed: an arm64 failure still leaves amd64 images to test,
+    # and a missing image fails this job.
+    if: >-
+      !cancelled() &&
+      (needs.build.result == 'success' || needs.kubidmd.result != 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -91,9 +273,7 @@ jobs:
         env:
           IMAGES_DIR: ${{ runner.temp }}/images
         run: |
-          for tar in "${IMAGES_DIR}"/*.tar; do
-            docker load --input "${tar}"
-          done
+          scripts/ci-load-test-image.sh "${IMAGES_DIR}" server tools radius
           rm -rf "${IMAGES_DIR}"
           docker image ls 'kubidm/*'
       - name: Run image swap test
@@ -117,8 +297,10 @@ jobs:
   upgrade-from-release:
     # Not in the needs of kanidm-image-swap-required.
     name: Upgrade from the previous Kubidm release
-    needs: build
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [changes, build, kubidmd]
+    if: >-
+      !cancelled() &&
+      (needs.build.result == 'success' || needs.kubidmd.result != 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -135,7 +317,7 @@ jobs:
         env:
           IMAGES_DIR: ${{ runner.temp }}/images
         run: |
-          docker load --input "${IMAGES_DIR}/kubidm-server.tar"
+          scripts/ci-load-test-image.sh "${IMAGES_DIR}" server
           rm -rf "${IMAGES_DIR}"
       - name: Run upgrade test
         env:
@@ -191,27 +373,41 @@ jobs:
   kanidm-image-swap-required:
     name: kanidm-image-swap-required
     if: always()
-    needs: [changes, build, image-swap, unix-drop-in]
+    needs: [changes, build, kubidmd, kubidm-tools, radius, image-swap, unix-drop-in]
     runs-on: ubuntu-latest
     steps:
       - name: Require a successful image swap and unix package swap
         env:
+          EVENT_NAME: ${{ github.event_name }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           BUILD_RESULT: ${{ needs.build.result }}
+          KUBIDMD_RESULT: ${{ needs.kubidmd.result }}
+          TOOLS_RESULT: ${{ needs.kubidm-tools.result }}
+          RADIUS_RESULT: ${{ needs.radius.result }}
           SWAP_RESULT: ${{ needs.image-swap.result }}
           UNIX_RESULT: ${{ needs.unix-drop-in.result }}
         run: |
           echo "changes: ${CHANGES_RESULT} (docs only: ${DOCS_ONLY})"
-          echo "build: ${BUILD_RESULT}, image-swap: ${SWAP_RESULT}, unix-drop-in: ${UNIX_RESULT}"
+          echo "build: ${BUILD_RESULT}, kubidmd: ${KUBIDMD_RESULT}, kubidm-tools: ${TOOLS_RESULT}, radius: ${RADIUS_RESULT}"
+          echo "image-swap: ${SWAP_RESULT}, unix-drop-in: ${UNIX_RESULT}"
           # Only a docs-only pull request may, and must, skip the tests.
           expected=success
           if [ "${CHANGES_RESULT}" = success ] && [ "${DOCS_ONLY}" = true ]; then
             expected=skipped
           fi
-          # Anything else (failure, cancelled or an unexpected skip) blocks the merge.
-          if [ "${BUILD_RESULT}" != "${expected}" ] || [ "${SWAP_RESULT}" != "${expected}" ] \
-            || [ "${UNIX_RESULT}" != "${expected}" ]; then
-            echo "::error::Kanidm -> Kubidm drop-in tests did not succeed"
-            exit 1
+          # A push builds the images of the tests in `build`, any other event in the three image
+          # jobs.
+          if [ "${EVENT_NAME}" = push ]; then
+            results=("${BUILD_RESULT}")
+          else
+            results=("${KUBIDMD_RESULT}" "${TOOLS_RESULT}" "${RADIUS_RESULT}")
           fi
+          results+=("${SWAP_RESULT}" "${UNIX_RESULT}")
+          # Anything else (failure, cancelled or an unexpected skip) blocks the merge.
+          for result in "${results[@]}"; do
+            if [ "${result}" != "${expected}" ]; then
+              echo "::error::Kanidm -> Kubidm drop-in tests did not succeed"
+              exit 1
+            fi
+          done

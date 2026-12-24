@@ -74,6 +74,7 @@ jobs:
           python3 scripts/test-check-storage-contract.py
           python3 scripts/test-check-storage-backup-identity.py
           python3 scripts/test-ci-docs-only.py
+          python3 scripts/test-container-builds.py
   database-migration:
     name: database-migration (${{ matrix.leg }})
     needs: [changes, uuid-parity]
