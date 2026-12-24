@@ -763,3 +763,56 @@ async fn test_repl_trimmed_ids_refresh_before_first_purge(a: &QueryServer, b: &Q
     assert_eq!(ranges(a).await, ranges(b).await);
     assert_eq!(pull_once(a, b, ct).await, Pull::NoChanges);
 }
+
+/// T was away for almost as long as the changelog age, and is accepted. But A had just trimmed the
+/// changes of T, so A gets the range of T as if it had never known T. A was also refreshed while C
+/// was away, so T is the only server that A and C both know, and only that range can show that C was
+/// away for too long.
+#[qs_pair_test]
+async fn test_repl_trimmed_ids_range_of_a_server_trimmed_before(a: &QueryServer, t: &QueryServer) {
+    let dir = tempfile::tempdir().expect("Failed to create a temporary directory");
+    let c = repl_open_server(dir.path(), duration_from_epoch_now()).await;
+    let (a, t) = (node("A", a), node("T", t));
+    let mut world = World::new(&[t, a, node("C", &c)], &[a]).await;
+
+    // C is away, and A gets a new server uuid.
+    let ct = world.advance(1);
+    refresh(t.qs, a.qs, ct).await.expect("Failed to refresh A");
+    world.add_name(node("new A", a.qs)).await;
+    world.outage(&[t, a]).await;
+
+    // The last change of T that A knows, and later a change of A that T knows.
+    let t_last = world.advance(PURGE_FREQUENCY);
+    purge(t.qs, t_last).await;
+    assert_eq!(world.pull(t, a).await, Pull::Applied);
+    let ct = world.advance(PURGE_FREQUENCY / 2);
+    purge(a.qs, ct).await;
+    assert_eq!(world.pull(a, t).await, Pull::Applied);
+
+    // T is away until A has just trimmed it.
+    let t_uuid = repl_server_uuid(t.qs, world.ct).await;
+    let trimmed = t_last + Duration::from_secs(CHANGELOG_MAX_AGE + 1);
+    while world.ct + Duration::from_secs(PURGE_FREQUENCY) < trimmed {
+        let ct = world.advance(PURGE_FREQUENCY);
+        purge(a.qs, ct).await;
+    }
+    world.ct = trimmed;
+    purge(a.qs, trimmed).await;
+    world.note("A trimmed T", &[a]).await;
+    assert!(!ranges(a.qs).await.contains_key(&t_uuid));
+
+    // T is back in time.
+    assert_eq!(world.pull(a, t).await, Pull::Applied);
+    let ct = world.advance(1);
+    purge(t.qs, ct).await;
+    assert_eq!(world.pull(t, a).await, Pull::Applied);
+
+    let ct = world.advance(1);
+    let c = restart(c, dir.path(), ct).await;
+    let c = node("C", &c);
+    world.note("C started", &[c]).await;
+    let from_a = world.pull(a, c).await;
+    world.note_content("after the pull of C", &[a, t, c]).await;
+
+    assert_eq!(from_a, Pull::RefreshRequired, "{}", world.report());
+}
