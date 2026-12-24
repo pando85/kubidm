@@ -9,13 +9,8 @@ SPEC = importlib.util.spec_from_file_location(
 guard = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(guard)
 
-A = "00000000-0000-0000-0000-ffffff000001"
-B = "00000000-0000-0000-0000-ffffff000002"
-UUIDS = f'''
-pub const UUID_A: Uuid = uuid!("{A}");
-pub const UUID_B: Uuid =
-    uuid!("{B}");
-'''
+A = "UUID_A"
+B = "UUID_B"
 
 
 def source(body):
@@ -23,21 +18,21 @@ def source(body):
 
 
 def snapshot(**rules):
-    return {uuid: {"name": name, "grants": {"acp_search_attr": grants}}
-            for name, (uuid, grants) in rules.items()}
+    return {constant: {"name": name, "grants": {"acp_search_attr": grants}}
+            for name, (constant, grants) in rules.items()}
 
 
 class BuiltinAcpListTest(unittest.TestCase):
     def test_list(self):
-        self.assertEqual(guard.listed_uuids(source(""), UUIDS), set())
-        self.assertEqual(guard.listed_uuids(
-            source("\n    // 1.13.1 [x];\n    UUID_A,\n    UUID_B,\n"), UUIDS), {A, B})
-        self.assertEqual(guard.listed_uuids(
-            source("\n    #[cfg(test)]\n    UUID_A,\n    UUID_B,\n"), UUIDS), {B})
+        self.assertEqual(guard.listed_constants(source("")), set())
+        self.assertEqual(guard.listed_constants(
+            source("\n    // 1.13.1 [x];\n    UUID_A,\n    UUID_B,\n")), {A, B})
+        self.assertEqual(guard.listed_constants(
+            source("\n    #[cfg(test)]\n    UUID_A,\n    UUID_B,\n")), {B})
         with self.assertRaises(ValueError):
-            guard.listed_uuids(source("UUID_C"), UUIDS)
+            guard.listed_constants(source('uuid!("x")'))
         with self.assertRaises(ValueError):
-            guard.listed_uuids("", UUIDS)
+            guard.listed_constants("")
 
     def test_changes(self):
         released = snapshot(a=(A, ["name"]))

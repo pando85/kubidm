@@ -25,25 +25,21 @@ git = extension_level.git
 
 SNAPSHOT = "scripts/kubidm-builtin-acps.json"
 LIST_SOURCE = "server/lib/src/server/builtin_acp_repair.rs"
-UUIDS_SOURCE = "server/lib/src/constants/uuids.rs"
 LIST = "KUBIDM_CHANGED_BUILTIN_ACPS"
 
 
-def listed_uuids(source, uuids_source):
-    """The UUIDs on the list in the Rust source, without the entries of unit test builds."""
+def listed_constants(source):
+    """The constants on the list in the Rust source, without the entries of unit test builds."""
     code = re.sub(r"//[^\n]*", "", source)
     match = re.search(rf"const {LIST}: &\[Uuid\] = &\[(.*?)\];", code, re.DOTALL)
     if match is None:
         raise ValueError(f"{LIST} not found in {LIST_SOURCE}")
     body = re.sub(r"#\[cfg\(test\)\]\s*\w+\s*,?", "", match.group(1))
-    constants = dict(re.findall(
-        r'const (UUID_\w+): Uuid =\s*uuid!\(\s*"([0-9a-fA-F-]+)"\s*\)', uuids_source))
-    uuids = set()
-    for name in filter(None, (item.strip() for item in body.split(","))):
-        if name not in constants:
-            raise ValueError(f"{LIST} has `{name}`, which is not a UUID constant of {UUIDS_SOURCE}")
-        uuids.add(constants[name].lower())
-    return uuids
+    constants = set(filter(None, (item.strip() for item in body.split(","))))
+    for name in constants:
+        if not re.fullmatch(r"UUID_\w+", name):
+            raise ValueError(f"{LIST} has `{name}`, which is not a UUID constant")
+    return constants
 
 
 def unlisted_changes(released, current, listed):
@@ -51,9 +47,10 @@ def unlisted_changes(released, current, listed):
 
     Added and removed profiles don't count: the repair neither creates nor deletes one.
     """
-    return [f"  {current[uuid]['name']} {uuid}"
-            for uuid in sorted(released.keys() & current.keys())
-            if released[uuid]["grants"] != current[uuid]["grants"] and uuid not in listed]
+    return [f"  {current[constant]['name']} ({constant})"
+            for constant in sorted(released.keys() & current.keys())
+            if released[constant]["grants"] != current[constant]["grants"]
+            and constant not in listed]
 
 
 def snapshot_at(revision):
@@ -65,7 +62,7 @@ def snapshot_at(revision):
 
 def main():
     current = json.loads(Path(SNAPSHOT).read_text())
-    listed = listed_uuids(Path(LIST_SOURCE).read_text(), Path(UUIDS_SOURCE).read_text())
+    listed = listed_constants(Path(LIST_SOURCE).read_text())
     version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
 
     compared = []

@@ -286,7 +286,28 @@ pub(crate) mod tests {
         grants: BTreeMap<String, BTreeSet<String>>,
     }
 
-    fn current_snapshot() -> BTreeMap<Uuid, ShippedAcp> {
+    /// Every UUID constant, by the form of its value. The snapshot names them, as CI refuses
+    /// fork UUIDs written out outside their constants (`scripts/check-kanidm-uuids.py`).
+    fn uuid_names() -> BTreeMap<String, String> {
+        include_str!("../constants/uuids.rs")
+            .split(';')
+            .filter_map(|statement| {
+                let (_, constant) = statement.split_once("const ")?;
+                let (name, value) = constant.split_once(':')?;
+                let (_, value) = value.split_once("uuid!(")?;
+                let value = Uuid::parse_str(value.split('"').nth(1)?).ok()?;
+                Some((value.to_string(), name.to_string()))
+            })
+            .collect()
+    }
+
+    fn current_snapshot() -> BTreeMap<String, ShippedAcp> {
+        let names = uuid_names();
+        let named = |value: String| {
+            names.iter().fold(value, |value, (uuid, name)| {
+                value.replace(uuid.as_str(), name)
+            })
+        };
         shipped_builtin_acps()
             .into_iter()
             .map(|entry| {
@@ -300,14 +321,15 @@ pub(crate) mod tests {
                 let mut grants = BTreeMap::from([(Attribute::Class.to_string(), classes)]);
                 grants.extend(GRANT_ATTRS.into_iter().filter_map(|attr| {
                     let values = entry.get_ava_set(&attr)?.to_proto_string_clone_iter();
-                    Some((attr.to_string(), values.collect()))
+                    Some((attr.to_string(), values.map(named).collect()))
                 }));
-                let uuid = entry.get_uuid().expect("uuid");
+                let uuid = entry.get_uuid().expect("uuid").to_string();
+                let constant = names.get(&uuid).expect("UUID constant").clone();
                 let name = entry
                     .get_ava_set(Attribute::Name)
                     .and_then(|names| names.to_proto_string_single())
                     .expect("name");
-                (uuid, ShippedAcp { name, grants })
+                (constant, ShippedAcp { name, grants })
             })
             .collect()
     }
@@ -326,7 +348,7 @@ pub(crate) mod tests {
         }
 
         let recorded = std::fs::read_to_string(SNAPSHOT).expect("Failed to read the snapshot");
-        let recorded: BTreeMap<Uuid, ShippedAcp> =
+        let recorded: BTreeMap<String, ShippedAcp> =
             serde_json::from_str(&recorded).expect("Invalid snapshot");
 
         let changed: Vec<String> = code
@@ -334,10 +356,10 @@ pub(crate) mod tests {
             .chain(recorded.keys())
             .collect::<BTreeSet<_>>()
             .into_iter()
-            .filter(|uuid| code.get(uuid) != recorded.get(uuid))
-            .filter_map(|uuid| {
-                let acp = code.get(uuid).or_else(|| recorded.get(uuid))?;
-                Some(format!("  {} {uuid}", acp.name))
+            .filter(|constant| code.get(*constant) != recorded.get(*constant))
+            .filter_map(|constant| {
+                let acp = code.get(constant).or_else(|| recorded.get(constant))?;
+                Some(format!("  {} ({constant})", acp.name))
             })
             .collect();
 

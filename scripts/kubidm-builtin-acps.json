@@ -1,18 +1,15 @@
 {
-  "00000000-0000-0000-0000-ffffff000002": {
-    "name": "idm_acp_recycle_bin_search",
+  "UUID_IDM_ACP_ACCOUNT_MAIL_READ_V1": {
+    "name": "idm_acp_account_mail_read",
     "grants": {
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000042"
+        "UUID_IDM_ACCOUNT_MAIL_READ"
       ],
       "acp_search_attr": [
-        "class",
-        "last_modified_cid",
-        "name",
-        "uuid"
+        "mail"
       ],
       "acp_targetscope": [
-        "{\"eq\":[\"class\",\"recycled\"]}"
+        "{\"and\":[{\"or\":[{\"eq\":[\"class\",\"account\"]},{\"eq\":[\"class\",\"group\"]}]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_receiver_group",
@@ -21,236 +18,70 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000003": {
-    "name": "idm_acp_recycle_bin_revive",
+  "UUID_IDM_ACP_ACCOUNT_SELF_WRITE_V1": {
+    "name": "idm_acp_account_self_write",
     "grants": {
-      "acp_modify_remove_class": [
-        "recycled"
-      ],
       "acp_modify_removedattr": [
-        "class"
+        "user_auth_token_session"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000042"
-      ],
-      "acp_targetscope": [
-        "{\"eq\":[\"class\",\"recycled\"]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000004": {
-    "name": "idm_acp_self_read",
-    "grants": {
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000036"
-      ],
-      "acp_search_attr": [
-        "account_expire",
-        "account_valid_from",
-        "application_password",
-        "attested_passkeys",
-        "class",
-        "displayname",
-        "gidnumber",
-        "last_modified_cid",
-        "legalname",
-        "loginshell",
-        "mail",
-        "memberof",
-        "name",
-        "oauth2_session",
-        "passkeys",
-        "primary_credential",
-        "pwd_changed_time",
-        "radius_secret",
-        "spn",
-        "ssh_publickey",
-        "sync_parent_uuid",
-        "unix_password",
-        "user_auth_token_session",
-        "uuid"
+        "UUID_IDM_ALL_ACCOUNTS"
       ],
       "acp_targetscope": [
         "\"self\""
       ],
       "class": [
+        "access_control_modify",
         "access_control_receiver_group",
-        "access_control_search",
         "access_control_target_scope"
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000006": {
-    "name": "idm_acp_all_accounts_posix_read",
+  "UUID_IDM_ACP_ACCOUNT_UNIX_EXTEND_V1": {
+    "name": "idm_acp_account_unix_extend",
     "grants": {
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000053"
+      "acp_modify_class": [
+        "posixaccount"
       ],
-      "acp_search_attr": [
+      "acp_modify_presentattr": [
         "class",
-        "displayname",
-        "dynmember",
         "gidnumber",
         "loginshell",
-        "member",
-        "memberof",
+        "ssh_publickey",
+        "unix_password"
+      ],
+      "acp_modify_removedattr": [
+        "gidnumber",
+        "loginshell",
+        "ssh_publickey",
+        "unix_password"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_UNIX_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "description",
+        "gidnumber",
+        "loginshell",
         "name",
-        "pwd_changed_time",
         "spn",
         "ssh_publickey",
+        "unix_password",
         "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"or\":[{\"eq\":[\"class\",\"posixaccount\"]},{\"eq\":[\"class\",\"posixgroup\"]}]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000007": {
-    "name": "idm_acp_people_pii_read",
-    "grants": {
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000002",
-        "00000000-0000-0000-0000-000000000013"
-      ],
-      "acp_search_attr": [
-        "class",
-        "displayname",
-        "legalname",
-        "mail",
-        "name",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000013": {
-    "name": "idm_acp_people_pii_manage",
-    "grants": {
-      "acp_modify_presentattr": [
-        "displayname",
-        "legalname",
-        "mail",
-        "name"
-      ],
-      "acp_modify_removedattr": [
-        "displayname",
-        "legalname",
-        "mail",
-        "name"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000013"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_modify",
         "access_control_receiver_group",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000014": {
-    "name": "idm_acp_radius_servers",
-    "grants": {
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000007"
-      ],
-      "acp_search_attr": [
-        "class",
-        "displayname",
-        "memberof",
-        "name",
-        "radius_secret",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"pres\":\"class\"},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_receiver_group",
         "access_control_search",
         "access_control_target_scope"
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000018": {
-    "name": "idm_acp_schema_write_attrs",
-    "grants": {
-      "acp_create_attr": [
-        "attributename",
-        "class",
-        "description",
-        "index",
-        "multivalue",
-        "syntax",
-        "unique",
-        "uuid"
-      ],
-      "acp_create_class": [
-        "attributetype",
-        "object"
-      ],
-      "acp_modify_presentattr": [
-        "description",
-        "index",
-        "multivalue",
-        "syntax",
-        "unique"
-      ],
-      "acp_modify_removedattr": [
-        "description",
-        "index",
-        "multivalue",
-        "syntax",
-        "unique"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000010"
-      ],
-      "acp_search_attr": [
-        "attributename",
-        "class",
-        "description",
-        "index",
-        "multivalue",
-        "syntax",
-        "unique",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"attributetype\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_create",
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000019": {
+  "UUID_IDM_ACP_ACP_MANAGE_V1": {
     "name": "idm_acp_acp_manage",
     "grants": {
       "acp_create_attr": [
@@ -322,7 +153,7 @@
         "name"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000011"
+        "UUID_IDM_ACCESS_CONTROL_ADMINS"
       ],
       "acp_search_attr": [
         "acp_create_attr",
@@ -356,51 +187,146 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000020": {
-    "name": "idm_acp_schema_write_classes",
+  "UUID_IDM_ACP_ALL_ACCOUNTS_POSIX_READ_V1": {
+    "name": "idm_acp_all_accounts_posix_read",
     "grants": {
-      "acp_create_attr": [
-        "class",
-        "classname",
-        "description",
-        "may",
-        "must",
-        "uuid"
-      ],
-      "acp_create_class": [
-        "classtype",
-        "object"
-      ],
-      "acp_modify_presentattr": [
-        "description",
-        "may",
-        "must",
-        "name"
-      ],
-      "acp_modify_removedattr": [
-        "class",
-        "description",
-        "may",
-        "must"
-      ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000010"
+        "UUID_IDM_UNIX_AUTHENTICATION_READ"
       ],
       "acp_search_attr": [
         "class",
-        "classname",
-        "description",
-        "may",
-        "must",
-        "systemmay",
-        "systemmust",
+        "displayname",
+        "dynmember",
+        "gidnumber",
+        "loginshell",
+        "member",
+        "memberof",
+        "name",
+        "pwd_changed_time",
+        "spn",
+        "ssh_publickey",
         "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"classtype\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"or\":[{\"eq\":[\"class\",\"posixaccount\"]},{\"eq\":[\"class\",\"posixgroup\"]}]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_APPLICATION_ENTRY_MANAGER": {
+    "name": "idm_acp_application_entry_manager",
+    "grants": {
+      "acp_modify_presentattr": [
+        "api_token_session",
+        "description",
+        "displayname",
+        "linked_group",
+        "mail",
+        "name",
+        "unix_password"
+      ],
+      "acp_modify_removedattr": [
+        "api_token_session",
+        "description",
+        "displayname",
+        "linked_group",
+        "mail",
+        "name",
+        "unix_password",
+        "user_auth_token_session"
+      ],
+      "acp_search_attr": [
+        "api_token_session",
+        "class",
+        "description",
+        "displayname",
+        "entry_managed_by",
+        "linked_group",
+        "mail",
+        "name",
+        "spn",
+        "unix_password",
+        "user_auth_token_session",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"application\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_entry_manager",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_APPLICATION_MANAGE": {
+    "name": "idm_acp_application_manage",
+    "grants": {
+      "acp_create_attr": [
+        "class",
+        "description",
+        "displayname",
+        "entry_managed_by",
+        "linked_group",
+        "mail",
+        "name",
+        "uuid"
+      ],
+      "acp_create_class": [
+        "account",
+        "application",
+        "object",
+        "service_account"
+      ],
+      "acp_modify_presentattr": [
+        "api_token_session",
+        "description",
+        "displayname",
+        "entry_managed_by",
+        "linked_group",
+        "mail",
+        "name",
+        "unix_password"
+      ],
+      "acp_modify_removedattr": [
+        "api_token_session",
+        "description",
+        "displayname",
+        "entry_managed_by",
+        "linked_group",
+        "mail",
+        "name",
+        "unix_password",
+        "user_auth_token_session"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_APPLICATION_ADMINS"
+      ],
+      "acp_search_attr": [
+        "api_token_session",
+        "class",
+        "description",
+        "displayname",
+        "entry_managed_by",
+        "linked_group",
+        "mail",
+        "name",
+        "spn",
+        "unix_password",
+        "user_auth_token_session",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"application\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_create",
+        "access_control_delete",
         "access_control_modify",
         "access_control_receiver_group",
         "access_control_search",
@@ -408,42 +334,289 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000021": {
-    "name": "idm_acp_self_write",
+  "UUID_IDM_ACP_DELEGATED_ROLE_READ": {
+    "name": "idm_acp_delegated_role_read",
     "grants": {
-      "acp_modify_presentattr": [
-        "application_password",
-        "attested_passkeys",
-        "passkeys",
-        "primary_credential",
-        "radius_secret",
-        "ssh_publickey",
-        "unix_password"
-      ],
-      "acp_modify_removedattr": [
-        "application_password",
-        "attested_passkeys",
-        "passkeys",
-        "primary_credential",
-        "radius_secret",
-        "ssh_publickey",
-        "unix_password",
-        "user_auth_token_session"
-      ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000035"
+        "UUID_IDM_ACCESS_CONTROL_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "description",
+        "name",
+        "uuid"
       ],
       "acp_targetscope": [
-        "\"self\""
+        "{\"and\":[{\"eq\":[\"class\",\"delegated_role\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
-        "access_control_modify",
         "access_control_receiver_group",
+        "access_control_search",
         "access_control_target_scope"
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000022": {
+  "UUID_IDM_ACP_DOMAIN_ADMIN_V1": {
+    "name": "idm_acp_domain_admin",
+    "grants": {
+      "acp_modify_presentattr": [
+        "domain_allow_account_recovery",
+        "domain_allow_easter_eggs",
+        "domain_display_name",
+        "domain_ldap_basedn",
+        "domain_ssid",
+        "image",
+        "key_action_revoke",
+        "key_action_rotate",
+        "ldap_allow_unix_pw_bind",
+        "ldap_max_queryable_attrs"
+      ],
+      "acp_modify_removedattr": [
+        "domain_allow_account_recovery",
+        "domain_allow_easter_eggs",
+        "domain_display_name",
+        "domain_ldap_basedn",
+        "domain_ssid",
+        "image",
+        "key_action_revoke",
+        "key_action_rotate",
+        "ldap_allow_unix_pw_bind",
+        "ldap_max_queryable_attrs"
+      ],
+      "acp_receiver_group": [
+        "UUID_DOMAIN_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "domain_allow_account_recovery",
+        "domain_allow_easter_eggs",
+        "domain_display_name",
+        "domain_ldap_basedn",
+        "domain_name",
+        "domain_ssid",
+        "domain_uuid",
+        "image",
+        "key_internal_data",
+        "ldap_allow_unix_pw_bind",
+        "ldap_max_queryable_attrs",
+        "name",
+        "uuid",
+        "version"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"uuid\",\"UUID_DOMAIN_INFO\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_DYNGROUP_MANAGE": {
+    "name": "idm_acp_dyngroup_manage",
+    "grants": {
+      "acp_create_attr": [
+        "class",
+        "description",
+        "dyngroup_filter",
+        "entry_managed_by",
+        "name",
+        "uuid"
+      ],
+      "acp_create_class": [
+        "dyngroup",
+        "group",
+        "object"
+      ],
+      "acp_modify_presentattr": [
+        "description",
+        "dyngroup_filter",
+        "entry_managed_by",
+        "name"
+      ],
+      "acp_modify_removedattr": [
+        "description",
+        "dyngroup_filter",
+        "entry_managed_by",
+        "name"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_DYNGROUP_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "description",
+        "dyngroup_filter",
+        "dynmember",
+        "entry_managed_by",
+        "memberof",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"dyngroup\"]},{\"andnot\":{\"eq\":[\"class\",\"system\"]}},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_create",
+        "access_control_delete",
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_FEATURE_MANAGE": {
+    "name": "idm_acp_feature_manage",
+    "grants": {
+      "acp_modify_presentattr": [
+        "enabled"
+      ],
+      "acp_modify_removedattr": [
+        "enabled"
+      ],
+      "acp_receiver_group": [
+        "UUID_DOMAIN_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "description",
+        "enabled",
+        "name",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"feature\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_GROUP_ACCOUNT_POLICY_MANAGE": {
+    "name": "idm_acp_group_account_policy_manage",
+    "grants": {
+      "acp_modify_class": [
+        "account_policy"
+      ],
+      "acp_modify_presentattr": [
+        "allow_primary_cred_fallback",
+        "auth_password_minimum_length",
+        "authsession_expiry",
+        "class",
+        "credential_type_minimum",
+        "limit_search_max_filter_test",
+        "limit_search_max_results",
+        "privilege_expiry",
+        "webauthn_attestation_ca_list"
+      ],
+      "acp_modify_removedattr": [
+        "allow_primary_cred_fallback",
+        "auth_password_minimum_length",
+        "authsession_expiry",
+        "class",
+        "credential_type_minimum",
+        "limit_search_max_filter_test",
+        "limit_search_max_results",
+        "privilege_expiry",
+        "webauthn_attestation_ca_list"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_ACCOUNT_POLICY_ADMINS"
+      ],
+      "acp_search_attr": [
+        "allow_primary_cred_fallback",
+        "auth_password_minimum_length",
+        "authsession_expiry",
+        "class",
+        "credential_type_minimum",
+        "limit_search_max_filter_test",
+        "limit_search_max_results",
+        "name",
+        "privilege_expiry",
+        "uuid",
+        "webauthn_attestation_ca_list"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_GROUP_ENTRY_MANAGED_BY_MODIFY": {
+    "name": "idm_acp_group_entry_managed_by_modify",
+    "grants": {
+      "acp_modify_presentattr": [
+        "entry_managed_by"
+      ],
+      "acp_modify_removedattr": [
+        "entry_managed_by"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_ACCESS_CONTROL_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "entry_managed_by",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_GROUP_ENTRY_MANAGER_V1": {
+    "name": "idm_acp_group_entry_manager",
+    "grants": {
+      "acp_modify_presentattr": [
+        "description",
+        "member"
+      ],
+      "acp_modify_removedattr": [
+        "description",
+        "member"
+      ],
+      "acp_search_attr": [
+        "class",
+        "description",
+        "dynmember",
+        "entry_managed_by",
+        "member",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_entry_manager",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_GROUP_MANAGE_V1": {
     "name": "idm_acp_group_manage",
     "grants": {
       "acp_create_attr": [
@@ -474,7 +647,7 @@
         "name"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000015"
+        "UUID_IDM_GROUP_ADMINS"
       ],
       "acp_search_attr": [
         "class",
@@ -489,7 +662,7 @@
         "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_create",
@@ -501,55 +674,59 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000026": {
-    "name": "idm_acp_domain_admin",
+  "UUID_IDM_ACP_GROUP_READ": {
+    "name": "idm_acp_group_read",
     "grants": {
-      "acp_modify_presentattr": [
-        "domain_allow_account_recovery",
-        "domain_allow_easter_eggs",
-        "domain_display_name",
-        "domain_ldap_basedn",
-        "domain_ssid",
-        "image",
-        "key_action_revoke",
-        "key_action_rotate",
-        "ldap_allow_unix_pw_bind",
-        "ldap_max_queryable_attrs"
-      ],
-      "acp_modify_removedattr": [
-        "domain_allow_account_recovery",
-        "domain_allow_easter_eggs",
-        "domain_display_name",
-        "domain_ldap_basedn",
-        "domain_ssid",
-        "image",
-        "key_action_revoke",
-        "key_action_rotate",
-        "ldap_allow_unix_pw_bind",
-        "ldap_max_queryable_attrs"
-      ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000020"
+        "UUID_IDM_ACCESS_CONTROL_ADMINS"
       ],
       "acp_search_attr": [
         "class",
-        "domain_allow_account_recovery",
-        "domain_allow_easter_eggs",
-        "domain_display_name",
-        "domain_ldap_basedn",
-        "domain_name",
-        "domain_ssid",
-        "domain_uuid",
-        "image",
-        "key_internal_data",
-        "ldap_allow_unix_pw_bind",
-        "ldap_max_queryable_attrs",
+        "description",
+        "dynmember",
+        "entry_managed_by",
+        "member",
+        "memberof",
         "name",
-        "uuid",
-        "version"
+        "spn",
+        "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"uuid\",\"00000000-0000-0000-0000-ffffff000025\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_GROUP_TIME_BOUNDED_MANAGE": {
+    "name": "idm_acp_group_time_bounded_manage",
+    "grants": {
+      "acp_modify_class": [
+        "time_bounded_grant"
+      ],
+      "acp_modify_presentattr": [
+        "class",
+        "max_grant_duration"
+      ],
+      "acp_modify_removedattr": [
+        "class",
+        "max_grant_duration"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_GROUP_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "max_grant_duration",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_modify",
@@ -559,38 +736,559 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000028": {
-    "name": "idm_acp_system_config_account_policy_manage",
+  "UUID_IDM_ACP_GROUP_UNIX_MANAGE_V1": {
+    "name": "idm_acp_group_unix_manage",
     "grants": {
+      "acp_modify_class": [
+        "posixgroup"
+      ],
       "acp_modify_presentattr": [
-        "authsession_expiry",
-        "badlist_password",
-        "denied_name",
-        "privilege_expiry"
+        "class",
+        "gidnumber"
       ],
       "acp_modify_removedattr": [
-        "authsession_expiry",
-        "badlist_password",
-        "denied_name",
-        "privilege_expiry"
+        "gidnumber"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000047"
+        "UUID_IDM_UNIX_ADMINS"
       ],
       "acp_search_attr": [
-        "authsession_expiry",
-        "badlist_password",
         "class",
-        "denied_name",
+        "description",
+        "dynmember",
+        "gidnumber",
+        "member",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_HP_CLIENT_CERTIFICATE_MANAGER": {
+    "name": "idm_acp_hp_client_certificate_manager",
+    "grants": {
+      "acp_create_attr": [
+        "certificate",
+        "class",
+        "refers"
+      ],
+      "acp_create_class": [
+        "client_certificate",
+        "object"
+      ],
+      "acp_modify_presentattr": [
+        "certificate",
+        "refers"
+      ],
+      "acp_modify_removedattr": [
+        "certificate",
+        "refers"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_CLIENT_CERTIFICATE_ADMINS"
+      ],
+      "acp_search_attr": [
+        "certificate",
+        "class",
+        "refers",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"client_certificate\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_create",
+        "access_control_delete",
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE": {
+    "name": "idm_acp_hp_group_max_grant_manage",
+    "grants": {
+      "acp_modify_class": [
+        "time_bounded_grant"
+      ],
+      "acp_modify_presentattr": [
+        "class",
+        "max_grant_duration"
+      ],
+      "acp_modify_removedattr": [
+        "class",
+        "max_grant_duration"
+      ],
+      "acp_search_attr": [
+        "class",
+        "max_grant_duration",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_entry_manager",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_HP_GROUP_UNIX_MANAGE_V1": {
+    "name": "idm_acp_hp_group_unix_manage",
+    "grants": {
+      "acp_modify_class": [
+        "posixgroup"
+      ],
+      "acp_modify_presentattr": [
+        "class",
+        "gidnumber"
+      ],
+      "acp_modify_removedattr": [
+        "gidnumber"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_UNIX_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "description",
+        "dynmember",
+        "gidnumber",
+        "member",
+        "memberof",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_HP_PEOPLE_CREDENTIAL_RESET_V1": {
+    "name": "idm_acp_hp_people_credential_reset",
+    "grants": {
+      "acp_modify_presentattr": [
+        "account_expire",
+        "account_valid_from",
+        "attested_passkeys",
+        "passkeys",
+        "primary_credential"
+      ],
+      "acp_modify_removedattr": [
+        "account_expire",
+        "account_valid_from",
+        "attested_passkeys",
+        "passkeys",
+        "primary_credential"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_PEOPLE_ADMINS"
+      ],
+      "acp_search_attr": [
+        "account_expire",
+        "account_valid_from",
+        "attested_passkeys",
+        "class",
+        "name",
+        "passkeys",
+        "primary_credential",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_HP_SERVICE_ACCOUNT_ENTRY_MANAGED_BY_MODIFY": {
+    "name": "idm_acp_hp_service_account_entry_managed_by",
+    "grants": {
+      "acp_modify_presentattr": [
+        "entry_managed_by"
+      ],
+      "acp_modify_removedattr": [
+        "entry_managed_by"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_ACCESS_CONTROL_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "entry_managed_by",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"service_account\"]},{\"eq\":[\"class\",\"account\"]},{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_MAIL_SERVERS": {
+    "name": "idm_acp_mail_servers",
+    "grants": {
+      "acp_receiver_group": [
+        "UUID_IDM_MAIL_SERVERS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "displayname",
+        "dynmember",
+        "gidnumber",
+        "mail",
+        "member",
+        "memberof",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"or\":[{\"eq\":[\"class\",\"account\"]},{\"eq\":[\"class\",\"group\"]}]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_MESSAGE_MANAGE": {
+    "name": "idm_acp_message_manage",
+    "grants": {
+      "acp_create_attr": [
+        "class",
+        "delete_after",
+        "mail_destination",
+        "message_template",
+        "send_after",
+        "uuid"
+      ],
+      "acp_create_class": [
+        "object",
+        "outbound_message"
+      ],
+      "acp_modify_presentattr": [
+        "send_after",
+        "sent_at"
+      ],
+      "acp_modify_removedattr": [
+        "send_after",
+        "sent_at"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_MESSAGE_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "delete_after",
+        "mail_destination",
+        "message_template",
+        "send_after",
+        "sent_at",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"outbound_message\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_create",
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_MESSAGE_SENDER": {
+    "name": "idm_acp_message_sender",
+    "grants": {
+      "acp_modify_presentattr": [
+        "sent_at"
+      ],
+      "acp_modify_removedattr": [
+        "sent_at"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_MESSAGE_SENDERS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "delete_after",
+        "mail_destination",
+        "message_template",
+        "send_after",
+        "sent_at",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"outbound_message\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_OAUTH2_ACCOUNT_ENROL": {
+    "name": "idm_acp_oauth2_account_enrol",
+    "grants": {
+      "acp_modify_class": [
+        "oauth2_account"
+      ],
+      "acp_modify_presentattr": [
+        "class",
+        "oauth2_account_credential_uuid",
+        "oauth2_account_provider",
+        "oauth2_account_unique_user_id",
+        "oauth2_account_unique_user_sub"
+      ],
+      "acp_modify_removedattr": [
+        "class",
+        "oauth2_account_credential_uuid",
+        "oauth2_account_provider",
+        "oauth2_account_unique_user_id",
+        "oauth2_account_unique_user_sub"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_OAUTH2_ACCOUNT_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "name",
+        "oauth2_account_credential_uuid",
+        "oauth2_account_provider",
+        "oauth2_account_unique_user_id",
+        "oauth2_account_unique_user_sub",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_OAUTH2_CLIENT_ADMIN": {
+    "name": "idm_acp_oauth2_client_admin",
+    "grants": {
+      "acp_create_attr": [
+        "class",
+        "name",
+        "oauth2_authorisation_endpoint",
+        "oauth2_client_id",
+        "oauth2_client_secret",
+        "oauth2_request_scopes",
+        "oauth2_token_endpoint",
+        "oauth2_token_introspect_endpoint"
+      ],
+      "acp_create_class": [
+        "oauth2_client"
+      ],
+      "acp_modify_presentattr": [
+        "name",
+        "oauth2_authorisation_endpoint",
+        "oauth2_client_id",
+        "oauth2_client_secret",
+        "oauth2_request_scopes",
+        "oauth2_token_endpoint",
+        "oauth2_token_introspect_endpoint"
+      ],
+      "acp_modify_removedattr": [
+        "name",
+        "oauth2_authorisation_endpoint",
+        "oauth2_client_id",
+        "oauth2_client_secret",
+        "oauth2_request_scopes",
+        "oauth2_token_endpoint",
+        "oauth2_token_introspect_endpoint"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_OAUTH2_CLIENT_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "name",
+        "oauth2_authorisation_endpoint",
+        "oauth2_client_id",
+        "oauth2_client_secret",
+        "oauth2_request_scopes",
+        "oauth2_token_endpoint",
+        "oauth2_token_introspect_endpoint",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"oauth2_client\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_create",
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_OAUTH2_FEDERATION_ADMIN": {
+    "name": "idm_acp_oauth2_federation_admin",
+    "grants": {
+      "acp_create_attr": [
+        "class",
         "description",
         "name",
-        "privilege_expiry",
+        "oauth2_authorisation_endpoint",
+        "oauth2_auto_discovery",
+        "oauth2_client_id",
+        "oauth2_client_secret",
+        "oauth2_display_name",
+        "oauth2_email_domain",
+        "oauth2_federation_id",
+        "oauth2_idp_initiated_enabled",
+        "oauth2_issuer",
+        "oauth2_jwks_uri",
+        "oauth2_link_policy",
+        "oauth2_request_scopes",
+        "oauth2_token_endpoint",
+        "oauth2_token_introspect_endpoint",
+        "oauth2_userinfo_endpoint"
+      ],
+      "acp_create_class": [
+        "oauth2_federation",
+        "object"
+      ],
+      "acp_modify_presentattr": [
+        "description",
+        "name",
+        "oauth2_authorisation_endpoint",
+        "oauth2_auto_discovery",
+        "oauth2_client_id",
+        "oauth2_client_secret",
+        "oauth2_display_name",
+        "oauth2_email_domain",
+        "oauth2_federation_id",
+        "oauth2_idp_initiated_enabled",
+        "oauth2_issuer",
+        "oauth2_jwks_uri",
+        "oauth2_link_policy",
+        "oauth2_request_scopes",
+        "oauth2_token_endpoint",
+        "oauth2_token_introspect_endpoint",
+        "oauth2_userinfo_endpoint"
+      ],
+      "acp_modify_removedattr": [
+        "description",
+        "name",
+        "oauth2_authorisation_endpoint",
+        "oauth2_auto_discovery",
+        "oauth2_client_id",
+        "oauth2_client_secret",
+        "oauth2_display_name",
+        "oauth2_email_domain",
+        "oauth2_federation_id",
+        "oauth2_idp_initiated_enabled",
+        "oauth2_issuer",
+        "oauth2_jwks_uri",
+        "oauth2_link_policy",
+        "oauth2_request_scopes",
+        "oauth2_token_endpoint",
+        "oauth2_token_introspect_endpoint",
+        "oauth2_userinfo_endpoint"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_OAUTH2_CLIENT_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "description",
+        "name",
+        "oauth2_authorisation_endpoint",
+        "oauth2_auto_discovery",
+        "oauth2_client_id",
+        "oauth2_client_secret",
+        "oauth2_display_name",
+        "oauth2_email_domain",
+        "oauth2_federation_id",
+        "oauth2_idp_initiated_enabled",
+        "oauth2_issuer",
+        "oauth2_jwks_uri",
+        "oauth2_link_policy",
+        "oauth2_request_scopes",
+        "oauth2_token_endpoint",
+        "oauth2_token_introspect_endpoint",
+        "oauth2_userinfo_endpoint",
         "spn",
-        "uuid",
-        "version"
+        "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"uuid\",\"00000000-0000-0000-0000-ffffff000027\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"oauth2_federation\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_create",
+        "access_control_delete",
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_OAUTH2_MANAGE_BASIC": {
+    "name": "idm_acp_oauth2_manage_basic",
+    "grants": {
+      "acp_modify_presentattr": [
+        "oauth2_consent_prompt_enable"
+      ],
+      "acp_modify_removedattr": [
+        "oauth2_consent_prompt_enable"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_OAUTH2_ADMINS"
+      ],
+      "acp_search_attr": [
+        "oauth2_consent_prompt_enable"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"oauth2_resource_server_basic\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_modify",
@@ -600,7 +1298,7 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000035": {
+  "UUID_IDM_ACP_OAUTH2_MANAGE_V1": {
     "name": "idm_acp_oauth2_manage",
     "grants": {
       "acp_create_attr": [
@@ -681,7 +1379,7 @@
         "tag"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000027"
+        "UUID_IDM_OAUTH2_ADMINS"
       ],
       "acp_search_attr": [
         "class",
@@ -723,87 +1421,75 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000041": {
-    "name": "idm_acp_people_self_write_mail",
+  "UUID_IDM_ACP_PEOPLE_CREATE_V1": {
+    "name": "idm_acp_people_create",
     "grants": {
-      "acp_modify_presentattr": [
-        "mail"
-      ],
-      "acp_modify_removedattr": [
-        "mail"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000033"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},\"self\"]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000045": {
-    "name": "idm_acp_account_mail_read",
-    "grants": {
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000039"
-      ],
-      "acp_search_attr": [
-        "mail"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"or\":[{\"eq\":[\"class\",\"account\"]},{\"eq\":[\"class\",\"group\"]}]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000046": {
-    "name": "idm_acp_account_self_write",
-    "grants": {
-      "acp_modify_removedattr": [
-        "user_auth_token_session"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000036"
-      ],
-      "acp_targetscope": [
-        "\"self\""
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000048": {
-    "name": "idm_acp_group_entry_managed_by_modify",
-    "grants": {
-      "acp_modify_presentattr": [
-        "entry_managed_by"
-      ],
-      "acp_modify_removedattr": [
-        "entry_managed_by"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000011"
-      ],
-      "acp_search_attr": [
+      "acp_create_attr": [
+        "account_expire",
+        "account_valid_from",
         "class",
-        "entry_managed_by",
+        "displayname",
+        "mail",
         "name",
+        "uuid"
+      ],
+      "acp_create_class": [
+        "account",
+        "object",
+        "person"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_PEOPLE_ADMINS",
+        "UUID_IDM_PEOPLE_ON_BOARDING"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_create",
+        "access_control_receiver_group",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_PEOPLE_CREDENTIAL_RESET_V1": {
+    "name": "idm_acp_people_credential_reset",
+    "grants": {
+      "acp_modify_presentattr": [
+        "account_expire",
+        "account_softlock_expire",
+        "account_valid_from",
+        "attested_passkeys",
+        "passkeys",
+        "primary_credential"
+      ],
+      "acp_modify_removedattr": [
+        "account_expire",
+        "account_softlock_expire",
+        "account_valid_from",
+        "attested_passkeys",
+        "passkeys",
+        "primary_credential"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_PEOPLE_ADMINS",
+        "UUID_IDM_PEOPLE_ON_BOARDING",
+        "UUID_IDM_SERVICE_DESK"
+      ],
+      "acp_search_attr": [
+        "account_expire",
+        "account_softlock_expire",
+        "account_valid_from",
+        "attested_passkeys",
+        "class",
+        "name",
+        "passkeys",
+        "primary_credential",
         "spn",
         "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_modify",
@@ -813,107 +1499,67 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000049": {
-    "name": "idm_acp_group_account_policy_manage",
+  "UUID_IDM_ACP_PEOPLE_DELETE_V1": {
+    "name": "idm_acp_people_delete",
     "grants": {
-      "acp_modify_class": [
-        "account_policy"
+      "acp_receiver_group": [
+        "UUID_IDM_PEOPLE_ADMINS"
       ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_delete",
+        "access_control_receiver_group",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_PEOPLE_MANAGE_V1": {
+    "name": "idm_acp_people_manage",
+    "grants": {
       "acp_modify_presentattr": [
-        "allow_primary_cred_fallback",
-        "auth_password_minimum_length",
-        "authsession_expiry",
-        "class",
-        "credential_type_minimum",
-        "limit_search_max_filter_test",
-        "limit_search_max_results",
-        "privilege_expiry",
-        "webauthn_attestation_ca_list"
+        "account_expire",
+        "account_valid_from"
       ],
       "acp_modify_removedattr": [
-        "allow_primary_cred_fallback",
-        "auth_password_minimum_length",
-        "authsession_expiry",
-        "class",
-        "credential_type_minimum",
-        "limit_search_max_filter_test",
-        "limit_search_max_results",
-        "privilege_expiry",
-        "webauthn_attestation_ca_list"
+        "account_expire",
+        "account_valid_from",
+        "oauth2_session"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000047"
-      ],
-      "acp_search_attr": [
-        "allow_primary_cred_fallback",
-        "auth_password_minimum_length",
-        "authsession_expiry",
-        "class",
-        "credential_type_minimum",
-        "limit_search_max_filter_test",
-        "limit_search_max_results",
-        "name",
-        "privilege_expiry",
-        "uuid",
-        "webauthn_attestation_ca_list"
+        "UUID_IDM_PEOPLE_ADMINS"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_modify",
         "access_control_receiver_group",
-        "access_control_search",
         "access_control_target_scope"
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000050": {
-    "name": "idm_acp_group_entry_manager",
+  "UUID_IDM_ACP_PEOPLE_PII_MANAGE_V1": {
+    "name": "idm_acp_people_pii_manage",
     "grants": {
       "acp_modify_presentattr": [
-        "description",
-        "member"
-      ],
-      "acp_modify_removedattr": [
-        "description",
-        "member"
-      ],
-      "acp_search_attr": [
-        "class",
-        "description",
-        "dynmember",
-        "entry_managed_by",
-        "member",
-        "name",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_entry_manager",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000051": {
-    "name": "idm_acp_self_name_write",
-    "grants": {
-      "acp_modify_presentattr": [
+        "displayname",
+        "legalname",
+        "mail",
         "name"
       ],
       "acp_modify_removedattr": [
+        "displayname",
+        "legalname",
+        "mail",
         "name"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000048"
+        "UUID_IDM_PEOPLE_ADMINS"
       ],
       "acp_targetscope": [
-        "{\"and\":[\"self\",{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_modify",
@@ -922,25 +1568,24 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000052": {
-    "name": "idm_acp_group_read",
+  "UUID_IDM_ACP_PEOPLE_PII_READ_V1": {
+    "name": "idm_acp_people_pii_read",
     "grants": {
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000011"
+        "UUID_IDM_PEOPLE_ADMINS",
+        "UUID_IDM_PEOPLE_PII_READ"
       ],
       "acp_search_attr": [
         "class",
-        "description",
-        "dynmember",
-        "entry_managed_by",
-        "member",
-        "memberof",
+        "displayname",
+        "legalname",
+        "mail",
         "name",
         "spn",
         "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_receiver_group",
@@ -949,14 +1594,14 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000053": {
+  "UUID_IDM_ACP_PEOPLE_READ_V1": {
     "name": "idm_acp_people_read",
     "grants": {
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000002",
-        "00000000-0000-0000-0000-000000000013",
-        "00000000-0000-0000-0000-000000000039",
-        "00000000-0000-0000-0000-000000000041"
+        "UUID_IDM_ACCOUNT_MAIL_READ",
+        "UUID_IDM_PEOPLE_ADMINS",
+        "UUID_IDM_PEOPLE_PII_READ",
+        "UUID_IDM_SERVICE_DESK"
       ],
       "acp_search_attr": [
         "account_expire",
@@ -979,118 +1624,308 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000054": {
-    "name": "idm_acp_people_create",
+  "UUID_IDM_ACP_PEOPLE_SELF_WRITE_MAIL": {
+    "name": "idm_acp_people_self_write_mail",
     "grants": {
-      "acp_create_attr": [
-        "account_expire",
-        "account_valid_from",
+      "acp_modify_presentattr": [
+        "mail"
+      ],
+      "acp_modify_removedattr": [
+        "mail"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_PEOPLE_SELF_MAIL_WRITE"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},\"self\"]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_RADIUS_SECRET_MANAGE_V1": {
+    "name": "idm_acp_radius_secret_manage",
+    "grants": {
+      "acp_modify_presentattr": [
+        "radius_secret"
+      ],
+      "acp_modify_removedattr": [
+        "radius_secret"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_RADIUS_ADMINS"
+      ],
+      "acp_search_attr": [
+        "radius_secret"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_RADIUS_SERVERS_V1": {
+    "name": "idm_acp_radius_servers",
+    "grants": {
+      "acp_receiver_group": [
+        "UUID_IDM_RADIUS_SERVERS"
+      ],
+      "acp_search_attr": [
         "class",
         "displayname",
-        "mail",
+        "memberof",
         "name",
+        "radius_secret",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"pres\":\"class\"},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_RECYCLE_BIN_REVIVE_V1": {
+    "name": "idm_acp_recycle_bin_revive",
+    "grants": {
+      "acp_modify_remove_class": [
+        "recycled"
+      ],
+      "acp_modify_removedattr": [
+        "class"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_RECYCLE_BIN_ADMINS"
+      ],
+      "acp_targetscope": [
+        "{\"eq\":[\"class\",\"recycled\"]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_RECYCLE_BIN_SEARCH_V1": {
+    "name": "idm_acp_recycle_bin_search",
+    "grants": {
+      "acp_receiver_group": [
+        "UUID_IDM_RECYCLE_BIN_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "last_modified_cid",
+        "name",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"eq\":[\"class\",\"recycled\"]}"
+      ],
+      "class": [
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_SCHEMA_WRITE_ATTRS_V1": {
+    "name": "idm_acp_schema_write_attrs",
+    "grants": {
+      "acp_create_attr": [
+        "attributename",
+        "class",
+        "description",
+        "index",
+        "multivalue",
+        "syntax",
+        "unique",
         "uuid"
       ],
       "acp_create_class": [
-        "account",
-        "object",
-        "person"
+        "attributetype",
+        "object"
+      ],
+      "acp_modify_presentattr": [
+        "description",
+        "index",
+        "multivalue",
+        "syntax",
+        "unique"
+      ],
+      "acp_modify_removedattr": [
+        "description",
+        "index",
+        "multivalue",
+        "syntax",
+        "unique"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000013",
-        "00000000-0000-0000-0000-000000000045"
+        "UUID_IDM_SCHEMA_ADMINS"
+      ],
+      "acp_search_attr": [
+        "attributename",
+        "class",
+        "description",
+        "index",
+        "multivalue",
+        "syntax",
+        "unique",
+        "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"attributetype\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_create",
+        "access_control_modify",
         "access_control_receiver_group",
+        "access_control_search",
         "access_control_target_scope"
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000055": {
-    "name": "idm_acp_people_delete",
+  "UUID_IDM_ACP_SCHEMA_WRITE_CLASSES_V1": {
+    "name": "idm_acp_schema_write_classes",
     "grants": {
+      "acp_create_attr": [
+        "class",
+        "classname",
+        "description",
+        "may",
+        "must",
+        "uuid"
+      ],
+      "acp_create_class": [
+        "classtype",
+        "object"
+      ],
+      "acp_modify_presentattr": [
+        "description",
+        "may",
+        "must",
+        "name"
+      ],
+      "acp_modify_removedattr": [
+        "class",
+        "description",
+        "may",
+        "must"
+      ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000013"
+        "UUID_IDM_SCHEMA_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "classname",
+        "description",
+        "may",
+        "must",
+        "systemmay",
+        "systemmust",
+        "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"classtype\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
+        "access_control_create",
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_SCIM_PROVISIONING_TARGET_MANAGE": {
+    "name": "idm_acp_scim_provisioning_target_manage",
+    "grants": {
+      "acp_create_attr": [
+        "class",
+        "description",
+        "name",
+        "scim_target_deprovision_delete",
+        "scim_target_dry_run",
+        "scim_target_enabled",
+        "scim_target_group",
+        "scim_target_push_scope_groups",
+        "scim_target_reconcile_interval",
+        "scim_target_reconcile_request",
+        "scim_target_scope_group",
+        "scim_target_url"
+      ],
+      "acp_create_class": [
+        "object",
+        "scim_provisioning_target"
+      ],
+      "acp_modify_presentattr": [
+        "description",
+        "name",
+        "scim_target_bearer_token",
+        "scim_target_deprovision_delete",
+        "scim_target_dry_run",
+        "scim_target_enabled",
+        "scim_target_group",
+        "scim_target_push_scope_groups",
+        "scim_target_reconcile_interval",
+        "scim_target_reconcile_request",
+        "scim_target_scope_group",
+        "scim_target_url"
+      ],
+      "acp_modify_removedattr": [
+        "description",
+        "name",
+        "scim_target_bearer_token",
+        "scim_target_deprovision_delete",
+        "scim_target_dry_run",
+        "scim_target_enabled",
+        "scim_target_group",
+        "scim_target_push_scope_groups",
+        "scim_target_reconcile_interval",
+        "scim_target_reconcile_request",
+        "scim_target_scope_group",
+        "scim_target_url"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_SCIM_PROVISIONING_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "description",
+        "name",
+        "scim_target_deprovision_delete",
+        "scim_target_dry_run",
+        "scim_target_enabled",
+        "scim_target_group",
+        "scim_target_last_error",
+        "scim_target_last_success",
+        "scim_target_pending",
+        "scim_target_push_scope_groups",
+        "scim_target_reconcile_interval",
+        "scim_target_reconcile_request",
+        "scim_target_scope_group",
+        "scim_target_url",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"scim_provisioning_target\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_create",
         "access_control_delete",
-        "access_control_receiver_group",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000056": {
-    "name": "idm_acp_people_manage",
-    "grants": {
-      "acp_modify_presentattr": [
-        "account_expire",
-        "account_valid_from"
-      ],
-      "acp_modify_removedattr": [
-        "account_expire",
-        "account_valid_from",
-        "oauth2_session"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000013"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000057": {
-    "name": "idm_acp_people_credential_reset",
-    "grants": {
-      "acp_modify_presentattr": [
-        "account_expire",
-        "account_softlock_expire",
-        "account_valid_from",
-        "attested_passkeys",
-        "passkeys",
-        "primary_credential"
-      ],
-      "acp_modify_removedattr": [
-        "account_expire",
-        "account_softlock_expire",
-        "account_valid_from",
-        "attested_passkeys",
-        "passkeys",
-        "primary_credential"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000013",
-        "00000000-0000-0000-0000-000000000041",
-        "00000000-0000-0000-0000-000000000045"
-      ],
-      "acp_search_attr": [
-        "account_expire",
-        "account_softlock_expire",
-        "account_valid_from",
-        "attested_passkeys",
-        "class",
-        "name",
-        "passkeys",
-        "primary_credential",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
         "access_control_modify",
         "access_control_receiver_group",
         "access_control_search",
@@ -1098,49 +1933,130 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000058": {
-    "name": "idm_acp_hp_people_credential_reset",
+  "UUID_IDM_ACP_SELF_DISPLAY_NAME_WRITE": {
+    "name": "idm_acp_self_display_name_write",
     "grants": {
       "acp_modify_presentattr": [
-        "account_expire",
-        "account_valid_from",
-        "attested_passkeys",
-        "passkeys",
-        "primary_credential"
+        "displayname",
+        "legalname"
       ],
       "acp_modify_removedattr": [
-        "account_expire",
-        "account_valid_from",
-        "attested_passkeys",
-        "passkeys",
-        "primary_credential"
+        "displayname",
+        "legalname"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000013"
+        "UUID_IDM_PEOPLE_SELF_DISPLAY_NAME_WRITE"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[\"self\",{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_SELF_NAME_WRITE_V1": {
+    "name": "idm_acp_self_name_write",
+    "grants": {
+      "acp_modify_presentattr": [
+        "name"
+      ],
+      "acp_modify_removedattr": [
+        "name"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_PEOPLE_SELF_NAME_WRITE"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[\"self\",{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_SELF_READ": {
+    "name": "idm_acp_self_read",
+    "grants": {
+      "acp_receiver_group": [
+        "UUID_IDM_ALL_ACCOUNTS"
       ],
       "acp_search_attr": [
         "account_expire",
         "account_valid_from",
+        "application_password",
         "attested_passkeys",
         "class",
+        "displayname",
+        "gidnumber",
+        "last_modified_cid",
+        "legalname",
+        "loginshell",
+        "mail",
+        "memberof",
         "name",
+        "oauth2_session",
         "passkeys",
         "primary_credential",
+        "pwd_changed_time",
+        "radius_secret",
         "spn",
+        "ssh_publickey",
+        "sync_parent_uuid",
+        "unix_password",
+        "user_auth_token_session",
         "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "\"self\""
       ],
       "class": [
-        "access_control_modify",
         "access_control_receiver_group",
         "access_control_search",
         "access_control_target_scope"
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000059": {
+  "UUID_IDM_ACP_SELF_WRITE_V1": {
+    "name": "idm_acp_self_write",
+    "grants": {
+      "acp_modify_presentattr": [
+        "application_password",
+        "attested_passkeys",
+        "passkeys",
+        "primary_credential",
+        "radius_secret",
+        "ssh_publickey",
+        "unix_password"
+      ],
+      "acp_modify_removedattr": [
+        "application_password",
+        "attested_passkeys",
+        "passkeys",
+        "primary_credential",
+        "radius_secret",
+        "ssh_publickey",
+        "unix_password",
+        "user_auth_token_session"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_ALL_PERSONS"
+      ],
+      "acp_targetscope": [
+        "\"self\""
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_SERVICE_ACCOUNT_CREATE_V1": {
     "name": "idm_acp_service_account_create",
     "grants": {
       "acp_create_attr": [
@@ -1159,7 +2075,7 @@
         "service_account"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000046"
+        "UUID_IDM_SERVICE_ACCOUNT_ADMINS"
       ],
       "acp_targetscope": [
         "{\"and\":[{\"eq\":[\"class\",\"service_account\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
@@ -1171,14 +2087,14 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000060": {
+  "UUID_IDM_ACP_SERVICE_ACCOUNT_DELETE_V1": {
     "name": "idm_acp_service_account_delete",
     "grants": {
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000046"
+        "UUID_IDM_SERVICE_ACCOUNT_ADMINS"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"service_account\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"service_account\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_delete",
@@ -1187,7 +2103,38 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000061": {
+  "UUID_IDM_ACP_SERVICE_ACCOUNT_ENTRY_MANAGED_BY_MODIFY": {
+    "name": "idm_acp_service_account_entry_managed_by_modify",
+    "grants": {
+      "acp_modify_presentattr": [
+        "entry_managed_by"
+      ],
+      "acp_modify_removedattr": [
+        "entry_managed_by"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_SERVICE_ACCOUNT_ADMINS"
+      ],
+      "acp_search_attr": [
+        "class",
+        "entry_managed_by",
+        "mail",
+        "name",
+        "spn",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"service_account\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
+  "UUID_IDM_ACP_SERVICE_ACCOUNT_ENTRY_MANAGER_V1": {
     "name": "idm_acp_service_account_entry_manager",
     "grants": {
       "acp_modify_presentattr": [
@@ -1239,68 +2186,7 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000062": {
-    "name": "idm_acp_service_account_entry_managed_by_modify",
-    "grants": {
-      "acp_modify_presentattr": [
-        "entry_managed_by"
-      ],
-      "acp_modify_removedattr": [
-        "entry_managed_by"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000046"
-      ],
-      "acp_search_attr": [
-        "class",
-        "entry_managed_by",
-        "mail",
-        "name",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"service_account\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000063": {
-    "name": "idm_acp_hp_service_account_entry_managed_by",
-    "grants": {
-      "acp_modify_presentattr": [
-        "entry_managed_by"
-      ],
-      "acp_modify_removedattr": [
-        "entry_managed_by"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000011"
-      ],
-      "acp_search_attr": [
-        "class",
-        "entry_managed_by",
-        "name",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"service_account\"]},{\"eq\":[\"class\",\"account\"]},{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000064": {
+  "UUID_IDM_ACP_SERVICE_ACCOUNT_MANAGE_V1": {
     "name": "idm_acp_service_account_manage",
     "grants": {
       "acp_modify_presentattr": [
@@ -1319,7 +2205,7 @@
         "user_auth_token_session"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000046"
+        "UUID_IDM_SERVICE_ACCOUNT_ADMINS"
       ],
       "acp_search_attr": [
         "api_token_session",
@@ -1336,7 +2222,7 @@
         "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"service_account\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"service_account\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_modify",
@@ -1346,818 +2232,7 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff000065": {
-    "name": "idm_acp_sync_account_manage",
-    "grants": {
-      "acp_create_attr": [
-        "class",
-        "description",
-        "name"
-      ],
-      "acp_create_class": [
-        "object",
-        "sync_account"
-      ],
-      "acp_modify_presentattr": [
-        "description",
-        "name",
-        "sync_credential_portal",
-        "sync_token_session",
-        "sync_yield_authority"
-      ],
-      "acp_modify_removedattr": [
-        "description",
-        "jws_es256_private_key",
-        "name",
-        "sync_cookie",
-        "sync_credential_portal",
-        "sync_token_session",
-        "sync_yield_authority"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000020"
-      ],
-      "acp_search_attr": [
-        "class",
-        "description",
-        "jws_es256_private_key",
-        "name",
-        "sync_cookie",
-        "sync_credential_portal",
-        "sync_token_session",
-        "sync_yield_authority",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"sync_account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_create",
-        "access_control_delete",
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000066": {
-    "name": "idm_acp_radius_secret_manage",
-    "grants": {
-      "acp_modify_presentattr": [
-        "radius_secret"
-      ],
-      "acp_modify_removedattr": [
-        "radius_secret"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000043"
-      ],
-      "acp_search_attr": [
-        "radius_secret"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000067": {
-    "name": "idm_acp_hp_group_unix_manage",
-    "grants": {
-      "acp_modify_class": [
-        "posixgroup"
-      ],
-      "acp_modify_presentattr": [
-        "class",
-        "gidnumber"
-      ],
-      "acp_modify_removedattr": [
-        "gidnumber"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000044"
-      ],
-      "acp_search_attr": [
-        "class",
-        "description",
-        "dynmember",
-        "gidnumber",
-        "member",
-        "memberof",
-        "name",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000068": {
-    "name": "idm_acp_group_unix_manage",
-    "grants": {
-      "acp_modify_class": [
-        "posixgroup"
-      ],
-      "acp_modify_presentattr": [
-        "class",
-        "gidnumber"
-      ],
-      "acp_modify_removedattr": [
-        "gidnumber"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000044"
-      ],
-      "acp_search_attr": [
-        "class",
-        "description",
-        "dynmember",
-        "gidnumber",
-        "member",
-        "name",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000069": {
-    "name": "idm_acp_account_unix_extend",
-    "grants": {
-      "acp_modify_class": [
-        "posixaccount"
-      ],
-      "acp_modify_presentattr": [
-        "class",
-        "gidnumber",
-        "loginshell",
-        "ssh_publickey",
-        "unix_password"
-      ],
-      "acp_modify_removedattr": [
-        "gidnumber",
-        "loginshell",
-        "ssh_publickey",
-        "unix_password"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000044"
-      ],
-      "acp_search_attr": [
-        "class",
-        "description",
-        "gidnumber",
-        "loginshell",
-        "name",
-        "spn",
-        "ssh_publickey",
-        "unix_password",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000071": {
-    "name": "idm_acp_hp_client_certificate_manager",
-    "grants": {
-      "acp_create_attr": [
-        "certificate",
-        "class",
-        "refers"
-      ],
-      "acp_create_class": [
-        "client_certificate",
-        "object"
-      ],
-      "acp_modify_presentattr": [
-        "certificate",
-        "refers"
-      ],
-      "acp_modify_removedattr": [
-        "certificate",
-        "refers"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000049"
-      ],
-      "acp_search_attr": [
-        "certificate",
-        "class",
-        "refers",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"client_certificate\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_create",
-        "access_control_delete",
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000072": {
-    "name": "idm_acp_application_entry_manager",
-    "grants": {
-      "acp_modify_presentattr": [
-        "api_token_session",
-        "description",
-        "displayname",
-        "linked_group",
-        "mail",
-        "name",
-        "unix_password"
-      ],
-      "acp_modify_removedattr": [
-        "api_token_session",
-        "description",
-        "displayname",
-        "linked_group",
-        "mail",
-        "name",
-        "unix_password",
-        "user_auth_token_session"
-      ],
-      "acp_search_attr": [
-        "api_token_session",
-        "class",
-        "description",
-        "displayname",
-        "entry_managed_by",
-        "linked_group",
-        "mail",
-        "name",
-        "spn",
-        "unix_password",
-        "user_auth_token_session",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"application\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_entry_manager",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000073": {
-    "name": "idm_acp_application_manage",
-    "grants": {
-      "acp_create_attr": [
-        "class",
-        "description",
-        "displayname",
-        "entry_managed_by",
-        "linked_group",
-        "mail",
-        "name",
-        "uuid"
-      ],
-      "acp_create_class": [
-        "account",
-        "application",
-        "object",
-        "service_account"
-      ],
-      "acp_modify_presentattr": [
-        "api_token_session",
-        "description",
-        "displayname",
-        "entry_managed_by",
-        "linked_group",
-        "mail",
-        "name",
-        "unix_password"
-      ],
-      "acp_modify_removedattr": [
-        "api_token_session",
-        "description",
-        "displayname",
-        "entry_managed_by",
-        "linked_group",
-        "mail",
-        "name",
-        "unix_password",
-        "user_auth_token_session"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000050"
-      ],
-      "acp_search_attr": [
-        "api_token_session",
-        "class",
-        "description",
-        "displayname",
-        "entry_managed_by",
-        "linked_group",
-        "mail",
-        "name",
-        "spn",
-        "unix_password",
-        "user_auth_token_session",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"application\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_create",
-        "access_control_delete",
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000074": {
-    "name": "idm_acp_mail_servers",
-    "grants": {
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000052"
-      ],
-      "acp_search_attr": [
-        "class",
-        "displayname",
-        "dynmember",
-        "gidnumber",
-        "mail",
-        "member",
-        "memberof",
-        "name",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"or\":[{\"eq\":[\"class\",\"account\"]},{\"eq\":[\"class\",\"group\"]}]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000077": {
-    "name": "idm_acp_message_manage",
-    "grants": {
-      "acp_create_attr": [
-        "class",
-        "delete_after",
-        "mail_destination",
-        "message_template",
-        "send_after",
-        "uuid"
-      ],
-      "acp_create_class": [
-        "object",
-        "outbound_message"
-      ],
-      "acp_modify_presentattr": [
-        "send_after",
-        "sent_at"
-      ],
-      "acp_modify_removedattr": [
-        "send_after",
-        "sent_at"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000054"
-      ],
-      "acp_search_attr": [
-        "class",
-        "delete_after",
-        "mail_destination",
-        "message_template",
-        "send_after",
-        "sent_at",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"outbound_message\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_create",
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000078": {
-    "name": "idm_acp_message_sender",
-    "grants": {
-      "acp_modify_presentattr": [
-        "sent_at"
-      ],
-      "acp_modify_removedattr": [
-        "sent_at"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000055"
-      ],
-      "acp_search_attr": [
-        "class",
-        "delete_after",
-        "mail_destination",
-        "message_template",
-        "send_after",
-        "sent_at",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"outbound_message\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000079": {
-    "name": "idm_acp_oauth2_client_admin",
-    "grants": {
-      "acp_create_attr": [
-        "class",
-        "name",
-        "oauth2_authorisation_endpoint",
-        "oauth2_client_id",
-        "oauth2_client_secret",
-        "oauth2_request_scopes",
-        "oauth2_token_endpoint",
-        "oauth2_token_introspect_endpoint"
-      ],
-      "acp_create_class": [
-        "oauth2_client"
-      ],
-      "acp_modify_presentattr": [
-        "name",
-        "oauth2_authorisation_endpoint",
-        "oauth2_client_id",
-        "oauth2_client_secret",
-        "oauth2_request_scopes",
-        "oauth2_token_endpoint",
-        "oauth2_token_introspect_endpoint"
-      ],
-      "acp_modify_removedattr": [
-        "name",
-        "oauth2_authorisation_endpoint",
-        "oauth2_client_id",
-        "oauth2_client_secret",
-        "oauth2_request_scopes",
-        "oauth2_token_endpoint",
-        "oauth2_token_introspect_endpoint"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000056"
-      ],
-      "acp_search_attr": [
-        "class",
-        "name",
-        "oauth2_authorisation_endpoint",
-        "oauth2_client_id",
-        "oauth2_client_secret",
-        "oauth2_request_scopes",
-        "oauth2_token_endpoint",
-        "oauth2_token_introspect_endpoint",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"oauth2_client\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_create",
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000080": {
-    "name": "idm_acp_oauth2_account_enrol",
-    "grants": {
-      "acp_modify_class": [
-        "oauth2_account"
-      ],
-      "acp_modify_presentattr": [
-        "class",
-        "oauth2_account_credential_uuid",
-        "oauth2_account_provider",
-        "oauth2_account_unique_user_id",
-        "oauth2_account_unique_user_sub"
-      ],
-      "acp_modify_removedattr": [
-        "class",
-        "oauth2_account_credential_uuid",
-        "oauth2_account_provider",
-        "oauth2_account_unique_user_id",
-        "oauth2_account_unique_user_sub"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000057"
-      ],
-      "acp_search_attr": [
-        "class",
-        "name",
-        "oauth2_account_credential_uuid",
-        "oauth2_account_provider",
-        "oauth2_account_unique_user_id",
-        "oauth2_account_unique_user_sub",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000081": {
-    "name": "idm_acp_oauth2_manage_basic",
-    "grants": {
-      "acp_modify_presentattr": [
-        "oauth2_consent_prompt_enable"
-      ],
-      "acp_modify_removedattr": [
-        "oauth2_consent_prompt_enable"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000027"
-      ],
-      "acp_search_attr": [
-        "oauth2_consent_prompt_enable"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"oauth2_resource_server_basic\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000086": {
-    "name": "idm_acp_feature_manage",
-    "grants": {
-      "acp_modify_presentattr": [
-        "enabled"
-      ],
-      "acp_modify_removedattr": [
-        "enabled"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000020"
-      ],
-      "acp_search_attr": [
-        "class",
-        "description",
-        "enabled",
-        "name",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"feature\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff000088": {
-    "name": "idm_acp_self_display_name_write",
-    "grants": {
-      "acp_modify_presentattr": [
-        "displayname",
-        "legalname"
-      ],
-      "acp_modify_removedattr": [
-        "displayname",
-        "legalname"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000061"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[\"self\",{\"eq\":[\"class\",\"person\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff4b553a": {
-    "name": "idm_acp_oauth2_federation_admin",
-    "grants": {
-      "acp_create_attr": [
-        "class",
-        "description",
-        "name",
-        "oauth2_authorisation_endpoint",
-        "oauth2_auto_discovery",
-        "oauth2_client_id",
-        "oauth2_client_secret",
-        "oauth2_display_name",
-        "oauth2_email_domain",
-        "oauth2_federation_id",
-        "oauth2_idp_initiated_enabled",
-        "oauth2_issuer",
-        "oauth2_jwks_uri",
-        "oauth2_link_policy",
-        "oauth2_request_scopes",
-        "oauth2_token_endpoint",
-        "oauth2_token_introspect_endpoint",
-        "oauth2_userinfo_endpoint"
-      ],
-      "acp_create_class": [
-        "oauth2_federation",
-        "object"
-      ],
-      "acp_modify_presentattr": [
-        "description",
-        "name",
-        "oauth2_authorisation_endpoint",
-        "oauth2_auto_discovery",
-        "oauth2_client_id",
-        "oauth2_client_secret",
-        "oauth2_display_name",
-        "oauth2_email_domain",
-        "oauth2_federation_id",
-        "oauth2_idp_initiated_enabled",
-        "oauth2_issuer",
-        "oauth2_jwks_uri",
-        "oauth2_link_policy",
-        "oauth2_request_scopes",
-        "oauth2_token_endpoint",
-        "oauth2_token_introspect_endpoint",
-        "oauth2_userinfo_endpoint"
-      ],
-      "acp_modify_removedattr": [
-        "description",
-        "name",
-        "oauth2_authorisation_endpoint",
-        "oauth2_auto_discovery",
-        "oauth2_client_id",
-        "oauth2_client_secret",
-        "oauth2_display_name",
-        "oauth2_email_domain",
-        "oauth2_federation_id",
-        "oauth2_idp_initiated_enabled",
-        "oauth2_issuer",
-        "oauth2_jwks_uri",
-        "oauth2_link_policy",
-        "oauth2_request_scopes",
-        "oauth2_token_endpoint",
-        "oauth2_token_introspect_endpoint",
-        "oauth2_userinfo_endpoint"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000056"
-      ],
-      "acp_search_attr": [
-        "class",
-        "description",
-        "name",
-        "oauth2_authorisation_endpoint",
-        "oauth2_auto_discovery",
-        "oauth2_client_id",
-        "oauth2_client_secret",
-        "oauth2_display_name",
-        "oauth2_email_domain",
-        "oauth2_federation_id",
-        "oauth2_idp_initiated_enabled",
-        "oauth2_issuer",
-        "oauth2_jwks_uri",
-        "oauth2_link_policy",
-        "oauth2_request_scopes",
-        "oauth2_token_endpoint",
-        "oauth2_token_introspect_endpoint",
-        "oauth2_userinfo_endpoint",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"oauth2_federation\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_create",
-        "access_control_delete",
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff4b553b": {
-    "name": "idm_acp_group_time_bounded_manage",
-    "grants": {
-      "acp_modify_class": [
-        "time_bounded_grant"
-      ],
-      "acp_modify_presentattr": [
-        "class",
-        "max_grant_duration"
-      ],
-      "acp_modify_removedattr": [
-        "class",
-        "max_grant_duration"
-      ],
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000015"
-      ],
-      "acp_search_attr": [
-        "class",
-        "max_grant_duration",
-        "name",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff4b553c": {
-    "name": "idm_acp_delegated_role_read",
-    "grants": {
-      "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000011"
-      ],
-      "acp_search_attr": [
-        "class",
-        "description",
-        "name",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"delegated_role\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_receiver_group",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff4b5547": {
+  "UUID_IDM_ACP_SIGN_IN_POLICY_MANAGE": {
     "name": "idm_acp_sign_in_policy_manage",
     "grants": {
       "acp_create_attr": [
@@ -2199,7 +2274,7 @@
         "sign_in_policy_time_window"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-000000000027"
+        "UUID_IDM_OAUTH2_ADMINS"
       ],
       "acp_search_attr": [
         "class",
@@ -2228,50 +2303,50 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff4b5549": {
-    "name": "idm_acp_dyngroup_manage",
+  "UUID_IDM_ACP_SYNC_ACCOUNT_MANAGE_V1": {
+    "name": "idm_acp_sync_account_manage",
     "grants": {
       "acp_create_attr": [
         "class",
         "description",
-        "dyngroup_filter",
-        "entry_managed_by",
-        "name",
-        "uuid"
+        "name"
       ],
       "acp_create_class": [
-        "dyngroup",
-        "group",
-        "object"
+        "object",
+        "sync_account"
       ],
       "acp_modify_presentattr": [
         "description",
-        "dyngroup_filter",
-        "entry_managed_by",
-        "name"
+        "name",
+        "sync_credential_portal",
+        "sync_token_session",
+        "sync_yield_authority"
       ],
       "acp_modify_removedattr": [
         "description",
-        "dyngroup_filter",
-        "entry_managed_by",
-        "name"
+        "jws_es256_private_key",
+        "name",
+        "sync_cookie",
+        "sync_credential_portal",
+        "sync_token_session",
+        "sync_yield_authority"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-00004b550048"
+        "UUID_DOMAIN_ADMINS"
       ],
       "acp_search_attr": [
         "class",
         "description",
-        "dyngroup_filter",
-        "dynmember",
-        "entry_managed_by",
-        "memberof",
+        "jws_es256_private_key",
         "name",
-        "spn",
+        "sync_cookie",
+        "sync_credential_portal",
+        "sync_token_session",
+        "sync_yield_authority",
         "uuid"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"dyngroup\"]},{\"andnot\":{\"eq\":[\"class\",\"system\"]}},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"class\",\"sync_account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
         "access_control_create",
@@ -2283,115 +2358,40 @@
       ]
     }
   },
-  "00000000-0000-0000-0000-ffffff4b554c": {
-    "name": "idm_acp_hp_group_max_grant_manage",
+  "UUID_IDM_ACP_SYSTEM_CONFIG_ACCOUNT_POLICY_MANAGE_V1": {
+    "name": "idm_acp_system_config_account_policy_manage",
     "grants": {
-      "acp_modify_class": [
-        "time_bounded_grant"
-      ],
       "acp_modify_presentattr": [
-        "class",
-        "max_grant_duration"
+        "authsession_expiry",
+        "badlist_password",
+        "denied_name",
+        "privilege_expiry"
       ],
       "acp_modify_removedattr": [
-        "class",
-        "max_grant_duration"
-      ],
-      "acp_search_attr": [
-        "class",
-        "max_grant_duration",
-        "name",
-        "spn",
-        "uuid"
-      ],
-      "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"group\"]},{\"eq\":[\"memberof\",\"00000000-0000-0000-0000-000000001000\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
-      ],
-      "class": [
-        "access_control_modify",
-        "access_control_receiver_entry_manager",
-        "access_control_search",
-        "access_control_target_scope"
-      ]
-    }
-  },
-  "00000000-0000-0000-0000-ffffff4b558e": {
-    "name": "idm_acp_scim_provisioning_target_manage",
-    "grants": {
-      "acp_create_attr": [
-        "class",
-        "description",
-        "name",
-        "scim_target_deprovision_delete",
-        "scim_target_dry_run",
-        "scim_target_enabled",
-        "scim_target_group",
-        "scim_target_push_scope_groups",
-        "scim_target_reconcile_interval",
-        "scim_target_reconcile_request",
-        "scim_target_scope_group",
-        "scim_target_url"
-      ],
-      "acp_create_class": [
-        "object",
-        "scim_provisioning_target"
-      ],
-      "acp_modify_presentattr": [
-        "description",
-        "name",
-        "scim_target_bearer_token",
-        "scim_target_deprovision_delete",
-        "scim_target_dry_run",
-        "scim_target_enabled",
-        "scim_target_group",
-        "scim_target_push_scope_groups",
-        "scim_target_reconcile_interval",
-        "scim_target_reconcile_request",
-        "scim_target_scope_group",
-        "scim_target_url"
-      ],
-      "acp_modify_removedattr": [
-        "description",
-        "name",
-        "scim_target_bearer_token",
-        "scim_target_deprovision_delete",
-        "scim_target_dry_run",
-        "scim_target_enabled",
-        "scim_target_group",
-        "scim_target_push_scope_groups",
-        "scim_target_reconcile_interval",
-        "scim_target_reconcile_request",
-        "scim_target_scope_group",
-        "scim_target_url"
+        "authsession_expiry",
+        "badlist_password",
+        "denied_name",
+        "privilege_expiry"
       ],
       "acp_receiver_group": [
-        "00000000-0000-0000-0000-00004b55008d"
+        "UUID_IDM_ACCOUNT_POLICY_ADMINS"
       ],
       "acp_search_attr": [
+        "authsession_expiry",
+        "badlist_password",
         "class",
+        "denied_name",
         "description",
         "name",
-        "scim_target_deprovision_delete",
-        "scim_target_dry_run",
-        "scim_target_enabled",
-        "scim_target_group",
-        "scim_target_last_error",
-        "scim_target_last_success",
-        "scim_target_pending",
-        "scim_target_push_scope_groups",
-        "scim_target_reconcile_interval",
-        "scim_target_reconcile_request",
-        "scim_target_scope_group",
-        "scim_target_url",
+        "privilege_expiry",
         "spn",
-        "uuid"
+        "uuid",
+        "version"
       ],
       "acp_targetscope": [
-        "{\"and\":[{\"eq\":[\"class\",\"scim_provisioning_target\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+        "{\"and\":[{\"eq\":[\"uuid\",\"UUID_SYSTEM_CONFIG\"]},{\"andnot\":{\"or\":[{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
       ],
       "class": [
-        "access_control_create",
-        "access_control_delete",
         "access_control_modify",
         "access_control_receiver_group",
         "access_control_search",
