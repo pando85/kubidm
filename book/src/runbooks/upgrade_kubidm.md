@@ -51,7 +51,9 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
    transaction: if they fail nothing is changed and the old version still starts on the database. Allow a long startup
    for a reindex (startup probe or systemd timeout). Run `kubidmd domain remigrate` only when the server log asks for it
    (`To repair the built-in access control profiles, run ...`) or a project member does, and never run
-   `kubidmd domain raise` unless a project member asks you to.
+   `kubidmd domain raise` unless a project member asks you to. If the log says that a built-in entry was deleted, the
+   server runs without it: see
+   [how to get it back](../developers/designs/missing_builtin_entries.md#get-the-entry-back).
 5. **Check** that it serves: `/readyz` answers 200, and `kubidmd domain show` prints the same `domain_uuid` and a
    `domain_level` equal or higher than before. Then upgrade the next node.
 6. **Take a new backup right after the upgrade.** A server only restores base backups written by its own version series:

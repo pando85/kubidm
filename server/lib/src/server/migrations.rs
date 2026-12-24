@@ -86,6 +86,9 @@ impl QueryServer {
             return Err(OperationError::MG0010DowngradeNotAllowed);
         }
 
+        // Kubidm: a deleted domain info also reads as level 0, and is not a new database.
+        write_txn.kubidm_check_required_builtins()?;
+
         if db_domain_version == DOMAIN_LEVEL_0 {
             // This is here to catch when we increase domain levels but didn't create the migration
             // hooks. If this fails it probably means you need to add another migration hook
@@ -275,6 +278,11 @@ impl QueryServer {
         // have earlier ones. Only tests bootstrap below the target domain level, whose
         // schema and built-ins the extension levels rely on.
         if write_txn.get_domain_version() == DOMAIN_TGT_LEVEL {
+            // The domain migrations create a missing `idm_high_privilege` again, without the
+            // members that the extension levels added.
+            if db_domain_version < domain_target_level {
+                write_txn.kubidm_restore_extension_entries(db_extension_level)?;
+            }
             write_txn.kubidm_apply_extension_migrations(db_extension_level)?;
             // Built-in access rules that a patch release changed: no level changes there,
             // so nothing above rewrites them.
@@ -328,7 +336,7 @@ impl QueryServer {
                 "Some access control profiles, including built-in ones, are invalid and were skipped, they grant nothing until they are fixed or disabled"
             );
             // Kubidm: a re-migration repairs built-ins (see `kubidm_migrate_builtin_acp_batch`
-            // and `kubidm_remigrate_extension_access_controls`). Start up doesn't replace it:
+            // and `kubidm_remigrate_extension_builtins`). Start up doesn't replace it:
             // release builds only migrate when the domain level changes (apart from the few
             // profiles in `KUBIDM_CHANGED_BUILTIN_ACPS`), and pre-release
             // builds re-run the domain migration of the current level on every start, which
@@ -370,18 +378,36 @@ pub(super) fn kubidm_extension_access_control_profiles(
     profiles
 }
 
+/// Kubidm: the other built-in entries that only the extension levels up to `level` install.
+pub(super) fn kubidm_extension_entries(
+    level: KubidmExtensionLevel,
+) -> Result<Vec<EntryInitNew>, OperationError> {
+    let mut entries = Vec::new();
+    if level >= KUBIDM_EXTENSION_LEVEL_3 {
+        entries.extend(migration_data::dl14::kubidm_scim_provisioning_entries()?);
+    }
+    if level >= KUBIDM_EXTENSION_LEVEL_5 {
+        entries.extend(migration_data::dl14::kubidm_extension_level_5_entries()?);
+    }
+    if level >= KUBIDM_EXTENSION_LEVEL_6 {
+        entries.extend(migration_data::dl14::kubidm_extension_level_6_entries()?);
+    }
+    Ok(entries)
+}
+
 impl QueryServerWriteTransaction<'_> {
     /// Kubidm: the extension level stored in the database, [KUBIDM_EXTENSION_LEVEL_0] if
-    /// the marker entry does not exist.
+    /// the marker entry does not exist, or is a tombstone. One in the recycle bin still has
+    /// the level.
     pub(crate) fn kubidm_extension_level(
         &mut self,
     ) -> Result<KubidmExtensionLevel, OperationError> {
-        match self.internal_search_uuid(UUID_KUBIDM_EXTENSION_INFO) {
+        match self.internal_search_all_uuid(UUID_KUBIDM_EXTENSION_INFO) {
             Ok(entry) => match entry.get_ava_single_uint32(Attribute::KubidmExtensionLevel) {
                 Some(level) => Ok(level),
                 None => {
-                    // Schema requires the level, so this can only be damage. Re-running
-                    // every (idempotent) level is the safe repair.
+                    // Schema requires the level, so this is damage or a tombstone.
+                    // Re-running every (idempotent) level is the safe repair.
                     warn!("Kubidm extension marker has no level, treating it as level 0");
                     Ok(KUBIDM_EXTENSION_LEVEL_0)
                 }
@@ -445,14 +471,26 @@ impl QueryServerWriteTransaction<'_> {
         self.reload()
     }
 
-    /// Record `level` in the extension marker entry, creating it if needed.
+    /// Record `level` in the extension marker entry, creating it if needed. A tombstone can't
+    /// record it: every start up then runs all levels, until the tombstone is purged.
     fn kubidm_set_extension_level(
         &mut self,
         level: KubidmExtensionLevel,
     ) -> Result<(), OperationError> {
-        if self.internal_exists_uuid(UUID_KUBIDM_EXTENSION_INFO)? {
-            self.internal_modify_uuid(
-                UUID_KUBIDM_EXTENSION_INFO,
+        if let Some(marker) = self.kubidm_stored_builtin(UUID_KUBIDM_EXTENSION_INFO)? {
+            if marker.mask_tombstone().is_none() {
+                warn!(
+                    level,
+                    "The Kubidm extension marker was deleted, not recording the level until its tombstone is purged"
+                );
+                return Ok(());
+            }
+            // Also in the recycle bin.
+            self.internal_modify(
+                &filter_all!(f_eq(
+                    Attribute::Uuid,
+                    PartialValue::Uuid(UUID_KUBIDM_EXTENSION_INFO)
+                )),
                 &ModifyList::new_purge_and_set(
                     Attribute::KubidmExtensionLevel,
                     Value::new_uint32(level),
@@ -586,18 +624,44 @@ impl QueryServerWriteTransaction<'_> {
         self.reload()
     }
 
-    /// Kubidm: rewrite the built-in access control profiles that only extension levels
-    /// install. The domain migrations don't have them, so without this `kubidmd domain
-    /// remigrate` could not repair one, and would be refused for as long as one is
-    /// invalid.
-    pub(crate) fn kubidm_remigrate_extension_access_controls(
+    /// Kubidm: after a domain migration, create the entries of the extension levels up to
+    /// `level` that are gone, and add the privileged groups of these levels to
+    /// `idm_high_privilege`, as the domain migrations do with its other members. Entries
+    /// that exist are not changed.
+    fn kubidm_restore_extension_entries(
         &mut self,
+        level: KubidmExtensionLevel,
     ) -> Result<(), OperationError> {
+        let mut entries = Vec::new();
+        for entry in kubidm_extension_entries(level)? {
+            // Without a class, it only adds members.
+            let is_wanted = match entry.get_uuid() {
+                Some(uuid) if entry.attribute_pres(Attribute::Class) => {
+                    self.kubidm_stored_builtin(uuid)?.is_none()
+                }
+                _ => true,
+            };
+            if is_wanted {
+                entries.push(entry);
+            }
+        }
+        self.internal_migrate_or_create_batch(
+            "built-in entries of the Kubidm extension levels",
+            entries,
+        )
+    }
+
+    /// Kubidm: restore the entries that only extension levels install, and rewrite their
+    /// built-in access control profiles. The domain migrations don't have them, so without
+    /// this `kubidmd domain remigrate` could not repair one, and would be refused for as long
+    /// as a profile is invalid.
+    pub(crate) fn kubidm_remigrate_extension_builtins(&mut self) -> Result<(), OperationError> {
         // They rely on the schema of the target level.
         if self.get_domain_version() != DOMAIN_TGT_LEVEL {
             return Ok(());
         }
         let level = self.kubidm_extension_level()?;
+        self.kubidm_restore_extension_entries(level)?;
         self.kubidm_migrate_builtin_acp_batch(
             "built-in access controls of the Kubidm extension levels",
             kubidm_extension_access_control_profiles(level),
@@ -694,8 +758,12 @@ impl QueryServerWriteTransaction<'_> {
         msg: &str,
         entries: Vec<EntryInitNew>,
     ) -> Result<(), OperationError> {
-        let r: Result<(), _> = entries.into_iter().try_for_each(|mut entry| {
+        let r: Result<(), OperationError> = entries.into_iter().try_for_each(|mut entry| {
             migration_data::dl14::kubidm_patch_builtin_acp(&mut entry);
+            // Before anything of the stored profile is removed.
+            if !self.kubidm_prepare_builtin(&mut entry)? {
+                return Ok(());
+            }
             self.kubidm_purge_unsupported_builtin_acp_values(&entry)
                 .and_then(|()| self.internal_migrate_or_create(entry))
         });
@@ -915,6 +983,11 @@ impl QueryServerWriteTransaction<'_> {
     ) -> Result<(), OperationError> {
         debug!("operating on {:?}", e.get_display_id());
         trace!(?e, ?attrs);
+
+        // Kubidm: a deleted built-in entry must not stop the migration.
+        if !self.kubidm_prepare_builtin(&mut e)? {
+            return Ok(());
+        }
 
         let Some(filt) = e.filter_from_attrs(&[Attribute::Uuid]) else {
             return Err(OperationError::FilterGeneration);

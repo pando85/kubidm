@@ -118,6 +118,7 @@
   - [Authentication flow](developers/designs/authentication_flow.md)
   - [Changing Built-in Access Rules in a Patch Release](developers/designs/builtin_access_rule_repair.md)
   - [Cryptography Key Domains (2024)](developers/designs/cryptography_key_domains.md)
+  - [Deleted Built-in Entries](developers/designs/missing_builtin_entries.md)
   - [Domain Join - Machine Accounts](developers/designs/domain_join_machine_accounts.md)
   - [Elevated Priv Mode](developers/designs/elevated_priv_mode.md)
   - [Just-in-Time Access (2026)](developers/designs/just_in_time_access.md)
