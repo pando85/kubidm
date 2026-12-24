@@ -21,14 +21,25 @@ concurrency:
 jobs:
   rust_build:
     runs-on: ubuntu-latest
+    # rust_build is a required check: never give this job `needs` or `if`, or it could be
+    # skipped, which counts as passed. The steps are skipped for a docs-only pull request.
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Look for a docs-only change
+        id: changes
+        continue-on-error: true
+        run: python3 scripts/ci-docs-only.py
       - name: Install Rust
+        if: steps.changes.outputs.docs_only != 'true'
         uses: dtolnay/rust-toolchain@stable
       - name: Setup sccache
+        if: steps.changes.outputs.docs_only != 'true'
         uses: mozilla-actions/sccache-action@v0.0.11
         continue-on-error: true
       - name: Fallback if sccache unavailable
+        if: steps.changes.outputs.docs_only != 'true'
         run: |
           sccache_available=true
           if ! command -v sccache &>/dev/null; then
@@ -46,6 +57,7 @@ jobs:
             echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
           fi
       - name: Install dependencies
+        if: steps.changes.outputs.docs_only != 'true'
         run: |
           sudo apt-get update && \
           sudo apt-get install -y \
@@ -55,8 +67,10 @@ jobs:
             libsystemd-dev
 
       - name: "Build the workspace"
+        if: steps.changes.outputs.docs_only != 'true'
         run: cargo build --locked --workspace
       - name: "Check disk space and size of target, then clean it"
+        if: steps.changes.outputs.docs_only != 'true'
         run: |
           df -h
           echo "Checking base dir"
@@ -66,6 +80,7 @@ jobs:
           rm -rf target/*
 
       - name: "Start Silo (S3-compatible storage) for the backup tests"
+        if: steps.changes.outputs.docs_only != 'true'
         env:
           MINIO_ROOT_USER: kubidm-test
           MINIO_ROOT_PASSWORD: kubidm-test-secret
@@ -86,6 +101,7 @@ jobs:
           docker logs silo
           exit 1
       - name: "Start a second Silo for the cross-region replication tests"
+        if: steps.changes.outputs.docs_only != 'true'
         env:
           # Another endpoint with other credentials, as a replication region in another
           # provider or account would be.
@@ -107,6 +123,7 @@ jobs:
           docker logs silo-region
           exit 1
       - name: "Start OpenFGA for the SCIM to OpenFGA adapter tests"
+        if: steps.changes.outputs.docs_only != 'true'
         env:
           # The multi-arch index of the tag, pinned by digest.
           OPENFGA_IMAGE: openfga/openfga:v1.23.1@sha256:f13741663ffebe9ad606fe9f6ed8b38120f55555cf91cdc6e7f322f642517f54
@@ -124,6 +141,7 @@ jobs:
           docker logs openfga
           exit 1
       - name: "Run cargo test"
+        if: steps.changes.outputs.docs_only != 'true'
         env:
           # The S3 backup tests fail instead of skipping when the endpoint is missing.
           KUBIDM_TEST_S3_REQUIRED: "1"
@@ -139,8 +157,15 @@ jobs:
           KUBIDM_TEST_OPENFGA_URL: http://127.0.0.1:8089
         run: cargo test
       - name: "Check disk space at the end"
+        if: steps.changes.outputs.docs_only != 'true'
         run: du -shc *
+
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   rust_build_next:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     continue-on-error: true
     strategy:
@@ -202,6 +227,8 @@ jobs:
         run: du -shc *
 
   run_release:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     env:
       MALLOC_CONF: "thp:always,metadata_thp:always"
