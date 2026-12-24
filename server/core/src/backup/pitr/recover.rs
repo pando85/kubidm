@@ -761,6 +761,8 @@ struct ReplaySet {
     latest: BTreeMap<Uuid, WalEntryRecord>,
     /// The records in the replay range, before the reduction.
     total: usize,
+    /// The records of the segments read that are outside the replay range.
+    skipped: usize,
     /// The CID timestamp of the last of them.
     last_ts: Option<Duration>,
 }
@@ -801,6 +803,18 @@ impl ReplaySet {
             },
             (_, operation) => WalEntryRecord { operation, ..newer },
         }
+    }
+
+    /// The `Records` and `Entries` lines of the recovery plan.
+    fn summary(&self) -> String {
+        format!(
+            "  Records:      {} to replay, {} skipped (in the base backup already, after the \
+             target, or abandoned)\n  \
+             Entries:      {} to write or remove (the last state those records give each one)",
+            self.total,
+            self.skipped,
+            self.latest.len()
+        )
     }
 
     /// The records to apply, in CID order.
@@ -855,6 +869,8 @@ async fn load_records(
         for record in file.entries {
             if is_replayed(&opened.manifest, plan, &record) {
                 records.add(record)?;
+            } else {
+                records.skipped += 1;
             }
         }
     }
@@ -936,7 +952,12 @@ fn refuse_mixed_keys(plan: &RecoveryPlan, base_key: Option<&str>) -> Result<(), 
     )))
 }
 
-fn print_plan(opened: &OpenedArchive, plan: &RecoveryPlan, records: usize, recovered_ts: Duration) {
+fn print_plan(
+    opened: &OpenedArchive,
+    plan: &RecoveryPlan,
+    replay: &ReplaySet,
+    recovered_ts: Duration,
+) {
     eprintln!("Recovery plan:");
     eprintln!("  Archive:      {}", opened.settings.location);
     eprintln!("  Target:       {}", format_ts_rfc3339(plan.target.ts));
@@ -979,7 +1000,7 @@ fn print_plan(opened: &OpenedArchive, plan: &RecoveryPlan, records: usize, recov
             );
         }
     }
-    eprintln!("  Records:      {records} to replay");
+    eprintln!("{}", replay.summary());
     eprintln!("  Result:       {}", format_ts_rfc3339(recovered_ts));
     eprintln!(
         "  Result CID:   {} (for --target-cid)",
@@ -1051,7 +1072,7 @@ pub async fn pitr_recover_server_core(
     let record_count = replay.total;
     let recovered_ts = replay.last_ts.unwrap_or(plan.base.watermark_ts);
     let recovered_cid = target_cid(&opened.manifest, recovered_ts);
-    print_plan(&opened, &plan, record_count, recovered_ts);
+    print_plan(&opened, &plan, &replay, recovered_ts);
 
     if dry_run {
         eprintln!("Dry run: no changes were made.");
@@ -1077,9 +1098,11 @@ pub async fn pitr_recover_server_core(
         refuse_mixed_keys(&plan, base_key_identifier(base.path()).await?.as_deref())?;
     }
 
+    let entry_count = replay.latest.len();
     info!(
-        "Restoring base backup {} and replaying {} WAL records into {db_path}",
-        plan.base.key, record_count
+        "Restoring base backup {} and replaying {record_count} WAL records of {entry_count} \
+         entries into {db_path}",
+        plan.base.key
     );
     let committed = crate::backup::restore::restore_and_replay_commit(
         config,
@@ -1103,7 +1126,7 @@ pub async fn pitr_recover_server_core(
             created = report.created,
             modified = report.modified,
             deleted = report.deleted,
-            "WAL records replayed"
+            "Entries written or removed from the WAL records"
         );
     }
 
@@ -1142,9 +1165,10 @@ pub async fn pitr_recover_server_core(
     note_database_replaced_in_wal(config, archive).await;
 
     eprintln!(
-        "Recovered {db_path} to {} ({} records replayed on {})",
+        "Recovered {db_path} to {} ({} records of {} entries replayed on {})",
         format_ts_rfc3339(recovered_ts),
         record_count,
+        entry_count,
         plan.base.key
     );
 
@@ -1861,6 +1885,16 @@ mod tests {
             replay.add(added).unwrap();
         }
         assert_eq!(replay.total, 6);
+        replay.skipped = 2;
+        let summary = replay.summary();
+        assert!(
+            summary.contains("Records:      6 to replay, 2 skipped"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains(&format!("Entries:      {} to write", replay.latest.len())),
+            "{summary}"
+        );
         assert_eq!(replay.last_ts, Some(Duration::from_secs(60)));
         let records = replay.into_records();
         let states: Vec<(Uuid, u64, WalOperationRecord)> = records
