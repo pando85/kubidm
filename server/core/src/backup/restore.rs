@@ -5,6 +5,10 @@
 //! on a dedicated thread (`on_database_thread`), never on the async runtime of the
 //! command, so that the runtime stays free for the S3 transfers and the timers that run
 //! next to it.
+//!
+//! A database whose content this version can not load, as after going back from a newer
+//! version, is not restored into: the backup goes into a new file that takes its place, see
+//! `replace.rs`.
 
 use std::future::Future;
 use std::io::Read;
@@ -21,8 +25,11 @@ use kubidmd_lib::{
     schema::Schema,
 };
 
+use super::replace::{has_unloadable_content, warn_about_unfinished, Replacement};
 use super::{open_backup_file_for_restore, BackupOpenError};
-use crate::{config::Configuration, reindex_inner, setup_backend, utils::touch_file};
+use crate::{
+    config::Configuration, open_schema_and_backend, reindex_inner, setup_backend, utils::touch_file,
+};
 
 /// Name of the thread offline database work runs on.
 const DATABASE_THREAD_NAME: &str = "kubidm-offline-db";
@@ -124,15 +131,26 @@ pub(crate) struct RestoreOutcome {
     pub watermark: Duration,
     /// The server uuid the restored database carries.
     pub server_uuid: Uuid,
+    /// When the restored content was committed: the history it abandons ends here. What the
+    /// command commits after that, as the reindex does, already belongs to the new history.
+    pub committed_at: Duration,
     /// The WAL records applied on top of it, if any were given.
     pub apply: Option<WalApplyReport>,
 }
 
-/// A database [`restore_and_replay_commit`] restored and committed, not reindexed yet.
+/// A database [`restore_and_replay_commit`] restored and committed.
 pub(crate) struct CommittedRestore {
     pub outcome: RestoreOutcome,
-    be: Backend,
-    schema: Schema,
+    /// What the reindex needs. None when the database was reindexed already, before it took
+    /// the place of one that could not be loaded.
+    unindexed: Option<(Backend, Schema)>,
+}
+
+/// A backup restored into a new file, that is not in the place of the database yet.
+struct RestoredBeside {
+    /// The configuration, with the new file as its database.
+    config: Configuration,
+    replacement: Replacement,
 }
 
 impl CommittedRestore {
@@ -142,11 +160,10 @@ impl CommittedRestore {
         self,
         config: &Configuration,
     ) -> Result<RestoreOutcome, OperationError> {
-        let Self {
-            outcome,
-            be,
-            schema,
-        } = self;
+        let Self { outcome, unindexed } = self;
+        let Some((be, schema)) = unindexed else {
+            return Ok(outcome);
+        };
         let config = config.clone();
         on_database_thread(move || async move { reindex_inner(be, schema, &config).await })
             .await
@@ -187,6 +204,10 @@ impl From<RestoreError> for OperationError {
 /// whether the database was changed, and reindexes it with [`CommittedRestore::reindex`].
 /// A failure leaves the database as it was. With encryption enabled, a plain backup is
 /// refused unless `allow_unencrypted` is set, see [`open_backup_file_for_restore`].
+///
+/// A database whose content this version can not load is replaced by a new file, restored and
+/// reindexed before it takes its place. The replaced one is kept next to it, see
+/// [`super::replace`].
 pub(crate) async fn restore_and_replay_commit(
     config: &Configuration,
     src_path: &Path,
@@ -223,20 +244,59 @@ pub(crate) async fn restore_and_replay_commit(
     let config = config.clone();
     let reader = opened.reader;
     let compression = opened.compression;
-    on_database_thread(move || async move {
+    let (committed, beside) = on_database_thread(move || async move {
         restore_and_replay_blocking(&config, reader, compression, records)
     })
-    .await
-    .map_err(RestoreError::Operation)
+    .await?;
+    match beside {
+        None => Ok(committed),
+        Some(beside) => put_in_place(committed, beside).await.map_err(|err| {
+            error!(?err, "The restore failed; the database was not changed");
+            RestoreError::Operation(err)
+        }),
+    }
 }
 
-/// The database part of [`restore_and_replay_commit`], on the database thread.
+/// Reindex the database restored into a new file, then put it in the place of the one that
+/// could not be loaded. The reindex comes first here, so that everything that takes disk
+/// space, or can fail for another reason, is done while the old database is still in place.
+async fn put_in_place(
+    committed: CommittedRestore,
+    beside: RestoredBeside,
+) -> Result<CommittedRestore, OperationError> {
+    let CommittedRestore { outcome, unindexed } = committed;
+    let RestoredBeside {
+        config,
+        replacement,
+    } = beside;
+    if let Some((be, schema)) = unindexed {
+        // The backend is closed when this is done, as the replacement needs it to be.
+        on_database_thread(move || async move { reindex_inner(be, schema, &config).await }).await?;
+    }
+    let replaced =
+        on_database_thread(move || async move { replacement.finish(duration_from_epoch_now()) })
+            .await?;
+    eprintln!(
+        "The database {} was replaced by the restored one. The old database is kept as {}: \
+         delete it once you no longer need it.",
+        replaced.db_path.display(),
+        replaced.kept.display()
+    );
+    Ok(CommittedRestore {
+        outcome,
+        unindexed: None,
+    })
+}
+
+/// The database part of [`restore_and_replay_commit`], on the database thread: up to the
+/// commit into the database of `config` or, when this version can not load its content, into
+/// a new file next to it.
 fn restore_and_replay_blocking(
     config: &Configuration,
     reader: Box<dyn Read + Send>,
     compression: BackupCompression,
     records: Vec<WalEntryRecord>,
-) -> Result<CommittedRestore, OperationError> {
+) -> Result<(CommittedRestore, Option<RestoredBeside>), OperationError> {
     // If it's an in memory database, we don't need to touch anything. A database file
     // that can not be written fails the restore; it never ends the process, since the
     // scheduled verification restores inside a running server.
@@ -245,14 +305,66 @@ fn restore_and_replay_blocking(
     }
 
     // First, we provide the in-memory schema so that core attrs are indexed correctly.
-    let schema = Schema::new().inspect_err(|err| {
-        error!(?err, "Failed to setup in memory schema");
-    })?;
+    let err = match open_schema_and_backend(config) {
+        Ok((schema, be)) => {
+            if let Some(db_path) = config.db_path.as_ref() {
+                warn_about_unfinished(db_path);
+            }
+            return restore_and_replay_into(be, schema, reader, compression, records)
+                .map(|committed| (committed, None));
+        }
+        Err(err) => err,
+    };
 
-    let be = setup_backend(config, &schema).inspect_err(|err| {
-        error!(?err, "Failed to setup backend");
-    })?;
+    // The backup was not read yet, and the database is closed again.
+    let db_path = match config.db_path.as_ref() {
+        Some(db_path) if has_unloadable_content(&err) => db_path,
+        _ => return Err(err),
+    };
+    warn!(
+        ?err,
+        "This version can not load the content of the database {}, as when a newer version \
+         wrote it. The backup is restored into a new file next to it, which takes its place \
+         when it is complete; the old database is kept",
+        db_path.display()
+    );
+    restore_and_replay_beside(config, db_path, reader, compression, records)
+        .map(|(committed, beside)| (committed, Some(beside)))
+        .inspect_err(|err| {
+            error!(?err, "The restore failed; the database was not changed");
+        })
+}
 
+/// Restore into a new file next to the database at `db_path`.
+fn restore_and_replay_beside(
+    config: &Configuration,
+    db_path: &Path,
+    reader: Box<dyn Read + Send>,
+    compression: BackupCompression,
+    records: Vec<WalEntryRecord>,
+) -> Result<(CommittedRestore, RestoredBeside), OperationError> {
+    let replacement = Replacement::begin(db_path)?;
+    let mut config = config.clone();
+    config.db_path = Some(replacement.new_path().to_path_buf());
+    let (schema, be) = open_schema_and_backend(&config)?;
+    let committed = restore_and_replay_into(be, schema, reader, compression, records)?;
+    Ok((
+        committed,
+        RestoredBeside {
+            config,
+            replacement,
+        },
+    ))
+}
+
+/// Restore the backup that `reader` holds into `be`, apply `records`, and commit.
+fn restore_and_replay_into(
+    be: Backend,
+    schema: Schema,
+    reader: Box<dyn Read + Send>,
+    compression: BackupCompression,
+    records: Vec<WalEntryRecord>,
+) -> Result<CommittedRestore, OperationError> {
     let mut be_wr_txn = be.write().inspect_err(|err| {
         error!(
             ?err,
@@ -282,15 +394,16 @@ fn restore_and_replay_blocking(
     be_wr_txn.commit().inspect_err(|err| {
         error!(?err, "Failed to commit the restored database");
     })?;
+    let committed_at = duration_from_epoch_now();
     info!("Database loaded successfully");
 
     Ok(CommittedRestore {
         outcome: RestoreOutcome {
             watermark,
             server_uuid,
+            committed_at,
             apply,
         },
-        be,
-        schema,
+        unindexed: Some((be, schema)),
     })
 }

@@ -41,8 +41,9 @@ use uuid::Uuid;
 
 use super::backup_common::{
     assert_directory_state_restored, assert_runtime_stays_free, backup_via_production_path, boxed,
-    config_with_db, delete_prefix, ensure_bucket, full_key, object_keys, populate, run, s3_object,
-    sdk_client, test_s3_config, test_s3_region, BACKUP_ENGINEERS_GROUP,
+    config_with_db, copy_as_unloadable, delete_prefix, ensure_bucket, files_beside, full_key,
+    object_keys, populate, run, s3_object, sdk_client, stored_entries, test_s3_config,
+    test_s3_region, Unloadable, BACKUP_ENGINEERS_GROUP,
 };
 
 /// Created after the base backup and before the recovery target.
@@ -1826,6 +1827,66 @@ fn test_pitr_restore_abandons_the_history_after_the_backup() {
             None,
         ))
         .await;
+    });
+}
+
+/// `restore` and `recover` replace a database that this version can not load, as after going
+/// back from a newer one. The archive gets the same record as for any other restore, and the
+/// old database is kept.
+#[test]
+fn test_pitr_restore_and_recover_replace_a_database_they_can_not_load() {
+    run(async {
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let backup_dir = workdir.path().join("backups");
+        let wal_dir = workdir.path().join("wal");
+        let source_db = workdir.path().join("source.db");
+        let config = pitr_config(&source_db, &backup_dir, &wal_dir, None);
+
+        let env = setup_async_test(config).await;
+        populate(&env).await;
+        let base = backup_via_production_path(
+            &env,
+            &backup_dir,
+            BackupCompression::Gzip,
+            &Default::default(),
+        )
+        .await;
+        boxed(|| write_abandoned_history(env)).await;
+
+        let newer_db = workdir.path().join("newer.db");
+        copy_as_unloadable(&source_db, &newer_db, Unloadable::UnknownValueKind);
+        let newer = stored_entries(&newer_db);
+        let config = pitr_config(&newer_db, &backup_dir, &wal_dir, None);
+        let status = boxed(|| restore_server_core(&config, &base, false))
+            .await
+            .expect("Restore failed");
+        assert_eq!(status, RestoreStatus::Complete);
+        let breaks = read_manifest(&wal_dir.join(PITR_MANIFEST_KEY)).timeline_breaks;
+        assert_eq!(breaks.len(), 1, "{breaks:?}");
+        let kept = files_beside(&newer_db, ".replaced-");
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(stored_entries(&kept[0]) == newer);
+
+        // The restore ends the abandoned history when it commits the content, before its
+        // reindex. So a backup taken before the first server start is a recovery base.
+        let key = format!("backup-{}.json.gz", now_rfc3339());
+        assert!(backup_server_core(&config, Some(&backup_dir.join(&key)), None, None).await);
+        boxed(|| write_new_history_after_restore(config)).await;
+        let manifest = read_manifest(&wal_dir.join(PITR_MANIFEST_KEY));
+        let base = manifest
+            .base_backups
+            .iter()
+            .find(|base| base.key == key)
+            .expect("The backup taken after the restore is not a base");
+        assert!(!manifest.is_abandoned(base.watermark_ts), "{base:?}");
+
+        let latest_db = workdir.path().join("latest.db");
+        copy_as_unloadable(&source_db, &latest_db, Unloadable::UnknownValueKind);
+        let config = pitr_config(&latest_db, &backup_dir, &wal_dir, None);
+        boxed(|| assert_latest_skips_abandoned_history(config)).await;
+        let kept = files_beside(&latest_db, ".replaced-");
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(stored_entries(&kept[0]) == newer);
     });
 }
 

@@ -58,6 +58,7 @@ use kubidmd_testkit::{
     NOT_ADMIN_TEST_USERNAME, TEST_INTEGRATION_RS_DISPLAY, TEST_INTEGRATION_RS_ID,
     TEST_INTEGRATION_RS_REDIRECT_URL, TEST_INTEGRATION_RS_URL,
 };
+use serde_json::{json, Value};
 use url::Url;
 use uuid::Uuid;
 
@@ -311,6 +312,100 @@ pub async fn assert_directory_state_restored(rsclient: &KubidmClient) {
             "Dynamic group idm_all_persons is missing {name}"
         );
     }
+}
+
+// === Databases of another version ===
+
+/// What the server can not load in a database made by [`copy_as_unloadable`].
+#[derive(Debug, Clone, Copy)]
+pub enum Unloadable {
+    /// A value of a kind this version does not know, as a newer one stores it.
+    UnknownValueKind,
+    /// An entry that parses, but whose description is a phone number.
+    InvalidEntry,
+}
+
+/// Change one of `entries`, as they are stored, into one the server can not load.
+pub fn make_unloadable(entries: &mut [Value], unloadable: Unloadable) {
+    let attrs = entries
+        .iter_mut()
+        .find_map(|entry| {
+            entry
+                .pointer_mut("/ent/V3/attrs")
+                .and_then(Value::as_object_mut)
+        })
+        .expect("No live entry");
+    let (attr, value) = match unloadable {
+        Unloadable::UnknownValueKind => ("newer_attribute", json!({ "NEWER_KIND": ["value"] })),
+        Unloadable::InvalidEntry => (
+            "description",
+            json!({ "PN": ["+1234567890", ["+1234567890"]] }),
+        ),
+    };
+    attrs.insert(attr.to_string(), value);
+}
+
+/// Copy the database `source` to the new file `dest`, with one entry this version can not
+/// load. It stands for a database that a newer version wrote.
+pub fn copy_as_unloadable(source: &Path, dest: &Path, unloadable: Unloadable) {
+    let conn = rusqlite::Connection::open(source).expect("Failed to open the database");
+    conn.execute(
+        "VACUUM INTO ?1",
+        [dest.to_str().expect("The path is not UTF-8")],
+    )
+    .expect("Failed to copy the database");
+    let conn = rusqlite::Connection::open(dest).expect("Failed to open the copy");
+    let (ids, mut entries): (Vec<i64>, Vec<Value>) = stored_entries(dest)
+        .into_iter()
+        .map(|(id, data)| {
+            let entry: Value = serde_json::from_slice(&data).expect("An entry is JSON");
+            (id, entry)
+        })
+        .unzip();
+    make_unloadable(&mut entries, unloadable);
+    conn.execute_batch("BEGIN")
+        .expect("Failed to begin the transaction");
+    for (id, entry) in ids.iter().zip(&entries) {
+        conn.execute(
+            "UPDATE id2entry SET data = ?2 WHERE id = ?1",
+            rusqlite::params![id, serde_json::to_vec(entry).expect("Failed to encode")],
+        )
+        .expect("Failed to store the entry");
+    }
+    conn.execute_batch("COMMIT")
+        .expect("Failed to commit the transaction");
+}
+
+/// The entries of the database at `db_path`, as they are stored.
+pub fn stored_entries(db_path: &Path) -> Vec<(i64, Vec<u8>)> {
+    let conn = rusqlite::Connection::open(db_path).expect("Failed to open the database");
+    let mut stmt = conn
+        .prepare("SELECT id, data FROM id2entry ORDER BY id")
+        .expect("Failed to read the entries");
+    let rows = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .expect("Failed to read the entries");
+    rows.map(|row| row.expect("Failed to read an entry"))
+        .collect()
+}
+
+/// The files next to the database at `db_path` whose name is its name and then `suffix`,
+/// whatever follows, sorted.
+pub fn files_beside(db_path: &Path, suffix: &str) -> Vec<PathBuf> {
+    let db_name = db_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("The database has no name");
+    let start = format!("{db_name}{suffix}");
+    let mut files: Vec<PathBuf> =
+        std::fs::read_dir(db_path.parent().expect("The database has no directory"))
+            .expect("Failed to read the directory of the database")
+            .map(|entry| entry.expect("Failed to read the directory of the database"))
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&start))
+            .map(|entry| entry.path())
+            .collect();
+    files.sort();
+    files
 }
 
 // === S3 ===

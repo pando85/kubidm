@@ -1240,6 +1240,14 @@ docker run --rm -i -t -v kubidmd:/data -v kubidmd_backups:/backup \
 docker start <container name>
 ```
 
+A restore replaces the content of the database. If this version can't load the database at all, because a newer version
+stored something in it that this one doesn't know, or because an entry is broken, `restore`, `restore-s3` and `recover`
+restore into a new file instead. It takes the place of the database once it is complete, with the same owner and mode.
+The old database is kept next to it as `<database>.replaced-<time>`, and the command prints that name. This needs free
+space for a second database and a file system with hard links, see
+[Roll back](runbooks/upgrade_kubidm.md#restore-over-the-database). A database that is locked, in use, not readable or
+damaged as a file is never replaced: the restore fails and changes nothing.
+
 ### Restoring from S3
 
 `kubidmd database restore-s3` downloads a backup from the bucket configured in `[online_backup.s3]`, verifies its
@@ -1269,8 +1277,12 @@ individual files in the volume!
 ```bash
 docker stop <container name>
 # Backup your docker's volume folder
-# cp -a /path/to/my/volume /path/to/my/backup-volume
+# mkdir /path/to/my/backup-volume && cp -a /path/to/my/volume/. /path/to/my/backup-volume/
 docker start <container name>
 ```
 
-Restoration is the reverse process where you copy the entire folder back into place.
+The `/.` at the end copies the content also when the path is a symbolic link. Without it, `cp -a` copies only the link.
+The packages have such a link: `/var/lib/kubidmd` leads to `/var/lib/private/kubidmd`.
+
+Restoration is the reverse process where you copy the entire folder back into place. Empty the volume first, or move its
+content away. A `-wal` file of the current database that stays there would be written into the old one.

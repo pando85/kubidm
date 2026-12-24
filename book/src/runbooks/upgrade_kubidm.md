@@ -77,33 +77,151 @@ Going back means running the old version on the backup taken before the upgrade.
 
 The old version refuses a database that the new one has raised. It may not even be able to read it: the new version can
 store data that the old one doesn't know, such as a credential reset link made after the upgrade from 1.13.0-rc.2. Then
-it does not start, and `kubidmd database restore` over that file fails too. The log shows `unknown variant` and
-`SerdeJsonError`, not a word about a newer release. So don't restore over it: **move the database file aside**, and
-restore into a new one. This works in every case.
+it does not start, and the log shows `unknown variant` and `SerdeJsonError`, not a word about a newer release.
+
+The restore runs with the version you go back **to**, so that version decides which steps you need:
+
+| You go back to                          | Steps                                                               |
+| --------------------------------------- | ------------------------------------------------------------------- |
+| 1.13.0 or later                         | [Restore over the database](#restore-over-the-database)             |
+| 1.13.0-rc.1, 1.13.0-rc.2 or 1.13.0-rc.3 | [Move the database aside by hand](#move-the-database-aside-by-hand) |
 
 The database file is `db_path` of `server.toml`, or `KUBIDM_DB_PATH`. In containers it is usually `/data/kubidm.db`, and
-`/data/kanidm.db` after a migration from Kanidm: use that name instead in the commands below. Move the `-wal`, `-shm`
-and `-journal` files beside it along, where they exist. Leave everything else, also the WAL archive directory, where it
-is. Keep the moved files until the old version works.
+`/data/kanidm.db` after a migration from Kanidm.
 
-### Package install
+### Restore over the database
+
+Stop the server, and restore the backup with the old version. No file has to be moved.
 
 ```bash
+# Package install
 systemctl stop kubidmd
-cd /var/lib/private/kubidmd   # the directory of db_path
-mkdir upgraded
-for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
-    [ ! -e "$file" ] || mv "$file" upgraded/
-done
 # Install the old package, then:
 kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz
-chown --reference=upgraded/kubidm.db kubidm.db*   # the restore ran as root, the server does not
+systemctl start kubidmd
+```
+
+```bash
+# Docker. If you run the server with --user, pass it here too.
+docker stop <container name>
+docker run --rm -v kubidmd:/data ghcr.io/pando85/kubidmd:<old version> \
+    /sbin/kubidmd database restore /data/pre-upgrade.json.gz
+# Then create the container again from the old image, with your usual arguments.
+```
+
+With the Helm chart, follow [Kubernetes](#kubernetes-helm-chart) below and leave the whole `initContainers` part out.
+
+If the old version can load the database, the backup replaces its content, as in every restore. If it can't, it restores
+into a new file next to it, `<database>.restoring`, and puts that in the place of the database when it is complete. It
+keeps the old one, and the end of the output says where:
+
+```text
+The database /data/kubidm.db was replaced by the restored one. The old database is kept as /data/kubidm.db.replaced-20260115T103000Z: delete it once you no longer need it.
+```
+
+- The new file has the owner and the mode of the old one.
+- When the restore fails, the old database is still in place and unchanged. When it is killed, there is always a
+  complete database under the old name. Run the restore again. If you go forward instead, delete what the killed restore
+  left: `<database>.restoring` and the files whose names start like it. They hold credentials. The server and the next
+  restore only log a warning about them.
+- It needs a file system with hard links, and a database file that isn't mounted alone, as with
+  `-v /srv/kubidm.db:/data/kubidm.db`. Otherwise it stops at the start and changes nothing: then
+  [move the database aside by hand](#move-the-database-aside-by-hand). For a file that is mounted alone, do that on the
+  host and mount an empty file, or better the whole directory.
+- It needs free space next to the database: about twice the size of the restored one while it runs. If the volume is too
+  full, the log shows `database or disk is full` and nothing changes. Make room, or copy the database file to another
+  disk and [move it aside by hand](#move-the-database-aside-by-hand).
+- `Unable to take the database ... out of use` means that another program, such as `sqlite3`, has it open. Stop it
+  first.
+- Kubidm never deletes the kept file. It holds every credential, like the database itself.
+
+`restore-s3` and `recover` do the same.
+
+#### Go forward again
+
+To use the kept database with the new version again, **first move the restored one aside, with its `-wal`, `-shm` and
+`-journal` files**. Never rename the kept file over it. A server that was killed leaves a `-wal` file, and SQLite would
+write its content into whatever database has that name next. The rename would also destroy the restored database.
+
+Set `kept` to the name that the restore printed. If your database is `kanidm.db`, as after a migration from Kanidm, put
+`kanidm.db` in place of `kubidm.db` in both `db` and `kept`. The commands stop at the first error. They move the
+restored database into a new directory, `restored-<time>`.
+
+```bash
+systemctl stop kubidmd &&
+sh -ec '
+  cd /var/lib/private/kubidmd   # the directory of db_path
+  db=kubidm.db
+  kept=kubidm.db.replaced-<time>
+  aside=restored-$(date -u +%Y%m%dT%H%M%SZ)
+  ls -l "$kept"
+  mkdir "$aside"
+  for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+      if [ -e "$file" ]; then mv "$file" "$aside/"; fi
+  done
+  mv "$kept" "$db"' &&
+echo "The kept database is back"
+```
+
+When it prints `The kept database is back`, install the new package and run `systemctl start kubidmd`.
+
+In a container, run the same on the volume with the tools image. Then start the new image.
+
+```bash
+docker stop <container name> &&
+docker run --rm -v kubidmd:/data ghcr.io/pando85/kubidm-tools:<new version> sh -ec '
+  cd /data
+  db=kubidm.db
+  kept=kubidm.db.replaced-<time>
+  aside=restored-$(date -u +%Y%m%dT%H%M%SZ)
+  ls -l "$kept"
+  mkdir "$aside"
+  for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+      if [ -e "$file" ]; then mv "$file" "$aside/"; fi
+  done
+  mv "$kept" "$db"' &&
+echo "The kept database is back"
+```
+
+Changes made on the restored database are not in the kept one. With WAL archiving, take a new backup after the start.
+
+### Move the database aside by hand
+
+For 1.13.0-rc.3 and older. There `kubidmd database restore` over a database that it can't read fails, so don't restore
+over it: **move the database file aside**, and restore into a new one. This works in every case, and with every version.
+
+If the database is `/data/kanidm.db`, use that name instead in the commands below. Move the `-wal`, `-shm` and
+`-journal` files beside it along, where they exist. Leave everything else, also the WAL archive directory, where it is.
+Keep the moved files until the old version works.
+
+#### Package install
+
+```bash
+systemctl stop kubidmd &&
+sh -ec '
+  cd /var/lib/private/kubidmd   # the directory of db_path
+  mkdir upgraded
+  for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
+      if [ -e "$file" ]; then mv "$file" upgraded/; fi
+  done
+  ls -l upgraded/kubidm.db'
+```
+
+If that shows the moved database, install the old package. Then:
+
+```bash
+cd /var/lib/private/kubidmd &&
+kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz &&
+chown --reference=upgraded/kubidm.db kubidm.db* &&   # the restore ran as root, the server does not
 systemctl start kubidmd
 ```
 
 The restore logs `SQLite Error ... no such table: id2entry` once, because the database is new. It is harmless.
 
-### Docker
+If the restore exits with code 3 or 4, the commands after it did not run, but the database was restored. Run only the
+last two, and see [the exit codes](restore_and_pitr.md#fix).
+
+#### Docker
 
 `<old version>` is the version you go back to, such as `1.13.0-rc.2`. If you run the server with `--user`, pass it to
 both `docker run` commands too.
@@ -125,13 +243,13 @@ docker run --rm -v kubidmd:/data ghcr.io/pando85/kubidmd:<old version> \
 
 Then create the container again from the old image, with your usual arguments.
 
-### Kubernetes (Helm chart)
+#### Kubernetes (Helm chart)
 
 Stop the server, and save this as `rollback.yaml`. Set the old version in both images, and the names of your release:
 the volume claim is `data-<release>-0` (or your `persistence.existingClaim`) and the ConfigMap is `<release>-config` (or
 your `config.existingConfigMap`; leave the ConfigMap and `KUBIDM_CONFIG` out with `config.fromPersistentVolume`). Give
 the `restore` container the same further environment and volumes as the StatefulSet has, such as the backup encryption
-passphrase.
+passphrase. If you go back to 1.13.0 or later, leave the whole `initContainers` part out.
 
 ```bash
 kubectl scale statefulset <release> --replicas=0

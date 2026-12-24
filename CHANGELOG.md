@@ -60,6 +60,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   at this time, a stronger or more recent sign-in is needed, or the policy is broken. It never shows the networks, the
   times or the policy. OAuth2 clients and the JSON authorise API get the same answers as before. See
   [What the person sees](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#what-the-person-sees)
+- `kubidmd database restore`, `restore-s3` and `recover` can replace a database that this version can't load, such as
+  one a newer version wrote. So going back to 1.13.0 or later needs no file moved by hand. The backup is restored into a
+  new file that takes the place of the database once it is complete, with its owner and mode. The old database is kept
+  as `<database>.replaced-<time>`, and the command prints that name. It needs free space for a second database and a
+  file system with hard links. A failed restore changes nothing, and a database that is locked, in use, not readable or
+  damaged as a file is never replaced. See
+  [Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back)
 - OAuth2: ID tokens say how the person signed in, with the `acr` and `amr` claims, and discovery lists
   `acr_values_supported`. The consent page tells the person. Access tokens and userinfo don't change, and a custom claim
   named `acr` or `amr` keeps its values. See

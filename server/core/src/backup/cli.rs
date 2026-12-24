@@ -448,7 +448,7 @@ async fn note_restore_in_wal_archive(
     config: &Configuration,
     outcome: &RestoreOutcome,
 ) -> RestoreStatus {
-    match pitr::note_restore(config, outcome.watermark, outcome.server_uuid).await {
+    match pitr::note_restore(config, outcome).await {
         Ok(AbandonedHistory::Recorded | AbandonedHistory::NotConfigured) => RestoreStatus::Complete,
         Ok(AbandonedHistory::Deferred(err)) => {
             warn!(
