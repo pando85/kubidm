@@ -52,6 +52,16 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and when, which come through another group, and which of their access requests wait. It shows nothing about others.
   See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
 
+### Fixed
+
+- An upgrade to a new domain level and `kubidmd domain remigrate` no longer stop the server if a built-in entry was
+  deleted. Before, a tombstone of one made the server panic, and a group in the recycle bin that other built-in entries
+  refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If
+  people can do more without it, as without `idm_high_privilege`, each start logs an error that says so. See
+  [Deleted Built-in Entries](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html)
+- If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
+  and says what to do. Before, a deleted domain info was taken for a new database
+
 ## [v1.13.0-rc.3] - 2026-12-24
 
 Third Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
