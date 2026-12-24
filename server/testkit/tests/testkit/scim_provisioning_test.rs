@@ -537,7 +537,7 @@ async fn set_target(admin: &KubidmClient, attr: &str, value: &str) {
         .expect("Failed to set the target attribute");
 }
 
-async fn create_group(rsclient: &KubidmClient, name: &str) -> String {
+async fn new_group(rsclient: &KubidmClient, name: &str) -> String {
     rsclient
         .idm_group_create(name, None)
         .await
@@ -891,8 +891,8 @@ async fn test_scim_provisioning_dry_run(rsclient: &KubidmClient) {
     let bob = person(rsclient, "dry_bob").await;
     let carol = person(rsclient, "dry_carol").await;
     let erin = person(rsclient, "dry_erin").await;
-    create_group(rsclient, SCOPE).await;
-    let pushed = create_group(rsclient, PUSHED).await;
+    new_group(rsclient, SCOPE).await;
+    let pushed = new_group(rsclient, PUSHED).await;
     add_members(rsclient, SCOPE, &["dry_alice", "dry_bob", "dry_carol"]).await;
     add_members(rsclient, PUSHED, &["dry_alice"]).await;
 
@@ -1003,7 +1003,7 @@ async fn test_scim_provisioning_retries_a_failing_target(rsclient: &KubidmClient
         uuids.push(person(rsclient, name).await);
     }
     let erin = person(rsclient, "flaky_erin").await;
-    let scope = create_group(rsclient, SCOPE).await;
+    let scope = new_group(rsclient, SCOPE).await;
 
     create_target(&admin, &url, TOKEN).await;
     set_target(&admin, ATTR_SCIM_TARGET_PUSH_SCOPE_GROUPS, "true").await;
@@ -1091,7 +1091,7 @@ async fn test_scim_provisioning_rejected_token(rsclient: &KubidmClient) {
     login(rsclient, IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD).await;
 
     let alice = person(rsclient, "denied_alice").await;
-    create_group(rsclient, SCOPE).await;
+    new_group(rsclient, SCOPE).await;
     add_members(rsclient, SCOPE, &["denied_alice"]).await;
     create_target(&admin, &url, REJECTED_TOKEN).await;
 
@@ -1139,7 +1139,7 @@ async fn test_scim_provisioning_unreachable_target(rsclient: &KubidmClient) {
     login(rsclient, IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD).await;
 
     let alice = person(rsclient, "down_alice").await;
-    create_group(rsclient, SCOPE).await;
+    new_group(rsclient, SCOPE).await;
     add_members(rsclient, SCOPE, &["down_alice"]).await;
     create_target(&admin, &url, TOKEN).await;
     set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
