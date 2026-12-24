@@ -75,6 +75,16 @@ No log line and no metric at all means the engine is not running on this server,
 6. **Stop the damage** while the target is investigated: `kubidm system scim-target disable my_app --name admin`.
    Nothing is removed from the target system; `enable` resumes from the current content.
 
+## A token in an old error
+
+Kubidm 1.13.0-rc.1 to rc.3 kept the error `detail` of a target as it was. A target that repeats the `Authorization`
+header there put its bearer token into the last error of the target entry, the server log and the audit sinks. Later
+releases withhold such a detail, and show `[detail withheld: it repeats the bearer token]`.
+
+The last error of an enabled target is replaced or cleared by the next run that differs. A disabled target keeps it.
+Server logs, audit logs and backups are not rewritten. If the token may be in any of them, issue a new one on the target,
+revoke the old one, and set it with `kubidm system scim-target set-bearer-token my_app --name admin`.
+
 ## Verify recovery
 
 - `kubidm system scim-target status my_app --name admin` shows a recent last success, no last error and no pending

@@ -1,5 +1,6 @@
 //! A SCIM 2.0 client for one provisioning target.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
@@ -32,6 +33,10 @@ const MAX_LISTED: usize = 1_000_000;
 const MAX_PAGES: usize = 10_000;
 /// The most of an error response kept in a status message.
 const MAX_ERROR_DETAIL: usize = 256;
+/// The shortest piece of the bearer token that, found in an error detail, has it withheld.
+const TOKEN_PIECE_LEN: usize = 8;
+/// Kept in place of an error detail that repeats the bearer token.
+const DETAIL_WITHHELD: &str = "[detail withheld: it repeats the bearer token]";
 
 /// Whether `url` names this host: plain http is only accepted to it.
 fn is_loopback_host(url: &Url) -> bool {
@@ -43,7 +48,47 @@ fn is_loopback_host(url: &Url) -> bool {
     }
 }
 
+/// Whether `detail` holds the bearer token, or [TOKEN_PIECE_LEN] characters of it in a row:
+/// a target may cut the token short, change its case or escape it as in JSON.
+fn repeats_token(detail: &str, token: &ScimBearerToken) -> bool {
+    // Without the backslashes, `\/`, `\"` and `\\` read the same as what they escape.
+    let normalize = |s: &str| {
+        s.bytes()
+            .filter(|b| *b != b'\\')
+            .map(|b| b.to_ascii_lowercase())
+            .collect::<Vec<u8>>()
+    };
+    let token = normalize(token.expose());
+    let len = token.len().min(TOKEN_PIECE_LEN);
+    if len == 0 {
+        // Nothing left to look for: nothing can be said to be safe.
+        return true;
+    }
+    let pieces: BTreeSet<&[u8]> = token.windows(len).collect();
+    normalize(detail)
+        .windows(len)
+        .any(|piece| pieces.contains(piece))
+}
+
+/// What is kept of the `detail` a target gave for an error. The message is stored on the
+/// target entry, logged and audited: it must not carry the bearer token, and it must be one
+/// line, or it can not be stored.
+fn error_detail(detail: &str, token: &ScimBearerToken) -> String {
+    // Look at the whole detail: cutting it first could leave the start of the token.
+    if repeats_token(detail, token) {
+        return DETAIL_WITHHELD.to_string();
+    }
+    detail
+        .chars()
+        .take(MAX_ERROR_DETAIL)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// A failed request.
+///
+/// The message is stored, logged and audited. It never carries the bearer token, the URL,
+/// or text of the response other than what [error_detail] lets through.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScimClientError {
     /// The HTTP status, when the target answered.
@@ -100,6 +145,8 @@ pub(crate) struct ScimClient {
     http: reqwest::Client,
     base: Url,
     authorization: HeaderValue,
+    /// To keep it out of error messages.
+    token: ScimBearerToken,
     max_response_bytes: usize,
 }
 
@@ -150,6 +197,7 @@ impl ScimClient {
             http,
             base,
             authorization,
+            token: token.clone(),
             max_response_bytes: MAX_RESPONSE_BYTES,
         })
     }
@@ -189,7 +237,8 @@ impl ScimClient {
             } else if err.is_connect() {
                 "unable to connect".to_string()
             } else {
-                format!("request failed: {err}")
+                // The URL may hold a secret, or an id the target chose.
+                format!("request failed: {}", err.without_url())
             })
         })?;
 
@@ -208,13 +257,13 @@ impl ScimClient {
             let message = serde_json::from_slice::<ScimErrorResponse>(&body)
                 .ok()
                 .and_then(|error| error.detail)
+                .map(|detail| error_detail(&detail, &self.token))
                 .unwrap_or_else(|| {
                     status
                         .canonical_reason()
                         .unwrap_or("request failed")
                         .to_string()
                 });
-            let message: String = message.chars().take(MAX_ERROR_DETAIL).collect();
             return Err(ScimClientError {
                 status: Some(status.as_u16()),
                 retry_after,
@@ -231,16 +280,24 @@ impl ScimClient {
                     "the response is larger than {} bytes",
                     self.max_response_bytes
                 )),
-                ReadCappedBodyError::Transport(err) => {
-                    ScimClientError::local(format!("unable to read the response: {err}"))
-                }
+                ReadCappedBodyError::Transport(err) => ScimClientError::local(format!(
+                    "unable to read the response: {}",
+                    err.without_url()
+                )),
             })?;
         if body.is_empty() {
             return Ok(None);
         }
         serde_json::from_slice(&body)
             .map(Some)
-            .map_err(|err| ScimClientError::local(format!("invalid response: {err}")))
+            // The text of a serde error quotes the response: only say where it is.
+            .map_err(|err| {
+                ScimClientError::local(format!(
+                    "invalid response at line {} column {}",
+                    err.line(),
+                    err.column()
+                ))
+            })
     }
 
     /// Every resource of `kind`, page by page.
@@ -383,6 +440,118 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
         Url::parse(&format!("http://{addr}/scim/v2")).expect("url")
+    }
+
+    const SECRET: &str = "s3cr3t/Token+Value\"0123456789abcdefghij";
+
+    fn secret() -> ScimBearerToken {
+        ScimBearerToken::new(SECRET.to_string())
+    }
+
+    /// The error of a listing from a target that answers `status` and `body`.
+    async fn refusal(status: u16, body: String) -> String {
+        let url = target(status, body).await;
+        let client = ScimClient::new(&url, &secret()).expect("client");
+        client.list_users().await.expect_err("refused").to_string()
+    }
+
+    fn detail_body(detail: &str) -> String {
+        let error = ScimErrorResponse::new(400, None, detail);
+        serde_json::to_string(&error).expect("json")
+    }
+
+    /// A target that repeats the `Authorization` header it was sent.
+    #[tokio::test]
+    async fn an_echoed_token_is_not_kept() {
+        let app = axum::Router::new().fallback(|headers: axum::http::HeaderMap| async move {
+            let sent = headers
+                .get("authorization")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default();
+            (
+                axum::http::StatusCode::UNAUTHORIZED,
+                detail_body(&format!("rejected: {sent}")),
+            )
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let url = Url::parse(&format!("http://{addr}/scim/v2")).expect("url");
+        let client = ScimClient::new(&url, &secret()).expect("client");
+        let err = client.list_users().await.expect_err("refused");
+        assert_eq!(err.to_string(), format!("HTTP 401: {DETAIL_WITHHELD}"));
+    }
+
+    #[tokio::test]
+    async fn pieces_and_variants_of_the_token_are_not_kept() {
+        for detail in [
+            // Cut short by the target.
+            format!("invalid token {}...", &SECRET[..12]),
+            format!("invalid token ...{}", &SECRET[SECRET.len() - 8..]),
+            SECRET.to_uppercase(),
+            // The header as JSON, quoted in the detail.
+            serde_json::json!({ "authorization": SECRET }).to_string(),
+            SECRET.replace('/', "\\/"),
+            // Over the length kept: cutting first would leave the start of it.
+            format!("{}{SECRET}", "x".repeat(MAX_ERROR_DETAIL - 4)),
+        ] {
+            assert_eq!(
+                refusal(401, detail_body(&detail)).await,
+                format!("HTTP 401: {DETAIL_WITHHELD}"),
+                "{detail}"
+            );
+        }
+        assert_eq!(
+            refusal(409, detail_body("userName \"alice\" is taken")).await,
+            "HTTP 409: userName \"alice\" is taken"
+        );
+    }
+
+    /// A detail of several lines can not be stored, which would leave the previous status.
+    #[tokio::test]
+    async fn error_details_are_one_line() {
+        assert_eq!(
+            refusal(500, detail_body("broken\r\n\tat\u{1b}line 1")).await,
+            "HTTP 500: broken   at line 1"
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_responses_are_not_quoted() {
+        let token = serde_json::to_string(SECRET).expect("json");
+        for body in [
+            format!(r#"{{"totalResults":{token},"Resources":[]}}"#),
+            format!(r#"{{"totalResults":0,"Resources":{token}}}"#),
+            SECRET.to_string(),
+        ] {
+            let message = refusal(200, body).await;
+            assert!(message.starts_with("invalid response at line"), "{message}");
+            assert!(!message.contains("s3cr3t"), "{message}");
+        }
+    }
+
+    /// The URL is left out of transport errors.
+    #[tokio::test]
+    async fn transport_errors_do_not_name_the_url() {
+        // Accepts, and closes without an answer.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                drop(stream);
+            }
+        });
+        let url = Url::parse(&format!("http://{addr}/hook-secret/scim")).expect("url");
+        let client = ScimClient::new(&url, &secret()).expect("client");
+        let message = client.list_users().await.expect_err("closed").to_string();
+        assert!(message.starts_with("request failed"), "{message}");
+        assert!(!message.contains("hook-secret"), "{message}");
     }
 
     #[tokio::test]

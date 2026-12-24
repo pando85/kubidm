@@ -209,6 +209,11 @@ the time memberships are patched, whatever the nesting.
   `applied.<operation>` by kind), those `pending` and whether it was a `full_reconcile`. Passes with nothing to do and
   dry runs emit nothing. Each operation is also logged with `tracing` (target, operation, resource UUID). Tokens and
   request bodies are never logged.
+- **Errors.** The error of a run is stored, logged and audited, so it carries no text of the response except the SCIM
+  error `detail`, cut to 256 characters on one line. A `detail` that holds the bearer token, or 8 characters of it in a
+  row (ignoring case and backslashes), is withheld as a whole. A target that encodes the token in another way before it
+  repeats it, such as base64 or percent-encoding, is not recognized. Transport errors leave out the URL, and an
+  unreadable response is reported by line and column only.
 - **Transport.** Plain `http` URLs are refused except for loopback hosts, as for OAuth2 client requests; redirects are
   not followed; no proxy is used for loopback; connections time out after 10 s and requests after 30 s. Lists are read
   100 resources a page, and a response larger than 64 MiB is refused.
