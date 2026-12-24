@@ -1865,8 +1865,20 @@ fn test_pitr_restore_and_recover_replace_a_database_they_can_not_load() {
         assert_eq!(breaks.len(), 1, "{breaks:?}");
         let kept = files_beside(&newer_db, ".replaced-");
         assert_eq!(kept.len(), 1, "{kept:?}");
-        assert_eq!(stored_entries(&kept[0]), newer);
+        assert!(stored_entries(&kept[0]) == newer);
+
+        // The restore ends the abandoned history when it commits the content, before its
+        // reindex. So a backup taken before the first server start is a recovery base.
+        let key = format!("backup-{}.json.gz", now_rfc3339());
+        assert!(backup_server_core(&config, Some(&backup_dir.join(&key)), None, None).await);
         boxed(|| write_new_history_after_restore(config)).await;
+        let manifest = read_manifest(&wal_dir.join(PITR_MANIFEST_KEY));
+        let base = manifest
+            .base_backups
+            .iter()
+            .find(|base| base.key == key)
+            .expect("The backup taken after the restore is not a base");
+        assert!(!manifest.is_abandoned(base.watermark_ts), "{base:?}");
 
         let latest_db = workdir.path().join("latest.db");
         copy_as_unloadable(&source_db, &latest_db, Unloadable::UnknownValueKind);
@@ -1874,7 +1886,7 @@ fn test_pitr_restore_and_recover_replace_a_database_they_can_not_load() {
         boxed(|| assert_latest_skips_abandoned_history(config)).await;
         let kept = files_beside(&latest_db, ".replaced-");
         assert_eq!(kept.len(), 1, "{kept:?}");
-        assert_eq!(stored_entries(&kept[0]), newer);
+        assert!(stored_entries(&kept[0]) == newer);
     });
 }
 

@@ -116,6 +116,15 @@ database file with the backup directory and the WAL directory still in place. Fo
 When the result is wrong (the target was too early or too late), stop the server, put the copy of step 2 back, and
 recover again. Recovering a second time without the copy can only reach the states the archive still considers live.
 
+Move the whole current directory away first, and never copy the old files over the current ones. A `-wal` file of the
+wrong database that stays there would be written into the old one:
+
+```bash
+systemctl stop kubidmd
+mv /var/lib/kubidm /var/lib/kubidm.wrong-target   # a mount point can't be moved: move all its content instead
+cp -a /var/lib/kubidm.before-restore /var/lib/kubidm
+```
+
 ## Verify recovery
 
 - `/readyz` answers 200 with `"serving_ready":"ready"`.

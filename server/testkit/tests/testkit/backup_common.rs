@@ -390,19 +390,22 @@ pub fn stored_entries(db_path: &Path) -> Vec<(i64, Vec<u8>)> {
 }
 
 /// The files next to the database at `db_path` whose name is its name and then `suffix`,
-/// whatever follows.
+/// whatever follows, sorted.
 pub fn files_beside(db_path: &Path, suffix: &str) -> Vec<PathBuf> {
     let db_name = db_path
         .file_name()
         .and_then(|name| name.to_str())
         .expect("The database has no name");
     let start = format!("{db_name}{suffix}");
-    std::fs::read_dir(db_path.parent().expect("The database has no directory"))
-        .expect("Failed to read the directory of the database")
-        .map(|entry| entry.expect("Failed to read the directory of the database"))
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with(&start))
-        .map(|entry| entry.path())
-        .collect()
+    let mut files: Vec<PathBuf> =
+        std::fs::read_dir(db_path.parent().expect("The database has no directory"))
+            .expect("Failed to read the directory of the database")
+            .map(|entry| entry.expect("Failed to read the directory of the database"))
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&start))
+            .map(|entry| entry.path())
+            .collect();
+    files.sort();
+    files
 }
 
 // === S3 ===

@@ -1244,8 +1244,9 @@ A restore replaces the content of the database. If this version can't load the d
 stored something in it that this one doesn't know, or because an entry is broken, `restore`, `restore-s3` and `recover`
 restore into a new file instead. It takes the place of the database once it is complete, with the same owner and mode.
 The old database is kept next to it as `<database>.replaced-<time>`, and the command prints that name. This needs free
-space for a second database, see [Roll back](runbooks/upgrade_kubidm.md#restore-over-the-database). A database that is
-locked, in use, not readable or damaged as a file is never replaced: the restore fails and changes nothing.
+space for a second database and a file system with hard links, see
+[Roll back](runbooks/upgrade_kubidm.md#restore-over-the-database). A database that is locked, in use, not readable or
+damaged as a file is never replaced: the restore fails and changes nothing.
 
 ### Restoring from S3
 
@@ -1280,4 +1281,5 @@ docker stop <container name>
 docker start <container name>
 ```
 
-Restoration is the reverse process where you copy the entire folder back into place.
+Restoration is the reverse process where you copy the entire folder back into place. Empty the volume first, or move its
+content away. A `-wal` file of the current database that stays there would be written into the old one.

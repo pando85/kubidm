@@ -94,6 +94,11 @@ fn test_restore_replaces_a_database_it_can_not_load() {
                 std::fs::write(left, b"half a database").expect("Failed to write");
             }
 
+            // And one that was killed right before the new file took the place of the database.
+            let mut second_name = db_path.clone().into_os_string();
+            second_name.push(".replaced-20260101T000000Z");
+            std::fs::hard_link(&db_path, second_name).expect("Failed to link the database");
+
             let config = config_with_db(&db_path);
             assert!(
                 verify_database(&config).await.is_err(),
@@ -105,8 +110,10 @@ fn test_restore_replaces_a_database_it_can_not_load() {
             assert_eq!(status, RestoreStatus::Complete);
 
             let kept = files_beside(&db_path, ".replaced-");
-            assert_eq!(kept.len(), 1, "{kept:?}");
-            assert!(stored_entries(&kept[0]) == old, "{unloadable:?}");
+            assert_eq!(kept.len(), 2, "{kept:?}");
+            for path in &kept {
+                assert!(stored_entries(path) == old, "{}", path.display());
+            }
             let left = files_beside(&db_path, ".restoring");
             assert!(left.is_empty(), "{left:?}");
             #[cfg(unix)]

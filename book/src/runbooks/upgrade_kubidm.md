@@ -116,17 +116,55 @@ The database /data/kubidm.db was replaced by the restored one. The old database 
 
 - The new file has the owner and the mode of the old one.
 - When the restore fails, the old database is still in place and unchanged. When it is killed, there is always a
-  complete database under the old name. Run the restore again.
+  complete database under the old name. Run the restore again. If you go forward instead, delete what the killed restore
+  left: `<database>.restoring` and the files whose names start like it. They hold credentials. The server and the next
+  restore only log a warning about them.
+- It needs a file system with hard links, and a database file that isn't mounted alone, as with
+  `-v /srv/kubidm.db:/data/kubidm.db`. Otherwise it stops at the start and changes nothing: then
+  [move the database aside by hand](#move-the-database-aside-by-hand). For a file that is mounted alone, do that on the
+  host and mount an empty file, or better the whole directory.
 - It needs free space next to the database: about twice the size of the restored one while it runs. If the volume is too
   full, the log shows `database or disk is full` and nothing changes. Make room, or copy the database file to another
   disk and [move it aside by hand](#move-the-database-aside-by-hand).
 - `Unable to take the database ... out of use` means that another program, such as `sqlite3`, has it open. Stop it
   first.
-- To go forward to the new version again, stop the server and move the `.replaced-` file back to the name of the
-  database.
 - Kubidm never deletes the kept file. It holds every credential, like the database itself.
 
 `restore-s3` and `recover` do the same.
+
+#### Go forward again
+
+To use the kept database with the new version again, **first move the restored one aside, with its `-wal`, `-shm` and
+`-journal` files**. Never rename the kept file over it. A server that was killed leaves a `-wal` file, and SQLite would
+write its content into whatever database has that name next. The rename would also destroy the restored database.
+
+```bash
+systemctl stop kubidmd
+cd /var/lib/private/kubidmd   # the directory of db_path
+mkdir restored
+for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
+    [ ! -e "$file" ] || mv "$file" restored/
+done
+mv kubidm.db.replaced-<time> kubidm.db
+# Install the new package, then:
+systemctl start kubidmd
+```
+
+In a container, stop the server and run the same on the volume with the tools image. Then start the new image.
+
+```bash
+docker stop <container name>
+docker run --rm -v kubidmd:/data ghcr.io/pando85/kubidm-tools:<new version> sh -c '
+  set -e
+  cd /data
+  mkdir restored
+  for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
+      if [ -e "$file" ]; then mv "$file" restored/; fi
+  done
+  mv kubidm.db.replaced-<time> kubidm.db'
+```
+
+Changes made on the restored database are not in the kept one. With WAL archiving, take a new backup after the start.
 
 ### Move the database aside by hand
 

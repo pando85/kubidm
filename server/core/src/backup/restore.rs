@@ -25,7 +25,7 @@ use kubidmd_lib::{
     schema::Schema,
 };
 
-use super::replace::{has_unloadable_content, Replacement};
+use super::replace::{has_unloadable_content, warn_about_unfinished, Replacement};
 use super::{open_backup_file_for_restore, BackupOpenError};
 use crate::{
     config::Configuration, open_schema_and_backend, reindex_inner, setup_backend, utils::touch_file,
@@ -131,6 +131,9 @@ pub(crate) struct RestoreOutcome {
     pub watermark: Duration,
     /// The server uuid the restored database carries.
     pub server_uuid: Uuid,
+    /// When the restored content was committed: the history it abandons ends here. What the
+    /// command commits after that, as the reindex does, already belongs to the new history.
+    pub committed_at: Duration,
     /// The WAL records applied on top of it, if any were given.
     pub apply: Option<WalApplyReport>,
 }
@@ -304,6 +307,9 @@ fn restore_and_replay_blocking(
     // First, we provide the in-memory schema so that core attrs are indexed correctly.
     let err = match open_schema_and_backend(config) {
         Ok((schema, be)) => {
+            if let Some(db_path) = config.db_path.as_ref() {
+                warn_about_unfinished(db_path);
+            }
             return restore_and_replay_into(be, schema, reader, compression, records)
                 .map(|committed| (committed, None));
         }
@@ -388,12 +394,14 @@ fn restore_and_replay_into(
     be_wr_txn.commit().inspect_err(|err| {
         error!(?err, "Failed to commit the restored database");
     })?;
+    let committed_at = duration_from_epoch_now();
     info!("Database loaded successfully");
 
     Ok(CommittedRestore {
         outcome: RestoreOutcome {
             watermark,
             server_uuid,
+            committed_at,
             apply,
         },
         unindexed: Some((be, schema)),

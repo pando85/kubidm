@@ -29,6 +29,10 @@ const RESTORING_SUFFIX: &str = ".restoring";
 /// The replaced database: `<database><infix><time>`.
 const REPLACED_INFIX: &str = ".replaced-";
 
+/// A second name the database gets for a moment, to find out whether it can have one:
+/// `<database><suffix>`.
+const LINK_PROBE_SUFFIX: &str = ".restoring-link";
+
 /// How many databases replaced in the same second are told apart by a number.
 const MAX_REPLACED_PER_SECOND: u32 = 100;
 
@@ -48,6 +52,22 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(suffix);
     PathBuf::from(name)
+}
+
+/// Log that a killed restore left an unfinished file next to the database at `db_path`. It is
+/// not removed here: only a restore that holds the database knows that nobody writes to it.
+pub(crate) fn warn_about_unfinished(db_path: &Path) {
+    let Ok(db_path) = std::fs::canonicalize(db_path) else {
+        return;
+    };
+    let unfinished = with_suffix(&db_path, RESTORING_SUFFIX);
+    if unfinished.exists() {
+        warn!(
+            "{} was left by a restore that did not finish. It is not used, and holds a copy of \
+             the credentials in the backup: delete it, and the files whose names start like it",
+            unfinished.display()
+        );
+    }
 }
 
 /// Log the I/O error of `action` on `path`.
@@ -92,6 +112,10 @@ impl Replacement {
             );
         })?;
 
+        // Before the long part of the restore, which would be for nothing.
+        #[cfg(unix)]
+        probe_second_name(&db_path).map_err(|err| log_no_second_name(&err, &db_path))?;
+
         let new_path = with_suffix(&db_path, RESTORING_SUFFIX);
         // Left by a restore that was killed. No other one runs: it would hold the database.
         remove_database_files(&new_path).map_err(log_io("remove the old", &new_path))?;
@@ -124,15 +148,9 @@ impl Replacement {
             .and_then(|file| file.sync_all())
             .map_err(log_io("write to disk", &self.new_path))?;
 
-        let kept = self.keep_old(now).map_err(|err| {
-            error!(
-                %err,
-                "Unable to keep the old database {} under another name, which needs a file \
-                 system with hard links. Move it away by hand and restore again",
-                self.db_path.display()
-            );
-            OperationError::FsError
-        })?;
+        let kept = self
+            .keep_old(now)
+            .map_err(|err| log_no_second_name(&err, &self.db_path))?;
         // The second name must not be lost when the first one goes to the new file.
         let renamed =
             sync_parent_dir(&kept).and_then(|()| std::fs::rename(&self.new_path, &self.db_path));
@@ -191,6 +209,32 @@ impl Drop for Replacement {
             );
         }
     }
+}
+
+/// Log that the database can not be kept under another name.
+fn log_no_second_name(err: &io::Error, db_path: &Path) -> OperationError {
+    error!(
+        %err,
+        "Unable to keep the old database {} under another name. That needs a file system with \
+         hard links, and a database file that is not a mount of its own. Move the database and \
+         its -wal, -shm and -journal files away by hand, and restore again",
+        db_path.display()
+    );
+    OperationError::FsError
+}
+
+/// Give the database a second name and take it away again.
+#[cfg(unix)]
+fn probe_second_name(db_path: &Path) -> io::Result<()> {
+    let probe = with_suffix(db_path, LINK_PROBE_SUFFIX);
+    match std::fs::hard_link(db_path, &probe) {
+        Ok(()) => {}
+        // Left by a restore that was killed right here, so links work.
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(err) => return Err(err),
+    }
+    drop_second_name(db_path, &probe);
+    Ok(())
 }
 
 /// Remove the database at `path` and its side files, where they exist.
@@ -367,6 +411,42 @@ mod tests {
         // Both are complete databases.
         drop(open_database(&db_path));
         drop(open_database(&replaced.kept));
+    }
+
+    /// A restore that was killed after the old database got its second name, and before the
+    /// new file got the first one. The next restore works, and removes neither name.
+    #[test]
+    fn test_restore_after_a_kill_between_link_and_rename() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("test.db");
+        drop(open_database(&db_path));
+        let old = inode(&db_path);
+        let killed = Replacement::begin(&db_path).expect("Failed to begin");
+        let second_name = killed.keep_old(NOW).expect("Failed to link");
+        drop(killed);
+        std::fs::write(dir.path().join("test.db.restoring"), b"complete").expect("write");
+        std::fs::hard_link(&db_path, dir.path().join("test.db.restoring-link")).expect("link");
+        // The server can start in between.
+        assert_eq!(inode(&db_path), old);
+        drop(open_database(&db_path));
+
+        let replacement = Replacement::begin(&db_path).expect("Failed to begin");
+        drop(open_database(replacement.new_path()));
+        let replaced = replacement.finish(NOW).expect("Failed to finish");
+        drop(replacement);
+        assert_ne!(replaced.kept, second_name);
+        assert_eq!((inode(&replaced.kept), inode(&second_name)), (old, old));
+        assert_ne!(inode(&db_path), old);
+        assert_eq!(
+            names(dir.path()),
+            [
+                "test.db",
+                "test.db.replaced-20260115T103000Z",
+                "test.db.replaced-20260115T103000Z-2",
+            ]
+        );
+        drop(open_database(&db_path));
+        drop(open_database(&second_name));
     }
 
     /// Given up before the end, everything is as before.

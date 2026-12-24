@@ -22,9 +22,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - `kubidmd database restore`, `restore-s3` and `recover` can replace a database that this version can't load, such as
   one a newer version wrote. So going back to 1.13.0 or later needs no file moved by hand. The backup is restored into a
   new file that takes the place of the database once it is complete, with its owner and mode. The old database is kept
-  as `<database>.replaced-<time>`, and the command prints that name. It needs free space for a second database. A failed
-  restore changes nothing, and a database that is locked, in use, not readable or damaged as a file is never replaced.
-  See [Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back)
+  as `<database>.replaced-<time>`, and the command prints that name. It needs free space for a second database and a
+  file system with hard links. A failed restore changes nothing, and a database that is locked, in use, not readable or
+  damaged as a file is never replaced. See
+  [Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back)
 
 ## [v1.13.0-rc.3] - 2026-12-24
 
