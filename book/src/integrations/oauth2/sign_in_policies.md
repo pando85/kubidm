@@ -38,12 +38,38 @@ end time.
 Every policy that applies to the client and the person must pass, so the strictest requirement wins and a deny from any
 policy wins over everything else.
 
-- **Credential too weak**: the person is asked to sign in again, and may choose a stronger credential.
+- **Credential too weak**: the person is asked to sign in again. The page says that the app needs a stronger sign-in,
+  and if it has to be a passkey, the button leads straight to it. Someone without a passkey can sign in as usual there,
+  and is then told how to add one.
 - **Authentication too old**: the person is asked to re-authenticate.
 - **Wrong network or time**: the sign-in is denied.
 
-If the person comes back from signing in again and the requirement still fails, the sign-in is denied. A denied sign-in
-shows the access denied page with an operation ID, and the client receives an `access_denied` error.
+If the person comes back from signing in again and the requirement still fails, the sign-in is denied.
+
+### What the person sees
+
+A denied sign-in shows a page with the cause in general words, what to do next and an operation ID for support:
+
+| The page says                                   | Cause                                                               | What helps                                                |
+| ----------------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------------------- |
+| This app can't let anyone in right now          | `invalid_policy`: the policy has a value that the server can't read | Correct the policy                                        |
+| You can't open this app right now               | `account_state`                                                     | Sign in again, or correct the validity of the account     |
+| You can't open this app at this time            | `time_window`                                                       | Wait                                                      |
+| You can't open this app from this network       | `source_cidr`                                                       | Connect to the network or VPN of the organisation         |
+| This app needs a passkey, or a stronger sign-in | `credential_type_minimum`, or the `acr_values` of the client        | Sign in with such a credential, or add one to the account |
+| This app needs a recent sign-in                 | `max_auth_age`                                                      | Sign in again                                             |
+
+- With several causes, or several policies, the page tells the one that is highest in this table: the one that the
+  person can do least about. The order of the policies does not matter, and `report-only` policies are never the cause.
+- The page never shows the allowed networks or times, the name of a policy or how many there are. The only requirement
+  it names is the credential, because the person has to know what to sign in with.
+- Only the person who is signed in sees it. The client is not told: the browser is not sent back to it, and the JSON
+  authorise API answers with HTTP 403 and no cause, or with 401 if signing in again would help.
+- For a moment after signing in, the server may not have recorded the new session yet, and can't tell how strong it is.
+  The page then says "We are still finishing your sign-in" and offers to try again.
+- Someone whose session has ended, or whose account is not valid, normally gets the sign-in page before any policy is
+  checked.
+- Someone without the scopes for the client still sees "Your account may not use this app". That is not a policy.
 
 ### When a client gets or renews tokens
 
@@ -85,7 +111,8 @@ end their session or expire their account; a client only notices before its acce
 
 ### Finding the reason
 
-The reason for a denial is only in the server log and the audit events, never in the response:
+The person only sees a [general cause](#what-the-person-sees). Which policy denied the sign-in, and all of its unmet
+requirements, are only in the server log and the audit events. They are never sent to the client:
 
 - The server log has an event `sign-in policy decision` for each policy, with the fields `sign_in_policy`,
   `policy_uuid`, `client`, `client_uuid`, `account_uuid`, `request` (`authorise`, `authorization_code` or

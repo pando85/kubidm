@@ -1,0 +1,22 @@
+(% extends "kit/page_facing.html" %)
+
+(% block title %)(( self.words().title ))(% endblock %)
+
+(% block content %)
+(% let words = self.words() %)
+<p>(( words.what )) (( words.next ))</p>
+(% if let Some(what) = self.can_add() %)
+<p>Don't have one yet? <a href="(( Urls::UpdateCredentials ))">Add (( what ))</a> to your account, then open the app again.</p>
+(% endif %)
+<div class="k-actions">
+	(% if let Some(again) = self.again() %)
+	<a class="btn btn-primary" href="(( again.url ))">(( again.label ))</a>
+	<a class="btn btn-secondary" href="(( Urls::Apps ))">Go to my apps</a>
+	(% else %)
+	<a class="btn btn-primary" href="(( Urls::Apps ))">Go to my apps</a>
+	(% endif %)
+</div>
+(% if self.is_for_support() %)
+(% include "kit/support_id.html" %)
+(% endif %)
+(% endblock %)

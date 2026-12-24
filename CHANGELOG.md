@@ -11,6 +11,15 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+### Added
+
+- Web interface: when a sign-in policy denies a sign-in, the page says why in general words: not from this network, not
+  at this time, a stronger or more recent sign-in is needed, or the policy is broken. It never shows the networks, the
+  times or the policy. OAuth2 clients and the JSON authorise API get the same answers as before. See
+  [What the person sees](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#what-the-person-sees)
+- Web interface: the sign-in page says when an application needs a stronger or a more recent sign-in, and offers "Sign
+  in with a passkey" if that is what it needs
+
 ## [v1.13.0-rc.3] - 2026-12-24
 
 Third Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

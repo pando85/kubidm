@@ -7,7 +7,7 @@ use kubidm_client::{KubidmClient, StatusCode};
 use kubidm_proto::constants::{
     uri::{OAUTH2_AUTHORISE, OAUTH2_AUTHORISE_PERMIT, OAUTH2_TOKEN_ENDPOINT},
     ATTR_SIGN_IN_POLICY_CREDENTIAL_TYPE_MINIMUM, ATTR_SIGN_IN_POLICY_REPORT_ONLY,
-    ATTR_SIGN_IN_POLICY_SOURCE_CIDR, OAUTH2_SCOPE_OPENID,
+    ATTR_SIGN_IN_POLICY_SOURCE_CIDR, ATTR_SIGN_IN_POLICY_TIME_WINDOW, OAUTH2_SCOPE_OPENID,
 };
 use kubidm_proto::oauth2::{
     AccessTokenRequest, AccessTokenResponse, AuthorisationResponse, ClientPostAuth, GrantTypeReq,
@@ -18,9 +18,10 @@ use kubidmd_testkit::{
     TEST_INTEGRATION_RS_DISPLAY, TEST_INTEGRATION_RS_ID, TEST_INTEGRATION_RS_REDIRECT_URL,
     TEST_INTEGRATION_RS_URL,
 };
+use std::collections::BTreeMap;
 use url::Url;
 
-use super::oauth2_test::get_reqwest_client;
+use super::{oauth2_test::get_reqwest_client, web_sign_in_denied::closed_now};
 
 const POLICY: &str = "test_sign_in_policy";
 const PKCE_VERIFIER: &str = "a-code-verifier-that-only-these-tests-use";
@@ -32,6 +33,15 @@ async fn authorise(rsclient: &KubidmClient, acr_values: Option<&str>) -> reqwest
         .get_token()
         .await
         .expect("No user auth token found");
+    authorise_with(rsclient, Some(&token), acr_values).await
+}
+
+/// The same with this token, or without any.
+async fn authorise_with(
+    rsclient: &KubidmClient,
+    token: Option<&str>,
+    acr_values: Option<&str>,
+) -> reqwest::Response {
     let pkce_secret = PkceS256Secret::from(PKCE_VERIFIER.to_string());
     let challenge = general_purpose::URL_SAFE_NO_PAD.encode(pkce_secret.to_challenge());
     let mut query = vec![
@@ -45,13 +55,13 @@ async fn authorise(rsclient: &KubidmClient, acr_values: Option<&str>) -> reqwest
     if let Some(acr_values) = acr_values {
         query.push(("acr_values", acr_values));
     }
-    get_reqwest_client()
+    let mut request = get_reqwest_client()
         .get(rsclient.make_url(OAUTH2_AUTHORISE))
-        .bearer_auth(token)
-        .query(&query)
-        .send()
-        .await
-        .expect("Failed to send request.")
+        .query(&query);
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    request.send().await.expect("Failed to send request.")
 }
 
 async fn assert_consent_requested(rsclient: &KubidmClient, acr_values: Option<&str>) {
@@ -377,4 +387,75 @@ async fn test_oauth2_sign_in_policy_refresh_public(rsclient: &KubidmClient) {
     assert_invalid_grant(token_request(rsclient, None, refresh_grant(&tokens)).await).await;
     set(rsclient, ATTR_SIGN_IN_POLICY_SOURCE_CIDR, HERE).await;
     assert_tokens(token_request(rsclient, None, refresh_grant(&tokens)).await).await;
+}
+
+/// All of an answer, without what differs from one request to the next.
+async fn everything(
+    response: reqwest::Response,
+) -> (StatusCode, BTreeMap<String, Vec<u8>>, String) {
+    let status = response.status();
+    let headers = response
+        .headers()
+        .iter()
+        .filter(|(name, _)| *name != "date" && !name.as_str().ends_with("-opid"))
+        .map(|(name, value)| (name.to_string(), value.as_bytes().to_vec()))
+        .collect();
+    let body = response.text().await.expect("Failed to read the body");
+    (status, headers, body)
+}
+
+/// The web UI tells the person why a policy stopped them. The JSON API does not: its answers are
+/// the same as without any policy.
+#[kubidmd_testkit::test]
+async fn test_oauth2_sign_in_policy_json_api_has_no_cause(rsclient: &KubidmClient) {
+    setup(rsclient, false).await;
+
+    // Refused, because the person has no scopes.
+    rsclient
+        .idm_oauth2_rs_delete_scope_map(TEST_INTEGRATION_RS_ID, NAME_IDM_ALL_ACCOUNTS)
+        .await
+        .expect("Failed to delete the scope map");
+    as_user(rsclient).await;
+    let refused = everything(authorise(rsclient, None).await).await;
+    assert_eq!(refused.0, StatusCode::FORBIDDEN);
+    assert_eq!(refused.2, "");
+    // Nobody is signed in.
+    let signed_out = everything(authorise_with(rsclient, None, None).await).await;
+    assert_eq!(signed_out.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(signed_out.2, "");
+
+    as_admin(rsclient).await;
+    rsclient
+        .idm_oauth2_rs_update_scope_map(
+            TEST_INTEGRATION_RS_ID,
+            NAME_IDM_ALL_ACCOUNTS,
+            vec![OAUTH2_SCOPE_OPENID],
+        )
+        .await
+        .expect("Failed to update the scope map");
+    rsclient
+        .idm_sign_in_policy_create(POLICY, None, &[TEST_INTEGRATION_RS_ID])
+        .await
+        .expect("Failed to create the sign-in policy");
+    for (attr, value, expected) in [
+        (ATTR_SIGN_IN_POLICY_SOURCE_CIDR, "192.0.2.0/24", &refused),
+        (
+            ATTR_SIGN_IN_POLICY_TIME_WINDOW,
+            closed_now().as_str(),
+            &refused,
+        ),
+        (
+            ATTR_SIGN_IN_POLICY_CREDENTIAL_TYPE_MINIMUM,
+            "passkey",
+            &signed_out,
+        ),
+    ] {
+        as_admin(rsclient).await;
+        set(rsclient, attr, &[value]).await;
+        as_user(rsclient).await;
+        let answer = everything(authorise(rsclient, None).await).await;
+        assert_eq!(&answer, expected, "{attr}");
+        as_admin(rsclient).await;
+        set(rsclient, attr, &[]).await;
+    }
 }
