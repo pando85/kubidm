@@ -32,6 +32,7 @@ mod approval;
 mod common;
 mod delegation;
 mod domain;
+mod federation;
 mod graph;
 mod group;
 mod jit;
@@ -220,6 +221,7 @@ impl SystemOpt {
         match self {
             SystemOpt::Api { commands } => commands.exec(opt).await,
             SystemOpt::Application { commands } => commands.exec(opt).await,
+            SystemOpt::Federation { commands } => commands.exec(opt).await,
             SystemOpt::PwBadlist { commands } => commands.exec(opt).await,
             SystemOpt::DeniedNames { commands } => commands.exec(opt).await,
             SystemOpt::Oauth2 { commands } => commands.exec(opt).await,

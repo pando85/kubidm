@@ -1,11 +1,11 @@
 #![deny(warnings)]
-use kubidm_client::{ClientError, KubidmClient, StatusCode};
+use kubidm_client::{ClientError, KubidmClient, Oauth2Federation, StatusCode};
 use kubidm_proto::{
     constants::uri::{
         OAUTH2_AUTHORISE, OAUTH2_AUTHORISE_PERMIT, OAUTH2_TOKEN_ENDPOINT,
         OAUTH2_TOKEN_INTROSPECT_ENDPOINT,
     },
-    internal::{Filter, Modify, ModifyList},
+    internal::{Filter, Modify, ModifyList, OperationError, PluginError, SchemaError},
     oauth2::AuthorisationResponse,
     v1::Entry,
 };
@@ -979,11 +979,10 @@ enum SelfIdpVerifier {
     IdTokenAndIntrospection,
 }
 
-/// Configure this instance as its own upstream IdP: an OAuth2 resource server for the
-/// federation, an IdP side user, and a federation that points at this instance over
-/// (loopback) http. Returns the IdP side user's uuid, which introspection and the
-/// id_token report as the subject.
-async fn setup_self_federation(rsclient: &KubidmClient, verifier: SelfIdpVerifier) -> String {
+/// The IdP side of the self federation: an OAuth2 resource server for the federation and an
+/// IdP side user. Returns the client secret and the user's uuid, and leaves the client logged
+/// in as admin.
+async fn setup_self_idp(rsclient: &KubidmClient) -> (String, String) {
     login_admin(rsclient).await;
 
     let landing_url = rsclient.make_url("/ui/login/oauth2_landing");
@@ -1025,6 +1024,15 @@ async fn setup_self_federation(rsclient: &KubidmClient, verifier: SelfIdpVerifie
         .expect("Failed to get the IdP user")
         .and_then(|e| e.attrs.get("uuid").and_then(|u| u.first()).cloned())
         .expect("IdP user has no uuid");
+
+    (client_secret, idp_user_uuid)
+}
+
+/// Configure this instance as its own upstream IdP: [setup_self_idp], and a federation that
+/// points at this instance over (loopback) http. Returns the IdP side user's uuid, which
+/// introspection and the id_token report as the subject.
+async fn setup_self_federation(rsclient: &KubidmClient, verifier: SelfIdpVerifier) -> String {
+    let (client_secret, idp_user_uuid) = setup_self_idp(rsclient).await;
 
     let entry = federation_entry(
         SELF_IDP_FEDERATION_NAME,
@@ -1492,4 +1500,277 @@ async fn test_oauth2_federation_login_account_relinked(rsclient: &KubidmClient) 
         "Reason: oauth2 account link changed",
     )
     .await;
+}
+
+// =========================================
+// Kubidm: the client SDK that `kubidm system federation` and `kubidm person federation` use.
+
+/// The self federation as an SDK request, verified by introspection.
+fn sdk_self_federation(rsclient: &KubidmClient, client_secret: &str) -> Oauth2Federation {
+    Oauth2Federation {
+        name: SELF_IDP_FEDERATION_NAME.to_string(),
+        client_id: SELF_IDP_RS_NAME.to_string(),
+        client_secret: client_secret.to_string(),
+        issuer: rsclient.make_url(&format!("/oauth2/openid/{SELF_IDP_RS_NAME}")),
+        authorisation_endpoint: rsclient.make_url("/ui/oauth2"),
+        token_endpoint: rsclient.make_url(OAUTH2_TOKEN_ENDPOINT),
+        jwks_uri: None,
+        token_introspect_endpoint: Some(rsclient.make_url(OAUTH2_TOKEN_INTROSPECT_ENDPOINT)),
+        request_scopes: vec!["openid".to_string(), "email".to_string()],
+        description: Some("Self".to_string()),
+    }
+}
+
+async fn login_idm_admin(rsclient: &KubidmClient) {
+    let res = rsclient
+        .auth_simple_password(IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD)
+        .await;
+    assert!(res.is_ok());
+}
+
+async fn person_attr(rsclient: &KubidmClient, name: &str, attr: &str) -> Vec<String> {
+    rsclient
+        .idm_person_account_get(name)
+        .await
+        .expect("Failed to get the person")
+        .expect("The person does not exist")
+        .attrs
+        .remove(attr)
+        .unwrap_or_default()
+}
+
+/// Kubidm: create and change a federation, link a person to it, sign in through it, and
+/// unlink the person again.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_sdk_create_link_login_unlink(rsclient: &KubidmClient) {
+    let (client_secret, idp_user_uuid) = setup_self_idp(rsclient).await;
+
+    // A wrong secret first: the sign in below only works once it has been replaced.
+    rsclient
+        .idm_oauth2_federation_create(&sdk_self_federation(rsclient, "wrong_secret"))
+        .await
+        .expect("Failed to create the federation");
+    rsclient
+        .idm_oauth2_federation_set_client_secret(SELF_IDP_FEDERATION_NAME, &client_secret)
+        .await
+        .expect("Failed to set the client secret");
+    // The values are replaced, not appended to.
+    rsclient
+        .idm_oauth2_federation_set_attr(
+            SELF_IDP_FEDERATION_NAME,
+            "oauth2_request_scopes",
+            &["openid"],
+        )
+        .await
+        .expect("Failed to set the scopes");
+    rsclient
+        .idm_oauth2_federation_set_attr(SELF_IDP_FEDERATION_NAME, "description", &[])
+        .await
+        .expect("Failed to clear the description");
+
+    let entry = rsclient
+        .idm_oauth2_federation_get(SELF_IDP_FEDERATION_NAME)
+        .await
+        .expect("Failed to get the federation")
+        .expect("The federation does not exist");
+    assert_eq!(
+        entry.attrs.get("oauth2_request_scopes"),
+        Some(&vec!["openid".to_string()])
+    );
+    assert!(!entry.attrs.contains_key("description"));
+    assert!(!entry.attrs.contains_key("oauth2_client_secret"));
+    let federations = rsclient
+        .idm_oauth2_federation_list()
+        .await
+        .expect("Failed to list the federations");
+    assert_eq!(federations.len(), 1);
+    assert!(rsclient
+        .idm_oauth2_federation_get("no_such_federation")
+        .await
+        .expect("A missing federation is not an error")
+        .is_none());
+
+    rsclient
+        .idm_person_account_create("fed_sdk_user", "fed_sdk_user")
+        .await
+        .expect("Failed to create the local account");
+
+    // Account admins link, but can't read federations: the server resolves the name.
+    login_idm_admin(rsclient).await;
+    assert!(rsclient
+        .idm_oauth2_federation_get(SELF_IDP_FEDERATION_NAME)
+        .await
+        .expect("A federation that may not be read is not an error")
+        .is_none());
+
+    let missing = rsclient
+        .idm_person_account_federation_link(
+            "fed_sdk_user",
+            "no_such_federation",
+            SELF_IDP_USER,
+            &idp_user_uuid,
+        )
+        .await;
+    assert!(
+        matches!(
+            missing,
+            Err(ClientError::Http(
+                _,
+                Some(OperationError::Plugin(PluginError::ReferentialIntegrity(_))),
+                _
+            ))
+        ),
+        "{missing:?}"
+    );
+
+    rsclient
+        .idm_person_account_federation_link(
+            "fed_sdk_user",
+            SELF_IDP_FEDERATION_NAME,
+            SELF_IDP_USER,
+            &idp_user_uuid,
+        )
+        .await
+        .expect("Failed to link the account");
+    assert_eq!(
+        person_attr(rsclient, "fed_sdk_user", "oauth2_account_provider").await,
+        vec![SELF_IDP_FEDERATION_NAME.to_string()]
+    );
+
+    // A second link never replaces the first.
+    let relink = rsclient
+        .idm_person_account_federation_link(
+            "fed_sdk_user",
+            SELF_IDP_FEDERATION_NAME,
+            "someone_else",
+            "another_subject",
+        )
+        .await;
+    assert!(
+        matches!(
+            relink,
+            Err(ClientError::Http(
+                StatusCode::BAD_REQUEST,
+                Some(OperationError::SchemaViolation(
+                    SchemaError::InvalidAttributeSyntax(_)
+                )),
+                _
+            ))
+        ),
+        "{relink:?}"
+    );
+    assert_eq!(
+        person_attr(rsclient, "fed_sdk_user", "oauth2_account_unique_user_sub").await,
+        vec![idp_user_uuid.clone()]
+    );
+
+    let (_browser, response) =
+        self_federation_login(rsclient, "fed_sdk_user", SelfIdpVerifier::Introspection).await;
+    assert!(
+        response.status().is_redirection(),
+        "expected a successful login redirect, got {}: {}",
+        response.status(),
+        response.text().await.unwrap_or_default()
+    );
+    assert_eq!(location(&response), "/ui/apps");
+
+    // The federation can't be deleted while the person is linked to it.
+    login_admin(rsclient).await;
+    let delete = rsclient
+        .idm_oauth2_federation_delete(SELF_IDP_FEDERATION_NAME)
+        .await;
+    assert!(
+        matches!(
+            delete,
+            Err(ClientError::Http(
+                StatusCode::BAD_REQUEST,
+                Some(OperationError::SchemaViolation(
+                    SchemaError::MissingMustAttribute(_)
+                )),
+                _
+            ))
+        ),
+        "{delete:?}"
+    );
+
+    login_idm_admin(rsclient).await;
+    rsclient
+        .idm_person_account_federation_unlink("fed_sdk_user")
+        .await
+        .expect("Failed to unlink the account");
+    assert!(
+        person_attr(rsclient, "fed_sdk_user", "oauth2_account_provider")
+            .await
+            .is_empty()
+    );
+    assert!(!person_attr(rsclient, "fed_sdk_user", "class")
+        .await
+        .contains(&"oauth2_account".to_string()));
+
+    login_admin(rsclient).await;
+    rsclient
+        .idm_oauth2_federation_delete(SELF_IDP_FEDERATION_NAME)
+        .await
+        .expect("Failed to delete the federation");
+}
+
+/// Kubidm: settings the server refuses are reported as such, and the server refuses to link
+/// a high privilege account.
+#[kubidmd_testkit::test]
+async fn test_oauth2_federation_sdk_refusals(rsclient: &KubidmClient) {
+    login_admin(rsclient).await;
+
+    let federation = Oauth2Federation {
+        token_introspect_endpoint: None,
+        ..sdk_self_federation(rsclient, "test_secret")
+    };
+    let refused = rsclient.idm_oauth2_federation_create(&federation).await;
+    assert!(
+        matches!(
+            refused,
+            Err(ClientError::Http(
+                _,
+                Some(OperationError::InvalidValueState),
+                _
+            ))
+        ),
+        "{refused:?}"
+    );
+
+    rsclient
+        .idm_oauth2_federation_create(&sdk_self_federation(rsclient, "test_secret"))
+        .await
+        .expect("Failed to create the federation");
+    rsclient
+        .idm_person_account_create("fed_hp_user", "fed_hp_user")
+        .await
+        .expect("Failed to create the account");
+    rsclient
+        .idm_group_add_members("idm_high_privilege", &["fed_hp_user"])
+        .await
+        .expect("Failed to make the account high privilege");
+
+    login_idm_admin(rsclient).await;
+    let refused = rsclient
+        .idm_person_account_federation_link(
+            "fed_hp_user",
+            SELF_IDP_FEDERATION_NAME,
+            "fed_hp_user",
+            "subject",
+        )
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(ClientError::Http(
+                StatusCode::FORBIDDEN,
+                Some(OperationError::AccessDenied),
+                _
+            ))
+        ),
+        "{refused:?}"
+    );
+    assert!(!person_attr(rsclient, "fed_hp_user", "class")
+        .await
+        .contains(&"oauth2_account".to_string()));
 }

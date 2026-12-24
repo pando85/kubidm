@@ -709,6 +709,32 @@ pub enum AccountUserAuthToken {
     },
 }
 
+// Kubidm: the sign-in provider link of a person.
+#[derive(Debug, Subcommand, Clone)]
+pub enum PersonFederationOpt {
+    /// Show which sign-in provider a person is linked to
+    #[clap(name = "show")]
+    Show(AccountNamedOpt),
+    /// Link a person to their account at a sign-in provider. An existing link is never
+    /// replaced, unlink first.
+    #[clap(name = "link")]
+    Link {
+        #[clap(flatten)]
+        aopts: AccountCommonOpt,
+        /// The name of the federation
+        federation: String,
+        /// The person's subject (the `sub` claim) at the provider
+        #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        subject: String,
+        /// The name the person signs in with at the provider, sent to it as `login_hint`
+        #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+        login_name: String,
+    },
+    /// Remove the link of a person to their sign-in provider
+    #[clap(name = "unlink")]
+    Unlink(AccountNamedOpt),
+}
+
 #[derive(Debug, Subcommand, Clone)]
 pub enum PersonOpt {
     /// Manage the credentials this person uses for authentication
@@ -764,6 +790,13 @@ pub enum PersonOpt {
     Validity {
         #[clap(subcommand)]
         commands: AccountValidity,
+    },
+
+    /// Manage the external sign-in provider this person is linked to
+    #[clap(name = "federation")]
+    Federation {
+        #[clap(subcommand)]
+        commands: PersonFederationOpt,
     },
 
     /// Manage applications this person can access
@@ -1706,6 +1739,94 @@ pub enum SchemaOpt {
     },
 }
 
+/// Kubidm: a setting of a federation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FederationField {
+    /// The client id registered at the provider.
+    ClientId,
+    /// The issuer of the provider.
+    Issuer,
+    /// The authorisation endpoint of the provider.
+    AuthorisationEndpoint,
+    /// The token endpoint of the provider.
+    TokenEndpoint,
+    /// The keys of the provider, which verify the id_token.
+    JwksUri,
+    /// The token introspection endpoint of the provider.
+    TokenIntrospectEndpoint,
+    /// The scopes requested from the provider.
+    Scope,
+    /// A description of the federation.
+    Description,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct FederationCreateOpt {
+    /// The name of the federation
+    pub name: String,
+    /// The client id registered at the provider
+    #[clap(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub client_id: String,
+    /// The issuer of the provider
+    #[clap(long)]
+    pub issuer: Url,
+    /// The authorisation endpoint of the provider
+    #[clap(long)]
+    pub authorisation_endpoint: Url,
+    /// The token endpoint of the provider
+    #[clap(long)]
+    pub token_endpoint: Url,
+    /// The keys (JWKS) of the provider, to verify the id_token. This, the introspection
+    /// endpoint, or both are required.
+    #[clap(long)]
+    pub jwks_uri: Option<Url>,
+    /// The token introspection endpoint of the provider
+    #[clap(long)]
+    pub token_introspect_endpoint: Option<Url>,
+    /// A scope to request from the provider. May be repeated.
+    #[clap(long = "scope")]
+    pub scopes: Vec<String>,
+    #[clap(long)]
+    pub description: Option<String>,
+    /// Read the client secret from this file instead of prompting for it
+    #[clap(long, value_name = "PATH")]
+    pub client_secret_file: Option<PathBuf>,
+}
+
+// Kubidm: external sign-in providers (OAuth2 / OIDC federation).
+#[derive(Debug, Subcommand, Clone)]
+pub enum FederationOpt {
+    #[clap(name = "list")]
+    /// List the federations
+    List,
+    #[clap(name = "get")]
+    /// Display a federation. The client secret is never shown.
+    Get(Named),
+    #[clap(name = "create")]
+    /// Create a federation. The client secret is prompted for, or read from a file.
+    Create(Box<FederationCreateOpt>),
+    #[clap(name = "set")]
+    /// Replace the values of a setting of a federation. No values clear it.
+    Set {
+        name: String,
+        #[clap(value_enum)]
+        field: FederationField,
+        values: Vec<String>,
+    },
+    #[clap(name = "set-client-secret")]
+    /// Replace the client secret of a federation. It is prompted for, or read from a file,
+    /// and can not be read back.
+    SetClientSecret {
+        name: String,
+        /// Read the client secret from this file instead of prompting for it
+        #[clap(long, value_name = "PATH")]
+        client_secret_file: Option<PathBuf>,
+    },
+    #[clap(name = "delete")]
+    /// Delete a federation. Refused while persons are linked to it.
+    Delete(Named),
+}
+
 #[derive(Debug, Subcommand, Clone)]
 pub enum SystemOpt {
     #[clap(name = "pw-badlist")]
@@ -1725,6 +1846,13 @@ pub enum SystemOpt {
     Oauth2 {
         #[clap(subcommand)]
         commands: Oauth2Opt,
+    },
+
+    #[clap(name = "federation")]
+    /// Manage external sign-in providers (OAuth2 / OIDC federation)
+    Federation {
+        #[clap(subcommand)]
+        commands: FederationOpt,
     },
 
     #[clap(name = "application")]

@@ -40,6 +40,7 @@ impl PersonOpt {
             // id/cred/primary/set
             PersonOpt::Credential { commands } => commands.exec(opt).await,
             PersonOpt::Application { commands } => commands.exec(opt).await,
+            PersonOpt::Federation { commands } => commands.exec(opt).await,
             PersonOpt::Radius { commands } => match commands {
                 AccountRadius::Show(aopt) => {
                     let client = opt.to_client(OpType::Read).await;
