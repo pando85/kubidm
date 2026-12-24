@@ -2652,6 +2652,85 @@ mod tests {
         }
     }
 
+    /// The server settings are positional arguments to clap. The help leaves them out and lists
+    /// their environment variables instead.
+    #[test]
+    fn help_shows_server_settings_as_environment_variables() {
+        let help = |args: &[&str]| {
+            let mut argv = vec!["kubidmd"];
+            argv.extend_from_slice(args);
+            argv.push("--help");
+            match KubidmdParser::try_parse_from(argv) {
+                Err(err) if err.kind() == clap::error::ErrorKind::DisplayHelp => err.to_string(),
+                other => panic!("{args:?} must print the help: {other:?}"),
+            }
+        };
+        let usages: [(&[&str], &str); 5] = [
+            (&[], "Usage: kubidmd [OPTIONS] <COMMAND>\n"),
+            (&["server"], "Usage: kubidmd server [OPTIONS]\n"),
+            (
+                &["recover-account"],
+                "Usage: kubidmd recover-account [OPTIONS] <NAME>\n",
+            ),
+            (
+                &["database", "backup"],
+                "Usage: kubidmd database backup [OPTIONS] <PATH>\n",
+            ),
+            (
+                &["scripting", "healthcheck"],
+                "Usage: kubidmd scripting healthcheck [OPTIONS]\n",
+            ),
+        ];
+        for (args, usage) in usages {
+            let help = help(args);
+            assert!(help.contains(usage), "{help}");
+            for positional in ["[LOG_LEVEL]", "[DOMAIN]", "[ONLINE_BACKUP_SCHEDULE]"] {
+                assert!(!help.contains(positional), "{help}");
+            }
+        }
+
+        let top = help(&[]);
+        for variable in [
+            "KUBIDM_LOG_LEVEL",
+            "KUBIDM_DOMAIN",
+            "KUBIDM_BRANDING_LOGO",
+            "KUBIDM_ONLINE_BACKUP_SCHEDULE",
+        ] {
+            assert!(top.contains(variable), "{top}");
+        }
+        // A hidden setting stays hidden.
+        assert!(!top.contains("KUBIDM_TRUST_X_FORWARDED_FOR"), "{top}");
+        assert!(help(&["database", "backup"]).contains("`kubidmd --help` lists them"));
+    }
+
+    /// Command lines that give server settings by position still set them.
+    #[test]
+    fn server_settings_are_still_accepted_by_position() {
+        let parse = |args: &[&str]| {
+            let mut argv = vec!["kubidmd"];
+            argv.extend_from_slice(args);
+            match KubidmdParser::try_parse_from(argv) {
+                Ok(parsed) => parsed.kubidmd_options,
+                Err(err) => panic!("{args:?} must parse: {err}"),
+            }
+        };
+        for args in [
+            &["server", "debug"][..],
+            &["debug", "server"],
+            &["recover-account", "admin", "debug"],
+            &["database", "backup", "/data/backup.json", "debug"],
+        ] {
+            assert!(
+                matches!(parse(args).log_level, Some(sketching::LogLevel::Debug)),
+                "{args:?}"
+            );
+        }
+        let settings = parse(&["server", "info", "http://localhost:4317", "idm.example.com"]);
+        assert_eq!(settings.domain.as_deref(), Some("idm.example.com"));
+        let settings = parse(&["server", "--", "@hourly"]);
+        assert_eq!(settings.online_backup_schedule.as_deref(), Some("@hourly"));
+    }
+
     #[test]
     fn legacy_database_conflict_detection() {
         let dir = tempfile::tempdir().expect("tempdir");
