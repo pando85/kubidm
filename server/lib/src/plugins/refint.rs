@@ -11,7 +11,7 @@
 
 use crate::{
     event::{CreateEvent, DeleteEvent, ModifyEvent},
-    plugins::Plugin,
+    plugins::{dyngroup::DynGroup, Plugin},
     prelude::*,
     schema::{SchemaAttribute, SchemaTransaction},
 };
@@ -150,6 +150,9 @@ impl ReferentialIntegrity {
 
         let mut work_set = qs.internal_search_writeable(&filt)?;
 
+        // Kubidm: the entries that leave a group here, for the rules of dynamic groups.
+        let mut stripped = BTreeSet::new();
+
         // Only the attributes that hold a removed value change, so that an entry that keeps
         // all of them is not rewritten.
         work_set.retain_mut(|(pre, post)| {
@@ -197,11 +200,16 @@ impl ReferentialIntegrity {
                     lost.into_iter().map(PartialValue::Refer).collect();
                 post.remove_avas(attr, &lost);
                 changed = true;
+                if matches!(attr, Attribute::MemberOf | Attribute::DirectMemberOf) {
+                    stripped.insert(pre.get_uuid());
+                }
             }
             changed
         });
 
-        qs.internal_apply_writable(work_set)
+        qs.internal_apply_writable(work_set)?;
+        DynGroup::note_stripped(qs, stripped);
+        Ok(())
     }
 
     /// Kubidm: the required reference attributes of each class, as (class, attribute) pairs.
