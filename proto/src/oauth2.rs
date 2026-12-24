@@ -318,6 +318,14 @@ impl TryFrom<&str> for AccessTokenType {
     }
 }
 
+impl std::str::FromStr for AccessTokenType {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
+    }
+}
+
 /// Request revocation of an Access or Refresh token. On success the response is OK 200
 /// with no body.
 #[skip_serializing_none]
