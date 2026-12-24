@@ -18,7 +18,7 @@ Scheduled online backups, their verification or the WAL archive stopped succeedi
 1. Read the metrics. Every destination is reported from the start, with `0` meaning "never":
 
    ```bash
-   curl -sk -H "Authorization: Bearer $(cat /etc/kubidm/metrics-token)" https://idm.example.com:8443/metrics \
+   curl -sk -H "Authorization: Bearer $(cat /etc/kubidmd/metrics-token)" https://idm.example.com:8443/metrics \
        | grep '^kubidm_backup'
    ```
 
@@ -26,7 +26,7 @@ Scheduled online backups, their verification or the WAL archive stopped succeedi
    broken.
 
 2. Read the reason in the server log. The `reasons` list says what failed, for example
-   `unable to create /var/lib/kubidm/backups/.backup-<time>.json.gz.enc.partial: Permission denied`:
+   `unable to create /var/lib/private/kubidmd/backups/.backup-<time>.json.gz.enc.partial: Permission denied`:
 
    ```bash
    journalctl -u kubidmd --since -1d | grep -E 'Online backup|online backup error|WAL ARCHIVE|Backup Verification'
@@ -36,8 +36,8 @@ Scheduled online backups, their verification or the WAL archive stopped succeedi
    running server:
 
    ```bash
-   kubidmd database list-backups -c /etc/kubidm/server.toml
-   kubidmd database pitr-list -c /etc/kubidm/server.toml
+   kubidmd database list-backups -c /etc/kubidmd/server.toml
+   kubidmd database pitr-list -c /etc/kubidmd/server.toml
    ```
 
    `pitr-list` exits non-zero when nothing is recoverable. Look at its `Gaps` and at the end of the
@@ -61,14 +61,14 @@ Scheduled online backups, their verification or the WAL archive stopped succeedi
 2. **S3.** Fix the credentials, bucket, endpoint or network. `kubidmd database list-backups` lists the bucket with the
    same configuration and shows the S3 error directly.
 3. **Encryption key.** Make the `passphrase_file`, `KUBIDM_BACKUP_PASSPHRASE`, key file or key endpoint available to the
-   server again. `kubidmd configtest -c /etc/kubidm/server.toml` checks that the key source is usable; it needs the
+   server again. `kubidmd configtest -c /etc/kubidmd/server.toml` checks that the key source is usable; it needs the
    server stopped, since it refuses to run while the server holds the database lock. While the key can not be obtained,
    nothing is archived in plaintext: closed WAL segments wait in the WAL directory until it can.
 4. **The backup itself is rejected.** An artifact that failed its post-write check is renamed `<name>.invalid` and kept
    for inspection. Run the full verification on the newest good backup and on the rejected one to see the reasons:
 
    ```bash
-   kubidmd database verify-backup -c /etc/kubidm/server.toml /var/lib/kubidm/backups/<name>
+   kubidmd database verify-backup -c /etc/kubidmd/server.toml /var/lib/private/kubidmd/backups/<name>
    ```
 
    A semantic validation error names the entry that can not be loaded: the database needs repair, see
@@ -80,8 +80,8 @@ Scheduled online backups, their verification or the WAL archive stopped succeedi
    name is a base, and it can run while the server is running:
 
    ```bash
-   kubidmd database backup -c /etc/kubidm/server.toml \
-       "/var/lib/kubidm/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
+   kubidmd database backup -c /etc/kubidmd/server.toml \
+       "/var/lib/private/kubidmd/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
    ```
 
    Use `.json.gz` without encryption, `.json` with `compression = "NoCompression"`. The command exits non-zero when it
@@ -94,7 +94,7 @@ Scheduled online backups, their verification or the WAL archive stopped succeedi
 - `kubidm_backup_last_success_timestamp_seconds` of every destination moved to the time of the new backup, and
   `kubidm_backup_failures_total` stays flat.
 - The log has `Online backup verified` and, with WAL archiving, `Base backup indexed for point-in-time recovery`.
-- `kubidmd database verify-backup -c /etc/kubidm/server.toml <newest backup>` prints
+- `kubidmd database verify-backup -c /etc/kubidmd/server.toml <newest backup>` prints
   `Backup restore verification: PASS`.
 - With WAL archiving, `kubidmd database pitr-list` shows the new base and a `Recoverable window` that ends a few
   `segment_interval_seconds` ago.

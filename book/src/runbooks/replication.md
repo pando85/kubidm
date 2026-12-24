@@ -34,8 +34,8 @@ Logs on the affected node (`journalctl -u kubidmd`) name the supplier:
 Compare the domain of both sides; refresh only from a node of the intended domain:
 
 ```bash
-kubidmd domain show -c /etc/kubidm/server.toml          # domain_uuid must match on every node
-kubidmd show-replication-certificate-metadata -c /etc/kubidm/server.toml   # expired : false
+kubidmd domain show -c /etc/kubidmd/server.toml          # domain_uuid must match on every node
+kubidmd show-replication-certificate-metadata -c /etc/kubidmd/server.toml   # expired : false
 ```
 
 ## Fix
@@ -51,7 +51,7 @@ kubidmd show-replication-certificate-metadata -c /etc/kubidm/server.toml   # exp
    transaction (a failed refresh changes nothing):
 
    ```bash
-   kubidmd refresh-replication-consumer -c /etc/kubidm/server.toml \
+   kubidmd refresh-replication-consumer -c /etc/kubidmd/server.toml \
        --i-want-to-refresh-this-servers-database \
        --from repl://idm2.example.com:8444
    ```
