@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 const PERSON: Uuid = uuid::uuid!("5b0f3c52-7a0e-4a5c-9d6e-0c1f5f1f7a01");
 const GROUP: Uuid = uuid::uuid!("5b0f3c52-7a0e-4a5c-9d6e-0c1f5f1f7a02");
+const UNSENT: Uuid = uuid::uuid!("5b0f3c52-7a0e-4a5c-9d6e-0c1f5f1f7a03");
 
 /// The clock of the test, and what `PERSON` looked like on each replica after each step.
 struct Timeline {
@@ -550,8 +551,9 @@ fn new_timeline() -> Timeline {
     }
 }
 
-/// The states of an entry that is deleted, created again, and deleted again. The latest state
-/// wins in every order, and a change can't be applied without the entry that it belongs to.
+/// The states of an entry that is deleted, created again, and deleted again, each more than the
+/// trim window after the tombstone before it. The latest state wins, whatever the order, and a
+/// change can't be applied without the entry that it belongs to.
 #[qs_pair_test]
 async fn test_repl_tombstone_uuid_reuse_merge_order(a: &QueryServer, _b: &QueryServer) {
     let mut timeline = new_timeline();
@@ -721,12 +723,10 @@ async fn test_repl_tombstone_uuid_reuse_stale_supplier(a: &QueryServer, b: &Quer
 }
 
 /// B has ignored the new entry, as servers without the fix do. The next change of it is refused
-/// as a whole, until B is refreshed.
+/// as a whole, also if the entry is new: B is never told to refresh, because that could lose what
+/// only B has. A can still pull that from B, before B is refreshed by hand.
 #[qs_pair_test]
-async fn test_repl_tombstone_uuid_reuse_missing_entry_needs_refresh(
-    a: &QueryServer,
-    b: &QueryServer,
-) {
+async fn test_repl_tombstone_uuid_reuse_missing_entry_is_refused(a: &QueryServer, b: &QueryServer) {
     let mut timeline = new_timeline();
     repl_qs_write(a, timeline.ct, |txn| {
         txn.internal_create(vec![repl_group(GROUP, "reuse_group")])
@@ -770,12 +770,19 @@ async fn test_repl_tombstone_uuid_reuse_missing_entry_needs_refresh(
     let ct = timeline.advance(1);
     rename_person(a, ct, "changed").await;
 
+    let ct = timeline.advance(1);
+    repl_qs_write(b, ct, |txn| {
+        txn.internal_create(vec![repl_group(UNSENT, "unsent_group")])
+            .expect("Failed to create the group");
+    })
+    .await;
+
     let before = ruv_range(b).await;
     for _ in 0..2 {
         let ct = timeline.advance(1);
         assert!(matches!(
             try_pull(a, b, ct).await,
-            Ok(ConsumerState::RefreshRequired)
+            Err(OperationError::InvalidEntryState)
         ));
         assert_eq!(ruv_range(b).await, before);
         assert_eq!(person_state(b).await, "absent, without uuid: Ok(0)");
@@ -785,7 +792,10 @@ async fn test_repl_tombstone_uuid_reuse_missing_entry_needs_refresh(
     }
 
     let ct = timeline.advance(1);
+    assert!(repl_pull(b, a, ct).await);
+    let ct = timeline.advance(1);
     refresh(a, b, ct).await;
     assert_repl_entry_equal(&[a, b], PERSON).await;
     assert_repl_entry_equal(&[a, b], GROUP).await;
+    assert_repl_entry_equal(&[a, b], UNSENT).await;
 }

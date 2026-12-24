@@ -78,9 +78,10 @@ entry keeps running, but can't start again.
 - Online backups fail, and the log of the node has `DB0005BackupEntrySemanticInvalid`.
 - An entry is visible on one node and missing on another, although `replication_state` is `healthy`.
 
-**If the node is still running**, do not restart it. Refresh it from a node that has the entry, with steps 2 and 3 of
-[Fix](#fix). Do this within a week of the first failed backup. Later, the node can turn the entry into a deletion, which
-then removes the entry on the other nodes.
+**If the node is still running**, do not restart it, and act immediately. [Save its own changes](#before-you-refresh),
+then refresh it from a node that has the entry, with steps 2 and 3 of [Fix](#fix). You have at most 7 days after the
+last change of that entry, and that change can be older than the first failed backup. Then the node turns the entry into
+a deletion, which removes it on the other nodes too.
 
 **If the node does not start any more:**
 
@@ -97,19 +98,43 @@ lost it.
 ### The node refuses changes
 
 The node stores no more entries like that. Instead it refuses all changes from that supplier, and changes nothing. The
-log has `the supplier sent a change of an entry that this server does not have`, with the UUID.
+refusal does not start an automatic refresh, because that could lose changes. The log has this line, with the UUID of
+the entry:
 
-| Log says                               | `replication_state` | What to do                                                |
-| -------------------------------------- | ------------------- | --------------------------------------------------------- |
-| `This server must be refreshed`        | `refresh_required`  | Refresh this node. `automatic_refresh` does it on its own |
-| `Check whether this entry was deleted` | `failed`            | Look up the UUID on the other nodes, then decide as below |
+```text
+Unable to proceed with consumer incremental - the supplier sent a change of an entry that this server does not have.
+```
+
+**Alert on this log line.** `/readyz` is not enough:
+
+| Suppliers of the node                        | `replication_state`                 | `/readyz` |
+| -------------------------------------------- | ----------------------------------- | --------- |
+| Only the refused one                         | `failed`, after 5 minutes           | 503       |
+| Others too, and changes from them still work | `degraded`, for as long as it lasts | 200       |
+
+**You have 7 days.** After that the node is too far behind that supplier, and is refreshed from it without asking if the
+supplier has `automatic_refresh = true`. If you need more time, set it to `false` in the `server.toml` of this node and
+restart it.
+
+Look up the UUID on the other nodes, and decide which node to refresh:
 
 - If the entry was deleted on purpose, **the supplier is out of date**. Refresh the supplier from this node or from
   another good one. Do not refresh this node from it: that brings deleted entries back.
 - If the entry should exist, refresh this node from a node that has it.
 
-> **A refresh loses the changes that the refreshed node had not sent yet.** This includes logouts, revoked sessions and
-> revoked keys. Look at what was changed on that node since it last replicated, and repeat it after the refresh.
+Then [save the changes](#before-you-refresh) of the node that you refresh, and refresh it by hand, with steps 2 and 3 of
+[Fix](#fix).
+
+### Before you refresh
+
+A refresh loses every change that only the refreshed node has. This includes logouts, revoked sessions and revoked keys.
+
+1. Stop making changes on that node. Take it out of the load balancer if there is one.
+2. Let the other nodes pull from it. They still can while it refuses changes itself.
+3. Check that they did: make a change on that node, such as the probe group in [Verify recovery](#verify-recovery), and
+   wait until every other node shows it.
+4. If a node can't pull from it, for example because it refuses changes too, look at what was changed on the node that
+   you refresh. Repeat it after the refresh.
 
 ## Verify recovery
 

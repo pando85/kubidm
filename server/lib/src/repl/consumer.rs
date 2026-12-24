@@ -394,49 +394,37 @@ impl QueryServerWriteTransaction<'_> {
     /// Kubidm: check that we have the entries that the incoming changes belong to. Otherwise an
     /// entry without a uuid would be stored, and this server could not start again.
     ///
-    /// Returns true if the only way to get the missing entries is a refresh from this supplier.
-    /// Returns an error if the supplier may be the one that is out of date: then a refresh from
-    /// it, which can be automatic, could bring deleted entries back.
-    fn consumer_is_missing_base(
+    /// This is always an error, and never `ConsumerState::RefreshRequired`, because that can start
+    /// a refresh at once. A refresh would lose what the other servers have not pulled from this one
+    /// yet, such as revocations. And if the supplier missed a deletion, it would bring deleted
+    /// entries back. So an administrator has to decide.
+    fn consumer_check_missing_base(
         &mut self,
         ctx_entries: &[&[ReplIncrementalEntryV1]],
-    ) -> Result<bool, OperationError> {
-        let mut refresh_required = false;
-        let mut maybe_deleted = false;
+    ) -> Result<(), OperationError> {
+        let mut missing_base = false;
 
         for ctx_entry in ctx_entries.iter().copied().flatten() {
-            let Some(created_at) = ctx_entry.partial_created_at() else {
+            if ctx_entry.partial_created_at().is_none() {
                 continue;
-            };
+            }
             let db_entry = match self.internal_search_all_uuid(ctx_entry.uuid) {
                 Ok(entry) => Some(entry),
                 Err(OperationError::NoMatchingEntries) => None,
                 Err(err) => return Err(err),
             };
-            if !ctx_entry.is_missing_base(db_entry.as_deref()) {
-                continue;
-            }
-
-            // An entry spends RECYCLEBIN_MAX_AGE in the recycle bin before it is a tombstone, and
-            // the tombstone is purged CHANGELOG_MAX_AGE later. So an entry that was created after
-            // this can not be one that was deleted and purged here.
-            if created_at < self.trim_cid().sub_secs(RECYCLEBIN_MAX_AGE)? {
-                maybe_deleted = true;
-                error!(uuid = ?ctx_entry.uuid, %created_at, "Unable to proceed with consumer incremental - the supplier sent a change of an entry that this server does not have. Nothing was changed. Check whether this entry was deleted. If it was, the supplier is out of date and must be refreshed from another server. If it was not, this server must be refreshed.");
-            } else {
-                refresh_required = true;
-                error!(uuid = ?ctx_entry.uuid, %created_at, "Unable to proceed with consumer incremental - the supplier sent a change of an entry that this server does not have. Nothing was changed. This server must be refreshed from a server that has the entry.");
+            if ctx_entry.is_missing_base(db_entry.as_deref()) {
+                missing_base = true;
+                // The runbook tells operators to alert on this text.
+                error!(uuid = ?ctx_entry.uuid, "Unable to proceed with consumer incremental - the supplier sent a change of an entry that this server does not have.");
             }
         }
 
-        if refresh_required || maybe_deleted {
-            error!("A refresh replaces all content of the refreshed server. Changes that it has not replicated to another server yet are lost, including logouts, revoked sessions and revoked keys. Check them first, and repeat them after the refresh.");
-        }
-
-        if maybe_deleted {
+        if missing_base {
+            error!("Nothing was changed, and this server takes no more changes from this supplier until one of them is refreshed by hand. If the entry was deleted, refresh the supplier. If not, refresh this server. A refresh loses all changes that only the refreshed server has, including logouts, revoked sessions and revoked keys. So first let the other servers pull from it, and check that they did. Do this within 7 days: after that this server is too far behind the supplier, and `automatic_refresh` replaces its content without asking.");
             Err(OperationError::InvalidEntryState)
         } else {
-            Ok(refresh_required)
+            Ok(())
         }
     }
 
@@ -492,9 +480,8 @@ impl QueryServerWriteTransaction<'_> {
                 );
             })?;
 
-        // Kubidm: this must stay before the first change, because the caller commits when a
-        // refresh is required. See "An Entry Is Created Again" in
-        // replication_design_and_notes.md.
+        // Kubidm: keep this before the first change on an upstream sync, see "An Entry Is Created
+        // Again" in replication_design_and_notes.md.
         let used_schema_entries: &[ReplIncrementalEntryV1] =
             if ctx_domain_version < DOMAIN_LEVEL_1_11 {
                 ctx_schema_entries.as_slice()
@@ -502,13 +489,11 @@ impl QueryServerWriteTransaction<'_> {
                 // These are ignored below.
                 &[]
             };
-        if self.consumer_is_missing_base(&[
+        self.consumer_check_missing_base(&[
             used_schema_entries,
             ctx_meta_entries.as_slice(),
             ctx_entries.as_slice(),
-        ])? {
-            return Ok(ConsumerState::RefreshRequired);
-        }
+        ])?;
 
         // == ⚠️  Below this point we begin to make changes! ==
         debug!(

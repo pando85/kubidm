@@ -58,8 +58,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   deletion yet. Until now they ignored it, and a later change left them with a part of the entry. Such a server could
   not start again. Before you upgrade, check that online backups succeed on every server: see
   [Entries That Are Not Complete](https://pando85.github.io/kubidm/master/runbooks/replication.html#entries-that-are-not-complete)
-- Replication: a server that gets a change of an entry that it does not have now refuses it and changes nothing. The log
-  names the entry and says which server to refresh
+- Replication: a server that gets a change of an entry that it does not have now refuses it and changes nothing. An
+  administrator has 7 days to decide which server to refresh, before `automatic_refresh` applies. **Alert on the log
+  line** `the supplier sent a change of an entry that this server does not have`, because `/readyz` can stay 200. See
+  [The Node Refuses Changes](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-node-refuses-changes)
 
 ## [v1.13.0-rc.3] - 2026-12-24
 
