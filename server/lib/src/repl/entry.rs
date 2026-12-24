@@ -181,6 +181,17 @@ impl EntryChangeState {
         }
     }
 
+    /// Kubidm: true if this is a tombstone that a purge at change id `cid` would have removed.
+    ///
+    /// A purge at `cid` trims up to `cid - CHANGELOG_MAX_AGE`, see `QueryServer::write`. An entry
+    /// that was created at `cid` on a server that had this tombstone can only exist because the
+    /// tombstone was purged there first. So it is a new entry, and not a copy of the deleted one.
+    /// Only change ids are compared, so the answer is the same on every server.
+    pub(crate) fn is_purged_at(&self, cid: &Cid) -> bool {
+        cid.sub_secs(CHANGELOG_MAX_AGE)
+            .is_ok_and(|trim_cid| self.can_delete(&trim_cid))
+    }
+
     pub fn is_live(&self) -> bool {
         match &self.st {
             State::Live { .. } => true,
@@ -502,6 +513,31 @@ mod tests {
         ecs.tombstone(&ts_cid);
         assert!(!ecs.is_live());
         assert_eq!(ecs.at(), &ts_cid);
+    }
+
+    /// Kubidm: the same limit as a purge, which keeps a tombstone that is exactly at the trim
+    /// change id.
+    #[test]
+    fn test_entry_change_state_is_purged_at() {
+        let server_a = uuid!("00000000-0000-0000-0000-000000000001");
+        let server_b = uuid!("00000000-0000-0000-0000-000000000002");
+        let made = Duration::from_secs(1000);
+        let limit = made + Duration::from_secs(CHANGELOG_MAX_AGE);
+        let nano = Duration::from_nanos(1);
+
+        let tombstone = EntryChangeState::build(State::Tombstone {
+            at: Cid::new(server_a, made),
+        });
+        for server in [server_a, server_b] {
+            assert!(tombstone.is_purged_at(&Cid::new(server, limit + nano)));
+            assert!(!tombstone.is_purged_at(&Cid::new(server, limit)));
+            assert!(!tombstone.is_purged_at(&Cid::new(server, made)));
+            // Before the epoch.
+            assert!(!tombstone.is_purged_at(&Cid::new(server, Duration::ZERO)));
+        }
+
+        // A live entry is never purged.
+        assert!(!make_live_ecstate().is_purged_at(&Cid::new(server_b, limit + limit)));
     }
 
     #[test]
