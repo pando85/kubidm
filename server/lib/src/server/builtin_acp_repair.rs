@@ -14,8 +14,8 @@ use crate::prelude::*;
 /// of this series, or of the one before.
 ///
 /// While a profile is listed, every start up resets what it grants, to whom and on what:
-/// a customisation of these parts by an administrator is lost. Never list one that did not
-/// change.
+/// a customisation of these parts, which earlier versions allowed, is lost. Never list one
+/// that did not change.
 pub(crate) const KUBIDM_CHANGED_BUILTIN_ACPS: &[Uuid] = &[
     // In unit tests only, so that they cover the start up while no profile is listed.
     #[cfg(test)]
@@ -115,8 +115,9 @@ fn repair_modlist(shipped: &EntryInitNew) -> ModifyList<ModifyInvalid> {
 impl QueryServerWriteTransaction<'_> {
     /// Make the stored profiles of `changed` grant exactly what this version ships. Writes
     /// nothing for a profile that already does, and never creates one: two replicas that
-    /// create the same entry are in conflict. Requires the target domain and extension
-    /// levels.
+    /// create the same entry are in conflict. One in the recycle bin stays there, but is
+    /// corrected as well, so that an administrator can revive it. Requires the target domain
+    /// and extension levels.
     pub(crate) fn kubidm_repair_builtin_acps(
         &mut self,
         changed: &[Uuid],
@@ -128,14 +129,27 @@ impl QueryServerWriteTransaction<'_> {
             let Some(uuid) = shipped.get_uuid().filter(|uuid| changed.contains(uuid)) else {
                 continue;
             };
-            let stored = match self.internal_search_uuid(uuid) {
-                Ok(stored) => stored,
-                Err(OperationError::NoMatchingEntries) => {
+            // Also finds it in the recycle bin.
+            let stored = match self.internal_search_all_uuid(uuid) {
+                Ok(stored)
+                    if !stored
+                        .attribute_equality(Attribute::Class, &EntryClass::Tombstone.into()) =>
+                {
+                    stored
+                }
+                Ok(_) | Err(OperationError::NoMatchingEntries) => {
                     warn!(%uuid, "A changed built-in access control profile does not exist, skipping it");
                     continue;
                 }
                 Err(err) => return Err(err),
             };
+            if stored.mask_recycled().is_none() {
+                error!(
+                    %uuid,
+                    name = ?stored.get_ava_single_iname(Attribute::Name),
+                    "A built-in access control profile is in the recycle bin and grants nothing. To get it back, run `kubidm recycle-bin revive <uuid>` as a member of idm_recycle_bin_admins"
+                );
+            }
             let differs = changed_grants(&shipped, &stored);
             if differs.is_empty() {
                 continue;
@@ -146,7 +160,10 @@ impl QueryServerWriteTransaction<'_> {
                 ?differs,
                 "Updating a built-in access control profile that this release changed"
             );
-            self.internal_modify_uuid(uuid, &repair_modlist(&shipped))
+            // A recycled one as well: if a replication conflict put it there, it is not
+            // valid and could not be revived as it is.
+            let filter = filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
+            self.internal_modify(&filter, &repair_modlist(&shipped))
                 .inspect_err(
                     |err| error!(?err, %uuid, "Unable to update a built-in access control profile"),
                 )?;
