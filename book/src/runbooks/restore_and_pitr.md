@@ -125,5 +125,8 @@ recover again. Recovering a second time without the copy can only reach the stat
 
 - [Point-in-time recovery](../backup_and_restore.md#point-in-time-recovery)
 - [Recovering](../backup_and_restore.md#recovering)
+- [Cost of WAL archiving](../performance.md#cost-of-kubidm-features): the default `open_segment_journal = "Commit"` cost
+  about 37 % of the write rate in the load test, `Interval` about 10 %. What each setting can lose is in
+  [What Can Be Lost](../backup_and_restore.md#what-can-be-lost).
 - [Disaster recovery](disaster_recovery.md)
 - [Backup failing](backup_failing.md)
