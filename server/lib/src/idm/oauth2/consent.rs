@@ -85,6 +85,8 @@ pub struct ReleasedData {
     /// The labels of the keys. The application receives the keys.
     pub ssh_keys: Option<Vec<String>>,
     pub updated_at: bool,
+    /// The application gets an ID token, which says how the user signed in (`acr` and `amr`).
+    pub sign_in_method: bool,
     /// Every other claim, by name.
     pub claims: BTreeMap<String, Vec<String>>,
     /// Every scope that is not explained by the rest.
@@ -154,6 +156,7 @@ impl ReleasedData {
             groups,
             ssh_keys,
             updated_at: standard.updated_at.is_some(),
+            sign_in_method: has(OAUTH2_SCOPE_OPENID),
             claims: others
                 .into_iter()
                 .chain(extra)
@@ -347,6 +350,7 @@ mod tests {
         // Granted, but there is no address yet.
         assert_eq!(released.email, Some(None));
         assert_eq!(released.groups, None);
+        assert!(released.sign_in_method);
         assert_eq!(released.ssh_keys, None);
         assert_eq!(
             released.claims,
