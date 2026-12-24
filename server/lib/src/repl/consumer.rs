@@ -421,7 +421,7 @@ impl QueryServerWriteTransaction<'_> {
         }
 
         if missing_base {
-            error!("Nothing was changed, and this server takes no more changes from this supplier until one of them is refreshed by hand. If the entry was deleted, refresh the supplier. If not, refresh this server. A refresh loses all changes that only the refreshed server has, including logouts, revoked sessions and revoked keys. So first let the other servers pull from it, and check that they did. Do this within 7 days: after that this server is too far behind the supplier, and `automatic_refresh` replaces its content without asking.");
+            error!("Nothing was changed, and this server takes no more changes from this supplier until one of them is refreshed by hand. If the entry was deleted, refresh the supplier. If not, refresh this server. A refresh loses all changes that only the refreshed server has, including logouts, revoked sessions and revoked keys. So first let the other servers pull from it, and check that they did. Do this within 7 days: after that `automatic_refresh` can replace the content of this server without asking, or this server goes on without the changes that it missed, and nothing reports it.");
             Err(OperationError::InvalidEntryState)
         } else {
             Ok(())

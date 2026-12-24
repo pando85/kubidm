@@ -112,9 +112,14 @@ Unable to proceed with consumer incremental - the supplier sent a change of an e
 | Only the refused one                         | `failed`, after 5 minutes           | 503       |
 | Others too, and changes from them still work | `degraded`, for as long as it lasts | 200       |
 
-**You have 7 days.** After that the node is too far behind that supplier, and is refreshed from it without asking if the
-supplier has `automatic_refresh = true`. If you need more time, set it to `false` in the `server.toml` of this node and
-restart it.
+**You have 7 days.** After that, one of these happens:
+
+- The node is refreshed from that supplier without asking, if the supplier has `automatic_refresh = true` in the
+  `server.toml` of this node.
+- The node accepts changes again, but never gets the ones that it missed, such as revoked sessions. Nothing reports
+  this: `replication_state` is `healthy` again. Setting `automatic_refresh` to `false` does not prevent it.
+
+If the log line stopped without a refresh by hand, refresh one of the two nodes all the same.
 
 Look up the UUID on the other nodes, and decide which node to refresh:
 

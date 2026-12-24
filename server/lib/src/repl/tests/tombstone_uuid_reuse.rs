@@ -309,7 +309,7 @@ async fn test_repl_tombstone_uuid_reuse_consumer_restart(a: &QueryServer, _b: &Q
     repl_settle(&[a, &b], ct).await;
     assert_repl_entry_equal(&[a, &b], PERSON).await;
 
-    // The pull put trimmed change ids back into the RUV of A in part, which fails the verify.
+    // The change ids of the old tombstone have expired by now: a purge must still work.
     let ct = timeline.advance(1);
     purge_tombstones(a, ct).await;
 }

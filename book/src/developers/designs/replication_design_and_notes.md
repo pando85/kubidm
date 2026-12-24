@@ -523,9 +523,15 @@ The result is always an error, and never "refresh required", for two reasons:
 So an administrator decides which server to refresh. Until then this server takes no changes from that supplier. Other
 servers can still pull from this one.
 
-This gives the administrator `CHANGELOG_MAX_AGE`, not more. After 7 days without an accepted change, the supplier sees
-this server as lagging and answers "refresh required" itself. That is the older rule for servers that were offline too
-long, and `automatic_refresh` then applies.
+This gives the administrator `CHANGELOG_MAX_AGE`, not more. What happens after 7 days without an accepted change depends
+on which server purges first:
+
+- The supplier: it sees this server as lagging and answers "refresh required" itself. That is the older rule for servers
+  that were offline too long, and `automatic_refresh` then applies.
+- This server: its purge removes the range of the supplier from its RUV. If they still share the range of any other
+  server, the supplier then supplies its own range from zero, with what it has not trimmed. The refused change may no
+  longer be part of it. Then this server accepts the rest, and misses what was trimmed without any error. This is not
+  fixed yet.
 
 These changes come without `uuid` in normal use and are not refused:
 

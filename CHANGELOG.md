@@ -78,8 +78,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   not start again. Before you upgrade, check that online backups succeed on every server: see
   [Entries That Are Not Complete](https://pando85.github.io/kubidm/master/runbooks/replication.html#entries-that-are-not-complete)
 - Replication: a server that gets a change of an entry that it does not have now refuses it and changes nothing. An
-  administrator has 7 days to decide which server to refresh, before `automatic_refresh` applies. **Alert on the log
-  line** `the supplier sent a change of an entry that this server does not have`, because `/readyz` can stay 200. See
+  administrator has 7 days to refresh one of the two by hand. After that `automatic_refresh` can apply, or the server
+  goes on without the changes that it missed, and nothing reports it. **Alert on the log line**
+  `the supplier sent a change of an entry that this server does not have`, because `/readyz` can stay 200. See
   [The Node Refuses Changes](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-node-refuses-changes)
 - If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
   and says what to do. Before, a deleted domain info was taken for a new database
