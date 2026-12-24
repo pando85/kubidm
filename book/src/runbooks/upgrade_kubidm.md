@@ -83,7 +83,7 @@ The restore runs with the version you go back **to**, so that version decides wh
 
 | You go back to                          | Steps                                                               |
 | --------------------------------------- | ------------------------------------------------------------------- |
-| 1.13.0 or later                         | [Restore over the database](#restore-over-the-database)             |
+| 1.13.0-rc.4 or later                    | [Restore over the database](#restore-over-the-database)             |
 | 1.13.0-rc.1, 1.13.0-rc.2 or 1.13.0-rc.3 | [Move the database aside by hand](#move-the-database-aside-by-hand) |
 
 The database file is `db_path` of `server.toml`, or `KUBIDM_DB_PATH`. In containers it is usually `/data/kubidm.db`, and

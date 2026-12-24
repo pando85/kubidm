@@ -26,6 +26,89 @@ GitHub releases are marked as pre-releases.
 We value your feedback! First, please see our [code of conduct]. If you have questions please join our
 [gitter community channel] or open a [GitHub discussion]. Bugs and feature requests go to the [issue tracker].
 
+## 2026-12-25 - Kubidm 1.13.0-rc.4
+
+This is the fourth Kubidm release candidate: **security fixes for dynamic groups and replication**, a page that shows
+people their own access, and a simpler way back after an upgrade. It is a pre-release, not a stable version: try it on a
+copy of your data first. Pin `ghcr.io/pando85/kubidmd:1.13.0-rc.4` (and `kubidm-tools`, `radius`); the `1.13` and
+`latest` tags are published with stable 1.13.0. The [changelog] has the full list of changes. If you run Kanidm today,
+read [Migrating from Kanidm][migration guide] instead of the upgrade steps below. If you come from an older release
+candidate, read its steps as well.
+
+### 1.13.0-rc.4 Security Fixes
+
+- **Access through some dynamic groups outlived the membership** in 1.13.0-rc.1 to 1.13.0-rc.3. If the rule of a dynamic
+  group names another group, people who left that group stayed in the dynamic group. This was also so when a temporary
+  membership or just-in-time access ended. The upgrade corrects these groups. See [Dynamic groups].
+- **A server that was away for more than 7 days** could keep deleted accounts and revoked sessions, and bring them back
+  on other servers. Now it has to be refreshed first. This only matters if you run more than one server.
+
+### 1.13.0-rc.4 Release Highlights
+
+- **[My access]**: people see which groups they are in, when a membership ends and which of their requests wait.
+- **Denied sign-ins** say why in general words, and offer "Sign in with a passkey" if that is what is needed.
+- **ID tokens** say how the person signed in, with the `acr` and `amr` claims.
+- **External sign-in providers** are managed with `kubidm system federation`, and people are linked to them with
+  `kubidm person federation`.
+- **A restore can replace a database that the running version can't load.** This makes it easier to go back to this
+  version from a later one.
+- **Fixes**: an upgrade no longer fails if a built-in entry was deleted, and an entry that is created again with the
+  UUID of a deleted one no longer damages other servers.
+
+### 1.13.0-rc.4 Before You Upgrade
+
+**Everyone**
+
+- **Back up first.** The Kubidm extension level stays at 8.
+- **To go back**, move the database file aside and restore the backup into a new one with 1.13.0-rc.3, see
+  [how to roll back]. That version can't replace a database that it can't load.
+
+**If you use dynamic groups with a rule on `memberof` or `directmemberof`**
+
+- **The first start takes access away from people who no longer match the rule, and gives it to people who match and
+  were missing.** Look at these groups before the upgrade. The log then has
+  `Corrected the members of a dynamic group that did not follow its rule` for each group that changed.
+- A rule that names a group that does not exist now matches nobody. If a group was renamed after a rule named it, set
+  that rule again before the upgrade.
+- A group can't be renamed while a rule names it, nor deleted while a rule refers to it. New rules can only name groups
+  that exist. This also applies to tools that manage groups, such as Kaniop.
+
+**If you run more than one server**
+
+- **Before the upgrade, check that online backups succeed on every server.** If they fail with
+  `DB0005BackupEntrySemanticInvalid`, do not restart that server: see [entries that are not complete].
+- **Upgrade every server.** All the replication fixes need this: one that is not upgraded can still accept a server that
+  was away for too long, or store a part of an entry.
+- **Upgrade a server before you refresh it.**
+- **Servers that already differ need a refresh by hand.** The upgrade does not repair them. If a server was ever away
+  for more than 7 days, or could not pull from another one for that long, and was not refreshed after that, follow
+  [a node was away for more than 7 days]. It also says which server to refresh.
+- **Alert on two new log lines.** `/readyz` can stay 200 with both, and `automatic_refresh` does not repair them:
+  - `this server has missed changes of another server for too long`
+  - `the supplier sent a change of an entry that this server does not have`
+
+### 1.13.0-rc.4 Known Limitations
+
+- Like every release candidate, it is a development build: it marks the database with the development taint and runs the
+  1.13 domain migration at every start. Stable 1.13.0 waits for upstream Kanidm to finalise its 1.13 storage series.
+- Static members that an earlier revive left in a dynamic group are not removed: remove them by hand.
+- Replication:
+  - A server that was away for more than 7 days can still show `healthy`. The runbook has the log lines to look for.
+  - For up to 10 minutes after a server comes back from almost exactly 7 days, a healthy one that pulls from it can be
+    told to refresh. Refresh the server that was away first, or turn `automatic_refresh` off on the others.
+- `acr` and `amr` are only on ID tokens, not on access tokens or in userinfo.
+- The web interface is in English only. It has no buttons to sign in through another identity provider, and OAuth2
+  applications, delegations, SCIM targets and the rules of dynamic groups are managed with the command line tool or the
+  API. Access requests are created, cancelled and executed with the command line tool.
+- The limitations of sign-in policies, reset links and the crab are the same as in 1.13.0-rc.3, see below.
+
+What no test covers:
+
+- Upgrading replicas together with real containers: the upgrade test has one server.
+- Going back to Kanidm after a migration.
+- The package and Kubernetes commands of the way back to 1.13.0-rc.3: the upgrade test goes back with Docker.
+- A restore over a database that can't be loaded, with a full disk or on a file system without hard links.
+
 ## 2026-12-24 - Kubidm 1.13.0-rc.3
 
 This is the third Kubidm release candidate: an animated guide for people's own settings, sign-in policies that also
@@ -309,3 +392,7 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [Guided Web UI]: https://pando85.github.io/kubidm/master/guided_web_ui.html
 [Sign-in policies]: https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html
 [health endpoints and metrics]: https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html
+[Dynamic groups]: https://pando85.github.io/kubidm/master/accounts/groups.html#rule-based-dynamic-groups
+[My access]: https://pando85.github.io/kubidm/master/accounts/my_access.html
+[entries that are not complete]: https://pando85.github.io/kubidm/master/runbooks/replication.html#entries-that-are-not-complete
+[a node was away for more than 7 days]: https://pando85.github.io/kubidm/master/runbooks/replication.html#a-node-was-away-for-more-than-7-days
