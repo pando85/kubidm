@@ -101,6 +101,45 @@ export async function person(request, name, displayname) {
     return { idmAdmin, secret: await setCredentials(idmAdmin, name) };
 }
 
+/**
+ * An application that every person may use, and a sign-in policy with these attributes. Returns the
+ * address that the application would send a person to.
+ */
+export async function appWithPolicy(idmAdmin, name, displayname, attrs) {
+    const redirect = `https://${name}.example.com/cb`;
+    await idmAdmin.post("/v1/oauth2/_public", {
+        attrs: {
+            name: [name],
+            displayname: [displayname],
+            oauth2_rs_origin_landing: [`https://${name}.example.com/`],
+            oauth2_strict_redirect_uri: ["true"],
+        },
+    });
+    await idmAdmin.post(`/v1/oauth2/${name}/_attr/oauth2_rs_origin`, [redirect]);
+    await idmAdmin.post(`/v1/oauth2/${name}/_scopemap/idm_all_persons`, ["openid"]);
+    await idmAdmin.post("/v1/raw/create", {
+        entries: [
+            {
+                attrs: {
+                    class: ["object", "sign_in_policy"],
+                    name: [`${name}_policy`],
+                    sign_in_policy_client: [name],
+                    ...attrs,
+                },
+            },
+        ],
+    });
+    const query = new URLSearchParams({
+        client_id: name,
+        response_type: "code",
+        redirect_uri: redirect,
+        scope: "openid",
+        code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        code_challenge_method: "S256",
+    });
+    return `/ui/oauth2?${query}`;
+}
+
 async function signInWithApi(request, name, secret) {
     return new Session(request, await signIn(request, name, PASSWORD, secret));
 }

@@ -46,6 +46,7 @@ mod requests;
 mod reset;
 mod reviews;
 mod signin;
+mod signin_policy;
 mod signup;
 #[cfg(debug_assertions)]
 mod ui_lab;
@@ -200,6 +201,10 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             .route("/_lab", get(ui_lab::view_lab_get))
             .route("/_lab/band_slim", get(ui_lab::view_band_slim_get))
             .route("/_lab/band_facing", get(ui_lab::view_band_facing_get))
+            .route(
+                "/_lab/sign_in_denied/{cause}",
+                get(ui_lab::view_sign_in_denied_get),
+            )
     } else {
         unguarded_router
     };

@@ -103,9 +103,10 @@ impl SignInStep {
                 ReauthPurpose::Decision(what) => band.note(format!(
                     "You are about to decide on {what}. You see it again before you do."
                 )),
-                ReauthPurpose::OAuth2 { client_name } => {
-                    band.text(" to continue to ").app(client_name.clone(), None)
-                }
+                ReauthPurpose::OAuth2 { client_name } => band
+                    .text(" to continue to ")
+                    .app(client_name.clone(), None)
+                    .note("This app needs a recent sign-in."),
             };
         }
 

@@ -346,6 +346,17 @@ gets an error status or no answer, with the ID for support, and the page stays a
 
 With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show both bands with every kind of name.
 
+## Sign-in denied
+
+`src/https/views/signin_policy.rs` has the words for someone whom a sign-in policy stopped: the page
+`kit/sign_in_denied.html`, and the notice of the sign-in page when a stronger credential is needed. The cause comes from
+`SignInCause` in `server/lib/src/idm/signin_policy/cause.rs`, which has no networks, times or names. Keep it like that,
+and never put the cause into a redirect: the application reads those.
+
+With the UI Lab enabled, `/ui/_lab/sign_in_denied/{cause}` shows the page for `rules`, `account`, `time`, `network`,
+`pending`, `stronger`, `passkey`, `approved-passkey` and `recent`. `tests/ui/sign_in_denied.e2e.mjs` takes a picture of
+each, in the CI artifact `web-ui-pictures-…`.
+
 ## Navigation
 
 `base_htmx_with_nav.html` is the frame of every signed in page: the skip link, the band with the navigation

@@ -27,4 +27,4 @@ pub(crate) mod reauth;
 pub mod scim;
 pub mod server;
 pub mod serviceaccount;
-pub(crate) mod signin_policy;
+pub mod signin_policy;

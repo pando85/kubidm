@@ -51,5 +51,6 @@ mod web_failure;
 mod web_navigation;
 mod web_requests;
 mod web_reviews;
+mod web_sign_in_denied;
 mod web_signin;
 mod web_theme;

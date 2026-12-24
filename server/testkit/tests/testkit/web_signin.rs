@@ -100,7 +100,7 @@ impl Page {
     }
 
     /// What the form of a passkey or security key page asks the browser to sign.
-    fn challenge(&self) -> RequestChallengeResponse {
+    pub(super) fn challenge(&self) -> RequestChallengeResponse {
         let (_, challenge) = self
             .html
             .split_once("data-challenge=\"")
@@ -138,7 +138,7 @@ fn code(totp: &Totp) -> String {
 }
 
 /// The value of the `cred` field, as `pkhtml.js` writes it.
-fn as_posted(assertion: &PublicKeyCredential) -> String {
+pub(super) fn as_posted(assertion: &PublicKeyCredential) -> String {
     let encode = |bytes: &[u8]| URL_SAFE_NO_PAD.encode(bytes);
     let response = &assertion.response;
     json!({
