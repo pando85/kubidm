@@ -55,8 +55,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 ### Fixed
 
 - Replication: an entry that is created with the UUID of a deleted one now reaches servers that have not purged the
-  deletion yet. Until now they ignored it, and a later change left them with a part of the entry. Such a server could not
-  start again. Before you upgrade, check that online backups succeed on every server: see
+  deletion yet. Until now they ignored it, and a later change left them with a part of the entry. Such a server could
+  not start again. Before you upgrade, check that online backups succeed on every server: see
   [Entries That Are Not Complete](https://pando85.github.io/kubidm/master/runbooks/replication.html#entries-that-are-not-complete)
 - Replication: a server that gets a change of an entry that it does not have now refuses it and changes nothing. The log
   names the entry and says which server to refresh

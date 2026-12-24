@@ -84,28 +84,28 @@ then removes the entry on the other nodes.
 
 **If the node does not start any more:**
 
-1. Stop the service. Move the database file (`db_path`) to another directory, with the `-wal`, `-shm` and `-journal` files
-   beside it where they exist. Keep them: they are the only copy of changes that this node had not sent.
+1. Stop the service. Move the database file (`db_path`) to another directory, with the `-wal`, `-shm` and `-journal`
+   files beside it where they exist. Keep them: they are the only copy of changes that this node had not sent.
 2. Start the node. It creates an empty database with a new replication certificate.
 3. Exchange the certificates with the other nodes again, as described in
    [TLS rotation](tls_rotation.md#replication-certificates).
 4. Refresh the node, with steps 2 and 3 of [Fix](#fix).
 
-Then check the entry on every node. If it is missing everywhere, create it again. Add it to its groups again if they lost
-it.
+Then check the entry on every node. If it is missing everywhere, create it again. Add it to its groups again if they
+lost it.
 
 ### The node refuses changes
 
-The node stores no more entries like that. Instead it refuses all changes from that supplier, and changes nothing. The log
-has `the supplier sent a change of an entry that this server does not have`, with the UUID.
+The node stores no more entries like that. Instead it refuses all changes from that supplier, and changes nothing. The
+log has `the supplier sent a change of an entry that this server does not have`, with the UUID.
 
 | Log says                               | `replication_state` | What to do                                                |
 | -------------------------------------- | ------------------- | --------------------------------------------------------- |
 | `This server must be refreshed`        | `refresh_required`  | Refresh this node. `automatic_refresh` does it on its own |
 | `Check whether this entry was deleted` | `failed`            | Look up the UUID on the other nodes, then decide as below |
 
-- If the entry was deleted on purpose, **the supplier is out of date**. Refresh the supplier from this node or from another
-  good one. Do not refresh this node from it: that brings deleted entries back.
+- If the entry was deleted on purpose, **the supplier is out of date**. Refresh the supplier from this node or from
+  another good one. Do not refresh this node from it: that brings deleted entries back.
 - If the entry should exist, refresh this node from a node that has it.
 
 > **A refresh loses the changes that the refreshed node had not sent yet.** This includes logouts, revoked sessions and

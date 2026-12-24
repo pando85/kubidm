@@ -460,21 +460,22 @@ happens when a tool sets the UUID, or when a built-in entry is created again.
 
 #### What broke
 
-The tombstone always won, so B ignored the new entry, but recorded the change IDs as seen. A never sent them again. After
-time 4, the next change of X on A reached B with only the attributes that changed. B stored them as an entry without a
-UUID. A server can't load such an entry, so B failed at its next start. While it still ran, B could make a tombstone of
-the entry later, which deleted it on A too.
+The tombstone always won, so B ignored the new entry, but recorded the change IDs as seen. A never sent them again.
+After time 4, the next change of X on A reached B with only the attributes that changed. B stored them as an entry
+without a UUID. A server can't load such an entry, so B failed at its next start. While it still ran, B could make a
+tombstone of the entry later, which deleted it on A too.
 
 #### The rule for tombstones
 
-A live entry replaces a tombstone only if a purge at the moment of its creation would have removed the tombstone. That is
-`EntryChangeState::is_purged_at`: the change ID of the creation, minus `CHANGELOG_MAX_AGE`, is later than the change ID of
-the tombstone. In all other cases the tombstone wins, as before. `merge_state` applies the rule in three places:
+A live entry replaces a tombstone only if a purge at the moment of its creation would have removed the tombstone. That
+is `EntryChangeState::is_purged_at`: the change ID of the creation, minus `CHANGELOG_MAX_AGE`, is later than the change
+ID of the tombstone. In all other cases the tombstone wins, as before. `merge_state` applies the rule in three places:
 
 - incoming live entry, stored tombstone: the entry is taken as it is, with the change IDs of its server
 - incoming tombstone, stored live entry: the same rule, so that the order of the pulls does not matter
-- two tombstones: the older one is kept as before, unless it was purged before the newer one was made. Then the newer one
-  belongs to the entry that was created again. If the older one were kept, a late copy of that entry could replace it
+- two tombstones: the older one is kept as before, unless it was purged before the newer one was made. Then the newer
+  one belongs to the entry that was created again. If the older one were kept, a late copy of that entry could replace
+  it
 
 A server that has the tombstone can only create the entry after its own purge, so its new entry always passes. The limit
 is the constant of the purge. It can't be configured, and it is the same upstream. If a future version changes it, a
@@ -486,22 +487,22 @@ An old copy of the deleted entry never passes:
 - The change ID of the creation is set once. Changes, the recycle bin, a revive, a refresh and a backup all keep it.
 - An entry becomes a tombstone only after `RECYCLEBIN_MAX_AGE` in the recycle bin, so the tombstone is always later than
   the creation. To pass, the creation would have to be at least 7 days later than the tombstone.
-- This covers a server that never saw the deletion, a revived entry and an entry from a refresh. A conflict copy has a new
-  UUID, so it never meets the tombstone.
+- This covers a server that never saw the deletion, a revived entry and an entry from a refresh. A conflict copy has a
+  new UUID, so it never meets the tombstone.
 - Memorials skip the recycle bin when the account they belong to is revived. Their tombstone is still later than their
   creation, unless the clocks of the servers differ by more than 7 days. A memorial gives no access.
 
 #### The check before a change is applied
 
 `consumer_apply_changes_v1` first checks every live entry that comes without its `uuid` attribute. If this server has
-nothing that it is a change of, the whole incremental is refused. This happens before the first write, so no entry changes
-and the RUV does not advance. The log names the UUID.
+nothing that it is a change of, the whole incremental is refused. This happens before the first write, so no entry
+changes and the RUV does not advance. The log names the UUID.
 
 - If the entry was created recently, it can't be one that this server deleted and purged. The result is "refresh
   required", with the usual rules for `automatic_refresh`.
 - If it is older than `CHANGELOG_MAX_AGE` plus `RECYCLEBIN_MAX_AGE`, this server may have deleted and purged it, while
-  the supplier never saw that. A refresh from that supplier would bring back what was deleted. So the result is an error,
-  never an automatic refresh, and an administrator decides which server is right.
+  the supplier never saw that. A refresh from that supplier would bring back what was deleted. So the result is an
+  error, never an automatic refresh, and an administrator decides which server is right.
 
 These changes come without `uuid` in normal use and are not refused:
 
@@ -528,13 +529,13 @@ The tests are in `server/lib/src/repl/tests/tombstone_uuid_reuse.rs`, unless ano
 
 Inferred from the code, not tested:
 
-- Only the consumer decides. A server without the fix still ignores the new entry, and can still send a tombstone that it
-  made from an entry without a UUID. That tombstone is later than the entry, so it wins. Upgrade every server.
+- Only the consumer decides. A server without the fix still ignores the new entry, and can still send a tombstone that
+  it made from an entry without a UUID. That tombstone is later than the entry, so it wins. Upgrade every server.
 - A server that already has an entry without a UUID is not repaired. See
   [the runbook](../../runbooks/replication.md#entries-that-are-not-complete).
 
-When an upstream sync touches `merge_state` or `consumer_apply_changes_v1`, keep the behaviour described here, also if git
-reports no conflict.
+When an upstream sync touches `merge_state` or `consumer_apply_changes_v1`, keep the behaviour described here, also if
+git reports no conflict.
 
 ### Schema
 

@@ -282,9 +282,9 @@ refuses the result, or starts on it and reads it when the extension level is the
   loses logouts and key revocations (#708). An upstream sync can revert this in `entry.rs`, `repl/consumer.rs` or
   `valueset/session.rs` without a conflict. See
   [Merged Attributes and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#merged-attributes-and-change-identifiers)
-- Letting a tombstone or a live entry win by another rule than `is_purged_at` in `merge_state`, or dropping the check for
-  missing entries before the first write in `consumer_apply_changes_v1` (#766): deleted accounts come back, or a server
-  can't start again. An upstream sync can revert this in `entry.rs` or `repl/consumer.rs` without a conflict. See
+- Letting a tombstone or a live entry win by another rule than `is_purged_at` in `merge_state`, or dropping the check
+  for missing entries before the first write in `consumer_apply_changes_v1` (#766): deleted accounts come back, or a
+  server can't start again. An upstream sync can revert this in `entry.rs` or `repl/consumer.rs` without a conflict. See
   [An Entry Is Created Again](book/src/developers/designs/replication_design_and_notes.md#an-entry-is-created-again)
 
 ## Environment Variables
