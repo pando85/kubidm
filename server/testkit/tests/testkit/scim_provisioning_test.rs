@@ -1102,8 +1102,7 @@ async fn test_scim_provisioning_rejected_token() {
     set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
 
     let entry = status_eventually(&admin, "the rejection is recorded", |entry| {
-        status_value(entry, ATTR_SCIM_TARGET_LAST_ERROR)
-            == Some("HTTP 401: [detail withheld: it repeats the bearer token]")
+        status_value(entry, ATTR_SCIM_TARGET_LAST_ERROR) == Some("HTTP 401: Unauthorized")
     })
     .await;
     assert_eq!(status_value(&entry, ATTR_SCIM_TARGET_LAST_SUCCESS), None);
@@ -1126,11 +1125,7 @@ async fn test_scim_provisioning_rejected_token() {
     status_eventually(&admin, "the error is cleared", up_to_date).await;
 
     // The audit log records the failed pass with its error, and no token.
-    let audit = audit_eventually(
-        &audit_path,
-        r#""reason":"HTTP 401: [detail withheld: it repeats the bearer token]""#,
-    )
-    .await;
+    let audit = audit_eventually(&audit_path, r#""reason":"HTTP 401: Unauthorized""#).await;
     for token in [REJECTED_TOKEN, TOKEN] {
         let line = audit.lines().find(|line| line.contains(token));
         assert_eq!(line, None, "a bearer token is in the audit log");

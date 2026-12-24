@@ -87,8 +87,10 @@ fn error_detail(detail: &str, token: &ScimBearerToken) -> String {
 
 /// A failed request.
 ///
-/// The message is stored, logged and audited. It never carries the bearer token, the URL,
-/// or text of the response other than what [error_detail] lets through.
+/// The message is stored, logged and audited. It leaves out the URL, and the only text of a
+/// response it carries is the `detail` of an error other than 401, as [error_detail] lets it
+/// through. That keeps out the bearer token in the forms [repeats_token] recognizes, not in
+/// every form a target could repeat it in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ScimClientError {
     /// The HTTP status, when the target answered.
@@ -257,6 +259,9 @@ impl ScimClient {
             let message = serde_json::from_slice::<ScimErrorResponse>(&body)
                 .ok()
                 .and_then(|error| error.detail)
+                // A refused credential is where a target would repeat it, in a form that
+                // may not be recognized, and the status already names the cause.
+                .filter(|_| status != StatusCode::UNAUTHORIZED)
                 .map(|detail| error_detail(&detail, &self.token))
                 .unwrap_or_else(|| {
                     status
@@ -423,6 +428,7 @@ impl ScimClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn token() -> ScimBearerToken {
         ScimBearerToken::new("tok".to_string())
@@ -469,7 +475,7 @@ mod tests {
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or_default();
             (
-                axum::http::StatusCode::UNAUTHORIZED,
+                axum::http::StatusCode::FORBIDDEN,
                 detail_body(&format!("rejected: {sent}")),
             )
         });
@@ -483,7 +489,7 @@ mod tests {
         let url = Url::parse(&format!("http://{addr}/scim/v2")).expect("url");
         let client = ScimClient::new(&url, &secret()).expect("client");
         let err = client.list_users().await.expect_err("refused");
-        assert_eq!(err.to_string(), format!("HTTP 401: {DETAIL_WITHHELD}"));
+        assert_eq!(err.to_string(), format!("HTTP 403: {DETAIL_WITHHELD}"));
     }
 
     #[tokio::test]
@@ -500,8 +506,8 @@ mod tests {
             format!("{}{SECRET}", "x".repeat(MAX_ERROR_DETAIL - 4)),
         ] {
             assert_eq!(
-                refusal(401, detail_body(&detail)).await,
-                format!("HTTP 401: {DETAIL_WITHHELD}"),
+                refusal(400, detail_body(&detail)).await,
+                format!("HTTP 400: {DETAIL_WITHHELD}"),
                 "{detail}"
             );
         }
@@ -509,6 +515,73 @@ mod tests {
             refusal(409, detail_body("userName \"alice\" is taken")).await,
             "HTTP 409: userName \"alice\" is taken"
         );
+    }
+
+    /// The detail of a 401 is dropped, whatever form it repeats the token in.
+    #[tokio::test]
+    async fn details_of_refused_credentials_are_dropped() {
+        for detail in [
+            // Base64 of the token, which is not recognized.
+            "czNjcjN0L1Rva2VuK1ZhbHVlIjAxMjM0NTY3ODlhYmNkZWZnaGlq".to_string(),
+            SECRET.chars().rev().collect(),
+            "token expired".to_string(),
+        ] {
+            assert_eq!(
+                refusal(401, detail_body(&detail)).await,
+                "HTTP 401: Unauthorized"
+            );
+        }
+    }
+
+    /// A target that answers every connection with the bytes of `response`.
+    async fn raw_target(response: String) -> Url {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0; 4096];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        Url::parse(&format!("http://{addr}/scim/v2")).expect("url")
+    }
+
+    /// Nothing else of a response is quoted: headers, status line, or a broken body.
+    #[tokio::test]
+    async fn responses_are_not_quoted_outside_the_detail() {
+        let answer = |status: &str, headers: &str, body: &str| {
+            format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{headers}\r\n{body}",
+                body.len()
+            )
+        };
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for response in [
+            answer(
+                "302 Found",
+                &format!("Location: https://x/?t={SECRET}\r\n"),
+                "",
+            ),
+            answer(&format!("499 {SECRET}"), "", ""),
+            answer("429 x", &format!("Retry-After: {SECRET}\r\n"), ""),
+            answer("403 x", "", SECRET),
+            answer("200 OK", "Content-Encoding: gzip\r\n", SECRET),
+            format!("{SECRET} garbage\r\n\r\n"),
+            format!("HTTP/1.1 200 OK\r\n{SECRET}\u{1}: x\r\n\r\n"),
+            format!("{chunked}{SECRET}\r\n"),
+            // Closed before the whole body was sent.
+            format!("HTTP/1.1 200 OK\r\nContent-Length: 9000\r\n\r\n{SECRET}"),
+        ] {
+            let url = raw_target(response.clone()).await;
+            let client = ScimClient::new(&url, &secret()).expect("client");
+            let err = client.list_users().await.expect_err("refused");
+            let shown = format!("{err} {err:?}");
+            assert!(!shown.contains("s3cr3t"), "{response:?}: {shown}");
+        }
     }
 
     /// A detail of several lines can not be stored, which would leave the previous status.

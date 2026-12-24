@@ -79,7 +79,8 @@ No log line and no metric at all means the engine is not running on this server,
 
 Kubidm 1.13.0-rc.1 to rc.3 kept the error `detail` of a target as it was. A target that repeats the `Authorization`
 header there put its bearer token into the last error of the target entry, the server log and the audit sinks. Later
-releases withhold such a detail, and show `[detail withheld: it repeats the bearer token]`.
+releases drop the `detail` of a `401`, and withhold any other that repeats the token, showing
+`[detail withheld: it repeats the bearer token]`. A token made of ordinary words can have a harmless detail withheld.
 
 The last error of an enabled target is replaced or cleared by the next run that differs. A disabled target keeps it.
 Server logs, audit logs and backups are not rewritten. If the token may be in any of them, issue a new one on the target,

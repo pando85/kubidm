@@ -14,8 +14,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 ### Security
 
 - Outbound SCIM: a target that repeated its bearer token in an error could get it stored as the target's last error, and
-  from there logged and audited. An error detail that holds the token, or a piece of it, is now withheld, and transport
-  and parse errors no longer name the URL or quote the response. Affects v1.13.0-rc.1 to rc.3. Nothing already written is
+  from there logged and audited. The detail of a `401` is now dropped, another detail that holds the token, or a piece of
+  it, is withheld, and transport and parse errors no longer name the URL or quote the response. Affects v1.13.0-rc.1 to rc.3. Nothing already written is
   rewritten: if a target may have repeated its token, set a new one. See
   [SCIM target failing](https://pando85.github.io/kubidm/master/runbooks/scim_target_failing.html#a-token-in-an-old-error)
 
