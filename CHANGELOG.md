@@ -84,7 +84,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and says what to do. Before, a deleted domain info was taken for a new database
 - A deleted entry no longer keeps its name in the index, and a synchronised entry no longer keeps an external ID that it
   gave up. If the old value was looked up in the transaction that removed it, it was stored again, until the next
-  reindex
+  reindex. An upgrade from 1.12 reindexes. If the server already ran a 1.13.0 release candidate, stop it and run
+  `kubidmd database reindex` once to remove such values
 - Replication: if one entry gave up a name or an external ID and another one took it, both since the last replication,
   the other server could fail to find the new owner while it applied the changes
 

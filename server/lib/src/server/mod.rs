@@ -3931,13 +3931,25 @@ mod tests {
 
         let mut server_txn = server.write(ct).await.unwrap();
         server_txn.internal_delete_uuid(t_uuid).expect("delete");
-        assert_eq!(server_txn.uuid_to_spn(t_uuid), Ok(None));
-        assert_eq!(server_txn.uuid_to_rdn(t_uuid), Ok(no_rdn.clone()));
+        // Together, so that a failure shows both.
+        assert_eq!(
+            (
+                server_txn.uuid_to_spn(t_uuid),
+                server_txn.uuid_to_rdn(t_uuid)
+            ),
+            (Ok(None), Ok(no_rdn.clone()))
+        );
         server_txn.commit().expect("commit");
 
         let mut server_txn = server.write(ct).await.unwrap();
-        assert_eq!(server_txn.uuid_to_spn(t_uuid), Ok(None));
-        assert_eq!(server_txn.uuid_to_rdn(t_uuid), Ok(no_rdn));
+        // Together, so that a failure shows both.
+        assert_eq!(
+            (
+                server_txn.uuid_to_spn(t_uuid),
+                server_txn.uuid_to_rdn(t_uuid)
+            ),
+            (Ok(None), Ok(no_rdn))
+        );
     }
 
     #[qs_test]
