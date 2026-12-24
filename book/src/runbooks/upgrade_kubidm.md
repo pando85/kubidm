@@ -138,30 +138,44 @@ To use the kept database with the new version again, **first move the restored o
 `-journal` files**. Never rename the kept file over it. A server that was killed leaves a `-wal` file, and SQLite would
 write its content into whatever database has that name next. The rename would also destroy the restored database.
 
+Set `kept` to the name that the restore printed. If your database is `kanidm.db`, as after a migration from Kanidm, put
+`kanidm.db` in place of `kubidm.db` in both `db` and `kept`. The commands stop at the first error. They move the
+restored database into a new directory, `restored-<time>`.
+
 ```bash
-systemctl stop kubidmd
-cd /var/lib/private/kubidmd   # the directory of db_path
-mkdir restored
-for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
-    [ ! -e "$file" ] || mv "$file" restored/
-done
-mv kubidm.db.replaced-<time> kubidm.db
-# Install the new package, then:
-systemctl start kubidmd
+systemctl stop kubidmd &&
+sh -ec '
+  cd /var/lib/private/kubidmd   # the directory of db_path
+  db=kubidm.db
+  kept=kubidm.db.replaced-<time>
+  aside=restored-$(date -u +%Y%m%dT%H%M%SZ)
+  ls -l "$kept"
+  mkdir "$aside"
+  for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+      if [ -e "$file" ]; then mv "$file" "$aside/"; fi
+  done
+  mv "$kept" "$db"' &&
+echo "The kept database is back"
 ```
 
-In a container, stop the server and run the same on the volume with the tools image. Then start the new image.
+When it prints `The kept database is back`, install the new package and run `systemctl start kubidmd`.
+
+In a container, run the same on the volume with the tools image. Then start the new image.
 
 ```bash
-docker stop <container name>
-docker run --rm -v kubidmd:/data ghcr.io/pando85/kubidm-tools:<new version> sh -c '
-  set -e
+docker stop <container name> &&
+docker run --rm -v kubidmd:/data ghcr.io/pando85/kubidm-tools:<new version> sh -ec '
   cd /data
-  mkdir restored
-  for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
-      if [ -e "$file" ]; then mv "$file" restored/; fi
+  db=kubidm.db
+  kept=kubidm.db.replaced-<time>
+  aside=restored-$(date -u +%Y%m%dT%H%M%SZ)
+  ls -l "$kept"
+  mkdir "$aside"
+  for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+      if [ -e "$file" ]; then mv "$file" "$aside/"; fi
   done
-  mv kubidm.db.replaced-<time> kubidm.db'
+  mv "$kept" "$db"' &&
+echo "The kept database is back"
 ```
 
 Changes made on the restored database are not in the kept one. With WAL archiving, take a new backup after the start.
@@ -178,19 +192,29 @@ Keep the moved files until the old version works.
 #### Package install
 
 ```bash
-systemctl stop kubidmd
-cd /var/lib/private/kubidmd   # the directory of db_path
-mkdir upgraded
-for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
-    [ ! -e "$file" ] || mv "$file" upgraded/
-done
-# Install the old package, then:
-kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz
-chown --reference=upgraded/kubidm.db kubidm.db*   # the restore ran as root, the server does not
+systemctl stop kubidmd &&
+sh -ec '
+  cd /var/lib/private/kubidmd   # the directory of db_path
+  mkdir upgraded
+  for file in kubidm.db kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
+      if [ -e "$file" ]; then mv "$file" upgraded/; fi
+  done
+  ls -l upgraded/kubidm.db'
+```
+
+If that shows the moved database, install the old package. Then:
+
+```bash
+cd /var/lib/private/kubidmd &&
+kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz &&
+chown --reference=upgraded/kubidm.db kubidm.db* &&   # the restore ran as root, the server does not
 systemctl start kubidmd
 ```
 
 The restore logs `SQLite Error ... no such table: id2entry` once, because the database is new. It is harmless.
+
+If the restore exits with code 3 or 4, the commands after it did not run, but the database was restored. Run only the
+last two, and see [the exit codes](restore_and_pitr.md#fix).
 
 #### Docker
 

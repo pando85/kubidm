@@ -1277,9 +1277,12 @@ individual files in the volume!
 ```bash
 docker stop <container name>
 # Backup your docker's volume folder
-# cp -a /path/to/my/volume /path/to/my/backup-volume
+# mkdir /path/to/my/backup-volume && cp -a /path/to/my/volume/. /path/to/my/backup-volume/
 docker start <container name>
 ```
+
+The `/.` at the end copies the content also when the path is a symbolic link. Without it, `cp -a` copies only the link.
+The packages have such a link: `/var/lib/kubidmd` leads to `/var/lib/private/kubidmd`.
 
 Restoration is the reverse process where you copy the entire folder back into place. Empty the volume first, or move its
 content away. A `-wal` file of the current database that stays there would be written into the old one.

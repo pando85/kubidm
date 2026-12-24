@@ -51,13 +51,24 @@ database file with the backup directory and the WAL directory still in place. Fo
    systemctl stop kubidmd
    ```
 
-2. Copy the database, the WAL directory and the local backup directory aside. A restore or recovery records the history
-   after its target as abandoned in the archive, and this copy is the only way back if the wrong target was chosen:
+2. Copy the data directory aside: the database, the WAL directory and the local backup directory. A restore or recovery
+   records the history after its target as abandoned in the archive, and this copy is the only way back if the wrong
+   target was chosen.
+
+   This page uses the directory of the Debian package, `/var/lib/private/kubidmd`. Yours is the directory of `db_path`:
+   `/var/lib/private/kubidm` with the other systemd units. `/var/lib/kubidmd` is only a symbolic link to it, and a copy
+   of the link holds no data. The database is `kanidm.db` instead of `kubidm.db` after a migration from Kanidm.
 
    ```bash
-   cp -a /var/lib/kubidm /var/lib/kubidm.before-restore
-   cp -a /var/lib/kubidm/backups /var/lib/kubidm/backups.before-restore
+   mkdir /var/lib/private/kubidmd.before-restore &&
+   cp -a /var/lib/private/kubidmd/. /var/lib/private/kubidmd.before-restore/ &&
+   cmp /var/lib/private/kubidmd/kubidm.db /var/lib/private/kubidmd.before-restore/kubidm.db &&
+   echo "The copy is complete"
    ```
+
+   Go on only when it prints `The copy is complete`. If `mkdir` says that the directory exists, there is an older copy:
+   take another name. If the database file is gone, `cmp` fails: check with `ls` that the copy holds the rest. Copy
+   `online_backup.path` and the `local_path` of the WAL archive the same way when they are in other directories.
 
 3. Recover to the target, or restore a single backup:
 
@@ -68,8 +79,8 @@ database file with the backup directory and the WAL directory still in place. Fo
    kubidmd database recover -c /etc/kubidm/server.toml --latest
 
    # One backup (no WAL archiving, or deliberately this state)
-   kubidmd database verify-backup -c /etc/kubidm/server.toml /var/lib/kubidm/backups/<name>
-   kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/backups/<name>
+   kubidmd database verify-backup -c /etc/kubidm/server.toml /var/lib/private/kubidmd/backups/<name>
+   kubidmd database restore -c /etc/kubidm/server.toml /var/lib/private/kubidmd/backups/<name>
    ```
 
    When the database file is missing, the log shows `SQLite Error ... no such table: id2entry` once while the new
@@ -110,7 +121,7 @@ database file with the backup directory and the WAL directory still in place. Fo
 
    ```bash
    kubidmd database backup -c /etc/kubidm/server.toml \
-       "/var/lib/kubidm/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
+       "/var/lib/private/kubidmd/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
    ```
 
 When the result is wrong (the target was too early or too late), stop the server, put the copy of step 2 back, and
@@ -120,10 +131,17 @@ Move the whole current directory away first, and never copy the old files over t
 wrong database that stays there would be written into the old one:
 
 ```bash
-systemctl stop kubidmd
-mv /var/lib/kubidm /var/lib/kubidm.wrong-target   # a mount point can't be moved: move all its content instead
-cp -a /var/lib/kubidm.before-restore /var/lib/kubidm
+systemctl stop kubidmd &&
+mv -T /var/lib/private/kubidmd /var/lib/private/kubidmd.wrong-target &&
+mkdir /var/lib/private/kubidmd &&
+cp -a /var/lib/private/kubidmd.before-restore/. /var/lib/private/kubidmd/ &&
+cmp /var/lib/private/kubidmd.before-restore/kubidm.db /var/lib/private/kubidmd/kubidm.db &&
+echo "The copy is back"
 ```
+
+Use the real directory here too, not the link. If `mv` fails, nothing has changed. `Directory not empty` means that
+`kubidmd.wrong-target` exists from an earlier try: take another name. `Device or resource busy` means that the directory
+is a mount point: move everything in it, hidden files too, to another place, and go on with the `cp` line.
 
 ## Verify recovery
 
