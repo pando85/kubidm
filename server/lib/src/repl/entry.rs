@@ -181,6 +181,17 @@ impl EntryChangeState {
         }
     }
 
+    /// Kubidm: true if this is a tombstone that a purge at change id `cid` would have removed.
+    ///
+    /// A purge at `cid` trims up to `cid - CHANGELOG_MAX_AGE`, see `QueryServer::write`. An entry
+    /// that was created at `cid` on a server that had this tombstone can only exist because the
+    /// tombstone was purged there first. So it is a new entry, and not a copy of the deleted one.
+    /// Only change ids are compared, so the answer is the same on every server.
+    pub(crate) fn is_purged_at(&self, cid: &Cid) -> bool {
+        cid.sub_secs(CHANGELOG_MAX_AGE)
+            .is_ok_and(|trim_cid| self.can_delete(&trim_cid))
+    }
+
     pub fn is_live(&self) -> bool {
         match &self.st {
             State::Live { .. } => true,

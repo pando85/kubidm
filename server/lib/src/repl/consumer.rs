@@ -391,6 +391,58 @@ impl QueryServerWriteTransaction<'_> {
         }
     }
 
+    /// Kubidm: check that we have the entries that the incoming changes belong to. Otherwise an
+    /// entry without a uuid would be stored, and this server could not start again.
+    ///
+    /// Returns true if the only way to get the missing entries is a refresh from this supplier.
+    /// Returns an error if the supplier may be the one that is out of date: then a refresh from
+    /// it, which can be automatic, could bring deleted entries back.
+    fn consumer_is_missing_base(
+        &mut self,
+        ctx_meta_entries: &[ReplIncrementalEntryV1],
+        ctx_entries: &[ReplIncrementalEntryV1],
+    ) -> Result<bool, OperationError> {
+        // An entry spends RECYCLEBIN_MAX_AGE in the recycle bin before it is a tombstone, and
+        // the tombstone is purged CHANGELOG_MAX_AGE later. So an entry that was created after
+        // this can not be one that was deleted and purged here.
+        let oldest_new = self.trim_cid().sub_secs(RECYCLEBIN_MAX_AGE)?;
+
+        let mut refresh_required = false;
+        let mut maybe_deleted = false;
+
+        for ctx_entry in ctx_meta_entries.iter().chain(ctx_entries) {
+            let Some(created_at) = ctx_entry.partial_created_at() else {
+                continue;
+            };
+            let db_entry = match self.internal_search_all_uuid(ctx_entry.uuid) {
+                Ok(entry) => Some(entry),
+                Err(OperationError::NoMatchingEntries) => None,
+                Err(err) => return Err(err),
+            };
+            if !ctx_entry.is_missing_base(db_entry.as_deref()) {
+                continue;
+            }
+
+            if created_at < oldest_new {
+                maybe_deleted = true;
+                error!(uuid = ?ctx_entry.uuid, %created_at, "Unable to proceed with consumer incremental - the supplier sent a change of an entry that this server does not have. Nothing was changed. Check whether this entry was deleted. If it was, the supplier is out of date and must be refreshed from another server. If it was not, this server must be refreshed.");
+            } else {
+                refresh_required = true;
+                error!(uuid = ?ctx_entry.uuid, %created_at, "Unable to proceed with consumer incremental - the supplier sent a change of an entry that this server does not have. Nothing was changed. This server must be refreshed from a server that has the entry.");
+            }
+        }
+
+        if refresh_required || maybe_deleted {
+            error!("A refresh replaces all content of the refreshed server. Changes that it has not replicated to another server yet are lost, including logouts, revoked sessions and revoked keys. Check them first, and repeat them after the refresh.");
+        }
+
+        if maybe_deleted {
+            Err(OperationError::InvalidEntryState)
+        } else {
+            Ok(refresh_required)
+        }
+    }
+
     #[instrument(level = "debug", skip_all)]
     fn consumer_apply_changes_v1(
         &mut self,
@@ -442,6 +494,13 @@ impl QueryServerWriteTransaction<'_> {
                     "Incoming RUV failed preflight checks, unable to proceed."
                 );
             })?;
+
+        // Kubidm: this must stay before the first change, because the caller commits when a
+        // refresh is required. See "An Entry Is Created Again" in
+        // replication_design_and_notes.md.
+        if self.consumer_is_missing_base(&ctx_meta_entries, &ctx_entries)? {
+            return Ok(ConsumerState::RefreshRequired);
+        }
 
         // == ⚠️  Below this point we begin to make changes! ==
         debug!(
