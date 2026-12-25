@@ -24,7 +24,7 @@ mod delegation_guard;
 mod domain;
 pub(crate) mod dyngroup;
 pub(crate) mod dyngroup_admin;
-mod dyngroup_blocked;
+pub(crate) mod dyngroup_blocked;
 mod eckeygen;
 mod federation_link;
 pub(crate) mod gidnumber;

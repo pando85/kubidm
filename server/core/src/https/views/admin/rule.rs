@@ -189,8 +189,8 @@ pub(super) struct Fault {
 }
 
 impl Fault {
-    /// `is_empty` if the reader sees that there are no members. The server keeps them if nobody
-    /// else could administer it, and an older one always did.
+    /// `is_empty` if the reader sees that there are no members. The server empties every group with
+    /// a fault, but the reader may have no right to see its members.
     pub(super) fn of(rule: &DirectoryRule, is_empty: bool) -> Option<Self> {
         Some(match rule.fault.as_ref()? {
             DirectoryRuleFault::BuiltinParent { builtin, through } => {
@@ -206,9 +206,9 @@ impl Fault {
                         names.join(", ")
                     ),
                     next: if through.is_empty() {
-                        "Take it out of there, and whoever matches the rule is a member again."
+                        "Take it out of there. If it is there through another group, take out the one that is directly in the built-in group. Then whoever matches the rule is a member again."
                     } else {
-                        "Take it out of the group that leads there, or that one out of the built-in group:"
+                        "Take out the group that is directly in the built-in group. That is this group or one that contains it. The way there goes through:"
                     },
                     groups: through.clone(),
                 }
@@ -221,6 +221,36 @@ impl Fault {
                 },
                 why: "It asks who is in this group, in a group that contains it, or in a group whose rule leads back here. So nothing decides who is in it.".to_string(),
                 next: "Change the rule so that it asks only for other groups. If it does already, look at the rules of those groups.",
+                groups: Vec::new(),
+            },
+            DirectoryRuleFault::Excludes { groups, hidden } => {
+                let names: Vec<_> = groups
+                    .iter()
+                    .map(|group| group.name.as_str())
+                    .chain(hidden.then_some("a group that you can't open"))
+                    .collect();
+                Fault {
+                    what: if is_empty {
+                        "This group has no members while its rule excludes a group that lacks members."
+                    } else {
+                        "This rule excludes a group that lacks members."
+                    },
+                    why: format!(
+                        "It leaves out whoever is in {}. Members are missing there, because the server keeps a dynamic group empty until it is corrected. Otherwise this rule would let in people who should stay out.",
+                        names.join(" or ")
+                    ),
+                    next: "Correct the dynamic group that is kept empty. Its page and the server log say what is wrong. Then whoever matches this rule is a member again. Or change this rule so that it no longer excludes that group.",
+                    groups: Vec::new(),
+                }
+            }
+            DirectoryRuleFault::Unseen => Fault {
+                what: if is_empty {
+                    "The server keeps this group empty."
+                } else {
+                    "This rule decides nothing now."
+                },
+                why: "Your account has no right to see why.".to_string(),
+                next: "The server log says why, and what to correct.",
                 groups: Vec::new(),
             },
         })

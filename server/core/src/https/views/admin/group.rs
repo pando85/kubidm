@@ -161,6 +161,12 @@ impl GroupPage {
         self.rule.as_ref().and_then(Words::of)
     }
 
+    /// The rule decides who is in it, and the reader can't see that rule. Then the page must not
+    /// say what the rule does, nor whether it has a fault.
+    fn has_unseen_rule(&self) -> bool {
+        self.group.dynamic && self.rule.as_ref().is_none_or(|rule| rule.filter.is_none())
+    }
+
     /// Why the rule decides nothing, and how to correct it.
     fn rule_fault(&self) -> Option<Fault> {
         let is_empty = self.group.row.members == Some(0);

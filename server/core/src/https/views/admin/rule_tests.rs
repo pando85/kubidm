@@ -125,6 +125,25 @@ fn faults_say_what_to_do() {
     let fault = Fault::of(&rule, true).expect("fault");
     assert!(fault.what.contains("has no members while"));
     assert!(fault.next.starts_with("Change the rule"));
+
+    rule.fault = Some(DirectoryRuleFault::Excludes {
+        groups: vec![group(3, "contractors")],
+        hidden: true,
+    });
+    let fault = Fault::of(&rule, true).expect("fault");
+    assert!(fault.what.contains("has no members while"));
+    assert!(fault
+        .why
+        .contains("is in contractors or a group that you can't open."));
+    assert!(fault.next.starts_with("Correct the dynamic group"));
+    let fault = Fault::of(&rule, false).expect("fault");
+    assert!(!fault.what.contains("has no members"));
+
+    rule.fault = Some(DirectoryRuleFault::Unseen);
+    let fault = Fault::of(&rule, true).expect("fault");
+    assert!(fault.what.contains("keeps this group empty"));
+    assert!(!fault.why.contains("built-in"));
+
     rule.fault = None;
     assert_eq!(Fault::of(&rule, true), None);
 }

@@ -95,8 +95,8 @@ impl DynGroup {
 
     /// Kubidm: the live entry that a term of a rule refers to. `None` if the term is not a
     /// reference, `Some(None)` if it is one that doesn't resolve.
-    pub(super) fn resolve_reference(
-        qs: &mut QueryServerWriteTransaction,
+    pub(super) fn resolve_reference<'a>(
+        qs: &mut impl QueryServerTransaction<'a>,
         attr: &Attribute,
         value: &str,
     ) -> Result<Option<Option<Uuid>>, OperationError> {
@@ -111,8 +111,8 @@ impl DynGroup {
     }
 
     /// Kubidm: collect the references of a rule.
-    fn collect_references(
-        qs: &mut QueryServerWriteTransaction,
+    pub(super) fn collect_references<'a>(
+        qs: &mut impl QueryServerTransaction<'a>,
         rule: &ProtoFilter,
         references: &mut References,
     ) -> Result<(), OperationError> {
