@@ -122,12 +122,16 @@ class BackupIdentityTests(unittest.TestCase):
         self.assertRejected("changed in the conversion: displayname", fork=dropped)
 
     def test_development_taint(self):
-        tainted = copy.deepcopy(FORK)
+        tainted, untainted = copy.deepcopy(FORK), copy.deepcopy(FORK)
         attrs(tainted, DOMAIN)["domain_development_taint"] = {"BO": [True]}
-        self.assertEqual(self.check(build="stable"), [])
+        attrs(untainted, DOMAIN)["domain_development_taint"] = {"BO": [False]}
+        self.assertEqual(self.check(fork=untainted, build="stable"), [])
         self.assertEqual(self.check(fork=tainted, build="pre-release"), [])
-        self.assertRejected("development taint", fork=tainted, build="stable")
-        self.assertRejected("development taint", build="pre-release")
+        # Without a stored value, a release repeats the migration at its next start.
+        for fork in (FORK, tainted):
+            self.assertRejected("development taint", fork=fork, build="stable")
+        for fork in (FORK, untainted):
+            self.assertRejected("development taint", fork=fork, build="pre-release")
 
     def test_signup_required(self):
         self.assertRejected("account signup", fork=without(FORK, SIGNUP))

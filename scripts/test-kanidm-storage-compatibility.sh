@@ -38,8 +38,8 @@ trap cleanup EXIT
 trap 'echo "Compatibility test failed at line $LINENO" >&2; if [ -f "$work/server.log" ]; then tail -n 80 "$work/server.log" >&2; fi' ERR
 umask 077
 
-# A pre-release repeats the domain migration at every start and marks the database, a
-# stable release does neither, so the two take different paths through a migration.
+# A pre-release repeats the domain migration at every start and marks the database. A stable
+# release does neither here, so the two take different paths through a migration.
 fork_version="$("$fork_daemon" version | awk '$1 == "kubidmd" { print $2 }')"
 test -n "$fork_version"
 fork_build=stable
