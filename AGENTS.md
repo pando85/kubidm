@@ -230,6 +230,11 @@ The guard is `scripts/kubidm-extension-level.json`, compared with the code by `t
 (which says how to update it) and with the base branch and the last stable tag of the series by
 `scripts/check-extension-level.py`.
 
+**Built-in access rules.** A patch release that changes a built-in access rule must list it in
+`KUBIDM_CHANGED_BUILTIN_ACPS`, see [the design](book/src/developers/designs/builtin_access_rule_repair.md). The
+definitions are recorded in `scripts/kubidm-builtin-acps.json` (`test_kubidm_builtin_acp_snapshot` says how to update
+it), and `scripts/check-builtin-acp-list.py` compares them with the stable releases of the series.
+
 ## CI/CD
 
 - **Linting**: clippy, rustfmt, codespell, ESLint, Prettier, ruff, mypy
@@ -284,7 +289,7 @@ release) have to refuse each other instead, and converge once both nodes are upg
   master.
 - After a merge, delete the PR branch and any local worktree or build directory it used.
 - The local verification also runs `scripts/check_rebrand.sh`, `scripts/check_forbidden_patterns.sh` and
-  `scripts/check-extension-level.py --base origin/master`.
+  `scripts/check-extension-level.py --base origin/master` and `scripts/check-builtin-acp-list.py`.
 - After a burst of admin merges, freeze merges until one master head has "Linux Build and Test" (`rust_build` with
   S3/OpenFGA), "Kanidm storage compatibility" and "Kanidm image swap" all green. Fix any failure forward first.
 
