@@ -917,6 +917,74 @@ mod tests {
         );
     }
 
+    /// Kubidm: a file can change the class of an entry without naming what the server added.
+    #[qs_test]
+    async fn test_scim_migration_managed_classes(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let [parent, group, person, client] = [(); 4].map(|()| Uuid::new_v4());
+        let mut apply = |assertions| {
+            txn.scim_assert(ScimAssertEvent::new_migration(
+                assertions,
+                Uuid::new_v4(),
+                Some(Default::default()),
+            ))
+            .expect("migration");
+            [group, person, client].map(|uuid| txn.internal_search_uuid(uuid).expect("entry"))
+        };
+        let shown = |name: &str| (Attribute::DisplayName, serde_json::json!(name));
+        let has = |entry: &EntrySealedCommitted, class: EntryClass| {
+            entry.attribute_equality(Attribute::Class, &class.into())
+        };
+        let person_classes = ["person", "account"];
+        let client_classes = [
+            "account",
+            "oauth2_resource_server",
+            "oauth2_resource_server_public",
+        ];
+        let client_attrs = |name: &str| {
+            [
+                shown(name),
+                (
+                    Attribute::OAuth2RsOriginLanding,
+                    serde_json::json!("https://app.example.com/"),
+                ),
+            ]
+        };
+
+        let members = (Attribute::Member, serde_json::json!(["group", "person"]));
+        let [in_group, in_person, new_client] = apply(vec![
+            group_assertion(parent, "parent", &["group"], &[members]),
+            group_assertion(group, "group", &["group"], &[]),
+            group_assertion(person, "person", &person_classes, &[shown("before")]),
+            group_assertion(client, "client", &client_classes, &client_attrs("before")),
+        ]);
+        assert!(has(&in_group, EntryClass::MemberOf));
+        assert!(has(&in_person, EntryClass::MemberOf));
+        assert!(has(&new_client, EntryClass::KeyObject));
+
+        let [in_group, in_person, new_client] = apply(vec![
+            group_assertion(group, "group", &["group", "time_bounded_grant"], &[]),
+            group_assertion(person, "person", &person_classes, &[shown("after")]),
+            group_assertion(client, "client", &client_classes, &client_attrs("after")),
+        ]);
+        assert!(has(&in_group, EntryClass::TimeBoundedGrant));
+        for entry in [&in_group, &in_person] {
+            assert!(has(entry, EntryClass::MemberOf));
+            assert!(entry.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(parent)));
+        }
+        for entry in [&in_person, &new_client] {
+            assert!(
+                entry.attribute_equality(Attribute::DisplayName, &PartialValue::new_utf8s("after"))
+            );
+        }
+        assert!(has(&new_client, EntryClass::KeyObject));
+
+        // A class that a file can manage goes when it isn't named.
+        let [in_group, ..] = apply(vec![group_assertion(group, "group", &["group"], &[])]);
+        assert!(!has(&in_group, EntryClass::TimeBoundedGrant));
+        assert!(has(&in_group, EntryClass::MemberOf));
+    }
+
     /// Kubidm: a migration file that names an entry it can't change fails. It is not recorded
     /// as applied.
     #[qs_test]

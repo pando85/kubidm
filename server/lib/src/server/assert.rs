@@ -1,4 +1,8 @@
-use crate::{prelude::*, redact::LoggableAttrs, server::batch_modify::ModSetValid};
+use crate::{
+    prelude::*,
+    redact::LoggableAttrs,
+    server::{access::migration::MIGRATION_IGNORE_CLASSES, batch_modify::ModSetValid},
+};
 use crypto_glue::s256::Sha256Output;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -90,6 +94,49 @@ enum AssertionInner {
 }
 
 impl QueryServerWriteTransaction<'_> {
+    /// Kubidm: an assertion replaces `class` as a whole, but doesn't have to name the classes that
+    /// the server adds to an entry itself, such as `memberof` when it joins a group. It couldn't
+    /// remove them. This also warns when a group stops allowing temporary memberships.
+    fn assert_keep_managed_classes(
+        &mut self,
+        asserts: &mut [Assertion],
+    ) -> Result<(), OperationError> {
+        for Assertion { target, attrs } in asserts {
+            let Some(Some(wanted)) = attrs.get_mut(&Attribute::Class) else {
+                continue;
+            };
+            let entry = self.internal_search_uuid(*target)?;
+            let Some(current) = entry.get_ava_as_iutf8(Attribute::Class) else {
+                continue;
+            };
+            let dropped: Vec<&String> = match wanted.as_iutf8_set() {
+                Some(wanted) => current
+                    .iter()
+                    .filter(|class| !wanted.contains(*class))
+                    .collect(),
+                None => continue,
+            };
+            if dropped
+                .iter()
+                .any(|class| *class == EntryClass::TimeBoundedGrant.as_ref())
+            {
+                warn!(
+                    uuid = %target,
+                    name = %entry.get_display_id(),
+                    "assert: this turns temporary memberships off for a group, because its class doesn't list time_bounded_grant. It fails if the group still has a maximum grant duration or temporary members. To keep them on, add time_bounded_grant to the class of the group in the migration file, or leave class out"
+                );
+            }
+            for class in dropped {
+                if class == EntryClass::MemberOf.as_ref()
+                    || MIGRATION_IGNORE_CLASSES.contains(class)
+                {
+                    wanted.insert_checked(Value::new_iutf8n(class))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[instrument(level = "debug", skip_all)]
     /// Document me please senpai.
     pub fn assert(&mut self, ae: AssertEvent) -> Result<(), OperationError> {
@@ -362,7 +409,9 @@ impl QueryServerWriteTransaction<'_> {
 
                     self.create(&create_event)?;
                 }
-                AssertionInner::Modify { asserts } => {
+                AssertionInner::Modify { mut asserts } => {
+                    self.assert_keep_managed_classes(&mut asserts)?;
+
                     let modset = asserts
                         .into_iter()
                         .map(|Assertion { target, attrs }| {

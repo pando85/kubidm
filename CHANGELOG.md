@@ -21,6 +21,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 **Behaviour changes operators must know:**
 
+- **A migration file that names an existing entry that files can't change now fails as a whole**, with an error that
+  names the entry. Until now such an entry could be skipped without a message, while the rest of the file was applied.
+  Examples are `idm_admins` and `idm_all_persons`, like all built-in groups and accounts, the domain name, and people
+  with a linked external login. This affects new and edited files, and all files on a new server. Files that were
+  already applied and have not changed are not affected. Take these entries out of the files. See
+  [Entry Management](https://pando85.github.io/kubidm/master/entry_management.html#valid-attributes)
 - Dynamic groups with a rule on `memberof` or `directmemberof` now follow the membership they name. Until now such a
   rule was evaluated only when the dynamic group itself was changed. People who left the named group stayed in the
   dynamic group, also after a temporary membership or just-in-time access ended, and people who joined later were
@@ -87,11 +93,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
-- Migration files: a change to a group that allows time-bounded memberships was skipped without a message, and the file
-  counted as applied. Such groups can now be changed and deleted, and a file can allow time-bounded memberships. A file
-  that names an existing entry that migrations can't change now fails with an error that names it. A file that was
-  skipped before is not applied again by itself: change it, for example with a comment. See
-  [Entry Management](https://pando85.github.io/kubidm/master/entry_management.html#valid-attributes)
+- Migration files: a change to a group that allows temporary memberships was skipped without a message, and the file
+  counted as applied. Such groups can now be changed and deleted, and a file can allow temporary memberships. A file
+  that turns them off, because it sets `class` without `time_bounded_grant`, logs a warning. A file that was skipped
+  before is not applied again by itself: change it, for example with a comment
+- Migration files: a file no longer has to name the classes that the server manages itself, such as `memberof`. Until
+  now, a file that set the `class` of an existing person or group that is in a group failed without it
 - An upgrade to a new domain level and `kubidmd domain remigrate` no longer stop the server if a built-in entry was
   deleted. Before, a tombstone of one made the server panic, and a group in the recycle bin that other built-in entries
   refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If
