@@ -10,6 +10,7 @@
 //! at the time it is read, so that a peer becomes stale even when no further replication
 //! event arrives.
 
+use kubidm_proto::v1::ReplicationPartnerState;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -119,6 +120,14 @@ pub struct PeerInfo {
     /// `ReplicationStateTracker::notify_replication_domain_mismatch`), and the peer stays
     /// stale until an operator resolves the mismatch.
     pub foreign_domain: bool,
+}
+
+/// Kubidm: a replication peer without its address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartnerHealth {
+    pub state: ReplicationPartnerState,
+    /// How long ago this node last had all changes of the peer.
+    pub in_sync_secs_ago: Option<u64>,
 }
 
 /// Aggregate counts of replication peers.
@@ -344,6 +353,27 @@ impl ReplicationTracking {
             .collect()
     }
 
+    /// Kubidm: what an operator has to know about a peer. A peer that is unwilling to supply
+    /// its changes counts as a successful sync for the state of this node, but not here.
+    fn partner_state(&self, peer: &PeerRecord, now: u64) -> ReplicationPartnerState {
+        let is_recent = |time: u64| now.saturating_sub(time) < self.timings.stale_after;
+        if peer.foreign_domain {
+            ReplicationPartnerState::OtherDomain
+        } else if peer.refresh_required {
+            ReplicationPartnerState::RefreshRequired
+        } else if peer.last_caught_up.is_some_and(is_recent) {
+            ReplicationPartnerState::InSync
+        } else if peer.last_success.is_some_and(is_recent) {
+            ReplicationPartnerState::Behind
+        } else if peer.last_success.is_none() && is_recent(self.started_at) {
+            ReplicationPartnerState::Waiting
+        } else if peer.connected {
+            ReplicationPartnerState::Failing
+        } else {
+            ReplicationPartnerState::Unreachable
+        }
+    }
+
     fn record_apply_failure(&mut self, now: u64) {
         if !self.apply_failing(now) {
             // The previous failures (if any) are over: this one starts a new run.
@@ -419,6 +449,9 @@ impl ReplicationStateTracker {
     /// A node that expects its content from a supplier (`automatic_refresh`) and has never
     /// synced from one starts in `catching_up` (not ready) until its first successful
     /// sync. Every other node holds the domain's content and is ready.
+    ///
+    /// Kubidm: logs the number of each supplier peer in [`Self::get_partners`]. They are in the
+    /// order of the addresses, so they stay the same as long as the configuration does.
     pub fn mark_startup_complete(&self, replication: Option<ReplicationStartup>, now: u64) {
         let tracking = replication.map(|startup| {
             let synced = startup.has_synced || !startup.automatic_refresh;
@@ -452,6 +485,12 @@ impl ReplicationStateTracker {
                     .collect(),
             }
         });
+        for (index, url) in tracking.iter().flat_map(|t| t.peers.keys()).enumerate() {
+            info!(
+                "Replication partner {} of the status of this server is {url}",
+                index + 1
+            );
+        }
         if let Ok(mut lock) = self.inner.replication.write() {
             *lock = tracking;
         }
@@ -684,6 +723,22 @@ impl ReplicationStateTracker {
     /// The supplier peers at `now`, `None` when replication is not configured.
     pub fn get_peers(&self, now: u64) -> Option<Vec<PeerInfo>> {
         self.read_replication(|tracking| tracking.peer_infos(now))
+    }
+
+    /// Kubidm: the supplier peers at `now` for an operator, without their addresses. The order
+    /// is that of the numbers that [`Self::mark_startup_complete`] logs. `None` when
+    /// replication is not configured, or the state can not be read.
+    pub fn get_partners(&self, now: u64) -> Option<Vec<PartnerHealth>> {
+        self.read_replication(|tracking| {
+            tracking
+                .peers
+                .values()
+                .map(|peer| PartnerHealth {
+                    state: tracking.partner_state(peer, now),
+                    in_sync_secs_ago: peer.last_caught_up.map(|time| now.saturating_sub(time)),
+                })
+                .collect()
+        })
     }
 
     /// When a sync with a supplier last succeeded, on the [`tracker_now`] clock.
@@ -1771,5 +1826,59 @@ mod tests {
     fn test_serving_readiness_display() {
         assert_eq!(format!("{}", ServingReadiness::Ready), "ready");
         assert_eq!(format!("{}", ServingReadiness::NotReady), "not_ready");
+    }
+
+    #[test]
+    fn test_partners_for_an_operator() {
+        use ReplicationPartnerState::*;
+        let states = |tracker: &ReplicationStateTracker, now: u64| -> Vec<_> {
+            tracker
+                .get_partners(now)
+                .expect("replication is configured")
+                .into_iter()
+                .map(|partner| (partner.state, partner.in_sync_secs_ago))
+                .collect()
+        };
+
+        assert_eq!(ReplicationStateTracker::new().get_partners(T0), None);
+
+        // The numbers follow the addresses, not the order of the configuration.
+        let tracker = replicated(&[PEER_2, PEER_1], true);
+        assert_eq!(states(&tracker, T0), [(Waiting, None), (Waiting, None)]);
+
+        tracker.notify_replication_incremental_success(PEER_1, T0 + 1);
+        tracker.notify_replication_caught_up(PEER_1, T0 + 1);
+        assert_eq!(
+            states(&tracker, T0 + 3),
+            [(InSync, Some(2)), (Waiting, None)]
+        );
+
+        // Nothing was heard from either for a while. Only one can still be connected to.
+        tracker.notify_replication_connect_failure(PEER_1, T0 + STALE);
+        tracker.notify_replication_connected(PEER_2);
+        assert_eq!(
+            states(&tracker, T0 + 1 + STALE),
+            [(Unreachable, Some(STALE)), (Failing, None)]
+        );
+
+        // A peer that is unwilling to supply is a success for the state of this node.
+        let now = T0 + 2 * STALE;
+        for peer in [PEER_1, PEER_2] {
+            tracker.notify_replication_incremental_success(peer, now);
+        }
+        tracker.notify_replication_caught_up(PEER_2, now);
+        assert_eq!(
+            tracker.get_replication_state(now),
+            ReplicationState::Healthy
+        );
+        assert_eq!(
+            states(&tracker, now),
+            [(Behind, Some(2 * STALE - 1)), (InSync, Some(0))]
+        );
+
+        tracker.notify_replication_refresh_required(PEER_1);
+        assert_eq!(states(&tracker, now)[0].0, RefreshRequired);
+        assert!(!tracker.notify_replication_domain_mismatch(PEER_1, now));
+        assert_eq!(states(&tracker, now)[0].0, OtherDomain);
     }
 }
