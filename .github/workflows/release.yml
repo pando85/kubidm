@@ -11,7 +11,8 @@ name: Release
 #
 # This workflow builds the Linux release binaries and publishes the GitHub release. The container
 # images (X.Y.Z, X.Y, latest) are built, pushed, signed and attested by the "Container - *"
-# workflows, which run on the same tag.
+# workflows, which run on the same tag. After a stable release the last job starts the
+# "GitHub Pages" workflow, which publishes the book of the newest stable tag as "stable".
 "on":
   push:
     tags:
@@ -193,3 +194,17 @@ jobs:
             args+=(--prerelease --latest=false)
           fi
           gh release create "${GITHUB_REF_NAME}" "${args[@]}" dist/*.tar.gz dist/SHA256SUMS
+
+  book:
+    name: Publish the stable book
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # On master and not on the tag, because only master deploys to GitHub Pages.
+      - name: Start the book workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run kubidm_book.yml --repo "${GITHUB_REPOSITORY}" --ref master

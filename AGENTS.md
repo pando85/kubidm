@@ -240,7 +240,8 @@ it), and `scripts/check-builtin-acp-list.py` compares them with the stable relea
 - **Helm**: `helm-lint` job in `.github/workflows/helm.yml` (lint, template, kubeconform, helm-unittest and
   `kubidmd configtest` on every rendered `server.toml`); non-required `helm-kind` job in
   `.github/workflows/helm-kind.yml`
-- **Docs**: mdBook deployed to GitHub Pages at https://pando85.github.io/kubidm/ (book under `/master/`)
+- **Docs**: mdBook deployed to GitHub Pages at https://pando85.github.io/kubidm/: `master` under `/master/`, the newest
+  stable release tag under `/stable/` (see the [release checklist](book/src/developers/release_checklist.md))
 - **Triggers**: `push` starts checks only for `master` and release tags. Other branches are checked through their pull
   request, so a branch without one gets no checks
 - **Docs-only pull requests** skip clippy, the Rust tests, image builds, compatibility and drop-in tests, Windows and
