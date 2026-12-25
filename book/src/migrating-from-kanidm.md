@@ -117,14 +117,15 @@ groups that they gained and lost.
 
 With a very large database, such as tens of thousands of people, the first start can take several minutes. Nothing may
 stop the server during that time, such as a Kubernetes probe or a service manager with a start timeout: it would begin
-again from the start. Nothing is lost if that happens. Allow 30 minutes, as in the
-[Kubernetes example](integrations/kubernetes_probes.md#startup-probe-healthz). systemd stops a service that is not ready
-after 90 seconds by default, so raise that before the first start with `systemctl edit kubidmd`:
+again from the start. Nothing is lost if that happens. Allow 30 minutes:
 
-```ini
-[Service]
-TimeoutStartSec=30min
-```
+- **systemd**: the units in the Kubidm packages allow 30 minutes. If you use a unit of your own, set
+  `TimeoutStartSec=30min` in its `[Service]` section, because the default is 90 seconds.
+- **Kubernetes**: the Helm chart allows 30 minutes. For manifests of your own, see the
+  [startup probe](integrations/kubernetes_probes.md#startup-probe-healthz).
+- **Docker and Podman**: the health check of the Kubidm image allows 30 minutes. If you set your own start period, with
+  `--health-start-period` or `start_period` in a compose file, raise it. This matters if something restarts unhealthy
+  containers, such as Docker Swarm, `--health-on-failure` of Podman or an autoheal container.
 
 ### 3. Verify
 
