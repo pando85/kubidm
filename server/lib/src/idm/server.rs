@@ -32,6 +32,7 @@ use crate::{
         scim::SyncAccount,
         serviceaccount::ServiceAccount,
     },
+    plugins::session::session_credential_exists,
     prelude::*,
     server::{keys::KeyProvidersTransaction, DomainInfo},
     utils::{password_from_random, readable_password_from_random, uuid_from_duration, Sid},
@@ -801,7 +802,14 @@ pub trait IdmServerTransaction<'a> {
                 if let Some(uat_session) = uat_session {
                     let parent_session_valid =
                         !matches!(uat_session.state, SessionState::RevokedAt(_));
-                    if parent_session_valid {
+                    // Kubidm: the credential can be gone while the session is not revoked yet, see
+                    // session_credential_exists.
+                    if parent_session_valid && !session_credential_exists(&entry, uat_session) {
+                        security_info!(
+                            "The credential that issued the parent session no longer exists."
+                        );
+                        return Ok(None);
+                    } else if parent_session_valid {
                         security_info!(
                             "A valid parent and oauth2 session value exists for this token"
                         );

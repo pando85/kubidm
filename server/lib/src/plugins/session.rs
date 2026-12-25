@@ -7,11 +7,50 @@
 //! This plugin is also responsible for invaliding old sessions that are past
 //! their expiry.
 
-use crate::{event::ModifyEvent, plugins::Plugin, prelude::*, value::SessionState};
+use crate::{
+    event::ModifyEvent,
+    plugins::Plugin,
+    prelude::*,
+    value::{Session, SessionState},
+};
 use std::{collections::BTreeSet, sync::Arc};
 use time::OffsetDateTime;
 
 pub struct SessionConsistency {}
+
+/// The ids of all credentials on the account that a session can be issued by.
+fn session_credential_ids<VALID, STATE>(entry: &Entry<VALID, STATE>) -> BTreeSet<Uuid> {
+    entry
+        .get_ava_single_credential(Attribute::PrimaryCredential)
+        .iter()
+        .map(|c| c.uuid)
+        .chain(
+            entry
+                .get_ava_passkeys(Attribute::PassKeys)
+                .iter()
+                .flat_map(|pks| pks.keys().copied()),
+        )
+        .chain(
+            entry
+                .get_ava_attestedpasskeys(Attribute::AttestedPasskeys)
+                .iter()
+                .flat_map(|pks| pks.keys().copied()),
+        )
+        .chain(entry.get_ava_single_uuid(Attribute::OAuth2AccountCredentialUuid))
+        .collect()
+}
+
+/// Kubidm: whether the credential that issued this session is still on the account.
+///
+/// The plugin below revokes sessions without their credential, but only when this server changes
+/// the account. Replication can merge the removal of a credential with a session that started on
+/// another server, and that is no such change. So whoever accepts a session must check this too.
+pub(crate) fn session_credential_exists<VALID, STATE>(
+    entry: &Entry<VALID, STATE>,
+    session: &Session,
+) -> bool {
+    session_credential_ids(entry).contains(&session.cred_id)
+}
 
 impl Plugin for SessionConsistency {
     fn id() -> &'static str {
@@ -51,26 +90,7 @@ impl SessionConsistency {
         // We need to assert a number of properties. We must do these *in order*.
         cand.iter_mut().try_for_each(|entry| {
             // * If the session's credential is no longer on the account, we remove the session.
-            let cred_ids: BTreeSet<Uuid> =
-                entry
-                    .get_ava_single_credential(Attribute::PrimaryCredential)
-                        .iter()
-                        .map(|c| c.uuid)
-
-                .chain(
-                    entry.get_ava_passkeys(Attribute::PassKeys)
-                        .iter()
-                        .flat_map(|pks| pks.keys().copied())
-                )
-                .chain(
-                    entry.get_ava_attestedpasskeys(Attribute::AttestedPasskeys)
-                        .iter()
-                        .flat_map(|pks| pks.keys().copied())
-                )
-                .chain(
-                    entry.get_ava_single_uuid(Attribute::OAuth2AccountCredentialUuid)
-                )
-                .collect();
+            let cred_ids = session_credential_ids(entry);
 
             let invalidate: Option<BTreeSet<_>> = entry.get_ava_as_session_map(Attribute::UserAuthTokenSession)
                 .map(|sessions| {
@@ -197,8 +217,72 @@ mod tests {
     use time::OffsetDateTime;
     use uuid::uuid;
 
-    use crate::credential::Credential;
+    use super::session_credential_exists;
+    use crate::credential::{tests::webauthn_credential, Credential};
     use kubidm_lib_crypto::CryptoPolicy;
+    use webauthn_rs::prelude::{AttestedPasskey, Passkey};
+
+    /// Kubidm: a session is accepted if its credential is one of these, and only then. When this
+    /// server gets another kind of credential that sessions can be issued by, add it here and to
+    /// session_credential_ids.
+    #[test]
+    fn test_session_credential_exists() {
+        let password = Credential::new_password_only(
+            &CryptoPolicy::minimum(),
+            "test_password",
+            OffsetDateTime::UNIX_EPOCH,
+        )
+        .unwrap();
+        let password_id = password.uuid;
+        let passkey_id = Uuid::new_v4();
+        let attested_id = Uuid::new_v4();
+        let oauth2_id = Uuid::new_v4();
+        let attested: AttestedPasskey = serde_json::from_value(serde_json::json!({
+            "cred": webauthn_credential(&[2; 16], 0),
+        }))
+        .unwrap();
+
+        let entry: EntryInitNew = entry_init!(
+            (
+                Attribute::PrimaryCredential,
+                Value::Cred("primary".to_string(), password.clone())
+            ),
+            (
+                Attribute::PassKeys,
+                Value::Passkey(
+                    passkey_id,
+                    "passkey".to_string(),
+                    Passkey::from(webauthn_credential(&[1; 16], 0))
+                )
+            ),
+            (
+                Attribute::AttestedPasskeys,
+                Value::AttestedPasskey(attested_id, "attested".to_string(), attested.clone())
+            ),
+            (
+                Attribute::OAuth2AccountCredentialUuid,
+                Value::Uuid(oauth2_id)
+            )
+        );
+        let empty: EntryInitNew = entry_init!();
+
+        let session = |cred_id| Session {
+            label: "label".to_string(),
+            state: SessionState::NeverExpires,
+            issued_at: OffsetDateTime::UNIX_EPOCH,
+            issued_by: IdentityId::User(UUID_ADMIN),
+            cred_id,
+            scope: SessionScope::ReadOnly,
+            type_: AuthType::Passkey,
+            ext_metadata: Default::default(),
+        };
+
+        for cred_id in [password_id, passkey_id, attested_id, oauth2_id] {
+            assert!(session_credential_exists(&entry, &session(cred_id)));
+            assert!(!session_credential_exists(&empty, &session(cred_id)));
+        }
+        assert!(!session_credential_exists(&entry, &session(Uuid::new_v4())));
+    }
 
     // Test expiry of old sessions
 

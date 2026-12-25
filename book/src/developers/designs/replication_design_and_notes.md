@@ -442,6 +442,22 @@ When an upstream sync touches `merge_state`, `remove_avas`, `consumer_incrementa
 session valueset, keep the behaviour described here, also if git reports no conflict. Run
 `cargo test -p kubidmd_lib test_repl_` before you merge the sync.
 
+### Sessions Without a Credential
+
+> **Invariant:** a server accepts a session only while the credential that issued it is on the account.
+
+The session consistency plugin revokes the sessions of a removed credential, but only when the server itself changes the
+account. If a credential is removed on server A while someone signs in with it on server B, the merged account has a
+live session and no credential, on both servers. No plugin runs for that merge.
+
+So the check is made when a session is used: `session_credential_exists` in `server/lib/src/plugins/session.rs`, called
+by `check_user_auth_token_valid` and, for the session that an OAuth2 session was started from, by
+`check_oauth2_account_uuid_valid`. The next change of the account revokes the session in the database. Until then a list
+of sessions can still show it as active.
+
+Revoking it during the pull instead would be a new change on every server that merges, and it would not cover databases
+that already have such sessions. The tests are in `server/lib/src/repl/tests/credential_sessions.rs`.
+
 ### An Entry Is Created Again
 
 > **Invariants:** a change never brings a deleted entry back, and an incremental change never stores an entry that is

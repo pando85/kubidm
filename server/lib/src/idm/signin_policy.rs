@@ -1443,7 +1443,7 @@ mod cause_tests;
 mod id_token_tests;
 
 #[cfg(test)]
-mod token_tests;
+pub(crate) mod token_tests;
 
 #[cfg(test)]
 mod idm_tests {

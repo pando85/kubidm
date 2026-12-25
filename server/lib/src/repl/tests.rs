@@ -21,6 +21,7 @@ use webauthn_rs_core::proto::Credential as WebauthnCredential;
 
 mod builtin_acp_repair;
 mod builtin_missing;
+mod credential_sessions;
 mod extension_level_8;
 mod jit_access;
 mod tombstone_uuid_reuse;

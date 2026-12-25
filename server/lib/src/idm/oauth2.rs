@@ -3142,6 +3142,15 @@ impl IdmServerProxyReadTransaction<'_> {
                 })
             })?;
 
+        // Kubidm: a session ends with the session that it was started from, as at the userinfo
+        // endpoint and for a refresh. A client has no such session.
+        let parent_session_id = match &token {
+            Oauth2TokenType::Access {
+                parent_session_id, ..
+            } => *parent_session_id,
+            _ => None,
+        };
+
         match token {
             Oauth2TokenType::Access {
                 scopes,
@@ -3172,7 +3181,7 @@ impl IdmServerProxyReadTransaction<'_> {
 
                 // We can't do the same validity check for the client as we do with an account
                 let valid = self
-                    .check_oauth2_account_uuid_valid(uuid, session_id, None, iat, ct)
+                    .check_oauth2_account_uuid_valid(uuid, session_id, parent_session_id, iat, ct)
                     .map_err(|_| admin_error!("Account is not valid"));
 
                 let Ok(Some(entry)) = valid else {

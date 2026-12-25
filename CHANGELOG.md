@@ -18,6 +18,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   of it, is withheld, and transport and parse errors no longer name the URL or quote the response. Affects v1.13.0-rc.1
   to rc.3. Nothing already written is rewritten: if a target may have repeated its token, set a new one. See
   [SCIM target failing](https://pando85.github.io/kubidm/master/runbooks/scim_target_failing.html#a-token-in-an-old-error)
+- Replication: a session now ends on every server when its credential is removed or replaced. If someone signed in on
+  another server before that server had the change, the session was still accepted there and on all other servers, until
+  it expired or the account was changed again. OAuth2 sessions that were started from it were accepted too. Affects
+  v1.13.0-rc.1 to rc.3, and Kanidm has the same code. **Upgrade every server.** Sessions that should already have ended
+  are refused after the upgrade, without further steps
+- OAuth2: token introspection of an encrypted access token now also checks the session it was started from, as userinfo
+  and refresh already did
 
 **Behaviour changes operators must know:**
 

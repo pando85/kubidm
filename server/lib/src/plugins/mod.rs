@@ -34,7 +34,7 @@ pub(crate) mod memberof;
 mod namehistory;
 mod oauth2;
 mod refint;
-mod session;
+pub(crate) mod session;
 mod signin_policy;
 mod spn;
 mod valuedeny;
@@ -473,6 +473,7 @@ impl Plugins {
         // Cleanup sessions on incoming replication? May not actually
         // be needed since each node will be session checking and replicating
         // those cleanups as needed.
+        // Kubidm: this holds because session_credential_exists is part of that check.
         // session::SessionConsistency::pre_repl_incremental(qs, cand)?;
         Ok(())
     }

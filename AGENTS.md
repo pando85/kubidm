@@ -304,6 +304,10 @@ refuses the result, or starts on it and reads it when the extension level is the
   loses logouts and key revocations (#708). An upstream sync can revert this in `entry.rs`, `repl/consumer.rs` or
   `valueset/session.rs` without a conflict. See
   [Merged Attributes and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#merged-attributes-and-change-identifiers)
+- Accepting a session without `session_credential_exists`: replication can merge the removal of a credential with a live
+  session of it, and nothing revokes that session until the account changes. An upstream sync can revert this in
+  `idm/account.rs`, `idm/server.rs` or `idm/oauth2.rs` without a conflict. See
+  [Sessions Without a Credential](book/src/developers/designs/replication_design_and_notes.md#sessions-without-a-credential)
 - Letting a tombstone or a live entry win by another rule than `is_purged_at` in `merge_state`, dropping the check for
   missing entries in `consumer_apply_changes_v1`, or letting it start an automatic refresh (#766): deleted accounts come
   back, revocations are lost, or a server can't start again. An upstream sync can revert this in `entry.rs` or
