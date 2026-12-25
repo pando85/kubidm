@@ -61,6 +61,7 @@ Some entries can't be changed or deleted by a file at all:
 - built-in groups and accounts, such as `idm_admins`, `idm_all_persons` and `admin`. Use the command line to add a
   member to `idm_admins`, or to set the account policy of `idm_all_persons`;
 - the domain, such as its display name, and the system configuration;
+- access rules and approval policies;
 - people who linked an external login, people and groups from a sync agreement, and applications.
 
 A file that names an existing one of these fails as a whole: nothing in it is applied, also not the entries that it
@@ -68,7 +69,9 @@ would create. The server logs an error that names the entry. Take it out of the 
 could skip such an entry without a message and apply the rest.
 
 The `class` of an entry is replaced like any other attribute, except that the server keeps the classes that it manages
-itself, such as `memberof` on an entry that is in a group. A file doesn't have to name those.
+itself, such as `memberof` on an entry that is in a group. A file doesn't have to name those. It must list the POSIX
+classes (`posixaccount` for an account, `posixgroup` for a group) if someone enabled POSIX for the entry with the
+command line, or the next edit of the file fails.
 
 For a group that allows [temporary memberships](accounts/time_bounded_membership.md), include `time_bounded_grant` in
 `class`, or leave `class` out. Otherwise the file turns temporary memberships off, and the server logs a warning. If the
