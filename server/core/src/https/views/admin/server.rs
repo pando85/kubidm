@@ -455,7 +455,8 @@ fn backup_line(place: &BackupDestinationStatus, now: OffsetDateTime) -> Line {
         line.detail(last_good(place.last_success, now))
     };
     match place.last_failure {
-        Some(time) if place.state == BackupState::Failed => {
+        // While the time of the last good one can't be trusted, a failure may be newer.
+        Some(time) if matches!(place.state, BackupState::Failed | BackupState::Unknown) => {
             line.detail(format!("Failed {}", ago(time, now)))
         }
         _ => line,

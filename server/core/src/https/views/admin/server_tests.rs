@@ -480,6 +480,15 @@ fn times_in_the_future_are_not_good() {
             "The last backup in the backup directory has a time in the future".to_string()
         )
     );
+    let line = backup_line(
+        &BackupDestinationStatus {
+            last_success: later,
+            last_failure: Some(now() - Duration::hours(1)),
+            ..place(BackupState::Unknown)
+        },
+        now(),
+    );
+    assert!(line.details[1].starts_with("Failed 1 hour ago"));
     let line = scim_line(
         &ScimTargetHealth {
             last_success: later,
