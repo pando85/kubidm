@@ -59,4 +59,4 @@ upstream Kanidm again: they replace those of Kubidm.
 > [!WARNING]
 >
 > Purge the old packages only while `kubidm-unixd` is installed and working. Without it, a purge of the old daemon
-> package deletes the configuration in `/etc/kanidm`, and nobody can sign in with a Kubidm account.
+> package deletes the configuration that the host uses, and nobody can sign in with a Kubidm account.
