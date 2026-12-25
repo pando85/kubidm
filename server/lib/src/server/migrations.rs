@@ -10,6 +10,24 @@ use kubidm_proto::internal::{
 
 use super::builtin_acp_repair::KUBIDM_CHANGED_BUILTIN_ACPS;
 use super::ServerPhase;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Kubidm: the attributes of a group that keep their change id in an upgrade to a new domain
+/// level, see `kubidm_migrate_modify`. Replicas of different levels don't replicate, so each one
+/// makes the same changes.
+const LEVEL_UPGRADE_KEEPS: &[Attribute] = &[Attribute::Member, Attribute::Class];
+/// Kubidm: the same for the first start on an upstream database that has the target domain level.
+/// Not the class: replicas of this level can replicate with each other, and nothing repairs a class
+/// that differs under one change id.
+const UPSTREAM_CONVERSION_KEEPS: &[Attribute] = &[Attribute::Member];
+
+#[cfg(test)]
+thread_local! {
+    /// Kubidm: start up without the development taint, also if the tests are built as a
+    /// pre-release. That is a constant of the build, and runs the last domain migration again.
+    pub(crate) static START_AS_RELEASE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
 
 impl QueryServer {
     #[instrument(level = "info", name = "system_initialisation", skip_all)]
@@ -89,6 +107,20 @@ impl QueryServer {
 
         // Kubidm: a deleted domain info also reads as level 0, and is not a new database.
         write_txn.kubidm_check_required_builtins()?;
+
+        // Kubidm: every replica runs these migrations on its own, those of the extension levels
+        // included.
+        if db_domain_version != DOMAIN_LEVEL_0 {
+            if db_domain_version < domain_target_level {
+                write_txn.upgrade_keeps = LEVEL_UPGRADE_KEEPS;
+            } else if write_txn
+                .kubidm_stored_builtin(UUID_KUBIDM_EXTENSION_INFO)?
+                .is_none()
+            {
+                // Without the marker, this is the first start on an upstream database.
+                write_txn.upgrade_keeps = UPSTREAM_CONVERSION_KEEPS;
+            }
+        }
 
         if db_domain_version == DOMAIN_LEVEL_0 {
             // This is here to catch when we increase domain levels but didn't create the migration
@@ -185,6 +217,8 @@ impl QueryServer {
         let domain_info_version = write_txn.get_domain_version();
         let domain_patch_level = write_txn.get_domain_patch_level();
         let domain_development_taint = write_txn.get_domain_development_taint();
+        #[cfg(test)]
+        let domain_development_taint = domain_development_taint && !START_AS_RELEASE.get();
         debug!(
             ?db_domain_version,
             ?domain_patch_level,
@@ -306,9 +340,11 @@ impl QueryServer {
             // Built-in access rules that a patch release changed: no level changes there,
             // so nothing above rewrites them.
             write_txn.kubidm_repair_builtin_acps(KUBIDM_CHANGED_BUILTIN_ACPS)?;
+            write_txn.kubidm_complete_member_lists()?;
         } else {
             debug!("Skipping Kubidm extension migrations below the target domain level");
         }
+        write_txn.upgrade_keeps = &[];
 
         // Now set the db/domain devel taint flag to match our current release status
         // if it changes. This is what breaks the cycle of db taint from dev -> stable
@@ -378,7 +414,7 @@ impl QueryServer {
 
 /// Kubidm: the built-in access control profiles that only the extension levels up to
 /// `level` install.
-pub(super) fn kubidm_extension_access_control_profiles(
+pub(crate) fn kubidm_extension_access_control_profiles(
     level: KubidmExtensionLevel,
 ) -> Vec<EntryInitNew> {
     let mut profiles = Vec::new();
@@ -395,6 +431,42 @@ pub(super) fn kubidm_extension_access_control_profiles(
         profiles.extend(migration_data::dl14::kubidm_extension_level_7_access_control_profiles());
     }
     profiles
+}
+
+/// Kubidm: the built-in accounts and groups at the target domain and extension level. A group
+/// can be listed again to add members to it.
+#[cfg(test)]
+pub(super) fn kubidm_shipped_entries() -> Result<Vec<EntryInitNew>, OperationError> {
+    // An upstream sync that raises the target must switch to the new level's migration data.
+    const { assert!(DOMAIN_TGT_LEVEL == DOMAIN_LEVEL_1_13) };
+    use migration_data::dl_1_13 as dl_target;
+
+    let mut entries = dl_target::phase_5_builtin_admin_entries()?;
+    entries.extend(dl_target::phase_6_builtin_non_admin_entries()?);
+    entries.extend(kubidm_own_entries()?);
+    Ok(entries)
+}
+
+/// Kubidm: the built-in accounts and groups that upstream does not ship, and the members that
+/// Kubidm adds to a group of upstream.
+fn kubidm_own_entries() -> Result<Vec<EntryInitNew>, OperationError> {
+    let mut entries = migration_data::dl14::kubidm_builtin_entries()?;
+    entries.extend(kubidm_extension_entries(KUBIDM_EXTENSION_TGT_LEVEL)?);
+    Ok(entries)
+}
+
+/// Kubidm: the members of the [kubidm_own_entries], by group.
+fn kubidm_own_members() -> Result<BTreeMap<Uuid, BTreeSet<Uuid>>, OperationError> {
+    let mut shipped: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+    for entry in kubidm_own_entries()? {
+        if let (Some(group), Some(members)) = (
+            entry.get_uuid(),
+            entry.get_ava_as_refuuid(Attribute::Member),
+        ) {
+            shipped.entry(group).or_default().extend(members);
+        }
+    }
+    Ok(shipped)
 }
 
 /// Kubidm: the other built-in entries that only the extension levels up to `level` install.
@@ -1006,6 +1078,14 @@ impl QueryServerWriteTransaction<'_> {
     /// the members of a built-in group. Keep this on an upstream sync, see "Migrations and
     /// Change Identifiers" in replication_design_and_notes.md.
     ///
+    /// The attributes of a group in `upgrade_keeps` keep their change id even if the migration
+    /// changes them, such as a member list that it extends. That is for an upgrade to a new
+    /// domain level and for the first start on an upstream database, which every replica runs on
+    /// its own: they all add the same shipped members. With a new change id, the last replica
+    /// would replace what an administrator changed on those that were upgraded before it. The
+    /// other migrations can run on a single replica: there the change has to replicate. See
+    /// also `kubidm_complete_member_lists`.
+    ///
     /// The entries still pass all plugins, and are written and reloaded as before.
     fn kubidm_migrate_modify(
         &mut self,
@@ -1027,9 +1107,97 @@ impl QueryServerWriteTransaction<'_> {
             .iter()
             .zip(partial.norm_cand.iter_mut())
         {
-            post.keep_change_ids_of_unchanged(pre);
+            let is_group = post.attribute_equality(Attribute::Class, &EntryClass::Group.into());
+            let also = if is_group { self.upgrade_keeps } else { &[] };
+            post.keep_change_ids_of_unchanged(pre, also);
         }
         self.modify_apply(partial)
+    }
+
+    /// Add the members that Kubidm ships and that a list lacks although it went through an
+    /// upgrade, and keep its change id. As the upgrade does the same (see
+    /// `kubidm_migrate_modify`), the lists of two replicas can differ under one change id, which
+    /// replication does not repair:
+    ///
+    /// - The other replica was upgraded with a version that ships more members.
+    /// - The other replica was the first one on Kubidm, and this one received the marker of the
+    ///   extension level from it while it still ran upstream. So it skips those migrations.
+    ///
+    /// A list that is older than the marker had all these members after the upgrade, and a member
+    /// that an administrator removed since then makes the list newer.
+    ///
+    /// Never add a member that upstream ships: an administrator can have removed it before the
+    /// first start of Kubidm. That list is older than the marker too, so this would give back
+    /// access that was removed.
+    pub(crate) fn kubidm_complete_member_lists(&mut self) -> Result<(), OperationError> {
+        let Some(marker) = self.kubidm_stored_builtin(UUID_KUBIDM_EXTENSION_INFO)? else {
+            return Ok(());
+        };
+        if marker.mask_tombstone().is_none() {
+            return Ok(());
+        }
+        let upgraded_at = *marker.get_changestate().at();
+
+        let keep_before = std::mem::replace(&mut self.upgrade_keeps, &[Attribute::Member]);
+        for (group, members) in kubidm_own_members()? {
+            let stored = match self.internal_search_uuid(group) {
+                Ok(stored) => stored,
+                // Deleted.
+                Err(OperationError::NoMatchingEntries) => continue,
+                Err(err) => return Err(err),
+            };
+            let is_older = stored
+                .get_changestate()
+                .get_attr_cid(&Attribute::Member)
+                .is_some_and(|cid| *cid < upgraded_at);
+            if !is_older {
+                continue;
+            }
+            let mut mods = Vec::new();
+            for member in members {
+                if !stored.attribute_equality(Attribute::Member, &PartialValue::Refer(member))
+                    && self.internal_exists_uuid(member)?
+                {
+                    mods.push(Modify::Present(Attribute::Member, Value::ReferN(member)));
+                }
+            }
+            if !mods.is_empty() {
+                warn!(
+                    %group,
+                    count = mods.len(),
+                    "A built-in group lacked members that Kubidm ships since the upgrade, adding them"
+                );
+                self.kubidm_migrate_modify(
+                    &filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group))),
+                    &ModifyList::new_list(mods),
+                )?;
+            }
+        }
+        self.upgrade_keeps = keep_before;
+        Ok(())
+    }
+
+    /// Apply changes as a plugin does in an upgrade to a new domain level.
+    #[cfg(test)]
+    pub(crate) fn kubidm_apply_as_upgrade(
+        &mut self,
+        changes: Vec<(std::sync::Arc<EntrySealedCommitted>, EntryInvalidCommitted)>,
+    ) {
+        self.upgrade_keeps = LEVEL_UPGRADE_KEEPS;
+        self.internal_apply_writable(changes).expect("apply");
+        self.upgrade_keeps = &[];
+    }
+
+    /// Change an entry as an upgrade to a new domain level does it.
+    #[cfg(test)]
+    pub(crate) fn kubidm_modify_as_upgrade(&mut self, uuid: Uuid, modify: Vec<Modify>) {
+        self.upgrade_keeps = LEVEL_UPGRADE_KEEPS;
+        self.kubidm_migrate_modify(
+            &filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid))),
+            &ModifyList::new_list(modify),
+        )
+        .expect("modify");
+        self.upgrade_keeps = &[];
     }
 
     /// This is the same as [QueryServerWriteTransaction::internal_migrate_or_create]
