@@ -38,10 +38,10 @@ use uuid::Uuid;
 
 /// The replication poll interval of the nodes, in seconds. A supplier is stale after four
 /// intervals without a sync, and replication failed after twenty of failing applies.
-const POLL_INTERVAL: u64 = 1;
+pub(super) const POLL_INTERVAL: u64 = 1;
 /// Long enough for any state change that takes a few polls, with room for a runner loaded
 /// by the rest of the testkit: every wait polls, so a fast run does not wait any longer.
-const CONVERGE: Duration = Duration::from_secs(180);
+pub(super) const CONVERGE: Duration = Duration::from_secs(180);
 
 const GROUP_FROM_A: &str = "replicated_from_a";
 
@@ -57,14 +57,14 @@ fn run<F: Future>(future: F) -> F::Output {
 /// A node of the topology: its database, admin socket and replication address persist
 /// across restarts. The replication port stays reserved for this process while the node
 /// is down, so that no other test takes it before the node is restarted on it.
-struct Node {
+pub(super) struct Node {
     db_path: PathBuf,
-    admin_socket: PathBuf,
+    pub(super) admin_socket: PathBuf,
     repl_port: u16,
 }
 
 impl Node {
-    fn new(dir: &Path, name: &str) -> Self {
+    pub(super) fn new(dir: &Path, name: &str) -> Self {
         Node {
             db_path: dir.join(format!("{name}.db")),
             admin_socket: dir.join(format!("{name}.sock")),
@@ -73,7 +73,7 @@ impl Node {
     }
 
     /// The replication origin of this node, as its peers name it.
-    fn origin(&self) -> String {
+    pub(super) fn origin(&self) -> String {
         format!("repl://localhost:{}", self.repl_port)
     }
 
@@ -106,13 +106,13 @@ impl Node {
         }
     }
 
-    async fn start(&self, peers: Value) -> AsyncTestEnvironment {
+    pub(super) async fn start(&self, peers: Value) -> AsyncTestEnvironment {
         setup_async_test(self.config(peers)).await
     }
 
     /// Create the database of this node in a domain of its own, and return its
     /// replication certificate.
-    async fn bootstrap(&self) -> String {
+    pub(super) async fn bootstrap(&self) -> String {
         let mut env = self.start(json!({})).await;
         let cert = match admin(
             &self.admin_socket,
@@ -177,7 +177,7 @@ async fn readyz(rsclient: &KubidmClient) -> (u16, Value) {
 }
 
 /// Poll `/readyz` until `accept` holds, and return the matching answer.
-async fn wait_readyz(
+pub(super) async fn wait_readyz(
     rsclient: &KubidmClient,
     what: &str,
     accept: impl Fn(u16, &Value) -> bool,
@@ -216,7 +216,7 @@ fn peer(env: &AsyncTestEnvironment, origin: &str) -> PeerInfo {
         .unwrap_or_else(|| panic!("{origin} is not a tracked supplier"))
 }
 
-async fn admin_client(env: &AsyncTestEnvironment) -> &KubidmClient {
+pub(super) async fn admin_client(env: &AsyncTestEnvironment) -> &KubidmClient {
     env.rsclient
         .auth_simple_password(ADMIN_TEST_USER, ADMIN_TEST_PASSWORD)
         .await
@@ -226,7 +226,7 @@ async fn admin_client(env: &AsyncTestEnvironment) -> &KubidmClient {
 
 /// Refresh the node behind `socket` from `from`, as
 /// `kubidmd refresh-replication-consumer --from` does.
-async fn refresh_from(socket: &Path, from: &str) -> Vec<AdminTaskResponse> {
+pub(super) async fn refresh_from(socket: &Path, from: &str) -> Vec<AdminTaskResponse> {
     admin_all(
         socket,
         AdminTaskRequest::RefreshReplicationConsumerFrom {

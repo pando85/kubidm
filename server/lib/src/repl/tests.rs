@@ -26,6 +26,8 @@ mod dyngroup_blocked;
 mod extension_level_8;
 mod jit_access;
 mod migration_change_ids;
+mod receiver_conflict;
+mod restore_protections;
 mod stale_memberof;
 mod tombstone_uuid_reuse;
 mod trimmed_change_ids;

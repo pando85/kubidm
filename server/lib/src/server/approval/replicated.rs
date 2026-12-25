@@ -9,11 +9,16 @@
 //! administrator decides. Each server reports a member when it first has both changes, and
 //! again at every start and refresh while the member is there without an approval.
 //!
-//! It does not take the member out, because it can't tell that the two changes were made without
-//! knowledge of each other. The change ranges that a supplier sends don't say so: they leave out
-//! what both sides have, and what is missing in them can be known or unknown to the supplier.
+//! It does not take the member out. That would write the whole list of members again, and undo
+//! what other servers changed in it at the same time.
 //!
-//! For the same reason a report is not a proof. A migration file or the recovery command may
+//! With each pull a supplier now also says what it has. When the approval and a change of the
+//! members meet here, and the supplier had only one of them, neither was made with knowledge of
+//! the other, and the report says so: [`Knowledge::Unaware`]. This holds because a server has
+//! everything that the author of a change had when it made it. It is about the last change of the
+//! list of members: an earlier one can have added the member.
+//!
+//! Still, a report is not a proof. A migration file or the recovery command may
 //! have added the member, an older list of members may have come back, or this server may not
 //! have the approval yet.
 //!
@@ -35,6 +40,7 @@ use crate::repl::cid::Cid;
 use kubidm_proto::v1::{ApprovalOperationType, ApprovalRequestState};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// What to do about a reported member, for the log and the audit event.
 const REMEDY: &str = "Check whether the member should be in the group. If not, remove it. If it should, file an approval request for this group and member, and execute it: kubidm system approval request create --operation group_membership_high_privilege";
@@ -93,6 +99,19 @@ fn is_executed(entry: &EntrySealedCommitted) -> bool {
         && approval_request_operation_type(entry)
             .is_ok_and(|op| op == ApprovalOperationType::GroupMembershipHighPrivilege)
         && approval_request_state(entry).is_ok_and(|state| state == ApprovalRequestState::Consumed)
+}
+
+/// Whether this server knows that the request ended without being executed.
+fn has_ended(entry: &EntrySealedCommitted) -> bool {
+    approval_request_state(entry).is_ok_and(|state| {
+        !matches!(
+            state,
+            ApprovalRequestState::Pending
+                | ApprovalRequestState::Escalated
+                | ApprovalRequestState::Approved
+                | ApprovalRequestState::Consumed
+        )
+    })
 }
 
 fn find_live(
@@ -235,7 +254,52 @@ fn gate_on_since(qs: &mut QueryServerWriteTransaction) -> Result<Option<Cid>, Op
         .min())
 }
 
+/// What the server where an approval and a change of the members meet can tell about them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Knowledge {
+    /// Neither was made with knowledge of the other.
+    Unaware,
+    /// Nothing can be told: another server had both before, the changes are too old, or the
+    /// supplier doesn't say what it has.
+    Unknown,
+}
+
+impl Knowledge {
+    /// For the audit event.
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Unaware => "unaware_of_each_other",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// For the log.
+    fn sentence(self) -> &'static str {
+        match self {
+            Self::Unaware => "The approval of the group and the last change of its members were made on servers that had not heard of each other.",
+            Self::Unknown => "It may have been added on another server that did not have all changes yet, by a migration file, or while the approval policy was off, or be an older member that came back.",
+        }
+    }
+}
+
+/// Changes this close to being trimmed may be missing from what a supplier says it has, because
+/// its clock and its last trim differ from ours.
+const TRIM_MARGIN: Duration = Duration::from_secs(CHANGELOG_MAX_AGE / 7);
+
 impl QueryServerWriteTransaction<'_> {
+    /// Whether the supplier of the current pull does not have `change`. False if nobody can tell.
+    fn supplier_lacks(&self, change: Cid) -> bool {
+        change.ts > self.trim_cid().ts + TRIM_MARGIN
+            && self
+                .replication_supplier_known
+                .as_ref()
+                .is_some_and(|known| {
+                    known
+                        .get(&change.s_uuid)
+                        .is_none_or(|newest| *newest < change.ts)
+                })
+    }
+
     /// Kubidm: after a pull and the update of `memberof`, report the members of high privilege
     /// groups that are new here and have no approval. See the module documentation.
     #[instrument(level = "debug", skip_all)]
@@ -261,7 +325,7 @@ impl QueryServerWriteTransaction<'_> {
 
         let requests = executed_requests(self)?;
         // The group and member, with the request that put the group in a high privilege group.
-        let mut report: BTreeMap<(Uuid, Uuid), Option<Uuid>> = BTreeMap::new();
+        let mut report: BTreeMap<(Uuid, Uuid), (Option<Uuid>, Knowledge)> = BTreeMap::new();
         for found in unapproved_members(self, &requests)? {
             let (Some(group), Some(request), Some(target)) = (
                 find_live(self, found.group)?,
@@ -273,12 +337,37 @@ impl QueryServerWriteTransaction<'_> {
             let group_before = before.get(&found.group).copied().unwrap_or(&group);
             let request_before = before.get(&found.request).copied().unwrap_or(&request);
             let target_before = before.get(&found.target).copied().unwrap_or(&target);
-            // Not if they met here before.
-            if !(members(group_before).contains(&found.member)
-                && is_executed(request_before)
-                && members(target_before).contains(&found.nested))
-            {
-                report.insert((found.group, found.member), Some(found.request));
+            let had_member = members(group_before).contains(&found.member);
+            let had_execution = is_executed(request_before);
+            let had_nesting = members(target_before).contains(&found.nested);
+            // The execution wrote both in one change, unless one was written again later.
+            let execution = changed_at(&request, &Attribute::ApprovalState)
+                .filter(|change| changed_at(&target, &Attribute::Member) == Some(*change));
+            let lacks = |change: Option<Cid>| change.is_some_and(|cid| self.supplier_lacks(cid));
+            let unaware = match (had_member, had_execution, had_nesting) {
+                // They met here before.
+                (true, true, true) => continue,
+                // We had the member and nothing of the execution.
+                (true, false, false) => {
+                    !has_ended(request_before)
+                        && execution.is_some()
+                        && lacks(changed_at(group_before, &Attribute::Member))
+                }
+                // We had the execution, and the list of members is new.
+                (false, true, true) => lacks(execution),
+                _ => false,
+            };
+            let knowledge = if unaware {
+                Knowledge::Unaware
+            } else {
+                Knowledge::Unknown
+            };
+            // More than one request can have put the group there. One that is certain counts.
+            let edge = report
+                .entry((found.group, found.member))
+                .or_insert((Some(found.request), knowledge));
+            if unaware {
+                *edge = (Some(found.request), knowledge);
             }
         }
 
@@ -302,14 +391,16 @@ impl QueryServerWriteTransaction<'_> {
                             .iter()
                             .any(|request| request.approves(*uuid, *member))
                     {
-                        report.entry((*uuid, *member)).or_insert(None);
+                        report
+                            .entry((*uuid, *member))
+                            .or_insert((None, Knowledge::Unknown));
                     }
                 }
             }
         }
 
-        for ((group, member), request) in report {
-            self.approval_gate_report(group, member, request)?;
+        for ((group, member), (request, knowledge)) in report {
+            self.approval_gate_report(group, member, request, knowledge)?;
         }
         Ok(())
     }
@@ -343,6 +434,7 @@ impl QueryServerWriteTransaction<'_> {
         group: Uuid,
         member: Uuid,
         request: Option<Uuid>,
+        knowledge: Knowledge,
     ) -> Result<(), OperationError> {
         let Some(group_entry) = find_live(self, group)? else {
             return Ok(());
@@ -355,7 +447,8 @@ impl QueryServerWriteTransaction<'_> {
         let changed_on = changed_at(&group_entry, &Attribute::Member).map(|cid| cid.s_uuid);
         security_error!(
             %group, group_name, %member, member_name, ?request, members_changed_on = ?changed_on,
-            "this server knows of no approval for a member of a high privilege group. It may have been added on another server that did not have all changes yet, by a migration file, or while the approval policy was off, or be an older member that came back. {REMEDY}"
+            "this server knows of no approval for a member of a high privilege group. {} {REMEDY}",
+            knowledge.sentence()
         );
         self.audit_approval_member_unapproved(MemberWithoutApproval {
             request,
@@ -364,6 +457,7 @@ impl QueryServerWriteTransaction<'_> {
             member,
             member_name,
             changed_on,
+            knowledge: knowledge.as_str(),
             remedy: REMEDY,
         });
         Ok(())
@@ -378,7 +472,7 @@ impl QueryServerWriteTransaction<'_> {
             .map(|found| ((found.group, found.member), found.request))
             .collect();
         for ((group, member), request) in report {
-            self.approval_gate_report(group, member, Some(request))?;
+            self.approval_gate_report(group, member, Some(request), Knowledge::Unknown)?;
         }
         Ok(())
     }

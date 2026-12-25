@@ -9,9 +9,9 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 ## [Unreleased]
 
-Target: Kubidm 1.13.0.
+Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
-### Security
+**Security:**
 
 - Replication: people could keep access on other servers after it was taken away. If a group was taken out of its parent
   group and also changed, for example its description, before another server pulled, the members of the group kept what
@@ -41,13 +41,97 @@ Target: Kubidm 1.13.0.
   it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with
   the groups that they gained and lost. An upgrade from a release candidate does not correct them, but
   `kubidmd database verify` now reports them, except for dynamic groups
+- Replication: changes to built-in groups that are made while the servers are upgraded from Kanidm one after another now
+  survive. The upgrade from Kanidm 1.12, and the first start on a database of Kanidm 1.13, add members to
+  `idm_high_privilege`. On the server that was upgraded last, that undid what was changed on the others after their
+  upgrade: **a group that you added lost the protection of privileged groups**. A limit for temporary access on
+  `idm_people_self_name_write` removed that group. Affects v1.13.0-rc.1 to rc.4, and Kanidm 1.12 has the same code. What
+  was undone is not repaired: if you run more than one server, compare the members of `idm_high_privilege`. See
+  [Replicated deployments](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#replicated-deployments)
 
-### Changed
+**Behaviour changes operators must know:**
 
+- **A migration file that names an existing entry that files can't change now fails as a whole**, with an error that
+  names the entry. Until now such an entry could be skipped without a message, while the rest of the file was applied.
+  Examples are `idm_admins` and `idm_all_persons`, like all built-in groups and accounts, the domain name, and people
+  with a linked external login. This affects new and edited files, and all files on a new server. Files that were
+  already applied and have not changed are not affected. Take these entries out of the files. See
+  [Entry Management](https://pando85.github.io/kubidm/master/entry_management.html#valid-attributes)
 - The systemd units of the server and the health check of the server image allow 30 minutes for the start, instead of 90
   and 60 seconds, because the first start after an upgrade can take several minutes with a very large database, and
   began again if it was stopped. For other setups, see
   [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#2-change-the-image)
+- Approvals with more than one server: if a high privilege group has a member that a server knows no approval for after
+  replication, the server now reports it when it arrives and, if a request put the group there, at every start. The
+  server logs an error and writes the audit event `approval.action` with the action `member_unapproved`. It says which
+  member, group and server it is about, and what to do. **The member is not removed**: check each report. A report can
+  also be about a member that is meant to be there, such as one that a migration file added. See
+  [Approvals](https://pando85.github.io/kubidm/master/access_control/approvals.html#more-than-one-server)
+- **While an approval request to add a group to a high privilege group is open, nobody new can be added to that group or
+  the groups nested in it.** The answer is `AP0005GroupMembersHeld` with the request. Removing members still works, and
+  who was in them when the request was filed can come back. The hold ends when the request is executed, rejected,
+  cancelled or past its time, and whoever filed it or an approval admin can now also cancel it when it is approved
+  already. Filing a request only holds groups that the requester manages; other ones are held once it is approved. See
+  [Held groups](https://pando85.github.io/kubidm/master/access_control/approvals.html#held-groups)
+- An approval request to add a group to a high privilege group no longer lists temporary members of the group. They
+  don't count there, and can't be made permanent members while the request is open. Such a request can now be executed
+  when a temporary membership started or ended meanwhile. **If a request from before the upgrade lists temporary
+  members, it can no longer be executed: file a new one**
+- Replication: a server now also tells the others which changes it has. Older servers ignore this, and nothing is
+  stored. The reports of members without an approval use it to say if the approval and the change of the members were
+  made on servers that had not heard of each other
+- An approval request that was executed stays `consumed`, also if a server that had not heard of it ended it later
+- Enabling an approval policy that is enabled already no longer counts as a break in what it covers, and still wins over
+  an older change that disabled it on another server
+
+### Added
+
+- Web interface: **Admin > OAuth2** has a page for each client, and a search. The page shows who can use the client,
+  with which scopes and claims, its addresses and its settings, as far as the rights of the person allow. People who may
+  read the client secret can show it after they confirm that it is them, and people who may delete the client can do so.
+  People who may create clients can add one, with its redirect addresses and the group that can use it. Changing a
+  client still needs the command line tool. See
+  [In the Web Interface](https://pando85.github.io/kubidm/master/integrations/oauth2.html#in-the-web-interface)
+- Web interface: "Admin" no longer needs the group `idm_ui_enable_experimental_features`. It appears for everyone who
+  can manage people, groups or OAuth2 clients, also for the entry manager of a single group, and has only the pages that
+  are of use to them. **Members of that group without such rights no longer see it.** No access rights change: the pages
+  show and do what the rights of the person allow, as before. See
+  [Who Sees the Administration](https://pando85.github.io/kubidm/master/accounts/groups.html#who-sees-the-administration)
+- CLI and Rust client: `kubidm system access-rule` shows access rules (access control profiles) in words, and sets and
+  removes their conditions: re-authentication, its maximum age, and a start and an end. Until now this needed the raw
+  API. A change is shown first, with the conditions that stay and whether the rule then gives more or less access. See
+  [Manage the conditions with the CLI](https://pando85.github.io/kubidm/master/access_control/intro.html#manage-the-conditions-with-the-cli)
+- The server restores `idm_high_privilege`, `idm_all_persons` and `idm_all_accounts` by itself if one of them is in the
+  recycle bin. Nobody can delete these groups, but two servers that change one at the same time can still end up without
+  it, and then people can do more than before. The server checks at the start and every minute. A server that replicates
+  from others gets their changes first, so that it doesn't replace a newer member list. If a group can't be restored,
+  the log repeats the `SECURITY` error every hour. The new metrics `kubidm_protecting_groups_missing` and
+  `kubidm_protecting_groups_last_restore_timestamp_seconds` show both. See
+  [Groups That Protect Others](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html#groups-that-protect-others)
+
+### Fixed
+
+- Replication no longer stops when two servers give the same name or gid number to two groups and one of them is the
+  only receiver of an access rule. It failed with `MissingMustAttribute([AcpReceiverGroup])` in both directions, until
+  someone changed the name or number. Now both groups go to the recycle bin, as other entries with the same name do, and
+  the rule grants nothing until the group is revived. The log names both groups and the rule. A server with an older
+  version works again once it pulls from an upgraded one. See
+  [Two Entries With the Same Name or Number](https://pando85.github.io/kubidm/master/repl/administration.html#troubleshooting-two-entries-with-the-same-name-or-number)
+- Migration files: a change to a group that allows temporary memberships was skipped without a message, and the file
+  counted as applied. Such groups can now be changed and deleted, and a file can allow temporary memberships. A file
+  that turns them off, because it sets `class` without `time_bounded_grant`, logs a warning. A file that was skipped
+  before is not applied again by itself: change it, for example with a comment
+- Migration files: a file no longer has to name the classes that the server manages itself, such as `memberof`. Until
+  now, a file that set the `class` of an existing person or group that is in a group failed without it
+- The help links in errors of the server, in its API documentation and in the packages now open the published book
+- Migration guide: compare the memberships before and after the migration, and stop all Kanidm nodes first. The
+  migration from Kanidm 1.12.4 and 1.11 is now tested with a build that has a stable version
+
+### Removed
+
+- Web UI: the player for an animation of the crab that was never made (Rive, 1.3 MB). The crab stays as it is, because
+  it never used the player. `KUBIDM_GUIDED_MOTION=full` now means the same as `auto`: the crab moves about on the page.
+  Until now it only showed still pictures
 
 ## [v1.13.0-rc.4] - 2026-12-25
 
@@ -79,14 +163,15 @@ from an older release candidate, read the sections below too. To migrate from Ka
   [SCIM target failing](https://pando85.github.io/kubidm/master/runbooks/scim_target_failing.html#a-token-in-an-old-error)
 - Replication: a server that starts no longer undoes changes to built-in groups that were made on another server while
   it was down. Until now **a member removed from `idm_admins` or another built-in group could come back on all
-  servers**, and an added one could disappear. The same went for a built-in group that was deleted or revived, and one
-  that was made a POSIX group could end up in the recycle bin. Affects v1.13.0-rc.1 to rc.3 at every start,
-  `kubidmd domain remigrate`, and the upgrade to a new `MAJOR.MINOR`. Kanidm 1.12 has the same code
+  servers**, and an added member or a change of the password badlist could be lost. Affects v1.13.0-rc.1 to rc.3 at
+  every start, `kubidmd domain remigrate`, and the upgrade to a new `MAJOR.MINOR`. Kanidm 1.12 has the same code
+  - In v1.13.0-rc.2 and rc.3, a built-in group that got a limit for temporary access (`enable-temporary --max`) in that
+    way **could disappear from all servers**, and it can't be revived from the recycle bin
   - **If you run more than one server, check the members of the built-in groups once all are upgraded.** What was undone
     is not repaired. See
     [A Removed Member Is Back](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-removed-member-is-back-in-a-built-in-group)
-  - The upgrade from Kanidm 1.12 adds a member to `idm_high_privilege`, so there it can still undo a change that was
-    made on another server in the meantime. Check the members of this group once all servers are upgraded
+  - The upgrade from Kanidm 1.12 adds a member to `idm_high_privilege`, so there it still undoes a change that was made
+    on another server in the meantime. Check the members of this group once all servers are upgraded
 
 **Behaviour changes operators must know:**
 
@@ -111,21 +196,6 @@ from an older release candidate, read the sections below too. To migrate from Ka
   - **A new or changed rule can only name groups that exist.** Create the group before the rule: this also applies to
     tools. To refer to anything else, such as a person in `entry_managed_by`, use the UUID, because people can rename
     themselves. Rules that are already stored keep working, but replace the name of a person in them with the UUID
-- Approvals with more than one server: if a high privilege group has a member that a server knows no approval for after
-  replication, the server now reports it when it arrives and, if a request put the group there, at every start. The
-  server logs an error and writes the audit event `approval.action` with the action `member_unapproved`. It says which
-  member, group and server it is about, and what to do. **The member is not removed**: check each report. A report can
-  also be about a member that is meant to be there, such as one that a migration file added. See
-  [Approvals](https://pando85.github.io/kubidm/master/access_control/approvals.html#more-than-one-server)
-- **While an approval request to add a group to a high privilege group is open, nobody new can be added to that group or
-  the groups nested in it.** The answer is `AP0005GroupMembersHeld` with the request. Removing members still works, and
-  who was in them when the request was filed can come back. The hold ends when the request is executed, rejected,
-  cancelled or past its time, and whoever filed it or an approval admin can now also cancel it when it is approved
-  already. Filing a request only holds groups that the requester manages; other ones are held once it is approved. See
-  [Held groups](https://pando85.github.io/kubidm/master/access_control/approvals.html#held-groups)
-- An approval request that was executed stays `consumed`, also if a server that had not heard of it ended it later
-- Enabling an approval policy that is enabled already no longer counts as a break in what it covers, and still wins over
-  an older change that disabled it on another server
 - Reviving a person or a group from the recycle bin no longer adds it as a static member of the dynamic groups it was
   in. It stayed there when it no longer matched the rule. Now only the rule decides. Static members that an earlier
   revive left in the `member` attribute of a dynamic group are not removed: remove them by hand

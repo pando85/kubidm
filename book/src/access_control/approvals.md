@@ -320,7 +320,8 @@ The flow:
    When the member is a group, it can have at most 500 nested members (direct and indirect), or the request is refused
    with HTTP 400. The server records them on the request, in the operation details as `member_contents`, and shows them
    to the approvers. That is what is approved: the request can only be executed while the group still contains exactly
-   these entries. Until the request ends, nobody can be added to the group, see [Held groups](#held-groups).
+   these entries. Temporary members are not among them, because their membership doesn't count in a high privilege
+   group. Until the request ends, nobody new can be added to the group, see [Held groups](#held-groups).
 
 4. The approvers decide, as for any request (`kubidm system approval request approve <request uuid>`).
 
@@ -344,7 +345,9 @@ Execution rules:
   policy has since been disabled or deleted, or no longer covers the operation, can not be executed.
 - The request must not have expired, and the approval is recounted when it is executed (see [Decisions](#decisions)).
 - The target must still be a high privilege group, and the member must still exist and still meet the conditions above.
-  A group member must still have exactly the nested members recorded when the request was created.
+  A group member must still have exactly the nested members recorded when the request was created. While someone has
+  [just-in-time access](just_in_time_access.md) to it, or to a group in it, the request can't be executed, because that
+  access would count in the target too: wait until it ends, or end it.
 
 An execute that is refused because of the state of the request (not approved yet, already executed, expired, cancelled,
 its policy disabled, its target or member changed, or the nested members of a group member changed) fails with HTTP 409
@@ -383,10 +386,10 @@ another group, or another one is nested in it, that group is held once the reque
 group that they don't manage without an approver.
 
 Migration files, and [temporary memberships](../accounts/time_bounded_membership.md) (which don't count in a high
-privilege group), are not held. But they count as members of the group in the request: **if a temporary membership
-starts or ends between filing and executing a request, the request can't be executed**, and the group stays held. Then
-cancel it and file a new one, at a time when no temporary membership is about to start or end. A SCIM sync is never
-stopped by this, because a request can't be about a group that a sync agreement owns, or that contains an entry of one.
+privilege group), are not held. A temporary member is not on the list of the request, so it doesn't matter when such a
+membership starts or ends, and they can't be made a permanent member while the group is held. If they should come along,
+make them a permanent member before you file the request. A SCIM sync is never stopped by this, because a request can't
+be about a group that a sync agreement owns, or that contains an entry of one.
 
 A server holds the group once the request has been replicated to it.
 
@@ -403,6 +406,16 @@ that last changed the members of the group (which is not always the one where th
 put the group in a high privilege group, if any, and what to do. Every server reports a member when it first has both
 changes. A member of a group that a request put in a high privilege group is reported again at each start and each
 refresh, until it is removed or approved.
+
+A report also says what the server can tell about how it happened, as `knowledge` in the audit event:
+
+- `unaware_of_each_other`: the approval of the group and the last change of its members were made on servers that had
+  not heard of each other. Look at these first. A migration file can still have made that change, or an earlier change
+  can have added the member. Only the first server that has both changes can tell this, so look at the reports of all
+  servers;
+- `unknown`: the server can't tell. This is always so at a start or a refresh, when another server had both changes
+  before, when one of the two was changed again since, when a change is older than about 6 days, and when the other
+  server runs a version that does not tell what it has (1.13.0-rc.4 and older).
 
 For each report, check whether the member should be in the group. If not, remove it:
 
@@ -423,6 +436,10 @@ A report can be about a member that is meant to be there:
 
 - a [migration file](../entry_management.md) added it, which needs no approval;
 - it was in the group before the upgrade to a version that reports;
+- it joined while the policy was off, and the policy was enabled again before the upgrade, or on a server that was not
+  upgraded yet: such a version doesn't record when the policy was off. This is reported at every start until you remove
+  the member, or approve it with a request as above. Don't disable and enable the policy to end the report: that cancels
+  the open requests, and members from before that are never reported again;
 - an older member came back because two servers changed the members of the same group at once: the newest list of
   members wins as a whole;
 - this server does not have the approval yet, because the request ran out or was cancelled here before it heard that it

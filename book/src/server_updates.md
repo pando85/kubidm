@@ -2,11 +2,12 @@
 
 ## Supported Version Upgrades
 
-When upgrading, Kubidm requires you to upgrade through each server version in sequence. For example, if you have a 1.5
-instance, and you want to upgrade to 1.7, you must upgrade from 1.5 to 1.6, and then 1.6 to 1.7. Skip upgrades such as
-1.5 to 1.7 are not supported.
+Only the newest release gets fixes, including security fixes, so upgrade to it when it comes out.
 
-More details about supported versions of Kubidm can be found in our [support](support.md) page.
+You can skip releases, but not a `MAJOR.MINOR` series. From 1.13.0 you can upgrade directly to 1.13.7 or 1.14.3. To get
+from 1.13 to 1.15, first upgrade to the newest 1.14 release. The server refuses to skip a series.
+
+The [support](support.md#upgrade-policy) page has the details.
 
 ## Replicated Servers
 
@@ -15,10 +16,11 @@ Upgrade all nodes of a topology in one go.
 - **Patch upgrades** (such as 1.13.0 to 1.13.1) keep replicating while nodes differ.
 - **Minor upgrades** (such as 1.13 to 1.14): nodes on different versions don't exchange changes until all are upgraded.
   Logouts, disabled accounts and revoked keys don't reach the other nodes in that time, so make urgent ones on every
-  node. If you changed the members of `idm_high_privilege` or of another built-in group in that time, check them once
-  all nodes are upgraded: an upgrade that adds a member to a group can undo such a change. A node that has failed to
-  apply changes for 20 replication intervals (5 minutes by default) answers `/readyz` with 503 until replication works
-  again.
+  node. Change the members of a group on one node only in that time: of two changes on different nodes, the later one
+  wins. Up to and including 1.13.0-rc.4, the upgrade of the last node could undo a change of `idm_high_privilege`
+  without a message. A group of yours that is missing there has lost the protection of privileged groups. A node that
+  has failed to apply changes for 20 replication intervals (5 minutes by default) answers `/readyz` with 503 until
+  replication works again.
 
 Replication between pre-release or devel builds of different versions is unsupported, and so is replication with Kanidm
 servers.
@@ -28,8 +30,8 @@ servers.
 During some upgrades the Kubidm project must apply new constraints or limits on your data. If we are unable to migrate
 these without disruption, we rely on administrators to make informed choices before the upgrade can proceed.
 
-When these are required, we will give you one release cycle ahead of time to make changes. To check for changes that
-will affect your instance you should run.
+When these are required, we will tell you one `MAJOR.MINOR` series ahead, so that you have time to make changes. To
+check for changes that will affect your instance you should run.
 
 ```bash
 kubidmd domain upgrade-check

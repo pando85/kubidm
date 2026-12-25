@@ -63,6 +63,8 @@ use tracing::trace;
 
 pub(crate) mod access;
 pub mod access_review;
+// Kubidm: which pages of the administration to offer in the navigation.
+pub mod admin_pages;
 pub mod approval;
 pub mod assert;
 pub mod authorization;
@@ -70,7 +72,7 @@ pub mod batch_modify;
 // Kubidm: built-in access rules that a patch release changed.
 pub(crate) mod builtin_acp_repair;
 // Kubidm: migrations of a database in which a built-in entry was deleted.
-pub(crate) mod builtin_missing;
+pub mod builtin_missing;
 pub mod create;
 // Kubidm: template driven delegated administration.
 pub mod delegation;
@@ -83,6 +85,8 @@ pub mod identity;
 pub(crate) mod keys;
 pub(crate) mod migrations;
 pub mod modify;
+#[cfg(test)]
+mod shipped_groups_guard;
 // Kubidm: the groups of the caller, and when they leave them.
 pub mod my_access;
 pub(crate) mod recycle;
@@ -299,8 +303,14 @@ pub struct QueryServerWriteTransaction<'a> {
     pub(super) changed_uuid: HashSet<Uuid>,
     // Kubidm: this transaction applies replicated changes (incremental or refresh).
     pub(crate) replication_apply: bool,
+    // Kubidm: the newest change of each server that the supplier of these changes has. None if it
+    // didn't say, and in every other transaction.
+    pub(crate) replication_supplier_known: Option<BTreeMap<Uuid, Duration>>,
     // Kubidm: set while a domain level change runs on a running server.
     live_migration: LiveMigration,
+    // Kubidm: while start up runs migrations that every replica runs on its own, the attributes
+    // of a group that keep their change id, see `kubidm_migrate_modify`.
+    upgrade_keeps: &'static [Attribute],
     // Kubidm: while the access controls are reloaded, the entries excluded from every
     // delegated target, computed once for the reload (see `access::profiles`).
     pub(crate) delegation_excluded: Option<BTreeSet<Uuid>>,
@@ -2516,7 +2526,9 @@ impl QueryServer {
             changed_flags: ChangeFlag::empty(),
             changed_uuid: HashSet::new(),
             replication_apply: false,
+            replication_supplier_known: None,
             live_migration: LiveMigration::No,
+            upgrade_keeps: &[],
             delegation_excluded: None,
             _db_ticket: db_ticket,
             _write_ticket: write_ticket,
@@ -3240,7 +3252,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             let valid_levels: Vec<_> =
                 (DOMAIN_MIN_REMIGRATION_LEVEL..DOMAIN_PREVIOUS_TGT_LEVEL).collect();
             error!("UNABLE TO PROCEED. You have requested an initial migration level which is lower than supported.");
-            error!("For more see: https://kubidm.github.io/kubidm/stable/support.html#upgrade-policy and https://kubidm.github.io/kubidm/stable/server_updates.html");
+            error!("For more see: https://pando85.github.io/kubidm/master/support.html#upgrade-policy and https://pando85.github.io/kubidm/master/server_updates.html");
             error!(domain_previous_version = ?previous_version, domain_target_version = ?domain_info_version);
             error!(domain_previous_patch_level = ?previous_patch_level, domain_target_patch_level = ?domain_info_patch_level);
             error!(?valid_levels);
@@ -3362,7 +3374,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
                 mut_d_info.d_name,
             );
             admin_warn!(
-                    "If you think this is an error, see https://kubidm.github.io/kubidm/master/domain_rename.html"
+                    "If you think this is an error, see https://pando85.github.io/kubidm/master/domain_rename.html"
                 );
             mut_d_info.d_name = domain_name;
         }
@@ -3684,7 +3696,9 @@ impl<'a> QueryServerWriteTransaction<'a> {
             changed_flags,
             changed_uuid: _,
             replication_apply: _,
+            replication_supplier_known: _,
             live_migration: _,
+            upgrade_keeps: _,
             delegation_excluded: _,
             resolve_filter_cache: _,
             resolve_filter_cache_clear,

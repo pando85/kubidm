@@ -1340,11 +1340,12 @@ pub(super) mod tests {
                 Vec::new()
             },
             reviews: Vec::new(),
+            admin: Default::default(),
             now: NOW,
         };
         let navbar_ctx = NavbarCtx::from_parts(
             &kubidmd_lib::server::DomainInfo::new_test().read(),
-            &BTreeSet::new(),
+            Default::default(),
             "ines@example.com",
             Page::Request,
             open.count(),

@@ -59,6 +59,8 @@ The metric families, all served by `/metrics`:
 | `kubidm_replication_peers_foreign`                          |                                 | [Replication](replication.md)                             |
 | `kubidm_maintenance_state`                                  | `state`                         | [Maintenance](maintenance.md)                             |
 | `kubidm_time_bounded_check_last_success_timestamp_seconds`  |                                 | [Node state metrics](#node-state-metrics)                 |
+| `kubidm_protecting_groups_missing`                          |                                 | [Node state metrics](#node-state-metrics)                 |
+| `kubidm_protecting_groups_last_restore_timestamp_seconds`   |                                 | [Node state metrics](#node-state-metrics)                 |
 
 The counters restart at 0 with the process: alert on them with `increase()`. The `kubidm_scim_target_*` series only
 exist on the node with `scim_provisioning_node = true`.
@@ -86,6 +88,16 @@ names a peer.
   membership may still count, or a new one not yet. Search the server log for `time bounded membership` to see why. In
   maintenance the node refuses writes, so it stops at the first membership that starts or ends: the alert below only
   fires on a serving node.
+- `kubidm_protecting_groups_missing` is how many of the groups `idm_high_privilege`, `idm_all_persons` and
+  `idm_all_accounts` are missing. It must be 0: without one of them, people can do more than before. The node checks
+  every minute and restores a group from the recycle bin, after it has replicated from its suppliers. So a value that
+  stays needs an operator, within 7 days: then the group leaves the recycle bin. The log has an error with the word
+  `SECURITY` that names the group. See
+  [the groups that protect others](../developers/designs/missing_builtin_entries.md#groups-that-protect-others). The
+  metric is left out until the first check succeeded, and a failed check keeps the last value.
+- `kubidm_protecting_groups_last_restore_timestamp_seconds` is when this process last restored one of these groups, 0 if
+  it never did. After a restore, `kubidm_protecting_groups_missing` is 0 again, but check the changes that were made
+  while the group was missing. The alert below ends by itself after a day.
 
 ## Fix
 
@@ -130,6 +142,11 @@ names a peer.
              time() - kubidm_time_bounded_check_last_success_timestamp_seconds > 60
              and on(instance) kubidm_maintenance_state{state="serving"} == 1
            for: 5m
+         - alert: KubidmProtectingGroupMissing
+           expr: kubidm_protecting_groups_missing > 0
+           for: 5m
+         - alert: KubidmProtectingGroupRestored
+           expr: time() - kubidm_protecting_groups_last_restore_timestamp_seconds < 24 * 3600
          - alert: KubidmBackupStale
            expr: time() - kubidm_backup_last_success_timestamp_seconds > 26 * 3600
            for: 15m

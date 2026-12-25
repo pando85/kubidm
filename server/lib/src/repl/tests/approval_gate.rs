@@ -8,6 +8,7 @@ use crate::credential::Credential;
 use crate::event::ModifyEvent;
 use crate::plugins::approval_gate::approval_gate_enabled;
 use crate::prelude::*;
+use crate::repl::proto::ReplIncrementalContext;
 use crate::server::assert::{AssertEvent, AssertOnce, EntryAssertion};
 use crate::testkit::{setup_test, TestConfiguration};
 use crate::valueset::{ValueSet, ValueSetReferN};
@@ -152,6 +153,14 @@ async fn execute_as(
 
 /// The `member_unapproved` events, as group and member.
 fn reports(rx: &mut AuditReceiver) -> Vec<(Uuid, Uuid)> {
+    reports_known(rx)
+        .into_iter()
+        .map(|(group, member, _)| (group, member))
+        .collect()
+}
+
+/// The same, with whether they say that neither change was made with knowledge of the other.
+fn reports_known(rx: &mut AuditReceiver) -> Vec<(Uuid, Uuid, bool)> {
     rx.drain()
         .into_iter()
         .map(|event| serde_json::to_value(&event).expect("json"))
@@ -167,7 +176,12 @@ fn reports(rx: &mut AuditReceiver) -> Vec<(Uuid, Uuid)> {
             assert!(!detail("member_name").is_empty());
             assert!(Uuid::parse_str(detail("members_changed_on")).is_ok());
             let uuid = |name: &str| Uuid::parse_str(detail(name)).expect("uuid");
-            (uuid("group"), uuid("member"))
+            let unaware = match detail("knowledge") {
+                "unaware_of_each_other" => true,
+                "unknown" => false,
+                other => panic!("{other}"),
+            };
+            (uuid("group"), uuid("member"), unaware)
         })
         .collect()
 }
@@ -380,8 +394,12 @@ async fn nesting(a: &QueryServer, b: &QueryServer, who: Uuid, into: Uuid, b_firs
         txn.commit().expect("commit");
     }
     // Each server said so when the changes met there, and at the start.
-    for audit in [&mut audit_a, &mut audit_b] {
-        assert_eq!(reports(audit), vec![(into, MALLORY); 2]);
+    // Only B can tell that nobody knew of both: it was the first to have them.
+    for (audit, first) in [(&mut audit_a, false), (&mut audit_b, true)] {
+        assert_eq!(
+            reports_known(audit),
+            vec![(into, MALLORY, first), (into, MALLORY, false)]
+        );
     }
     converge(&[a, b], ct + SEC(40)).await;
 
@@ -449,6 +467,113 @@ async fn test_repl_gate_held(a: &QueryServer, b: &QueryServer) {
     modify(b, ct + SEC(7), LEAD, TEAM, add(MALLORY))
         .await
         .expect("add");
+}
+
+/// The changes that `from` has for `to`, as a server sends them that doesn't say what it has.
+async fn replicate_from_older(from: &QueryServer, to: &QueryServer, ct: Duration) {
+    let mut from_txn = from.read().await.unwrap();
+    let mut to_txn = to.write(ct).await.unwrap();
+    let state = to_txn.consumer_get_state().expect("state");
+    let mut changes = from_txn.supplier_provide_changes(state).expect("changes");
+    let ReplIncrementalContext::V1 { known, .. } = &mut changes else {
+        panic!("no changes");
+    };
+    assert!(known.take().is_some());
+    to_txn.consumer_apply_changes(changes).expect("apply");
+    to_txn.commit().expect("commit");
+}
+
+/// The execution and the new member are on A and B, and have not met.
+async fn apart(servers: &[&QueryServer]) -> Duration {
+    let ct = setup(servers).await;
+    let request = approved(servers[0], ct, TEAM).await;
+    execute(servers[0], ct + SEC(1), request)
+        .await
+        .expect("execute");
+    modify(servers[1], ct + SEC(2), LEAD, TEAM, add(MALLORY))
+        .await
+        .expect("add");
+    ct + SEC(3)
+}
+
+/// A server says that neither change was made with knowledge of the other only if it is the first
+/// to have both, whichever it had before.
+#[qs_pair_test]
+async fn test_repl_gate_knowledge_first(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
+    let ct = apart(&[a, b]).await;
+    replicate(b, a, ct).await;
+    replicate(a, b, ct).await;
+    assert_eq!(reports_known(&mut audit_a), vec![(TEAM, MALLORY, true)]);
+    assert_eq!(reports_known(&mut audit_b), vec![(TEAM, MALLORY, false)]);
+}
+
+/// They meet on a third server.
+#[qs_pair_test]
+async fn test_repl_gate_knowledge_third(a: &QueryServer, b: &QueryServer) {
+    let c = setup_test(TestConfiguration::default()).await;
+    let mut audit: Vec<_> = [a, b, &c]
+        .iter()
+        .map(|server| server.take_audit_receiver().expect("audit"))
+        .collect();
+    let ct = apart(&[a, b, &c]).await;
+    for (from, to) in [(a, &c), (b, &c), (&c, a), (&c, b)] {
+        replicate(from, to, ct).await;
+    }
+    let reports: Vec<_> = audit.iter_mut().map(reports_known).collect();
+    assert_eq!(
+        reports,
+        [false, false, true].map(|unaware| vec![(TEAM, MALLORY, unaware)])
+    );
+}
+
+/// From a server that doesn't say what it has, a server applies and reports the same, and claims
+/// nothing.
+#[qs_pair_test]
+async fn test_repl_gate_knowledge_older_server(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
+    let ct = apart(&[a, b]).await;
+    replicate_from_older(a, b, ct).await;
+    replicate_from_older(b, a, ct).await;
+    for (server, audit) in [(a, &mut audit_a), (b, &mut audit_b)] {
+        assert_kept(server, TEAM).await;
+        assert_eq!(reports_known(audit), vec![(TEAM, MALLORY, false)]);
+    }
+}
+
+/// MALLORY joined with everybody's knowledge and was approved with the group. B ended the request
+/// before it heard that it was executed, and reports, but doesn't claim that nobody knew.
+#[qs_pair_test]
+async fn test_repl_gate_knowledge_approved_member(a: &QueryServer, b: &QueryServer) {
+    let mut audit_b = b.take_audit_receiver().expect("audit");
+    let ct = setup(&[a, b]).await;
+    let first = approved(a, ct, TEAM).await;
+    execute(a, ct + SEC(1), first).await.expect("execute");
+    modify(a, ct + SEC(2), ALICE, UUID_IDM_PEOPLE_ADMINS, remove(TEAM))
+        .await
+        .expect("remove");
+    converge(&[a, b], ct + SEC(3)).await;
+    modify(b, ct + SEC(4), LEAD, TEAM, add(MALLORY))
+        .await
+        .expect("add");
+    converge(&[a, b], ct + SEC(5)).await;
+    let again = approved(a, ct + SEC(6), TEAM).await;
+    converge(&[a, b], ct + SEC(7)).await;
+    execute(a, ct + SEC(8), again).await.expect("execute");
+    let mut txn = b.write(ct + SEC(9)).await.unwrap();
+    let alice = ident(&mut txn, ALICE);
+    txn.approval_request_cancel(&alice, again).expect("cancel");
+    txn.commit().expect("commit");
+    // An unrelated change of the members on B, that A has not heard of.
+    modify(b, ct + SEC(10), LEAD, TEAM, remove(INNER))
+        .await
+        .expect("remove");
+    converge(&[a, b], ct + SEC(11)).await;
+    let reports = reports_known(&mut audit_b);
+    assert!(reports.contains(&(TEAM, MALLORY, false)), "{reports:?}");
+    assert!(reports.iter().all(|(_, _, unaware)| !unaware));
 }
 
 /// The nesting ended, and is approved again on A. That every server knows the first approval
@@ -807,6 +932,53 @@ async fn test_repl_gate_keeps_just_in_time(a: &QueryServer, b: &QueryServer) {
     for audit in [&mut audit_a, &mut audit_b] {
         assert_eq!(reports(audit), vec![(STAFF, MALLORY)]);
     }
+}
+
+/// Someone with just-in-time access to a group doesn't come along when the group is approved for
+/// another high privilege group.
+#[qs_pair_test]
+async fn test_repl_gate_just_in_time_not_taken_along(a: &QueryServer, _b: &QueryServer) {
+    let ct = setup(&[a]).await;
+    let team = approved(a, ct, TEAM).await;
+    execute(a, ct + SEC(1), team).await.expect("execute");
+    let mut txn = a.write(ct + SEC(1)).await.unwrap();
+    txn.internal_modify_uuid(
+        UUID_IDM_PEOPLE_ADMINS,
+        &ModifyList::new_list(vec![
+            Modify::Present(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+            Modify::Present(Attribute::MaxGrantDuration, Value::Uint32(3600)),
+        ]),
+    )
+    .expect("requestable");
+    txn.commit().expect("commit");
+    let mut txn = a.write(ct + SEC(2)).await.unwrap();
+    let victim = ident(&mut txn, VICTIM);
+    let request = txn
+        .jit_access_request(
+            &victim,
+            &JitAccessRequestCreate {
+                group: "team".to_string(),
+                duration_seconds: 60,
+                justification: "why".to_string(),
+            },
+            ct + SEC(2),
+        )
+        .expect("request")
+        .uuid;
+    txn.commit().expect("commit");
+    decide(a, ct + SEC(3), request).await;
+    assert!(is_in(a, VICTIM, TEAM).await);
+
+    let other = approved_for(a, ct + SEC(4), ALICE, UUID_IDM_GROUP_ADMINS, TEAM).await;
+    assert_eq!(
+        execute(a, ct + SEC(5), other).await,
+        Err(OperationError::AP0003ApprovalNotUsable)
+    );
+    let mut txn = a.write(ct + SEC(70)).await.unwrap();
+    txn.refresh_time_bounded_memberships().expect("refresh");
+    txn.commit().expect("commit");
+    execute(a, ct + SEC(71), other).await.expect("execute");
+    assert!(!is_in(a, VICTIM, UUID_IDM_GROUP_ADMINS).await);
 }
 
 /// Enabling a policy that is on already doesn't count as a break in the gate.
