@@ -137,6 +137,14 @@ impl TryFrom<&str> for ImageType {
     }
 }
 
+impl FromStr for ImageType {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
+    }
+}
+
 impl ImageType {
     pub fn try_from_content_type(content_type: &str) -> Result<Self, String> {
         let content_type = content_type.to_lowercase();
@@ -172,6 +180,14 @@ impl TryFrom<&str> for ImageValue {
     type Error = String;
     fn try_from(s: &str) -> Result<Self, String> {
         serde_json::from_str(s).map_err(|e| format!("Failed to decode ImageValue from {s} - {e:?}"))
+    }
+}
+
+impl FromStr for ImageValue {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
     }
 }
 
