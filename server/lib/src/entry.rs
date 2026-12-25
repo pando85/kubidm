@@ -24,6 +24,8 @@
 //! [`filter`]: ../filter/index.html
 //! [`schema`]: ../schema/index.html
 
+pub(crate) mod merge_repair;
+
 use crate::{
     be::{
         dbentry::{DbEntry, DbEntryVers},

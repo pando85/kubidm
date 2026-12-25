@@ -317,6 +317,10 @@ refuses the result, or starts on it and reads it when the extension level is the
   looks live, so people keep access that was taken away. An upstream sync can revert this in `plugins/memberof.rs`
   without a conflict. See
   [Memberships After a Pull](book/src/developers/designs/replication_design_and_notes.md#memberships-after-a-pull)
+- Storing a merged entry without `repair_merge`: the class of one server and the attributes of another don't fit
+  together, so normal changes delete the entry. An upstream sync can revert this in `repl/consumer.rs` without a
+  conflict. See
+  [Changes That Don't Fit Together](book/src/developers/designs/replication_design_and_notes.md#changes-that-dont-fit-together)
 
 ## Environment Variables
 

@@ -673,6 +673,38 @@ In this case, what would occur is that the attribute of 'member' would be applie
 kubidm schema. In this case, the entry would be moved into a conflict state since logically it is not valid for
 directory operations (even if the attributes and entry level replication requirements for consistency have been met).
 
+#### Changes That Don't Fit Together
+
+Upstream moves such an entry to the recycle bin on each server for itself, without a change id. Kubidm changed that,
+because each attribute is merged for itself, also `class`. If one server gives a group its first temporary member, and
+another one makes it a POSIX group, the merge has the class of the later change and the attributes of both. So two
+normal changes put a group in the recycle bin, and a revive failed because the group was still invalid. If only some
+servers saw the bad state, the group stayed live on the others, until a server with it in the recycle bin deleted it
+everywhere after a week.
+
+`repair_merge` in `entry/merge_repair.rs` runs after each merge. If the entry is not valid:
+
+1. A class that the merge dropped comes back if attributes need it, and if the server that wrote the later class can't
+   have known it. It did know it if it ever changed an attribute of that class, because removing a class also removes
+   its attributes. A server that has the losing side doesn't see all changes of the other one. It also wants the class
+   and an attribute to have the same change id, which means that they were added together.
+2. Otherwise the class may have been removed on purpose. Temporary members and POSIX attributes then go, because without
+   them there is less access. An account policy stays, because it restricts people.
+3. In any other case the entry goes to the recycle bin. The same happens if it was deleted on one server, and another
+   one changed its class later. A revive works, as attributes that would prevent it are removed.
+4. Built-in entries, groups with an account policy, and entries in `idm_high_privilege` stay live. They keep the classes
+   of both sides, get back an attribute that they require, and lose what still doesn't fit.
+
+All of this is a normal change, with the change id of the transaction that merged. So other servers get it, also those
+with an older version. The class always gets the new change id too: an older server that has the entry in its own
+recycle bin would otherwise keep it there. If two servers repair the same entry at once, the later value of each
+attribute wins, and a removed attribute stays removed, because a repair never writes a value again that is still there.
+In the worst case that is invalid again and gets one more repair, which removes more.
+
+If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
+upstream does, on this server only. Every start logs entries that are in that state, see
+`kubidm_report_local_conflicts`. Nothing corrects them, because they can also have been deleted on purpose.
+
 ### Plugin
 
 Finally, plugins allow enforcement of rules above schema. An example is attribute uniqueness. Consider the following

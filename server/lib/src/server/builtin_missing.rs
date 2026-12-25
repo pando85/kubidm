@@ -122,6 +122,30 @@ impl QueryServerWriteTransaction<'_> {
         Ok(missing)
     }
 
+    /// Log an error for each entry that is only in the recycle bin of this server, and return them,
+    /// see [`EntrySealedCommitted::is_local_schema_conflict`]. After a week this server deletes them
+    /// on all servers. Nothing here changes them: they can also have been deleted on purpose.
+    pub(crate) fn kubidm_report_local_conflicts(&mut self) -> Result<Vec<Uuid>, OperationError> {
+        let conflicts = self.internal_search(filter_all!(f_eq(
+            Attribute::Class,
+            EntryClass::Conflict.into()
+        )))?;
+        let mut local = Vec::new();
+        for entry in conflicts
+            .iter()
+            .filter(|entry| entry.is_local_schema_conflict())
+        {
+            let uuid = entry.get_uuid();
+            error!(
+                entry = %entry.get_display_id(),
+                %uuid,
+                "An entry is in the recycle bin of this server, but it can be live on others. After a week without a change, this server deletes it for good on ALL servers. If you want to keep it, revive it on this server before that. See https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together"
+            );
+            local.push(uuid);
+        }
+        Ok(local)
+    }
+
     /// Prepare the definition of a built-in entry, so that writing it can't fail because this
     /// entry, or one it refers to, was deleted. Returns false if it must not be written:
     ///

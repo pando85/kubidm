@@ -137,6 +137,9 @@ impl QueryServerWriteTransaction<'_> {
                     self.get_cid(),
                     self.trim_cid(),
                 );
+                // Kubidm: the merge can break the schema although both sides are valid.
+                let merge_ent =
+                    merge_ent.repair_merge(ctx_ent, db_ent.as_ref(), &self.schema, self.get_cid());
                 (merge_ent, db_ent)
             })
             .collect();

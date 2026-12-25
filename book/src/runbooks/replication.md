@@ -224,6 +224,39 @@ A dynamic group could also keep an account on one node. That happened if the acc
 then revived and changed so that it no longer matches the rule. The check doesn't find that, and the steps above don't
 correct it. Change the description of the dynamic group instead: each node then applies the rule again.
 
+## Changes that don't fit together
+
+Two nodes can change the same entry before they replicate, in a way that doesn't fit together. An example is a group
+that gets its first temporary member on one node, and is made a POSIX group on the other. A node that sees this repairs
+the entry, and the log says what it did:
+
+- **`Changes from two servers didn't fit together, and the entry was repaired`**: the entry is live. Look at
+  `classes_removed` and `attributes_removed`. If you still want what is in there, set it again. For temporary members,
+  the log has who lost access.
+- **`Changes from two servers don't fit together, so the entry goes to the recycle bin on all servers`**: this also
+  happens if the entry was deleted on one node and changed on another. **After a week it is deleted for good.** To keep
+  it, revive it before that, and set what is missing again:
+
+  ```bash
+  kubidm recycle-bin revive --name admin <uuid>
+  ```
+
+Before 1.13.0, and in upstream, each node decided this for itself. An entry could be in the recycle bin of one node and
+live on the others, and **after a week that node deleted it on all of them**. Each start of a node logs such entries:
+`An entry is in the recycle bin of this server, but it can be live on others`. For each of them:
+
+1. Look for the entry on the other nodes, and find out if somebody deleted it on purpose.
+2. To keep it, revive it on the node that has the message, within a week from the last change of the entry. It is then
+   live on all nodes. Check its members, and the groups that it is in:
+
+   ```bash
+   kubidm recycle-bin revive --name admin <uuid> --url https://idm1.example.com
+   ```
+
+3. If the revive fails because an attribute is not valid, the entry is broken on this node. Note what it has on a node
+   where it is live, and create it again.
+4. If it should be gone, delete it on a node where it is live.
+
 ## A removed member is back in a built-in group
 
 Up to and including 1.13.0-rc.3, a server could undo changes to built-in groups that were made on another server. It

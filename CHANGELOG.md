@@ -26,7 +26,15 @@ Target: Kubidm 1.13.0.
 - Replication: a dynamic group could keep an account on one server that no longer matched its rule. This happened if the
   account was in a name conflict, and was then revived and changed. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the
   same code
-- **The migration from Kanidm corrects such memberships once. People can lose access that they should not have had, and
+- Replication: a live group could be deleted on all servers. If two servers changed the same group before they
+  replicated, and both changes needed a new class, the group went to the recycle bin. Examples are a first temporary
+  member, POSIX attributes or an account policy. A revive failed, and sometimes only one server had it in the recycle
+  bin, and deleted it everywhere after a week. Now both changes stay. If one server switched something off that the
+  other one changed, the group stays live with less access, and the log names what was removed. Affects v1.13.0-rc.1 to
+  rc.4, and Kanidm has the same code. **Upgrade every server, and look for
+  `An entry is in the recycle bin of this server` in the log of the first start.** See
+  [Changes that don't fit together](https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together)
+- **The migration from Kanidm corrects wrong memberships once. People can lose access that they should not have had, and
   gain access that they should have had**, for example if they match the rule of a dynamic group but were missing from
   it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with
   the groups that they gained and lost. An upgrade from a release candidate does not correct them, but
