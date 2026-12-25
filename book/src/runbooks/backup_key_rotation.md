@@ -17,9 +17,9 @@ previous secret encrypted.
 Every artifact records the `key_identifier` it was encrypted with:
 
 ```bash
-kubidmd database pitr-list -c /etc/kubidm/server.toml          # key of every WAL segment
-kubidmd database list-backups -c /etc/kubidm/server.toml       # key of every S3 backup
-kubidmd database verify-backup -c /etc/kubidm/server.toml --level structural /var/lib/kubidm/backups/<name>
+kubidmd database pitr-list -c /etc/kubidmd/server.toml          # key of every WAL segment
+kubidmd database list-backups -c /etc/kubidmd/server.toml       # key of every S3 backup
+kubidmd database verify-backup -c /etc/kubidmd/server.toml --level structural /var/lib/private/kubidmd/backups/<name>
 ```
 
 The local listing only says whether a backup is encrypted; `verify-backup` names the key it needs when it is not the
@@ -32,15 +32,16 @@ configured one.
    the age of the oldest base backup.
 
    ```bash
-   head -c 32 /dev/urandom | base64 > /etc/kubidm/backup-passphrase.2027
-   chmod 600 /etc/kubidm/backup-passphrase.2027
+   head -c 32 /dev/urandom | base64 > /etc/kubidmd/backup-passphrase.2027
+   chown root:kubidmd /etc/kubidmd/backup-passphrase.2027   # the server's group in the Debian package
+   chmod 640 /etc/kubidmd/backup-passphrase.2027
    ```
 
    ```toml
    [online_backup.encryption]
    enabled = true
    key_source = "Passphrase"
-   passphrase_file = "/etc/kubidm/backup-passphrase.2027"
+   passphrase_file = "/etc/kubidmd/backup-passphrase.2027"
    key_identifier = "prod-2027"
    ```
 
@@ -49,7 +50,7 @@ configured one.
 
    ```bash
    systemctl stop kubidmd
-   kubidmd configtest -c /etc/kubidm/server.toml
+   kubidmd configtest -c /etc/kubidmd/server.toml
    systemctl start kubidmd
    ```
 
@@ -59,8 +60,8 @@ configured one.
    the old key for the base and the new key for the segments, and `recover` refuses it:
 
    ```bash
-   kubidmd database backup -c /etc/kubidm/server.toml \
-       "/var/lib/kubidm/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
+   kubidmd database backup -c /etc/kubidmd/server.toml \
+       "/var/lib/private/kubidmd/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
    ```
 
    It prints `Backup encrypted with key 'prod-2027'`.
@@ -75,7 +76,7 @@ key, and points from the first base backup taken under the new key with the new 
 
 ```bash
 sed -e 's|backup-passphrase.2027|backup-passphrase.2026|' -e 's|"prod-2027"|"prod-2026"|' \
-    /etc/kubidm/server.toml > /root/server-oldkey.toml
+    /etc/kubidmd/server.toml > /root/server-oldkey.toml
 chmod 600 /root/server-oldkey.toml
 kubidmd database recover -c /root/server-oldkey.toml --target-time 2026-12-01T10:00:00Z --dry-run
 ```
@@ -89,15 +90,15 @@ sealed it with the new key. If you trust the archive, add `--allow-unencrypted`.
 from, add `--allow-unencrypted`:
 
 ```bash
-kubidmd database restore -c /etc/kubidm/server.toml --allow-unencrypted /var/lib/kubidm/backups/backup-<time>.json.gz
+kubidmd database restore -c /etc/kubidmd/server.toml --allow-unencrypted /var/lib/private/kubidmd/backups/backup-<time>.json.gz
 ```
 
 ## Verify recovery
 
 - `pitr-list` shows the segments archived since the restart with the new key, and the backup of step 3 as a base.
-- `kubidmd database verify-backup -c /etc/kubidm/server.toml <backup of step 3>` prints
+- `kubidmd database verify-backup -c /etc/kubidmd/server.toml <backup of step 3>` prints
   `Backup restore verification: PASS`.
-- `kubidmd database recover -c /etc/kubidm/server.toml --latest --dry-run` succeeds with the new key.
+- `kubidmd database recover -c /etc/kubidmd/server.toml --latest --dry-run` succeeds with the new key.
 
 ## See also
 
