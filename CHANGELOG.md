@@ -7,6 +7,20 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
+## [Unreleased]
+
+Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+
+**Security:**
+
+- Replication: changes to built-in groups that are made while the servers are upgraded from Kanidm one after another now
+  survive. The upgrade from Kanidm 1.12, and the first start on a database of Kanidm 1.13, add members to
+  `idm_high_privilege`. On the server that was upgraded last, that undid what was changed on the others after their
+  upgrade: **a group that you added lost the protection of privileged groups**. A limit for temporary access on
+  `idm_people_self_name_write` removed that group. Affects v1.13.0-rc.1 to rc.4, and Kanidm 1.12 has the same code. What
+  was undone is not repaired: if you run more than one server, compare the members of `idm_high_privilege`. See
+  [Replicated deployments](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#replicated-deployments)
+
 ## [v1.13.0-rc.4] - 2026-12-25
 
 Fourth Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
@@ -41,10 +55,6 @@ from an older release candidate, read the sections below too. To migrate from Ka
   every start, `kubidmd domain remigrate`, and the upgrade to a new `MAJOR.MINOR`. Kanidm 1.12 has the same code
   - In v1.13.0-rc.2 and rc.3, a built-in group that got a limit for temporary access (`enable-temporary --max`) in that
     way **could disappear from all servers**, and it can't be revived from the recycle bin
-  - The upgrade from Kanidm 1.12, and the first start on a database of Kanidm 1.13, add members to `idm_high_privilege`.
-    On the server that was upgraded last, that undid what was changed on the others after their upgrade: **a group that
-    you added lost the protection of privileged groups**. A limit for temporary access on `idm_people_self_name_write`
-    removed that group. Affects v1.13.0-rc.1 to rc.4
   - **If you run more than one server, check the members of the built-in groups once all are upgraded.** What was undone
     is not repaired. See
     [A Removed Member Is Back](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-removed-member-is-back-in-a-built-in-group)

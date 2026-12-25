@@ -7,11 +7,12 @@ use super::{
     assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_pull,
     repl_session_setup, repl_settle, repl_settle_pair, FirstPull, ReplSessionSetup,
 };
+use crate::constants::KUBIDM_EXTENSION_TGT_LEVEL;
 use crate::prelude::*;
 use crate::repl::cid::Cid;
 use crate::repl::entry::State;
 use crate::server::builtin_missing::tests::{delete, reap, remigrate, start_up, Deleted};
-use crate::server::migrations::START_AS_RELEASE;
+use crate::server::migrations::{kubidm_extension_access_control_profiles, START_AS_RELEASE};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -611,6 +612,80 @@ async fn test_repl_conversion_keeps_removed_members(a: &QueryServer, b: &QuerySe
         }
         assert_repl_entry_equal(&[a, b], GROUP).await;
         assert_repl_entry_equal(&[a, b], UUID_IDM_PEOPLE_ADMINS).await;
+    }
+}
+
+/// The class keeps its change id only in an upgrade to a new domain level. The first start on an
+/// upstream database does not need that, as it changes the class of no group: a limit for
+/// temporary access that was set on A for any built-in group is still there after that of B.
+#[qs_pair_test]
+async fn test_repl_conversion_changes_no_class(a: &QueryServer, b: &QueryServer) {
+    // Unlike in `setup_upstream_1_13`, the groups of the fork are gone too.
+    let mut fork: Vec<Uuid> = kubidm_extension_access_control_profiles(KUBIDM_EXTENSION_TGT_LEVEL)
+        .iter()
+        .filter_map(|profile| profile.get_uuid())
+        .collect();
+    fork.extend(FORK_MEMBERS);
+    let ct = delete(a, duration_from_epoch_now(), &fork, Deleted::Tombstone).await;
+    let ct = reap(a, ct).await;
+    let marker = [UUID_KUBIDM_EXTENSION_INFO];
+    let ct = delete(a, ct, &marker, Deleted::Tombstone).await;
+    let ct = reap(a, ct).await;
+    repl_session_setup(&[a, b], ct + SECOND).await;
+    let ct = ct + SECOND * 5;
+    let before = all_entries(b).await;
+    assert!(!before.contains_key(&UUID_IDM_APPROVAL_ADMINS));
+
+    start_up_as_release(a, ct).await;
+    let mut limited = Vec::new();
+    for (uuid, (entry, _)) in &before {
+        if *uuid >= UUID_ANONYMOUS
+            || !entry.attribute_equality(Attribute::Class, &EntryClass::Group.into())
+        {
+            continue;
+        }
+        let limit = ModifyList::new_list(vec![
+            Modify::Present(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+            Modify::Present(Attribute::MaxGrantDuration, Value::new_uint32(3600)),
+        ]);
+        let mut txn = a.write(ct + SECOND).await.unwrap();
+        // Not every group can have one, such as a dynamic group.
+        if txn.internal_modify_uuid(*uuid, &limit).is_ok() {
+            txn.commit().expect("commit");
+            limited.push(*uuid);
+        }
+    }
+    assert!(limited.contains(&GROUP));
+    assert!(limited.contains(&UUID_IDM_PEOPLE_SELF_NAME_WRITE));
+
+    start_up_as_release(b, ct + SECOND * 2).await;
+    let after = all_entries(b).await;
+    for (uuid, (entry, changes)) in &before {
+        if !entry.attribute_equality(Attribute::Class, &EntryClass::Group.into()) {
+            continue;
+        }
+        let (entry_after, changes_after) = &after[uuid];
+        assert_eq!(
+            entry.get_ava_set(Attribute::Class),
+            entry_after.get_ava_set(Attribute::Class)
+        );
+        assert_eq!(
+            changes.get(&Attribute::Class),
+            changes_after.get(&Attribute::Class)
+        );
+    }
+
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+    for uuid in limited {
+        for server in [a, b] {
+            let group = repl_entry(server, uuid).await;
+            assert!(group.mask_recycled_ts().is_some());
+            assert!(
+                group.attribute_equality(Attribute::Class, &EntryClass::TimeBoundedGrant.into())
+            );
+            assert!(group.attribute_pres(Attribute::MaxGrantDuration));
+        }
+        assert_repl_entry_equal(&[a, b], uuid).await;
     }
 }
 

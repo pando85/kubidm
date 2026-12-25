@@ -398,7 +398,7 @@ impl QueryServer {
 
 /// Kubidm: the built-in access control profiles that only the extension levels up to
 /// `level` install.
-pub(super) fn kubidm_extension_access_control_profiles(
+pub(crate) fn kubidm_extension_access_control_profiles(
     level: KubidmExtensionLevel,
 ) -> Vec<EntryInitNew> {
     let mut profiles = Vec::new();
@@ -1099,8 +1099,9 @@ impl QueryServerWriteTransaction<'_> {
     }
 
     /// Add the members that Kubidm ships and that a list lacks although it went through an
-    /// upgrade, and keep its change id. As the upgrade does the same (see `kubidm_migrate_modify`), the lists of
-    /// two replicas can differ under one change id, which replication does not repair:
+    /// upgrade, and keep its change id. As the upgrade does the same (see
+    /// `kubidm_migrate_modify`), the lists of two replicas can differ under one change id, which
+    /// replication does not repair:
     ///
     /// - The other replica was upgraded with a version that ships more members.
     /// - The other replica was the first one on Kubidm, and this one received the marker of the
