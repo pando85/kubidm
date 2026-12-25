@@ -177,6 +177,23 @@ async fn test_web_directory_rule_by_role(rsclient: &KubidmClient) {
     assert_eq!(answer.redirect, format!("{view}?done=saved"));
     assert_eq!(members(rsclient, GROUP).await, [RULE_ADMIN, GROUP_ADMIN]);
 
+    // Nobody matches. Only who can read the rule is told so.
+    let answer = rule_admin
+        .post(&path, &list("name_contains", "nobody_has_this"))
+        .await;
+    assert_eq!(answer.redirect, format!("{view}?done=saved"));
+    let nobody = "Nobody matches the rule now.";
+    assert!(rule_admin.page(&view).await.contains(nobody));
+    let html = group_admin.page(&view).await;
+    assert!(html.contains("so this page can't say why nobody is in it."));
+    assert!(!html.contains(nobody));
+
+    // By default idm_admin can't read who is in which group for every account.
+    let staff_only = format!("{{\"eq\":[\"memberof\",\"{STAFF}\"]}}");
+    let refusal = rsclient.idm_group_set_rule(GROUP, &staff_only).await;
+    let refusal = format!("{:?}", refusal.expect_err("idm_admin wrote the rule"));
+    assert!(refusal.contains("memberof"), "{refusal}");
+
     // Nobody changes the rule of a built-in group.
     let builtin = group_uuid(rsclient, "idm_all_persons").await;
     let html = rule_admin

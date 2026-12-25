@@ -108,7 +108,7 @@ fn change_is_escaped() {
 fn a_group_without_members_says_why() {
     use kubidmd_lib::server::directory::rules::DirectoryRuleFault;
 
-    let shown = |fault, privileged| {
+    let shown_with = |filter, fault, privileged| {
         let mut group = DirectoryRecord {
             dynamic: true,
             ..record(1, "by_rule")
@@ -118,15 +118,34 @@ fn a_group_without_members_says_why() {
         let mut page = page(group, privileged);
         page.members.as_mut().expect("members").rows.clear();
         page.rule = Some(DirectoryRule {
+            filter,
             fault,
             ..DirectoryRule::default()
         });
         html(page)
     };
+    let rule = Some(kubidm_proto::internal::Filter::Pres("mail".to_string()));
+    let shown = |fault, privileged| shown_with(rule.clone(), fault, privileged);
     let nobody = "Nobody matches the rule now.";
     let html = shown(None, true);
-    assert!(html.contains(nobody) && html.contains("no right to read the rule"));
+    assert!(html.contains(nobody) && !html.contains("no right to read the rule"));
     assert!(html.contains("/rule\""));
+
+    // The page can't say that it is in order, nor that it is not.
+    let html = shown_with(None, None, true);
+    assert!(html.contains("so this page can't say why nobody is in it."));
+    assert!(!html.contains(nobody) && !html.contains("The note about the rule"));
+
+    let html = shown(
+        Some(DirectoryRuleFault::Excludes {
+            groups: vec![reference(KIND, 7, EVIL)],
+            hidden: false,
+        }),
+        true,
+    );
+    assert!(html.contains("while its rule excludes a group that lacks members."));
+    assert!(html.contains("The note about the rule says why."));
+    assert!(!html.contains(nobody) && !html.contains("<script>alert"));
 
     let html = shown(
         Some(DirectoryRuleFault::BuiltinParent {

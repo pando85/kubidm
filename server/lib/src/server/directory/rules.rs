@@ -4,6 +4,7 @@
 use super::*;
 use crate::filter::f_and;
 use crate::plugins::dyngroup_admin::{load_admin_dyngroups, self_dependent};
+use crate::plugins::dyngroup_blocked::{find_reason, Reason};
 use crate::server::access::protected::is_admin_dyngroup;
 
 /// What the reader can see of the rule of a dynamic group. Built-in groups have no faults: nobody
@@ -16,10 +17,12 @@ pub struct DirectoryRule {
     /// is no such entry: then the rule matches nobody, except for a UUID that is compared with the
     /// `uuid` of entries. That one is only a value.
     pub names: BTreeMap<String, Option<DirectoryRef>>,
+    /// Also `None` if the reader can't read the rule, unless they can see the fault without it.
     pub fault: Option<DirectoryRuleFault>,
 }
 
-/// A relation that can't be made here, but that an earlier version accepted, or that two servers
+/// Why the server keeps a dynamic group empty, see `plugins::dyngroup_blocked`. The first two are
+/// relations that can't be made here, but that an earlier version accepted, or that two servers
 /// made at the same time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirectoryRuleFault {
@@ -32,6 +35,15 @@ pub enum DirectoryRuleFault {
     },
     /// The rule depends on the membership that it decides.
     SelfDependent,
+    /// The rule is about entries that are not in some groups, and these lack members for now.
+    Excludes {
+        /// Those of the groups that the reader can see.
+        groups: Vec<DirectoryRef>,
+        /// There are others.
+        hidden: bool,
+    },
+    /// It is in a built-in group, and the reader can't see that.
+    Unseen,
 }
 
 /// Whether the values of this attribute are other entries, or the names of them.
@@ -57,21 +69,6 @@ fn collect_names(rule: &ProtoFilter, names: &mut BTreeSet<String>) {
         }
         ProtoFilter::AndNot(rule) => collect_names(rule, names),
         ProtoFilter::Pres(_) | ProtoFilter::SelfUuid => {}
-    }
-}
-
-/// Whether the rule asks if someone is in any group, which includes its own.
-fn asks_for_any_membership(rule: &ProtoFilter) -> bool {
-    match rule {
-        ProtoFilter::Pres(attr) => matches!(
-            Attribute::from(attr.as_str()),
-            Attribute::MemberOf | Attribute::DirectMemberOf
-        ),
-        ProtoFilter::Or(rules) | ProtoFilter::And(rules) => {
-            rules.iter().any(asks_for_any_membership)
-        }
-        ProtoFilter::AndNot(rule) => asks_for_any_membership(rule),
-        ProtoFilter::Eq(..) | ProtoFilter::Cnt(..) | ProtoFilter::SelfUuid => false,
     }
 }
 
@@ -206,14 +203,28 @@ impl QueryServerReadTransaction<'_> {
                 through: self.directory_refs(ident, &through)?,
             }));
         }
-        let Some(filter) = filter else {
+        // Any other fault says something about the rule.
+        if filter.is_none() {
             return Ok(None);
-        };
+        }
         // The server says the same to everyone who writes such a rule, also if they can't read the
         // other groups that take part in it.
-        let is_fault = asks_for_any_membership(filter)
-            || self_dependent(&load_admin_dyngroups(self)?).contains(&uuid);
-        Ok(is_fault.then_some(DirectoryRuleFault::SelfDependent))
+        Ok(match find_reason(self, uuid)? {
+            Some(Reason::SelfDependent) => Some(DirectoryRuleFault::SelfDependent),
+            Some(Reason::Excludes(excluded)) => {
+                let mut groups = self.directory_refs(ident, &excluded)?;
+                groups.retain(|group| group.entry.is_some());
+                Some(DirectoryRuleFault::Excludes {
+                    hidden: groups.len() < excluded.len(),
+                    groups,
+                })
+            }
+            Some(Reason::Builtin(_)) => Some(DirectoryRuleFault::Unseen),
+            // A loop through a group that is a member only because of such a rule.
+            None => self_dependent(&load_admin_dyngroups(self)?)
+                .contains(&uuid)
+                .then_some(DirectoryRuleFault::SelfDependent),
+        })
     }
 
     /// Whether the reader may make some group with a rule. Creating it checks the rule too.

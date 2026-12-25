@@ -38,17 +38,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kubidm_proto::internal::Filter as ProtoFilter;
 
-use crate::plugins::dyngroup::References;
+use crate::plugins::dyngroup::{DynGroup, References};
 use crate::plugins::dyngroup_admin::{entry_is_admin_dyngroup, self_dependent, AdminDynGroup};
 use crate::prelude::*;
 use crate::schema::SchemaTransaction;
+use crate::server::access::AccessControlsTransaction;
 
 /// The most members that one line of the log names.
 const MAX_LOGGED_MEMBERS: usize = 50;
 
 /// Why a dynamic group has no members.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Reason {
+pub(crate) enum Reason {
     /// It is in built-in groups. Each one with the member of it that is, or leads to, this group.
     Builtin(BTreeSet<(Uuid, Uuid)>),
     SelfDependent,
@@ -115,12 +116,12 @@ fn climb(parents: &Parents, from: Uuid) -> BTreeSet<Uuid> {
     found
 }
 
-fn find_parents(
-    qs: &mut QueryServerWriteTransaction,
+fn find_parents<'a>(
+    qs: &mut impl QueryServerTransaction<'a>,
     from: BTreeSet<Uuid>,
     by_rule: &BTreeSet<Uuid>,
 ) -> Result<Parents, OperationError> {
-    let now = qs.get_curtime_odt();
+    let now = qs.get_accesscontrols().get_curtime();
     let has_temporary = qs
         .get_schema()
         .get_attributes()
@@ -223,8 +224,8 @@ struct Rule {
 }
 
 /// The dynamic groups that should have no members. `references` are those of all rules.
-pub(super) fn find_blocked(
-    qs: &mut QueryServerWriteTransaction,
+pub(super) fn find_blocked<'a>(
+    qs: &mut impl QueryServerTransaction<'a>,
     references: &BTreeMap<Uuid, References>,
 ) -> Result<BTreeMap<Uuid, Reason>, OperationError> {
     let mut blocked = BTreeMap::new();
@@ -357,6 +358,27 @@ pub(super) fn find_blocked(
         }
         lacking.extend(more);
     }
+}
+
+/// Why this dynamic group has no members now, for a transaction without the cache of the rules.
+pub(crate) fn find_reason<'a>(
+    qs: &mut impl QueryServerTransaction<'a>,
+    group: Uuid,
+) -> Result<Option<Reason>, OperationError> {
+    let dynamic =
+        qs.internal_search(filter!(f_eq(Attribute::Class, EntryClass::DynGroup.into())))?;
+    let mut references = BTreeMap::new();
+    for entry in &dynamic {
+        let Some(rule) = entry.get_ava_single_protofilter(Attribute::DynGroupFilter) else {
+            continue;
+        };
+        let mut found = References::new();
+        // The cache has nothing about a rule that can't be evaluated either.
+        if DynGroup::collect_references(qs, rule, &mut found).is_ok() {
+            references.insert(entry.get_uuid(), found);
+        }
+    }
+    Ok(find_blocked(qs, &references)?.remove(&group))
 }
 
 fn names(

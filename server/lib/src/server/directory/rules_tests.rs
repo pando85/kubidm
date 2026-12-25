@@ -263,3 +263,74 @@ async fn test_directory_rule_faults(server: &QueryServer) {
         assert_eq!(through, expected);
     }
 }
+
+#[qs_test]
+async fn test_directory_rule_excludes_emptied_group(server: &QueryServer) {
+    setup(server).await;
+    let ct = duration_from_epoch_now();
+    let is_a_person = ProtoFilter::Eq(Attribute::Class.to_string(), "person".to_string());
+    let not_in = |name: &str| {
+        ProtoFilter::And(vec![
+            is_a_person.clone(),
+            ProtoFilter::AndNot(Box::new(in_group(name))),
+        ])
+    };
+    let mut txn = server.write(ct).await.expect("txn");
+    txn.internal_create(vec![dynamic("contractors", OTHER, is_a_person.clone())])
+        .expect("create");
+    add(&mut txn, PARENT, OTHER);
+    set_rule(&mut txn, RULE, not_in("contractors"));
+    txn.commit().expect("commit");
+    // Everyone is a contractor. That is no fault.
+    assert_eq!(rule_for(server, RULE_ADMIN, RULE).await.fault, None);
+
+    // The server empties the group that is in a built-in one, and then this one.
+    let mut txn = server.write(ct).await.expect("txn");
+    add(&mut txn, UUID_IDM_PEOPLE_SELF_NAME_WRITE, OTHER);
+    txn.commit().expect("commit");
+    // The rule admin can see groups with a rule, and no others.
+    for (name, visible) in [("contractors", Some(OTHER)), ("parent", None)] {
+        let mut txn = server.write(ct).await.expect("txn");
+        set_rule(&mut txn, RULE, not_in(name));
+        let group = txn.internal_search_uuid(RULE).expect("group");
+        assert_eq!(group.get_ava_refer(Attribute::DynMember), None);
+        txn.commit().expect("commit");
+        let fault = rule_for(server, RULE_ADMIN, RULE).await.fault;
+        let Some(DirectoryRuleFault::Excludes { groups, hidden }) = fault else {
+            panic!("{fault:?}");
+        };
+        let groups: Vec<_> = groups.iter().map(|group| group.uuid).collect();
+        assert_eq!(groups, Vec::from_iter(visible));
+        assert_eq!(hidden, visible.is_none());
+        // Who can't read the rule learns nothing about it.
+        assert_eq!(
+            rule_for(server, GROUP_ADMIN, RULE).await,
+            DirectoryRule::default()
+        );
+    }
+
+    // With a high privilege the reader can't see the group that the rule excludes.
+    let mut txn = server.write(ct).await.expect("txn");
+    set_rule(&mut txn, RULE, not_in("contractors"));
+    add(&mut txn, UUID_IDM_PEOPLE_ADMINS, OTHER);
+    txn.commit().expect("commit");
+    assert_eq!(
+        rule_for(server, RULE_ADMIN, RULE).await.fault,
+        Some(DirectoryRuleFault::Excludes {
+            groups: vec![],
+            hidden: true
+        })
+    );
+
+    // Nothing is wrong once the other group is corrected.
+    let mut txn = server.write(ct).await.expect("txn");
+    for builtin in [UUID_IDM_PEOPLE_SELF_NAME_WRITE, UUID_IDM_PEOPLE_ADMINS] {
+        txn.internal_modify_uuid(
+            builtin,
+            &ModifyList::new_remove(Attribute::Member, PartialValue::Refer(OTHER)),
+        )
+        .expect("modify");
+    }
+    txn.commit().expect("commit");
+    assert_eq!(rule_for(server, RULE_ADMIN, RULE).await.fault, None);
+}

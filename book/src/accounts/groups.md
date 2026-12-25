@@ -101,8 +101,13 @@ UUID, so these can be renamed later. Write any other rule as JSON there. The pag
 words to everyone who may read it, and **Change** next to it changes the rule. If the server refuses a rule, the page
 says why.
 
-An older version may have accepted a dynamic group in a built-in group, or a rule that depends on itself. The page of
-such a group says so, and what to change.
+By default `idm_admin` can't write a rule that tests `memberof`, so the server refuses the conditions about who is in a
+group or not. The safety rules below say why.
+
+An older version may have accepted a dynamic group in a built-in group, or a rule that depends on itself. The server
+keeps such a group empty, and also a group whose rule excludes a group that lacks members because of this. The page of
+the group says so, and what to change, to everyone who may read the rule. See
+[Dynamic Groups Without Members](#dynamic-groups-without-members).
 
 A rule on `memberof` or `directmemberof` follows the membership it names, whatever changes it: someone is added or
 removed, a nested group moves, a [temporary membership](time_bounded_membership.md) or
