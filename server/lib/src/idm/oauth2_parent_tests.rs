@@ -1,12 +1,16 @@
 //! Kubidm: OAuth2 sessions whose parent is not a session of the account: a TLS client certificate,
 //! or an API token. They last as long as their parent does.
 
-use compact_jwt::JweCompact;
+use compact_jwt::{JweCompact, JwsCompact};
 use crypto_glue::{
     traits::DecodePem,
     x509::{x509_digest_public_key_sha256, Certificate},
 };
-use kubidm_proto::oauth2::{AccessTokenIntrospectRequest, AccessTokenResponse, ClientPostAuth};
+use kubidm_proto::constants::OAUTH2_SCOPE_OPENID;
+use kubidm_proto::oauth2::{
+    AccessTokenIntrospectRequest, AccessTokenRequest, AccessTokenResponse, ClientPostAuth,
+    GrantTypeReq,
+};
 use std::str::FromStr;
 use time::OffsetDateTime;
 
@@ -17,6 +21,7 @@ use super::signin_policy::token_tests::{
     authorise_code, service_account_token, TestClient, CONFIDENTIAL,
 };
 use crate::prelude::*;
+use crate::value::SessionState;
 
 const CERTIFICATE: Uuid = uuid!("0c4d3f9b-8f0e-4b0e-9a57-0e0b5a0f7d21");
 /// TEST_X509_CERT_DATA is valid until 2025-08-03 03:31:03 UTC.
@@ -337,6 +342,162 @@ async fn test_oauth2_refresh_with_unknown_session(
         client.refresh(idms, &tokens, after(6)).await.err(),
         Some(Oauth2Error::InvalidGrant)
     );
+}
+
+async fn token_request(
+    idms: &IdmServer,
+    grant_type: GrantTypeReq,
+    client_secret: Option<String>,
+    ct: Duration,
+) -> AccessTokenResponse {
+    let request = AccessTokenRequest {
+        grant_type,
+        client_post_auth: ClientPostAuth {
+            client_id: Some("test_resource_server".to_string()),
+            client_secret,
+        },
+    };
+    let mut txn = idms.proxy_write(ct).await.expect("write txn");
+    let tokens = txn
+        .check_oauth2_token_exchange(&ClientAuthInfo::none(), &request, ct)
+        .expect("tokens");
+    txn.commit().expect("commit");
+    tokens
+}
+
+/// A service account exchanges its API token for tokens of the client.
+async fn exchange_api_token(
+    idms: &IdmServer,
+    api_token: &JwsCompact,
+    ct: Duration,
+) -> AccessTokenResponse {
+    let grant_type = GrantTypeReq::TokenExchange {
+        subject_token: api_token.to_string(),
+        subject_token_type: "urn:ietf:params:oauth:token-type:access_token".to_string(),
+        requested_token_type: None,
+        audience: None,
+        resource: None,
+        actor_token: None,
+        actor_token_type: None,
+        scope: Some([OAUTH2_SCOPE_OPENID.to_string()].into()),
+    };
+    token_request(idms, grant_type, None, ct).await
+}
+
+#[idm_test]
+async fn test_oauth2_exchanged_api_token_lasts(
+    idms: &IdmServer,
+    _idms_delayed: &mut IdmServerDelayed,
+) {
+    let client = TestClient::new(idms, CONFIDENTIAL).await;
+    let (account, api_token) = service_account_token(idms, Some(after(300))).await;
+    let mut tokens = exchange_api_token(idms, &api_token, START).await;
+
+    for minutes in [6, 120, 299] {
+        change_account(idms, after(minutes), account).await;
+        tokens = client
+            .refresh(idms, &tokens, after(minutes))
+            .await
+            .expect("refresh");
+        change_account(idms, after(minutes), account).await;
+        assert_eq!(active(idms, &tokens, after(minutes)).await, (true, true));
+    }
+
+    // The API token expires.
+    assert_eq!(active(idms, &tokens, after(300)).await, (false, false));
+    assert_eq!(
+        client.refresh(idms, &tokens, after(300)).await.err(),
+        Some(Oauth2Error::InvalidGrant)
+    );
+}
+
+/// The API token is deleted just after the exchange.
+#[idm_test]
+async fn test_oauth2_exchanged_api_token_deleted(
+    idms: &IdmServer,
+    _idms_delayed: &mut IdmServerDelayed,
+) {
+    let client = TestClient::new(idms, CONFIDENTIAL).await;
+    let (account, api_token) = service_account_token(idms, None).await;
+    let tokens = exchange_api_token(idms, &api_token, START).await;
+    let delete = Modify::Purged(Attribute::ApiTokenSession);
+    modify(idms, after(1), account, delete).await;
+
+    assert_eq!(
+        client.refresh(idms, &tokens, after(1)).await.err(),
+        Some(Oauth2Error::InvalidGrant)
+    );
+    assert_eq!(active(idms, &tokens, after(6)).await, (false, false));
+}
+
+/// An older version did not record the API token in the session.
+#[idm_test]
+async fn test_oauth2_exchanged_api_token_not_recorded(
+    idms: &IdmServer,
+    _idms_delayed: &mut IdmServerDelayed,
+) {
+    let client = TestClient::new(idms, CONFIDENTIAL).await;
+    let (account, api_token) = service_account_token(idms, None).await;
+    let tokens = exchange_api_token(idms, &api_token, START).await;
+    let mut txn = idms.proxy_write(START).await.expect("write txn");
+    let entry = txn.qs_write.internal_search_uuid(account).expect("account");
+    let (id, mut session) = entry
+        .get_ava_as_oauth2session_map(Attribute::OAuth2Session)
+        .and_then(|sessions| sessions.iter().next())
+        .map(|(id, session)| (*id, session.clone()))
+        .expect("session");
+    session.parent = None;
+    // A later expiry replaces the stored one.
+    session.state = SessionState::ExpiresAt(OffsetDateTime::UNIX_EPOCH + after(3000));
+    txn.qs_write
+        .internal_modify_uuid(
+            account,
+            &ModifyList::new_list(vec![Modify::Present(
+                Attribute::OAuth2Session,
+                Value::OAuth2Session(id, session),
+            )]),
+        )
+        .expect("modify");
+    txn.commit().expect("commit");
+
+    // The access token works until the account changes, but the API token must be exchanged again.
+    assert_eq!(active(idms, &tokens, after(6)).await, (true, true));
+    assert_eq!(
+        client.refresh(idms, &tokens, after(6)).await.err(),
+        Some(Oauth2Error::InvalidGrant)
+    );
+    change_account(idms, after(6), account).await;
+    assert_eq!(active(idms, &tokens, after(6)).await, (false, false));
+}
+
+/// A client that signs in as itself keeps its session when the client is changed.
+#[idm_test]
+async fn test_oauth2_client_credentials_session_lasts(
+    idms: &IdmServer,
+    _idms_delayed: &mut IdmServerDelayed,
+) {
+    let _client = TestClient::new(idms, CONFIDENTIAL).await;
+    let entry = idms
+        .proxy_read()
+        .await
+        .expect("read txn")
+        .qs_read
+        .internal_search(filter!(f_eq(
+            Attribute::Name,
+            PartialValue::new_iname("test_resource_server")
+        )))
+        .expect("search")
+        .pop()
+        .expect("client");
+    let secret = entry
+        .get_ava_single_secret(Attribute::OAuth2RsBasicSecret)
+        .map(str::to_string);
+    let grant_type = GrantTypeReq::ClientCredentials { scope: None };
+    let tokens = token_request(idms, grant_type, secret, START).await;
+
+    change_account(idms, after(6), entry.get_uuid()).await;
+    assert!(active(idms, &tokens, after(14)).await.0);
+    assert!(!active(idms, &tokens, after(15)).await.0);
 }
 
 /// Someone signs out in the minute before the client exchanges its code.

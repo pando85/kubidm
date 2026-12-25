@@ -854,19 +854,20 @@ pub trait IdmServerTransaction<'a> {
 
         let grace_valid = ct < (Duration::from_secs(iat as u64) + AUTH_TOKEN_GRACE_WINDOW);
 
+        let oauth2_session = entry
+            .get_ava_as_oauth2session_map(Attribute::OAuth2Session)
+            .and_then(|sessions| sessions.get(&session_id));
+
         // Kubidm: the parent comes first. It can have ended before this server knows the oauth2
-        // session.
+        // session. If a service account exchanged an API token, only the oauth2 session names it.
         let parent_session = parent_session_id
+            .or_else(|| oauth2_session.and_then(|session| session.parent))
             .map(|parent_session_id| self.oauth2_parent_session(&entry, parent_session_id, ct))
             .transpose()?;
 
         if parent_session == Some(ParentSession::Ended) {
             return Ok(None);
         }
-
-        let oauth2_session = entry
-            .get_ava_as_oauth2session_map(Attribute::OAuth2Session)
-            .and_then(|sessions| sessions.get(&session_id));
 
         if let Some(oauth2_session) = oauth2_session {
             // We have the oauth2 session, lets check it.

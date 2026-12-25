@@ -250,24 +250,18 @@ impl SessionConsistency {
                         }
                         _ => {
                             // Okay, now check the issued / grace time for parent enforcement.
-                                if sessions.map(|session_map| {
-                                    if let Some(parent_session_id) = session.parent.as_ref() {
-                                        // A parent session id exists - validate it exists in the account.
-                                        if let Some(parent_session) = session_map.get(parent_session_id) {
-                                            // Only match non-revoked sessions
-                                            !matches!(parent_session.state, SessionState::RevokedAt(_))
-                                        } else {
-                                            // not found
-                                            false
-                                        }
-                                    } else {
-                                        // The session specifically has no parent session and so is
-                                        // not bounded by it's presence.
-                                        true
-                                    }
-                                }).unwrap_or(false)
-                                    || session.parent.as_ref().is_some_and(other_parent_exists)
-                                {
+                            // Kubidm: a session without a parent is one of a client that signed in as itself,
+                            // so it is on the entry of that client. On an account, an older version did not
+                            // record the API token that a service account exchanged.
+                                let parent_exists = match session.parent.as_ref() {
+                                    None => account == Some(session.rs_uuid),
+                                    Some(parent) => match sessions.and_then(|session_map| session_map.get(parent)) {
+                                        // Only match non-revoked sessions
+                                        Some(parent_session) => !matches!(parent_session.state, SessionState::RevokedAt(_)),
+                                        None => other_parent_exists(parent),
+                                    },
+                                };
+                                if parent_exists {
                                     // The parent exists and is still valid, go ahead
                                     debug!("Parent session remains valid.");
                                     None

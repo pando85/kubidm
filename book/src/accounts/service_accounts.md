@@ -90,6 +90,9 @@ credential, and sending a secret is rejected. Use the token endpoint with the RF
 
 `actor_token` is not supported for this flow.
 
+The tokens stay valid only as long as the API token does. When it is deleted or expires, a refresh returns
+`invalid_grant`. An access token that was already issued can work for up to 5 more minutes after a deletion.
+
 Example `application/x-www-form-urlencoded` request:
 
 ```bash

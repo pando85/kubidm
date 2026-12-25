@@ -215,6 +215,10 @@ struct OAuth2SessionContext {
     pub(crate) account_uuid: Uuid,
     // Kubidm: the grant, for the audit event.
     pub(crate) grant_type: &'static str,
+    /// Kubidm: the API token that a service account exchanged. It is the parent of the OAuth2 session
+    /// on the account, but the issued tokens don't name it: that is how a refresh knows that this was
+    /// not a sign-in, which sign-in policies would apply to.
+    pub(crate) exchanged_api_token: Option<Uuid>,
 }
 
 // == internal state formats that we encrypt and send.
@@ -1731,6 +1735,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             nonce: code_xchg.nonce,
             account_uuid: code_xchg.account_uuid,
             grant_type: audit::GRANT_AUTHORIZATION_CODE,
+            exchanged_api_token: None,
         };
 
         self.generate_access_token_response(
@@ -1841,10 +1846,6 @@ impl IdmServerProxyWriteTransaction<'_> {
                     return Err(Oauth2Error::InvalidGrant);
                 };
 
-                if let Some(parent_session_id) = parent_session_id {
-                    self.check_parent_of_new_tokens(&entry, parent_session_id, auth_time, ct)?;
-                }
-
                 // Check the not issued before of the session relative to this refresh iat
                 let oauth2_session = entry
                     .get_ava_as_oauth2session_map(Attribute::OAuth2Session)
@@ -1885,6 +1886,19 @@ impl IdmServerProxyWriteTransaction<'_> {
 
                     return Err(Oauth2Error::InvalidGrant);
                 }
+
+                // Kubidm: without a parent in the token, a service account exchanged its API token.
+                let exchanged_api_token = match parent_session_id {
+                    Some(_) => None,
+                    None => oauth2_session.parent,
+                };
+                let Some(parent) = parent_session_id.or(exchanged_api_token) else {
+                    // From a version that did not record the API token. It may be deleted, so the
+                    // service account has to exchange it again.
+                    security_info!(?session_id, "The OAuth2 session has no parent session");
+                    return Err(Oauth2Error::InvalidGrant);
+                };
+                self.check_parent_of_new_tokens(&entry, parent, auth_time, ct)?;
 
                 // Check the scopes are equal or subset, OR none.
                 let update_scopes = if let Some(req_scopes) = req_scopes {
@@ -1930,6 +1944,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                     nonce,
                     account_uuid,
                     grant_type: audit::GRANT_REFRESH_TOKEN,
+                    exchanged_api_token,
                 };
 
                 self.generate_access_token_response(
@@ -2052,6 +2067,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             account_uuid: apit.account_id,
             nonce: None,
             grant_type: audit::GRANT_TOKEN_EXCHANGE,
+            exchanged_api_token: Some(apit.token_id),
         };
 
         self.generate_access_token_response(
@@ -2410,7 +2426,7 @@ impl IdmServerProxyWriteTransaction<'_> {
         let session = Value::OAuth2Session(
             session_id,
             OAuth2Session {
-                parent: parent_session_id,
+                parent: parent_session_id.or(session_ctx.exchanged_api_token),
                 state: SessionState::ExpiresAt(odt_refresh_expiry),
                 issued_at: odt_ct,
                 rs_uuid: o2rs.uuid,

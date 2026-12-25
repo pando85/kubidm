@@ -29,6 +29,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   A session that is known to have ended is also refused at once if the server does not know the OAuth2 session yet
 - OAuth2: a sign-in with a TLS client certificate or an API token now ends when the certificate or the token expires or
   is deleted, also if the client refreshes its tokens often
+- OAuth2: the session of a service account that exchanged its API token now also ends when that API token is deleted or
+  expires. **After the upgrade, a refresh token from an exchange before it is refused once with `invalid_grant`.** The
+  service has to exchange its API token again. Until every server is upgraded, this can happen more than once
 
 **Behaviour changes operators must know:**
 
@@ -101,6 +104,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - OAuth2: a sign-in to a client that was started with a TLS client certificate now lasts as long as any other, while the
   certificate exists and is valid. Until now userinfo and refresh refused it after 5 minutes. A sign-in that a service
   account started with an API token no longer ends when the account is changed
+- OAuth2: the session of a service account that exchanged its API token, and of a client that signed in with client
+  credentials, no longer ends early when the account or the client is changed
 - An upgrade to a new domain level and `kubidmd domain remigrate` no longer stop the server if a built-in entry was
   deleted. Before, a tombstone of one made the server panic, and a group in the recycle bin that other built-in entries
   refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If

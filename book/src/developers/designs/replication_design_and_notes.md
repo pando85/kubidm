@@ -467,6 +467,13 @@ An OAuth2 session names its parent, and lasts only as long as that parent. `oaut
 | API token              | On the service account                         | It is deleted or expires                                        |
 | TLS client certificate | An entry of its own that refers to the account | It is deleted, expires, or no longer refers to the same account |
 
+If a service account exchanges its API token, only the OAuth2 session on the account names the token as its parent. The
+issued tokens don't. So a refresh can tell the exchange from a sign-in, and sign-in policies don't apply to it.
+
+A session without a parent is one of a client that signed in with client credentials, and is on the entry of that
+client. Older versions also stored one for an exchange. It can't be checked, so it gets no new tokens, and ends at the
+next change of the account.
+
 The session consistency plugin uses the same rules, so it does not revoke an OAuth2 session whose parent is an API token
 or a certificate.
 
