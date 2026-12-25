@@ -228,16 +228,17 @@ backports, no release branches, no maintained old series. The policy for users i
 
 **Extension level rule.** Within a stable `MAJOR.MINOR` series, a patch release never raises
 `KUBIDM_EXTENSION_TGT_LEVEL` and never adds stored data that an earlier patch release of the series can't read: no fork
-attribute, class or value variant, and none from an upstream sync either (the guard below only compares the fork's).
-Such changes wait for the next `MAJOR.MINOR`, which follows Kanidm's series and where the domain level already stops
-replication between old and new nodes. On master, any new fork attribute, class or stored value variant needs an
-extension level. Why: during a rolling upgrade nodes on both versions replicate, an older node recycles entries it can't
-validate, and that can end up deleting them everywhere; and a patch release must stay revertible. If the rule ever has
-to be broken, a version check between replicas has to ship first.
+attribute, class or value variant, and none from an upstream sync either. Such changes wait for the next `MAJOR.MINOR`,
+which follows Kanidm's series and where the domain level already stops replication between old and new nodes. On master,
+any new fork attribute, class or stored value variant needs an extension level. Why: during a rolling upgrade nodes on
+both versions replicate, an older node recycles entries it can't validate, and that can end up deleting them everywhere;
+and a patch release must stay revertible. If the rule ever has to be broken, a version check between replicas has to
+ship first.
 
 The guard is `scripts/kubidm-extension-level.json`, compared with the code by `test_kubidm_extension_level_snapshot`
 (which says how to update it) and with the base branch and the last stable tag of the series by
-`scripts/check-extension-level.py`.
+`scripts/check-extension-level.py`. That script also refuses stored data from an upstream sync in a patch release, and a
+new `MAJOR.MINOR` without a higher domain level.
 
 **Built-in access rules.** A patch release that changes a built-in access rule must list it in
 `KUBIDM_CHANGED_BUILTIN_ACPS`, see [the design](book/src/developers/designs/builtin_access_rule_repair.md). The
