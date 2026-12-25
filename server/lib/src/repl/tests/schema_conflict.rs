@@ -897,6 +897,82 @@ async fn test_repl_schema_conflict_two_added() {
     }
 }
 
+fn put_in(group: Uuid) -> Vec<Modify> {
+    vec![Modify::Present(Attribute::Member, Value::ReferN(group))]
+}
+
+fn take_out(group: Uuid) -> Vec<Modify> {
+    vec![Modify::Removed(
+        Attribute::Member,
+        PartialValue::Refer(group),
+    )]
+}
+
+/// Someone moves a group from one privileged group to another. Nobody wanted it to lose the
+/// protection, so it stays if another server changes the list of the new one at the same time.
+#[tokio::test]
+async fn test_repl_schema_conflict_privileged_and_moved() {
+    for (uuid, from, to) in [
+        (GROUP, UUID_IDM_PEOPLE_ADMINS, UUID_IDM_HIGH_PRIVILEGE),
+        (UUID_IDM_ADMIN, UUID_IDM_PEOPLE_ADMINS, UUID_IDM_ADMINS),
+    ] {
+        for a_first in [false, true] {
+            let a = &crate::testkit::setup_test(Default::default()).await;
+            let b = &crate::testkit::setup_test(Default::default()).await;
+            let ct = setup(&[a, b]).await;
+            repl_modify(a, ct, PARENT, take_out(GROUP)).await;
+            repl_modify(a, ct, from, put_in(uuid)).await;
+            repl_settle(&[a, b], ct + SECOND).await;
+            let ct = ct + SECOND * 10;
+            repl_modify(a, ct, to, put_in(uuid)).await;
+            repl_modify(a, ct + SECOND, from, take_out(uuid)).await;
+            // The later list doesn't have it.
+            if uuid == UUID_IDM_ADMIN {
+                OLDER_VERSION.set(true);
+                repl_modify(b, ct + SECOND * 2, to, take_out(uuid)).await;
+                OLDER_VERSION.set(false);
+            } else {
+                repl_modify(b, ct + SECOND * 2, to, put_in(PARENT)).await;
+            }
+            let servers = if a_first { [a, b] } else { [b, a] };
+            settled(&servers, ct + SECOND * 3, uuid).await;
+            for server in servers {
+                let entry = repl_entry(server, uuid).await;
+                assert!(
+                    entry.attribute_equality(Attribute::DirectMemberOf, &PartialValue::Refer(to)),
+                    "{uuid} {a_first}"
+                );
+            }
+        }
+    }
+}
+
+/// Someone took the group out of `idm_high_privilege` long ago, and later its parent became
+/// privileged. The removal from back then doesn't count for that.
+#[tokio::test]
+async fn test_repl_schema_conflict_privileged_again_through_parent() {
+    let a = &crate::testkit::setup_test(Default::default()).await;
+    let older = &crate::testkit::setup_test(Default::default()).await;
+    let ct = setup_privileged(&[a, older]).await;
+    repl_modify(a, ct, UUID_IDM_HIGH_PRIVILEGE, take_out(GROUP)).await;
+    assert!(!is_protected(a, GROUP).await);
+    repl_modify(a, ct + SECOND, UUID_IDM_HIGH_PRIVILEGE, put_in(PARENT)).await;
+    older_pull(a, older, ct + SECOND * 2).await;
+    assert!(is_protected(a, GROUP).await && is_protected(older, GROUP).await);
+    // As an older server does if a merge breaks the schema.
+    OLDER_VERSION.set(true);
+    repl_modify(older, ct + SECOND * 3, PARENT, take_out(GROUP)).await;
+    OLDER_VERSION.set(false);
+    assert!(repl_pull(older, a, ct + SECOND * 4).await);
+    assert!(is_protected(a, GROUP).await);
+
+    // It still leaves if someone wants that.
+    repl_modify(a, ct + SECOND * 5, UUID_IDM_HIGH_PRIVILEGE, take_out(GROUP)).await;
+    older_pull(a, older, ct + SECOND * 6).await;
+    repl_pull(older, a, ct + SECOND * 7).await;
+    assert!(is_live(a, GROUP).await && !is_protected(a, GROUP).await);
+}
+
 /// A removal on purpose after a repair stays, on whichever server it is made.
 #[tokio::test]
 async fn test_repl_schema_conflict_privilege_removed_later() {

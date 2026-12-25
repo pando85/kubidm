@@ -205,7 +205,7 @@ impl QueryServerWriteTransaction<'_> {
                     .any(|changed_at| removed_at <= Some(changed_at));
             if target.is_some() {
                 for group in protected_by {
-                    in_doubt |= self.consumer_removal_in_doubt(&entry, group, pre_cand)?;
+                    in_doubt |= self.consumer_removal_in_doubt(pre, &entry, group, pre_cand)?;
                 }
             }
             let mut restored = None;
@@ -259,9 +259,10 @@ impl QueryServerWriteTransaction<'_> {
     }
 
     /// Kubidm: whether the pull took `entry` out of `group`, and nobody is known to have wanted that.
-    /// `pre_cand` are the entries as they were before the pull.
+    /// `pre_entry` and `pre_cand` are the entries as they were before the pull.
     fn consumer_removal_in_doubt(
         &mut self,
+        pre_entry: &EntrySealedCommitted,
         entry: &EntrySealedCommitted,
         group: Uuid,
         pre_cand: &[Arc<EntrySealedCommitted>],
@@ -286,9 +287,11 @@ impl QueryServerWriteTransaction<'_> {
         }) else {
             return Ok(false);
         };
-        // An older mark is from before it was added to the member list that this server had.
-        Ok(privilege_mark::removed_at(entry)
-            <= pre.get_changestate().get_attr_cid(&Attribute::Member))
+        // If this server had the mark already, it is from before the entry got its protection. If not,
+        // an older mark is from before the entry was added to the member list that this server had.
+        let removed_at = privilege_mark::removed_at(entry);
+        Ok(removed_at == privilege_mark::removed_at(pre_entry)
+            || removed_at <= pre.get_changestate().get_attr_cid(&Attribute::Member))
     }
 
     /// Kubidm: let older servers take the entry out of their recycle bins, see `renew_repair`.

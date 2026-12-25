@@ -911,13 +911,15 @@ outside of `idm_high_privilege`. The same happens without an older server if two
 
 So there is one rule for all of this: **a privileged group that is live stays privileged, unless someone took it out.**
 
-- **The mark.** If someone takes a group out of `idm_high_privilege`, or of a group in it, that server also changes the
-  attribute `refers` of the group that was taken out (`plugins/privilege_mark.rs`). A group never has a value there, so
-  only the change id is stored and replicated. Older versions replicate it, but don't make it.
+- **The mark.** If someone takes a group out of `idm_high_privilege`, or of a group in it, and it is then no longer
+  privileged, that server also changes the attribute `refers` of the group that was taken out
+  (`plugins/privilege_mark.rs`). A group that is only moved to another privileged group gets no mark, because the mark
+  doesn't say which group it left. A group never has a value there, so only the change id is stored and replicated.
+  Older versions replicate it, but don't make it.
 - **The check.** At the end of each pull, in the same transaction, `consumer_keep_protected` looks at all groups that
   were privileged before, and at those that only the list of the other server had. If one is live and no longer
-  privileged, it goes back into `idm_high_privilege`, unless its mark is newer than the list that it was in. The same
-  goes for `admin` and `idm_admin` and their own groups. Other memberships are only logged.
+  privileged, it goes back into `idm_high_privilege`, unless the pull brought a mark that is newer than the list that it
+  was in. The same goes for `admin` and `idm_admin` and their own groups. Other memberships are only logged.
 - **After an older server had marked an entry before its own upgrade**, nobody knows the groups any more. A group that
   is repaired then becomes privileged, whether it was or not.
 - **A conflict** also takes an entry out of its groups, for example two groups with the same gid number. If it was
@@ -931,8 +933,8 @@ entry in its recycle bin, and take it out of the group again after each pull.
 Three limits remain. If someone takes a group out while another server changes the same list, the group can come back
 once, because the newer list still had it. If only older servers were there when a group of an administrator lost its
 protection, nothing shows that afterwards. And if `idm_high_privilege` itself goes to the recycle bin on a server, a
-deleted group forgets that it was in it, so a revive doesn't restore that. The log of the revive says that the groups
-are not known.
+deleted group forgets that it was in it, so a revive doesn't restore that. The log of the revive says that the entry was
+in no group, or that its groups are not known.
 
 If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
 upstream does, on this server only. Every start logs entries that are in that state, see

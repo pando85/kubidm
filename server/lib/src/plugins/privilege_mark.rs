@@ -5,6 +5,9 @@
 //! same time, or because an older server moves it to its recycle bin after a merge. After a pull,
 //! `consumer_keep_protected` puts such a group back. It must not do that if someone took the group
 //! out, so this gives the group itself a change id for that.
+//!
+//! A group that is still privileged through another group gets no mark. The mark doesn't say which
+//! group it left, so it would also count if the other one loses it later.
 
 use crate::prelude::*;
 use crate::repl::cid::Cid;
@@ -38,7 +41,8 @@ pub(crate) fn removed_at(entry: &EntrySealedCommitted) -> Option<&Cid> {
     entry.get_changestate().get_attr_cid(&MARK)
 }
 
-/// Mark the groups that this change takes out of a privileged group.
+/// Mark the groups that are no longer privileged because this change takes them out of a group.
+/// `memberof` is up to date here.
 pub(super) fn post_modify(
     qs: &mut QueryServerWriteTransaction,
     pre_cand: &[Arc<EntrySealedCommitted>],
@@ -70,9 +74,16 @@ pub(super) fn post_modify(
         .collect();
     let mut work_set = qs.internal_search_writeable(&filter!(f_or(removed)))?;
     work_set.retain(|(pre, _)| {
-        !pre.attribute_pres(MARK)
-            && (pre.attribute_equality(Attribute::Class, &EntryClass::Group.into())
-                || ADMINS.iter().any(|(admin, _)| *admin == pre.get_uuid()))
+        let has_lost = match ADMINS.iter().find(|(admin, _)| *admin == pre.get_uuid()) {
+            Some((_, group)) => {
+                !pre.attribute_equality(Attribute::DirectMemberOf, &PartialValue::Refer(*group))
+            }
+            None => {
+                pre.attribute_equality(Attribute::Class, &EntryClass::Group.into())
+                    && !is_privileged(pre)
+            }
+        };
+        has_lost && !pre.attribute_pres(MARK)
     });
     for (_, entry) in &mut work_set {
         entry.purge_ava(MARK);

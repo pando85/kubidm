@@ -232,7 +232,7 @@ impl QueryServerWriteTransaction<'_> {
                     %uuid,
                     entry = %entry.get_display_id(),
                     protected_by = ?entry.conflict_protected_by(),
-                    "SECURITY: the groups that this entry was in are not known, for example because of a conflict between servers. After the revive it is in none, except in `protected_by`. Add it to the others again. If this is a group that lower administrators must not change, make sure that it is in idm_high_privilege."
+                    "This entry was in no group, or its groups are not known, for example because of a conflict between servers. After the revive it is in none, except in `protected_by`. If it was in others, add it again. If this is a group that lower administrators must not change, make sure that it is in idm_high_privilege."
                 );
             }
         }

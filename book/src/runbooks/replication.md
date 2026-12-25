@@ -264,7 +264,8 @@ node itself can have the group without that protection until its next pull, so u
 
 - **To take a group out of `idm_high_privilege` on purpose, do it on an upgraded node.** On an old node it is undone
   each time, because it looks the same as what the old node does by itself. If another node changes the members of
-  `idm_high_privilege` in the same moment, it can also come back once. Then take it out again.
+  `idm_high_privilege` in the same moment, it can also come back once. Then take it out again. Groups that are protected
+  only because they are in this group lose their protection with it. To keep it, add them to `idm_high_privilege` first.
 - **After the upgrade of the last node, check that your own privileged groups are still in `idm_high_privilege`.** If a
   group lost that while all nodes were old, the new version can't know it. It restores the groups that Kubidm ships.
 
