@@ -1,6 +1,6 @@
 # Kubidm roadmap
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 This file is the source of truth for planned work. Every PR that starts, advances, finishes or defers an item updates
 that item's row (status and PR link) in the same PR. Change only the rows you own.
@@ -9,7 +9,7 @@ Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ 
 
 ## Next up
 
-State of `master` on 2026-12-24, after v1.13.0-rc.3. The last upstream sync is from 2026-12-21
+State on 2026-12-25, with v1.13.0-rc.4 prepared. The last upstream sync is from 2026-12-21
 ([#707](https://github.com/pando85/kubidm/pull/707)).
 
 No maintainer decisions are open. Two were settled on 2026-12-22, see the [operations backlog](#operations-backlog-):
@@ -22,24 +22,28 @@ Renovate adds them itself ([#698](https://github.com/pando85/kubidm/pull/698)).
 Release path: v1.13.0-rc.1 was released on 2026-12-20 ([#694](https://github.com/pando85/kubidm/pull/694)), v1.13.0-rc.2
 on 2026-12-23 ([#738](https://github.com/pando85/kubidm/pull/738)) and v1.13.0-rc.3, with extension level 8, on
 2026-12-24 ([#751](https://github.com/pando85/kubidm/pull/751)). They are pre-releases: the `1.13` and `latest` tags are
-not moved. Next, soak rc.3 and finish the rows marked "Before stable 1.13.0" in the
-[operations backlog](#operations-backlog-). Then cut stable 1.13.0, which publishes `1.13` and `latest`, once upstream
-Kanidm finalises its 1.13 storage series.
+not moved. v1.13.0-rc.4 is prepared, with the same extension level. Next, soak rc.4 and finish the rows marked "Before
+stable 1.13.0" in the [operations backlog](#operations-backlog-). Then cut stable 1.13.0, which publishes `1.13` and
+`latest`, once upstream Kanidm finalises its 1.13 storage series.
 
-New in rc.3: the guide with the crab, in plain language and animated
-([#741](https://github.com/pando85/kubidm/pull/741), [#744](https://github.com/pando85/kubidm/pull/744),
-[#749](https://github.com/pando85/kubidm/pull/749)), reset links that end with their issuer's rights
-([#742](https://github.com/pando85/kubidm/pull/742)), sign-in policies at the token endpoint
-([#745](https://github.com/pando85/kubidm/pull/745)), the upgrade test
-([#746](https://github.com/pando85/kubidm/pull/746)) and the node metrics
-([#748](https://github.com/pando85/kubidm/pull/748)). The operations backlog goes on.
+Finished since rc.3: dynamic groups that follow the membership their rules name
+([#759](https://github.com/pando85/kubidm/pull/759)), replication fixes for deleted entries and for servers that were
+away for over 7 days ([#766](https://github.com/pando85/kubidm/pull/766),
+[#767](https://github.com/pando85/kubidm/pull/767), [#769](https://github.com/pando85/kubidm/pull/769),
+[#770](https://github.com/pando85/kubidm/pull/770)), changes to built-in groups that a start undid
+([#782](https://github.com/pando85/kubidm/pull/782)), a bearer token that a SCIM target repeats
+([#772](https://github.com/pando85/kubidm/pull/772)), the name indexes
+([#775](https://github.com/pando85/kubidm/pull/775)), the reasons on a denied sign-in
+([#754](https://github.com/pando85/kubidm/pull/754)), "My access" ([#758](https://github.com/pando85/kubidm/pull/758)),
+`acr` and `amr` on ID tokens ([#760](https://github.com/pando85/kubidm/pull/760)), the federation commands
+([#764](https://github.com/pando85/kubidm/pull/764)), and a restore over a database that can't be loaded
+([#761](https://github.com/pando85/kubidm/pull/761)). The operations backlog goes on.
 
 Next, in order:
 
-1. The "Sign-in denied" page, which says why a sign-in policy denied the sign-in (see [U2](#u2-end-user-essentials)).
-2. The "My access" page: my groups, when memberships expire and pending requests (also U2).
-3. The Phase 4 items that are no longer frozen (see [Phase 4](#phase-4-upstream-token-rework)).
-4. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
+1. The rows marked "Before stable 1.13.0" in the [operations backlog](#operations-backlog-).
+2. The Phase 4 items that are no longer frozen (see [Phase 4](#phase-4-upstream-token-rework)).
+3. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
    2027-02-01.
 
 The next free fork extension level is 9 (`KUBIDM_EXTENSION_TGT_LEVEL` is 8). Stable patch releases never add one, see
@@ -269,6 +273,7 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Release v1.13.0-rc.1: tag, GitHub pre-release with notes, and amd64 + arm64 images `ghcr.io/pando85/{kubidmd,kubidm,kubidm-tools,radius}:1.13.0-rc.1`; `1.13` and `latest` not moved                                                                                                                                                          | ✅     | [#694](https://github.com/pando85/kubidm/pull/694) |
 | Release v1.13.0-rc.2: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.2`; `1.13` and `latest` not moved                                                                                                                                                                                                                   | ✅     | [#738](https://github.com/pando85/kubidm/pull/738) |
 | Release v1.13.0-rc.3: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.3`; `1.13` and `latest` not moved                                                                                                                                                                                                                   | ✅     | [#751](https://github.com/pando85/kubidm/pull/751) |
+| Release v1.13.0-rc.4: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.4`; `1.13` and `latest` not moved                                                                                                                                                                                                                   | 🔄     |                                                    |
 | Stable v1.13.0 (publishes `1.13` and `latest`): after the rc has soaked and upstream Kanidm finalises its 1.13 storage series                                                                                                                                                                                                                 | ⏳     |                                                    |
 | Before stable 1.13.0: `qs_test_access_reload_strict_for_builtin_acp` and `qs_test_migrations_builtin_acp_rewrite_strict` pass in release builds too. There a broken built-in rule is repaired by `domain remigrate`, as operators do it. CI runs both in a release-shaped build of the compatibility matrix, so that neither fails unnoticed. | ✅     | [#746](https://github.com/pando85/kubidm/pull/746) |
 | Before stable 1.13.0: run the compatibility matrix and image swap with a non-pre-release version (the 1.13.0 release PR runs both)                                                                                                                                                                                                            | ⏳     |                                                    |
@@ -278,10 +283,12 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | CI: a built-in access rule that differs from a stable release of its series must be on the repair list                                                                                                                                                                                                                                        | ✅     | [#774](https://github.com/pando85/kubidm/pull/774) |
 | A tombstoned built-in entry makes `domain remigrate` and the next domain level upgrade panic at start-up; same code upstream                                                                                                                                                                                                                  | ✅     | [#765](https://github.com/pando85/kubidm/pull/765) |
 | Replication: an entry created again on one node while another still has its tombstone can end up missing or damaged there; same code upstream                                                                                                                                                                                                 | ✅     | [#766](https://github.com/pando85/kubidm/pull/766) |
+| Replication: a start of a pre-release, a domain level upgrade or `domain remigrate` undoes changes to built-in groups that another server made in the meantime, so a removed member comes back; same code upstream                                                                                                                            | ✅     | [#782](https://github.com/pando85/kubidm/pull/782) |
 | `database restore` can replace a database that it can't load (one a newer version wrote), so that the way back needs no manual step                                                                                                                                                                                                           | ✅     | [#761](https://github.com/pando85/kubidm/pull/761) |
 | Bump `master` back to `1.13.0-dev` after the rc (semver orders `1.13.0-dev` below `1.13.0-rc.1`; `master` images stay `devel`)                                                                                                                                                                                                                | ✅     | [#695](https://github.com/pando85/kubidm/pull/695) |
 | Bump `master` back to `1.13.0-dev` after rc.2, as after rc.1                                                                                                                                                                                                                                                                                  | ✅     | [#740](https://github.com/pando85/kubidm/pull/740) |
 | After rc.3: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.3` and `OLD_LEVEL` `8` in `scripts/test-upgrade-from-release.sh`                                                                                                                                                                                                      | ✅     | [#752](https://github.com/pando85/kubidm/pull/752) |
+| After rc.4: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.4` in `scripts/test-upgrade-from-release.sh`, with the restore over the database as a check                                                                                                                                                                           | ⏳     |                                                    |
 | Merge upstream sync PRs within 48 h                                                                                                                                                                                                                                                                                                           | ⏳     |                                                    |
 | helm-kind stays a non-required CI job (owner decision, 2026-12-22). Prerequisite for revisiting it: a gate job that always reports, since the job is path filtered                                                                                                                                                                            | 🧊     |                                                    |
 | CI: master checks run one at a time per workflow; a newer push replaces the queued run (#680, #689)                                                                                                                                                                                                                                           | ✅     | [#689](https://github.com/pando85/kubidm/pull/689) |
