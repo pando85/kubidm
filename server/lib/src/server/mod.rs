@@ -89,6 +89,8 @@ pub mod modify;
 mod shipped_groups_guard;
 // Kubidm: the groups of the caller, and when they leave them.
 pub mod my_access;
+// Kubidm: who may see how this server is doing.
+pub mod operate;
 pub(crate) mod recycle;
 pub mod scim;
 // Kubidm: outbound SCIM provisioning targets.

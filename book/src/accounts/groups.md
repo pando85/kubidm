@@ -32,14 +32,15 @@ names of the groups of a person, but can't open them. Add them to `idm_group_adm
 **Admin** appears in the web interface for everyone who can manage something there besides their own account. It has
 only the pages that are of use to them:
 
-| Page   | Appears for people who may                                      | For example members of                                              |
-| ------ | --------------------------------------------------------------- | ------------------------------------------------------------------- |
-| People | add people, or see and change others                            | `idm_people_admins`, `idm_people_on_boarding`, `idm_service_desk`   |
-| Groups | add groups, or see and change some, also as their entry manager | `idm_group_admins`, `idm_access_control_admins`, and entry managers |
-| OAuth2 | add OAuth2 clients, or see and change some                      | `idm_oauth2_admins`                                                 |
+| Page        | Appears for people who may                                      | For example members of                                              |
+| ----------- | --------------------------------------------------------------- | ------------------------------------------------------------------- |
+| People      | add people, or see and change others                            | `idm_people_admins`, `idm_people_on_boarding`, `idm_service_desk`   |
+| Groups      | add groups, or see and change some, also as their entry manager | `idm_group_admins`, `idm_access_control_admins`, and entry managers |
+| OAuth2      | add OAuth2 clients, or see and change some                      | `idm_oauth2_admins`                                                 |
+| This server | see the state of the server                                     | `domain_admins`                                                     |
 
-Your own access control profiles count too. The right to only read others is not enough. The pages appear and go away
-with the rights, without signing in again.
+Your own access control profiles count too. The right to only read others is not enough, except for the state of the
+server, where nothing can be changed. The pages appear and go away with the rights, without signing in again.
 
 This decides only what the navigation offers. Anyone who is signed in can open the address of a page. It shows what
 their rights let them read, and the server checks every change.
@@ -155,9 +156,10 @@ Safety rules:
   controls.
 - A rule can't depend on the membership that it produces. It can't refer, with `memberof` or `directmemberof`, to its
   own group, to a group that contains it, or to another dynamic group whose rule depends on it. A change that would
-  create such a loop is refused, also when you add a member to a group or rename one. A dynamic group is never a member
-  of itself through its own rule. For the same reason a rule can't test only whether `memberof` or `directmemberof` is
-  present: name the group.
+  create such a loop is refused, also when you add a member to a group or rename one, or when a group comes to match a
+  rule because you edit it, for example its description. The error says how the groups and rules form the loop, as far
+  as you can read them. A dynamic group is never a member of itself through its own rule. For the same reason a rule
+  can't test only whether `memberof` or `directmemberof` is present: name the group.
 - A domain can hold at most 100 dynamic groups, and a rule can have at most 128 terms (each comparison, `and`, `or` and
   `andnot` counts as one). Every write re-evaluates the rules, so prefer indexed attributes such as `class`, `name` and
   `memberof`.
@@ -198,10 +200,14 @@ group, the reason and the command to correct it. When it happens, the log also n
   Taking the dynamic group out of `team` instead is refused, because `team` is high privilege itself now. A few built-in
   groups, such as `idm_access_control_admins` and `domain_admins`, can only be changed by `admin`. Someone who should
   have the privilege needs a membership of their own: add them to a group with a list of members.
-- **The rule depends on itself:** correct the rule. If several rules depend on each other, one is enough:
+- **The rule depends on itself:** whoever is in the group would stay in it, also after they no longer match for any
+  other reason. The log says how the rule leads back to its own group. For example, the rule of `dynamic` names `last`,
+  `dynamic` is a member of `team`, and `team` matches the rule of `last`, because of its description. Correct one of
+  these. Take a group out of another one, change what makes it match, or correct a rule:
 
   ```bash
-  kubidm group set-rule <dynamic group> <rule>
+  kubidm group remove-members team dynamic -D idm_admin
+  kubidm group set-rule <dynamic group> <rule> -D idm_admin
   ```
 
 - **The rule excludes a group that lacks members:** correct the other dynamic group, which the log names too.
@@ -241,8 +247,10 @@ kubidm group list -D idm_admin -o json | jq -r '
 ```
 
 A group with a name after `built-in groups` is affected. You may not see the rule of such a group, because it is high
-privilege. Check the rules of the others: a rule may not name, with `memberof` or `directmemberof`, its own group, a
-group that its group is in, or a dynamic group whose rule leads back to it.
+privilege. Check the rules of the others: a rule may not name, with `memberof` or `directmemberof`, its own group, one
+of the `other groups` that its group is in, or a dynamic group whose rule leads back to it. These groups also include
+those that it is only in because of the rule of another dynamic group. A rule can have the UUID of a group instead of
+its name.
 
 If the server finds a stored rule that it can't evaluate, for example because an upgrade removed an attribute that the
 rule refers to, it logs `The rule of a dynamic group can't be evaluated`. The group then keeps the members it has, and

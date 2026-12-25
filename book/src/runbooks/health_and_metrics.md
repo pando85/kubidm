@@ -99,6 +99,48 @@ names a peer.
   it never did. After a restore, `kubidm_protecting_groups_missing` is 0 again, but check the changes that were made
   while the group was missing. The alert below ends by itself after a day.
 
+### State of a server for its operators
+
+**Admin > This server** in the web interface shows what is wrong with a server, what to do about it, and the state of
+its maintenance, database, replication, backups, audit events and SCIM targets. It changes nothing.
+
+- It is what the server that answers knows about itself, and its UUID is on the page. With more than one server, open
+  the page on each. Behind a load balancer, the next page can come from another one.
+- What the server can't tell is shown as not known, and the top of the page counts it. This never means that all is
+  well.
+- It needs a member of `domain_admins`, as below. The SCIM targets also need the right to read them, which
+  `idm_scim_provisioning_admins` have. Without it, the page says that you can't see any.
+- Whoever may do that also sees the last error of a target, which can have its address.
+
+For programs, three endpoints tell more about one server than the public ones, to members of `domain_admins` only.
+`system_admins` are members of it by default, `idm_admins` are not. Everyone else gets 403.
+
+| Endpoint                            | Answers                                                                                        |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `GET /v1/server_status/backup`      | Last backup and verification for each place, WAL archive, next run                             |
+| `GET /v1/server_status/audit`       | For each audit sink, the events delivered and lost since the server started                    |
+| `GET /v1/server_status/replication` | The replication state, and when this server last had all changes of each partner it pulls from |
+
+- Each answer is only about the server that gives it, and has its `server_uuid`. Behind a load balancer, the next answer
+  can come from another one.
+- They read what the server has in memory. They don't ask S3, an audit sink or a partner.
+- A `state` says when something is not known: `none_known` for a backup, `no_events_yet` for an audit sink. An audit
+  sink of the kind `log` or `otlp` is at best `handed_over`, as nothing tells the server whether the events arrived.
+- A backup is `overdue` if the next one should have ended an hour ago, also if there never was one, and the WAL archive
+  after three missed intervals, at least 10 minutes.
+- A replication partner can be `behind`: it answers, but doesn't hand over its changes. `/readyz` and `/metrics` count
+  such a partner as healthy.
+- They don't have addresses or paths. The partners have numbers instead, and the log of the server says when it starts
+  which is which: `Replication partner 1 of the status of this server is ...`. The numbers stay the same as long as the
+  replication configuration does: they follow the alphabetical order of the addresses that the server pulls from. The
+  line has the level `info`.
+- A backup is `unknown` if its time is in the future, because a clock was wrong. It is also `unknown`, with
+  `maybe_of_another_server`, if the server found it when it started and knows of none that it made itself. To avoid
+  that, give each server its own directory, or its own `path_prefix` in S3.
+
+A read-only API token of a service account in `domain_admins` is enough, but keep in mind what else that group may do.
+For monitoring, prefer `/metrics`.
+
 ## Fix
 
 1. Enable the metrics endpoint with a token, then restart the server (the token file is read at start, and a missing or

@@ -2,6 +2,7 @@
 //! dispatcher that delivers them to the sinks.
 
 use super::AuditEvent;
+use crate::time::duration_from_epoch_now;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -75,6 +76,8 @@ impl DropWarnings {
 pub struct AuditMetrics {
     queued: AtomicU64,
     queue_dropped: AtomicU64,
+    /// When an event was last dropped, in milliseconds since the epoch, 0 for never.
+    queue_last_dropped_ms: AtomicU64,
 }
 
 impl AuditMetrics {
@@ -86,6 +89,20 @@ impl AuditMetrics {
     /// The events dropped because the queue was full or had no dispatcher.
     pub fn queue_dropped(&self) -> u64 {
         self.queue_dropped.load(Ordering::Relaxed)
+    }
+
+    /// When an event was last dropped because the queue was full or had no dispatcher.
+    pub fn queue_last_dropped(&self) -> Option<Duration> {
+        let millis = self.queue_last_dropped_ms.load(Ordering::Relaxed);
+        (millis != 0).then(|| Duration::from_millis(millis))
+    }
+
+    fn record_queue_drop(&self, now: Duration) {
+        self.queue_dropped.fetch_add(1, Ordering::Relaxed);
+        self.queue_last_dropped_ms.fetch_max(
+            u64::try_from(now.as_millis()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
     }
 }
 
@@ -142,7 +159,7 @@ impl AuditSender {
                 }
             }
             Err(TrySendError::Full(event)) => {
-                self.metrics.queue_dropped.fetch_add(1, Ordering::Relaxed);
+                self.metrics.record_queue_drop(duration_from_epoch_now());
                 let elapsed = self.drop_warnings.start.elapsed();
                 if let Some(dropped) = self.drop_warnings.dropped(elapsed) {
                     warn!(
@@ -153,7 +170,7 @@ impl AuditSender {
                 }
             }
             Err(TrySendError::Closed(event)) => {
-                self.metrics.queue_dropped.fetch_add(1, Ordering::Relaxed);
+                self.metrics.record_queue_drop(duration_from_epoch_now());
                 debug!(event_type = %event.event_type, "audit queue is closed, event dropped");
             }
         }

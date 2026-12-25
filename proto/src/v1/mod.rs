@@ -18,11 +18,14 @@ mod jit_access;
 mod message;
 // Kubidm: time-bounded group membership.
 mod access_review;
+// Kubidm: the state of one server, for the people who operate it.
+mod server_status;
 mod time_bounded;
 mod unix;
 
 pub use self::{
-    access_review::*, auth::*, delegation::*, jit_access::*, message::*, time_bounded::*, unix::*,
+    access_review::*, auth::*, delegation::*, jit_access::*, message::*, server_status::*,
+    time_bounded::*, unix::*,
 };
 
 /// The type of Account in use.

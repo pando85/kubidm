@@ -3579,6 +3579,19 @@ pub(crate) fn route_setup(state: ServerState) -> Router<ServerState> {
             "/v1/access_review/run/{uuid}/_cancel",
             post(super::v1_access_review::access_review_run_cancel),
         )
+        // Kubidm: the state of this server.
+        .route(
+            "/v1/server_status/backup",
+            get(super::v1_server_status::server_status_backup),
+        )
+        .route(
+            "/v1/server_status/audit",
+            get(super::v1_server_status::server_status_audit),
+        )
+        .route(
+            "/v1/server_status/replication",
+            get(super::v1_server_status::server_status_replication),
+        )
         // Kubidm: just-in-time privileged access. Requests are approved, rejected and
         // cancelled as the approval requests they are.
         .route(

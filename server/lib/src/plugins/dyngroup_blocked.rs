@@ -20,9 +20,9 @@
 //! they got them, and nothing is stored. `memberof` is not used, because it follows from the
 //! members that this takes away: the group would get them back, and lose them again.
 //!
-//! What a rule makes a member also counts if that rule doesn't refer to membership, because then
-//! its result doesn't depend on any of this. A loop through a group that is a member only because
-//! of a rule that does is not found here. `DynGroup::post_memberof` ends such a loop.
+//! A group that is in another one only because it matches its rule counts too, see
+//! `plugins::dyngroup_graph`. A rule can depend on another one that depends on itself. Only the
+//! second group is blocked then: it has no members, so the first rule may be no loop any more.
 //!
 //! It is decided again before each update of `memberof`, and at a start. When the relation ends,
 //! the group gets the members of its rule back in the same transaction.
@@ -39,10 +39,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use kubidm_proto::internal::Filter as ProtoFilter;
 
 use crate::plugins::dyngroup::{DynGroup, References};
-use crate::plugins::dyngroup_admin::{entry_is_admin_dyngroup, self_dependent, AdminDynGroup};
+use crate::plugins::dyngroup_admin::{entry_is_admin_dyngroup, AdminDynGroup};
+use crate::plugins::dyngroup_graph::{climb, path, Graph, Parents};
 use crate::prelude::*;
-use crate::schema::SchemaTransaction;
-use crate::server::access::AccessControlsTransaction;
 
 /// The most members that one line of the log names.
 const MAX_LOGGED_MEMBERS: usize = 50;
@@ -52,9 +51,23 @@ const MAX_LOGGED_MEMBERS: usize = 50;
 pub(crate) enum Reason {
     /// It is in built-in groups. Each one with the member of it that is, or leads to, this group.
     Builtin(BTreeSet<(Uuid, Uuid)>),
-    SelfDependent,
+    /// The way from the rule back to the rule. Empty if it tests for being in any group.
+    SelfDependent(Vec<Step>),
     /// The rule is about entries that are not in these groups, which lack members for now.
     Excludes(BTreeSet<Uuid>),
+}
+
+/// A rule on the way from a rule back to itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Step {
+    /// The dynamic group with the rule.
+    group: Uuid,
+    /// The group that the rule names.
+    names: Uuid,
+    /// How the dynamic group of the next step, or of the first one after the last, is in that
+    /// group. Each group on the way up, and whether it is only there because of its rule. Empty if
+    /// the rule names the dynamic group.
+    way: Vec<(Uuid, bool)>,
 }
 
 /// What happened to a dynamic group, to be logged when the transaction is committed.
@@ -96,87 +109,6 @@ impl Report {
             ),
         }
     }
-}
-
-/// The groups that list each group in `member`, as a temporary member now, or in the `dynmember` of
-/// one of `by_rule`.
-type Parents = BTreeMap<Uuid, BTreeSet<Uuid>>;
-
-/// All groups above `from`.
-fn climb(parents: &Parents, from: Uuid) -> BTreeSet<Uuid> {
-    let mut found = BTreeSet::new();
-    let mut todo = vec![from];
-    while let Some(member) = todo.pop() {
-        for group in parents.get(&member).into_iter().flatten() {
-            if found.insert(*group) {
-                todo.push(*group);
-            }
-        }
-    }
-    found
-}
-
-fn find_parents<'a>(
-    qs: &mut impl QueryServerTransaction<'a>,
-    from: BTreeSet<Uuid>,
-    by_rule: &BTreeSet<Uuid>,
-) -> Result<Parents, OperationError> {
-    let now = qs.get_accesscontrols().get_curtime();
-    let has_temporary = qs
-        .get_schema()
-        .get_attributes()
-        .contains_key(&Attribute::TimeBoundedMemberAttr);
-    let mut parents = Parents::new();
-    let mut seen = from.clone();
-    let mut level = from;
-    while !level.is_empty() {
-        let mut terms = Vec::with_capacity(level.len() * 3);
-        for member in &level {
-            terms.push(f_eq(Attribute::Member, PartialValue::Refer(*member)));
-            if has_temporary {
-                terms.push(f_eq(
-                    Attribute::TimeBoundedMemberAttr,
-                    PartialValue::TimeBoundedMember(*member),
-                ));
-            }
-            if !by_rule.is_empty() {
-                terms.push(f_eq(Attribute::DynMember, PartialValue::Refer(*member)));
-            }
-        }
-        let groups = qs.internal_search(filter!(f_and(vec![
-            f_eq(Attribute::Class, EntryClass::Group.into()),
-            f_or(terms)
-        ])))?;
-        let mut next = BTreeSet::new();
-        for group in &groups {
-            let uuid = group.get_uuid();
-            let lists = |attr: Attribute, member: &Uuid| {
-                group
-                    .get_ava_refer(attr)
-                    .is_some_and(|members| members.contains(member))
-            };
-            let is_temporary = |member: &Uuid| {
-                group
-                    .get_ava_set(Attribute::TimeBoundedMemberAttr)
-                    .and_then(|grants| grants.as_time_bounded_member_set())
-                    .and_then(|grants| grants.get(member))
-                    .is_some_and(|grant| grant.is_valid_at(now))
-            };
-            for member in &level {
-                if is_temporary(member)
-                    || lists(Attribute::Member, member)
-                    || (by_rule.contains(&uuid) && lists(Attribute::DynMember, member))
-                {
-                    parents.entry(*member).or_default().insert(uuid);
-                    if seen.insert(uuid) {
-                        next.insert(uuid);
-                    }
-                }
-            }
-        }
-        level = next;
-    }
-    Ok(parents)
 }
 
 /// Whether `rule` tests that an entry is in any group. That includes the group of the rule.
@@ -223,10 +155,12 @@ struct Rule {
     excludes_direct: BTreeSet<Uuid>,
 }
 
-/// The dynamic groups that should have no members. `references` are those of all rules.
+/// The dynamic groups that should have no members. `references` are those of all rules. `extra` is
+/// a member and a group, as if the group listed it.
 pub(super) fn find_blocked<'a>(
     qs: &mut impl QueryServerTransaction<'a>,
     references: &BTreeMap<Uuid, References>,
+    extra: Option<(Uuid, Uuid)>,
 ) -> Result<BTreeMap<Uuid, Reason>, OperationError> {
     let mut blocked = BTreeMap::new();
     let dynamic =
@@ -240,10 +174,11 @@ pub(super) fn find_blocked<'a>(
         return Ok(blocked);
     }
 
-    let parents = find_parents(qs, admin.clone(), &BTreeSet::new())?;
+    let graph = Graph::new(qs, &dynamic, &admin, references, extra)?;
+    let parents = &graph.listed;
     let is_builtin = |group: &Uuid| *group < DYNAMIC_RANGE_MINIMUM_UUID;
     for group in &admin {
-        let mut chain = climb(&parents, *group);
+        let mut chain = climb(parents, *group);
         chain.insert(*group);
         let links: BTreeSet<(Uuid, Uuid)> = chain
             .iter()
@@ -252,7 +187,7 @@ pub(super) fn find_blocked<'a>(
                 parents
                     .get(member)
                     .into_iter()
-                    .flatten()
+                    .flat_map(BTreeMap::keys)
                     .filter(|parent| is_builtin(parent))
                     .map(|parent| (*parent, *member))
             })
@@ -263,13 +198,14 @@ pub(super) fn find_blocked<'a>(
     }
 
     let mut rules = Vec::new();
-    let mut by_rule = BTreeSet::new();
     for entry in &dynamic {
         let uuid = entry.get_uuid();
         let filter = entry.get_ava_single_protofilter(Attribute::DynGroupFilter);
         if filter.is_some_and(tests_any_membership) {
             if admin.contains(&uuid) {
-                blocked.entry(uuid).or_insert(Reason::SelfDependent);
+                blocked
+                    .entry(uuid)
+                    .or_insert(Reason::SelfDependent(Vec::new()));
             }
             continue;
         }
@@ -288,7 +224,6 @@ pub(super) fn find_blocked<'a>(
             excludes: BTreeSet::new(),
             excludes_direct: BTreeSet::new(),
         };
-        let mut refers_to_membership = false;
         for ((attr, value), target) in references.get(&uuid).into_iter().flatten() {
             let (refers, excludes) = match attr {
                 Attribute::MemberOf => (&mut rule.group.refers, &mut rule.excludes),
@@ -297,43 +232,55 @@ pub(super) fn find_blocked<'a>(
                 }
                 _ => continue,
             };
-            refers_to_membership = true;
             refers.extend(target);
             if negated.contains(&(attr.clone(), value.as_str())) {
                 excludes.extend(target);
             }
         }
-        if refers_to_membership {
+        if !rule.group.refers.is_empty() || !rule.group.refers_direct.is_empty() {
             rules.push(rule);
-        } else if !blocked.contains_key(&uuid) {
-            by_rule.insert(uuid);
-        }
-    }
-    if rules.is_empty() {
-        return Ok(blocked);
-    }
-
-    let parents = find_parents(qs, admin.clone(), &by_rule)?;
-    for rule in &mut rules {
-        rule.group.memberof = climb(&parents, rule.group.uuid);
-    }
-    let related: Vec<AdminDynGroup> = rules.iter().map(|rule| rule.group.clone()).collect();
-    for group in self_dependent(&related) {
-        if admin.contains(&group) {
-            blocked.entry(group).or_insert(Reason::SelfDependent);
         }
     }
 
-    // The groups that lack members because of this: the blocked ones, those whose rule follows one
-    // of them, and the groups that these are in.
+    // A group that is blocked here stays so, because nothing that is blocked after it has a part
+    // in the reason. What it blocks can end the loop of another one, so that is looked at again.
+    loop {
+        rules.retain(|rule| !blocked.contains_key(&rule.group.uuid));
+        if rules.is_empty() {
+            return Ok(blocked);
+        }
+        let parents = graph.parents(&blocked.keys().copied().collect());
+        let mut more = find_excluding(&rules, &admin, &parents, &blocked);
+        if more.is_empty() {
+            for rule in &mut rules {
+                rule.group.memberof = climb(&parents, rule.group.uuid);
+            }
+            more = find_self_dependent(&rules, &admin, &parents);
+        }
+        if more.is_empty() {
+            return Ok(blocked);
+        }
+        blocked.extend(more);
+    }
+}
+
+/// The rules that exclude a group that lacks members because of the `blocked` ones: one of these, one
+/// whose rule follows one of them, or a group that these are in.
+fn find_excluding(
+    rules: &[Rule],
+    admin: &BTreeSet<Uuid>,
+    parents: &Parents,
+    blocked: &BTreeMap<Uuid, Reason>,
+) -> BTreeMap<Uuid, Reason> {
+    let mut found = BTreeMap::new();
     let mut lacking: BTreeSet<Uuid> = blocked.keys().copied().collect();
     loop {
         let mut lacking_all = lacking.clone();
         for group in &lacking {
-            lacking_all.extend(climb(&parents, *group));
+            lacking_all.extend(climb(parents, *group));
         }
         let mut more = BTreeSet::new();
-        for rule in &rules {
+        for rule in rules {
             let uuid = rule.group.uuid;
             if lacking.contains(&uuid) {
                 continue;
@@ -345,7 +292,7 @@ pub(super) fn find_blocked<'a>(
                 .copied()
                 .collect();
             if !excludes.is_empty() && admin.contains(&uuid) {
-                blocked.insert(uuid, Reason::Excludes(excludes));
+                found.insert(uuid, Reason::Excludes(excludes));
                 more.insert(uuid);
             } else if !rule.group.refers.is_disjoint(&lacking_all)
                 || !rule.group.refers_direct.is_disjoint(&lacking)
@@ -354,7 +301,7 @@ pub(super) fn find_blocked<'a>(
             }
         }
         if more.is_empty() {
-            return Ok(blocked);
+            return found;
         }
         lacking.extend(more);
     }
@@ -378,7 +325,180 @@ pub(crate) fn find_reason<'a>(
             references.insert(entry.get_uuid(), found);
         }
     }
-    Ok(find_blocked(qs, &references)?.remove(&group))
+    Ok(find_blocked(qs, &references, None)?.remove(&group))
+}
+
+/// The rules that depend on themselves, without those that also depend on another such rule that
+/// doesn't depend on them.
+fn find_self_dependent(
+    rules: &[Rule],
+    admin: &BTreeSet<Uuid>,
+    parents: &Parents,
+) -> BTreeMap<Uuid, Reason> {
+    let direct: BTreeMap<Uuid, Vec<&AdminDynGroup>> = rules
+        .iter()
+        .map(|rule| {
+            let on = rules
+                .iter()
+                .map(|other| &other.group)
+                .filter(|other| rule.group.depends_on(other))
+                .collect();
+            (rule.group.uuid, on)
+        })
+        .collect();
+    let reach = |from: Uuid| -> BTreeSet<Uuid> {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![from];
+        while let Some(group) = todo.pop() {
+            for next in direct.get(&group).into_iter().flatten() {
+                if seen.insert(next.uuid) {
+                    todo.push(next.uuid);
+                }
+            }
+        }
+        seen
+    };
+    let looped: BTreeMap<Uuid, BTreeSet<Uuid>> = rules
+        .iter()
+        .map(|rule| (rule.group.uuid, reach(rule.group.uuid)))
+        .filter(|(group, on)| admin.contains(group) && on.contains(group))
+        .collect();
+    looped
+        .iter()
+        .filter(|(group, on)| {
+            on.iter()
+                .filter_map(|other| looped.get(other))
+                .all(|other_on| other_on.contains(group))
+        })
+        .map(|(group, _)| {
+            (
+                *group,
+                Reason::SelfDependent(find_steps(*group, &direct, parents)),
+            )
+        })
+        .collect()
+}
+
+/// A shortest way from the rule of `start` back to it. `direct` are the groups that can decide the
+/// members of each one.
+fn find_steps(
+    start: Uuid,
+    direct: &BTreeMap<Uuid, Vec<&AdminDynGroup>>,
+    parents: &Parents,
+) -> Vec<Step> {
+    let mut from: BTreeMap<Uuid, Uuid> = BTreeMap::new();
+    let mut level = vec![start];
+    while !level.is_empty() && !from.contains_key(&start) {
+        let mut next = Vec::new();
+        for group in level {
+            for on in direct.get(&group).into_iter().flatten() {
+                from.entry(on.uuid).or_insert_with(|| {
+                    next.push(on.uuid);
+                    group
+                });
+            }
+        }
+        level = next;
+    }
+
+    let mut steps = Vec::new();
+    let mut at = start;
+    while let Some(group) = from.get(&at).copied() {
+        let own = direct.values().flatten().find(|other| other.uuid == group);
+        let next = direct
+            .get(&group)
+            .into_iter()
+            .flatten()
+            .find(|other| other.uuid == at);
+        if let (Some(own), Some(next)) = (own, next) {
+            let names_it = own.refers.contains(&at) || own.refers_direct.contains(&at);
+            let names = if names_it {
+                Some(at)
+            } else {
+                // The nearest one is the easiest to understand.
+                own.refers
+                    .intersection(&next.memberof)
+                    .copied()
+                    .min_by_key(|names| path(parents, at, *names).len())
+            };
+            if let Some(names) = names {
+                steps.push(Step {
+                    group,
+                    names,
+                    way: path(parents, at, names),
+                });
+            }
+        }
+        at = group;
+        if at == start {
+            break;
+        }
+    }
+    steps.reverse();
+    steps
+}
+
+/// Say how a rule depends on itself. `name` gives the name of a group, if it can be told.
+pub(super) fn explain_steps(steps: &[Step], name: &dyn Fn(Uuid) -> Option<String>) -> String {
+    let group =
+        |uuid: Uuid| name(uuid).unwrap_or_else(|| "a group that you can't read".to_string());
+    let mut parts = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        parts.push(format!(
+            "the rule of {} names {}",
+            group(step.group),
+            group(step.names)
+        ));
+        let mut below = steps.get(i + 1).or(steps.first()).map(|next| next.group);
+        for (above, by_rule) in &step.way {
+            if let Some(below) = below {
+                parts.push(if *by_rule {
+                    format!("{} matches the rule of {}", group(below), group(*above))
+                } else {
+                    format!("{} is a member of {}", group(below), group(*above))
+                });
+            }
+            below = Some(*above);
+        }
+    }
+    if parts.is_empty() {
+        return "the rule tests if an entry is in any group".to_string();
+    }
+    parts.join(", ")
+}
+
+/// The groups that [explain_steps] names.
+pub(super) fn steps_groups(steps: &[Step]) -> BTreeSet<Uuid> {
+    steps
+        .iter()
+        .flat_map(|step| {
+            [step.group, step.names]
+                .into_iter()
+                .chain(step.way.iter().map(|(group, _)| *group))
+        })
+        .collect()
+}
+
+/// The groups that are blocked `now` because their rule depends on itself, and were not `before`.
+/// None if another block ended, or is no longer because of a built-in group.
+pub(super) fn new_loops(
+    before: &BTreeMap<Uuid, Reason>,
+    now: &BTreeMap<Uuid, Reason>,
+) -> BTreeMap<Uuid, Reason> {
+    let corrects = before.iter().any(|(group, reason)| {
+        now.get(group).is_none_or(|now| {
+            matches!(reason, Reason::Builtin(_)) && !matches!(now, Reason::Builtin(_))
+        })
+    });
+    if corrects {
+        return BTreeMap::new();
+    }
+    now.iter()
+        .filter(|(group, reason)| {
+            matches!(reason, Reason::SelfDependent(_)) && !before.contains_key(group)
+        })
+        .map(|(group, reason)| (*group, reason.clone()))
+        .collect()
 }
 
 fn names(
@@ -429,9 +549,16 @@ fn explain(
                 commands.join(" ; ")
             )
         }
-        Reason::SelfDependent => format!(
-            "its rule depends on its own membership, directly or through other groups, so nothing decides who its members are. Correct the rule, or that of another dynamic group that it depends on, with: kubidm group set-rule {group} <rule>"
-        ),
+        Reason::SelfDependent(steps) => {
+            let mut known = BTreeMap::new();
+            for uuid in steps_groups(steps) {
+                known.insert(uuid, name(uuid)?);
+            }
+            format!(
+                "its rule depends on its own membership, so nothing decides who its members are: {}. Correct one of these: a rule with: kubidm group set-rule <dynamic group> <rule>, or a member with: kubidm group remove-members <group> <member>",
+                explain_steps(steps, &|uuid| known.get(&uuid).cloned())
+            )
+        }
         Reason::Excludes(groups) => {
             let mut excluded = Vec::with_capacity(groups.len());
             for uuid in groups {

@@ -332,6 +332,12 @@ fn rule_words(message: &str) -> Option<(String, String)> {
             "A group with a rule can't be in a built-in group.",
             "The rule would then give the rights of the built-in group. This also counts through other groups. Add people to the built-in group, or a group whose members someone chooses.",
         )
+    } else if let Some(way) = after("would depend on its own membership: ") {
+        let way = way.split_once(". ").map_or(way, |(way, _)| way);
+        Some((
+            "A rule would then ask for the members that it decides itself.".to_string(),
+            format!("With this change, {way}. Change one of these first."),
+        ))
     } else if message.contains("can't depend on its own membership") {
         words(
             "A rule would then ask for the members that it decides itself.",

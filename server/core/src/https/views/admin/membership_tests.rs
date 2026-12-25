@@ -198,6 +198,18 @@ fn reasons_of_the_library() {
     );
     assert!(words.contains("A rule would then ask for the members that it decides itself."));
 
+    // Someone who edits a description needs to know which groups are the reason.
+    let way = "the rule of a@example.com names b@example.com, c@example.com matches the rule of b@example.com";
+    let reason = format!("after this change, the rule of a dynamic group would depend on its own membership: {way}. Change one of these first");
+    let words = format!(
+        "{:?}",
+        not_added(OperationError::InvalidAttribute(reason), &group())
+    );
+    assert!(words.contains("A rule would then ask for the members that it decides itself."));
+    assert!(words.contains(&format!(
+        "With this change, {way}. Change one of these first."
+    )));
+
     let words = format!(
         "{:?}",
         not_added(OperationError::NoMatchingEntries, &group())
