@@ -1,8 +1,9 @@
 //! Kubidm: rights to OAuth2 clients that are neither all nor nothing.
 
 use super::*;
-use crate::server::scim::ScimDeleteEvent;
+use crate::server::scim::{ScimCreateEvent, ScimDeleteEvent};
 use kubidm_proto::internal::Filter as ProtoFilter;
+use kubidm_proto::scim_v1::client::ScimEntryPostGeneric;
 
 const CLIENT: Uuid = Uuid::from_u128(0x2f1d_0000_0000_4000_8000_0000_0000_0201);
 const PUBLIC: Uuid = Uuid::from_u128(0x2f1d_0000_0000_4000_8000_0000_0000_0202);
@@ -324,4 +325,78 @@ async fn test_delete_oauth2_client_that_is_hidden(server: &QueryServer) {
 async fn test_delete_oauth2_client_with_the_right(server: &QueryServer) {
     let [_, there] = delete_as(server, &LIST, true, true).await;
     assert_eq!(there, Ok(()));
+}
+
+/// Create a public client as the form does, without a group and with one, for someone who may read
+/// `reads` and set `sets`.
+async fn create_as(
+    server: &QueryServer,
+    reads: &[Attribute],
+    sets: &[Attribute],
+) -> [Result<(), OperationError>; 2] {
+    let classes = [
+        EntryClass::Object,
+        EntryClass::Account,
+        EntryClass::OAuth2ResourceServer,
+        EntryClass::OAuth2ResourceServerPublic,
+    ];
+    let mut more = vec![(Attribute::Class, EntryClass::AccessControlCreate.to_value())];
+    more.extend(classes.map(|class| (Attribute::AcpCreateClass, class.to_value())));
+    more.extend(sets.iter().map(|attr| {
+        let attr = Value::new_iutf8n(attr.as_str());
+        (Attribute::AcpCreateAttr, attr)
+    }));
+    setup(server, reads, false, &more).await;
+    let mut txn = server.read().await.expect("txn");
+    let ident = reader(&mut txn, true);
+    assert!(txn.directory_may_create(&ident, KIND));
+    drop(txn);
+
+    let mut answers = [Ok(()), Ok(())];
+    for (with_group, answer) in [false, true].into_iter().zip(&mut answers) {
+        let mut attrs = serde_json::json!({
+            "name": "made",
+            "displayname": "Made",
+            "oauth2_rs_origin_landing": "https://made.example.com/",
+            "oauth2_strict_redirect_uri": true,
+        });
+        if with_group {
+            attrs["oauth2_rs_scope_map"] =
+                serde_json::json!([{ "groupUuid": TEAM, "scopes": ["openid"] }]);
+        }
+        let entry: ScimEntryPostGeneric = serde_json::from_value(attrs).expect("entry");
+        let classes = [
+            EntryClass::Account,
+            EntryClass::OAuth2ResourceServer,
+            EntryClass::OAuth2ResourceServerPublic,
+        ];
+        // Not committed.
+        let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+        *answer = ScimCreateEvent::try_from(ident.clone(), &classes, entry, &mut txn)
+            .and_then(|event| txn.scim_create(event))
+            .map(|_| ());
+    }
+    answers
+}
+
+const SETS: [Attribute; 6] = [
+    Attribute::Class,
+    Attribute::Name,
+    Attribute::DisplayName,
+    Attribute::OAuth2RsOriginLanding,
+    Attribute::OAuth2StrictRedirectUri,
+    Attribute::OAuth2RsScopeMap,
+];
+
+#[qs_test]
+async fn test_create_oauth2_client_without_the_right_to_set_scopes(server: &QueryServer) {
+    let answers = create_as(server, &LIST, &SETS[..5]).await;
+    assert_eq!(answers, [Ok(()), Err(OperationError::AccessDenied)]);
+}
+
+/// The form has words of its own for this answer.
+#[qs_test]
+async fn test_create_oauth2_client_without_the_right_to_see_it(server: &QueryServer) {
+    let [without_group, _] = create_as(server, &[Attribute::Description], &SETS).await;
+    assert_eq!(without_group, Err(OperationError::NoMatchingEntries));
 }

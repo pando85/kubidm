@@ -921,8 +921,9 @@ async fn test_web_directory_oauth2_client_new(rsclient: &KubidmClient) {
         .await
         .contains("/ui/admin/oauth2/new"));
     let mut answers = Vec::new();
-    for group in [GROUP, "dir_no_such_group", ""] {
-        let refused = plain.post(CREATE, &with(&[("group", group)])).await;
+    let usual = ("scopes", "openid profile email");
+    for group in [GROUP, "dir_no_such_group", PLAIN, ""] {
+        let refused = plain.post(CREATE, &with(&[("group", group), usual])).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN);
         let words = refused.html.split("Operation").next().map(str::to_string);
         answers.push(words);
@@ -935,6 +936,7 @@ async fn test_web_directory_oauth2_client_new(rsclient: &KubidmClient) {
     let refused = admin.post(CREATE, &WIKI).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert!(refused.html.contains("First confirm that it"));
+    assert!(refused.html.contains("Unlock in a new tab"));
     assert!(get("dir_wiki").await.is_none());
 
     admin.unlock().await;
@@ -954,7 +956,12 @@ async fn test_web_directory_oauth2_client_new(rsclient: &KubidmClient) {
         ([("redirects", "/callback")], "is not a full address"),
         ([("group", "dir_no_such_group")], "No group has this name."),
         ([("group", PLAIN)], "No group has this name."),
-        ([("scopes", "openid e/mail")], "separate the scopes"),
+        ([("scopes", "openid e/mail")], "Separate the scopes"),
+        (
+            [("redirects", "localhost:3000/cb")],
+            "is not a full address",
+        ),
+        ([("group", "")], "Enter the group that gets the scopes"),
     ] {
         let again = admin.post(CREATE, &with(&changes)).await;
         assert_eq!(again.status, StatusCode::OK, "{changes:?}");

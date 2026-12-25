@@ -11,6 +11,7 @@ use askama::Template;
 use askama_web::WebTemplate;
 use axum::{
     extract::Form,
+    http::StatusCode,
     response::{IntoResponse, Response},
 };
 use kubidm_proto::{
@@ -123,7 +124,7 @@ impl Problem {
                 (
                     Attribute::OAuth2RsScopeMap,
                     Field::Scopes,
-                    "Use letters, numbers and underscores, and separate the scopes with spaces.",
+                    "Use letters, numbers and underscores, with single colons, dots or dashes between them. Separate the scopes with spaces.",
                 ),
             ]
             .into_iter()
@@ -182,7 +183,7 @@ impl Draft {
             Field::Name => (
                 "name",
                 "Client ID",
-                "How the app names itself to this server. Small letters, numbers, dots, dashes and underscores.",
+                "How the app names itself to this server. Small letters, numbers, dots, dashes and underscores. Capitals become small letters.",
                 &form.name,
             ),
             Field::Landing => (
@@ -248,6 +249,20 @@ struct NewClient {
     scopes: Vec<String>,
 }
 
+/// A redirect address as the server compares it at sign-in, with the scheme of the web or of an app.
+fn redirect(line: &str) -> Option<Url> {
+    let (scheme, rest) = line.split_once(':')?;
+    // `localhost:3000/callback` reads as an address with the scheme `localhost`, and never matches.
+    // `com.example.app:/callback` is one of an app.
+    let is_host = scheme.eq_ignore_ascii_case("localhost")
+        || rest.starts_with(|first: char| first.is_ascii_digit());
+    // Not places that an app takes people back to.
+    let never = ["about", "blob", "data", "file", "javascript", "vbscript"];
+    Url::parse(line)
+        .ok()
+        .filter(|url| !is_host && !never.contains(&url.scheme()))
+}
+
 fn is_web(address: &Url) -> bool {
     matches!(address.scheme(), "https" | "http") && address.has_host()
 }
@@ -291,17 +306,12 @@ impl TryFrom<&NewClientForm> for NewClient {
             .map(str::trim)
             .filter(|line| !line.is_empty())
             .map(|line| {
-                // An app on a phone has an address with a scheme of its own.
-                let runs_code = |url: &Url| matches!(url.scheme(), "javascript" | "data");
-                Url::parse(line)
-                    .ok()
-                    .filter(|url| !runs_code(url))
-                    .ok_or_else(|| {
-                        Problem::new(
-                            Field::Redirects,
-                            format!("{line} is not a full address. Enter one on each line."),
-                        )
-                    })
+                redirect(line).ok_or_else(|| {
+                    Problem::new(
+                        Field::Redirects,
+                        format!("{line} is not a full address. Start it with https://, and enter one on each line."),
+                    )
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
         // One address with https is enough for the server to refuse this at every sign-in.
@@ -326,6 +336,13 @@ impl TryFrom<&NewClientForm> for NewClient {
             return Err(Problem::new(
                 Field::Scopes,
                 format!("Enter at least one scope. Most apps need {USUAL_SCOPES}."),
+            ));
+        }
+        // The usual ones are there from the start. Others would be lost without a word.
+        if group.is_none() && !scopes.is_empty() && form.scopes.trim() != USUAL_SCOPES {
+            return Err(Problem::new(
+                Field::Group,
+                "Enter the group that gets the scopes below.",
             ));
         }
         Ok(NewClient {
@@ -394,6 +411,24 @@ struct NewClientFormView {
     draft: Draft,
 }
 
+/// Why no client was made, if no field is the reason.
+fn refusal(err: &OperationError) -> Refusal {
+    match err {
+        OperationError::AccessDenied => Refusal::new(
+            StatusCode::FORBIDDEN,
+            "Your account doesn't have the right to add a client with this type, group and scopes.",
+        )
+        .unlock_or_ask(),
+        // The server reads the client that it made, and undoes everything if it can't.
+        OperationError::NoMatchingEntries => Refusal::new(
+            StatusCode::FORBIDDEN,
+            "The client was not added, because your account doesn't have the right to see it.",
+        )
+        .next("Ask an administrator for the right to read OAuth2 clients."),
+        err => Refusal::from_error(err),
+    }
+}
+
 fn again(form: NewClientForm, problem: Problem) -> Response {
     let problem = Some(problem);
     NewClientFormView {
@@ -426,7 +461,7 @@ pub(crate) async fn create(
 ) -> Result<Response, Response> {
     const PLACE: &str = "form-refusal";
     if !visit.privileged {
-        return Ok(visit.refuse_locked(PLACE));
+        return Ok(visit.refuse_locked_form(PLACE));
     }
     let client = match NewClient::try_from(&form) {
         Ok(client) => client,
@@ -446,7 +481,7 @@ pub(crate) async fn create(
                     let problem = Problem::new(Field::Group, "No group has this name.");
                     return Ok(again(form, problem));
                 }
-                Err(err) => return Ok(visit.refuse(PLACE, Refusal::from_error(&err))),
+                Err(err) => return Ok(visit.refuse(PLACE, refusal(&err))),
             }
         }
     };
@@ -464,7 +499,7 @@ pub(crate) async fn create(
         Ok(entry) => go_to(format!("{}?done=added", path_of(KIND, &entry.header.id))),
         Err(err) => match Problem::of(&err, &form) {
             Some(problem) => again(form, problem),
-            None => visit.refuse(PLACE, Refusal::from_error(&err)),
+            None => visit.refuse(PLACE, refusal(&err)),
         },
     })
 }

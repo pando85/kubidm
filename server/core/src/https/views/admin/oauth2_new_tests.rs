@@ -53,6 +53,7 @@ fn what_the_server_gets() {
         client_type: NewClientType::Public,
         redirects: String::new(),
         group: " ".to_string(),
+        scopes: USUAL_SCOPES.to_string(),
         ..filled()
     };
     let client = NewClient::try_from(&form).expect("client");
@@ -75,6 +76,8 @@ fn mistakes() {
     );
     assert_eq!(problem(|form| form.name = blank()).0, Field::Name);
     assert_eq!(problem(|form| form.scopes = blank()).0, Field::Scopes);
+    // Scopes for nobody.
+    assert_eq!(problem(|form| form.group = blank()).0, Field::Group);
     for landing in [
         "",
         "wiki.example.com",
@@ -88,6 +91,13 @@ fn mistakes() {
     for (redirects, words) in [
         ("https://a.example.com\n/callback", "/callback is not"),
         ("data:text/html,x", "data:text/html,x is not"),
+        ("JaVaScript:alert(1)", "JaVaScript:alert(1) is not"),
+        ("file:///etc/passwd", "file:///etc/passwd is not"),
+        // The app would send these with https://, and never match.
+        ("localhost:3000/callback", "localhost:3000/callback is not"),
+        ("LOCALHOST:/callback", "LOCALHOST:/callback is not"),
+        ("wiki.example.com:8443/x", "wiki.example.com:8443/x is not"),
+        ("wiki:8443/x", "wiki:8443/x is not"),
         (
             "http://wiki.example.com/x",
             "http://wiki.example.com/x has to",
@@ -107,6 +117,9 @@ fn addresses_without_https() {
         ("https://wiki.example.com", "http://localhost:8080/callback"),
         ("https://wiki.example.com", "http://127.0.0.1/callback"),
         ("https://wiki.example.com", "http://[::1]/callback"),
+        // Of apps
+        ("https://wiki.example.com", "com.example.app:/callback"),
+        ("https://wiki.example.com", "wiki://callback"),
     ] {
         let form = NewClientForm {
             landing: landing.to_string(),
@@ -135,6 +148,12 @@ fn errors_of_the_server() {
         assert_eq!(of(err).map(|(field, _)| field), Some(field));
     }
     assert_eq!(of(OperationError::AccessDenied), None);
+    // Nothing was there that could be gone.
+    let unseen = refusal(&OperationError::NoMatchingEntries);
+    assert_ne!(
+        unseen,
+        Refusal::from_error(&OperationError::NoMatchingEntries)
+    );
 }
 
 #[test]
