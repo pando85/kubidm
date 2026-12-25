@@ -2605,3 +2605,59 @@ async fn test_locked_account_keeps_the_cached_password() {
         .await;
     assert!(!matches!(result, Ok(Some(true))));
 }
+
+/// The account is still valid in the cache, but nobody has asked the server since the start.
+#[tokio::test]
+async fn test_first_sign_in_after_the_start_asks_the_server() {
+    let (cachelayer, adminclient, network) = setup_cached_password().await;
+    let start = || cachelayer.mark_next_check_now(SystemTime::now());
+
+    // Without a server the cache is used, and only the first sign-in waits for the server.
+    for lost in [Network::Closed, Network::Silent] {
+        set_network(&network, lost).await;
+        start().await;
+        for attempt in 1..=2 {
+            let begin = std::time::Instant::now();
+            assert_eq!(
+                sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+                Some(true),
+                "{lost:?} {attempt}"
+            );
+            if attempt == 2 {
+                assert!(begin.elapsed() < Duration::from_millis(800), "{lost:?}");
+            }
+        }
+    }
+
+    adminclient
+        .idm_person_account_unix_cred_put("testaccount1", TESTACCOUNT1_PASSWORD_B)
+        .await
+        .unwrap();
+    set_network(&network, Network::Up).await;
+    start().await;
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(false)
+    );
+}
+
+/// When a host boots, its first lookups can be made before the network is up.
+#[tokio::test]
+async fn test_sign_in_soon_after_the_start_checks_again() {
+    let (cachelayer, adminclient, network) = setup_cached_password().await;
+
+    adminclient
+        .idm_person_account_unix_cred_put("testaccount1", TESTACCOUNT1_PASSWORD_B)
+        .await
+        .unwrap();
+    set_network(&network, Network::Closed).await;
+    cachelayer.mark_next_check_now(SystemTime::now()).await;
+    assert!(!cachelayer.test_connection().await);
+
+    set_network(&network, Network::Up).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(false)
+    );
+}

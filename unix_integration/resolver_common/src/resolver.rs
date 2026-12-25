@@ -1464,15 +1464,15 @@ impl Resolver {
             // if we attempt to force an online state check.
             let can_proceed_offline = client.unix_user_can_offline_auth(&token).await;
 
-            // We can use is_online here because the earlier get_usertoken call leading up to this
-            // will have taken the provider online if possible. This way if we are already in an
-            // offline state, we don't needlessly delay the authentication operation.
-            // In addition as we now have background prefetching of accounts, this will also
-            // be checking frequently enough if we are online and will assist us to be online as
-            // much as possible.
+            // The earlier get_usertoken call has not asked the server if the token in the cache is
+            // still valid, for example after a restart. So check here if we are online, but only when
+            // the next check is due. If we already know that we are offline, we don't needlessly
+            // delay the authentication operation.
             let online_at_init = if can_proceed_offline {
                 // This is only for accounts we have previously resolved and authenticated.
-                client.is_online().await
+                client
+                    .check_online_for_sign_in(hsm_lock.deref_mut(), now)
+                    .await
             } else {
                 // We know who the user is, but don't have cached credentials, so we need to try and
                 // force online if possible.
