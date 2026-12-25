@@ -105,7 +105,7 @@ impl QueryServerWriteTransaction<'_> {
     /// Other memberships only give access, so they are logged and not restored.
     fn consumer_keep_protected(
         &mut self,
-        before: Protected,
+        before: &Protected,
         pre_cand: &[Arc<EntrySealedCommitted>],
     ) -> Result<(), OperationError> {
         #[cfg(test)]
@@ -573,7 +573,7 @@ impl QueryServerWriteTransaction<'_> {
             e
         })?;
 
-        self.consumer_keep_protected(protected, &pre_cand)?;
+        self.consumer_keep_protected(&protected, &pre_cand)?;
 
         self.changed_uuid.extend(cand.iter().map(|e| e.get_uuid()));
 
