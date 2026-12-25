@@ -9,7 +9,12 @@
 > [!WARNING]
 >
 > Kubidm has no packages in Linux distributions, Homebrew, FreeBSD ports, crates.io or PyPI yet. Don't install a package
-> named `kubidm` from there: it doesn't come from this project.
+> named `kubidm` from there: it doesn't come from this project. Our packages for Debian and Ubuntu come from
+> [our own repository](packaging/ppa_packages.md).
+
+## Debian and Ubuntu
+
+Install the package `kubidm` from [our repository](packaging/ppa_packages.md).
 
 ## From a release
 
@@ -28,8 +33,8 @@ sudo install -m 755 "${NAME}/kubidm" /usr/local/bin/kubidm
 
 ## Unix clients
 
-To sign in to Linux hosts with Kubidm accounts, use the packages of upstream Kanidm. They work with a Kubidm server, see
-[Packages](packaging/ppa_packages.md).
+To sign in to Debian and Ubuntu hosts with Kubidm accounts, install the package `kubidm-unixd` from
+[our repository](packaging/ppa_packages.md). The packages of upstream Kanidm work with a Kubidm server too.
 
 ## Tools Container
 

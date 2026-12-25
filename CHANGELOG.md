@@ -84,6 +84,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Web interface: "My access", under "My account", shows people which groups they are in, which of these memberships end
   and when, which come through another group, and which of their access requests wait. It shows nothing about others.
   See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
+- Debian and Ubuntu packages for the command line tool and for sign-in to hosts, in a signed apt repository, for amd64
+  and arm64. They replace the packages of upstream Kanidm on a host and keep its configuration. See
+  [Debian and Ubuntu Packages](https://pando85.github.io/kubidm/master/packaging/ppa_packages.html)
 
 ### Removed
 

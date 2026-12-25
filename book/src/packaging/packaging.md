@@ -13,5 +13,4 @@ To ease packaging for your distribution, the `Makefile` has targets for sets of 
 
 ## Community Packages
 
-No distribution packages Kubidm yet. On Debian and Ubuntu, the packages of upstream Kanidm work with a Kubidm server,
-see [Debian and Ubuntu Packages](ppa_packages.md).
+No distribution packages Kubidm yet. For Debian and Ubuntu, we have [our own repository](ppa_packages.md).
