@@ -5,7 +5,11 @@ use serde_json::Value;
 use sparkle_unix_common::unix_proto::{
     DeviceAuthorizationResponse, PamAuthRequest, PamAuthResponse,
 };
-use std::{collections::BTreeMap, fmt, time::SystemTime};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    time::SystemTime,
+};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
@@ -201,8 +205,14 @@ impl Into<PamAuthResponse> for AuthRequest {
 
 pub enum AuthResult {
     Success,
-    SuccessUpdate { new_token: UserToken },
+    SuccessUpdate {
+        new_token: UserToken,
+    },
     Denied,
+    /// Denied, and the cached token must be replaced with this one.
+    DeniedUpdate {
+        new_token: UserToken,
+    },
     Next(AuthRequest),
 }
 
@@ -229,6 +239,10 @@ pub trait IdProvider {
     /// Determine if this provider has a configured extension of a local system group
     /// with remote members.
     fn has_map_group(&self, local: &str) -> Option<&Id>;
+
+    /// The names, SPNs or UUIDs of the remote accounts that may sign in although they have the uid
+    /// of this local account.
+    fn has_shared_uid(&self, local: &str) -> Option<&BTreeSet<String>>;
 
     // This is similar to a "domain join" process. What do we actually need to pass here
     // for this to work for kubidm or himmelblau? Should we make it take a generic?

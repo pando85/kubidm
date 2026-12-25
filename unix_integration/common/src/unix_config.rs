@@ -230,6 +230,15 @@ pub struct GroupMap {
     pub with: String,
 }
 
+/// A Kubidm account that may sign in although its uid belongs to a local account.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SharedUid {
+    /// The name of the local account.
+    pub local: String,
+    /// The name, SPN or UUID of the Kubidm account.
+    pub with: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct KubidmConfigV2 {
     conn_timeout: Option<u64>,
@@ -237,6 +246,8 @@ struct KubidmConfigV2 {
     pam_allowed_login_groups: Option<Vec<String>>,
     #[serde(default)]
     map_group: Vec<GroupMap>,
+    #[serde(default)]
+    allow_shared_uid: Vec<SharedUid>,
     service_account_token_path: Option<PathBuf>,
 }
 
@@ -284,6 +295,7 @@ pub struct KubidmConfig {
     pub request_timeout: u64,
     pub pam_allowed_login_groups: Vec<String>,
     pub map_group: Vec<GroupMap>,
+    pub allow_shared_uid: Vec<SharedUid>,
     pub service_account_token: Option<String>,
 }
 
@@ -326,6 +338,22 @@ impl Default for UnixdConfig {
     }
 }
 
+/// How long the PAM and NSS modules and the tools wait for the resolver, in seconds.
+///
+/// When the server does not answer, the resolver waits for the whole request timeout before it uses
+/// what it has cached. Whoever asked must still be there then.
+fn unix_sock_timeout(conn_timeout: Option<u64>, request_timeout: Option<u64>) -> u64 {
+    const MARGIN: u64 = 2;
+
+    let conn_timeout = conn_timeout.unwrap_or(DEFAULT_CONN_TIMEOUT);
+    let request_timeout = request_timeout.unwrap_or(DEFAULT_CONN_TIMEOUT * 2);
+
+    conn_timeout
+        .saturating_mul(2)
+        .max(request_timeout)
+        .saturating_add(MARGIN)
+}
+
 impl Display for UnixdConfig {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "cache_db_path: {}", self.cache_db_path)?;
@@ -361,6 +389,9 @@ impl Display for UnixdConfig {
                 "kubidm pam_allowed_login_groups: {:#?}",
                 kconfig.pam_allowed_login_groups
             )?;
+            for SharedUid { local, with } in &kconfig.allow_shared_uid {
+                writeln!(f, "kubidm allow_shared_uid: {with} as local {local}")?;
+            }
             writeln!(f, "kubidm conn_timeout: {}", kconfig.conn_timeout)?;
             writeln!(f, "kubidm request_timeout: {}", kconfig.request_timeout)?;
         } else {
@@ -393,7 +424,7 @@ impl UnixdConfig {
             db_path,
             sock_path: DEFAULT_SOCK_PATH.to_string(),
             task_sock_path: DEFAULT_TASK_SOCK_PATH.to_string(),
-            unix_sock_timeout: DEFAULT_CONN_TIMEOUT * 2,
+            unix_sock_timeout: unix_sock_timeout(None, None),
             cache_timeout: DEFAULT_CACHE_TIMEOUT,
             default_shell: DEFAULT_SHELL.to_string(),
             home_prefix: DEFAULT_HOME_PREFIX.into(),
@@ -500,6 +531,7 @@ impl UnixdConfig {
             request_timeout: config.request_timeout.unwrap_or(DEFAULT_CONN_TIMEOUT * 2),
             pam_allowed_login_groups: config.pam_allowed_login_groups.unwrap_or_default(),
             map_group,
+            allow_shared_uid: Vec::new(),
             service_account_token: None,
         });
 
@@ -509,7 +541,7 @@ impl UnixdConfig {
             cache_db_path: config.db_path.unwrap_or(self.cache_db_path),
             sock_path: config.sock_path.unwrap_or(self.sock_path),
             task_sock_path: config.task_sock_path.unwrap_or(self.task_sock_path),
-            unix_sock_timeout: DEFAULT_CONN_TIMEOUT * 2,
+            unix_sock_timeout: unix_sock_timeout(None, None),
             cache_timeout: config.cache_timeout.unwrap_or(self.cache_timeout),
             default_shell: config.default_shell.unwrap_or(self.default_shell),
             home_prefix: config
@@ -625,6 +657,7 @@ impl UnixdConfig {
                 request_timeout: kconfig.request_timeout.unwrap_or(DEFAULT_CONN_TIMEOUT * 2),
                 pam_allowed_login_groups: kconfig.pam_allowed_login_groups.unwrap_or_default(),
                 map_group: kconfig.map_group,
+                allow_shared_uid: kconfig.allow_shared_uid,
                 service_account_token,
             })
         } else {
@@ -640,7 +673,7 @@ impl UnixdConfig {
             db_path: config.db_path.unwrap_or(self.db_path),
             sock_path: config.sock_path.unwrap_or(self.sock_path),
             task_sock_path: config.task_sock_path.unwrap_or(self.task_sock_path),
-            unix_sock_timeout: DEFAULT_CONN_TIMEOUT * 2,
+            unix_sock_timeout: unix_sock_timeout(None, None),
             cache_timeout: config.cache_timeout.unwrap_or(self.cache_timeout),
             default_shell: config.default_shell.unwrap_or(self.default_shell),
             home_prefix: config
@@ -758,7 +791,7 @@ impl PamNssConfig {
     pub fn new() -> Self {
         PamNssConfig {
             sock_path: DEFAULT_SOCK_PATH.to_string(),
-            unix_sock_timeout: DEFAULT_CONN_TIMEOUT * 2,
+            unix_sock_timeout: unix_sock_timeout(None, None),
         }
     }
 
@@ -815,29 +848,24 @@ impl PamNssConfig {
     }
 
     fn apply_from_config_legacy(self, config: ConfigInt) -> Result<Self, UnixIntegrationError> {
-        let unix_sock_timeout = config
-            .conn_timeout
-            .map(|v| v * 2)
-            .unwrap_or(self.unix_sock_timeout);
+        // Now map the values into our config.
+        Ok(PamNssConfig {
+            sock_path: config.sock_path.unwrap_or(self.sock_path),
+            unix_sock_timeout: unix_sock_timeout(config.conn_timeout, config.request_timeout),
+        })
+    }
+
+    fn apply_from_config_v2(self, config: ConfigV2) -> Result<Self, UnixIntegrationError> {
+        let kubidm = config.kubidm.as_ref();
+        let unix_sock_timeout = unix_sock_timeout(
+            kubidm.and_then(|kconfig| kconfig.conn_timeout),
+            kubidm.and_then(|kconfig| kconfig.request_timeout),
+        );
 
         // Now map the values into our config.
         Ok(PamNssConfig {
             sock_path: config.sock_path.unwrap_or(self.sock_path),
             unix_sock_timeout,
-        })
-    }
-
-    fn apply_from_config_v2(self, config: ConfigV2) -> Result<Self, UnixIntegrationError> {
-        let kubidm_conn_timeout = config
-            .kubidm
-            .as_ref()
-            .and_then(|k_config| k_config.conn_timeout)
-            .map(|timeout| timeout * 2);
-
-        // Now map the values into our config.
-        Ok(PamNssConfig {
-            sock_path: config.sock_path.unwrap_or(self.sock_path),
-            unix_sock_timeout: kubidm_conn_timeout.unwrap_or(self.unix_sock_timeout),
         })
     }
 }
@@ -920,12 +948,15 @@ mod tests {
     fn test_v2_provider_section_names() {
         for section in ["kanidm", "kubidm"] {
             let cfg = parse_str(&format!(
-                "version = '2'\n[{section}]\npam_allowed_login_groups = [\"g\"]\n[[{section}.map_group]]\nlocal = \"a\"\nwith = \"b\"\n"
+                "version = '2'\n[{section}]\npam_allowed_login_groups = [\"g\"]\n[[{section}.map_group]]\nlocal = \"a\"\nwith = \"b\"\n[[{section}.allow_shared_uid]]\nlocal = \"c\"\nwith = \"d\"\n"
             ))
             .expect("must parse");
             let kconfig = cfg.kubidm_config.expect("provider enabled");
             assert_eq!(kconfig.pam_allowed_login_groups, vec!["g"]);
             assert_eq!(kconfig.map_group.len(), 1);
+            assert_eq!(kconfig.allow_shared_uid.len(), 1);
+            assert_eq!(kconfig.allow_shared_uid[0].local, "c");
+            assert_eq!(kconfig.allow_shared_uid[0].with, "d");
         }
 
         // Both names at once is ambiguous and must be rejected.
@@ -951,7 +982,24 @@ mod tests {
             .read_options_from_optional_config(&path)
             .expect("must parse");
         assert_eq!(cfg.sock_path, "/run/x/sock");
-        assert_eq!(cfg.unix_sock_timeout, 14);
+        assert_eq!(cfg.unix_sock_timeout, 16);
+    }
+
+    #[test]
+    fn test_unix_sock_timeout_is_longer_than_a_request() {
+        let default_request_timeout = DEFAULT_CONN_TIMEOUT * 2;
+        for (conn, request) in [
+            (None, None),
+            (Some(1), None),
+            (Some(1), Some(30)),
+            (None, Some(1)),
+        ] {
+            assert!(
+                unix_sock_timeout(conn, request) > request.unwrap_or(default_request_timeout),
+                "{conn:?} {request:?}"
+            );
+        }
+        assert!(unix_sock_timeout(Some(u64::MAX), None) > 0);
     }
 
     #[test]

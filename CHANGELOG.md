@@ -51,6 +51,47 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and 60 seconds, because the first start after an upgrade can take several minutes with a very large database, and
   began again if it was stopped. For other setups, see
   [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#2-change-the-image)
+- Unix clients: a Kubidm account can no longer sign in to a host where its UID belongs to an account in `/etc/passwd`.
+  It gets no SSH keys there and `getent passwd` does not show it. The two shared their files and rights, whatever name
+  was used. The UIDs that Kubidm chooses by itself are not affected, only those that were set by hand
+  - **If you use the same UID on both sides on purpose, for example while you move local users to Kubidm, act before the
+    upgrade**, or these people can't sign in with Kubidm. Remove the local account, or list the pair under
+    `[[kubidm.allow_shared_uid]]` in `/etc/kubidm/unixd`. In a configuration with `version = '2'`, older versions ignore
+    that section, so you can add it first. **Without `version = '2'` the section stops `kubidm-unixd` from starting**
+  - **If you sign in to a local account with an SSH key that is only stored in Kubidm, that stops too.** This works
+    today with `%U` in `AuthorizedKeysCommand`, if a Kubidm account has the same UID. Put the key in
+    `~/.ssh/authorized_keys` of the local account before the upgrade, or you can be locked out. With `allow_shared_uid`
+    the key keeps working, but only if the Kubidm account is in one of the `pam_allowed_login_groups`
+  - To find these accounts, compare the UIDs in `/etc/passwd` with those that you have set in Kubidm. On a host,
+    `getent passwd | awk -F: '!name[$1]++ && uid[$3]++'` helps before the upgrade, but it only finds Kubidm accounts
+    that were already looked up there: no output does not prove that there are none. After the upgrade, the log of
+    `kubidm-unixd` has `Refusing the account`. See
+    [Accounts with the UID of a local account](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-with-the-uid-of-a-local-account)
+- Unix clients: the same goes for GIDs. A Kubidm group whose GID belongs to a group in `/etc/group` is no longer a group
+  on that host, and an account whose own GID does can't sign in there. GIDs that Kubidm chooses by itself are not
+  affected
+  - **If members of such a group need the rights of the local one, list the pair under `[[kubidm.map_group]]` before the
+    upgrade.** To find these groups, run `getent group | awk -F: '!name[$1]++ && gid[$3]++'` on the host. It only finds
+    Kubidm groups that were already looked up there. After the upgrade, the log has `Refusing the group`. See
+    [Groups with the GID of a local group](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#groups-with-the-gid-of-a-local-group)
+- Unix clients: **if `uid_attr_map` or `gid_attr_map` is `name` in `/etc/kubidm/unixd`, the names are compared too.**
+  The default `spn` is not affected. An account that the host would show with the name of a local account or group can't
+  sign in there, and a group with the name of a local group is no longer a group on that host. Upper and lower case are
+  the same
+  - **If you use the same names on both sides on purpose, act before the upgrade**, or these people can't sign in, or
+    lose the rights of the group. List the accounts under `[[kubidm.allow_shared_uid]]`, which also allows the same
+    name, and the groups under `[[kubidm.map_group]]`, or change the option to `spn` and adapt your sudo rules
+  - To find them, run these two commands on a host before the upgrade. They only find what was already looked up there.
+    After the upgrade, the log has `Refusing the account` or `Refusing the group`
+
+    ```bash
+    getent passwd | awk -F: '{n=tolower($1)} n in u && u[n]!=$3 {print $1} !(n in u){u[n]=$3}'
+    getent group  | awk -F: '{n=tolower($1)} n in g && g[n]!=$3 {print $1} !(n in g){g[n]=$3}'
+    ```
+
+  - We recommend `spn`. With `name`, a rule for a name that the host does not have, for example in `/etc/sudoers`,
+    applies to whoever has that name in Kubidm, and people can change their own name by default. See
+    [Accounts and groups with the name of a local one](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-and-groups-with-the-name-of-a-local-one)
 
 ### Added
 
@@ -94,6 +135,28 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - The help links in errors of the server, in its API documentation and in the packages now open the published book
 - Migration guide: compare the memberships before and after the migration, and stop all Kanidm nodes first. The
   migration from Kanidm 1.12.4 and 1.11 is now tested with a build that has a stable version
+- `kubidm-unixd` knows the local accounts and groups from its start, and sees changes at once, also when
+  `kubidm-unixd-tasks` is not running. A line in `/etc/passwd`, `/etc/shadow` or `/etc/group` that can't be read, such
+  as `+::::::` for NIS, no longer hides all other local accounts and groups
+- Unix clients: a password sign-in works with the cached credentials when the server is lost during the sign-in. Until
+  now it was denied, and so were the next ones until the cache of the account expired. An answer of the server is still
+  final: a wrong password, an expired account or an error is denied, whatever is cached
+- Unix clients: when the server refuses the password that is cached, for example because it was changed, `kubidm-unixd`
+  forgets it. Before, it still worked as soon as the server could not be reached. The person can sign in offline again
+  after the next successful sign-in with the server. A wrong password does not delete the cached one, but a right one is
+  also forgotten if it is typed while a server with an older version has locked the account after too many wrong ones.
+  That lock can last until midnight UTC. An upgraded server tells the host that it did not check the password, and the
+  host keeps what it has. This means that a password that was changed can still be used offline on a host where nobody
+  has tried it with the server outside of a lock. **Upgrade the servers and the hosts** for this. Kanidm's own packages
+  keep working. An account that the server reports as expired or deleted can't sign in offline afterwards
+- Unix clients: while the server can't be reached, wrong passwords are limited. After three wrong ones for an account,
+  the same source has to wait 3 seconds before the next one, and 10 seconds after ten. Others can still sign in to that
+  account
+- Unix clients: the PAM and NSS modules wait 2 seconds longer for `kubidm-unixd` than it waits for the server, and
+  respect a longer `request_timeout`. They could give up just before the answer from the cache
+- Unix clients: the example for `sshd` in the packages passes `%U` to `AuthorizedKeysCommand`, as the documentation
+  says. It passed `%u`. If you copied it, change it on your hosts: with the name, an account from another source, such
+  as LDAP, can get the SSH keys of the Kubidm account with the same name
 
 ### Removed
 

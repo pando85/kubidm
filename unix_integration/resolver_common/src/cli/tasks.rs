@@ -701,7 +701,7 @@ pub async fn main<F: SparkleFlavour>(_flavour: F) -> ExitCode {
                 Ok(etc_db) => etc_db,
                 Err(err) => {
                     warn!(?err, "unable to process {SYSTEM_PASSWD_PATH} and related files.");
-                    // Return an empty set instead.
+                    // Return an empty set instead. The resolver ignores it.
                     EtcDb::default()
                 }
             };
