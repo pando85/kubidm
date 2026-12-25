@@ -91,6 +91,8 @@ the repository on GitHub protect it, and all of them are needed:
 - Only tags that match `v*` can use the environment, the project owner has to approve each job that does, and
   administrators can't bypass that.
 - A ruleset lets only administrators create, move or delete tags that match `v*`.
+- The token that creates the release tags, `PAT`, is a secret of the environment `release-tag`, which only `master` can
+  use. It is not a secret of the repository, because a workflow on any branch could read it there and create a tag.
 
 The workflows that can push a tag or lead to the key name their actions by commit. `auto-tag.yml` holds a token that can
 push tags, so it runs no action of a third party.

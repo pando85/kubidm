@@ -28,9 +28,11 @@ jobs:
   tag:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/master'
+    # The PAT can push a tag, and a tag can reach the signing key of the packages. So it is a secret
+    # of this environment, which only master can use: a workflow on another branch can't read it.
+    # Only the step that pushes gets it, and no action of a third party runs here.
+    environment: release-tag
     steps:
-      # The PAT can push a tag, and a tag can reach the signing key of the packages. So it is only
-      # given to the step that pushes, and no action of a third party runs here.
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
