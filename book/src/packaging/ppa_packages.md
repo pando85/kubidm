@@ -31,13 +31,10 @@ from [container images](../installing_the_server.md).
 
    For release candidates, use `kubidm-testing.sources` in the last address, and keep the name of the local file.
 
-2. Check that the key is
-   [the one in the source repository](https://github.com/pando85/kubidm/blob/master/platform/debian/kubidm-archive-keyring.asc).
-   This prints nothing when they are the same:
+2. Check the key. The fingerprint must be `E3EB 114F 6588 2DE8 5E6B B223 3293 8220 CE94 1C30`:
 
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/pando85/kubidm/master/platform/debian/kubidm-archive-keyring.asc |
-     diff - /etc/apt/keyrings/kubidm.asc
+   gpg --show-keys --with-fingerprint /etc/apt/keyrings/kubidm.asc
    ```
 
 3. Install what you need:
