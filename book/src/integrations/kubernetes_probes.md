@@ -207,9 +207,13 @@ run of failures ends when no new failure happens for the stale window, and a lat
   `catching_up`, or `healthy` for an operator requested refresh of a synced node).
 - **Connection failure or failed exchange** (timeout, protocol or decode error, the supplier closed the connection): the
   peer keeps its last successful sync time and goes stale once the stale window passes, making the node `degraded`.
+- **Supplier refuses to send its changes**, because this node or the supplier missed changes for too long: this is not a
+  successful sync, so the supplier goes stale and the node `degraded`, but it is ready, also if it was `catching_up`. It
+  can't tell which of the two is out of date, and it is never refreshed automatically because of this. See
+  [A node was away for more than 7 days](../runbooks/replication.md#a-node-was-away-for-more-than-7-days).
 - **Local apply failure** (this node could not read its replication state, or could not apply or commit what the
-  supplier sent): the node becomes `failed` if such failures keep happening for the failed window. A successful sync
-  with any supplier, or the stale window passing without a new failure, ends the run.
+  supplier sent): the node becomes `failed` if such failures of one supplier keep happening for the failed window. A
+  successful sync with any supplier, or the stale window passing without a new failure, ends the run.
 
 `failed` deliberately only covers ongoing failures to apply changes locally. Suppliers that are unreachable, however
 long, only make the node `degraded`, even after an earlier apply failure: in a partition, or in a two node topology that
@@ -253,8 +257,12 @@ The database shows that a node has synced before when either:
   creation records are never trimmed, so this survives restarts, changelog trimming and backups. A server outside the
   supplier's domain can only sync through a refresh, so for a fresh replica this is the complete answer; or
 - its replication update vector (RUV) records changes that originated on another server, i.e. it applied an incremental.
-  This covers a domain creator configured with `automatic_refresh` towards a peer, until every peer has been gone longer
-  than the changelog (7 days).
+  It is lost when every peer has been gone for longer than the changelog (7 days).
+
+**Don't set `automatic_refresh` on the node that created the domain**, as the [deployment guide](../repl/deployment.md)
+says. A peer could then replace its content. Also, if it restarts after every peer has been gone for more than 7 days,
+it can't be told from a fresh replica: it is `catching_up` (not ready) until a peer answers. The node still starts with
+this setting, and logs a warning.
 
 If the database can not be read at startup, a node with an `automatic_refresh` supplier is treated as never synced and
 stays not ready until its first successful sync; an error is logged. The domain mismatch guard treats it the other way

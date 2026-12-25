@@ -290,16 +290,10 @@ fn replication_line(status: &ServerReplicationStatus) -> Line {
                 "Wait until it ends. Until then, this server may be out of service.",
             ),
         ),
-        ServerReplicationState::Failed => Line::todo(
-            TITLE,
-            "Changes can't be applied",
-            Todo::new(
-                Level::Bad,
-                Guide::Replication,
-                "This server gets changes from its partners and can't apply them",
-                "What was changed elsewhere is missing here, also access that was taken away. The log of the server says why. The guide tells how to replace the content of this server with that of a partner.",
-            ),
-        ),
+        // The partner says what to do.
+        ServerReplicationState::Failed => {
+            Line::new(TITLE, Level::Bad.class(), "Changes can't be applied")
+        }
         ServerReplicationState::Unknown => Line::todo(
             TITLE,
             "Not known",
@@ -343,12 +337,20 @@ fn partner_line(partner: &ReplicationPartnerStatus, now: OffsetDateTime) -> Line
             )
             .command("kubidmd show-replication-certificate-metadata"),
         ),
+        ReplicationPartnerState::NotApplied => Line::todo(
+            &title,
+            "Its changes can't be applied",
+            bad(
+                "sends changes that this server can't apply",
+                "What was changed there is missing here, also access that was taken away. The log of this server says why. Before you replace the content of one of the two servers, find out which of them has the right content.",
+            ),
+        ),
         ReplicationPartnerState::Behind => Line::todo(
             &title,
             "Doesn't hand over its changes",
             bad(
                 "doesn't hand over its changes",
-                "One of the two servers was away for too long, or was restored from a backup. Compare the logs of both, and find out which of them has the right content before you replace anything.",
+                "One of the two servers is outdated: it was off or cut off for more than 7 days, or was restored from an old backup. First find out which one: look when each of them was off or cut off, and which one lacks a recent change, such as a person who was added or deleted. Then refresh the outdated one from the other. This deletes everything on the server that is refreshed, and the wrong way round it brings deleted accounts back.",
             ),
         ),
         ReplicationPartnerState::RefreshRequired => Line::todo(
@@ -453,7 +455,8 @@ fn backup_line(place: &BackupDestinationStatus, now: OffsetDateTime) -> Line {
         line.detail(last_good(place.last_success, now))
     };
     match place.last_failure {
-        Some(time) if place.state == BackupState::Failed => {
+        // While the time of the last good one can't be trusted, a failure may be newer.
+        Some(time) if matches!(place.state, BackupState::Failed | BackupState::Unknown) => {
             line.detail(format!("Failed {}", ago(time, now)))
         }
         _ => line,

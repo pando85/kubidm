@@ -80,6 +80,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 **Behaviour changes operators must know:**
 
+- Monitoring: a server that gets no changes from a partner because the partner refuses to send them is now `degraded` in
+  `/readyz` and `/metrics`, after a minute. Until now it looked `healthy`, although it misses changes, also access that
+  was taken away. This happens after one of the two was away for more than 7 days, and nothing repairs it by itself.
+  `/readyz` still answers 200, and `message` says
+  `Degraded: N peer(s) refuse to send their changes; operator action required`. `peers.stale` and
+  `kubidm_replication_peers_stale` count the partner too. The log no longer says to refresh the partner, which can be
+  the wrong one. **An alert on `degraded` can fire after the upgrade for a problem that was there before.** See
+  [A node was away for more than 7 days](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-node-was-away-for-more-than-7-days)
 - **A migration file that names an existing entry that files can't change now fails as a whole**, with an error that
   names the entry. Until now such an entry could be skipped without a message, while the rest of the file was applied.
   Examples are `idm_admins` and `idm_all_persons`, like all built-in groups and accounts, the domain name, and people
@@ -157,6 +165,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Added
 
+- Replication: the state of each partner is kept on its own. **Admin > This server** says which partner sends changes
+  that the server can't apply, and which one refuses to send them
 - Web interface: **Admin > This server** shows `domain_admins` what is wrong with a server and what to do about it, with
   the state of its maintenance, replication, backups, audit events and SCIM targets. It says what the server can't know.
   It changes nothing, and is about the one server that answers. See
@@ -194,6 +204,7 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- Replication: a new server no longer reports itself ready after a refresh that was given up before it was applied
 - OAuth2: the public key of a client that uses `RS256` had zero bytes in front of its exponent, which the standard for
   such keys forbids. Applications with a strict check refused it: for example, the cryptography interface of Chromium
   reports `The JWK "e" member contained a leading zero`. Existing keys, also from Kanidm, are now published correctly.

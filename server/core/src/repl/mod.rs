@@ -300,6 +300,21 @@ pub(crate) async fn replication_startup(
 ) -> ReplicationStartup {
     let (supplier_peers, automatic_refresh) = supplier_peers(repl_config);
 
+    if automatic_refresh
+        && idms
+            .replication_created_domain()
+            .await
+            .is_ok_and(|created| created)
+    {
+        // Only a warning: a server that runs with this must still start.
+        warn!(
+            "This node created the domain, and a supplier is configured with \
+             automatic_refresh. The supplier can then replace the content of this node. Remove \
+             automatic_refresh from the configuration of this node, and set it only on the \
+             nodes that got their content from it."
+        );
+    }
+
     let (has_synced, sync_evidence) = if automatic_refresh {
         startup_sync_state(idms.replication_has_synced().await)
     } else {
@@ -511,6 +526,7 @@ async fn repl_run_consumer_refresh(
         idms,
         consumer_conn_settings,
         tracker,
+        peer_url,
     )
     .await;
 
@@ -518,7 +534,9 @@ async fn repl_run_consumer_refresh(
     repl_consumer_disconnect_supplier(supplier_conn, consumer_conn_settings).await;
 
     match &result {
-        Ok(_) => tracker.notify_replication_refresh_success(peer_url, now_secs()),
+        Ok(Some(_)) => tracker.notify_replication_refresh_success(peer_url, now_secs()),
+        // Kubidm: nothing was applied, so this must not make an empty node ready.
+        Ok(None) => tracker.notify_replication_refresh_abandoned(),
         Err(_) => tracker.notify_replication_refresh_failed(now_secs()),
     }
 
@@ -532,6 +550,7 @@ async fn repl_run_consumer_refresh_inner(
     idms: &IdmServer,
     consumer_conn_settings: &ConsumerConnSettings,
     tracker: &ReplicationStateTracker,
+    peer_url: &str,
 ) -> Result<Option<SocketAddr>, ()> {
     // If we fail at any point, just RETURN because this leaves the next task to attempt, or
     // the channel drops and that tells the caller this failed.
@@ -620,7 +639,7 @@ async fn repl_run_consumer_refresh_inner(
             })
             .map_err(|err| {
                 error!(?err, "Consumer was not able to apply refresh.");
-                tracker.notify_replication_apply_failure(now_secs());
+                tracker.notify_replication_apply_failure(peer_url, now_secs());
             })?;
     }
 
@@ -720,7 +739,7 @@ async fn repl_run_consumer_inner(
                     ?err,
                     "consumer ruv range could not be accessed, unable to continue."
                 );
-                tracker.notify_replication_apply_failure(now_secs());
+                tracker.notify_replication_apply_failure(peer_url, now_secs());
                 return None;
             }
         }
@@ -800,7 +819,6 @@ async fn repl_run_consumer_inner(
     }
 
     // Kubidm: such a supplier has changes that this node doesn't get, or the other way round.
-    // It counts as a success below.
     let is_unwilling = matches!(changes, ReplIncrementalContext::UnwillingToSupply);
 
     // Now apply the changes if possible
@@ -821,7 +839,7 @@ async fn repl_run_consumer_inner(
             Ok(state) => state,
             Err(err) => {
                 error!(?err, "Consumer was not able to apply changes.");
-                tracker.notify_replication_apply_failure(now_secs());
+                tracker.notify_replication_apply_failure(peer_url, now_secs());
                 return None;
             }
         }
@@ -829,10 +847,22 @@ async fn repl_run_consumer_inner(
 
     match consumer_state {
         ConsumerState::Ok => {
-            info!("Incremental Replication Success");
-            tracker.notify_replication_incremental_success(peer_url, now_secs());
-            if !is_unwilling {
-                tracker.notify_replication_caught_up(peer_url, now_secs());
+            if is_unwilling {
+                error!(
+                    "Supplier {peer_url} refuses to send its changes to this node, and nothing \
+                     repairs this by itself. One of the two is outdated: it was off or cut off \
+                     for more than 7 days, or restored from an old backup. A refresh deletes \
+                     everything on the node that is refreshed. So first find out which of the \
+                     two is outdated: look when each was off or cut off, and which one lacks a \
+                     recent change, such as a person who was added or deleted. A node that all of several suppliers \
+                     refuse is probably the outdated one. Then refresh the outdated node from \
+                     the other. The other way round brings deleted accounts back and loses the \
+                     newer changes."
+                );
+                tracker.notify_replication_refused(peer_url, now_secs());
+            } else {
+                info!("Incremental Replication Success");
+                tracker.notify_replication_incremental_success(peer_url, now_secs());
             }
             // return to bypass the failure message.
             Some(socket_addr)
