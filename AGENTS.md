@@ -267,8 +267,8 @@ other event from `kanidm-image-swap.yml`. Their jobs there must exclude `push` o
 counts as passed (`scripts/test-container-builds.py` checks it). Nothing is published except on a push.
 
 `scripts/test-kanidm-two-nodes.sh` runs in the image swap job. It migrates two replicating servers of the latest Kanidm
-release as the [migration guide](book/src/migrating-from-kanidm.md#replicated-deployments) says, with changes between the
-two, and compares every entry, login, token and right before and after. It also covers a Kanidm server that goes on
+release as the [migration guide](book/src/migrating-from-kanidm.md#replicated-deployments) says, with changes between
+the two, and compares every entry, login, token and right before and after. It also covers a Kanidm server that goes on
 running next to a migrated one. When Kanidm releases a version, change `OLD_VERSION` there together with the versions in
 `test-kanidm-image-swap.sh`.
 
