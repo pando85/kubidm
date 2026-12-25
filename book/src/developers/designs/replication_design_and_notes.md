@@ -458,6 +458,37 @@ of sessions can still show it as active.
 Revoking it during the pull instead would be a new change on every server that merges, and it would not cover databases
 that already have such sessions. The tests are in `server/lib/src/repl/tests/credential_sessions.rs`.
 
+An OAuth2 session names its parent, and lasts only as long as that parent. `oauth2_parent_session` in
+`server/lib/src/idm/server.rs` looks for it in three places:
+
+| Parent                 | Where it is                                    | Ends when                                                       |
+| ---------------------- | ---------------------------------------------- | --------------------------------------------------------------- |
+| Session                | On the account                                 | It is revoked, or its credential is gone                        |
+| API token              | On the service account                         | It is deleted or expires                                        |
+| TLS client certificate | An entry of its own that refers to the account | It is deleted, expires, or no longer refers to the same account |
+
+If a service account exchanges its API token, only the OAuth2 session on the account names the token as its parent. The
+issued tokens don't. So a refresh can tell the exchange from a sign-in, and sign-in policies don't apply to it.
+
+A session without a parent is one of a client that signed in with client credentials, and is on the entry of that
+client. Older versions also stored one for an exchange. It can't be checked, so it gets no new tokens, and ends at the
+next change of the account.
+
+The session consistency plugin uses the same rules, so it does not revoke an OAuth2 session whose parent is an API token
+or a certificate.
+
+A parent that is not found may not have replicated yet, so it is accepted in the grace window of 5 minutes:
+
+- For an access token the window starts when the token was issued. So after an API token is deleted, an access token
+  that the client already has can work for up to 5 minutes from its issue. A deleted certificate is found in the recycle
+  bin, or as a tombstone, so it takes effect at once.
+- For new tokens, from a code or a refresh token, the window starts at the sign-in. Each refresh has a new issue time,
+  so with that one a client that refreshes often would never leave the window. An API token has no window here: a
+  deleted one leaves no trace. If a new API token is used on a server that it has not replicated to, the client can be
+  refused and has to try again.
+
+The tests are in `server/lib/src/idm/oauth2_parent_tests.rs`.
+
 ### Migrations and Change Identifiers
 
 > **Invariant:** a migration only gives a new change ID to an attribute whose value it really changes.

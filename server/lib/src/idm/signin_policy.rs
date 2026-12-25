@@ -1446,7 +1446,7 @@ mod id_token_tests;
 pub(crate) mod token_tests;
 
 #[cfg(test)]
-mod idm_tests {
+pub(crate) mod idm_tests {
     use std::time::Duration;
 
     use kubidm_lib_crypto::CryptoPolicy;
@@ -1513,7 +1513,7 @@ mod idm_tests {
 
     /// A testperson1 session signed in with `auth_type` at `issued_at`, seen from `source`.
     /// Its scope is that of a usual sign-in: a read-write session ends after an hour.
-    pub(super) async fn session(
+    pub(crate) async fn session(
         idms: &IdmServer,
         ct: Duration,
         issued_at: Duration,

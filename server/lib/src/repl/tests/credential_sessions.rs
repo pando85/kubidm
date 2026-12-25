@@ -158,6 +158,8 @@ async fn password_replaced(a: &QueryServer, b: &QueryServer, first: FirstPull) {
     assert!(server_b.introspect_active(&old_client, at(13)).await);
     assert!(server_b.userinfo_ok(&old_client, at(13)).await);
 
+    let unused_code = authorise_code(&server_b.idms, &ident, at(13)).await;
+
     let modify = set_password(NEW_PASSWORD, at(20));
     repl_modify(a, at(20), UUID_TESTPERSON_1, modify).await;
     repl_settle_pair(a, b, first, at(30)).await;
@@ -170,6 +172,18 @@ async fn password_replaced(a: &QueryServer, b: &QueryServer, first: FirstPull) {
         .expect("no sessions")
         .values()
         .all(|session| !matches!(session.state, SessionState::RevokedAt(_))));
+
+    // A client that only reads the ID token must not sign the person in either.
+    for (name, server) in [("A", &server_a), ("B", &server_b)] {
+        assert_eq!(
+            client
+                .exchange(&server.idms, &unused_code, at(31))
+                .await
+                .err(),
+            Some(Oauth2Error::InvalidGrant),
+            "{name} exchanges the code of the session"
+        );
+    }
 
     // In the grace window and after it. The access token is valid for 15 minutes.
     let after_grace = at(12) + AUTH_TOKEN_GRACE_WINDOW + Duration::from_secs(1);
@@ -321,4 +335,37 @@ async fn test_repl_passkey_removed_vs_sign_in_b_first(a: &QueryServer, b: &Query
 #[qs_pair_test]
 async fn test_repl_passkey_removed_vs_sign_in_a_first(a: &QueryServer, b: &QueryServer) {
     passkey_removed(a, b, FirstPull::AFromB).await
+}
+
+/// The password is replaced on A, which knows the session. Before B learns of it, a client gets
+/// tokens there. A does not know that OAuth2 session, but it knows that its parent has ended.
+#[qs_pair_test]
+async fn test_repl_oauth2_session_unknown_parent_ended(a: &QueryServer, b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let at = |secs: u64| ct + Duration::from_secs(secs);
+
+    let mut server_b = Server::start(b, ct).await;
+    let client = TestClient::new(&server_b.idms, CONFIDENTIAL).await;
+    repl_modify(b, ct, UUID_TESTPERSON_1, set_password(OLD_PASSWORD, ct)).await;
+    let session = server_b.sign_in(OLD_PASSWORD, at(1)).await;
+    let mut from_txn = b.read().await.unwrap();
+    let mut to_txn = a.write(at(2)).await.unwrap();
+    repl_initialise(&mut from_txn, &mut to_txn).expect("Failed to refresh");
+    to_txn.commit().expect("Failed to commit");
+    drop(from_txn);
+    let server_a = Server::start(a, at(3)).await;
+
+    let ident = server_b.identity(&session, at(10)).await.expect("session");
+    let code = authorise_code(&server_b.idms, &ident, at(10)).await;
+    let tokens = client
+        .exchange(&server_b.idms, &code, at(11))
+        .await
+        .expect("exchange");
+    // Not known yet, so the grace window applies.
+    assert!(server_a.introspect_active(&tokens, at(12)).await);
+
+    let modify = set_password(NEW_PASSWORD, at(20));
+    repl_modify(a, at(20), UUID_TESTPERSON_1, modify).await;
+    assert!(!server_a.introspect_active(&tokens, at(21)).await);
+    assert!(!server_a.userinfo_ok(&tokens, at(21)).await);
 }

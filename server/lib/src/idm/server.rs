@@ -32,7 +32,9 @@ use crate::{
         scim::SyncAccount,
         serviceaccount::ServiceAccount,
     },
-    plugins::session::session_credential_exists,
+    plugins::session::{
+        is_valid_api_token, is_valid_client_certificate, session_credential_exists,
+    },
     prelude::*,
     server::{keys::KeyProvidersTransaction, DomainInfo},
     utils::{password_from_random, readable_password_from_random, uuid_from_duration, Sid},
@@ -67,6 +69,16 @@ use zxcvbn::{zxcvbn, Score};
 
 #[cfg(test)]
 use crate::idm::event::PasswordChangeEvent;
+
+/// Kubidm: see [`IdmServerTransaction::oauth2_parent_session`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParentSession {
+    Valid,
+    Ended,
+    /// It did not replicate to this server yet, or it is an API token that was deleted, which leaves
+    /// no trace.
+    Unknown,
+}
 
 pub(crate) type AuthSessionMutex = Arc<Mutex<AuthSession>>;
 pub(crate) type CredSoftLockMutex = Arc<Mutex<CredSoftLock>>;
@@ -746,6 +758,68 @@ pub trait IdmServerTransaction<'a> {
         Err(OperationError::NotAuthenticated)
     }
 
+    /// Kubidm: the state of the session that an OAuth2 session was started from. It is a session or
+    /// an API token of the account, or stands for a client certificate.
+    fn oauth2_parent_session(
+        &mut self,
+        account: &EntrySealedCommitted,
+        parent_session_id: Uuid,
+        ct: Duration,
+    ) -> Result<ParentSession, OperationError> {
+        if let Some(session) = account
+            .get_ava_as_session_map(Attribute::UserAuthTokenSession)
+            .and_then(|sessions| sessions.get(&parent_session_id))
+        {
+            return Ok(if matches!(session.state, SessionState::RevokedAt(_)) {
+                security_info!("The parent session is revoked.");
+                ParentSession::Ended
+            } else if !session_credential_exists(account, session) {
+                // The credential can be gone while the session is not revoked yet, see
+                // session_credential_exists.
+                security_info!("The credential that issued the parent session no longer exists.");
+                ParentSession::Ended
+            } else {
+                ParentSession::Valid
+            });
+        }
+
+        if account
+            .get_ava_as_apitoken_map(Attribute::ApiTokenSession)
+            .is_some_and(|tokens| tokens.contains_key(&parent_session_id))
+        {
+            return Ok(if is_valid_api_token(account, parent_session_id, ct) {
+                ParentSession::Valid
+            } else {
+                security_info!("The API token of the parent session has expired.");
+                ParentSession::Ended
+            });
+        }
+
+        match self.get_qs_txn().internal_search_uuid(parent_session_id) {
+            Ok(entry) if is_valid_client_certificate(&entry, account.get_uuid(), ct) => {
+                Ok(ParentSession::Valid)
+            }
+            Ok(_) => {
+                security_info!("The client certificate of the parent session is not valid.");
+                Ok(ParentSession::Ended)
+            }
+            Err(OperationError::NoMatchingEntries) => {
+                // A deleted certificate stays in the recycle bin, and then as a tombstone.
+                let deleted = self.get_qs_txn().internal_exists(&filter_all!(f_eq(
+                    Attribute::Uuid,
+                    PartialValue::Uuid(parent_session_id)
+                )))?;
+                if deleted {
+                    security_info!("The client certificate of the parent session is deleted.");
+                    Ok(ParentSession::Ended)
+                } else {
+                    Ok(ParentSession::Unknown)
+                }
+            }
+            Err(err) => Err(err),
+        }
+    }
+
     fn check_oauth2_account_uuid_valid(
         &mut self,
         uuid: Uuid,
@@ -784,6 +858,17 @@ pub trait IdmServerTransaction<'a> {
             .get_ava_as_oauth2session_map(Attribute::OAuth2Session)
             .and_then(|sessions| sessions.get(&session_id));
 
+        // Kubidm: the parent comes first. It can have ended before this server knows the oauth2
+        // session. If a service account exchanged an API token, only the oauth2 session names it.
+        let parent_session = parent_session_id
+            .or_else(|| oauth2_session.and_then(|session| session.parent))
+            .map(|parent_session_id| self.oauth2_parent_session(&entry, parent_session_id, ct))
+            .transpose()?;
+
+        if parent_session == Some(ParentSession::Ended) {
+            return Ok(None);
+        }
+
         if let Some(oauth2_session) = oauth2_session {
             // We have the oauth2 session, lets check it.
             let oauth2_session_valid = !matches!(oauth2_session.state, SessionState::RevokedAt(_));
@@ -794,48 +879,19 @@ pub trait IdmServerTransaction<'a> {
             }
 
             // Do we have a parent session? If yes, we need to enforce it's presence.
-            if let Some(parent_session_id) = parent_session_id {
-                let uat_session = entry
-                    .get_ava_as_session_map(Attribute::UserAuthTokenSession)
-                    .and_then(|sessions| sessions.get(&parent_session_id));
-
-                if let Some(uat_session) = uat_session {
-                    let parent_session_valid =
-                        !matches!(uat_session.state, SessionState::RevokedAt(_));
-                    // Kubidm: the credential can be gone while the session is not revoked yet, see
-                    // session_credential_exists.
-                    if parent_session_valid && !session_credential_exists(&entry, uat_session) {
-                        security_info!(
-                            "The credential that issued the parent session no longer exists."
-                        );
-                        return Ok(None);
-                    } else if parent_session_valid {
-                        security_info!(
-                            "A valid parent and oauth2 session value exists for this token"
-                        );
-                    } else {
-                        security_info!(
-                            "The parent oauth2 session associated to this token is revoked."
-                        );
-                        return Ok(None);
-                    }
-                } else {
-                    let api_session = entry
-                        .get_ava_as_apitoken_map(Attribute::ApiTokenSession)
-                        .and_then(|sessions| sessions.get(&parent_session_id));
-                    if api_session.is_some() {
-                        security_info!("A valid api token session value exists for this token");
-                    } else if grace_valid {
-                        security_info!(
-                            "The token grace window is in effect. Assuming parent session valid."
-                        );
-                    } else {
-                        security_info!("The token grace window has passed and no entry parent sessions exist. Assuming invalid.");
-                        return Ok(None);
-                    }
-                }
-            }
             // If we don't have a parent session id, we are good to proceed.
+            if parent_session == Some(ParentSession::Unknown) {
+                if grace_valid {
+                    security_info!(
+                        "The token grace window is in effect. Assuming parent session valid."
+                    );
+                } else {
+                    security_info!("The token grace window has passed and no entry parent sessions exist. Assuming invalid.");
+                    return Ok(None);
+                }
+            } else {
+                security_info!("A valid parent and oauth2 session value exists for this token");
+            }
         } else if grace_valid {
             security_info!("The token grace window is in effect. Assuming valid.");
         } else {

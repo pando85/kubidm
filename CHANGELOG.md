@@ -20,6 +20,21 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   are refused after the upgrade, without further steps
 - OAuth2: token introspection of an encrypted access token now also checks the session it was started from, as userinfo
   and refresh already did
+- OAuth2: a code is no longer exchanged for tokens, the ID token included, once the session it was issued for has ended.
+  A session that is known to have ended is also refused at once if the server does not know the OAuth2 session yet
+- OAuth2: a sign-in with a TLS client certificate or an API token now ends when the certificate or the token expires or
+  is deleted, also if the client refreshes its tokens often
+- OAuth2: the session of a service account that exchanged its API token now also ends when that API token is deleted or
+  expires. **After the upgrade, a refresh token from an exchange before it is refused once with `invalid_grant`.** The
+  service has to exchange its API token again. Until every server is upgraded, this can happen more than once
+
+### Fixed
+
+- OAuth2: a sign-in to a client that was started with a TLS client certificate now lasts as long as any other, while the
+  certificate exists and is valid. Until now userinfo and refresh refused it after 5 minutes. A sign-in that a service
+  account started with an API token no longer ends when the account is changed
+- OAuth2: the session of a service account that exchanged its API token, and of a client that signed in with client
+  credentials, no longer ends early when the account or the client is changed
 
 ## [v1.13.0-rc.4] - 2026-12-25
 
