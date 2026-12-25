@@ -281,10 +281,11 @@ with each other.
 
 > [!WARNING]
 >
-> Don't change anything until **all** nodes run Kubidm and replicate again. The migration of each node writes to
-> built-in groups, and the newest member list of a group replaces the others. So a node that is migrated later can undo
-> what you changed on the first one. The upgrade from Kanidm 1.12 changes the members of `idm_high_privilege`, the group
-> that protects administrators.
+> Stop **all** nodes before you start the first one with Kubidm, and don't change anything until all of them run Kubidm
+> and replicate again. Kanidm and Kubidm nodes refuse each other's changes. Changes made on both sides meanwhile are
+> merged once the last node is migrated, but if both sides changed the same list, only the later one stays: an API token
+> that was revoked on one side can work again. The migration itself also changes the members of `idm_high_privilege`,
+> the group that protects administrators, so a node that is migrated later can undo a change to that group.
 
 1. Stop writes, record the memberships on every node (step [1](#1-back-up)) and compare the files. If they differ, the
    nodes have not caught up: wait for replication, or fix it, before you go on. Then stop **all** nodes.
