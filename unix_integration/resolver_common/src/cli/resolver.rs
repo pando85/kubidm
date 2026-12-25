@@ -28,7 +28,9 @@ use sparkle_unix_common::{
     legacy,
     unix_config::{HsmType, UnixdConfig},
     unix_passwd::EtcDb,
-    unix_proto::{ClientRequest, ClientResponse, TaskRequest, TaskRequestFrame, TaskResponse},
+    unix_proto::{
+        ClientRequest, ClientResponse, PamServiceInfo, TaskRequest, TaskRequestFrame, TaskResponse,
+    },
 };
 use std::{
     collections::BTreeMap,
@@ -263,6 +265,16 @@ async fn handle_client(
 
 
                     let current_time = OffsetDateTime::now_utc();
+
+                    // Only believe root about where the person signs in.
+                    let info = match ucred.uid() {
+                        0 => info,
+                        uid => PamServiceInfo {
+                            service: format!("uid {uid}"),
+                            tty: None,
+                            rhost: None,
+                        },
+                    };
 
                     match cachelayer
                         .pam_account_authenticate_init(

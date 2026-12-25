@@ -23,7 +23,7 @@ use sparkle_unix_common::{
     },
     unix_config::{GroupMap, KubidmConfig},
     unix_passwd::{CryptPw, EtcGroup, EtcShadow, EtcUser},
-    unix_proto::PamServiceInfo,
+    unix_proto::{PamAuthRequest, PamAuthResponse, PamServiceInfo},
 };
 use std::{
     future::Future,
@@ -35,7 +35,7 @@ use time::OffsetDateTime;
 use tokio::{
     io::{copy_bidirectional, AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{mpsc, watch},
+    sync::{broadcast, mpsc, watch},
     task,
 };
 use tracing::debug;
@@ -849,13 +849,11 @@ async fn test_cache_account_expiry() {
     // go offline
     cachelayer.mark_offline().await;
 
-    // Now, check again. Since this uses the cached pw and we are offline, this
-    // will now succeed.
+    // Now, check again. The server has refused the cached pw, so this is no longer possible.
     let a4 = cachelayer
         .pam_account_authenticate("testaccount1", current_time, TESTACCOUNT1_PASSWORD_A)
-        .await
-        .expect("failed to authenticate");
-    assert_eq!(a4, Some(true));
+        .await;
+    assert!(!matches!(a4, Ok(Some(true))));
 
     // ssh keys should be empty
     let sk = cachelayer
@@ -1618,4 +1616,194 @@ async fn test_server_answer_beats_cached_credentials() {
         sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
         Some(false)
     );
+}
+
+/// Sign in with password A once, so that it is cached.
+async fn setup_cached_password() -> (Resolver, KubidmClient, watch::Sender<Network>) {
+    let (cachelayer, _async_refresh_rx, adminclient, network) =
+        setup_test_network(fixture(test_fixture)).await;
+    adminclient
+        .auth_simple_password("admin", ADMIN_TEST_PASSWORD)
+        .await
+        .expect("failed to auth as admin");
+    adminclient
+        .idm_group_add_members("allowed_group", &["testaccount1"])
+        .await
+        .unwrap();
+    is_online(&cachelayer).await;
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(true)
+    );
+    (cachelayer, adminclient, network)
+}
+
+async fn is_allowed(cachelayer: &Resolver) -> Option<bool> {
+    cachelayer
+        .pam_account_allowed("testaccount1", &PamServiceInfo::default())
+        .await
+        .unwrap()
+}
+
+/// What the server has refused is not accepted offline later.
+#[tokio::test]
+async fn test_refused_password_is_forgotten() {
+    for case in ["new password", "no password", "expired", "deleted"] {
+        let (cachelayer, adminclient, network) = setup_cached_password().await;
+        match case {
+            "new password" => {
+                adminclient
+                    .idm_person_account_unix_cred_put("testaccount1", TESTACCOUNT1_PASSWORD_B)
+                    .await
+            }
+            "no password" => {
+                adminclient
+                    .idm_person_account_unix_cred_delete("testaccount1")
+                    .await
+            }
+            "expired" => {
+                adminclient
+                    .idm_person_account_set_attr(
+                        "testaccount1",
+                        ATTR_ACCOUNT_EXPIRE,
+                        &[ACCOUNT_EXPIRE],
+                    )
+                    .await
+            }
+            _ => adminclient.idm_person_account_delete("testaccount1").await,
+        }
+        .unwrap();
+
+        assert_eq!(
+            sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+            Some(false),
+            "{case}"
+        );
+
+        // First the server is lost during the sign-in, then the resolver knows it.
+        set_network(&network, Network::Closed).await;
+        for _ in 0..2 {
+            #[allow(clippy::disallowed_methods)]
+            let current_time = OffsetDateTime::now_utc();
+            let result = cachelayer
+                .pam_account_authenticate("testaccount1", current_time, TESTACCOUNT1_PASSWORD_A)
+                .await;
+            // It is an error if there is no cached password at all.
+            assert!(!matches!(result, Ok(Some(true))), "{case}");
+        }
+
+        if case == "new password" {
+            // The new one works offline once the server has accepted it.
+            // After a wrong password, the server accepts none for a second.
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            set_network(&network, Network::Up).await;
+            is_online(&cachelayer).await;
+            assert_eq!(
+                sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_B).await,
+                Some(true)
+            );
+            set_network(&network, Network::Closed).await;
+            assert_eq!(
+                sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_B).await,
+                Some(true)
+            );
+        }
+    }
+}
+
+/// A wrong password only says something about the person who has typed it.
+#[tokio::test]
+async fn test_wrong_password_keeps_the_cached_one() {
+    let (cachelayer, adminclient, network) = setup_cached_password().await;
+
+    for _ in 0..4 {
+        assert_eq!(
+            sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_INC).await,
+            Some(false)
+        );
+    }
+    set_network(&network, Network::Closed).await;
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(true)
+    );
+    assert_eq!(is_allowed(&cachelayer).await, Some(true));
+
+    // The server also says that the account has expired when the password is wrong. That is enough
+    // to refuse the account, with a password or with an SSH key.
+    set_network(&network, Network::Up).await;
+    is_online(&cachelayer).await;
+    adminclient
+        .idm_person_account_set_attr("testaccount1", ATTR_ACCOUNT_EXPIRE, &[ACCOUNT_EXPIRE])
+        .await
+        .unwrap();
+    assert_eq!(is_allowed(&cachelayer).await, Some(true));
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_INC).await,
+        Some(false)
+    );
+    set_network(&network, Network::Closed).await;
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(false)
+    );
+    assert_eq!(is_allowed(&cachelayer).await, Some(false));
+    assert!(cachelayer
+        .get_sshkeys("testaccount1")
+        .await
+        .unwrap()
+        .is_empty());
+
+    // It is not forgotten, so it works again after the server has said that the account is valid.
+    set_network(&network, Network::Up).await;
+    is_online(&cachelayer).await;
+    adminclient
+        .idm_person_account_purge_attr("testaccount1", ATTR_ACCOUNT_EXPIRE)
+        .await
+        .unwrap();
+    cachelayer.invalidate().await.unwrap();
+    assert_eq!(is_allowed(&cachelayer).await, Some(true));
+    set_network(&network, Network::Closed).await;
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(true)
+    );
+}
+
+/// While offline, wrong passwords slow down the source that they come from, and nobody else.
+#[tokio::test]
+async fn test_offline_guesses_are_limited() {
+    let (cachelayer, _adminclient, network) = setup_cached_password().await;
+    set_network(&network, Network::Closed).await;
+
+    let try_from = async |rhost: &str, password: &str| {
+        #[allow(clippy::disallowed_methods)]
+        let current_time = OffsetDateTime::now_utc();
+        let (_shutdown_tx, shutdown_rx) = broadcast::channel(1);
+        let pam_info = PamServiceInfo {
+            service: "sshd".to_string(),
+            tty: None,
+            rhost: Some(rhost.to_string()),
+        };
+        let (mut session, _) = cachelayer
+            .pam_account_authenticate_init("testaccount1", &pam_info, current_time, shutdown_rx)
+            .await
+            .unwrap();
+        let cred = password.to_string();
+        let response = cachelayer
+            .pam_account_authenticate_step(&mut session, PamAuthRequest::Password { cred })
+            .await
+            .unwrap();
+        matches!(response, PamAuthResponse::Success)
+    };
+
+    for _ in 0..3 {
+        assert!(!try_from("192.0.2.1", TESTACCOUNT1_PASSWORD_INC).await);
+    }
+    // Too soon, even with the right password. Nobody else has to wait.
+    assert!(!try_from("192.0.2.1", TESTACCOUNT1_PASSWORD_A).await);
+    assert!(try_from("192.0.2.2", TESTACCOUNT1_PASSWORD_A).await);
+
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    assert!(try_from("192.0.2.1", TESTACCOUNT1_PASSWORD_A).await);
 }

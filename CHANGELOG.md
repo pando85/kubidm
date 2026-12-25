@@ -104,6 +104,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Unix clients: a password sign-in works with the cached credentials when the server is lost during the sign-in. Until
   now it was denied, and so were the next ones until the cache of the account expired. An answer of the server is still
   final: a wrong password, an expired account or an error is denied, whatever is cached
+- Unix clients: when the server refuses the password that is cached, for example because it was changed, `kubidm-unixd`
+  forgets it. Before, it still worked as soon as the server could not be reached. The person can sign in offline again
+  after the next successful sign-in with the server. A wrong password does not delete the cached one. An account that
+  the server reports as expired or deleted can't sign in offline afterwards
+- Unix clients: while the server can't be reached, wrong passwords are limited. After three wrong ones for an account,
+  the same source has to wait 3 seconds before the next one, and 10 seconds after ten. Others can still sign in to that
+  account
 - Unix clients: the PAM and NSS modules wait 2 seconds longer for `kubidm-unixd` than it waits for the server, and
   respect a longer `request_timeout`. They could give up just before the answer from the cache
 - If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
