@@ -67,9 +67,12 @@ jobs:
             args+=(--base "$BASE_SHA")
           fi
           python3 scripts/check-extension-level.py "${args[@]}"
+      - name: Check that changed built-in access rules are on the repair list
+        run: python3 scripts/check-builtin-acp-list.py
       - name: Test guard failure modes
         run: |
           python3 scripts/test-check-extension-level.py
+          python3 scripts/test-check-builtin-acp-list.py
           python3 scripts/test-check-kanidm-uuids.py
           python3 scripts/test-check-storage-contract.py
           python3 scripts/test-check-storage-backup-identity.py
