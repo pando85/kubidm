@@ -60,14 +60,15 @@ The metric families, all served by `/metrics`:
 | `kubidm_maintenance_state`                                  | `state`                         | [Maintenance](maintenance.md)                             |
 | `kubidm_time_bounded_check_last_success_timestamp_seconds`  |                                 | [Node state metrics](#node-state-metrics)                 |
 | `kubidm_protecting_groups_missing`                          |                                 | [Node state metrics](#node-state-metrics)                 |
+| `kubidm_protecting_groups_restored_total`                   |                                 | [Node state metrics](#node-state-metrics)                 |
 
-The counters restart at 0 with the process: alert on them with `increase()`. The `kubidm_scim_target_*` series only
-exist on the node with `scim_provisioning_node = true`.
+The counters restart at 0 with the process: alert on them with `increase()`, if not said otherwise. The
+`kubidm_scim_target_*` series only exist on the node with `scim_provisioning_node = true`.
 
 ### Node state metrics
 
-Every node reports its own state, so scrape each node, not a load balancer in front of them. All are gauges, and none
-names a peer.
+Every node reports its own state, so scrape each node, not a load balancer in front of them. All are gauges, except
+`kubidm_protecting_groups_restored_total`, and none names a peer.
 
 - `kubidm_replication_state` has one series per `state`: 1 for the current one, 0 for the others. The states are those
   of `replication_state` in `/readyz`: `healthy`, `catching_up`, `degraded`, `refresh_required`, `refreshing` and
@@ -89,10 +90,14 @@ names a peer.
   fires on a serving node.
 - `kubidm_protecting_groups_missing` is how many of the groups `idm_high_privilege`, `idm_all_persons` and
   `idm_all_accounts` are missing. It must be 0: without one of them, people can do more than before. The node checks
-  every minute and restores a group from the recycle bin, so a value that stays needs an operator. The log has an error
-  with the word `SECURITY` that names the group. See
+  every minute and restores a group from the recycle bin, after it has replicated from its suppliers. So a value that
+  stays needs an operator. The log has an error with the word `SECURITY` that names the group. See
   [the groups that protect others](../developers/designs/missing_builtin_entries.md#groups-that-protect-others). The
   metric is left out until the first check succeeded, and a failed check keeps the last value.
+- `kubidm_protecting_groups_restored_total` is a counter: how often this process restored one of these groups. After a
+  restore, `kubidm_protecting_groups_missing` is 0 again, but check the changes that were made while the group was
+  missing. A restore at the start is counted before the first scrape, where `increase()` doesn't see it, so the alert
+  below compares the value itself. It fires until the node restarts.
 
 ## Fix
 
@@ -140,6 +145,8 @@ names a peer.
          - alert: KubidmProtectingGroupMissing
            expr: kubidm_protecting_groups_missing > 0
            for: 5m
+         - alert: KubidmProtectingGroupRestored
+           expr: kubidm_protecting_groups_restored_total > 0
          - alert: KubidmBackupStale
            expr: time() - kubidm_backup_last_success_timestamp_seconds > 26 * 3600
            for: 15m

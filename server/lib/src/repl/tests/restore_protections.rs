@@ -1,7 +1,9 @@
 //! Kubidm: groups that protect others are restored from the recycle bin on replicas. See
 //! `server::builtin_missing`.
 
-use super::{assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_settle};
+use super::{
+    assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_pull, repl_settle,
+};
 use crate::prelude::*;
 use crate::server::builtin_missing::tests::{delete, restore, Deleted};
 
@@ -81,6 +83,35 @@ async fn test_repl_restore_protection_on_both(a: &QueryServer, b: &QueryServer) 
     assert_eq!(restore(b, ct + SECOND * 2, GROUP).await, Ok(true));
     repl_settle(&[a, b], ct + SECOND * 3).await;
     assert_restored(&[a, b]).await;
+}
+
+/// B was off with the group in its recycle bin, while A restored it and got a new member. If B
+/// replicates first, there is nothing left to restore. The other way round, the old member list
+/// of B is the newest one and wins on both, so a server must not do that: see
+/// `ProtectionRestore::NotReplicated`.
+#[qs_pair_test]
+async fn test_repl_restore_protection_after_pull(a: &QueryServer, b: &QueryServer) {
+    let ct = initialise(a, b).await;
+    let ct = delete(a, ct, &[GROUP], Deleted::Recycled).await;
+    repl_settle(&[a, b], ct).await;
+
+    // The tests keep changes for five minutes only.
+    assert_eq!(restore(a, ct + SECOND, GROUP).await, Ok(true));
+    let add = Modify::Present(
+        Attribute::Member,
+        Value::ReferN(UUID_IDM_PEOPLE_SELF_NAME_WRITE),
+    );
+    repl_modify(a, ct + SECOND * 60, GROUP, vec![add]).await;
+
+    let ct = ct + SECOND * 120;
+    repl_pull(a, b, ct).await;
+    assert_eq!(restore(b, ct + SECOND, GROUP).await, Ok(false));
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+    assert_restored(&[a, b]).await;
+    for server in [a, b] {
+        let member = repl_entry(server, UUID_IDM_PEOPLE_SELF_NAME_WRITE).await;
+        assert!(member.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(GROUP)));
+    }
 }
 
 /// One server makes the group a tombstone while the other one restores it: the tombstone
@@ -198,7 +229,7 @@ async fn test_repl_restore_protection_after_unique_conflict(a: &QueryServer, b: 
 /// the other group has let go of it.
 #[qs_pair_test]
 async fn test_repl_restore_protection_can_fail(a: &QueryServer, b: &QueryServer) {
-    const OTHER: Uuid = UUID_IDM_RADIUS_SERVERS;
+    const OTHER: Uuid = UUID_IDM_PEOPLE_SELF_NAME_WRITE;
     let ct = initialise(a, b).await;
     repl_modify(a, ct, GROUP, posix(70_000)).await;
     let ct = delete(a, ct + SECOND, &[GROUP], Deleted::Recycled).await;

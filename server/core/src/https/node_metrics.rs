@@ -17,6 +17,7 @@ use kubidmd_lib::maintenance::{maintenance_state, MaintenanceState};
 use kubidmd_lib::prelude::OperationError;
 use kubidmd_lib::status::{tracker_now, PeerSummary, ReplicationState, ReplicationStateTracker};
 
+use crate::actors::internal::ProtectingGroupsCheck;
 use crate::backup::metrics::timestamp_value;
 
 const REPLICATION_STATE: &str = "kubidm_replication_state";
@@ -27,6 +28,7 @@ const MAINTENANCE_STATE: &str = "kubidm_maintenance_state";
 const TIME_BOUNDED_CHECK_LAST_SUCCESS: &str =
     "kubidm_time_bounded_check_last_success_timestamp_seconds";
 const PROTECTING_GROUPS_MISSING: &str = "kubidm_protecting_groups_missing";
+const PROTECTING_GROUPS_RESTORED: &str = "kubidm_protecting_groups_restored_total";
 
 /// The value of [`NodeMetrics::protecting_groups_missing`] before the first check.
 const NOT_CHECKED: u64 = u64::MAX;
@@ -71,6 +73,8 @@ pub struct NodeMetrics {
     time_bounded_check_last_success_ms: AtomicU64,
     /// How many of the built-in groups that protect others are missing, or [`NOT_CHECKED`].
     protecting_groups_missing: AtomicU64,
+    /// How many of them this process restored.
+    protecting_groups_restored: AtomicU64,
 }
 
 impl NodeMetrics {
@@ -79,6 +83,7 @@ impl NodeMetrics {
             tracker,
             time_bounded_check_last_success_ms: AtomicU64::new(0),
             protecting_groups_missing: AtomicU64::new(NOT_CHECKED),
+            protecting_groups_restored: AtomicU64::new(0),
         }
     }
 
@@ -92,13 +97,16 @@ impl NodeMetrics {
         }
     }
 
-    /// Record how many protecting groups a check found missing. A check that failed keeps the
-    /// last value.
-    pub fn record_protecting_groups(&self, outcome: &Result<usize, OperationError>) {
-        if let Ok(missing) = outcome {
-            let missing = u64::try_from(*missing).unwrap_or(NOT_CHECKED);
+    /// Record a check of the protecting groups. One that failed keeps the last values.
+    pub fn record_protecting_groups(
+        &self,
+        outcome: &Result<ProtectingGroupsCheck, OperationError>,
+    ) {
+        if let Ok(check) = outcome {
             self.protecting_groups_missing
-                .store(missing, Ordering::Relaxed);
+                .store(check.missing as u64, Ordering::Relaxed);
+            self.protecting_groups_restored
+                .fetch_add(check.restored as u64, Ordering::Relaxed);
         }
     }
 
@@ -173,6 +181,12 @@ impl NodeMetrics {
                 "Built-in groups that protect others and are missing. The log names them.",
                 &missing,
             );
+            write_counter(
+                &mut out,
+                PROTECTING_GROUPS_RESTORED,
+                "Times that this process restored a built-in group that protects others.",
+                self.protecting_groups_restored.load(Ordering::Relaxed),
+            );
         }
         out
     }
@@ -187,6 +201,12 @@ fn write_header(out: &mut String, name: &str, help: &str) {
 
 fn write_value(out: &mut String, name: &str, help: &str, value: &dyn Display) {
     write_header(out, name, help);
+    let _ = writeln!(out, "{name} {value}");
+}
+
+fn write_counter(out: &mut String, name: &str, help: &str, value: u64) {
+    let _ = writeln!(out, "# HELP {name} {help}");
+    let _ = writeln!(out, "# TYPE {name} counter");
     let _ = writeln!(out, "{name} {value}");
 }
 
@@ -396,19 +416,23 @@ kubidm_time_bounded_check_last_success_timestamp_seconds 0
     #[test]
     fn the_missing_protecting_groups_are_counted_once_known() {
         let metrics = unreplicated();
-        let missing = || {
+        let values = || {
             let text = metrics.render_at(T0, MaintenanceState::Serving);
-            sample(&text, PROTECTING_GROUPS_MISSING).map(str::to_string)
+            [PROTECTING_GROUPS_MISSING, PROTECTING_GROUPS_RESTORED]
+                .map(|name| sample(&text, name).map(str::to_string))
         };
+        let expect = |values: [&str; 2]| values.map(|value| Some(value.to_string()));
+        let check = |missing, restored| Ok(ProtectingGroupsCheck { missing, restored });
         let failed = Err(OperationError::DatabaseLockAcquisitionTimeout);
 
         metrics.record_protecting_groups(&failed);
-        assert_eq!(missing(), None);
-        metrics.record_protecting_groups(&Ok(2));
-        assert_eq!(missing().as_deref(), Some("2"));
+        assert_eq!(values(), [None, None]);
+        metrics.record_protecting_groups(&check(2, 0));
+        assert_eq!(values(), expect(["2", "0"]));
         metrics.record_protecting_groups(&failed);
-        assert_eq!(missing().as_deref(), Some("2"));
-        metrics.record_protecting_groups(&Ok(0));
-        assert_eq!(missing().as_deref(), Some("0"));
+        assert_eq!(values(), expect(["2", "0"]));
+        metrics.record_protecting_groups(&check(0, 2));
+        metrics.record_protecting_groups(&check(0, 1));
+        assert_eq!(values(), expect(["0", "3"]));
     }
 }

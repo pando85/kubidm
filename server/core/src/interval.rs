@@ -17,21 +17,58 @@ use crate::backup::online::OnlineBackupJob;
 use crate::backup::pitr::PitrArchive;
 use crate::backup::verify::BackupVerifyJob;
 use crate::backup::{region_is_healthy, RegionSyncOutcome, S3BackupError, S3ClientWrapper};
-use crate::config::OnlineBackup;
+use crate::config::{Configuration, OnlineBackup, ServerRole};
 use crate::https::node_metrics::NodeMetrics;
 use crate::{CoreAction, TaskName};
 
 use crate::actors::{QueryServerReadV1, QueryServerWriteV1};
 use kubidm_proto::backup::{ReplicationConfig, S3Config};
 use kubidmd_lib::constants::{
-    PROTECTING_GROUPS_CHECK_FREQUENCY, PURGE_FREQUENCY, TIME_BOUNDED_REFRESH_FREQUENCY,
+    PROTECTING_GROUPS_CHECK_FREQUENCY, PROTECTING_GROUPS_SUPPLIER_WAIT, PURGE_FREQUENCY,
+    TIME_BOUNDED_REFRESH_FREQUENCY,
 };
 use kubidmd_lib::event::{
     ApprovalSweepEvent, PurgeDeleteAfterEvent, PurgeRecycledEvent, PurgeTombstoneEvent,
     RefreshTimeBoundedMembershipEvent,
 };
 use kubidmd_lib::prelude::duration_from_epoch_now;
-use kubidmd_lib::server::builtin_missing::ProtectionWatch;
+use kubidmd_lib::server::builtin_missing::{ProtectionRestore, ProtectionWatch};
+use kubidmd_lib::status::{tracker_now, ReplicationStateTracker};
+
+/// Kubidm: whether this server may restore the built-in groups that protect others.
+#[derive(Debug, Clone)]
+pub(crate) struct ProtectionGate {
+    is_read_only: bool,
+    has_suppliers: bool,
+    tracker: ReplicationStateTracker,
+}
+
+impl ProtectionGate {
+    pub fn new(config: &Configuration, tracker: ReplicationStateTracker) -> Self {
+        Self {
+            is_read_only: config.role == ServerRole::ReadOnlyReplica,
+            has_suppliers: config
+                .repl_config
+                .as_ref()
+                .is_some_and(crate::repl::has_suppliers),
+            tracker,
+        }
+    }
+
+    pub fn current(&self) -> ProtectionRestore {
+        if self.is_read_only {
+            ProtectionRestore::ReadOnlyReplica
+        } else if self.has_suppliers
+            && !self
+                .tracker
+                .has_recent_changes(PROTECTING_GROUPS_SUPPLIER_WAIT, tracker_now())
+        {
+            ProtectionRestore::NotReplicated
+        } else {
+            ProtectionRestore::Allowed
+        }
+    }
+}
 
 pub(crate) struct IntervalActor;
 
@@ -128,16 +165,17 @@ impl IntervalActor {
     }
 
     /// Kubidm: check the built-in groups that protect others, restore them from the recycle
-    /// bin if `can_restore`, and record in `metrics` how many are missing. The first check
-    /// ends before this returns, so that the server doesn't accept connections without them.
+    /// bin if `gate` allows it, and record the result in `metrics`. The first check ends before
+    /// this returns. On a server without replication suppliers it already restores them, so
+    /// that it accepts no connections before that was tried.
     pub async fn start_protecting_groups_check(
         server: &'static QueryServerWriteV1,
         metrics: Arc<NodeMetrics>,
-        can_restore: bool,
+        gate: ProtectionGate,
         mut rx: broadcast::Receiver<CoreAction>,
     ) -> tokio::task::JoinHandle<()> {
         let mut watch = ProtectionWatch::default();
-        check_protecting_groups(server, &metrics, &mut watch, can_restore).await;
+        check_protecting_groups(server, &metrics, &mut watch, &gate).await;
 
         tokio::spawn(async move {
             let period = Duration::from_secs(PROTECTING_GROUPS_CHECK_FREQUENCY);
@@ -153,7 +191,7 @@ impl IntervalActor {
                         }
                     }
                     _ = inter.tick() => {
-                        check_protecting_groups(server, &metrics, &mut watch, can_restore).await;
+                        check_protecting_groups(server, &metrics, &mut watch, &gate).await;
                     }
                 }
             }
@@ -361,10 +399,10 @@ async fn check_protecting_groups(
     server: &QueryServerWriteV1,
     metrics: &NodeMetrics,
     watch: &mut ProtectionWatch,
-    can_restore: bool,
+    gate: &ProtectionGate,
 ) {
     let outcome = server
-        .handle_protecting_groups_check(watch, can_restore, duration_from_epoch_now())
+        .handle_protecting_groups_check(watch, gate.current(), duration_from_epoch_now())
         .await
         .inspect_err(|err| {
             error!(

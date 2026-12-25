@@ -44,9 +44,12 @@ const PROTECTING_BUILTINS: [(Uuid, &str, &str); 3] = [
     ),
 ];
 
-/// The least time between two attempts to restore the same group, also after one that worked,
-/// and between two reports that it is missing.
+/// The least time after a failed attempt to restore a group, and between two reports that it is
+/// missing.
 const PROTECTION_RETRY: Duration = Duration::from_secs(3600);
+
+/// The least time after a restore that worked, if the group is deleted again.
+const PROTECTION_RESTORED_RETRY: Duration = Duration::from_secs(300);
 
 /// How to get an entry back from the recycle bin.
 const REVIVE: &str = "It is still in the recycle bin, for a week from its deletion, and only from there it can be restored with its content. As a member of idm_recycle_bin_admins, run `kubidm recycle-bin revive --name admin <uuid>`, and then `kubidmd domain remigrate` on this server.";
@@ -105,22 +108,36 @@ impl QueryServerReadTransaction<'_> {
     }
 }
 
+/// Whether this server may restore [PROTECTING_BUILTINS] now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtectionRestore {
+    Allowed,
+    /// What a read-only replica writes stays there.
+    ReadOnlyReplica,
+    /// A restore gives the member list of this server a new change id, so it wins over that of
+    /// all others. If another server restored the group already, and members were added there,
+    /// they would silently lose their protection. So the changes of the others come first.
+    NotReplicated,
+}
+
 /// When this server last tried to restore each of [PROTECTING_BUILTINS], and last reported it.
 /// This is only kept in memory: a start tries and reports again.
 #[derive(Debug, Default)]
 pub struct ProtectionWatch {
-    attempts: BTreeMap<Uuid, Duration>,
+    /// The time of the last attempt, and how long to wait after it.
+    attempts: BTreeMap<Uuid, (Duration, Duration)>,
     reports: BTreeMap<Uuid, (MissingProtection, Duration)>,
 }
 
 impl ProtectionWatch {
-    fn is_due(last: Duration, ct: Duration) -> bool {
+    fn is_due(last: Duration, wait: Duration, ct: Duration) -> bool {
         // If the clock was set back, don't wait until it is there again.
-        ct < last || ct - last >= PROTECTION_RETRY
+        ct < last || ct - last >= wait
     }
 
-    /// The groups to restore now. A group that fails, or that is deleted again right after it
-    /// was restored, is not tried again before [PROTECTION_RETRY].
+    /// The groups to restore now. After an attempt that failed, a group is not tried again
+    /// before [PROTECTION_RETRY], and after one that worked, before
+    /// [PROTECTION_RESTORED_RETRY].
     pub fn restores_due(&self, missing: &[MissingProtection], ct: Duration) -> Vec<Uuid> {
         missing
             .iter()
@@ -129,23 +146,27 @@ impl ProtectionWatch {
             .filter(|uuid| {
                 self.attempts
                     .get(uuid)
-                    .is_none_or(|last| Self::is_due(*last, ct))
+                    .is_none_or(|(last, wait)| Self::is_due(*last, *wait, ct))
             })
             .collect()
     }
 
-    /// Record an attempt to restore this group, whatever comes out of it.
+    /// Record an attempt to restore this group. It counts as failed until
+    /// [`Self::record_restored`].
     pub fn record_attempt(&mut self, uuid: Uuid, ct: Duration) {
-        self.attempts.insert(uuid, ct);
+        self.attempts.insert(uuid, (ct, PROTECTION_RETRY));
+    }
+
+    pub fn record_restored(&mut self, uuid: Uuid, ct: Duration) {
+        self.attempts.insert(uuid, (ct, PROTECTION_RESTORED_RETRY));
     }
 
     /// Log an error for each missing group: when that is new, when it left the recycle bin,
-    /// and then every [PROTECTION_RETRY]. Returns the groups it logged. `can_restore` is false
-    /// on a server that must not restore them.
+    /// and then every [PROTECTION_RETRY]. Returns the groups it logged.
     pub fn report(
         &mut self,
         missing: &[MissingProtection],
-        can_restore: bool,
+        restore: ProtectionRestore,
         ct: Duration,
     ) -> Vec<Uuid> {
         self.reports.retain(|uuid, (reported, _)| {
@@ -160,15 +181,20 @@ impl ProtectionWatch {
             if self
                 .reports
                 .get(&group.uuid)
-                .is_some_and(|(reported, last)| reported == group && !Self::is_due(*last, ct))
+                .is_some_and(|(reported, last)| {
+                    reported == group && !Self::is_due(*last, PROTECTION_RETRY, ct)
+                })
             {
                 continue;
             }
-            let restore = match (group.is_recycled, can_restore) {
-                (true, true) => format!(
-                    "The server tries to restore it every hour. If that fails, the log has the reason. {REVIVE}"
+            let restore = match (group.is_recycled, restore) {
+                (true, ProtectionRestore::Allowed) => format!(
+                    "The server keeps trying to restore it, an hour after each failure, or once it is no longer in maintenance. The log has the reason of a failure. {REVIVE}"
                 ),
-                (true, false) => "It is in the recycle bin. A read-only replica does not restore it: check the server that it replicates from.".to_string(),
+                (true, ProtectionRestore::NotReplicated) => format!(
+                    "The server restores it once it has replicated from its suppliers, as another server may have a newer member list. If that does not happen soon, check the replication. If no other server exists any more, remove them from the configuration. {REVIVE}"
+                ),
+                (true, ProtectionRestore::ReadOnlyReplica) => "It is in the recycle bin. A read-only replica does not restore it: check the server that it replicates from.".to_string(),
                 (false, _) => CREATE_AGAIN.to_string(),
             };
             error!(
@@ -270,7 +296,7 @@ impl QueryServerWriteTransaction<'_> {
         warn!(
             %uuid,
             %name,
-            "SECURITY: a built-in group that protects others was deleted. The server restored it with its members and settings. {not_restored} Other references to it, such as OAuth2 scope maps, are not restored: check them, and run `kubidmd domain remigrate` for those that Kubidm ships."
+            "SECURITY: a built-in group that protects others was deleted. The server restored it with its members and settings. {not_restored} Other references to it, such as OAuth2 scope maps, are not restored: check them, and run `kubidmd domain remigrate` for those that Kubidm ships. While it was missing, people could do more than they should: check the changes since then."
         );
         Ok(true)
     }
@@ -962,16 +988,40 @@ pub(crate) mod tests {
         );
         assert_eq!(watch.restores_due(&recycled, ct - minute), [GROUP]);
         assert!(watch.restores_due(&gone, ct + PROTECTION_RETRY).is_empty());
+        // Sooner, if it worked.
+        watch.record_restored(GROUP, ct);
+        assert!(watch.restores_due(&recycled, ct + minute).is_empty());
+        let soon = ct + PROTECTION_RESTORED_RETRY;
+        assert_eq!(watch.restores_due(&recycled, soon), [GROUP]);
 
-        assert_eq!(watch.report(&recycled, true, ct), [GROUP]);
-        assert_eq!(watch.report(&both, true, ct + minute), [OTHER]);
-        assert_eq!(watch.report(&gone, true, ct + minute * 2), [GROUP]);
-        assert!(watch.report(&gone, true, ct + minute * 3).is_empty());
+        assert_eq!(
+            watch.report(&recycled, ProtectionRestore::Allowed, ct),
+            [GROUP]
+        );
+        assert_eq!(
+            watch.report(&both, ProtectionRestore::Allowed, ct + minute),
+            [OTHER]
+        );
+        assert_eq!(
+            watch.report(&gone, ProtectionRestore::Allowed, ct + minute * 2),
+            [GROUP]
+        );
+        assert!(watch
+            .report(&gone, ProtectionRestore::Allowed, ct + minute * 3)
+            .is_empty());
         let later = ct + minute * 2 + PROTECTION_RETRY;
-        assert_eq!(watch.report(&gone, true, later), [GROUP]);
+        assert_eq!(
+            watch.report(&gone, ProtectionRestore::Allowed, later),
+            [GROUP]
+        );
         // It was back in between.
-        assert!(watch.report(&[], true, later + minute).is_empty());
-        assert_eq!(watch.report(&recycled, true, later + minute * 2), [GROUP]);
+        assert!(watch
+            .report(&[], ProtectionRestore::Allowed, later + minute)
+            .is_empty());
+        assert_eq!(
+            watch.report(&recycled, ProtectionRestore::Allowed, later + minute * 2),
+            [GROUP]
+        );
     }
 
     /// The running server has applied all extension levels, so a re-migration restores what

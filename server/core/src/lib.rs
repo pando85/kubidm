@@ -53,7 +53,7 @@ pub use crate::backup::{
     restore::restore_database,
 };
 use crate::{
-    actors::{QueryServerReadV1, QueryServerWriteV1},
+    actors::{internal::ProtectingGroupsCheck, QueryServerReadV1, QueryServerWriteV1},
     admin::AdminActor,
     backup::{
         metrics::{metrics_state_file, BackupMetrics},
@@ -63,7 +63,7 @@ use crate::{
     },
     branding::Branding,
     config::{Configuration, OnlineBackup, ServerRole},
-    interval::IntervalActor,
+    interval::{IntervalActor, ProtectionGate},
     repl::ReplicationServerHandles,
 };
 use crypto_glue::{
@@ -81,6 +81,7 @@ use kubidmd_lib::{
     idm::ldap::LdapServer,
     prelude::*,
     schema::Schema,
+    server::builtin_missing::ProtectionRestore,
     status::{tracker_now, ReplicationStateTracker, StatusActor},
     value::CredentialType,
 };
@@ -1070,6 +1071,7 @@ pub struct CoreHandle {
     handles: Vec<(TaskName, task::JoinHandle<()>)>,
     server_read_ref: &'static QueryServerReadV1,
     server_write_ref: &'static QueryServerWriteV1,
+    protection_gate: ProtectionGate,
     /// The WAL archive, when point-in-time recovery is enabled.
     pitr_archive: Option<Arc<PitrArchive>>,
     /// The backup metrics every backup task records into.
@@ -1143,17 +1145,23 @@ impl CoreHandle {
     }
 
     /// Kubidm: check the built-in groups that protect others, as a server that starts at `ct`
-    /// does. Returns how many are missing after that. This exists so tests can drive it
-    /// without a restart.
+    /// does, with [`Self::protecting_groups_restore`] or another `restore`. This exists so tests
+    /// can drive it without a restart.
     #[doc(hidden)]
     pub async fn protecting_groups_check_at(
         &self,
-        can_restore: bool,
+        restore: ProtectionRestore,
         ct: Duration,
-    ) -> Result<usize, OperationError> {
+    ) -> Result<ProtectingGroupsCheck, OperationError> {
         self.server_write_ref
-            .handle_protecting_groups_check(&mut Default::default(), can_restore, ct)
+            .handle_protecting_groups_check(&mut Default::default(), restore, ct)
             .await
+    }
+
+    /// Kubidm: whether this server may restore the built-in groups that protect others now.
+    #[doc(hidden)]
+    pub fn protecting_groups_restore(&self) -> ProtectionRestore {
+        self.protection_gate.current()
     }
 
     /// Kubidm: close and start the access review runs due at `ct`, as the interval task does.
@@ -1528,7 +1536,9 @@ pub async fn create_server_core(
         .await
     };
 
+    let protection_gate = ProtectionGate::new(&config, server_read_ref.idms.health_tracker());
     let mut server_ctx = CoreHandle {
+        protection_gate,
         clean_shutdown: false,
         tx: broadcast_tx,
         handles,
@@ -1687,13 +1697,13 @@ async fn launch_server_tasks(
     ));
 
     // Kubidm: before anything accepts connections, restore the built-in groups that protect
-    // others. What a read only replica writes stays there, so it gets them by replication.
+    // others, unless this server has to replicate first.
     handles.push((
         TaskName::ProtectingGroupsCheck,
         IntervalActor::start_protecting_groups_check(
             server_write_ref,
             node_metrics.clone(),
-            config.role != ServerRole::ReadOnlyReplica,
+            ProtectionGate::new(config, tracker.clone()),
             broadcast_tx.subscribe(),
         )
         .await,

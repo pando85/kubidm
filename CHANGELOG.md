@@ -86,9 +86,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
 - The server restores `idm_high_privilege`, `idm_all_persons` and `idm_all_accounts` by itself if one of them is in the
   recycle bin. Nobody can delete these groups, but two servers that change one at the same time can still end up without
-  it, and then people can do more than before. The server checks at the start and every minute. If a group can't be
-  restored, the log repeats the `SECURITY` error every hour, and the new metric `kubidm_protecting_groups_missing`
-  counts it. See
+  it, and then people can do more than before. The server checks at the start and every minute. A server that replicates
+  from others gets their changes first, so that it doesn't replace a newer member list. If a group can't be restored,
+  the log repeats the `SECURITY` error every hour. The new metrics `kubidm_protecting_groups_missing` and
+  `kubidm_protecting_groups_restored_total` count both. See
   [Groups That Protect Others](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html#groups-that-protect-others)
 
 ### Fixed
