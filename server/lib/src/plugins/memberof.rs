@@ -104,6 +104,17 @@ fn time_bounded_member_uuids<VALID, STATE>(
         .flat_map(|map| map.keys().copied())
 }
 
+/// Kubidm: all that `group` lists as a member, whether its grant is valid or not. Just-in-time
+/// members are not listed on the group.
+fn listed_members(group: &EntrySealedCommitted) -> BTreeSet<Uuid> {
+    [Attribute::Member, Attribute::DynMember]
+        .into_iter()
+        .filter_map(|attr| group.get_ava_as_refuuid(attr))
+        .flatten()
+        .chain(time_bounded_member_uuids(group))
+        .collect()
+}
+
 fn do_group_memberof(
     qs: &mut QueryServerWriteTransaction,
     uuid: Uuid,
@@ -224,6 +235,121 @@ fn do_group_memberof(
         uuid,
         tgte.get_ava_set(Attribute::MemberOf)
     );
+    Ok(())
+}
+
+/// Kubidm: the memberof and directmemberof of a group that is in itself, because groups are members
+/// of each other. [`do_group_memberof`] adds up what the groups above have stored. In such a loop
+/// that is also what this group had before, so what the loop lost would stay in it for good. This
+/// follows the members of the groups instead, and reads no stored memberof.
+fn do_looped_group_memberof(
+    qs: &mut QueryServerWriteTransaction,
+    uuid: Uuid,
+    tgte: &mut EntryInvalidCommitted,
+) -> Result<(), OperationError> {
+    let now = qs.get_curtime_odt();
+    let has_tbm = has_time_bounded_member_attr(qs);
+
+    // All groups above, each as (group, is it a permanent member) of the ones below it.
+    let mut parents: BTreeMap<Uuid, BTreeMap<Uuid, bool>> = BTreeMap::new();
+    let mut dynamic: BTreeSet<Uuid> = BTreeSet::new();
+    let mut seen = BTreeSet::from([uuid]);
+    let mut level = seen.clone();
+    while !level.is_empty() {
+        let mut filter_parts = Vec::with_capacity(level.len() * 3);
+        for member in level.iter().copied() {
+            filter_parts.push(f_eq(Attribute::Member, PartialValue::Refer(member)));
+            filter_parts.push(f_eq(Attribute::DynMember, PartialValue::Refer(member)));
+            if has_tbm {
+                filter_parts.push(f_eq(
+                    Attribute::TimeBoundedMemberAttr,
+                    PartialValue::TimeBoundedMember(member),
+                ));
+            }
+        }
+        let groups = qs
+            .internal_search(filter!(f_and(vec![
+                f_eq(Attribute::Class, EntryClass::Group.into()),
+                f_or(filter_parts)
+            ])))
+            .inspect_err(|err| error!(?err, "internal search failure"))?;
+
+        let mut next = BTreeSet::new();
+        for group in groups {
+            let group_uuid = group.get_uuid();
+            if group.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into()) {
+                dynamic.insert(group_uuid);
+            }
+            for member in &level {
+                let permanent = [Attribute::Member, Attribute::DynMember]
+                    .into_iter()
+                    .any(|attr| {
+                        group
+                            .get_ava_refer(attr)
+                            .is_some_and(|set| set.contains(member))
+                    });
+                let temporary = group
+                    .get_ava_set(Attribute::TimeBoundedMemberAttr)
+                    .and_then(|vs| vs.as_time_bounded_member_set())
+                    .and_then(|grants| grants.get(member))
+                    .is_some_and(|grant| grant.is_valid_at(now));
+                if permanent || temporary {
+                    parents
+                        .entry(*member)
+                        .or_default()
+                        .insert(group_uuid, permanent);
+                    if seen.insert(group_uuid) {
+                        next.insert(group_uuid);
+                    }
+                }
+            }
+        }
+        level = next;
+    }
+
+    // All that `from` is in. A grant on a group in `suppressed` grants nothing.
+    let climb = |from: Uuid, suppressed: &dyn Fn(&Uuid) -> bool| -> BTreeSet<Uuid> {
+        let mut found = BTreeSet::new();
+        let mut todo = vec![from];
+        while let Some(member) = todo.pop() {
+            for (group, permanent) in parents.get(&member).into_iter().flatten() {
+                if (*permanent || !suppressed(group)) && found.insert(*group) {
+                    todo.push(*group);
+                }
+            }
+        }
+        found
+    };
+
+    // See time_bounded_grants_suppressed. A grant never leads to high privilege, so only the
+    // permanent members decide which groups are.
+    let suppressed: BTreeSet<Uuid> = seen
+        .iter()
+        .copied()
+        .filter(|group| {
+            *group == UUID_IDM_HIGH_PRIVILEGE
+                || dynamic.contains(group)
+                || climb(*group, &|_| true).contains(&UUID_IDM_HIGH_PRIVILEGE)
+        })
+        .collect();
+
+    let mo = climb(uuid, &|group| suppressed.contains(group));
+    let dmo = parents
+        .get(&uuid)
+        .into_iter()
+        .flatten()
+        .filter(|(group, permanent)| **permanent || !suppressed.contains(*group))
+        .map(|(group, _)| *group);
+
+    for (attr, values) in [
+        (Attribute::DirectMemberOf, ValueSetReferN::from_iter(dmo)),
+        (Attribute::MemberOf, ValueSetReferN::from_iter(mo)),
+    ] {
+        match values {
+            Some(values) => tgte.set_ava_set(&attr, values),
+            None => tgte.purge_ava(attr),
+        }
+    }
     Ok(())
 }
 
@@ -462,7 +588,18 @@ fn do_leaf_memberof(
 /// [`apply_memberof_inner`].
 pub(super) fn apply_memberof(
     qs: &mut QueryServerWriteTransaction,
+    affected_uuids: BTreeSet<Uuid>,
+) -> Result<(), OperationError> {
+    apply_memberof_after_repl(qs, affected_uuids, BTreeSet::new())
+}
+
+/// Kubidm: [`apply_memberof`], for groups that replication stored without their memberof.
+fn apply_memberof_after_repl(
+    qs: &mut QueryServerWriteTransaction,
     mut affected_uuids: BTreeSet<Uuid>,
+    // The groups among the affected that had a memberof before. The one that is stored doesn't
+    // show that it changed, if the group is now in no other group.
+    mut cleared_groups: BTreeSet<Uuid>,
 ) -> Result<(), OperationError> {
     // Referential integrity already wrote the memberof of these, so the recompute sees no
     // change for them.
@@ -470,7 +607,7 @@ pub(super) fn apply_memberof(
     let mut looped = BTreeSet::new();
     let mut round = 0;
     loop {
-        apply_memberof_inner(qs, affected_uuids, &mut changed)?;
+        apply_memberof_inner(qs, affected_uuids, &mut cleared_groups, &mut changed)?;
         if changed.is_empty() {
             return Ok(());
         }
@@ -490,6 +627,8 @@ fn apply_memberof_inner(
     // TODO: Experiment with HashSet/BTreeSet here instead of vec.
     // May require https://github.com/rust-lang/rust/issues/62924 to allow popping
     mut affected_uuids: BTreeSet<Uuid>,
+    // Kubidm: see apply_memberof_after_repl. Each one is taken out once it is processed.
+    cleared_groups: &mut BTreeSet<Uuid>,
     // Kubidm: collects the entries whose memberof changed.
     changed: &mut BTreeSet<Uuid>,
 ) -> Result<(), OperationError> {
@@ -539,9 +678,18 @@ fn apply_memberof_inner(
             );
 
             do_group_memberof(qs, guuid, &mut tgte)?;
+            // Kubidm: a group in a loop always finds itself above, also once it left the loop but
+            // the others still have the old values.
+            if tgte
+                .get_ava_refer(Attribute::MemberOf)
+                .is_some_and(|groups| groups.contains(&guuid))
+            {
+                do_looped_group_memberof(qs, guuid, &mut tgte)?;
+            }
 
             // Did we change? Note we don't check if the class changed, only if mo changed.
-            if pre.get_ava_set(Attribute::MemberOf) != tgte.get_ava_set(Attribute::MemberOf)
+            if cleared_groups.remove(&guuid)
+                || pre.get_ava_set(Attribute::MemberOf) != tgte.get_ava_set(Attribute::MemberOf)
                 || pre.get_ava_set(Attribute::DirectMemberOf)
                     != tgte.get_ava_set(Attribute::DirectMemberOf)
             {
@@ -919,25 +1067,19 @@ impl Plugin for MemberOf {
         pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         conflict_uuids: &BTreeSet<Uuid>,
+        _uuid_conflicts: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
         // If a uuid was in a conflict state, it will be present in the cand/pre_cand set,
         // but it *may not* trigger dyn groups as the conflict before and after may satisfy
         // the filter as it exists.
         //
         // In these cases we need to force dynmembers to be reloaded if any conflict occurs
-        // to ensure that all our memberships are accurate.
-        let force_dyngroup_cand_update = !conflict_uuids.is_empty();
+        // to ensure that all our memberships are accurate. This is done in post_modify_inner.
 
         // IMPORTANT - we need this for now so that dyngroup doesn't error on us, since
         // repl is internal and dyngroup has a safety check to prevent external triggers.
         let ident_internal = Identity::from_internal();
-        Self::post_modify_inner(
-            qs,
-            pre_cand,
-            cand,
-            &ident_internal,
-            force_dyngroup_cand_update,
-        )
+        Self::post_modify_inner(qs, pre_cand, cand, &ident_internal, conflict_uuids)
     }
 
     #[instrument(level = "debug", name = "memberof_post_modify", skip_all)]
@@ -947,7 +1089,7 @@ impl Plugin for MemberOf {
         cand: &[Entry<EntrySealed, EntryCommitted>],
         me: &ModifyEvent,
     ) -> Result<(), OperationError> {
-        Self::post_modify_inner(qs, pre_cand, cand, &me.ident, false)
+        Self::post_modify_inner(qs, pre_cand, cand, &me.ident, &BTreeSet::new())
     }
 
     #[instrument(level = "debug", name = "memberof_post_batch_modify", skip_all)]
@@ -957,7 +1099,7 @@ impl Plugin for MemberOf {
         cand: &[Entry<EntrySealed, EntryCommitted>],
         me: &BatchModifyEvent,
     ) -> Result<(), OperationError> {
-        Self::post_modify_inner(qs, pre_cand, cand, &me.ident, false)
+        Self::post_modify_inner(qs, pre_cand, cand, &me.ident, &BTreeSet::new())
     }
 
     #[instrument(level = "debug", name = "memberof_pre_delete", skip_all)]
@@ -1178,6 +1320,8 @@ impl Plugin for MemberOf {
             }
         }
 
+        let wrong_mo = wrong_memberof(&all_cand);
+
         // for each entry in the DB (live).
         for e in all_cand {
             let uuid = e.get_uuid();
@@ -1192,9 +1336,8 @@ impl Plugin for MemberOf {
                 tb_groups_set
             );
 
-            // Remember, we only need to check direct memberships, because when memberof
-            // it applies it clones dmo -> mo, so validation of all dmo sets implies mo is
-            // valid (and a subset) of dmo.
+            // Kubidm: this is about direct memberships. What they lead to is checked separately.
+            // A right dmo does not mean that mo is right.
 
             // Disregard optional time bounded memberships in the entry's dmo that are not
             // also required. What remains must exactly match the expected set.
@@ -1252,10 +1395,192 @@ impl Plugin for MemberOf {
                     r.push(Err(ConsistencyError::MemberOfInvalid(e.get_id())));
                 }
             }
+
+            if wrong_mo.contains(&uuid) {
+                error!(
+                    "MemberOfInvalid: Entry {}, MO is not what its DMO leads to",
+                    e.get_display_id(),
+                );
+                r.push(Err(ConsistencyError::MemberOfInvalid(e.get_id())));
+            }
         }
 
         r
     }
+}
+
+/// Kubidm: the live entries whose memberof is not what their directmemberof leads to. `entries` are
+/// all live entries. This doesn't depend on the time: a temporary membership that ended, but was not
+/// refreshed yet, is in both.
+fn wrong_memberof(entries: &[Arc<EntrySealedCommitted>]) -> BTreeSet<Uuid> {
+    let empty = BTreeSet::new();
+    let direct: BTreeMap<Uuid, &BTreeSet<Uuid>> = entries
+        .iter()
+        .filter(|e| e.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
+        .map(|e| {
+            let direct = e.get_ava_refer(Attribute::DirectMemberOf);
+            (e.get_uuid(), direct.unwrap_or(&empty))
+        })
+        .collect();
+
+    // All that each group is in.
+    let above: BTreeMap<Uuid, BTreeSet<Uuid>> = direct
+        .keys()
+        .map(|group| {
+            let mut found = BTreeSet::new();
+            let mut todo = vec![*group];
+            while let Some(next) = todo.pop() {
+                for parent in direct.get(&next).into_iter().copied().flatten() {
+                    if found.insert(*parent) {
+                        todo.push(*parent);
+                    }
+                }
+            }
+            (*group, found)
+        })
+        .collect();
+
+    entries
+        .iter()
+        .filter(|entry| {
+            let direct = entry
+                .get_ava_refer(Attribute::DirectMemberOf)
+                .unwrap_or(&empty);
+            let mut expected = direct.clone();
+            for group in direct {
+                expected.extend(above.get(group).into_iter().flatten());
+            }
+            *entry.get_ava_refer(Attribute::MemberOf).unwrap_or(&empty) != expected
+        })
+        .map(|entry| entry.get_uuid())
+        .collect()
+}
+
+/// Kubidm: the live entries whose directmemberof is not what the groups list. Groups with temporary
+/// members are left out, because those may lag behind. `entries` are all live entries.
+fn wrong_directmemberof(entries: &[Arc<EntrySealedCommitted>]) -> BTreeSet<Uuid> {
+    let empty = BTreeSet::new();
+    let mut temporary: BTreeSet<Uuid> = entries
+        .iter()
+        .filter_map(|entry| jit_entry_grant(entry).map(|(group, _)| group))
+        .collect();
+    let mut listed: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+    for group in entries
+        .iter()
+        .filter(|e| e.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
+    {
+        if group.attribute_pres(Attribute::TimeBoundedMemberAttr) {
+            temporary.insert(group.get_uuid());
+        }
+        for attr in [Attribute::Member, Attribute::DynMember] {
+            for member in group.get_ava_refer(attr).into_iter().flatten() {
+                listed.entry(*member).or_default().insert(group.get_uuid());
+            }
+        }
+    }
+
+    entries
+        .iter()
+        .filter(|entry| {
+            let listed = listed.get(&entry.get_uuid()).unwrap_or(&empty);
+            entry
+                .get_ava_refer(Attribute::DirectMemberOf)
+                .unwrap_or(&empty)
+                .symmetric_difference(listed)
+                .any(|group| !temporary.contains(group))
+        })
+        .map(|entry| entry.get_uuid())
+        .collect()
+}
+
+/// Kubidm: an entry that joined or left groups, directly or through other groups.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AccessChange {
+    pub(crate) uuid: Uuid,
+    pub(crate) gained: BTreeSet<Uuid>,
+    pub(crate) lost: BTreeSet<Uuid>,
+}
+
+/// Kubidm: all live entries, with the memberships that are stored.
+pub(crate) fn live_entries(
+    qs: &mut QueryServerWriteTransaction,
+) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
+    qs.internal_search(filter!(f_pres(Attribute::Class)))
+        .inspect_err(|err| error!(?err, "internal search failure"))
+}
+
+/// Kubidm: the entries whose memberof is not the same in `before` and `after`. The log gets a line
+/// for each of them, without a limit: it is the only trace of who gained or lost access.
+fn log_access_changes(
+    before: &[Arc<EntrySealedCommitted>],
+    after: &[Arc<EntrySealedCommitted>],
+) -> Vec<AccessChange> {
+    let empty = BTreeSet::new();
+    let before: BTreeMap<Uuid, &Arc<EntrySealedCommitted>> = before
+        .iter()
+        .map(|entry| (entry.get_uuid(), entry))
+        .collect();
+    let mut changes = Vec::new();
+    for entry in after {
+        let uuid = entry.get_uuid();
+        let old = before
+            .get(&uuid)
+            .and_then(|entry| entry.get_ava_refer(Attribute::MemberOf))
+            .unwrap_or(&empty);
+        let new = entry.get_ava_refer(Attribute::MemberOf).unwrap_or(&empty);
+        if old == new {
+            continue;
+        }
+        let gained: BTreeSet<Uuid> = new.difference(old).copied().collect();
+        let lost: BTreeSet<Uuid> = old.difference(new).copied().collect();
+        let named = |groups: &BTreeSet<Uuid>| -> Vec<String> {
+            groups
+                .iter()
+                .map(|group| match before.get(group) {
+                    Some(entry) => format!("{} ({group})", entry.get_display_id()),
+                    None => group.to_string(),
+                })
+                .collect()
+        };
+        warn!(
+            entry = %entry.get_display_id(),
+            %uuid,
+            gained = ?named(&gained),
+            lost = ?named(&lost),
+            "Corrected the access of an entry: it is now in the groups it gained, and no longer in those it lost."
+        );
+        changes.push(AccessChange { uuid, gained, lost });
+    }
+    changes
+}
+
+/// Kubidm: upstream can leave memberships behind that ended, or miss some, on one of several servers
+/// or if groups are members of each other. Nothing corrects them later, so the migration from Kanidm
+/// looks at all entries once, and computes the memberships of the wrong ones again. `before` are all
+/// live entries before anything corrected a dynamic group. Returns whose access changed since.
+pub(crate) fn correct_memberships(
+    qs: &mut QueryServerWriteTransaction,
+    before: &[Arc<EntrySealedCommitted>],
+) -> Result<Vec<AccessChange>, OperationError> {
+    let mut entries = live_entries(qs)?;
+    let mut wrong = wrong_memberof(&entries);
+    wrong.extend(wrong_directmemberof(&entries));
+    if wrong.is_empty() {
+        debug!("all memberships are right");
+    } else {
+        warn!(
+            count = wrong.len(),
+            "Corrected memberships that were wrong in the database. A line follows for each entry whose access changed."
+        );
+        apply_memberof(qs, wrong)?;
+        entries = live_entries(qs)?;
+    }
+
+    // The rules can refer to these memberships.
+    if DynGroup::correct_rules(qs, &entries)? {
+        entries = live_entries(qs)?;
+    }
+    Ok(log_access_changes(before, &entries))
 }
 
 impl MemberOf {
@@ -1304,8 +1629,40 @@ impl MemberOf {
         pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         ident: &Identity,
-        force_dyngroup_cand_update: bool,
+        // Kubidm: only replication finds conflicts.
+        conflict_uuids: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
+        let force_dyngroup_cand_update = !conflict_uuids.is_empty();
+
+        // Kubidm: an entry that a plugin moved to the recycle bin because of a conflict is still
+        // live in cand, or not in cand at all. Take what is stored, or the dynamic groups would
+        // list it again after referential integrity took it out.
+        let conflicts = if conflict_uuids.is_empty() {
+            Vec::new()
+        } else {
+            qs.internal_search(filter_all!(f_or(
+                conflict_uuids
+                    .iter()
+                    .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(*uuid)))
+                    .collect()
+            )))?
+        };
+        let recycled: BTreeMap<Uuid, &EntrySealedCommitted> = conflicts
+            .iter()
+            .filter(|entry| entry.mask_recycled_ts().is_none())
+            .map(|entry| (entry.get_uuid(), entry.as_ref()))
+            .collect();
+        let stored: Vec<EntrySealedCommitted>;
+        let cand = if recycled.is_empty() {
+            cand
+        } else {
+            stored = cand
+                .iter()
+                .map(|post| (*recycled.get(&post.get_uuid()).unwrap_or(&post)).clone())
+                .collect();
+            stored.as_slice()
+        };
+
         let dyngroup_change = super::dyngroup::DynGroup::post_modify(
             qs,
             pre_cand,
@@ -1326,6 +1683,10 @@ impl MemberOf {
             .chain(dyngroup_change)
             .chain(jit_affected)
             .collect();
+
+        // Kubidm: whether a group went to the recycle bin, came back, or is in a conflict.
+        let mut recheck_jit = false;
+        let mut cleared_groups = BTreeSet::new();
 
         for (pre, post) in pre_cand.iter().zip(cand.iter()).filter(|(pre, post)| {
             post.attribute_equality(Attribute::Class, &EntryClass::Group.into())
@@ -1360,12 +1721,15 @@ impl MemberOf {
             // Kubidm: a group that is recycled or revived loses or gets all its members, although
             // it lists the same ones. A replicated delete arrives here, not in post_delete.
             if pre.mask_recycled_ts().is_some() != post.mask_recycled_ts().is_some() {
-                for group in [pre.as_ref(), post] {
-                    for attr in [Attribute::Member, Attribute::DynMember] {
-                        affected_uuids.extend(group.get_ava_as_refuuid(attr).into_iter().flatten());
-                    }
-                    affected_uuids.extend(time_bounded_member_uuids(group));
-                }
+                recheck_jit = true;
+                affected_uuids.extend(listed_members(pre));
+                affected_uuids.extend(listed_members(post));
+            }
+
+            // Kubidm: memberof is not replicated, so a replicated group is stored without it.
+            if pre.attribute_pres(Attribute::MemberOf) && !post.attribute_pres(Attribute::MemberOf)
+            {
+                cleared_groups.insert(post.get_uuid());
             }
 
             // Compare the full grant, not just the member uuid, so that a change to
@@ -1380,7 +1744,24 @@ impl MemberOf {
             );
         }
 
-        apply_memberof(qs, affected_uuids)
+        // Kubidm: the members of all groups in a conflict are affected. Not all of these groups are
+        // in cand. And if two groups have the same uuid, referential integrity also takes that uuid
+        // out of the memberof of the members of the group that wins.
+        for group in conflicts
+            .iter()
+            .filter(|e| e.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
+        {
+            recheck_jit = true;
+            affected_uuids.extend(listed_members(group));
+        }
+
+        // Kubidm: the requests don't say who was a just-in-time member of these groups, because
+        // referential integrity has removed the group from them.
+        if recheck_jit {
+            affected_uuids.extend(jit_live_members(qs)?);
+        }
+
+        apply_memberof_after_repl(qs, affected_uuids, cleared_groups)
     }
 }
 

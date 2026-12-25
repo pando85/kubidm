@@ -65,13 +65,6 @@ pub(crate) fn guided_ui_enabled() -> bool {
     visitor().is_some_and(|visitor| visitor.wants_tips)
 }
 
-/// Does the page need the Rive player for the mascot? Only when it is asked for: there is no
-/// `kubidm-guide.riv`, and the player is 1.3 MB. `auto` has the crab made of parts, see
-/// [guide_crab_possible].
-pub(crate) fn guided_ui_animated() -> bool {
-    guided_ui_enabled() && guided_motion_mode() == GuidedMotionMode::Full
-}
-
 fn crab_goes_with(ui: GuidedUiMode, motion: GuidedMotionMode) -> bool {
     ui == GuidedUiMode::Full && motion == GuidedMotionMode::Auto
 }
@@ -127,7 +120,6 @@ pub(crate) fn is_reset_link() -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GuidedMotionMode {
     Auto,
-    Full,
     Reduced,
     Static,
 }
@@ -135,27 +127,15 @@ pub(crate) enum GuidedMotionMode {
 impl GuidedMotionMode {
     fn from_value(value: &str) -> Self {
         match value.trim().to_ascii_lowercase().as_str() {
-            "full" => Self::Full,
             "reduced" => Self::Reduced,
             "static" => Self::Static,
-            "auto" | "" => Self::Auto,
+            // Also "full", which once asked for another animation.
             _ => Self::Auto,
         }
     }
 }
 
-impl fmt::Display for GuidedMotionMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Auto => "auto",
-            Self::Full => "full",
-            Self::Reduced => "reduced",
-            Self::Static => "static",
-        })
-    }
-}
-
-pub(crate) fn guided_motion_mode() -> GuidedMotionMode {
+fn guided_motion_mode() -> GuidedMotionMode {
     std::env::var("KUBIDM_GUIDED_MOTION")
         .ok()
         .map(|value| GuidedMotionMode::from_value(&value))
@@ -477,7 +457,7 @@ mod tests {
 
     #[test]
     fn motion_mode_parser_is_bounded_and_safe_by_default() {
-        assert_eq!(GuidedMotionMode::from_value("full"), GuidedMotionMode::Full);
+        assert_eq!(GuidedMotionMode::from_value("full"), GuidedMotionMode::Auto);
         assert_eq!(
             GuidedMotionMode::from_value("REDUCED"),
             GuidedMotionMode::Reduced
@@ -500,8 +480,7 @@ mod tests {
             (None, "auto", true),
             (None, "unexpected", true),
             (Some("full"), "auto", true),
-            // The Rive player, for development.
-            (None, "full", false),
+            (None, "full", true),
             (None, "reduced", false),
             (None, "static", false),
             (Some("subtle"), "auto", false),
@@ -660,6 +639,5 @@ mod tests {
         assert_eq!(GuideRecommendation::Required.to_string(), "required");
         assert_eq!(GuideRecommendation::WorksOk.to_string(), "works_ok");
         assert_eq!(GuideSeverity::Critical.to_string(), "critical");
-        assert_eq!(GuidedMotionMode::Static.to_string(), "static");
     }
 }

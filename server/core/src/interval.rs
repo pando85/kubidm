@@ -17,18 +17,58 @@ use crate::backup::online::OnlineBackupJob;
 use crate::backup::pitr::PitrArchive;
 use crate::backup::verify::BackupVerifyJob;
 use crate::backup::{region_is_healthy, RegionSyncOutcome, S3BackupError, S3ClientWrapper};
-use crate::config::OnlineBackup;
+use crate::config::{Configuration, OnlineBackup, ServerRole};
 use crate::https::node_metrics::NodeMetrics;
 use crate::{CoreAction, TaskName};
 
 use crate::actors::{QueryServerReadV1, QueryServerWriteV1};
 use kubidm_proto::backup::{ReplicationConfig, S3Config};
-use kubidmd_lib::constants::{PURGE_FREQUENCY, TIME_BOUNDED_REFRESH_FREQUENCY};
+use kubidmd_lib::constants::{
+    PROTECTING_GROUPS_CHECK_FREQUENCY, PROTECTING_GROUPS_SUPPLIER_WAIT, PURGE_FREQUENCY,
+    TIME_BOUNDED_REFRESH_FREQUENCY,
+};
 use kubidmd_lib::event::{
     ApprovalSweepEvent, PurgeDeleteAfterEvent, PurgeRecycledEvent, PurgeTombstoneEvent,
     RefreshTimeBoundedMembershipEvent,
 };
 use kubidmd_lib::prelude::duration_from_epoch_now;
+use kubidmd_lib::server::builtin_missing::{ProtectionRestore, ProtectionWatch};
+use kubidmd_lib::status::{tracker_now, ReplicationStateTracker};
+
+/// Kubidm: whether this server may restore the built-in groups that protect others.
+#[derive(Debug, Clone)]
+pub(crate) struct ProtectionGate {
+    is_read_only: bool,
+    has_suppliers: bool,
+    tracker: ReplicationStateTracker,
+}
+
+impl ProtectionGate {
+    pub fn new(config: &Configuration, tracker: ReplicationStateTracker) -> Self {
+        Self {
+            is_read_only: config.role == ServerRole::ReadOnlyReplica,
+            has_suppliers: config
+                .repl_config
+                .as_ref()
+                .is_some_and(crate::repl::has_suppliers),
+            tracker,
+        }
+    }
+
+    pub fn current(&self) -> ProtectionRestore {
+        if self.is_read_only {
+            ProtectionRestore::ReadOnlyReplica
+        } else if self.has_suppliers
+            && !self
+                .tracker
+                .has_recent_changes(PROTECTING_GROUPS_SUPPLIER_WAIT, tracker_now())
+        {
+            ProtectionRestore::NotReplicated
+        } else {
+            ProtectionRestore::Allowed
+        }
+    }
+}
 
 pub(crate) struct IntervalActor;
 
@@ -121,6 +161,42 @@ impl IntervalActor {
             }
 
             info!("Stopped {}", super::TaskName::TimeBoundedRefresh);
+        })
+    }
+
+    /// Kubidm: check the built-in groups that protect others, restore them from the recycle
+    /// bin if `gate` allows it, and record the result in `metrics`. The first check ends before
+    /// this returns. On a server without replication suppliers it already restores them, so
+    /// that it accepts no connections before that was tried.
+    pub async fn start_protecting_groups_check(
+        server: &'static QueryServerWriteV1,
+        metrics: Arc<NodeMetrics>,
+        gate: ProtectionGate,
+        mut rx: broadcast::Receiver<CoreAction>,
+    ) -> tokio::task::JoinHandle<()> {
+        let mut watch = ProtectionWatch::default();
+        check_protecting_groups(server, &metrics, &mut watch, &gate).await;
+
+        tokio::spawn(async move {
+            let period = Duration::from_secs(PROTECTING_GROUPS_CHECK_FREQUENCY);
+            let mut inter = interval_at(Instant::now() + period, period);
+            inter.set_missed_tick_behavior(MissedTickBehavior::Skip);
+
+            loop {
+                tokio::select! {
+                    Ok(action) = rx.recv() => {
+                        match action {
+                            CoreAction::Shutdown => break,
+                            CoreAction::Reload => continue,
+                        }
+                    }
+                    _ = inter.tick() => {
+                        check_protecting_groups(server, &metrics, &mut watch, &gate).await;
+                    }
+                }
+            }
+
+            info!("Stopped {}", super::TaskName::ProtectingGroupsCheck);
         })
     }
 
@@ -317,6 +393,25 @@ impl IntervalActor {
             }
         })
     }
+}
+
+async fn check_protecting_groups(
+    server: &QueryServerWriteV1,
+    metrics: &NodeMetrics,
+    watch: &mut ProtectionWatch,
+    gate: &ProtectionGate,
+) {
+    let ct = duration_from_epoch_now();
+    let outcome = server
+        .handle_protecting_groups_check(watch, gate.current(), ct)
+        .await
+        .inspect_err(|err| {
+            error!(
+                ?err,
+                "Unable to check the built-in groups that protect others, will retry"
+            );
+        });
+    metrics.record_protecting_groups(&outcome, ct);
 }
 
 /// Start the task that runs `run` at every time of `schedule`, until the schedule has no

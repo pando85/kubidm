@@ -1,7 +1,7 @@
 [package]
 name = "kubidm-ldap-sync"
 description = "Kubidm Client Tools"
-documentation = "https://kubidm.github.io/kubidm/stable/"
+documentation = "https://pando85.github.io/kubidm/master/"
 
 version = { workspace = true }
 authors = { workspace = true }

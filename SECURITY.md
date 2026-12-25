@@ -24,18 +24,17 @@ happy to credit reporters in the advisory if they wish.
 
 ## Supported Versions
 
-Kubidm versions are `MAJOR.MINOR.PATCH`. `MAJOR.MINOR` follows the upstream Kanidm release series that Kubidm is
-storage-compatible with, and `PATCH` is Kubidm's own release counter. Security fixes are released as a new `PATCH` of
-the current series.
+Only the newest release gets security fixes. There are no backports: a fix comes in a new release, and to get it you
+upgrade. If a newer `MAJOR.MINOR` series is out, the fix is only there.
 
-| Version                             | Supported                        |
-| ----------------------------------- | -------------------------------- |
-| 1.13.x (latest patch release)       | :white_check_mark:               |
-| `devel` images / `master` branch    | Best effort, fixed on the branch |
-| < 1.13 and pre-releases (alpha, rc) | :x: please upgrade               |
+| Version                                                                       | Supported                        |
+| ----------------------------------------------------------------------------- | -------------------------------- |
+| The newest stable release, or the newest release candidate until there is one | :white_check_mark:               |
+| `devel` images / `master` branch                                              | Best effort, fixed on the branch |
+| Everything older                                                              | :x: please upgrade               |
 
-Only the latest patch release of the supported series receives fixes. When Kubidm moves to a new upstream series, the
-previous series stops being supported.
+The [support page](book/src/support.md#releases) has the release policy, and says
+[which versions can upgrade directly](book/src/support.md#upgrade-policy).
 
 ## Upstream Kanidm
 

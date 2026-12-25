@@ -27,6 +27,26 @@ the group allows [temporary memberships](time_bounded_membership.md), you can ch
 The right to manage people does not include the right to read groups: a member of `idm_people_admins` alone sees the
 names of the groups of a person, but can't open them. Add them to `idm_group_admins` too if they should.
 
+### Who Sees the Administration
+
+**Admin** appears in the web interface for everyone who can manage something there besides their own account. It has
+only the pages that are of use to them:
+
+| Page   | Appears for people who may                                      | For example members of                                              |
+| ------ | --------------------------------------------------------------- | ------------------------------------------------------------------- |
+| People | add people, or see and change others                            | `idm_people_admins`, `idm_people_on_boarding`, `idm_service_desk`   |
+| Groups | add groups, or see and change some, also as their entry manager | `idm_group_admins`, `idm_access_control_admins`, and entry managers |
+| OAuth2 | add OAuth2 clients, or see and change some                      | `idm_oauth2_admins`                                                 |
+
+Your own access control profiles count too. The right to only read others is not enough. The pages appear and go away
+with the rights, without signing in again.
+
+This decides only what the navigation offers. Anyone who is signed in can open the address of a page. It shows what
+their rights let them read, and the server checks every change.
+
+The group `idm_ui_enable_experimental_features` decided this before. It still exists, but membership has no effect on
+the web interface any more.
+
 ## Nested Groups
 
 Kubidm supports groups being members of groups, allowing nested groups. These nesting relationships are shown through

@@ -1,0 +1,4 @@
+/* A `group` that an OAuth2 client names, with a link if the reader can open it. */
+<div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span><div class="k-min0">
+	(%- if let Some(link) = self::link_of(group) -%)<a href="(( link ))">(( group.name ))</a>(%- else -%)<span>(( group.name ))</span>(%- endif -%)
+</div></div>

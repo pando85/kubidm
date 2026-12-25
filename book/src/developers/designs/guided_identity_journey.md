@@ -265,7 +265,7 @@ Example:
 - optional dialogs are dismissible;
 - the same optional recommendation is not repeated indefinitely;
 - no critical security fact exists only in a Crab Dialog;
-- dialog content must be localisable independently of the Rive asset.
+- dialog content must be localisable independently of the mascot artwork.
 
 ## Security micro-stories
 
@@ -447,7 +447,8 @@ Baseline behaviour:
 4. repeated dismissal suppresses proactive reminders for a substantial period or until circumstances change;
 5. completion suppresses the recommendation permanently while the condition remains satisfied.
 
-The exact timing is an implementation decision and should be testable/configurable rather than embedded into Rive.
+The exact timing is an implementation decision and should be testable/configurable rather than embedded into the
+animation.
 
 ## Authentication flow behaviour
 
@@ -718,7 +719,7 @@ Determines:
 - transition;
 - full/reduced/static visual rendering.
 
-The Rive asset never decides product policy or recommendation logic.
+The animation never decides product policy or recommendation logic.
 
 ## Conceptual semantic fields
 

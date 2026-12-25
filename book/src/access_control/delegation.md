@@ -35,7 +35,8 @@ Every template applies only to the targets in its scope (see below), and only gr
   **not change their mail address**. The mail address is effectively a credential: Kubidm sends account recovery links
   to it, and OAuth2 clients receive it as a verified address, so whoever can change it can take over the account.
 - `group_admin` is **read only**: the receivers can find the groups in scope and see their members. Managing members is
-  not delegated, see the warning below.
+  not delegated, see the warning below. As they can change nothing, the web interface shows them no **Admin**, see
+  [Who Sees the Administration](../accounts/groups.md#who-sees-the-administration).
 
 > [!WARNING]
 >

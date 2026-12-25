@@ -856,4 +856,179 @@ mod tests {
 
         server_txn.scim_assert(scim_assert).expect("Must not fail!");
     }
+
+    fn group_assertion(
+        id: Uuid,
+        name: &str,
+        classes: &[&str],
+        attrs: &[(Attribute, JsonValue)],
+    ) -> ScimEntryAssertion {
+        let mut all = BTreeMap::from([
+            (Attribute::Name, Some(JsonValue::String(name.into()))),
+            (Attribute::Class, Some(serde_json::json!(classes))),
+        ]);
+        all.extend(
+            attrs
+                .iter()
+                .map(|(attr, value)| (attr.clone(), Some(value.clone()))),
+        );
+        ScimEntryAssertion::Present { id, attrs: all }
+    }
+
+    /// Kubidm: a migration file changes and deletes a group that allows time-bounded
+    /// memberships, and can allow them.
+    #[qs_test]
+    async fn test_scim_migration_time_bounded_group(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let group = Uuid::new_v4();
+        let mut apply = |assertion| {
+            txn.scim_assert(ScimAssertEvent::new_migration(
+                vec![assertion],
+                Uuid::new_v4(),
+                Some(Default::default()),
+            ))
+            .expect("migration");
+            txn.internal_search_uuid(group)
+        };
+
+        apply(group_assertion(group, "group", &["group"], &[])).expect("created");
+        let classes = ["group", "time_bounded_grant"];
+        let max = (Attribute::MaxGrantDuration, serde_json::json!(3600));
+        let entry = apply(group_assertion(group, "group", &classes, &[max])).expect("enabled");
+        assert_eq!(
+            entry.get_ava_single_uint32(Attribute::MaxGrantDuration),
+            Some(3600)
+        );
+        let description = (Attribute::Description, serde_json::json!("changed"));
+        let entry =
+            apply(group_assertion(group, "group", &classes, &[description])).expect("changed");
+        assert_eq!(
+            entry.get_ava_single_utf8(Attribute::Description),
+            Some("changed")
+        );
+        // What the file doesn't name stays.
+        assert_eq!(
+            entry.get_ava_single_uint32(Attribute::MaxGrantDuration),
+            Some(3600)
+        );
+        assert_eq!(
+            apply(ScimEntryAssertion::Absent { id: group }).map(|_| ()),
+            Err(OperationError::NoMatchingEntries)
+        );
+    }
+
+    /// Kubidm: a file can change the class of an entry without naming what the server added.
+    #[qs_test]
+    async fn test_scim_migration_managed_classes(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let [parent, group, person, client] = [(); 4].map(|()| Uuid::new_v4());
+        let mut apply = |assertions| {
+            txn.scim_assert(ScimAssertEvent::new_migration(
+                assertions,
+                Uuid::new_v4(),
+                Some(Default::default()),
+            ))
+            .expect("migration");
+            [group, person, client].map(|uuid| txn.internal_search_uuid(uuid).expect("entry"))
+        };
+        let shown = |name: &str| (Attribute::DisplayName, serde_json::json!(name));
+        let has = |entry: &EntrySealedCommitted, class: EntryClass| {
+            entry.attribute_equality(Attribute::Class, &class.into())
+        };
+        let person_classes = ["person", "account"];
+        let client_classes = [
+            "account",
+            "oauth2_resource_server",
+            "oauth2_resource_server_public",
+        ];
+        let client_attrs = |name: &str| {
+            [
+                shown(name),
+                (
+                    Attribute::OAuth2RsOriginLanding,
+                    serde_json::json!("https://app.example.com/"),
+                ),
+            ]
+        };
+
+        let members = (Attribute::Member, serde_json::json!(["group", "person"]));
+        let [in_group, in_person, new_client] = apply(vec![
+            group_assertion(parent, "parent", &["group"], &[members]),
+            group_assertion(group, "group", &["group"], &[]),
+            group_assertion(person, "person", &person_classes, &[shown("before")]),
+            group_assertion(client, "client", &client_classes, &client_attrs("before")),
+        ]);
+        assert!(has(&in_group, EntryClass::MemberOf));
+        assert!(has(&in_person, EntryClass::MemberOf));
+        assert!(has(&new_client, EntryClass::KeyObject));
+
+        let [in_group, in_person, new_client] = apply(vec![
+            group_assertion(group, "group", &["group", "time_bounded_grant"], &[]),
+            group_assertion(person, "person", &person_classes, &[shown("after")]),
+            group_assertion(client, "client", &client_classes, &client_attrs("after")),
+        ]);
+        assert!(has(&in_group, EntryClass::TimeBoundedGrant));
+        for entry in [&in_group, &in_person] {
+            assert!(has(entry, EntryClass::MemberOf));
+            assert!(entry.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(parent)));
+        }
+        for entry in [&in_person, &new_client] {
+            assert!(
+                entry.attribute_equality(Attribute::DisplayName, &PartialValue::new_utf8s("after"))
+            );
+        }
+        assert!(has(&new_client, EntryClass::KeyObject));
+
+        // A class that a file can manage goes when it isn't named.
+        let [in_group, ..] = apply(vec![group_assertion(group, "group", &["group"], &[])]);
+        assert!(!has(&in_group, EntryClass::TimeBoundedGrant));
+        assert!(has(&in_group, EntryClass::MemberOf));
+    }
+
+    /// Kubidm: a migration file that names an entry it can't change fails. It is not recorded
+    /// as applied.
+    #[qs_test]
+    async fn test_scim_migration_entry_not_allowed(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let id = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut txn = server.write(ct).await.unwrap();
+        txn.internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Group.to_value()),
+            (Attribute::Name, Value::new_iname("other")),
+            (Attribute::Uuid, Value::Uuid(other))
+        )])
+        .expect("group");
+        txn.commit().expect("commit");
+
+        let not_allowed = UUID_SYSTEM_CONFIG;
+        let description = serde_json::json!("changed");
+        let changed = ScimEntryAssertion::Present {
+            id: not_allowed,
+            attrs: BTreeMap::from([(Attribute::Description, Some(description))]),
+        };
+        for asserts in [
+            vec![changed],
+            vec![ScimEntryAssertion::Absent { id: not_allowed }],
+            // With another one that it can delete.
+            vec![
+                ScimEntryAssertion::Absent { id: not_allowed },
+                ScimEntryAssertion::Absent { id: other },
+            ],
+        ] {
+            let mut txn = server.write(ct).await.unwrap();
+            assert_eq!(
+                txn.scim_assert(ScimAssertEvent::new_migration(
+                    asserts,
+                    id,
+                    Some(Default::default())
+                )),
+                Err(OperationError::MissingEntries)
+            );
+        }
+        let mut txn = server.read().await.unwrap();
+        assert!(txn.internal_search_uuid(id).is_err());
+        assert!(txn.internal_search_uuid(other).is_ok());
+    }
 }

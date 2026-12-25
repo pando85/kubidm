@@ -28,8 +28,8 @@ classifiers = [
 ]
 
 [project.urls]
-homepage = "https://kubidm.com/"
-repository = "https://github.com/kubidm/kubidm"
+homepage = "https://pando85.github.io/kubidm/"
+repository = "https://github.com/pando85/kubidm"
 
 [project.scripts]
 kubidm_openapi_codegen = "kubidm.openapi_codegen:main"

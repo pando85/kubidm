@@ -17,16 +17,9 @@ The Kubidm UNIX Daemon:
 - Caches and resolves the content of `/etc/passwd` and `/etc/group` improving system performance.
 - Has a small set of hardened libraries to reduce attack surface.
 
-We recommend you install the client daemon from your system package manager:
-
-```bash
-# OpenSUSE
-zypper in kubidm-unixd-clients
-# Fedora
-dnf install kubidm-unixd-clients
-# FreeBSD
-pkg install kubidm-client
-```
+Kubidm does not publish packages of the client daemon yet. On Debian and Ubuntu, use the
+[packages of upstream Kanidm](../packaging/ppa_packages.md), which work with a Kubidm server. Their files, services and
+commands have [other names](../migrating-from-kanidm.md#unix-clients) than on this page.
 
 You can check the daemon is running on your Linux system with:
 
@@ -308,4 +301,4 @@ Documentation examples for the following Linux distributions are available:
 - [FreeBSD](pam_and_nsswitch/freebsd.md)
 - [SUSE / OpenSUSE](pam_and_nsswitch/suse.md)
 - [Fedora](pam_and_nsswitch/fedora.md)
-- Debian / Ubuntu - Installed with the packages from [kubidm/kubidm_ppa](https://kubidm.github.io/kubidm_ppa/).
+- Debian / Ubuntu - Configured by the [packages](../packaging/ppa_packages.md).

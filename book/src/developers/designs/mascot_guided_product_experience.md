@@ -1,6 +1,7 @@
 # ADR: Mascot-Guided Product Experience
 
-- **Status:** Proposed
+- **Status:** Proposed. The parts about Rive are superseded: the crab is built as described in
+  [Mascot animation](mascot_animation.md), and Rive was removed. They stay here as the record of what was considered
 - **Date:** 2026-07-25
 - **Decision owners:** Kubidm maintainers
 - **Scope:** Kubidm Web UI, product identity, motion system, and browser-side asset delivery

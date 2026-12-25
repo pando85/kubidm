@@ -10,7 +10,7 @@ function render() {
     if (entries.length === 0) {
         const empty = document.createElement("li");
         empty.className = "ui-lab-event-empty";
-        empty.textContent = "No semantic or renderer events yet.";
+        empty.textContent = "No semantic events yet.";
         output.append(empty);
         return;
     }
@@ -34,10 +34,6 @@ function record(name, detail) {
 
 window.addEventListener("kubidm:guide-state", (event) => {
     record("kubidm:guide-state", event.detail);
-});
-
-window.addEventListener("kubidm:guide-diagnostics", (event) => {
-    record("kubidm:guide-diagnostics", event.detail);
 });
 
 for (const name of ["start", "submit", "cancelled", "error"]) {
