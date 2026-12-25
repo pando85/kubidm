@@ -2,7 +2,7 @@
 name = "kubidm-mail-sender"
 default-run = "kubidm-mail-sender"
 description = "Kubidm Mail Sender Service"
-documentation = "https://kubidm.github.io/kubidm/stable/"
+documentation = "https://pando85.github.io/kubidm/master/"
 version.workspace = true
 authors.workspace = true
 rust-version.workspace = true

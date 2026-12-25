@@ -9,6 +9,9 @@ Before=radiusd.service
 
 [Service]
 Type=notify
+# The server is only ready after its migrations. With a large database, the first start after an
+# upgrade can take much longer than the default limit of 90 seconds.
+TimeoutStartSec=30min
 DynamicUser=yes
 User=kubidmd_dyn
 Group=kubidmd

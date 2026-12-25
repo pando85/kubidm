@@ -89,19 +89,35 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # source: the Kanidm version that creates the data. A release tag, a series (vX.Y, its
+        #   latest patch release), or the upstream revision merged into this tree as it is
+        #   (merged) or with a stable version (merged-stable).
+        # intermediate: the Kanidm release that upgrades the data before Kubidm, if any.
+        # fork: the Kubidm build that migrates it. "stable" builds this tree with the version of
+        #   the stable release it leads to, which is what operators run in the end. The drop-in
+        #   test in kanidm-image-swap.yml migrates 1.12.4 with the version of this tree.
+        #
+        # To test another Kanidm release, such as v1.13.0 once it is out, add a leg:
+        #   - leg: v1.13.0
+        #     source: v1.13.0
+        #     fork: stable
         include:
           # Actual merged upstream revision, developer and release-shaped builds.
           - leg: merged
             source: merged
+            fork: pre-release
           - leg: merged-stable
             source: merged-stable
+            fork: stable
           # Previous stable series.
           - leg: v1.12.4
             source: v1.12.4
+            fork: stable
           # Older series: latest 1.11.x, upgraded by upstream v1.12.4, then Kubidm.
           - leg: v1.11-via-v1.12.4
             source: v1.11
             intermediate: v1.12.4
+            fork: stable
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -164,10 +180,10 @@ jobs:
           if [ -n "$INTERMEDIATE" ]; then
             build "$INTERMEDIATE" "$RUNNER_TEMP/intermediate-bin"
           fi
-      # Build both sides without the dev suffix to exercise the real release
+      # Build without the pre-release suffix to exercise the real release
       # initialization path. Never hand-edit replication metadata in a fixture.
       - name: Prepare release-shaped fork build
-        if: matrix.source == 'merged-stable'
+        if: matrix.fork == 'stable'
         run: python3 scripts/compat-release-shape.py
       - name: Build fork binaries
         run: cargo build --locked --bin kubidm --bin kubidmd
@@ -195,6 +211,8 @@ jobs:
           SOURCE: ${{ matrix.source }}
           INTERMEDIATE: ${{ matrix.intermediate }}
           COMPAT_ARTIFACT_DIR: ${{ runner.temp }}/compat-artifacts
+          # On a release pull request this tree has a stable version already.
+          COMPAT_FORK_BUILD: ${{ matrix.fork == 'stable' && 'stable' || '' }}
         run: |
           args=()
           if [ -n "$INTERMEDIATE" ]; then

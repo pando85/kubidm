@@ -2,6 +2,7 @@ use crate::prelude::*;
 use std::collections::BTreeSet;
 
 use crate::filter::{Filter, FilterValid, FilterValidResolved};
+use crate::server::access::utils::check_time_restriction;
 use crate::server::delegation::{DelegationTemplate, DelegationTemplateGrant};
 
 use kubidm_proto::internal::Filter as ProtoFilter;
@@ -573,6 +574,20 @@ impl AccessControlProfile {
     /// The uuid of the profile entry.
     pub fn uuid(&self) -> Uuid {
         self.uuid
+    }
+
+    /// Kubidm: is `now` in the time window of the profile? See `utils::check_time_restriction`.
+    pub(crate) fn is_in_force(&self, now: time::OffsetDateTime) -> bool {
+        check_time_restriction(self.time_restriction_start, self.time_restriction_end, now)
+    }
+
+    /// Kubidm: can this profile be about an entry with these classes that is not the reader? See
+    /// [`Filter::may_match_another`]. This is no access check.
+    pub(crate) fn may_target_another(&self, has_class: impl Fn(&str) -> Option<bool>) -> bool {
+        match &self.target {
+            AccessControlTarget::Scope(filter) => filter.may_match_another(has_class),
+            AccessControlTarget::None => false,
+        }
     }
 
     pub(super) fn try_from(

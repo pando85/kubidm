@@ -279,6 +279,14 @@ fn supplier_peers(repl_config: &ReplicationConfiguration) -> (Vec<String>, bool)
     (peers, automatic)
 }
 
+/// Kubidm: whether this node pulls from any other.
+pub(crate) fn has_suppliers(repl_config: &ReplicationConfiguration) -> bool {
+    repl_config
+        .manual
+        .values()
+        .any(|node| !matches!(node, RepNodeConfig::AllowPull { .. }))
+}
+
 /// What the health tracker needs to know about replication at startup. The supplier
 /// peers are the `pull` and `mutual-pull` nodes: `allow-pull` nodes only pull from us.
 /// Whether this node has synced before only matters when a supplier is configured with
@@ -791,6 +799,10 @@ async fn repl_run_consumer_inner(
         return None;
     }
 
+    // Kubidm: such a supplier has changes that this node doesn't get, or the other way round.
+    // It counts as a success below.
+    let is_unwilling = matches!(changes, ReplIncrementalContext::UnwillingToSupply);
+
     // Now apply the changes if possible
     let consumer_state = {
         let ct = duration_from_epoch_now();
@@ -819,6 +831,9 @@ async fn repl_run_consumer_inner(
         ConsumerState::Ok => {
             info!("Incremental Replication Success");
             tracker.notify_replication_incremental_success(peer_url, now_secs());
+            if !is_unwilling {
+                tracker.notify_replication_caught_up(peer_url, now_secs());
+            }
             // return to bypass the failure message.
             Some(socket_addr)
         }

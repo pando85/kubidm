@@ -386,7 +386,7 @@ impl Plugin for AttrUnique {
 
             let mut work_set = qs.internal_search_writeable(&filt)?;
 
-            for (_, entry) in work_set.iter_mut() {
+            for (pre, entry) in work_set.iter_mut() {
                 let Some(uuid) = entry.get_uuid() else {
                     error!("Impossible state. Entry that was declared in conflict map does not have a uuid.");
                     return Err(OperationError::InvalidState);
@@ -396,6 +396,14 @@ impl Plugin for AttrUnique {
                 conflict_uuids.insert(uuid);
 
                 if let Some(conflict_uuid_set) = conflict_uuid_map.get(&uuid) {
+                    // Kubidm: nothing else tells an administrator which entries are gone.
+                    error!(
+                        entry_uuid = %uuid,
+                        entry = %pre.get_display_id(),
+                        conflicts_with = ?conflict_uuid_set,
+                        "Moving an entry to the recycle bin: it was given the same name or other \
+                         unique value as another entry on another server. The other entry is moved too."
+                    );
                     entry.to_conflict(conflict_uuid_set.iter().copied())
                 } else {
                     error!("Impossible state. Entry that was declared in conflict map was not present in work set.");

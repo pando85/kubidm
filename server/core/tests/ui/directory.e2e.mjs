@@ -1,8 +1,8 @@
 import { expect, test } from "../guide/playwright.mjs";
 import { administrators, createGroup, createPerson, PASSWORD, setCredentials } from "./seed.mjs";
-import { picture, ready, signIn, unlock } from "./steps.mjs";
+import { confirm, picture, ready, signIn, unlock } from "./steps.mjs";
 
-// The pages for people and groups as pictures, and the dialogs, which need a browser.
+// The pages for people, groups and OAuth2 clients as pictures, and the dialogs, which need a browser.
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const heading = (page) => page.locator("h1");
 
@@ -36,7 +36,7 @@ test("People and groups", async ({ page, request }) => {
         await createPerson(idmAdmin, name, displayname);
     }
     const secret = await setCredentials(idmAdmin, "pat.admin");
-    for (const group of ["idm_ui_enable_experimental_features", "idm_people_admins", "idm_group_admins"]) {
+    for (const group of ["idm_people_admins", "idm_group_admins"]) {
         await idmAdmin.addMembers(group, ["pat.admin"]);
     }
     await createGroup(idmAdmin, "office_vienna", { description: ["Doors and printers of the office in Vienna."] });
@@ -158,5 +158,139 @@ test("People and groups", async ({ page, request }) => {
         await picture(page, "group-edit");
         await page.goto("/ui/admin/group/new");
         await picture(page, "group-new");
+    });
+});
+
+test("OAuth2 clients", async ({ page, request }) => {
+    test.setTimeout(300_000);
+    const { idmAdmin } = await administrators(request);
+    await createPerson(idmAdmin, "lena.oduya", "Lena Oduya");
+    const secret = await setCredentials(idmAdmin, "lena.oduya");
+    await idmAdmin.addMembers("idm_oauth2_admins", ["lena.oduya"]);
+    for (const name of ["wiki_editors", "wiki_readers"]) await createGroup(idmAdmin, name);
+    const client = (kind, name, displayname, attrs = {}) =>
+        idmAdmin.post(`/v1/oauth2/${kind}`, {
+            attrs: {
+                name: [name],
+                displayname: [displayname],
+                oauth2_rs_origin_landing: [`https://${name}.example.com/`],
+                ...attrs,
+            },
+        });
+    await client("_basic", "team_wiki", "Team Wiki", { oauth2_allow_insecure_client_disable_pkce: ["true"] });
+    await client("_public", "phone_app", "Phone App");
+    const wiki = "/v1/oauth2/team_wiki";
+    for (const address of ["https://team_wiki.example.com/oauth2/callback", "app://com.example.team-wiki"]) {
+        await idmAdmin.post(`${wiki}/_attr/oauth2_rs_origin`, [address]);
+    }
+    await idmAdmin.post(`${wiki}/_scopemap/wiki_editors`, ["openid", "profile", "email", "groups"]);
+    await idmAdmin.post(`${wiki}/_scopemap/wiki_readers`, ["openid", "profile"]);
+    await idmAdmin.post(`${wiki}/_sup_scopemap/wiki_editors`, ["wiki_write"]);
+    await idmAdmin.post(`${wiki}/_claimmap/wiki_role/wiki_editors`, ["editor", "reviewer"]);
+    const stored = await idmAdmin.get(`${wiki}/_basic_secret`);
+    const uuid = await idmAdmin.uuid("oauth2", "team_wiki");
+    const view = `/ui/admin/oauth2/${uuid}/view`;
+    const secretCard = page.locator("#secret-card");
+    let locked;
+
+    await signIn(page, "lena.oduya", PASSWORD, secret);
+
+    await test.step("List", async () => {
+        await page.goto("/ui/admin/oauth2");
+        await picture(page, "oauth2-clients");
+        await page.goto("/ui/admin/oauth2?q=nothing-has-this-name");
+        await picture(page, "oauth2-clients-none");
+        await page.goto("/ui/admin/oauth2/11111111-1111-4111-8111-111111111111/view");
+        await picture(page, "oauth2-client-missing");
+    });
+
+    await test.step("Before and after unlocking", async () => {
+        await page.goto("/ui/admin/oauth2?q=team");
+        await page.getByRole("link", { name: "Team Wiki" }).click();
+        await expect(heading(page)).toContainText("Team Wiki is open to 2 groups");
+        await expect(button(page, "Show secret")).toHaveCount(0);
+        await picture(page, "oauth2-client-locked");
+        locked = await page.context().cookies();
+        await unlock(page, PASSWORD, secret);
+        await page.goto(view);
+        expect(await page.content()).not.toContain(stored);
+        await picture(page, "oauth2-client");
+        await lookAtDialog(page, button(page, "Delete client"), "#deleteModal", "oauth2-client-delete");
+    });
+
+    await test.step("Secret", async () => {
+        await ready(button(page, "Show secret"));
+        await button(page, "Show secret").click();
+        await expect(page.locator("#secret-title")).toBeFocused();
+        await expect(page.locator("#client-secret")).toHaveText(stored);
+        await expect(secretCard.locator('[data-copy="client-secret"]')).toBeVisible();
+        await picture(page, "oauth2-client-secret");
+        expect(page.url()).not.toContain(stored);
+        const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+        expect(kept).not.toContain(stored);
+        // A browser that keeps the page for Back gets it without the secret.
+        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+        expect(await page.content()).not.toContain(stored);
+        // It is gone after leaving the page.
+        await page.goto("/ui/admin/oauth2");
+        await page.goBack();
+        await expect(heading(page)).toContainText("Team Wiki");
+        await expect(page.locator("#client-secret")).toHaveCount(0);
+    });
+
+    await test.step("A public client that nobody can use", async () => {
+        await page.goto(`/ui/admin/oauth2/${await idmAdmin.uuid("oauth2", "phone_app")}/view`);
+        await expect(heading(page)).toContainText("nobody yet");
+        await expect(secretCard).toHaveCount(0);
+        await picture(page, "oauth2-client-public");
+        await button(page, "Delete client").click();
+        await page.locator("#deleteModal").getByRole("button", { name: "Delete client", exact: true }).click();
+        await expect(page.getByText("The OAuth2 client was deleted.")).toBeVisible();
+        await expect(page.getByRole("link", { name: "Phone App" })).toHaveCount(0);
+        await picture(page, "oauth2-client-deleted");
+    });
+
+    await test.step("Add a client", async () => {
+        await page.goto("/ui/admin/oauth2");
+        await page.getByRole("link", { name: "Add OAuth2 client" }).click();
+        await expect(page.locator("#display_name")).toBeFocused();
+        await picture(page, "oauth2-client-new");
+        await page.locator("#display_name").fill("Photo Library");
+        await page.locator("#name").fill("photo_library");
+        await page.locator("#landing").fill("https://photos.example.com");
+        await page.locator("#redirects").fill("https://photos.example.com/callback\nphotos.example.com/mobile");
+        await page.locator("#group").fill("wiki_readers");
+        await button(page, "Add OAuth2 client").click();
+        await expect(page.getByText("photos.example.com/mobile is not a full address.")).toBeVisible();
+        await expect(page.locator("#redirects")).toBeFocused();
+        await picture(page, "oauth2-client-new-error");
+        await page.locator("#redirects").fill("https://photos.example.com/callback\napp://com.example.photos");
+
+        // As if the unlocked time had ended. Unlocking in a new tab keeps what was entered.
+        await ready(button(page, "Add OAuth2 client"));
+        await page.context().addCookies(locked);
+        await button(page, "Add OAuth2 client").click();
+        const unlockHere = page.getByRole("link", { name: "Unlock in a new tab" });
+        await expect(unlockHere).toBeVisible();
+        await picture(page, "oauth2-client-new-locked");
+        const [tab] = await Promise.all([page.waitForEvent("popup"), unlockHere.click()]);
+        await confirm(tab, PASSWORD, secret);
+        await tab.close();
+        await expect(page.locator("#name")).toHaveValue("photo_library");
+        await button(page, "Add OAuth2 client").click();
+        await expect(page.getByText("The client was added.")).toBeVisible();
+        await expect(heading(page)).toContainText("Photo Library is open to 1 group");
+        await picture(page, "oauth2-client-added");
+    });
+
+    await test.step("A long name without spaces", async () => {
+        await client("_basic", "long_name", "W".repeat(120));
+        await page.goto(`/ui/admin/oauth2/${await idmAdmin.uuid("oauth2", "long_name")}/view`);
+        await expect(button(page, "Show secret")).toBeVisible();
+        for (const width of [320, 390, 1280]) {
+            await page.setViewportSize({ width, height: 800 });
+            const tooWide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+            expect(tooWide, `at ${width}`).toBeLessThanOrEqual(0);
+        }
     });
 });
