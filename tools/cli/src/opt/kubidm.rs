@@ -1908,7 +1908,8 @@ pub struct AccessRuleSetConditionsOpt {
 #[derive(Debug, Subcommand, Clone)]
 pub enum AccessRuleOpt {
     #[clap(name = "list")]
-    /// List the access rules and their conditions
+    /// List the access rules and their conditions. Rules that you may not read completely are
+    /// left out.
     List {
         /// Only list the rules that have conditions
         #[clap(long)]

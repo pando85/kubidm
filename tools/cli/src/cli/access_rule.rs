@@ -16,7 +16,7 @@ use kubidm_proto::constants::ATTR_CLASS;
 use serde::Serialize;
 use std::fmt::Write;
 use time::format_description::well_known::Rfc3339;
-use time::OffsetDateTime;
+use time::{OffsetDateTime, UtcOffset};
 
 /// Who manages access rules, for the refusals that may come from missing rights.
 const RULE_ADMINS: &str = "Access rules are managed by members of idm_access_control_admins.";
@@ -48,7 +48,9 @@ fn clear(current: &AccessRuleConditions, cleared: &[AccessRuleCondition]) -> Acc
     conditions
 }
 
+/// In UTC, as the server stores it: the same time always looks the same.
 fn format_time(time: OffsetDateTime) -> String {
+    let time = time.checked_to_offset(UtcOffset::UTC).unwrap_or(time);
     time.format(&Rfc3339).unwrap_or_else(|_| time.to_string())
 }
 
@@ -240,8 +242,18 @@ fn describe_change(rule: &AccessRule, after: &AccessRule, now: OffsetDateTime) -
         text,
         "\nstate after the change: {}\n\n{}",
         describe_state(after.state_at(now)),
-        describe_effect(rule.conditions.effect_of(&after.conditions, now))
+        describe_effect(rule.conditions.effect_of(&after.conditions))
     );
+    let (old, new) = (rule.conditions.from, after.conditions.from);
+    let has_passed = |from: Option<OffsetDateTime>| from.is_none_or(|from| from <= now);
+    if old != new && has_passed(old) && has_passed(new) {
+        let _ = write!(
+            text,
+            "\nBy the clock of this machine ({}), the start has already passed, so changing it \
+             would make no difference. The server decides by its own clock.",
+            format_time(now)
+        );
+    }
     text
 }
 
@@ -339,7 +351,7 @@ async fn change_conditions(
             rule: &rule.name,
             before: &rule.conditions,
             after: &after.conditions,
-            effect: rule.conditions.effect_of(&after.conditions, now),
+            effect: rule.conditions.effect_of(&after.conditions),
             changed,
         }),
         OutputMode::Text => println!("{text}"),
@@ -383,7 +395,16 @@ async fn change_conditions(
         .idm_access_rule_set_conditions(&rule, &after.conditions, local_now())
         .await
     {
-        Ok(()) => report(true, "Success"),
+        Ok(()) => {
+            report(true, "Success");
+            // On stderr: the output stays parseable.
+            info!(
+                "With several servers, look at the rule again with `kubidm system access-rule \
+                 show {}` once they have replicated: a change that somebody else made on \
+                 another server at the same time is merged with this one.",
+                rule.name
+            );
+        }
         Err(err) => handle_rule_error(err, output_mode),
     }
 }
@@ -600,6 +621,44 @@ mod tests {
         assert!(describe_change(&before, &after, now()).contains("gives MORE access than before."));
         assert!(describe_change(&after, &before, now()).contains("gives LESS access than before."));
         assert!(describe_change(&before, &before, now()).contains("makes no difference"));
+    }
+
+    /// The clock of this machine can be ahead of the one of the server, so removing a start
+    /// that seems to have passed is never said to make no difference.
+    #[test]
+    fn test_removing_a_passed_start_is_not_called_harmless() {
+        let before = rule(AccessRuleConditions {
+            from: Some(now() - Duration::minutes(5)),
+            ..Default::default()
+        });
+        let after = rule(AccessRuleConditions::default());
+        let text = describe_change(&before, &after, now());
+        for expected in [
+            "gives MORE access than before.",
+            "By the clock of this machine (2024-10-04T00:00:00Z), the start has already passed",
+            "The server decides by its own clock.",
+        ] {
+            assert!(text.contains(expected), "{expected}\n---\n{text}");
+        }
+        // One that is still to come needs no such note.
+        let text = describe_change(&before, &after, now() - Duration::hours(1));
+        assert!(!text.contains("By the clock"), "{text}");
+    }
+
+    /// The same time with another offset is the same condition.
+    #[test]
+    fn test_same_time_with_another_offset_is_kept() {
+        let before = rule(all());
+        let mut after = before.clone();
+        after.conditions.until = all()
+            .until
+            .map(|until| until.to_offset(time::macros::offset!(+01:00)));
+        let text = describe_change(&before, &after, now());
+        assert!(text.contains("\n  = until: "), "{text}");
+        assert!(
+            !text.contains("\n  + ") && !text.contains("\n  - "),
+            "{text}"
+        );
     }
 
     #[test]

@@ -85,12 +85,19 @@ kubidm system access-rule clear-conditions idm_acp_group_entry_managed_by_modify
 Both commands first show the rule, each condition that is added, removed or kept, and whether the rule then gives more
 or less access. Then they ask for confirmation. `--dry-run` only shows this, and `--yes` doesn't ask, for scripts.
 
-- Conditions that you don't name stay as they are. If somebody else changed the conditions of the rule in the meantime,
-  nothing is changed.
+- Conditions that you don't name stay as they are. If the conditions of the rule were changed on the same server in the
+  meantime, nothing is changed. Other changes of the rule are not checked.
+- **With several servers, this check only covers the server that the command talks to.** Replication merges each
+  condition on its own. If two people change the same rule on two servers before these have replicated, both changes are
+  made. For example, if each removes a different condition, the rule can lose both, and gives more access than either
+  expected. Change rules on one server, or look at the rule with `show` after the servers have replicated.
+- Whether a start or an end has passed is shown by the clock of the machine that runs the command. The server decides by
+  its own clock.
 - Times are in RFC 3339 with an offset, such as `2030-01-31T18:00:00+01:00`. A time without an offset is refused.
 - A maximum age of 0, an end that is not in the future and an end that is not after the start are refused: the rule
   would never apply. So is every condition on `idm_acp_acp_manage`.
-- The commands only show rules whose conditions you may read. For [delegations](delegation.md), use `kubidm delegation`.
+- The commands only show rules that you may read completely, and leave out all others. For [delegations](delegation.md),
+  use `kubidm delegation`.
 
 The Rust client has the same checks in `idm_access_rule_set_conditions`. The raw API (`/v1/raw/modify`) does not have
 them.

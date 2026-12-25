@@ -167,11 +167,13 @@ impl AccessRuleConditions {
         Ok(())
     }
 
-    /// What the change from these conditions to `new` does to the access, from `now` on.
-    pub fn effect_of(&self, new: &Self, now: OffsetDateTime) -> AccessRuleEffect {
+    /// What the change from these conditions to `new` does to the access.
+    ///
+    /// Removing a start counts as wider even if it has passed by the clock of this machine:
+    /// by the clock of the server, which decides, it may still be to come.
+    pub fn effect_of(&self, new: &Self) -> AccessRuleEffect {
         // For each condition: is the new one stricter (Greater) or looser (Less)? No maximum
-        // age is looser than any, and so is no end. A start that has passed is like none.
-        let start = |conditions: &Self| conditions.from.filter(|from| *from > now);
+        // age is looser than any, and so are no start and no end.
         let strictness = [
             new.needs_privileged_session()
                 .cmp(&self.needs_privileged_session()),
@@ -179,7 +181,7 @@ impl AccessRuleConditions {
                 (Some(old), Some(new)) => old.cmp(&new),
                 (old, new) => new.is_some().cmp(&old.is_some()),
             },
-            start(new).cmp(&start(self)),
+            new.from.cmp(&self.from),
             match (self.until, new.until) {
                 (Some(old), Some(new)) => old.cmp(&new),
                 (old, new) => new.is_some().cmp(&old.is_some()),
@@ -453,15 +455,24 @@ impl TryFrom<&Entry> for AccessRule {
     }
 }
 
-/// The terms that match all access rules whose conditions the caller may read.
+/// The terms that match all access rules that the caller may read completely.
 ///
 /// The server only returns an entry if the caller may read every attribute of the filter. The
-/// second term is always true, but it names all conditions. So a rule whose conditions are
-/// hidden from the caller is not returned at all, rather than shown without conditions.
+/// second term is always true, but it names all attributes that are shown. So a rule with a
+/// condition, receiver or right that is hidden from the caller is not returned at all, rather
+/// than shown without it.
 fn readable_rules() -> Vec<Filter> {
     let class = Filter::Eq(ATTR_CLASS.to_string(), ACCESS_CONTROL_PROFILE.to_string());
-    let conditions = [
+    let shown = [
         ATTR_ACP_ENABLE,
+        ATTR_ACP_RECEIVER_GROUP,
+        ATTR_ACP_TARGET_SCOPE,
+        ATTR_ACP_SEARCH_ATTR,
+        ATTR_ACP_MODIFY_PRESENTATTR,
+        ATTR_ACP_MODIFY_REMOVEDATTR,
+        ATTR_ACP_MODIFY_CLASS,
+        ATTR_ACP_CREATE_ATTR,
+        ATTR_ACP_CREATE_CLASS,
         ATTR_ACP_REQUIRE_REAUTH,
         ATTR_ACP_REAUTH_MAX_AGE,
         ATTR_ACP_TIME_RESTRICTION_START,
@@ -470,12 +481,12 @@ fn readable_rules() -> Vec<Filter> {
     .map(|attr| Filter::Pres(attr.to_string()));
     vec![
         class.clone(),
-        Filter::Or(std::iter::once(class).chain(conditions).collect()),
+        Filter::Or(std::iter::once(class).chain(shown).collect()),
     ]
 }
 
 impl KubidmClient {
-    /// All access rules whose conditions you may read, by name. Delegations are not part of
+    /// All access rules that you may read completely, by name. Delegations are not part of
     /// them, see `delegation_list`.
     pub async fn idm_access_rule_list(&self) -> Result<Vec<AccessRule>, AccessRuleError> {
         let mut rules = self
@@ -488,7 +499,7 @@ impl KubidmClient {
         Ok(rules)
     }
 
-    /// The access rule `id` (name or uuid), if it exists and you may read its conditions.
+    /// The access rule `id` (name or uuid), if it exists and you may read it completely.
     pub async fn idm_access_rule_get(
         &self,
         id: &str,
@@ -511,6 +522,11 @@ impl KubidmClient {
     /// condition, copy it from `rule`. The conditions are checked at `now` before anything is
     /// sent. Fails with [`AccessRuleError::Changed`], without a change, if the rule doesn't
     /// have the conditions of `rule` any more.
+    ///
+    /// The server checks this on its own copy of the rule, and nothing but the conditions.
+    /// Replication merges each condition on its own: when others change the same rule on
+    /// another server before the two have replicated, both changes are made, and together
+    /// they can remove more than either was meant to. Read the rule again after replication.
     pub async fn idm_access_rule_set_conditions(
         &self,
         rule: &AccessRule,
@@ -716,6 +732,8 @@ mod tests {
                 conditions(false, None, hours(1), None),
                 conditions(false, None, hours(2), None),
             ),
+            // Also a start that has passed: the clock of the server may be behind.
+            (none.clone(), conditions(false, None, hours(-1), None)),
             (none.clone(), conditions(false, None, None, hours(1))),
             (
                 conditions(false, None, None, hours(2)),
@@ -723,7 +741,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                loose.effect_of(&strict, now()),
+                loose.effect_of(&strict),
                 AccessRuleEffect {
                     narrower: true,
                     wider: false
@@ -731,7 +749,7 @@ mod tests {
                 "{loose:?} {strict:?}"
             );
             assert_eq!(
-                strict.effect_of(&loose, now()),
+                strict.effect_of(&loose),
                 AccessRuleEffect {
                     narrower: false,
                     wider: true
@@ -739,20 +757,19 @@ mod tests {
                 "{strict:?} {loose:?}"
             );
         }
-        // No difference: a maximum age implies re-authentication, and a start has passed.
-        for (old, new) in [
-            (
-                conditions(true, Some(60), None, None),
-                conditions(false, Some(60), None, None),
-            ),
-            (none.clone(), conditions(false, None, hours(-1), None)),
-        ] {
-            assert_eq!(old.effect_of(&new, now()), AccessRuleEffect::default());
-        }
+        // No difference: a maximum age implies re-authentication.
+        assert_eq!(
+            conditions(true, Some(60), None, None).effect_of(&conditions(
+                false,
+                Some(60),
+                None,
+                None
+            )),
+            AccessRuleEffect::default()
+        );
         // Stricter in one way and looser in another.
         assert_eq!(
-            conditions(true, None, None, None)
-                .effect_of(&conditions(false, None, None, hours(1)), now()),
+            conditions(true, None, None, None).effect_of(&conditions(false, None, None, hours(1))),
             AccessRuleEffect {
                 narrower: true,
                 wider: true
