@@ -9,8 +9,9 @@ Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ 
 
 ## Path to stable 1.13.0
 
-Stable 1.13.0 comes when everything on this page that is not deferred is done, including what needs an upstream release
-first. This section gives the order. The rows in the sections below have the detail and the status.
+Stable 1.13.0 comes when everything on this page that is not deferred is done, and the frozen Phase 4 rows as well,
+which need an upstream release first. This section gives the order. The rows in the sections below have the detail and
+the status.
 
 **Upgrade tests:** until stable is out, only the migration from the latest Kanidm release to the latest Kubidm counts.
 That is Kanidm 1.12.4 today, and each newer Kanidm release once it is out. Upgrades between release candidates are not a
