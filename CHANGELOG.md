@@ -58,8 +58,8 @@ from an older release candidate, read the sections below too. To migrate from Ka
   - **If you run more than one server, check the members of the built-in groups once all are upgraded.** What was undone
     is not repaired. See
     [A Removed Member Is Back](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-removed-member-is-back-in-a-built-in-group)
-  - The upgrade from Kanidm 1.12 adds a member to `idm_high_privilege`, so there it can still undo a change that was
-    made on another server in the meantime. Check the members of this group once all servers are upgraded
+  - The upgrade from Kanidm 1.12 adds a member to `idm_high_privilege`, so there it still undoes a change that was made
+    on another server in the meantime. Check the members of this group once all servers are upgraded
 
 **Behaviour changes operators must know:**
 
