@@ -4,7 +4,7 @@ import pluginJs from "@eslint/js";
 /** @type {import('eslint').Linter.Config[]} */
 export default [
   {
-    ignores: ["static/external/**", "static/rive/**"],
+    ignores: ["static/external/**"],
   },
   pluginJs.configs.recommended,
   {
@@ -40,14 +40,6 @@ export default [
           })),
         },
       ],
-    },
-  },
-  {
-    files: ["scripts/**/*.mjs"],
-    languageOptions: {
-      globals: {
-        ...globals.node,
-      },
     },
   },
 ];

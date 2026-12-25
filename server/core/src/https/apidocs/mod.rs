@@ -43,7 +43,7 @@ impl Modify for SecurityAddon {
             )
         )
     ),
-    external_docs(url = "https://kubidm.com/docs", description = "Kubidm documentation page"),
+    external_docs(url = "https://pando85.github.io/kubidm/master/", description = "Kubidm documentation page"),
 
     paths(
         super::generic::status,
@@ -417,7 +417,7 @@ impl Modify for SecurityAddon {
         description = "API for interacting with the Kubidm system. This is a work in progress.",
         contact( // <https://docs.rs/utoipa-gen/3.5.0/utoipa_gen/derive.OpenApi.html#info-attribute-syntax>
             name="Kubidm Github",
-            url="https://github.com/kubidm/kubidm",
+            url="https://github.com/pando85/kubidm",
         )
     )
 )]

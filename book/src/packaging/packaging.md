@@ -1,6 +1,6 @@
 # Packages
 
-This chapter presents the alternative packages and how to build your own.
+This chapter describes which packages work with Kubidm and how to build your own.
 
 To ease packaging for your distribution, the `Makefile` has targets for sets of binary outputs.
 
@@ -13,11 +13,5 @@ To ease packaging for your distribution, the `Makefile` has targets for sets of 
 
 ## Community Packages
 
-There are several community maintained packages that you may use in your system. However, they are not officially
-supported and may not function identically.
-
-- [Alpine Linux](https://pkgs.alpinelinux.org/packages?name=kubidm%2A)
-- [Arch Linux](https://aur.archlinux.org/packages?O=0&K=kubidm)
-- [Debian / Ubuntu](debian_ubuntu_packaging.md)
-- [NixOS](https://search.nixos.org/packages?sort=relevance&type=packages&query=kubidm)
-- [OpenSUSE](https://software.opensuse.org/search?baseproject=ALL&q=kubidm)
+No distribution packages Kubidm yet. On Debian and Ubuntu, the packages of upstream Kanidm work with a Kubidm server,
+see [Debian and Ubuntu Packages](ppa_packages.md).

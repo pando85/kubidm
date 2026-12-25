@@ -35,7 +35,6 @@ KUBIDM_GUIDED_UI=off      the pages without a guide
 KUBIDM_GUIDED_UI=subtle   smaller, and only for what is missing and for the steps
 KUBIDM_GUIDED_UI=full     a message on every page and step, the default
 KUBIDM_GUIDED_MOTION=auto the crab moves about on the page, the default. Only with KUBIDM_GUIDED_UI=full
-KUBIDM_GUIDED_MOTION=full loads the Rive player instead, for its development
 KUBIDM_GUIDED_MOTION=static the message stands in the page, with a still picture
 ```
 
@@ -93,7 +92,7 @@ guide mode:  full | subtle | off
 Theme, viewport, motion, and story are linkable through the URL fragment. The operating-system `prefers-reduced-motion`
 setting always overrides a Full motion selection.
 
-A runtime panel records semantic `kubidm:guide-state`, `kubidm:guide-diagnostics`, and WebAuthn lifecycle events.
+A runtime panel records semantic `kubidm:guide-state` and WebAuthn lifecycle events.
 
 ## Semantic contract
 
@@ -112,50 +111,9 @@ journey stage
 The bounded vocabulary lives in `static/modules/guide_contract.mjs`. Stories and product code describe meaning, not
 animation clip or rig names.
 
-## Production renderer boundary
+## Pictures of the crab
 
-`static/modules/guide_renderer.mjs` owns renderer selection:
-
-```text
-product / policy state
-        -> guidance semantics
-        -> GuideRendererController
-             -> RiveGuideRenderer       full
-             -> StaticGuideRenderer     reduced/static/failure
-```
-
-### Full motion
-
-Full internal character animation is Rive-only. The production runtime path is:
-
-```text
-static/rive/rive.js
-static/rive/rive.wasm
-static/img/guide/kubidm-guide.riv
-```
-
-The web runtime is pinned/self-hosted and the public WASM fallback URL is explicitly disabled. No CDN is part of the
-production renderer.
-
-The real `.riv` contract is defined in:
-
-```text
-static/guide_rive_contract.json
-```
-
-Required identities:
-
-```text
-Artboard:      KubidmGuide
-State Machine: ProductGuide
-View Model:    GuideState
-```
-
-The product communicates through View Models/Data Binding. It does not know animation/bone/transition names.
-
-### Reduced/static/failure
-
-Canonical transparent WebP poses are used for deterministic fallback:
+`static/modules/guide_renderer.mjs` shows the still picture that belongs to a mascot state in the stories of the lab:
 
 ```text
 static/img/guide/
@@ -170,37 +128,11 @@ static/img/guide/
 └── crab-goodbye.webp
 ```
 
-There are intentionally no `crab-*.svg` poses and no separate travel artwork. Reduced/static modes never instantiate the
-full Rive renderer. Rive/runtime/WASM/asset failure falls back to the same WebPs.
+There are intentionally no `crab-*.svg` poses and no separate travel artwork. The messages of the guide use the same
+pictures where the crab does not move.
 
-The crab that people see by default does not use Rive: it is made of the parts in `img/guide/parts/`, see
-[Mascot animation](../../book/src/developers/designs/mascot_animation.md). What follows is about the Rive renderer. For
-it, CSS does not implement internal crab motion. Character geometry, claws, legs, gaze, band tail, success motion, and
-travel gait belong to the Rive source.
-
-## Mock Rive modes
-
-Before the real `.riv` exists, the exact production renderer/lifecycle can be tested with an in-memory Data Binding
-runtime:
-
-```text
-/ui/_lab?rive=mock
-```
-
-Failure behavior is deterministic with:
-
-```text
-/ui/_lab?rive=mock-fail
-```
-
-Development diagnostics are exposed at:
-
-```js
-window.__kubidmGuideDiagnostics;
-window.__kubidmMockRiveStats;
-```
-
-They are test instrumentation only, never security/account state.
+The crab that people see by default moves about on the page. It is made of the parts in `img/guide/parts/`, see
+[Mascot animation](../../book/src/developers/designs/mascot_animation.md). The lab does not show it.
 
 ## Real product integration
 
@@ -208,9 +140,6 @@ They are test instrumentation only, never security/account state.
 
 The sign-in steps have no guide (see [Sign-in steps](#sign-in-steps)), whatever `KUBIDM_GUIDED_UI` says. The stories of
 the lab about signing in show the old concept only.
-
-`static/modules/guide_controller.mjs` attaches the renderer to the pages that still have a guide as their scenes change,
-and is HTMX-safe.
 
 ### Profile and Credentials
 
@@ -247,29 +176,17 @@ measures this for every message at 390 and 320 px:
 With `KUBIDM_GUIDED_UI=off`, a page has no markup, style or script of the guide: all of it stands inside a condition
 from `guide.rs`, and `guide_product_bindings.test.mjs` checks that.
 
-| Marker                          | Where                                                                         |
-| ------------------------------- | ----------------------------------------------------------------------------- |
-| `data-guide-scene`, `-motion`   | `<main>` of every page of "My account", only with `KUBIDM_GUIDED_MOTION=full` |
-| `#guide-tip`, `data-guide-mode` | the message, or the note with "Undo" in its place                             |
-| `data-guide-slot`, `-image`     | the place of the mascot in the message, and the still picture                 |
-| `data-guide-action`             | what the message is about: the id of the `Moment`                             |
-| `data-guide-state`              | the picture, which is also the state of the animated mascot                   |
-| `data-guide-target`             | the main button                                                               |
-| `data-crab-*`                   | what the moving crab needs to know, only with `KUBIDM_GUIDED_MOTION=auto`     |
-| `#guide-crab`                   | the template of the moving crab, under the same condition                     |
-| `data-crab`, `data-crab-does`   | set by the script on `<html>`: `wait`, `on` or `off`, and what the crab does  |
-| `#guide-tip-place`, `#tips`     | the message and the switch in the profile, which change together              |
-
-`static/modules/credential_guide.mjs` lets the animated mascot react to the passkey prompt, which only the browser knows
-about. It has no words.
-
-## Teaching decay and privacy
-
-Teaching familiarity is presentation state, not identity/security state. Local state may store story IDs seen,
-optional-suggestion dismissal metadata, and whether onboarding teaching has completed.
-
-It stores no username/account identifier, credential information, token, policy result, or authentication result and can
-never satisfy policy.
+| Marker                          | Where                                                                        |
+| ------------------------------- | ---------------------------------------------------------------------------- |
+| `#guide-tip`, `data-guide-mode` | the message, or the note with "Undo" in its place                            |
+| `data-guide-slot`, `-image`     | the place of the mascot in the message, and the still picture                |
+| `data-guide-action`             | what the message is about: the id of the `Moment`                            |
+| `data-guide-state`              | the picture                                                                  |
+| `data-guide-target`             | the main button                                                              |
+| `data-crab-*`                   | what the moving crab needs to know, only with `KUBIDM_GUIDED_MOTION=auto`    |
+| `#guide-crab`                   | the template of the moving crab, under the same condition                    |
+| `data-crab`, `data-crab-does`   | set by the script on `<html>`: `wait`, `on` or `off`, and what the crab does |
+| `#guide-tip-place`, `#tips`     | the message and the switch in the profile, which change together             |
 
 ## Reusable Askama primitives
 
@@ -373,8 +290,11 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
   title, the section menu and the sentence of a page that does not call `say`.
 - Navigation and section menu are outside `main`, so a partial for htmx has only `main`. After a swap that replaces it,
   `static/swap.js` moves the focus there.
-- "Admin" is shown to members of `idm_ui_enable_experimental_features`. "Decisions" is shown while something waits for
-  the person, and on its own page. This only hides entries: each page still has to check what its reader may see.
+- "Admin" is shown to people who can manage something there besides their own account, and leads to the first page that
+  is of use to them. The section menu has only such pages, and the one that is open. `admin_pages`
+  (`server/lib/src/server/admin_pages.rs`) decides it from the access rights: a new page of the administration needs a
+  field there. "Decisions" is shown while something waits for the person, and on its own page. This only hides entries:
+  each page still has to check what its reader may see.
 - `handle_open_decisions` (`src/actors/decisions.rs`) returns what waits: the approval requests and access review runs
   that this person can decide on now. It runs for every full page, and leaves early for people who can't decide on
   anything. `/ui/decisions` lists the same, and what is over.
@@ -401,11 +321,12 @@ lasting, and don't show the rule.
 A list of more than 20 groups is folded with `<details>`. `tests/ui/access.e2e.mjs` takes pictures of a short page, of a
 long one and of the open list: `my-access…` in the CI artifact `web-ui-pictures-…`.
 
-## People and groups
+## People, groups and OAuth2 clients
 
-The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `membership.rs` and `shared.rs` for what both
-use. They read through `src/actors/directory.rs` and `server/lib/src/server/directory.rs`, and write through the same
-handlers as the SCIM and `/v1` APIs. `persons.rs` only keeps what the profile page uses of upstream's file.
+The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, `oauth2.rs`, `membership.rs` for what the first two
+share, and `shared.rs` for what all use. They read through `src/actors/directory.rs` and
+`server/lib/src/server/directory.rs`, and write through the same handlers as the SCIM and `/v1` APIs. `persons.rs` only
+keeps what the profile page uses of upstream's file.
 
 - **Access.** The library reads with the rights of the reader, counts included, and says what they may change. In a
   session that can only read, these are the rights after unlocking, so that the page can offer `admin/locked.html`. The
@@ -428,6 +349,15 @@ handlers as the SCIM and `/v1` APIs. `persons.rs` only keeps what the profile pa
 - **Reset link.** It is only in the answer to the button, as text in `#reset-card`: never in an address, a log, the
   history of htmx or the storage of the browser. `admin.js` removes it when the reader leaves the page, and all admin
   pages have `Cache-Control: no-store`. The view has no `Debug`, so that nobody logs it by accident.
+- **OAuth2 clients.** `server/lib/src/server/directory/oauth2.rs` reads what only a client has. `None` means that the
+  reader can't read it, and the page leaves it out. The settings show the value in effect, so their defaults have to be
+  those of `reload` in `idm/oauth2.rs`: compare them after an upstream sync. Addresses are text and never links, because
+  they can have any scheme.
+- **Adding a client.** `oauth2_new.rs` sends one request with everything, so that there is never half a client. What it
+  checks before is only for better words: the server decides. The rule for `http` addresses is the one of
+  `idm/oauth2.rs` at sign-in: compare them after an upstream sync.
+- **Client secret.** Handled like the reset link, in `#secret-card`. `OAuth2ClientDetail` never has it, only whether the
+  reader may ask for it. The handler wants an unlocked session, although the API gives it to one that can only read.
 - The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
   `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 
@@ -550,8 +480,6 @@ pnpm test:ui
 pnpm test:guide
 pnpm test:guide:e2e
 pnpm test:guide:crab
-KUBIDM_RIVE_TEST_MODE=mock pnpm guide:performance
-KUBIDM_RIVE_TEST_MODE=mock pnpm guide:evidence
 ```
 
 `pnpm test:browser` opens the pages without the guide, on a server with `KUBIDM_GUIDED_UI=off`. It needs two people who
@@ -563,23 +491,10 @@ every run. It writes pictures of every page and dialog to `artifacts/ui/`. The j
 (`web-ui-pictures-…`). Compare them with the design after a change of the look.
 
 `pnpm test:guide:crab` needs a server with `KUBIDM_GUIDED_UI=full` and `KUBIDM_GUIDED_MOTION=auto`, while
-`pnpm test:guide:e2e` needs `KUBIDM_GUIDED_MOTION=full`. It makes its own people, so use a new database for every run
+`pnpm test:guide:e2e` needs `KUBIDM_GUIDED_MOTION=static`. It makes its own people, so use a new database for every run
 too. It writes `crab-*.png` to `artifacts/ui/`: the pages with the crab, and strips of every way in which it comes.
 
-After the real `kubidm-guide.riv` is committed:
-
-```bash
-KUBIDM_EXPECT_REAL_RIVE=1 pnpm test:guide:e2e
-pnpm guide:performance
-KUBIDM_GUIDE_FULL_MATRIX=1 pnpm guide:evidence
-pnpm guide:review:validate visual-review.json
-```
-
-The complete executable runbook is `tests/guide/README.md`. The authoring/visual quality contract is
-`book/src/developers/designs/rive_production_execution_plan.md`.
-
-The final production gate also includes an authenticated staging check of 20 HTMX navigation cycles because the UI Lab
-deliberately has no real account/session fixture.
+`tests/guide/README.md` has more about the tests of the guide.
 
 ## Development workflow
 
@@ -590,13 +505,8 @@ For every new or changed state:
 3. create/update deterministic UI Lab story;
 4. test light/dark and desktop/tablet/mobile;
 5. test full/reduced/static and OS reduced motion;
-6. inspect semantic + Rive diagnostics;
-7. verify Rive failure leaves the task usable;
-8. run deterministic contract/browser/performance gates;
-9. generate evidence;
-10. run independent visual LLM review;
-11. get human approval for canonical silhouette/travel changes; and
-12. fix character geometry/motion in Rive, not with CSS.
+6. inspect the semantic events; and
+7. run the tests.
 
 ## Acceptance checklist
 

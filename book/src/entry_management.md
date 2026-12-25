@@ -56,6 +56,34 @@ you would expect of the `idm_admin` or `admin` account.
 Not all attributes may be asserted via migrations. Examples include password hashes, OAuth2 basic secrets, and other
 credentials. Only a subset of values may be asserted on entries.
 
+Some entries can't be changed or deleted by a file at all:
+
+- built-in groups and accounts, such as `idm_admins`, `idm_all_persons` and `admin`. Use the command line to add a
+  member to `idm_admins`, or to set the account policy of `idm_all_persons`;
+- the domain, such as its display name, and the system configuration;
+- access rules and approval policies;
+- people who linked an external login, people and groups from a sync agreement, and applications.
+
+A file that names an existing one of these fails as a whole: nothing in it is applied, also not the entries that it
+would create. The server logs an error that names the entry. Take it out of the file. Earlier versions, and Kanidm,
+could skip such an entry without a message and apply the rest.
+
+The `class` of an entry is replaced like any other attribute, except that the server keeps the classes that it manages
+itself, such as `memberof` on an entry that is in a group. A file doesn't have to name those. It must list the POSIX
+classes (`posixaccount` for an account, `posixgroup` for a group) if someone enabled POSIX for the entry with the
+command line, or the next edit of the file fails.
+
+For a group that allows [temporary memberships](accounts/time_bounded_membership.md), include `time_bounded_grant` in
+`class`, or leave `class` out. Otherwise the file turns temporary memberships off, and the server logs a warning. If the
+group still has a maximum grant duration or temporary members, the file fails instead. `max_grant_duration` can be set
+too, but not the memberships themselves.
+
+### Failing Files
+
+A file that fails changes nothing, and doesn't stop the server or the other files. The error is in the log only. The
+file is tried again at every start and reload. If it succeeds later, it can overwrite what a file that comes after it
+has set in the meantime. So correct or remove a failing file soon.
+
 ### Only Once
 
 When you apply a migration, the content of the file is hashed and saved with the ID of the applied migration. If the

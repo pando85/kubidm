@@ -88,37 +88,14 @@ test("the words stand in one place", async () => {
             .replace(/\(%.*?%\)|\(\(.*?\)\)|<[^>]*>/gs, "");
         assert.equal(text.trim(), "", file);
     }
-    assert.doesNotMatch(await source("static/modules/credential_guide.mjs"), /textContent|innerHTML/);
 });
 
-test("the Rive player is only loaded when it is asked for", async () => {
-    for (const path of ["templates/user_settings.html", "templates/credentials_reset.html"]) {
-        const [, animated] = (await source(path)).split(`(% if ${guide}::guided_ui_animated() %)`);
-        const [scripts] = animated.split("(% endif %)");
-        includesAll(scripts, path, ["/pkg/modules/guide_controller.mjs", "/pkg/modules/credential_guide.mjs"]);
-    }
-    for (const page of ["user_settings_partial_base", "credentials_status", "credentials_reset"]) {
-        includesAll(await source(`templates/${page}.html`), page, [
-            `(% if ${guide}::guided_ui_animated() %) data-guide-scene=`,
-        ]);
-    }
+test("the main button of a step is marked", async () => {
     for (const step of ["passkey", "password", "totp"]) {
         includesAll(await source(`templates/credential_update_add_${step}_partial.html`), step, [
             'data-guide-target="primary-action"',
         ]);
     }
-});
-
-test("the mascot reacts to what the device does with a passkey", async () => {
-    const { passkeyReaction } = await import("../../static/modules/credential_guide.mjs");
-    const parts = (shown) =>
-        ["ready", "waiting", "failed", "created"].map((on) => ({ dataset: { on }, hidden: on !== shown }));
-    assert.equal(passkeyReaction(parts("ready")), null);
-    assert.equal(passkeyReaction(parts("waiting")), "working");
-    assert.equal(passkeyReaction(parts("failed")), "warning");
-    // The server has not seen it yet.
-    assert.equal(passkeyReaction(parts("created")), "guide");
-    assert.equal(passkeyReaction([]), null);
 });
 
 test("the guide leaves no trace when it is off", async () => {

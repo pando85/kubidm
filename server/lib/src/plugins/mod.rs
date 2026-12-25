@@ -224,11 +224,14 @@ trait Plugin {
         Err(OperationError::InvalidState)
     }
 
+    /// Kubidm: `conflict_uuids` has all conflicts of this pull. `uuid_conflicts` are those of them
+    /// where two entries were created with the same uuid, which now belongs to the entry that won.
     fn post_repl_incremental(
         _qs: &mut QueryServerWriteTransaction,
         _pre_cand: &[Arc<EntrySealedCommitted>],
         _cand: &[EntrySealedCommitted],
         _conflict_uuids: &BTreeSet<Uuid>,
+        _uuid_conflicts: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
         error!(
             "plugin {} has an unimplemented post_repl_incremental!",
@@ -501,16 +504,35 @@ impl Plugins {
         pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         conflict_uuids: &BTreeSet<Uuid>,
+        uuid_conflicts: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
         // Nothing to do yet.
-        // domain::Domain::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
+        // domain::Domain::post_repl_incremental(qs, pre_cand, cand, conflict_uuids, uuid_conflicts)?;
         // Kubidm: before refint, which can take the group or member off a request.
-        approval::ApprovalProtect::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
-        spn::Spn::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
+        approval::ApprovalProtect::post_repl_incremental(
+            qs,
+            pre_cand,
+            cand,
+            conflict_uuids,
+            uuid_conflicts,
+        )?;
+        spn::Spn::post_repl_incremental(qs, pre_cand, cand, conflict_uuids, uuid_conflicts)?;
         // refint MUST proceed memberof.
-        refint::ReferentialIntegrity::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
+        refint::ReferentialIntegrity::post_repl_incremental(
+            qs,
+            pre_cand,
+            cand,
+            conflict_uuids,
+            uuid_conflicts,
+        )?;
         // Memberof MUST BE LAST.
-        memberof::MemberOf::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
+        memberof::MemberOf::post_repl_incremental(
+            qs,
+            pre_cand,
+            cand,
+            conflict_uuids,
+            uuid_conflicts,
+        )?;
         // Kubidm: except for this, which has to know who is high privilege now. It changes no
         // memberships.
         qs.approval_gate_replicated(pre_cand, cand)

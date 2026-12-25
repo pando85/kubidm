@@ -34,8 +34,8 @@ Logs on the affected node (`journalctl -u kubidmd`) name the supplier:
 Compare the domain of both sides; refresh only from a node of the intended domain:
 
 ```bash
-kubidmd domain show -c /etc/kubidm/server.toml          # domain_uuid must match on every node
-kubidmd show-replication-certificate-metadata -c /etc/kubidm/server.toml   # expired : false
+kubidmd domain show -c /etc/kubidmd/server.toml          # domain_uuid must match on every node
+kubidmd show-replication-certificate-metadata -c /etc/kubidmd/server.toml   # expired : false
 ```
 
 ## Fix
@@ -51,7 +51,7 @@ kubidmd show-replication-certificate-metadata -c /etc/kubidm/server.toml   # exp
    transaction (a failed refresh changes nothing):
 
    ```bash
-   kubidmd refresh-replication-consumer -c /etc/kubidm/server.toml \
+   kubidmd refresh-replication-consumer -c /etc/kubidmd/server.toml \
        --i-want-to-refresh-this-servers-database \
        --from repl://idm2.example.com:8444
    ```
@@ -181,6 +181,89 @@ Upgrade a node before you refresh it. An older node that was just refreshed can 
 
 A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
 first. Otherwise repeat the changes afterwards.
+
+## Access stays on one node
+
+Before 1.13.0, and in upstream, a node could miss that people lost access. They still counted as members of a group on
+that node, and on the others not. This happened in two cases:
+
+- A group was taken out of its parent group and also changed, for example renamed or given another description, before
+  the node pulled.
+- Two groups got the same name on two nodes, so both went to the recycle bin. The node that saw this first was wrong.
+
+If groups are members of each other, such as `a` in `b` and `b` in `a`, they and their members could also keep access on
+all nodes, or on a single server, after one of the groups lost it. And members could be missing on one node, after two
+nodes created a group with the same UUID.
+
+A fixed version prevents new cases, and the migration from Kanidm corrects old ones on its first start. Only a server
+that ran a release candidate of 1.13.0 can still have some. To check, stop the server and run this on each node. It
+reports `MemberOfInvalid`, and its log names the entries:
+
+```bash
+kubidmd database verify -c /etc/kubidm/server.toml
+```
+
+The check leaves out who is directly in a group that has temporary members, because those can end a moment later than
+planned. For such a group, ask each node for its former members instead, and compare the groups:
+
+```bash
+kubidm person get alice --url https://idm1.example.com
+kubidm person get alice --url https://idm2.example.com
+```
+
+To correct it, let the nodes compute the memberships again. Upgrade all nodes first, or the groups in a loop stay wrong.
+Then:
+
+1. Create a new group that is in no other group, for example `recompute`.
+2. Add the group that was taken out of its parent to it. If that group is in the recycle bin or gone, add its former
+   members instead.
+3. Wait until all nodes have the change, then remove the group or the members from `recompute` again, and delete it.
+4. Run the check again.
+
+A dynamic group could also keep an account on one node. That happened if the account was in a name conflict, and was
+then revived and changed so that it no longer matches the rule. The check doesn't find that, and the steps above don't
+correct it. Change the description of the dynamic group instead: each node then applies the rule again.
+
+## A removed member is back in a built-in group
+
+Up to and including 1.13.0-rc.3, a server could undo changes to built-in groups that were made on another server. It
+happened if the change was made while the server was stopped, or in the last seconds before (`task_poll_interval`), and
+the server then started. For a pre-release every start counts, for other versions only one that upgraded to a new
+`MAJOR.MINOR`. `kubidmd domain remigrate` did the same. Kanidm 1.12 has the same code.
+
+If you run more than one server, check this once **all** of them run a later version. An older one can still do it.
+
+1. Compare the members with the people who should be there. Start with the groups that give the most access:
+
+   ```bash
+   for group in idm_admins system_admins domain_admins idm_high_privilege idm_people_admins idm_group_admins \
+       idm_unix_admins idm_oauth2_admins idm_service_account_admins idm_access_control_admins; do
+       echo "== ${group}"
+       kubidm group list-members "${group}" --name idm_admin
+   done
+   ```
+
+   Then do the same for every other group that `idm_high_privilege` lists, such as `idm_service_desk`,
+   `idm_account_policy_admins`, `idm_recycle_bin_admins`, `idm_schema_admins` and `idm_people_on_boarding`, and for the
+   other built-in groups that you ever changed. Your own groups were not affected.
+2. Think of people who left or changed roles around a restart or an upgrade. The change itself succeeded, and no message
+   says that it was undone. If you keep the logs or the audit log, look for changes to these groups shortly before a
+   server started.
+3. Remove who should not be there, and add who is missing. If a person should have had no access at all, also look at
+   what the account did since.
+4. If you changed the password badlist at such a time, check it too.
+5. If you ran 1.13.0-rc.2 or rc.3 and allowed [temporary access](../accounts/time_bounded_membership.md) to a built-in
+   group at such a time, check that the group still exists. With a limit (`enable-temporary --max`), it can be in the
+   recycle bin on all servers, as a conflict. Its members then lack the access that it gave. `recycle-bin revive`
+   refuses it with a schema error for `max_grant_duration`. There are two ways back:
+   - **Restore a backup from before the change.** This loses every later change. If the restored server pulls from one
+     that is not restored, the damage comes back, so stop all servers first. Restore on one, and set its
+     `[replication."repl://..."]` sections to `allow-pull` with `consumer_cert`, so that it doesn't pull. Then start the
+     others one at a time and refresh each from it, with step 3 of [Fix](#fix). Once all have the group, put the
+     configuration back.
+   - **Wait** until the group
+     [can be created again](../developers/designs/missing_builtin_entries.md#get-the-entry-back), after about two weeks,
+     and then add your own members again.
 
 ## Verify recovery
 

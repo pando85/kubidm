@@ -5,6 +5,8 @@
 #                                         when the result is out of range
 #   blocking_read/write/lock(             in server/ and libs/: these panic on a
 #                                         current-thread runtime and block a worker
+#   kubidm.github.io                      no such site: the book is published at
+#                                         https://pando85.github.io/kubidm/master/
 #
 # Test code is skipped on a best-effort basis: tests/ directories, *test*.rs files,
 # server/testkit, comment lines, and top-level `#[cfg(test)] mod name { ... }` blocks
@@ -52,6 +54,7 @@ scan() {
 status=0
 scan "use checked_to_offset" '(\.|::)to_offset\(' '.' || status=1
 scan "blocking call in async code" '(\.|::)blocking_(read|write|lock)\(' '^(server|libs)/' || status=1
+scan "the book is at pando85.github.io/kubidm/master/" 'kubidm\.github\.io' '.' || status=1
 
 if [ "$status" -ne 0 ]; then
     echo >&2

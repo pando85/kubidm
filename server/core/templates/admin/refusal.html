@@ -7,6 +7,10 @@
 		(% for command in &refusal.commands %)
 		<pre class="k-command" tabindex="0"><code>(( command ))</code></pre>
 		(% endfor %)
+		(% if refusal.unlock %)
+		/* Without a referrer, the new tab does not end on a second, empty form. */
+		<p class="mt-2"><a class="btn btn-secondary btn-sm" href="/ui/unlock" target="_blank" rel="noopener noreferrer">Unlock in a new tab</a></p>
+		(% endif %)
 		(% if refusal.show_id %)(% include "kit/support_id.html" %)(% endif %)
 	</div>
 </div>

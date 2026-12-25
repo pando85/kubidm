@@ -1,4 +1,4 @@
-//! Kubidm: what the pages for people and groups have in common: who reads them, lists with
+//! Kubidm: what the pages for people, groups and OAuth2 clients have in common: who reads them, lists with
 //! search and pages, and the words for a refusal.
 
 use crate::https::{
@@ -114,7 +114,7 @@ impl Visit {
             .await
     }
 
-    /// A person or group that is not there, or that the reader has no right to see. It is the
+    /// A person, group or OAuth2 client that is not there, or that the reader has no right to see. It is the
     /// same answer for both, so that it does not tell which.
     pub(super) async fn missing(&self, kind: DirectoryKind) -> Response {
         if self.is_htmx {
@@ -123,19 +123,33 @@ impl Visit {
         let list = match kind {
             DirectoryKind::People => Page::People,
             DirectoryKind::Groups => Page::Groups,
+            DirectoryKind::Clients => Page::OAuth2,
         };
         let navbar_ctx = self.navbar(list).await.say(|band| {
             band.text(match kind {
                 DirectoryKind::People => "There is no person here that ",
                 DirectoryKind::Groups => "There is no group here that ",
+                DirectoryKind::Clients => "There is no OAuth2 client here that ",
             })
             .strong("you can see")
         });
-        let view = MissingView {
-            navbar_ctx,
-            is_group: kind == DirectoryKind::Groups,
-        };
+        let view = MissingView { navbar_ctx, kind };
         (StatusCode::NOT_FOUND, Extension(Explained), view).into_response()
+    }
+
+    /// The page was open for longer than the session was unlocked, or was never unlocked.
+    pub(super) fn refuse_locked(&self, place: &str) -> Response {
+        let refusal = Refusal::new(StatusCode::FORBIDDEN, "First confirm that it's you.")
+            .next("Open this page again and unlock it.");
+        self.refuse(place, refusal)
+    }
+
+    /// The same for a form with a lot in it, which opening the page again would lose.
+    pub(super) fn refuse_locked_form(&self, place: &str) -> Response {
+        let mut refusal = Refusal::new(StatusCode::FORBIDDEN, "First confirm that it's you.")
+            .next("Unlock in a new tab, then come back to this one. What you entered stays here.");
+        refusal.unlock = true;
+        self.refuse(place, refusal)
     }
 
     /// Why a change was refused, for the place with this id on the page.
@@ -162,6 +176,7 @@ pub(super) fn path_of(kind: DirectoryKind, uuid: &Uuid) -> String {
     match kind {
         DirectoryKind::People => format!("/ui/admin/person/{uuid}/view"),
         DirectoryKind::Groups => format!("/ui/admin/group/{uuid}/view"),
+        DirectoryKind::Clients => format!("/ui/admin/oauth2/{uuid}/view"),
     }
 }
 
@@ -169,7 +184,7 @@ pub(super) fn path_of(kind: DirectoryKind, uuid: &Uuid) -> String {
 #[template(path = "admin/missing.html")]
 struct MissingView {
     navbar_ctx: NavbarCtx,
-    is_group: bool,
+    kind: DirectoryKind,
 }
 
 /// What was done on the page before this one, in the query of the address.
@@ -193,6 +208,8 @@ pub(super) struct Refusal {
     next: Option<String>,
     /// Commands that do it.
     commands: Vec<String>,
+    /// Offer to unlock in a new tab, so that what was entered here stays.
+    unlock: bool,
     /// The reason is ours. The person needs the id to ask about it.
     show_id: bool,
 }
@@ -204,6 +221,7 @@ impl Refusal {
             what: what.into(),
             next: None,
             commands: Vec::new(),
+            unlock: false,
             show_id: false,
         }
     }
@@ -211,6 +229,13 @@ impl Refusal {
     pub(super) fn next(mut self, next: impl Into<String>) -> Self {
         self.next = Some(next.into());
         self
+    }
+
+    /// The right may only be missing because the last confirmation is too old.
+    pub(super) fn unlock_or_ask(self) -> Self {
+        self.next(
+            "If you confirmed that it was you a while ago, open this page again and unlock it. Otherwise ask an administrator.",
+        )
     }
 
     pub(super) fn command(mut self, command: impl Into<String>) -> Self {
@@ -227,7 +252,7 @@ impl Refusal {
                 StatusCode::FORBIDDEN,
                 "Your account doesn't have the right to do this.",
             )
-            .next("If you confirmed that it was you a while ago, open this page again and unlock it. Otherwise ask an administrator."),
+            .unlock_or_ask(),
             OperationError::NoMatchingEntries => {
                 Refusal::new(StatusCode::NOT_FOUND, "This is not there any more.")
                     .next("Open the list again.")
@@ -422,10 +447,15 @@ impl Results {
         self.kind == DirectoryKind::Groups
     }
 
+    pub(super) fn is_clients(&self) -> bool {
+        self.kind == DirectoryKind::Clients
+    }
+
     pub(super) fn deleted_words(&self) -> &'static str {
         match self.kind {
             DirectoryKind::People => "The person was deleted.",
             DirectoryKind::Groups => "The group was deleted.",
+            DirectoryKind::Clients => "The OAuth2 client was deleted.",
         }
     }
 
@@ -434,8 +464,10 @@ impl Results {
         let what = match (self.kind, self.total) {
             (DirectoryKind::People, 1) => "1 person",
             (DirectoryKind::Groups, 1) => "1 group",
+            (DirectoryKind::Clients, 1) => "1 OAuth2 client",
             (DirectoryKind::People, _) => "people",
             (DirectoryKind::Groups, _) => "groups",
+            (DirectoryKind::Clients, _) => "OAuth2 clients",
         };
         match (&self.rows, self.total) {
             (Rows::TooMany, _) => format!("Too many {what} to show"),
@@ -450,6 +482,7 @@ fn path_of_list(kind: DirectoryKind) -> &'static str {
     match kind {
         DirectoryKind::People => "/ui/admin/persons",
         DirectoryKind::Groups => "/ui/admin/groups",
+        DirectoryKind::Clients => "/ui/admin/oauth2",
     }
 }
 
@@ -463,7 +496,7 @@ pub(super) struct ResultsView {
     pub(super) results: Results,
 }
 
-/// Both lists.
+/// All lists.
 #[derive(Template, WebTemplate)]
 #[template(path = "admin/directory.html")]
 pub(super) struct ListView {
@@ -509,7 +542,6 @@ pub(super) fn count(number: usize, one: &str, many: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
 
     const EVIL: &str = r#""><script>alert(1)</script>"#;
 
@@ -537,7 +569,11 @@ mod tests {
 
     #[test]
     fn names_and_queries_are_escaped() {
-        for kind in [DirectoryKind::People, DirectoryKind::Groups] {
+        for kind in [
+            DirectoryKind::People,
+            DirectoryKind::Groups,
+            DirectoryKind::Clients,
+        ] {
             for results in [
                 Results::of(kind, EVIL.to_string(), page(vec![row(EVIL)], 2, 3)),
                 Results::of(kind, EVIL.to_string(), page(vec![], 1, 1)),
@@ -545,7 +581,7 @@ mod tests {
                 let html = ListView {
                     navbar_ctx: NavbarCtx::from_parts(
                         &kubidmd_lib::server::DomainInfo::new_test().read(),
-                        &BTreeSet::new(),
+                        Default::default(),
                         "admin",
                         Page::People,
                         0,
