@@ -357,7 +357,7 @@ async fn nesting(a: &QueryServer, b: &QueryServer, who: Uuid, into: Uuid, b_firs
     let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let request = approved(a, ct, TEAM).await;
-    converge(&[a, b], ct).await;
+    // B has not heard of the request. Otherwise it would hold the members of the group.
 
     let (at_a, at_b) = if b_first { (20, 10) } else { (10, 20) };
     execute(a, ct + SEC(at_a), request).await.expect("execute");
@@ -427,6 +427,29 @@ async fn test_repl_gate_nested_group(a: &QueryServer, b: &QueryServer) {
     nesting(a, b, GARY, INNER, false).await;
 }
 
+/// A server that has heard of the request holds the members until it hears that the request ended.
+#[qs_pair_test]
+async fn test_repl_gate_held(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    let request = filed(a, ct, ALICE, UUID_IDM_PEOPLE_ADMINS, TEAM).await;
+    converge(&[a, b], ct + SEC(1)).await;
+    let held = Err(OperationError::AP0005GroupMembersHeld(request));
+    for (who, into) in [(LEAD, TEAM), (GARY, INNER), (ALICE, TEAM)] {
+        assert_eq!(modify(b, ct + SEC(2), who, into, add(MALLORY)).await, held);
+    }
+    decide(a, ct + SEC(3), request).await;
+    let mut txn = a.write(ct + SEC(4)).await.unwrap();
+    let alice = ident(&mut txn, ALICE);
+    txn.approval_request_cancel(&alice, request)
+        .expect("cancel");
+    txn.commit().expect("commit");
+    assert_eq!(modify(b, ct + SEC(5), LEAD, TEAM, add(MALLORY)).await, held);
+    converge(&[a, b], ct + SEC(6)).await;
+    modify(b, ct + SEC(7), LEAD, TEAM, add(MALLORY))
+        .await
+        .expect("add");
+}
+
 /// The nesting ended, and is approved again on A. That every server knows the first approval
 /// doesn't matter.
 #[qs_pair_test]
@@ -439,8 +462,8 @@ async fn test_repl_gate_approved_again(a: &QueryServer, b: &QueryServer) {
     modify(a, ct + SEC(2), ALICE, UUID_IDM_PEOPLE_ADMINS, remove(TEAM))
         .await
         .expect("remove");
-    let again = approved(a, ct + SEC(3), TEAM).await;
-    converge(&[a, b], ct + SEC(4)).await;
+    converge(&[a, b], ct + SEC(3)).await;
+    let again = approved(a, ct + SEC(4), TEAM).await;
     execute(a, ct + SEC(5), again).await.expect("execute");
     modify(b, ct + SEC(6), LEAD, TEAM, add(MALLORY))
         .await
@@ -742,8 +765,8 @@ async fn test_repl_gate_keeps_just_in_time(a: &QueryServer, b: &QueryServer) {
     txn.commit().expect("commit");
     let team = approved(a, ct, TEAM).await;
     execute(a, ct + SEC(1), team).await.expect("execute");
-    let staff = approved(a, ct + SEC(1), STAFF).await;
     converge(&[a, b], ct + SEC(2)).await;
+    let staff = approved(a, ct + SEC(2), STAFF).await;
 
     execute(a, ct + SEC(3), staff).await.expect("execute");
     let mut txn = b.write(ct + SEC(4)).await.unwrap();
@@ -792,7 +815,6 @@ async fn test_repl_gate_enabled_again(a: &QueryServer, b: &QueryServer) {
     let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let request = approved(a, ct, TEAM).await;
-    converge(&[a, b], ct).await;
     let mut txn = a.write(ct + SEC(1)).await.unwrap();
     let carol = ident(&mut txn, CAROL);
     txn.approval_policy_enable(&carol, "gate", true)
@@ -823,8 +845,8 @@ async fn test_repl_gate_other_target(a: &QueryServer, b: &QueryServer) {
     modify(a, ct + SEC(4), LEAD, TEAM, remove(MALLORY))
         .await
         .expect("remove");
-    let other = approved_for(a, ct + SEC(5), ALICE, UUID_IDM_GROUP_ADMINS, TEAM).await;
-    converge(&[a, b], ct + SEC(6)).await;
+    converge(&[a, b], ct + SEC(5)).await;
+    let other = approved_for(a, ct + SEC(6), ALICE, UUID_IDM_GROUP_ADMINS, TEAM).await;
     execute(a, ct + SEC(7), other).await.expect("execute");
     modify(b, ct + SEC(8), LEAD, TEAM, add(MALLORY))
         .await
@@ -879,7 +901,7 @@ async fn test_repl_gate_three_servers(a: &QueryServer, b: &QueryServer) {
         .map(|server| server.take_audit_receiver().expect("audit"))
         .collect();
     let mut ct = setup(&servers).await;
-    let mut reported = 0;
+    let (mut reported, mut held) = (0, 0);
 
     for seed in 1..=16u64 {
         // Back to the start, with new approvals.
@@ -895,10 +917,13 @@ async fn test_repl_gate_three_servers(a: &QueryServer, b: &QueryServer) {
             filed(a, ct, ALICE, UUID_IDM_PEOPLE_ADMINS, TEAM).await,
             filed(a, ct, ALICE, UUID_IDM_PEOPLE_ADMINS, STAFF).await,
         ];
-        converge(&servers, ct).await;
 
+        // The others hear of the requests later. Then they hold the members.
         let mut order = Order(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let home = order.below(3);
+        if home != 0 {
+            replicate(a, servers[home], ct).await;
+        }
         for request in requests {
             decide(servers[home], ct, request).await;
         }
@@ -940,8 +965,12 @@ async fn test_repl_gate_three_servers(a: &QueryServer, b: &QueryServer) {
                 3 => {
                     let group = [TEAM, STAFF][order.below(2)];
                     let who = [MALLORY, VICTIM][order.below(2)];
-                    // Refused where the group is high privilege already.
-                    let _ = modify(servers[order.below(3)], ct, LEAD, group, add(who)).await;
+                    // Refused where the group is high privilege already, or the request is known.
+                    let added = modify(servers[order.below(3)], ct, LEAD, group, add(who)).await;
+                    held += usize::from(matches!(
+                        added,
+                        Err(OperationError::AP0005GroupMembersHeld(_))
+                    ));
                 }
                 _ => {
                     let from = order.below(3);
@@ -987,5 +1016,5 @@ async fn test_repl_gate_three_servers(a: &QueryServer, b: &QueryServer) {
         converge(&servers, ct).await;
     }
     // The orders did reach the case under test.
-    assert!(reported >= 5, "{reported}");
+    assert!(reported >= 3 && held >= 10, "{reported} {held}");
 }

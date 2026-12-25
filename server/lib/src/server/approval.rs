@@ -105,6 +105,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
 
+pub(crate) mod hold;
 mod independence;
 pub(crate) mod jit;
 pub(crate) mod replicated;
@@ -2773,7 +2774,8 @@ impl QueryServerWriteTransaction<'_> {
         let entry = entry.ok_or(OperationError::NoMatchingEntries)?;
 
         // Only pending (or invalid) requests can be cancelled, decided ones are final, except
-        // for an approval that can not be used. A malformed request can still be cancelled
+        // for an approval that can not be used, and one to add a group member: it holds the
+        // members of groups until it is used (see `hold`). A malformed request can still be cancelled
         // based on its stored state.
         let now = self.get_curtime_odt();
         let (state, lapsed) = match approval_request_resolve(self, &entry, now) {
@@ -2783,7 +2785,11 @@ impl QueryServerWriteTransaction<'_> {
                 (approval_request_state(&entry)?, false)
             }
         };
+        let holds = state == ApprovalRequestState::Approved
+            && approval_request_operation_type(&entry)
+                .is_ok_and(|op| op == ApprovalOperationType::GroupMembershipHighPrivilege);
         if !(lapsed
+            || holds
             || matches!(
                 state,
                 ApprovalRequestState::Pending | ApprovalRequestState::Invalid
@@ -3471,6 +3477,7 @@ fn approval_request_from_entry(
 
 #[cfg(test)]
 mod tests {
+    mod hold;
     mod view;
 
     use super::StoredApprovalDecision;
@@ -7344,8 +7351,8 @@ mod tests {
         assert!(!is_member(&mut txn, fx.nested, fx.target));
     }
 
-    /// Kubidm: the requester can cancel an approved request whose approval no longer counts,
-    /// but not one that can still be used.
+    /// Kubidm: the requester can cancel an approved request to add a member, because it holds
+    /// the members of groups, whether or not its approval still counts.
     #[qs_test]
     async fn test_approval_party_cancel_lapsed_approval(server: &QueryServer) {
         let ct = duration_from_epoch_now();
@@ -7354,10 +7361,14 @@ mod tests {
         create_two_approver_policy(&mut txn, &fx);
         let request = approved_gate_request(&mut txn, &fx, GATE_POLICY, fx.nested, fx.target, ct);
         let requester = identity(&mut txn, fx.manager);
+        txn.approval_request_cancel(&requester, request)
+            .expect("failed to cancel");
+        // That is final.
         assert_eq!(
             txn.approval_request_cancel(&requester, request),
             Err(OperationError::AP0003ApprovalNotUsable)
         );
+        let request = approved_gate_request(&mut txn, &fx, GATE_POLICY, fx.nested, fx.target, ct);
 
         set_member(&mut txn, UUID_IDM_SERVICE_DESK, fx.approver, true);
         assert_eq!(

@@ -1,12 +1,16 @@
 //! Kubidm: the pages for people and groups: who sees and changes what, and what a refusal says.
 
-use kubidm_client::{http::header, KubidmClient, StatusCode};
-use kubidm_proto::v1::{ApprovalOperationType, ApprovalPattern, ApprovalPolicyCreateRequest};
+use kubidm_client::{http::header, ClientError, KubidmClient, StatusCode};
+use kubidm_proto::v1::{
+    ApprovalOperationType, ApprovalPattern, ApprovalPolicyCreateRequest,
+    ApprovalRequestCreateRequest,
+};
 use kubidmd_core::config::ServerRole;
 use kubidmd_testkit::{
     ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
     NOT_ADMIN_TEST_PASSWORD,
 };
+use std::collections::BTreeMap;
 use time::{Duration, OffsetDateTime};
 
 const PLAIN: &str = "dir_plain";
@@ -690,6 +694,58 @@ async fn test_web_directory_high_privilege(rsclient: &KubidmClient) {
         .contains("This group needs an approved request."));
     assert!(answer.html.contains("kubidm jit request"));
     assert!(!is_member(rsclient, HP_GROUP, PLAIN).await);
+
+    // While a request to add a group is open, nobody joins it.
+    let team = "dir_held_team";
+    rsclient
+        .idm_group_create(team, Some(MANAGER))
+        .await
+        .expect("Failed to create the group");
+    let team_uuid = group_uuid(rsclient, team).await;
+    let request = rsclient
+        .approval_request_create(&ApprovalRequestCreateRequest {
+            policy_name: "dir_policy".to_string(),
+            operation_type: ApprovalOperationType::GroupMembershipHighPrivilege,
+            target: "idm_people_admins".to_string(),
+            operation_details: BTreeMap::from([("member".to_string(), team_uuid.clone())]),
+        })
+        .await
+        .expect("Failed to create the request")
+        .to_string();
+    let answer = manager
+        .post(
+            &format!("/group/{team_uuid}/add_member"),
+            &[("member", PLAIN)],
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::CONFLICT);
+    for words in [
+        "Nobody can be added to this group for now.",
+        "kubidm system approval request cancel",
+        &request,
+    ] {
+        assert!(answer.html.contains(words), "{words}");
+    }
+    let err = rsclient
+        .idm_group_add_members(team, &[PLAIN])
+        .await
+        .expect_err("The members are held");
+    let ClientError::Http(StatusCode::CONFLICT, Some(err), _) = err else {
+        panic!("{err:?}");
+    };
+    assert!(err.message().is_some_and(|text| text.contains(&request)));
+    rsclient
+        .approval_request_cancel(&request)
+        .await
+        .expect("Failed to cancel");
+    let answer = manager
+        .post(
+            &format!("/group/{team_uuid}/add_member"),
+            &[("member", PLAIN)],
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(is_member(rsclient, team, PLAIN).await);
 }
 
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]

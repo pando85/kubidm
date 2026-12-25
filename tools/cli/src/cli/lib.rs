@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use identify_user_no_tui::{run_identity_verification_no_tui, IdentifyUserState};
 
 use kubidm_client::{ClientError, StatusCode};
+use kubidm_proto::internal::OperationError;
 use tracing::{Event, Level, Metadata, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
 use url::Url;
@@ -128,6 +129,10 @@ pub(crate) fn handle_client_error(response: ClientError, _output_mode: OutputMod
                 std::process::exit(1);
             } else {
                 error!("HTTP Error: {}{}", status, error_msg);
+                // Kubidm: it says which request is in the way, and what to do.
+                if let Some(held @ OperationError::AP0005GroupMembersHeld(_)) = &error {
+                    error!("{}", held.message().unwrap_or_default());
+                }
                 std::process::exit(1);
             }
         }

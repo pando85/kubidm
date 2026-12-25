@@ -243,8 +243,9 @@ Enabling it again does not bring them back: file new requests.
 Operations on a request or policy in the wrong state (creating a request under a disabled policy or one that does not
 cover the operation, deciding a request that is no longer pending or whose policy is disabled, filling a slot that has
 already decided, cancelling a request that is no longer pending) fail with HTTP 409 and `AP0003ApprovalNotUsable`. An
-approved request can only be cancelled if its approval no longer counts, for example because an approver has gained
-control of the account of a party, or if it is [from before an upgrade](#upgrading-from-1130-rc1).
+approved request can be cancelled if it adds a member to a high privilege group (it [holds groups](#held-groups) until
+then). Any other one only if its approval no longer counts, for example because an approver has gained control of the
+account of a party, or if it is [from before an upgrade](#upgrading-from-1130-rc1).
 
 ## Gated operations
 
@@ -319,8 +320,7 @@ The flow:
    When the member is a group, it can have at most 500 nested members (direct and indirect), or the request is refused
    with HTTP 400. The server records them on the request, in the operation details as `member_contents`, and shows them
    to the approvers. That is what is approved: the request can only be executed while the group still contains exactly
-   these entries. Adding anyone to the group (or to a group nested in it) after the request was created makes the
-   request unusable; file a new one.
+   these entries. Until the request ends, nobody can be added to the group, see [Held groups](#held-groups).
 
 4. The approvers decide, as for any request (`kubidm system approval request approve <request uuid>`).
 
@@ -355,6 +355,36 @@ state), the gate stays on, but requests filed under it can not be executed: disa
 
 Creating or enabling a policy that covers an operation type another enabled policy already covers logs a warning on the
 server, and `kubidm system approval policy create` and `enable` print it.
+
+#### Held groups
+
+While a request to add a group to a high privilege group is open, **nobody can be added to that group, or to a group
+nested in it**. The approval is for the members that the group has now. What you will notice:
+
+- Adding a member to such a group is refused with HTTP 409 and `AP0005GroupMembersHeld`, on the command line, in the web
+  interface and through SCIM. This also applies to whoever filed the request, and to reviving someone who was in the
+  group. The answer names the request.
+- Removing members still works. The request can then no longer be executed, so cancel it and file a new one.
+- The group can't be turned into a dynamic group either.
+- To go on, wait until the request is executed, rejected or past its time, or cancel it. Whoever filed it can do that,
+  and so can an approval admin, also when it is approved already:
+
+  ```bash
+  kubidm system approval request cancel <request uuid>
+  ```
+
+- An approved request holds the group until it is executed or its time is up. Choose the `--timeout` of the policy with
+  that in mind.
+
+Filing a request only holds the groups to which the requester may add members themselves. If the request is about
+another group, or another one is nested in it, that group is held once the request is approved. So nobody can block a
+group that they don't manage without an approver.
+
+Migration files, and [temporary memberships](../accounts/time_bounded_membership.md) (which don't count in a high
+privilege group), are not held. A SCIM sync is never stopped by this, because a request can't be about a group that a
+sync agreement owns, or that contains an entry of one.
+
+A server holds the group once the request has been replicated to it.
 
 #### More than one server
 
