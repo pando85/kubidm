@@ -4,7 +4,8 @@
 - **Date:** 2026-07-26
 - **Related ADR:** [Mascot-Guided Product Experience](mascot_guided_product_experience.md)
 - **Scope:** Kubidm mascot identity, character construction, pose language, motion grammar, authentication storyboard,
-  and Rive-facing motion contract
+  and motion contract
+- **Animation:** built as described in [Mascot animation](mascot_animation.md)
 
 ## Purpose
 
@@ -534,8 +535,8 @@ Five timing classes are defined.
 | `expressive` |      600 ms | Welcome, success              |
 | `journey`    | 800-1200 ms | Enter, exit, travel           |
 
-These durations are initial production targets and may be tuned during the Rive prototype, but changes should preserve
-their relative hierarchy.
+These durations are initial production targets and may be tuned during the prototype, but changes should preserve their
+relative hierarchy.
 
 ### Easing families
 
@@ -862,7 +863,7 @@ application portal with matching movement, looks briefly toward the application 
 The intended illusion is that the character travelled with the user rather than disappearing and being replaced by
 another animation.
 
-## Rive state-machine design baseline
+## State-machine design baseline
 
 The approved conceptual graph is:
 
@@ -907,10 +908,9 @@ ANY -> STATIC
 ANY -> EXIT
 ```
 
-The exact Rive implementation may use nested state machines or blend logic, but the browser-facing semantic contract
-should preserve these meanings.
+The implementation may differ, but the browser-facing semantic contract should preserve these meanings.
 
-## Proposed Rive-facing inputs
+## Proposed inputs
 
 The implementation should expose semantic values rather than raw animation clip names.
 
@@ -1131,9 +1131,7 @@ The following items are intentionally not locked by this document:
 - canonical desktop/tablet/mobile mascot placement;
 - final authentication UI visual design;
 - complete failure-path storyboard catalogue;
-- exact prominence/familiarity behaviour for frequent users;
-- final Rive rig topology and bone structure;
-- final compressed `.riv` and runtime performance budgets; and
+- exact prominence/familiarity behaviour for frequent users; and
 - tenant-visible mascot configuration UI.
 
 ## Next design phase

@@ -44,8 +44,9 @@ older release candidate, read its steps as well.
   on other servers. Now it has to be refreshed first. This only matters if you run more than one server.
 - **People removed from a built-in group could get their access back** in 1.13.0-rc.1 to 1.13.0-rc.3. If a member was
   removed from a group such as `idm_admins` on one server while another one was down, the start of the other server
-  could add them again everywhere. The upgrade stops this, but does not repair what was undone. This only matters if you
-  run more than one server.
+  could add them again everywhere. In 1.13.0-rc.2 and 1.13.0-rc.3, a built-in group that got a limit for temporary
+  access (`enable-temporary --max`) in that way could disappear from all servers. The upgrade stops both, but does not
+  repair what was undone. This only matters if you run more than one server.
 - **The bearer token of an outbound SCIM target** could be stored and logged in 1.13.0-rc.1 to 1.13.0-rc.3, if the
   target repeated it in an error. Now it is kept out. Errors that are already written are not changed.
 
@@ -100,10 +101,11 @@ older release candidate, read its steps as well.
   [a node was away for more than 7 days]. It also says which server to refresh.
 - **Check who is in the privileged built-in groups once all servers are upgraded.** Someone you removed can be back.
   Follow [a removed member is back], and also look at the groups that its list does not name, such as
-  `idm_service_desk`.
+  `idm_service_desk`. If you set a limit for temporary access on a built-in group in 1.13.0-rc.2 or 1.13.0-rc.3, check
+  that the group still exists: it can be in the recycle bin, and it can't be revived from there.
 - **If you upgrade several servers from Kanidm 1.12**, don't change the members of `idm_high_privilege` during the
-  upgrade, and check them once all servers are upgraded. The upgrade adds a member to this group, which can undo a
-  change that was made on another server in the meantime.
+  upgrade, and check them once all servers are upgraded. The upgrade adds a member to this group, which undoes a change
+  that was made on another server in the meantime, without a message.
 - **Alert on two new log lines.** `/readyz` can stay 200 with both. Each means that one of two servers must be refreshed
   by hand, and the runbook says which. For the second one, do it within 7 days:
   - `this server has missed changes of another server for too long`

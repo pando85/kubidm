@@ -6,13 +6,14 @@ use axum::{
 };
 use axum_htmx::HxRequestGuardLayer;
 
-// Kubidm: the pages for people and groups are our own, in place of upstream's `persons` and
-// `groups`. The addresses are the same.
+// Kubidm: the pages are our own, in place of upstream's `persons`, `groups` and `oauth2`. The
+// addresses of the lists are the same.
 #[cfg(test)]
 mod example;
 pub(crate) mod group;
 mod membership;
 pub(crate) mod oauth2;
+pub(crate) mod oauth2_new;
 pub(crate) mod people;
 pub(crate) mod persons;
 mod shared;
@@ -27,13 +28,16 @@ pub fn admin_router() -> Router<ServerState> {
         .route("/group/new", get(group::new))
         .route("/group/{group_uuid}/view", get(group::view))
         .route("/group/{group_uuid}/edit", get(group::edit))
-        .route("/oauth2", get(oauth2::view_oauth2_get));
+        .route("/oauth2", get(oauth2::list))
+        .route("/oauth2/new", get(oauth2_new::new))
+        .route("/oauth2/{client_uuid}/view", get(oauth2::view));
     let guarded_router = Router::new().layer(HxRequestGuardLayer::new("/ui"));
 
     Router::new()
         .merge(unguarded_router)
         .merge(guarded_router)
-        // Kubidm: these pages show personal data, and a reset link until the reader leaves.
+        // Kubidm: these pages show personal data, and a reset link or the secret of a client until
+        // the reader leaves.
         .layer(from_fn(dont_cache_me))
 }
 
@@ -51,6 +55,9 @@ pub fn admin_api_router() -> Router<ServerState> {
             "/group/{group_uuid}/remove_member",
             post(group::remove_member),
         )
+        .route("/oauth2/create", post(oauth2_new::create))
+        .route("/oauth2/{client_uuid}/secret", post(oauth2::secret))
+        .route("/oauth2/{client_uuid}/remove", post(oauth2::delete))
         .layer(from_fn(super::guard::own_pages_only))
         .layer(from_fn(dont_cache_me))
 }

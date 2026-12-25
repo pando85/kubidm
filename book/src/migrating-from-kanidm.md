@@ -17,17 +17,24 @@ This page is the operator guide. The guarantees behind it, and the rules develop
 
 ### Prerequisites
 
-- **A supported source version.** Run upstream Kanidm **1.12.x** (the automated matrix tests 1.12.2) or a Kanidm 1.13.x
-  release. Kubidm `1.13.x` tracks the storage-compatible upstream 1.13 series.
+- **A supported source version.** Run upstream Kanidm **1.12.x**, and update to its latest patch release first: the
+  automated tests migrate databases of Kanidm 1.12.4. Kubidm `1.13.x` tracks the storage-compatible upstream 1.13
+  series, so it is also meant for databases of Kanidm 1.13.x. That is not tested with a release yet, because Kanidm
+  1.13.0 is not out.
 - **Older Kanidm releases upgrade with upstream first**, one upstream series at a time, with a backup before each step:
-  - 1.11.x → Kanidm 1.12.2 → Kubidm 1.13.x
-  - 1.10.x → Kanidm 1.11.2 → Kanidm 1.12.2 → Kubidm 1.13.x
+  - 1.11.x → Kanidm 1.12.4 → Kubidm 1.13.x (tested with the latest 1.11.x)
+  - 1.10.x → Kanidm 1.11.3 → Kanidm 1.12.4 → Kubidm 1.13.x
 
   Skipping a series is never supported. Kubidm refuses to start on an unsupported domain level and leaves the database
   untouched. See the [historical upgrade path](kanidm-compatibility.md#historical-upgrade-path).
 - **A database backup** made by your current Kanidm version (see [below](#1-back-up)).
 - **A maintenance window.** The server is down from the moment you stop Kanidm until Kubidm finishes its startup
   migration. For replicated deployments every node is in the same window (see [Replication](#replicated-deployments)).
+- **No changes until every server runs Kubidm.** From the backup until the last server is migrated and
+  [verified](#3-verify), don't add, change or remove people, groups, memberships, credentials or OAuth2 clients, and
+  stop tools that do, such as sync jobs and operators. A change made after the backup is lost if you have to go back to
+  Kanidm. With several servers, a server that is migrated later can also undo a change that was made on one that is
+  already migrated, for example bring a removed administrator back.
 - **Your current run command, compose file or manifests**, so that you change only the image.
 
 ### Kubidm versions and image tags
@@ -41,8 +48,8 @@ own and is independent of upstream patch numbers.
 | Tools (CLI) | `docker.io/kanidm/tools`  | `ghcr.io/pando85/kubidm-tools` |
 | RADIUS      | `docker.io/kanidm/radius` | `ghcr.io/pando85/radius`       |
 
-Release images are tagged `X.Y.Z`, `X.Y` and `latest`; `devel` follows the `master` branch. Pin `X.Y.Z` (or at least
-`X.Y`) in production, the same way you would pin a Kanidm version.
+Release images are tagged `X.Y.Z`, `X.Y` and `latest`; `devel` follows the `master` branch. Pin `X.Y.Z` in production,
+and move it with each release: [only the newest release gets fixes](support.md#releases), also when you pin `X.Y`.
 
 Pre-releases are tagged only with their full version, such as `1.13.0-rc.4`, and do not move `X.Y` or `latest`. The
 current Kubidm release is the release candidate `1.13.0-rc.4`: `1.13` and `latest` are published with stable 1.13.0, so
@@ -55,15 +62,31 @@ swap is the same on arm64 (aarch64) hosts: the container runtime pulls the image
 
 ### 1. Back up
 
-Stop the Kanidm server and make an offline backup with the **Kanidm** image you are currently running, then copy the
-whole volume as well. Keep both until you are satisfied with the migration.
+While Kanidm still runs, record who is in which group, to [compare it afterwards](#compare-the-memberships). This needs
+the `kanidm` command line tool and [jq](https://jqlang.org/):
+
+```bash
+kanidm login -D idm_admin
+
+list_memberships() {
+    for kind in group person service-account; do
+        kanidm "$kind" list -D idm_admin -o json |
+            jq -r '.[] | .spn[0] as $name | ((.member // [])[] | "\($name) has member \(.)"),
+                ((.memberof // [])[] | "\($name) is in \(.)")'
+    done | sort
+}
+list_memberships > memberships-before.txt
+```
+
+Then stop the Kanidm server and make an offline backup with the **Kanidm** image you are currently running, then copy
+the whole volume as well. Keep both until you are satisfied with the migration.
 
 ```bash
 docker stop kanidmd
 
 # Logical backup, made by the version that wrote the database.
 docker run --rm -i -t -v kanidmd:/data \
-    docker.io/kanidm/server:1.12.2 \
+    docker.io/kanidm/server:1.12.4 \
     /sbin/kanidmd database backup -c /data/server.toml /data/kanidm-pre-kubidm.json
 
 # File level copy of the whole volume (database, keys, certificates, config).
@@ -89,7 +112,7 @@ Docker Compose:
 ```diff
  services:
    kanidmd:
--    image: docker.io/kanidm/server:1.12.2
+-    image: docker.io/kanidm/server:1.12.4
 +    image: ghcr.io/pando85/kubidmd:1.13.0-rc.4
      volumes:
        - kanidmd:/data
@@ -100,7 +123,7 @@ Kubernetes (Deployment or StatefulSet):
 ```diff
        containers:
          - name: kanidmd
--          image: docker.io/kanidm/server:1.12.2
+-          image: docker.io/kanidm/server:1.12.4
 +          image: ghcr.io/pando85/kubidmd:1.13.0-rc.4
 ```
 
@@ -111,7 +134,21 @@ repository, point it at your existing volume and configuration instead.
 
 On first start Kubidm performs a one-time conversion: it keeps the Kanidm domain and patch levels and serialised data,
 and adds the Kubidm-only built-in entries and access controls. Allow the same startup time you would allow for an
-upstream upgrade (the server may reindex).
+upstream upgrade (the server may reindex). It also corrects memberships that Kanidm left wrong. People can lose or gain
+access by that. The log has a line `Corrected the access of an entry` for each person and group affected, with the
+groups that they gained and lost.
+
+With a very large database, such as tens of thousands of people, the first start can take several minutes. Nothing may
+stop the server during that time, such as a Kubernetes probe or a service manager with a start timeout: it would begin
+again from the start. Nothing is lost if that happens. Allow 30 minutes:
+
+- **systemd**: the units in the Kubidm packages allow 30 minutes. If you use a unit of your own, set
+  `TimeoutStartSec=30min` in its `[Service]` section, because the default is 90 seconds.
+- **Kubernetes**: the Helm chart allows 30 minutes. For manifests of your own, see the
+  [startup probe](integrations/kubernetes_probes.md#startup-probe-healthz).
+- **Docker and Podman**: the health check of the Kubidm image allows 30 minutes. If you set your own start period, with
+  `--health-start-period` or `start_period` in a compose file, raise it. This matters if something restarts unhealthy
+  containers, such as Docker Swarm, `--health-on-failure` of Podman or an autoheal container.
 
 ### 3. Verify
 
@@ -136,6 +173,27 @@ Also check:
 - OAuth2 clients still log in and refresh tokens,
 - LDAP binds and RADIUS still work,
 - Unix clients still resolve users (`getent passwd <user>`) and log in.
+
+#### Compare the memberships
+
+List the memberships again with the function of step [1](#1-back-up), and compare the two files:
+
+```bash
+kanidm login -D idm_admin
+list_memberships > memberships-after.txt
+diff memberships-before.txt memberships-after.txt
+```
+
+- **A line that starts with `<` is a membership that is gone.** Look for the person or group in the log of the first
+  start. If a line `Corrected the access of an entry` names it with that group, Kanidm had left the membership wrong,
+  and the person should not have had it. If not, a membership got lost: don't continue, keep the backup and
+  [open an issue](https://github.com/pando85/kubidm/issues/new/choose).
+- Lines that start with `>` are new. Kubidm adds built-in groups, such as `idm_access_review_admins`,
+  `idm_approval_admins`, `idm_dyngroup_admins` and `idm_scim_provisioning_admins`. Members of `idm_admins` and
+  `system_admins` join them, and the new groups join `idm_high_privilege`. People join
+  `idm_people_self_display_name_write`.
+- Look closely at a new line that names a person, or a group that you made. Only those built-in groups are expected
+  there, and groups that the same log line says were gained.
 
 For a deeper offline check, stop the server and run `kanidmd database verify -c /data/server.toml` with the Kubidm
 image.
@@ -217,6 +275,7 @@ kanidm-unix status
 | Versioning       | `MAJOR.MINOR` follows the upstream storage series, `PATCH` is Kubidm's own                |
 | Built-in entries | Kubidm adds its own built-in groups and access controls (for example, approval admins)    |
 | Memberships      | People join `idm_people_self_display_name_write` (upstream 1.13 migration)                |
+| Wrong access     | The first start corrects memberships that Kanidm left wrong, and logs who is affected     |
 | Web UI           | Kubidm branding                                                                           |
 
 The legacy names are supported permanently. You do not need to rename anything.
@@ -237,14 +296,33 @@ The legacy names are supported permanently. You do not need to rename anything.
 All nodes of a replicated topology migrate in the same maintenance window. Kanidm and Kubidm nodes must never replicate
 with each other.
 
-1. Stop writes and stop **all** nodes.
+A Kanidm 1.13 node that got changes from a Kubidm node before its own first start of Kubidm looks migrated already. It
+would then keep memberships that Kanidm left wrong.
+
+> [!WARNING]
+>
+> Stop **all** nodes before you start the first one with Kubidm, and don't change anything until all of them run Kubidm
+> and replicate again. Kanidm and Kubidm nodes refuse each other's changes. Changes made on both sides meanwhile are
+> merged once the last node is migrated, but if both sides changed the same list, only the later one stays: an API token
+> that was revoked on one side can work again.
+
+1. Stop writes, record the memberships on every node (step [1](#1-back-up)) and compare the files. If they differ, the
+   nodes have not caught up: wait for replication, or fix it, before you go on. Then stop **all** nodes.
 2. Back up every node (step [1](#1-back-up)).
-3. Swap the image on the first node, start it and [verify](#3-verify) it.
+3. Swap the image on the first node, start it and [verify](#3-verify) it. Keep users and tools away from it until the
+   last node is done.
 4. Swap the image on the remaining nodes and start them. Replication resumes between Kubidm nodes with the existing
    replication certificates and configuration.
-5. If a node does not converge, reinitialise it from the migrated node with
+5. [Compare the memberships](#compare-the-memberships) on every node, with the list from before and between the nodes.
+   Only then allow changes again.
+6. If a node does not converge, reinitialise it from the migrated node with
    `kanidmd refresh-replication-consumer --i-want-to-refresh-this-servers-database`, as you would in an upstream
    deployment (see [replication administration](repl/administration.md)).
+7. Compare the members of `idm_high_privilege` on all nodes (`kubidm group get idm_high_privilege`, with the URL of each
+   node). They can differ if a Kanidm node replicated with a Kubidm node against the rule above, and a restart does not
+   repair that. Groups that are missing there are not protected as privileged groups. Reinitialise the node that lacks
+   members from one that has them all, as in step 6. Don't edit the group on the node that lacks members: that spreads
+   the incomplete list.
 
 ## Troubleshooting
 
@@ -264,8 +342,9 @@ that path as an alias. If a script hard-codes a different path from a custom Kan
 **A client reports an unknown server version.** Upstream clients compare versions loosely and keep working; upgrade the
 client to the Kubidm build when convenient to silence the warning.
 
-**The startup takes a long time.** The first start may reindex the database. Make sure probes allow for it (see
-[Kubernetes health probes](integrations/kubernetes_probes.md)) so the container is not restarted mid-migration.
+**The startup takes a long time.** The first start may reindex the database, and takes several minutes for a very large
+one. Make sure probes allow for it (see [Kubernetes health probes](integrations/kubernetes_probes.md)) so the container
+is not restarted mid-migration.
 
 If you are stuck, go back to Kanidm as the [FAQ](#faq) describes and
 [open an issue](https://github.com/pando85/kubidm/issues/new/choose) with the server logs.
@@ -294,5 +373,5 @@ supported. Use the `KUBIDM_*` names for new deployments if you prefer.
 tracks the corresponding upstream storage series.
 
 **How is this guaranteed?** Two required CI checks gate every change: `compatibility-required` migrates databases
-generated by unmodified upstream binaries, and `kanidm-image-swap-required` runs a real Kanidm deployment, swaps the
-image and verifies data, credentials and clients.
+generated by unmodified upstream binaries with a build that has the version of a stable Kubidm release, and
+`kanidm-image-swap-required` runs a real Kanidm deployment, swaps the image and verifies data, credentials and clients.

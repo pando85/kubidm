@@ -1,0 +1,747 @@
+//! Kubidm: which pages of the administration in the web interface lead somewhere for an account.
+//!
+//! The navigation asks this for every page that has one, to offer only what is of use. It is not
+//! an access check: every page and every change checks the rights of the reader on its own, and
+//! someone without an entry in the navigation can still open the address.
+//!
+//! An account gets the page of a kind of entry if it may do one of these, now or after confirming
+//! that it is them:
+//!
+//! - create an entry of this kind
+//! - see entries of this kind other than its own, and change or delete such entries
+//!
+//! The right to read others is not enough, as many sites let everyone do that. Neither are the
+//! rights that people have for their own account.
+//!
+//! # How
+//!
+//! For rights through a group, this looks at the access control profiles and not at the entries,
+//! so it does not get slower with the size of the directory. Whether a profile is about a kind of
+//! entry follows from its target, see [`Filter::may_match_another`]. If the target does not tell,
+//! the answer is yes. Then the page may turn out to have nothing to change.
+//!
+//! The rights of an entry manager depend on the entries that they manage, so these are read.
+
+use crate::prelude::*;
+use crate::schema::SchemaTransaction;
+use crate::server::access::profiles::{AccessControlProfile, AccessControlReceiver};
+use crate::server::access::{Access, AccessControlsTransaction, AccessEffectivePermission};
+use crate::server::directory::allows;
+use std::collections::BTreeSet;
+
+/// How many managed entries to check at once. One that counts is enough, and is mostly among the
+/// first.
+const MANAGED_CHUNK: usize = 64;
+
+/// The pages that an account has a use for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AdminPages {
+    pub people: bool,
+    pub groups: bool,
+    pub oauth2: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AdminKind {
+    People,
+    Groups,
+    OAuth2,
+}
+
+/// Classes that an entry of any of these kinds can have.
+const COMMON: &[EntryClass] = &[
+    EntryClass::Builtin,
+    EntryClass::ExtensibleObject,
+    EntryClass::MemberOf,
+    EntryClass::SyncObject,
+];
+
+impl AdminKind {
+    fn class(self) -> EntryClass {
+        match self {
+            AdminKind::People => EntryClass::Person,
+            AdminKind::Groups => EntryClass::Group,
+            AdminKind::OAuth2 => EntryClass::OAuth2ResourceServer,
+        }
+    }
+
+    /// What the page needs to list an entry.
+    fn listed_by(self) -> &'static [Attribute] {
+        match self {
+            AdminKind::People | AdminKind::OAuth2 => {
+                &[Attribute::Class, Attribute::Name, Attribute::DisplayName]
+            }
+            AdminKind::Groups => &[Attribute::Class, Attribute::Name],
+        }
+    }
+
+    /// Built-in classes that some entries of this kind have, besides [`COMMON`].
+    fn sometimes(self) -> &'static [EntryClass] {
+        match self {
+            AdminKind::People => &[
+                EntryClass::Account,
+                EntryClass::OAuth2Account,
+                EntryClass::OAuth2LinkedAccount,
+                EntryClass::OrgPerson,
+                EntryClass::PosixAccount,
+            ],
+            AdminKind::Groups => &[
+                EntryClass::AccountPolicy,
+                EntryClass::DynGroup,
+                EntryClass::PosixGroup,
+                // Such as idm_all_persons.
+                EntryClass::System,
+                EntryClass::TimeBoundedGrant,
+            ],
+            AdminKind::OAuth2 => &[
+                EntryClass::Account,
+                EntryClass::KeyObject,
+                EntryClass::KeyObjectInternal,
+                EntryClass::KeyObjectHkdfS256,
+                EntryClass::KeyObjectJwtEs256,
+                EntryClass::KeyObjectJwtHs256,
+                EntryClass::KeyObjectJwtRs256,
+                EntryClass::KeyObjectJweA128GCM,
+                EntryClass::KeyObjectJweA256GCM,
+                EntryClass::OAuth2ResourceServerBasic,
+                EntryClass::OAuth2ResourceServerPublic,
+            ],
+        }
+    }
+
+    /// Does an entry of this kind have this class? `None` if some do and others don't, which also
+    /// goes for every class that a site added.
+    fn has_class(self, class: &str, schema: &impl SchemaTransaction) -> Option<bool> {
+        let is = |other: &EntryClass| other.as_str() == class;
+        if is(&self.class()) || is(&EntryClass::Object) {
+            return Some(true);
+        }
+        let is_builtin = || {
+            schema
+                .get_classes()
+                .get(class)
+                .is_some_and(|known| known.uuid < DYNAMIC_RANGE_MINIMUM_UUID)
+        };
+        if !COMMON.iter().chain(self.sometimes()).any(is) && is_builtin() {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    /// Can this profile be about an entry of this kind that is not the reader?
+    fn is_target_of(self, acp: &AccessControlProfile, schema: &impl SchemaTransaction) -> bool {
+        acp.may_target_another(|class| self.has_class(class, schema))
+    }
+}
+
+/// The entry can be listed, and something about it changed.
+fn is_managed(may: &AccessEffectivePermission, kind: AdminKind) -> bool {
+    let any = |access: &Access| match access {
+        Access::Grant => true,
+        Access::Deny => false,
+        Access::Allow(attrs) => !attrs.is_empty(),
+    };
+    kind.listed_by()
+        .iter()
+        .all(|attr| allows(&may.search, attr))
+        && (may.delete || any(&may.modify_pres) || any(&may.modify_rem))
+}
+
+impl QueryServerReadTransaction<'_> {
+    /// Which pages of the administration to offer to this account. See the module documentation:
+    /// this is no access check.
+    #[instrument(level = "debug", skip_all)]
+    pub fn admin_pages(&mut self, ident: &Identity) -> Result<AdminPages, OperationError> {
+        if ident.get_user_entry().is_none() {
+            // Nobody who reads pages.
+            return Ok(AdminPages::default());
+        }
+        let mut offers = |kind| {
+            Ok::<_, OperationError>(
+                self.admin_by_group(ident, kind) || self.admin_by_entry_manager(ident, kind)?,
+            )
+        };
+        Ok(AdminPages {
+            people: offers(AdminKind::People)?,
+            groups: offers(AdminKind::Groups)?,
+            oauth2: offers(AdminKind::OAuth2)?,
+        })
+    }
+
+    /// Rights that come from the groups of the reader.
+    fn admin_by_group(&self, ident: &Identity, kind: AdminKind) -> bool {
+        let access = self.get_accesscontrols();
+        let schema = self.get_schema();
+        let now = access.get_curtime();
+        let received = |acp: &AccessControlProfile| {
+            matches!(&acp.receiver, AccessControlReceiver::Group(groups)
+                if ident.get_memberof().is_some_and(|memberof| !memberof.is_disjoint(groups)))
+                && acp.is_in_force(now)
+                && kind.is_target_of(acp, schema)
+        };
+
+        let class = kind.class();
+        let creates = access.get_create().iter().any(|create| {
+            received(&create.acp)
+                && create
+                    .classes
+                    .iter()
+                    .any(|allowed| allowed.as_str() == class.as_str())
+        });
+        if creates {
+            return true;
+        }
+
+        let changes = access.get_delete().iter().any(|del| received(&del.acp))
+            || access.get_modify().iter().any(|modify| {
+                received(&modify.acp)
+                    && !(modify.presattrs.is_empty() && modify.remattrs.is_empty())
+            });
+        // Several profiles can add up to what the page needs.
+        changes
+            && kind.listed_by().iter().all(|attr| {
+                access
+                    .get_search()
+                    .iter()
+                    .any(|search| search.attrs.contains(attr) && received(&search.acp))
+            })
+    }
+
+    /// Rights over the entries that the reader manages, directly or through a group.
+    fn admin_by_entry_manager(
+        &mut self,
+        ident: &Identity,
+        kind: AdminKind,
+    ) -> Result<bool, OperationError> {
+        let access = self.get_accesscontrols();
+        let schema = self.get_schema();
+        let now = access.get_curtime();
+        let is_for_managers = |acp: &AccessControlProfile| {
+            matches!(acp.receiver, AccessControlReceiver::EntryManager)
+                && acp.is_in_force(now)
+                && kind.is_target_of(acp, schema)
+        };
+        if !(access.get_modify().iter().any(|m| is_for_managers(&m.acp))
+            || access.get_delete().iter().any(|d| is_for_managers(&d.acp)))
+        {
+            return Ok(false);
+        }
+
+        let reader = ident.get_uuid();
+        let managers: BTreeSet<Uuid> = ident
+            .get_memberof()
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain([reader])
+            .collect();
+        let managed_by = managers
+            .into_iter()
+            .map(|manager| f_eq(Attribute::EntryManagedBy, PartialValue::Refer(manager)))
+            .collect();
+        // What the reader may do with them is checked below.
+        let mut managed = self.internal_search(filter!(f_and!([
+            f_eq(Attribute::Class, kind.class().into()),
+            f_or(managed_by)
+        ])))?;
+        managed.retain(|entry| entry.get_uuid() != reader);
+
+        let unlocked = ident.project_reauthenticated(now);
+        for entries in managed.chunks(MANAGED_CHUNK) {
+            let found = self
+                .get_accesscontrols()
+                .effective_permission_check(&unlocked, None, entries)?
+                .iter()
+                .any(|may| is_managed(may, kind));
+            if found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kubidm_proto::internal::Filter as ProtoFilter;
+    use time::OffsetDateTime;
+
+    const NOBODY: AdminPages = AdminPages {
+        people: false,
+        groups: false,
+        oauth2: false,
+    };
+    const PEOPLE: AdminPages = AdminPages {
+        people: true,
+        ..NOBODY
+    };
+    const GROUPS: AdminPages = AdminPages {
+        groups: true,
+        ..NOBODY
+    };
+    const OAUTH2: AdminPages = AdminPages {
+        oauth2: true,
+        ..NOBODY
+    };
+    const ALL: AdminPages = AdminPages {
+        people: true,
+        groups: true,
+        oauth2: true,
+    };
+
+    const READER: Uuid = Uuid::from_u128(0x2f1e_0000_0000_4000_8000_0000_0000_0001);
+    const OTHER: Uuid = Uuid::from_u128(0x2f1e_0000_0000_4000_8000_0000_0000_0002);
+    const TEAM: Uuid = Uuid::from_u128(0x2f1e_0000_0000_4000_8000_0000_0000_0003);
+    const MANAGED: Uuid = Uuid::from_u128(0x2f1e_0000_0000_4000_8000_0000_0000_0004);
+    const PROFILE: Uuid = Uuid::from_u128(0x2f1e_0000_0000_4000_8000_0000_0000_0005);
+
+    fn person(name: &str, uuid: Uuid) -> EntryInitNew {
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (Attribute::Class, EntryClass::Person.to_value()),
+            (Attribute::Name, Value::new_iname(name)),
+            (Attribute::DisplayName, Value::new_utf8s(name)),
+            (Attribute::Uuid, Value::Uuid(uuid))
+        )
+    }
+
+    fn group(name: &str, uuid: Uuid) -> EntryInitNew {
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Group.to_value()),
+            (Attribute::Name, Value::new_iname(name)),
+            (Attribute::Uuid, Value::Uuid(uuid))
+        )
+    }
+
+    /// The reader is only in TEAM.
+    fn setup(txn: &mut QueryServerWriteTransaction<'_>) {
+        let mut team = group("team", TEAM);
+        team.add_ava(Attribute::Member, Value::ReferN(READER));
+        txn.internal_create(vec![
+            person("reader", READER),
+            person("other", OTHER),
+            team,
+            group("managed", MANAGED),
+        ])
+        .expect("create");
+    }
+
+    fn change(txn: &mut QueryServerWriteTransaction<'_>, uuid: Uuid, modify: Modify) {
+        txn.internal_modify_uuid(uuid, &ModifyList::new_list(vec![modify]))
+            .expect("modify");
+    }
+
+    async fn pages(server: &QueryServer, uuid: Uuid) -> AdminPages {
+        let mut txn = server.read().await.expect("txn");
+        let entry = txn.internal_search_uuid(uuid).expect("entry");
+        // As after signing in: nothing is unlocked.
+        let ident = Identity::from_impersonate_entry_readonly(entry);
+        txn.admin_pages(&ident).expect("pages")
+    }
+
+    /// A profile for the members of TEAM. `None` in `changes` lets them only read.
+    fn profile(
+        uuid: Uuid,
+        target: ProtoFilter,
+        reads: &[Attribute],
+        changes: Option<Attribute>,
+    ) -> EntryInitNew {
+        let mut acp = entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlProfile.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlTargetScope.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlReceiverGroup.to_value()
+            ),
+            (Attribute::Class, EntryClass::AccessControlSearch.to_value()),
+            (
+                Attribute::Name,
+                Value::new_iname(&format!("profile_{uuid}"))
+            ),
+            (Attribute::Uuid, Value::Uuid(uuid)),
+            (Attribute::AcpReceiverGroup, Value::ReferN(TEAM))
+        );
+        acp.add_ava(Attribute::AcpTargetScope, Value::JsonFilt(target));
+        for attr in reads {
+            acp.add_ava(Attribute::AcpSearchAttr, Value::new_iutf8n(attr.as_str()));
+        }
+        if let Some(attr) = changes {
+            acp.add_ava(Attribute::Class, EntryClass::AccessControlModify.to_value());
+            acp.add_ava(
+                Attribute::AcpModifyPresentAttr,
+                Value::new_iutf8n(attr.as_str()),
+            );
+        }
+        acp
+    }
+
+    fn class_is(class: EntryClass) -> ProtoFilter {
+        ProtoFilter::Eq(Attribute::Class.to_string(), class.to_string())
+    }
+
+    #[qs_test]
+    async fn test_admin_pages_of_builtin_groups(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+        setup(&mut txn);
+        txn.commit().expect("commit");
+        assert_eq!(pages(server, READER).await, NOBODY);
+        assert_eq!(pages(server, UUID_ANONYMOUS).await, NOBODY);
+        assert_eq!(pages(server, UUID_IDM_ADMIN).await, ALL);
+        // Sets who manages a group.
+        assert_eq!(pages(server, UUID_ADMIN).await, GROUPS);
+
+        for (role, expected) in [
+            (UUID_IDM_PEOPLE_ADMINS, PEOPLE),
+            (UUID_IDM_PEOPLE_ON_BOARDING, PEOPLE),
+            // Makes reset links.
+            (UUID_IDM_SERVICE_DESK, PEOPLE),
+            (UUID_IDM_GROUP_ADMINS, GROUPS),
+            (UUID_IDM_ACCOUNT_POLICY_ADMINS, GROUPS),
+            (UUID_IDM_ACCESS_CONTROL_ADMINS, GROUPS),
+            (UUID_IDM_OAUTH2_ADMINS, OAUTH2),
+            // They only read others.
+            (UUID_IDM_PEOPLE_PII_READ, NOBODY),
+            (UUID_IDM_ACCOUNT_MAIL_READ, NOBODY),
+            (UUID_IDM_UNIX_AUTHENTICATION_READ, NOBODY),
+            (UUID_IDM_RADIUS_SERVERS, NOBODY),
+            // They change only themselves.
+            (UUID_IDM_PEOPLE_SELF_NAME_WRITE, NOBODY),
+            (UUID_IDM_PEOPLE_SELF_MAIL_WRITE, NOBODY),
+            // They manage something that has no page.
+            (UUID_IDM_SCHEMA_ADMINS, NOBODY),
+            (UUID_IDM_SERVICE_ACCOUNT_ADMINS, NOBODY),
+            (UUID_IDM_RECYCLE_BIN_ADMINS, NOBODY),
+            // Their rules are about the domain entry and about synchronisation.
+            (UUID_DOMAIN_ADMINS, NOBODY),
+            // The switch that this replaces.
+            (UUID_IDM_UI_ENABLE_EXPERIMENTAL_FEATURES, NOBODY),
+        ] {
+            let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+            change(
+                &mut txn,
+                role,
+                Modify::Present(Attribute::Member, Value::ReferN(READER)),
+            );
+            txn.commit().expect("commit");
+            assert_eq!(pages(server, READER).await, expected, "{role}");
+
+            // It ends with the membership.
+            let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+            change(
+                &mut txn,
+                role,
+                Modify::Removed(Attribute::Member, PartialValue::Refer(READER)),
+            );
+            txn.commit().expect("commit");
+            assert_eq!(pages(server, READER).await, NOBODY, "{role}");
+        }
+    }
+
+    #[qs_test]
+    async fn test_admin_pages_of_entry_managers(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+        setup(&mut txn);
+        txn.commit().expect("commit");
+
+        for (entry, manager, expected) in [
+            (MANAGED, READER, GROUPS),
+            (MANAGED, TEAM, GROUPS),
+            (MANAGED, OTHER, NOBODY),
+            // No profile gives rights to the manager of a person.
+            (OTHER, READER, NOBODY),
+        ] {
+            let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+            change(
+                &mut txn,
+                entry,
+                Modify::Present(Attribute::EntryManagedBy, Value::Refer(manager)),
+            );
+            txn.commit().expect("commit");
+            assert_eq!(pages(server, READER).await, expected, "{entry} {manager}");
+
+            let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+            change(&mut txn, entry, Modify::Purged(Attribute::EntryManagedBy));
+            txn.commit().expect("commit");
+        }
+        assert_eq!(pages(server, READER).await, NOBODY);
+    }
+
+    #[qs_test]
+    async fn test_admin_pages_of_own_profiles(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+        setup(&mut txn);
+        txn.commit().expect("commit");
+
+        let person = || class_is(EntryClass::Person);
+        let in_managed = || {
+            ProtoFilter::Eq(
+                Attribute::MemberOf.to_string(),
+                MANAGED.as_hyphenated().to_string(),
+            )
+        };
+        let list = [Attribute::Class, Attribute::Name, Attribute::DisplayName];
+        let mail = Some(Attribute::Mail);
+        for (what, target, reads, changes, expected) in [
+            ("read all", person(), &list[..], None, NOBODY),
+            ("change all", person(), &list[..], mail.clone(), PEOPLE),
+            ("not listed", person(), &list[..2], mail.clone(), NOBODY),
+            (
+                "some people",
+                ProtoFilter::And(vec![person(), in_managed()]),
+                &list[..],
+                mail.clone(),
+                PEOPLE,
+            ),
+            (
+                "themselves",
+                ProtoFilter::And(vec![person(), ProtoFilter::SelfUuid]),
+                &list[..],
+                mail.clone(),
+                NOBODY,
+            ),
+            (
+                "everyone else",
+                ProtoFilter::And(vec![
+                    person(),
+                    ProtoFilter::AndNot(Box::new(ProtoFilter::SelfUuid)),
+                ]),
+                &list[..],
+                mail.clone(),
+                PEOPLE,
+            ),
+            (
+                "service accounts",
+                class_is(EntryClass::ServiceAccount),
+                &list[..],
+                mail.clone(),
+                NOBODY,
+            ),
+            (
+                "built-in groups",
+                class_is(EntryClass::System),
+                &list[..],
+                mail.clone(),
+                GROUPS,
+            ),
+            (
+                "the domain",
+                ProtoFilter::Eq(
+                    Attribute::Uuid.to_string(),
+                    STR_UUID_DOMAIN_INFO.to_string(),
+                ),
+                &list[..],
+                mail.clone(),
+                NOBODY,
+            ),
+            (
+                "all but the domain",
+                ProtoFilter::AndNot(Box::new(ProtoFilter::Eq(
+                    Attribute::Uuid.to_string(),
+                    STR_UUID_DOMAIN_INFO.to_string(),
+                ))),
+                &list[..],
+                mail.clone(),
+                ALL,
+            ),
+            (
+                "one person",
+                ProtoFilter::Eq(
+                    Attribute::Uuid.to_string(),
+                    OTHER.as_hyphenated().to_string(),
+                ),
+                &list[..],
+                mail.clone(),
+                ALL,
+            ),
+            (
+                "people or clients",
+                ProtoFilter::Or(vec![person(), class_is(EntryClass::OAuth2ResourceServer)]),
+                &list[..],
+                mail,
+                AdminPages {
+                    groups: false,
+                    ..ALL
+                },
+            ),
+        ] {
+            let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+            let uuid = Uuid::new_v4();
+            txn.internal_create(vec![profile(uuid, target, reads, changes)])
+                .expect("create");
+            txn.commit().expect("commit");
+            assert_eq!(pages(server, READER).await, expected, "{what}");
+            assert_eq!(pages(server, OTHER).await, NOBODY, "{what}");
+
+            let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+            txn.internal_delete_uuid(uuid).expect("delete");
+            txn.commit().expect("commit");
+            assert_eq!(pages(server, READER).await, NOBODY, "{what}");
+        }
+    }
+
+    #[qs_test]
+    async fn test_admin_pages_only_while_a_profile_is_in_force(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let now = OffsetDateTime::UNIX_EPOCH + ct;
+        let hour = time::Duration::hours(1);
+        let mut txn = server.write(ct).await.expect("txn");
+        setup(&mut txn);
+        let list = [Attribute::Class, Attribute::Name, Attribute::DisplayName];
+        txn.internal_create(vec![profile(
+            PROFILE,
+            class_is(EntryClass::Person),
+            &list,
+            Some(Attribute::Mail),
+        )])
+        .expect("create");
+        txn.commit().expect("commit");
+        assert_eq!(pages(server, READER).await, PEOPLE);
+
+        // Unlocking gives the right, so the page is of use.
+        let mut txn = server.write(ct).await.expect("txn");
+        change(
+            &mut txn,
+            PROFILE,
+            Modify::Present(Attribute::AcpRequireReauth, Value::Bool(true)),
+        );
+        txn.commit().expect("commit");
+        assert_eq!(pages(server, READER).await, PEOPLE);
+
+        let mut txn = server.write(ct).await.expect("txn");
+        change(
+            &mut txn,
+            PROFILE,
+            Modify::Present(
+                Attribute::AcpTimeRestrictionEnd,
+                Value::DateTime(now - hour),
+            ),
+        );
+        txn.commit().expect("commit");
+        assert_eq!(pages(server, READER).await, NOBODY);
+    }
+
+    /// Every class that an entry has must count as possible for its kind. This finds built-in
+    /// classes that are missing in [`AdminKind::sometimes`].
+    #[qs_test]
+    async fn test_admin_pages_know_the_classes_of_builtin_entries(server: &QueryServer) {
+        let mut txn = server.read().await.expect("txn");
+        for kind in [AdminKind::People, AdminKind::Groups, AdminKind::OAuth2] {
+            for entry in txn
+                .internal_search(filter!(f_eq(Attribute::Class, kind.class().into())))
+                .expect("search")
+            {
+                for class in entry
+                    .get_ava_as_iutf8(Attribute::Class)
+                    .into_iter()
+                    .flatten()
+                {
+                    assert_ne!(
+                        kind.has_class(class, txn.get_schema()),
+                        Some(false),
+                        "{kind:?} {} {class}",
+                        entry.get_display_id()
+                    );
+                }
+            }
+        }
+    }
+
+    /// For members of any two built-in groups: a page that is of use, by the access checks over
+    /// the entries that exist, is never missing.
+    #[qs_test]
+    async fn test_admin_pages_hide_nothing_from_builtin_groups(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+        setup(&mut txn);
+        let mut client = entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (
+                Attribute::Class,
+                EntryClass::OAuth2ResourceServer.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::OAuth2ResourceServerPublic.to_value()
+            ),
+            (Attribute::Name, Value::new_iname("client")),
+            (Attribute::DisplayName, Value::new_utf8s("client"))
+        );
+        client.add_ava(
+            Attribute::OAuth2RsOriginLanding,
+            Value::new_url_s("https://client.example.com").expect("url"),
+        );
+        txn.internal_create(vec![client]).expect("create");
+        let roles: Vec<Uuid> = txn
+            .internal_search(filter!(f_eq(Attribute::Class, EntryClass::Group.into())))
+            .expect("groups")
+            .iter()
+            .filter(|group| {
+                group.get_uuid() < DYNAMIC_RANGE_MINIMUM_UUID
+                    && !group.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
+            })
+            .map(|group| group.get_uuid())
+            .collect();
+        txn.commit().expect("commit");
+        assert!(roles.len() > 20);
+
+        for (i, first) in roles.iter().enumerate() {
+            // The first with itself is that group alone.
+            for second in &roles[i..] {
+                let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+                for role in BTreeSet::from([first, second]) {
+                    change(
+                        &mut txn,
+                        *role,
+                        Modify::Present(Attribute::Member, Value::ReferN(READER)),
+                    );
+                }
+                txn.commit().expect("commit");
+
+                let shown = pages(server, READER).await;
+                let mut txn = server.read().await.expect("txn");
+                let entry = txn.internal_search_uuid(READER).expect("entry");
+                let ident = Identity::from_impersonate_entry_readonly(entry);
+                for (kind, shown) in [
+                    (AdminKind::People, shown.people),
+                    (AdminKind::Groups, shown.groups),
+                    (AdminKind::OAuth2, shown.oauth2),
+                ] {
+                    let entries = txn
+                        .internal_search(filter!(f_eq(Attribute::Class, kind.class().into())))
+                        .expect("search");
+                    let access = txn.get_accesscontrols();
+                    let unlocked = ident.project_reauthenticated(access.get_curtime());
+                    let of_use = access.create_class_permission_check(&ident, &kind.class())
+                        || access
+                            .effective_permission_check(&unlocked, None, &entries)
+                            .expect("permissions")
+                            .iter()
+                            .any(|may| may.target != READER && is_managed(may, kind));
+                    assert!(shown || !of_use, "{kind:?} for {first} and {second}");
+                }
+                drop(txn);
+
+                let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+                for role in BTreeSet::from([first, second]) {
+                    change(
+                        &mut txn,
+                        *role,
+                        Modify::Removed(Attribute::Member, PartialValue::Refer(READER)),
+                    );
+                }
+                txn.commit().expect("commit");
+            }
+        }
+    }
+}
