@@ -1460,15 +1460,12 @@ impl Resolver {
                     Error::Provider
                 })?;
 
-            // Can the auth proceed offline? If not, the server is needed, and is asked more often.
-            let can_proceed_offline = client.unix_user_can_offline_auth(&token).await;
-
             // The earlier get_usertoken call has not asked the server if the token in the cache is
             // still valid, for example after a restart. So check here if we are online, but only when
             // a check is due. This holds the lock that every authentication needs, so nobody may
             // cause a check each time while the server can't be reached.
             let online_at_init = client
-                .check_online_when_due(can_proceed_offline, hsm_lock.deref_mut(), now)
+                .check_online_when_due(hsm_lock.deref_mut(), now)
                 .await;
 
             // We're online, go for it.
@@ -1524,7 +1521,7 @@ impl Resolver {
             for client in self.clients.iter() {
                 // Anybody can send a name that does not exist, so this must not check each time either.
                 let online_at_init = client
-                    .check_online_when_due(false, hsm_lock.deref_mut(), now)
+                    .check_online_when_due(hsm_lock.deref_mut(), now)
                     .await;
                 debug!(?online_at_init);
 
@@ -1682,15 +1679,10 @@ impl Resolver {
                         debug!(?err, "get_usertoken error");
                     })?;
 
-                let can_proceed_offline = match current_token.as_ref() {
-                    Some(token) => client.unix_user_can_offline_auth(token).await,
-                    None => false,
-                };
-
                 // The server may have been lost while we waited for the password. Then don't ask it
                 // for each session that began before, because all others have to wait meanwhile.
                 let still_online = client
-                    .check_online_when_due(can_proceed_offline, hsm_lock.deref_mut(), current_time)
+                    .check_online_when_due(hsm_lock.deref_mut(), current_time)
                     .await;
 
                 let mut result = if still_online {
@@ -2014,7 +2006,7 @@ impl Resolver {
                 client.attempt_online(hsm_lock.deref_mut(), now).await
             } else {
                 client
-                    .check_online_when_due(false, hsm_lock.deref_mut(), now)
+                    .check_online_when_due(hsm_lock.deref_mut(), now)
                     .await
             };
 

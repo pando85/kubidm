@@ -2751,11 +2751,15 @@ async fn test_status_does_not_check_each_time() {
     // Only the first one has waited for the server, for one second.
     assert!(begin.elapsed() < Duration::from_millis(1800));
 
-    // Root sees at once that the server is back.
+    // Root sees at once that the server is back, and that it is lost.
     set_network(&network, Network::Up).await;
     assert!(!online(cachelayer.provider_status(false).await));
     assert!(online(cachelayer.provider_status(true).await));
     assert!(online(cachelayer.provider_status(false).await));
+    set_network(&network, Network::Closed).await;
+    assert!(online(cachelayer.provider_status(false).await));
+    assert!(!online(cachelayer.provider_status(true).await));
+    assert!(!online(cachelayer.provider_status(false).await));
 }
 
 /// Many sessions can wait for a password when the server is lost.
