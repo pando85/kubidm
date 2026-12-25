@@ -10,11 +10,9 @@
 #   3. The old release on the upgraded database. If the upgrade raised the extension level,
 #      it must refuse the database and change nothing in it. If both have the same level,
 #      as for a patch release, it must start on it and read what the new one wrote.
-#   4. The way back, as documented in book/src/runbooks/upgrade_kubidm.md: move the database
-#      aside and restore the backup with the old release. Where the old release refuses the
-#      upgraded database, restoring straight over it is tried first and only reported:
-#      releases up to 1.13.0-rc.3 can't do it, later ones must. Make it a check, and the
-#      documented way back, once OLD_VERSION is later than that.
+#   4. The way back, as documented in book/src/runbooks/upgrade_kubidm.md: restore the backup
+#      with the old release, straight over the upgraded database. Releases up to 1.13.0-rc.3
+#      can't do that, so OLD_VERSION has to be later.
 #
 # Every input can be overridden through the environment, see CONFIG.
 
@@ -28,7 +26,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # CONFIG
 # ----------------------------------------------------------------------------
 # Change these two lines after every release.
-OLD_VERSION="${OLD_VERSION:-1.13.0-rc.3}"
+OLD_VERSION="${OLD_VERSION:-1.13.0-rc.4}"
 OLD_LEVEL="${OLD_LEVEL:-8}"
 OLD_SERVER_IMAGE="${OLD_SERVER_IMAGE:-ghcr.io/pando85/kubidmd:${OLD_VERSION}}"
 OLD_TOOLS_IMAGE="${OLD_TOOLS_IMAGE:-ghcr.io/pando85/kubidm-tools:${OLD_VERSION}}"
@@ -704,64 +702,22 @@ v_refusal_changed_nothing() {
     expect_same_file "database content" "${STATE}/upgraded.norm.json" "${STATE}/after-refusal.norm.json"
 }
 
-db_checksums() {
-    docker run --rm --label "${LABEL}" -v "${VOL}:/data" "${OLD_TOOLS_IMAGE}" sh -c \
-        'cd /data && for f in kubidm.db kubidm.db-wal kubidm.db-journal; do if [ -e "$f" ]; then sha256sum "$f"; fi; done'
-}
-
-# Not a check yet: 1.13.0-rc.3 and older can't restore straight over a newer database, later
-# releases can. What happens is printed, so that the documentation can be held against it.
-restore_over_report() {
-    local rc=0
-    dump "${NEW_SERVER_IMAGE}" before-restore-over >/dev/null
-    db_checksums >"${STATE}/sums-before"
-    offline "${OLD_SERVER_IMAGE}" database restore /data/pre-upgrade.json.gz >"${STATE}/restore-over.log" 2>&1 || rc=$?
-    db_checksums >"${STATE}/sums-after"
-    cp "${STATE}/restore-over.log" "${ARTIFACT_DIR}/containers/restore-over.log"
-
-    echo "RESULT database restore of ${OLD_VERSION} over the upgraded database: exit ${rc}"
-    grep -E 'unknown variant|Failed to|Unable to|was replaced by|Restore Success' "${STATE}/restore-over.log" | head -n 10 || true
-    if cmp -s "${STATE}/sums-before" "${STATE}/sums-after"; then
-        echo "RESULT database files: same bytes as before"
-    else
-        echo "RESULT database files: bytes differ"
-        diff "${STATE}/sums-before" "${STATE}/sums-after" || true
-    fi
-    if dump "${NEW_SERVER_IMAGE}" after-restore-over >"${STATE}/after-restore-over.log" 2>&1; then
-        normalise "${STATE}/before-restore-over.json" >"${STATE}/before-restore-over.norm.json"
-        normalise "${STATE}/after-restore-over.json" >"${STATE}/after-restore-over.norm.json"
-        if cmp -s "${STATE}/before-restore-over.norm.json" "${STATE}/after-restore-over.norm.json"; then
-            echo "RESULT database content, read by the new version: unchanged"
-        else
-            echo "RESULT database content, read by the new version: CHANGED"
-            if [[ "${rc}" -ne 0 && -n "${GITHUB_ACTIONS:-}" ]]; then
-                echo "::warning::a failed restore changed the upgraded database" >&3
-            fi
-        fi
-    else
-        echo "RESULT the new version can NOT read the database any more:"
-        tail -n 20 "${STATE}/after-restore-over.log"
-        if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
-            echo "::warning::the new version can not read the database after the restore" >&3
-        fi
-    fi
-}
-
-# The commands of the runbook, on this volume: see "Roll back" in
+# The command of the runbook, on this volume: see "Restore over the database" in
 # book/src/runbooks/upgrade_kubidm.md. Keep them the same.
 v_documented_rollback() {
-    docker run --rm --label "${LABEL}" -v "${VOL}:/data" "${OLD_TOOLS_IMAGE}" sh -c '
-        set -e
-        cd /data
-        mkdir upgraded
-        mv kubidm.db upgraded/
-        for file in kubidm.db-wal kubidm.db-shm kubidm.db-journal; do
-            if [ -e "$file" ]; then mv "$file" upgraded/; fi
-        done
-        test -s upgraded/kubidm.db
-        ls -l . upgraded'
-    offline "${OLD_SERVER_IMAGE}" database restore /data/pre-upgrade.json.gz
-    echo "ok the database was moved aside and the backup restored into a new one"
+    offline "${OLD_SERVER_IMAGE}" database restore /data/pre-upgrade.json.gz >"${STATE}/restore-over.log" 2>&1 || {
+        cat "${STATE}/restore-over.log"
+        return 1
+    }
+    cp "${STATE}/restore-over.log" "${ARTIFACT_DIR}/containers/restore-over.log"
+    cat "${STATE}/restore-over.log"
+    # A database that the old release can't load is replaced, and kept.
+    if ((OLD_LEVEL < NEW_LEVEL)) && grep -q 'was replaced by the restored one' "${STATE}/restore-over.log"; then
+        docker run --rm --label "${LABEL}" -v "${VOL}:/data" "${OLD_TOOLS_IMAGE}" \
+            sh -c 'ls -l /data/kubidm.db.replaced-*'
+        echo "ok the upgraded database is kept"
+    fi
+    echo "ok the backup was restored over the upgraded database"
 }
 
 v_stored_restored() {
@@ -941,18 +897,7 @@ check_srv "again: the guide is still off" v_guide_still_off
 stop_server
 
 phase "4. The way back to ${OLD_VERSION}"
-if ((OLD_LEVEL < NEW_LEVEL)); then
-    new_check_log "restore straight over the upgraded database"
-    if (restore_over_report) >"${CHECK_LOG}" 2>&1; then
-        record INFO "restore straight over the upgraded database" "${CHECK_LOG}"
-    else
-        record INFO "restore straight over the upgraded database: the report itself failed" "${CHECK_LOG}"
-    fi
-else
-    record "N/A" "restore straight over the upgraded database" "" \
-        "${OLD_VERSION} reads it: this would undo the upgrade before the way back is tried"
-fi
-check "documented way back: move the database aside, restore with ${OLD_VERSION}" v_documented_rollback
+check "documented way back: restore over the database with ${OLD_VERSION}" v_documented_rollback
 start_checked "${OLD_VERSION} starts on the restored database" rolled-back "${OLD_SERVER_IMAGE}"
 check_srv "rolled back: ready" v_ready
 check_srv "rolled back: idm_admin login" v_admin_login
