@@ -308,6 +308,9 @@ pub struct QueryServerWriteTransaction<'a> {
     // Kubidm: while start up runs migrations that every replica runs on its own, the attributes
     // of a group that keep their change id, see `kubidm_migrate_modify`.
     upgrade_keeps: &'static [Attribute],
+    // Kubidm: the attributes of an existing entry that a migration does not write, see
+    // `initialise_helper`. Empty outside of that.
+    migration_leaves: &'static [Attribute],
     // Kubidm: while the access controls are reloaded, the entries excluded from every
     // delegated target, computed once for the reload (see `access::profiles`).
     pub(crate) delegation_excluded: Option<BTreeSet<Uuid>>,
@@ -2525,6 +2528,7 @@ impl QueryServer {
             replication_apply: false,
             live_migration: LiveMigration::No,
             upgrade_keeps: &[],
+            migration_leaves: &[],
             delegation_excluded: None,
             _db_ticket: db_ticket,
             _write_ticket: write_ticket,
@@ -3693,6 +3697,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             replication_apply: _,
             live_migration: _,
             upgrade_keeps: _,
+            migration_leaves: _,
             delegation_excluded: _,
             resolve_filter_cache: _,
             resolve_filter_cache_clear,

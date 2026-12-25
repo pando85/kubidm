@@ -21,10 +21,15 @@ const LEVEL_UPGRADE_KEEPS: &[Attribute] = &[Attribute::Member, Attribute::Class]
 /// that differs under one change id.
 const UPSTREAM_CONVERSION_KEEPS: &[Attribute] = &[Attribute::Member];
 
+/// Kubidm: the shipped values that an administrator can change in a built-in entry, see
+/// `modify_protected_entry_attrs`. `CredentialTypeMinimum` is one as well, but no migration
+/// changes it. See `release_repeats_migration`.
+const ADMIN_CHANGES: &[Attribute] = &[Attribute::Member, Attribute::BadlistPassword];
+
 #[cfg(test)]
 thread_local! {
-    /// Kubidm: start up without the development taint, also if the tests are built as a
-    /// pre-release. That is a constant of the build, and runs the last domain migration again.
+    /// Kubidm: start up as a release, also if the tests are built as a pre-release. That is a
+    /// constant of the build, and repeats the last domain migration at every start.
     pub(crate) static START_AS_RELEASE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
@@ -67,11 +72,18 @@ impl QueryServer {
 
         // This is what tells us if the domain entry existed before or not. This
         // is now the primary method of migrations and version detection.
-        let db_domain_version = match write_txn.internal_search_uuid(UUID_DOMAIN_INFO) {
-            Ok(e) => Ok(e.get_ava_single_uint32(Attribute::Version).unwrap_or(0)),
-            Err(OperationError::NoMatchingEntries) => Ok(0),
-            Err(r) => Err(r),
-        }?;
+        //
+        // Kubidm: the mark of a pre-release is read here, as the one in the domain info in memory
+        // is always set by a pre-release.
+        let (db_domain_version, db_pre_release_mark) =
+            match write_txn.internal_search_uuid(UUID_DOMAIN_INFO) {
+                Ok(e) => Ok((
+                    e.get_ava_single_uint32(Attribute::Version).unwrap_or(0),
+                    e.get_ava_single_bool(Attribute::DomainDevelopmentTaint),
+                )),
+                Err(OperationError::NoMatchingEntries) => Ok((0, None)),
+                Err(r) => Err(r),
+            }?;
 
         debug!(?db_domain_version, "Before setting internal domain info");
 
@@ -108,17 +120,33 @@ impl QueryServer {
         // Kubidm: a deleted domain info also reads as level 0, and is not a new database.
         write_txn.kubidm_check_required_builtins()?;
 
+        let is_pre_release = option_env!("KUBIDM_PRE_RELEASE").is_some();
+        #[cfg(test)]
+        let is_pre_release = is_pre_release && !START_AS_RELEASE.get();
+
+        // Kubidm: without the marker, this is the first start on an upstream database.
+        let has_extension_marker = write_txn
+            .kubidm_stored_builtin(UUID_KUBIDM_EXTENSION_INFO)?
+            .is_some();
+
+        // Kubidm: the first start of a release on the database of a pre-release repeats the
+        // migration of the current level once, as that can have changed since. Up to 1.13.0-rc.4,
+        // no version stored the mark. But only those pre-releases leave a database that has the
+        // marker of the extension level and no mark: a release always stores that it is none.
+        let release_repeats_migration = !is_pre_release
+            && db_domain_version == domain_target_level
+            && db_pre_release_mark.unwrap_or(has_extension_marker);
+
         // Kubidm: every replica runs these migrations on its own, those of the extension levels
         // included.
         if db_domain_version != DOMAIN_LEVEL_0 {
             if db_domain_version < domain_target_level {
                 write_txn.upgrade_keeps = LEVEL_UPGRADE_KEEPS;
-            } else if write_txn
-                .kubidm_stored_builtin(UUID_KUBIDM_EXTENSION_INFO)?
-                .is_none()
-            {
-                // Without the marker, this is the first start on an upstream database.
+            } else if !has_extension_marker {
                 write_txn.upgrade_keeps = UPSTREAM_CONVERSION_KEEPS;
+            } else if release_repeats_migration {
+                // A pre-release and a release don't replicate with each other either.
+                write_txn.upgrade_keeps = LEVEL_UPGRADE_KEEPS;
             }
         }
 
@@ -216,13 +244,12 @@ impl QueryServer {
         // The reloads will have populated this structure now.
         let domain_info_version = write_txn.get_domain_version();
         let domain_patch_level = write_txn.get_domain_patch_level();
-        let domain_development_taint = write_txn.get_domain_development_taint();
-        #[cfg(test)]
-        let domain_development_taint = domain_development_taint && !START_AS_RELEASE.get();
+        let repeat_migration = is_pre_release || release_repeats_migration;
         debug!(
             ?db_domain_version,
             ?domain_patch_level,
-            ?domain_development_taint,
+            ?db_pre_release_mark,
+            ?repeat_migration,
             "After setting internal domain info"
         );
 
@@ -274,7 +301,7 @@ impl QueryServer {
             );
             error!(domain_previous_version = ?domain_info_version, domain_target_version = ?domain_target_level);
             return Err(OperationError::MG0010DowngradeNotAllowed);
-        } else if domain_development_taint {
+        } else if repeat_migration {
             // This forces pre-release versions to re-migrate each start up. This solves
             // the domain-version-sprawl issue so that during a development cycle we can
             // do a single domain version bump, and continue to extend the migrations
@@ -285,6 +312,13 @@ impl QueryServer {
             // we are NOT in a test environment
             // AND
             // We did not already need a version migration as above
+            //
+            // Kubidm: a release does it once, on the database of a pre-release. It does not
+            // undo what an administrator changed since the last start of that.
+            if release_repeats_migration {
+                warn!("This database was used by a pre-release. Repeating the migration of the current domain level once");
+                write_txn.migration_leaves = ADMIN_CHANGES;
+            }
             write_txn.domain_remigrate(DOMAIN_PREVIOUS_TGT_LEVEL)?;
 
             reload_required = true;
@@ -333,9 +367,18 @@ impl QueryServer {
         if write_txn.get_domain_version() == DOMAIN_TGT_LEVEL {
             // The domain migrations, if any ran above, create a missing `idm_high_privilege`
             // again, without the members that the extension levels added.
-            if db_domain_version < domain_target_level || domain_development_taint {
+            if db_domain_version < domain_target_level || repeat_migration {
                 write_txn.kubidm_restore_extension_entries(db_extension_level)?;
             }
+            // The domain migrations don't have the profiles of the extension levels.
+            if release_repeats_migration {
+                write_txn.kubidm_migrate_builtin_acp_batch(
+                    "built-in access controls of the Kubidm extension levels",
+                    kubidm_extension_access_control_profiles(db_extension_level),
+                )?;
+            }
+            // New extension levels can add members.
+            write_txn.migration_leaves = &[];
             write_txn.kubidm_apply_extension_migrations(db_extension_level)?;
             // Built-in access rules that a patch release changed: no level changes there,
             // so nothing above rewrites them.
@@ -345,19 +388,22 @@ impl QueryServer {
             debug!("Skipping Kubidm extension migrations below the target domain level");
         }
         write_txn.upgrade_keeps = &[];
+        write_txn.migration_leaves = &[];
 
         // Now set the db/domain devel taint flag to match our current release status
         // if it changes. This is what breaks the cycle of db taint from dev -> stable
-        let current_devel_flag = option_env!("KUBIDM_PRE_RELEASE").is_some();
-        if current_devel_flag {
+        //
+        // Kubidm: compare with what is stored. A release also stores that it is none, see
+        // `release_repeats_migration`.
+        if is_pre_release {
             warn!("Domain Development Taint mode is enabled");
         }
-        if domain_development_taint != current_devel_flag {
+        if db_pre_release_mark != Some(is_pre_release) {
             write_txn.internal_modify_uuid(
                 UUID_DOMAIN_INFO,
                 &ModifyList::new_purge_and_set(
                     Attribute::DomainDevelopmentTaint,
-                    Value::Bool(current_devel_flag),
+                    Value::Bool(is_pre_release),
                 ),
             )?;
         }
@@ -1257,8 +1303,20 @@ impl QueryServerWriteTransaction<'_> {
                 e.remove_ava(attr);
             }
 
+            // Kubidm: but complete an entry that this migration has just created.
+            if results
+                .iter()
+                .all(|stored| stored.get_changestate().at() != self.get_cid())
+            {
+                for attr in self.migration_leaves {
+                    e.remove_ava(attr);
+                }
+            }
+
             // If the thing is subset, pass
             match e.gen_modlist_assert(&self.schema) {
+                // Kubidm: it only added what was removed above.
+                Ok(modlist) if modlist.is_empty() => Ok(()),
                 Ok(modlist) => {
                     // Apply to &results[0]
                     trace!(?modlist);

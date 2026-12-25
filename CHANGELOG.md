@@ -85,6 +85,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   the rule grants nothing until the group is revived. The log names both groups and the rule. A server with an older
   version works again once it pulls from an upgraded one. See
   [Two Entries With the Same Name or Number](https://pando85.github.io/kubidm/master/repl/administration.html#troubleshooting-two-entries-with-the-same-name-or-number)
+- The first stable release now updates the built-in entries of a database that a release candidate used, once at its
+  first start. Without this, changes to them after that release candidate, for example to an access rule, would not
+  arrive. Members of built-in groups and the password badlist stay as you set them. The log says that the database was
+  used by a pre-release. A migration straight from Kanidm is not affected. Kanidm has the same code
 - Migration files: a change to a group that allows temporary memberships was skipped without a message, and the file
   counted as applied. Such groups can now be changed and deleted, and a file can allow temporary memberships. A file
   that turns them off, because it sets `class` without `time_bounded_grant`, logs a warning. A file that was skipped

@@ -489,7 +489,8 @@ session valueset, keep the behaviour described here, also if git reports no conf
 > that every server runs on its own, the members and classes of a group keep their change ID also if they change.
 
 A migration writes the shipped definition of the built-in entries again. That happens on every server: when the domain
-level is raised, with `kubidmd domain remigrate`, and at every start of a pre-release.
+level is raised, with `kubidmd domain remigrate`, at every start of a pre-release, and at the first start of a release
+on a database of a pre-release.
 
 #### What broke
 
@@ -525,12 +526,13 @@ With a new change ID, the longer list of the server that is upgraded last would 
 after their upgrade. For example, a group that an administrator adds to `idm_high_privilege` would silently lose the
 protection of privileged groups.
 
-So the list keeps its change ID in these two cases (`upgrade_keeps` in `server/lib/src/server/migrations.rs`):
+So the list keeps its change ID in these three cases (`upgrade_keeps` in `server/lib/src/server/migrations.rs`):
 
 | Start up                                                       | Keeps          | Why every server does it                                    |
 | -------------------------------------------------------------- | -------------- | ----------------------------------------------------------- |
 | It raises the domain level                                     | Members, class | Servers of different levels don't replicate                 |
 | The first one on an upstream database at the same domain level | Members        | All nodes are stopped, and the extension levels add members |
+| The first one of a release on a database of a pre-release      | Members, class | A pre-release and a release don't replicate                 |
 
 All servers add the same members to the same list, and end with the same value under the same change ID. A change by an
 administrator has a later one, and wins with the shipped members included. The class is kept because the `memberof`
@@ -555,6 +557,35 @@ replicate with Kubidm, which is not supported: Kubidm pulls a change of `idm_hig
 other server becomes Kubidm before it has pulled from the first one. Then the first server lacks the members that Kubidm
 ships, under the same change ID. Neither replication nor a restart repairs that, only a refresh of the server that lacks
 them.
+
+#### The first release on a database of a pre-release
+
+The migration of a domain level can change between a pre-release and the release, and a release does not run it again on
+a database that has the level already. So a release repeats it once, on each server, if the database was last started by
+a pre-release (`release_repeats_migration` in `server/lib/src/server/migrations.rs`). It knows that from the domain
+info:
+
+| `domain_development_taint` | Marker of the extension level | Last started by            | Repeats |
+| -------------------------- | ----------------------------- | -------------------------- | ------- |
+| `true`                     | any                           | A pre-release              | Yes     |
+| None                       | Yes                           | 1.13.0-rc.1 to 1.13.0-rc.4 | Yes     |
+| None                       | No                            | Upstream                   | No      |
+| `false`                    | any                           | A release                  | No      |
+
+Up to 1.13.0-rc.4 no version stored the attribute, because the code compared the state of the build with a value that a
+pre-release had already set in memory. Upstream has the same code. **A release has to store `false`**: without it, a
+database of a release looks like one of those pre-releases.
+
+The repeat must not undo what an administrator changed. Of the values that built-in entries ship with, the access rules
+let an administrator change only the members of a group and the password badlist. So the repeat does not write these to
+an entry that exists already (`ADMIN_CHANGES`). It writes everything else, such as the access rules, and creates entries
+that are missing. If the access rules allow more in future (`modify_protected_entry_attrs`), add it there.
+
+It follows that some changes between a pre-release and the release do not reach a database of that pre-release:
+
+- A new member of a built-in group, or a new entry of the badlist. A member needs a new extension level.
+- An attribute that an access rule no longer lets people read. The migration keeps what `acp_search_attr` has already,
+  so the rule must be on the list of [Built-in Access Rule Repair](builtin_access_rule_repair.md).
 
 #### What it does not cover
 
