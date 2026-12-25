@@ -210,6 +210,18 @@ fn reasons_of_the_library() {
         "With this change, {way}. Change one of these first."
     )));
 
+    // Someone who can't read all of them only gets to know who can help.
+    let reason = "after this change, the rule of a dynamic group would depend on its own membership. Ask an administrator: the log of the server says why";
+    let words = format!(
+        "{:?}",
+        not_added(
+            OperationError::InvalidAttribute(reason.to_string()),
+            &group()
+        )
+    );
+    assert!(words.contains("A rule would then ask for the members that it decides itself."));
+    assert!(words.contains("that you can't see. Ask an administrator."));
+
     let words = format!(
         "{:?}",
         not_added(OperationError::NoMatchingEntries, &group())

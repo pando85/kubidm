@@ -644,8 +644,9 @@ removed one of the others before the first start of Kubidm, and must not get tha
 It does not repair a list that was changed after the marker was made. That happens if servers that run upstream
 replicate with Kubidm, which is not supported: Kubidm pulls a change of `idm_high_privilege` from upstream, and the
 other server becomes Kubidm before it has pulled from the first one. Then the first server lacks the members that Kubidm
-ships, under the same change ID. Neither replication nor a restart repairs that, only a refresh of the server that lacks
-them.
+ships, under the same change ID. A restart does not repair that. The next pull does it for the groups in
+`idm_high_privilege`, because a privileged group stays privileged unless someone took it out. Any other list needs a
+refresh of the server that lacks the members.
 
 #### The first release on a database of a pre-release
 
@@ -689,7 +690,7 @@ Replication keeps the newest value of an attribute as a whole:
 
 - If the members of one group are changed on two servers during an upgrade, the later change wins.
 - If the members of `idm_high_privilege` are changed on a server that still runs upstream and replicates with Kubidm,
-  the group can lose the members that Kubidm ships, on one server or on all, see above.
+  the group can lose the members that Kubidm ships, on one server or on all, until the next pull, see above.
 - An administrator removed a member that Kubidm ships. Each migration adds it again, so at every start of a pre-release.
 - `kubidmd domain remigrate` runs the migrations of two levels. A value that differs between the two changes there and
   back, and counts as changed. In 1.13 these are values of four access control profiles.
@@ -845,6 +846,99 @@ fundamentally different class. But the possibility exists so we must account for
 In this case, what would occur is that the attribute of 'member' would be applied to a person, which is invalid for the
 kubidm schema. In this case, the entry would be moved into a conflict state since logically it is not valid for
 directory operations (even if the attributes and entry level replication requirements for consistency have been met).
+
+#### Changes That Don't Fit Together
+
+Upstream moves such an entry to the recycle bin on each server for itself, without a change id. Kubidm changed that,
+because each attribute is merged for itself, also `class`. If one server gives a group its first temporary member, and
+another one makes it a POSIX group, the merge has the class of the later change and the attributes of both. So two
+normal changes put a group in the recycle bin, and a revive failed because the group was still invalid. If only some
+servers saw the bad state, the group stayed live on the others, until a server with it in the recycle bin deleted it
+everywhere after a week.
+
+`repair_merge` in `entry/merge_repair.rs` runs after each merge. First of all, **a deletion counts more than a change
+that didn't know of it**. If one server deleted the entry, and another one changed its class later, the class of the
+change would win and the entry would be live again. The entry goes back to the recycle bin instead. A revive always
+changes `recycled_directmemberof`, also if it is empty, so a later change knew of the deletion if the change id of that
+attribute is newer than the deletion. This includes built-in groups: while one is in the recycle bin, others lose their
+references to it, so it would come back without its place in `idm_high_privilege`, and lower administrators could change
+it. The [groups that protect others](missing_builtin_entries.md#groups-that-protect-others) are then restored. Other
+built-in entries stay live, such as `admin` and `idm_admin`.
+
+Then, if the entry is not valid:
+
+1. A class that the merge dropped comes back if attributes need it, and if the server that wrote the later class can't
+   have known it. It did know it if it ever changed an attribute of that class, because removing a class also removes
+   its attributes. A server that has the losing side doesn't see all changes of the other one. It also wants an
+   attribute of the class to be as new as the last change of the classes, or newer. So a first temporary member can
+   still be lost if the same server then changes another class of the group before it replicates. It is also possible to
+   remove an empty `time_bounded_grant` with the raw API. If another server adds a member at that time, the class and
+   the member can come back.
+2. Otherwise the class may have been removed on purpose. Temporary members, POSIX attributes and the rights of an access
+   rule then go, because without them there is less access. An account policy stays, because it restricts people.
+3. In any other case the entry goes to the recycle bin. A revive works, as attributes that would prevent it are removed.
+4. Built-in entries, groups with an account policy, and entries in `idm_high_privilege` stay live. They get back an
+   attribute that they require, and other classes than those in point 2, and lose what still doesn't fit. If an older
+   server undid a deletion, this is only for built-in entries that are not groups.
+
+All of this is a normal change, with the change id of the transaction that merged. So other servers get it, also those
+with an older version. The class always gets the new change id too: an older server that has the entry in its own
+recycle bin would otherwise keep it there. If two servers repair the same entry at once, the later value of each
+attribute wins, and a removed attribute stays removed, because a repair never writes a value again that is still there.
+In the worst case that is invalid again and gets one more repair, which removes more.
+
+A repair must have a newer change id than what it repairs. The clock of the other server can be ahead, so
+`consumer_apply_changes_v1` first makes the change id of the transaction newer than all that arrives (`advance_cid`). It
+ignores change ids that are more than 10 minutes ahead of the clock of this server (`REPL_MAX_CID_ADVANCE`), because a
+clock that is far off must not spread. The limit must not count from the last change id: a clock that drifts away slowly
+would then take all servers along. A deletion still counts if clocks are further apart.
+
+Any other repair can then leave servers different. `repair_set` changes the value, but keeps the newer change id of the
+other server. So two servers can have different values with the same change id, and no further pull corrects that. For
+example, a server with the right time ends all temporary members, and one that is far ahead changes a member later. If
+the first one pulls first, it has no temporary member, and the other one keeps the member **with its access**. Only a
+newer change of the same attribute makes them equal, not another change of the entry.
+
+During a rolling upgrade, an older server moves such an entry to its own recycle bin, and sends that along with the
+change id that the class already had. `conflict_kind` tells this from a deletion and from a real conflict by the change
+ids that changed together with the class. A server with the repair then repairs the entry, and the older one takes that.
+If the older server made the earlier change, it has already lost the class of it, so that change is removed.
+
+The older server also takes the entry out of all groups, and that is a normal change of those groups. Others get it,
+whether they repaired the entry or had nothing to repair. A privileged group would then be live with all its rights, but
+outside of `idm_high_privilege`. The same happens without an older server if two servers change the members of
+`idm_high_privilege` at once, as the later list wins.
+
+So there is one rule for all of this: **a privileged group that is live stays privileged, unless someone took it out.**
+
+- **The mark.** If someone takes a group out of `idm_high_privilege`, or of a group in it, and it is then no longer
+  privileged, that server also changes the attribute `refers` of the group that was taken out
+  (`plugins/privilege_mark.rs`). A group that is only moved to another privileged group gets no mark, because the mark
+  doesn't say which group it left. A group never has a value there, so only the change id is stored and replicated.
+  Older versions replicate it, but don't make it.
+- **The check.** At the end of each pull, in the same transaction, `consumer_keep_protected` looks at all groups that
+  were privileged before, and at those that only the list of the other server had. If one is live and no longer
+  privileged, it goes back into `idm_high_privilege`, unless the pull brought a mark that is newer than the list that it
+  was in. The same goes for `admin` and `idm_admin` and their own groups. Other memberships are only logged.
+- **After an older server had marked an entry before its own upgrade**, nobody knows the groups any more. A group that
+  is repaired then becomes privileged, whether it was or not.
+- **A conflict** also takes an entry out of its groups, for example two groups with the same gid number. If it was
+  privileged, `source_uuid` also gets the UUID of `idm_high_privilege`, so that a revive on any server knows it.
+- **`idm_high_privilege`** always gets itself back. The check that runs every minute also adds the groups that Kubidm
+  ships in it, if they have no mark.
+
+When a group is put back, its class gets a new change id too, as in a repair. Otherwise the older server can keep the
+entry in its recycle bin, and take it out of the group again after each pull.
+
+Three limits remain. If someone takes a group out while another server changes the same list, the group can come back
+once, because the newer list still had it. If only older servers were there when a group of an administrator lost its
+protection, nothing shows that afterwards. And if `idm_high_privilege` itself goes to the recycle bin on a server, a
+deleted group forgets that it was in it, so a revive doesn't restore that. The log of the revive says that the entry was
+in no group, or that its groups are not known.
+
+If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
+upstream does, on this server only. Every start logs entries that are in that state, see
+`kubidm_report_local_conflicts`. Nothing corrects them, because they can also have been deleted on purpose.
 
 ### Plugin
 

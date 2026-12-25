@@ -135,6 +135,10 @@ named group later were missing, and people who left it stayed. Every server corr
 `Corrected the members of a dynamic group that did not follow its rule` for each group it changed, with the names and
 UUIDs of who joined and who left (at most 50 for each).
 
+These versions could also find the wrong members for a rule with a "not", for example a "not" in another "not" or in an
+"or". They used a search when a rule was written, and that search was wrong. Every start corrects this too, with the
+same line in the log.
+
 Safety rules:
 
 - A rule may only use these attributes: `class`, `name`, `spn`, `uuid`, `displayname`, `description`, `mail`,

@@ -339,6 +339,12 @@ impl IdmServer {
         self.qs.replication_has_synced().await
     }
 
+    /// Kubidm: whether this server created the domain that it replicates, see
+    /// [`QueryServer::replication_created_domain`].
+    pub async fn replication_created_domain(&self) -> Result<bool, OperationError> {
+        self.qs.replication_created_domain().await
+    }
+
     /// Read from the database, in a transaction.
     #[instrument(level = "debug", skip_all)]
     pub async fn proxy_read(&self) -> Result<IdmServerProxyReadTransaction<'_>, OperationError> {

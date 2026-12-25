@@ -453,7 +453,7 @@ fn test_tracker_apply_failures_fail_replication() {
     // Twenty 15 second intervals of ongoing failures to apply changes fail replication.
     let mut now = T0;
     while now < T0 + 300 {
-        tracker.notify_replication_apply_failure(now);
+        tracker.notify_replication_apply_failure(PEER, now);
         now += 15;
     }
     assert_eq!(
@@ -479,7 +479,7 @@ fn test_tracker_apply_failures_fail_replication() {
 #[test]
 fn test_tracker_one_apply_failure_then_unreachable_is_not_failed() {
     let tracker = replicated_tracker(true);
-    tracker.notify_replication_apply_failure(T0);
+    tracker.notify_replication_apply_failure(PEER, T0);
     let mut now = T0;
     while now < T0 + 3600 {
         now += 15;

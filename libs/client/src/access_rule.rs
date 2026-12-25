@@ -223,9 +223,9 @@ impl AccessRuleConditions {
             ATTR_ACP_TIME_RESTRICTION_END,
             self.until.map(format_time).transpose()?,
         );
-        // The conditions have no index. The server refuses an `And` with a negated term that
-        // has no index as fully unindexed, even next to an indexed term, but it accepts one
-        // that is nested. It merges an `And` into the one around it, and drops an `Or` with
+        // The conditions have no index. Servers up to v1.13.0-rc.4 refuse an `And` with a negated
+        // term that has no index as fully unindexed, even next to an indexed term, but they accept
+        // one that is nested. The server merges an `And` into the one around it, and drops an `Or` with
         // one term: so this is an `Or` with a second term that no entry matches.
         present.push(Filter::Or(vec![
             Filter::And(absent),

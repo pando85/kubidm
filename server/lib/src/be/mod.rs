@@ -56,6 +56,8 @@ mod idl_arc_sqlite;
 mod idl_sqlite;
 pub(crate) mod idxkey;
 pub(crate) mod keystorage;
+#[cfg(test)]
+mod search_tests;
 
 pub use self::exclusive_file::{database_side_files, ExclusiveDatabaseFile};
 pub(crate) use self::idxkey::{IdxKey, IdxKeyRef, IdxKeyToRef, IdxSlope};
@@ -740,10 +742,13 @@ pub trait BackendTransaction {
                 let (mut cand_idl, fp) = match f_rem_iter.next() {
                     Some(f) => self.filter2idl(f, thres)?,
                     None => {
-                        filter_warn!(
-                            "And filter was empty, or contains only AndNot, can not evaluate."
-                        );
-                        return Ok((IdList::Indexed(IDLBitRange::new()), FilterPlan::Invalid));
+                        // Without a positive term there is no set to take anything away
+                        // from, so every entry has to be tested.
+                        filter_warn!("And filter has only AndNot terms, no index can answer it.");
+                        return Ok((
+                            IdList::AllIds,
+                            FilterPlan::AndUnindexed(Vec::with_capacity(0)),
+                        ));
                     }
                 };
 
@@ -843,23 +848,15 @@ pub trait BackendTransaction {
                     let (inter, fp) = self.filter2idl(f_in, thres)?;
                     // It's an and not, so we need to wrap the plan accordingly.
                     plan.push(FilterPlan::AndNot(Box::new(fp)));
+                    // Only an exact set can be taken away. Any other set can hold entries that
+                    // don't match the inner filter, and those have to stay as candidates. The
+                    // filter test then decides on each of them.
                     cand_idl = match (cand_idl, inter) {
+                        // Don't trigger threshold on and nots if fully indexed.
                         (IdList::Indexed(ia), IdList::Indexed(ib)) => {
-                            let r = ia.andnot(ib);
-                            /*
-                            // Don't trigger threshold on and nots if fully indexed.
-                            if r.below_threshold(thres) {
-                                // When below thres, we have to return partials to trigger the entry_no_match_filter check.
-                                return Ok(IdList::PartialThreshold(r));
-                            } else {
-                                IdList::Indexed(r)
-                            }
-                            */
-                            IdList::Indexed(r)
+                            IdList::Indexed(ia.andnot(ib))
                         }
-                        (IdList::Indexed(ia), IdList::Partial(ib))
-                        | (IdList::Partial(ia), IdList::Indexed(ib))
-                        | (IdList::Partial(ia), IdList::Partial(ib)) => {
+                        (IdList::Partial(ia), IdList::Indexed(ib)) => {
                             let r = ia.andnot(ib);
                             // DO trigger threshold on partials, because we have to apply the filter
                             // test anyway, so we may as well shortcut at this point.
@@ -870,11 +867,7 @@ pub trait BackendTransaction {
                                 IdList::Partial(r)
                             }
                         }
-                        (IdList::Indexed(ia), IdList::PartialThreshold(ib))
-                        | (IdList::PartialThreshold(ia), IdList::Indexed(ib))
-                        | (IdList::PartialThreshold(ia), IdList::PartialThreshold(ib))
-                        | (IdList::PartialThreshold(ia), IdList::Partial(ib))
-                        | (IdList::Partial(ia), IdList::PartialThreshold(ib)) => {
+                        (IdList::PartialThreshold(ia), IdList::Indexed(ib)) => {
                             let r = ia.andnot(ib);
                             // DO trigger threshold on partials, because we have to apply the filter
                             // test anyway, so we may as well shortcut at this point.
@@ -885,19 +878,15 @@ pub trait BackendTransaction {
                                 IdList::PartialThreshold(r)
                             }
                         }
-
-                        (IdList::Indexed(_), IdList::AllIds)
-                        | (IdList::AllIds, IdList::Indexed(_))
-                        | (IdList::Partial(_), IdList::AllIds)
-                        | (IdList::AllIds, IdList::Partial(_))
-                        | (IdList::PartialThreshold(_), IdList::AllIds)
-                        | (IdList::AllIds, IdList::PartialThreshold(_)) => {
-                            // We could actually generate allids here
-                            // and then try to reduce the and-not set, but
-                            // for now we just return all ids.
-                            IdList::AllIds
-                        }
-                        (IdList::AllIds, IdList::AllIds) => IdList::AllIds,
+                        (
+                            IdList::Indexed(ia) | IdList::Partial(ia),
+                            IdList::Partial(_) | IdList::PartialThreshold(_) | IdList::AllIds,
+                        ) => IdList::Partial(ia),
+                        (
+                            IdList::PartialThreshold(ia),
+                            IdList::Partial(_) | IdList::PartialThreshold(_) | IdList::AllIds,
+                        ) => IdList::PartialThreshold(ia),
+                        (IdList::AllIds, _) => IdList::AllIds,
                     };
                 }
 
@@ -952,15 +941,13 @@ pub trait BackendTransaction {
                 let setplan = FilterPlan::InclusionIndexed(plan);
                 (IdList::Indexed(result), setplan)
             }
-            // So why does this return empty? Normally we actually process an AndNot in the context
-            // of an "AND" query, but if it's used anywhere else IE the root filter, then there is
-            // no other set to exclude - therefore it's empty set. Additionally, even in an OR query
-            // the AndNot will be skipped as an empty set for the same reason.
+            // Normally an AndNot is processed in the context of an "And", which has a set to take
+            // it away from. Anywhere else, such as at the root, in an "Or" or in another AndNot,
+            // it means every entry that doesn't match, and only a filter test can find those. It
+            // must never be an exact empty set: an outer AndNot would turn that into every entry.
             FilterResolved::AndNot(_f, _) => {
-                // get the idl for f
-                // now do andnot?
-                filter_error!("Requested a top level or isolated AndNot, returning empty");
-                (IdList::Indexed(IDLBitRange::new()), FilterPlan::Invalid)
+                filter_warn!("Requested a top level or isolated AndNot, no index can answer it.");
+                (IdList::AllIds, FilterPlan::AndNotUnindexed)
             }
             FilterResolved::Invalid(_) => {
                 // Indexed since it is always false and we don't want to influence filter testing
@@ -994,9 +981,17 @@ pub trait BackendTransaction {
                 }
             }
             None => {
-                // If there are no graphemes this means the attempt is for an empty string, so
-                // we return an empty result set.
-                return Ok((IdList::Indexed(IDLBitRange::new()), FilterPlan::Invalid));
+                // An empty string has no graphemes, and every value of the attribute contains
+                // it. The filter test then checks if the type supports substrings.
+                return Ok(
+                    match self.get_idlayer().get_idl(attr, IndexType::Presence, "_")? {
+                        Some(idl) => (
+                            IdList::Partial(idl),
+                            FilterPlan::SubIndexed(attr.clone(), String::new()),
+                        ),
+                        None => (IdList::AllIds, FilterPlan::SubCorrupt(attr.clone())),
+                    },
+                );
             }
         };
 
@@ -4606,6 +4601,7 @@ mod tests {
                 }
             }
 
+            // Nothing can be taken away from no set, so an andnot alone has to test every entry.
             // Test root andnot
             let f_r_andnot = filter_resolved!(f_andnot(f_eq(
                 Attribute::Name,
@@ -4614,9 +4610,7 @@ mod tests {
 
             let (r, _plan) = be.filter2idl(f_r_andnot.to_inner(), 0).unwrap();
             match r {
-                IdList::Indexed(idl) => {
-                    assert_eq!(idl, IDLBitRange::from_iter(Vec::with_capacity(0)));
-                }
+                IdList::AllIds => {}
                 _ => {
                     panic!("");
                 }
@@ -4630,9 +4624,7 @@ mod tests {
 
             let (r, _plan) = be.filter2idl(f_and_andnot.to_inner(), 0).unwrap();
             match r {
-                IdList::Indexed(idl) => {
-                    assert_eq!(idl, IDLBitRange::from_iter(Vec::with_capacity(0)));
-                }
+                IdList::AllIds => {}
                 _ => {
                     panic!("");
                 }
@@ -4645,9 +4637,7 @@ mod tests {
 
             let (r, _plan) = be.filter2idl(f_or_andnot.to_inner(), 0).unwrap();
             match r {
-                IdList::Indexed(idl) => {
-                    assert_eq!(idl, IDLBitRange::from_iter(Vec::with_capacity(0)));
-                }
+                IdList::AllIds => {}
                 _ => {
                     panic!("");
                 }
@@ -4728,9 +4718,7 @@ mod tests {
 
             let (r, _plan) = be.filter2idl(f_e_and.to_inner(), 0).unwrap();
             match r {
-                IdList::Indexed(idl) => {
-                    assert_eq!(idl, IDLBitRange::from_iter(vec![]));
-                }
+                IdList::AllIds => {}
                 _ => {
                     panic!("");
                 }

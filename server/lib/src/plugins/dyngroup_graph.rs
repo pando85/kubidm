@@ -38,18 +38,68 @@ use crate::server::access::AccessControlsTransaction;
 /// The groups that each group is directly in, and whether that is only because of a rule.
 pub(super) type Parents = BTreeMap<Uuid, BTreeMap<Uuid, bool>>;
 
-/// All groups above `from`.
-pub(super) fn climb(parents: &Parents, from: Uuid) -> BTreeSet<Uuid> {
-    let mut found = BTreeSet::new();
-    let mut todo = vec![from];
-    while let Some(member) = todo.pop() {
-        for group in parents.get(&member).into_iter().flat_map(BTreeMap::keys) {
-            if found.insert(*group) {
-                todo.push(*group);
+/// [Parents] with all groups above each group. They are kept, because to follow the lists again for
+/// each group and each change takes seconds if many rules follow each other.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Above {
+    parents: Parents,
+    children: BTreeMap<Uuid, BTreeSet<Uuid>>,
+    /// A clone shares the sets until one of them changes.
+    all: BTreeMap<Uuid, Arc<BTreeSet<Uuid>>>,
+}
+
+impl Above {
+    /// The groups that each group is directly in.
+    pub(super) fn parents(&self) -> &Parents {
+        &self.parents
+    }
+
+    /// The groups that `group` is directly in.
+    fn direct(&self, group: Uuid) -> Option<&BTreeMap<Uuid, bool>> {
+        self.parents.get(&group)
+    }
+
+    /// All groups above `group`. It is one of them if it is in a loop of groups.
+    pub(super) fn all(&self, group: Uuid) -> Option<&BTreeSet<Uuid>> {
+        self.all.get(&group).map(Arc::as_ref)
+    }
+
+    fn is_directly_in(&self, member: Uuid, group: Uuid) -> bool {
+        self.direct(member)
+            .is_some_and(|direct| direct.contains_key(&group))
+    }
+
+    /// Put `member` in `group`, and add everything whose groups this changes to `changed`. An entry
+    /// that is there already stays as it is.
+    fn insert(&mut self, member: Uuid, group: Uuid, by_rule: bool, changed: &mut BTreeSet<Uuid>) {
+        if self.is_directly_in(member, group) {
+            return;
+        }
+        self.parents
+            .entry(member)
+            .or_default()
+            .insert(group, by_rule);
+        self.children.entry(group).or_default().insert(member);
+        changed.insert(member);
+
+        let mut gained = self.all(group).cloned().unwrap_or_default();
+        gained.insert(group);
+        // What is below a group has all of its groups already, so only new ones go further down.
+        let mut todo = vec![(member, Arc::new(gained))];
+        while let Some((below, gained)) = todo.pop() {
+            let all = self.all.entry(below).or_default();
+            let new: BTreeSet<Uuid> = gained.difference(all).copied().collect();
+            if new.is_empty() {
+                continue;
+            }
+            Arc::make_mut(all).extend(new.iter().copied());
+            changed.insert(below);
+            let new = Arc::new(new);
+            for child in self.children.get(&below).into_iter().flatten() {
+                todo.push((*child, new.clone()));
             }
         }
     }
-    found
 }
 
 /// A shortest way from `from` up to `to`, as each group on it and whether it is only there
@@ -94,14 +144,14 @@ enum Term {
 /// The groups that a group is in.
 struct Within<'a> {
     direct: Option<&'a BTreeMap<Uuid, bool>>,
-    all: BTreeSet<Uuid>,
+    all: Option<&'a BTreeSet<Uuid>>,
 }
 
 impl<'a> Within<'a> {
-    fn new(parents: &'a Parents, group: Uuid) -> Self {
+    fn new(above: &'a Above, group: Uuid) -> Self {
         Within {
-            direct: parents.get(&group),
-            all: climb(parents, group),
+            direct: above.direct(group),
+            all: above.all(group),
         }
     }
 }
@@ -205,7 +255,7 @@ impl Term {
     /// `without`.
     fn matches(&self, within: &Within, without: &Within) -> bool {
         match self {
-            Term::MemberOf(group) => within.all.contains(group),
+            Term::MemberOf(group) => within.all.is_some_and(|all| all.contains(group)),
             Term::DirectMemberOf(group) => within
                 .direct
                 .is_some_and(|direct| direct.contains_key(group)),
@@ -232,7 +282,7 @@ impl Term {
 /// The groups above the administrator-managed dynamic groups, and what can put them in others.
 pub(super) struct Graph {
     /// The lists, with the temporary members of now.
-    pub(super) listed: Parents,
+    pub(super) listed: Above,
     /// The groups that match a rule, whatever they are in.
     by_rule: BTreeMap<Uuid, BTreeSet<Uuid>>,
     /// The rules that a group matches or not depending on what it is in.
@@ -275,7 +325,7 @@ impl Graph {
             .get_attributes()
             .contains_key(&Attribute::TimeBoundedMemberAttr);
         let mut graph = Graph {
-            listed: Parents::new(),
+            listed: Above::default(),
             by_rule: BTreeMap::new(),
             open: BTreeMap::new(),
         };
@@ -298,7 +348,9 @@ impl Graph {
                     ));
                 }
                 if let Some((_, group)) = extra.filter(|(member, _)| *member == uuid) {
-                    graph.listed.entry(uuid).or_default().insert(group, false);
+                    graph
+                        .listed
+                        .insert(uuid, group, false, &mut BTreeSet::new());
                     above.insert(group);
                     terms.push(f_eq(Attribute::Uuid, PartialValue::Uuid(group)));
                 }
@@ -340,7 +392,9 @@ impl Graph {
                             .and_then(|grants| grants.get(&member))
                             .is_some_and(|grant| grant.is_valid_at(now))
                     {
-                        graph.listed.entry(member).or_default().insert(uuid, false);
+                        graph
+                            .listed
+                            .insert(member, uuid, false, &mut BTreeSet::new());
                         above.insert(uuid);
                     }
                 }
@@ -361,15 +415,11 @@ impl Graph {
 
     /// The groups that each group is certainly in, if the dynamic groups `empty` have no members
     /// from their rules.
-    pub(super) fn parents(&self, empty: &BTreeSet<Uuid>) -> Parents {
+    pub(super) fn above(&self, empty: &BTreeSet<Uuid>) -> Above {
         let mut known = self.listed.clone();
         for (member, groups) in &self.by_rule {
             for group in groups.difference(empty) {
-                known
-                    .entry(*member)
-                    .or_default()
-                    .entry(*group)
-                    .or_insert(true);
+                known.insert(*member, *group, true, &mut BTreeSet::new());
             }
         }
         let open: Vec<(Uuid, Uuid, &Term)> = self
@@ -377,10 +427,7 @@ impl Graph {
             .iter()
             .flat_map(|(member, rules)| rules.iter().map(|(group, term)| (*member, *group, term)))
             .filter(|(member, group, _)| {
-                !empty.contains(group)
-                    && !known
-                        .get(member)
-                        .is_some_and(|groups| groups.contains_key(group))
+                !empty.contains(group) && !known.is_directly_in(*member, *group)
             })
             .collect();
         if open.is_empty() {
@@ -392,11 +439,11 @@ impl Graph {
         }
         loop {
             let least = Self::add_matching(&known, &open, &most);
-            if least == most {
+            if least.parents == most.parents {
                 return least;
             }
             let next = Self::add_matching(&known, &open, &least);
-            if next == most {
+            if next.parents == most.parents {
                 return least;
             }
             most = next;
@@ -405,30 +452,76 @@ impl Graph {
 
     /// Add the groups that match one of the rules `open` to `known`, until there are no more. A
     /// group is not in another one if it isn't according to `without`.
-    fn add_matching(known: &Parents, open: &[(Uuid, Uuid, &Term)], without: &Parents) -> Parents {
+    fn add_matching(known: &Above, open: &[(Uuid, Uuid, &Term)], without: &Above) -> Above {
         let mut found = known.clone();
-        loop {
+        // Only a group whose groups changed can match more than in the last round.
+        let mut changed: BTreeSet<Uuid> = open.iter().map(|(member, _, _)| *member).collect();
+        while !changed.is_empty() {
             let mut more = Vec::new();
             for rules in open.chunk_by(|a, b| a.0 == b.0) {
-                let Some((member, _, _)) = rules.first() else {
+                let Some((member, _, _)) = rules
+                    .first()
+                    .filter(|(member, _, _)| changed.contains(member))
+                else {
                     continue;
                 };
                 let within = Within::new(&found, *member);
                 let outside = Within::new(without, *member);
                 for (_, group, term) in rules {
-                    let is_in = within
-                        .direct
-                        .is_some_and(|direct| direct.contains_key(group));
-                    if !is_in && term.matches(&within, &outside) {
+                    if !found.is_directly_in(*member, *group) && term.matches(&within, &outside) {
                         more.push((*member, *group));
                     }
                 }
             }
-            if more.is_empty() {
-                return found;
-            }
+            changed.clear();
             for (member, group) in more {
-                found.entry(member).or_default().insert(group, true);
+                found.insert(member, group, true, &mut changed);
+            }
+        }
+        found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn climb(parents: &Parents, from: Uuid) -> BTreeSet<Uuid> {
+        let mut found = BTreeSet::new();
+        let mut todo = vec![from];
+        while let Some(member) = todo.pop() {
+            for group in parents.get(&member).into_iter().flat_map(BTreeMap::keys) {
+                if found.insert(*group) {
+                    todo.push(*group);
+                }
+            }
+        }
+        found
+    }
+
+    /// Whatever the order is in which groups are put in each other, loops included, the kept
+    /// groups are those that following each one up finds. Whatever changed is reported.
+    #[test]
+    fn test_above_is_kept_right() {
+        const GROUPS: u128 = 12;
+        let mut state: u128 = 0x2545_f491;
+        let mut random = || {
+            state = (state * 48_271) % 2_147_483_647;
+            Uuid::from_u128((state >> 8) % GROUPS)
+        };
+        for _ in 0..200 {
+            let mut above = Above::default();
+            for _ in 0..30 {
+                let before = above.clone();
+                let mut changed = BTreeSet::new();
+                above.insert(random(), random(), false, &mut changed);
+                for group in (0..GROUPS).map(Uuid::from_u128) {
+                    let all = above.all(group).cloned().unwrap_or_default();
+                    assert_eq!(all, climb(above.parents(), group));
+                    let same = before.all(group) == above.all(group)
+                        && before.direct(group) == above.direct(group);
+                    assert_eq!(!same, changed.contains(&group));
+                }
             }
         }
     }

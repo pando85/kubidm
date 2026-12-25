@@ -40,7 +40,7 @@ use kubidm_proto::internal::Filter as ProtoFilter;
 
 use crate::plugins::dyngroup::{DynGroup, References};
 use crate::plugins::dyngroup_admin::{entry_is_admin_dyngroup, AdminDynGroup};
-use crate::plugins::dyngroup_graph::{climb, path, Graph, Parents};
+use crate::plugins::dyngroup_graph::{path, Above, Graph, Parents};
 use crate::prelude::*;
 
 /// The most members that one line of the log names.
@@ -175,16 +175,17 @@ pub(super) fn find_blocked<'a>(
     }
 
     let graph = Graph::new(qs, &dynamic, &admin, references, extra)?;
-    let parents = &graph.listed;
+    let listed = &graph.listed;
     let is_builtin = |group: &Uuid| *group < DYNAMIC_RANGE_MINIMUM_UUID;
     for group in &admin {
-        let mut chain = climb(parents, *group);
+        let mut chain = listed.all(*group).cloned().unwrap_or_default();
         chain.insert(*group);
         let links: BTreeSet<(Uuid, Uuid)> = chain
             .iter()
             .filter(|member| !is_builtin(member))
             .flat_map(|member| {
-                parents
+                listed
+                    .parents()
                     .get(member)
                     .into_iter()
                     .flat_map(BTreeMap::keys)
@@ -249,13 +250,13 @@ pub(super) fn find_blocked<'a>(
         if rules.is_empty() {
             return Ok(blocked);
         }
-        let parents = graph.parents(&blocked.keys().copied().collect());
-        let mut more = find_excluding(&rules, &admin, &parents, &blocked);
+        let above = graph.above(&blocked.keys().copied().collect());
+        let mut more = find_excluding(&rules, &admin, &above, &blocked);
         if more.is_empty() {
             for rule in &mut rules {
-                rule.group.memberof = climb(&parents, rule.group.uuid);
+                rule.group.memberof = above.all(rule.group.uuid).cloned().unwrap_or_default();
             }
-            more = find_self_dependent(&rules, &admin, &parents);
+            more = find_self_dependent(&rules, &admin, above.parents());
         }
         if more.is_empty() {
             return Ok(blocked);
@@ -269,7 +270,7 @@ pub(super) fn find_blocked<'a>(
 fn find_excluding(
     rules: &[Rule],
     admin: &BTreeSet<Uuid>,
-    parents: &Parents,
+    above: &Above,
     blocked: &BTreeMap<Uuid, Reason>,
 ) -> BTreeMap<Uuid, Reason> {
     let mut found = BTreeMap::new();
@@ -277,7 +278,7 @@ fn find_excluding(
     loop {
         let mut lacking_all = lacking.clone();
         for group in &lacking {
-            lacking_all.extend(climb(parents, *group));
+            lacking_all.extend(above.all(*group).into_iter().flatten());
         }
         let mut more = BTreeSet::new();
         for rule in rules {
@@ -438,10 +439,8 @@ fn find_steps(
     steps
 }
 
-/// Say how a rule depends on itself. `name` gives the name of a group, if it can be told.
-pub(super) fn explain_steps(steps: &[Step], name: &dyn Fn(Uuid) -> Option<String>) -> String {
-    let group =
-        |uuid: Uuid| name(uuid).unwrap_or_else(|| "a group that you can't read".to_string());
+/// Say how a rule depends on itself. `group` gives the name of a group.
+pub(super) fn explain_steps(steps: &[Step], group: &dyn Fn(Uuid) -> String) -> String {
     let mut parts = Vec::new();
     for (i, step) in steps.iter().enumerate() {
         parts.push(format!(
@@ -556,7 +555,7 @@ fn explain(
             }
             format!(
                 "its rule depends on its own membership, so nothing decides who its members are: {}. Correct one of these: a rule with: kubidm group set-rule <dynamic group> <rule>, or a member with: kubidm group remove-members <group> <member>",
-                explain_steps(steps, &|uuid| known.get(&uuid).cloned())
+                explain_steps(steps, &|uuid| known.get(&uuid).cloned().unwrap_or_default())
             )
         }
         Reason::Excludes(groups) => {

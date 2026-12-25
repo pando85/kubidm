@@ -2325,6 +2325,18 @@ impl QueryServer {
         Ok(ranges.keys().any(|server| *server != s_uuid))
     }
 
+    /// Kubidm: whether the database shows that this server created the domain and that it
+    /// replicates with others: its own domain entry, and changes of another server. Without
+    /// such changes it looks the same as a new replica, which has a domain of its own too.
+    pub async fn replication_created_domain(&self) -> Result<bool, OperationError> {
+        let s_uuid = self.cid_max.read().s_uuid;
+        let mut read_txn = self.read().await?;
+        let domain = read_txn.internal_search_uuid(UUID_DOMAIN_INFO)?;
+        let ReplRuvRange::V1 { ranges, .. } = read_txn.consumer_get_state()?;
+        Ok(domain.get_changestate().at().s_uuid == s_uuid
+            && ranges.keys().any(|server| *server != s_uuid))
+    }
+
     pub fn try_quiesce(&self) {
         self.be.try_quiesce();
         self.accesscontrols.try_quiesce();
@@ -2658,6 +2670,12 @@ impl<'a> QueryServerWriteTransaction<'a> {
 
     pub(crate) fn get_cid(&self) -> &Cid {
         &self.cid
+    }
+
+    /// Kubidm: make the change id of this transaction newer than `ts`. This must be called before
+    /// the transaction changes anything. The next transactions follow, as if the clock was ahead.
+    pub(crate) fn advance_cid(&mut self, ts: &Duration) {
+        *self.cid = Cid::new_lamport(self.cid.s_uuid, self.cid.ts, ts);
     }
 
     pub(crate) fn get_key_providers_mut(&mut self) -> &mut KeyProvidersWriteTransaction<'a> {

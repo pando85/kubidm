@@ -229,7 +229,6 @@ fn replication_is_not_healthy_with_a_partner_that_does_not_supply() {
     );
     for peer in [PEER_1, PEER_2] {
         tracker.notify_replication_incremental_success(peer, T0);
-        tracker.notify_replication_caught_up(peer, T0);
     }
     let healthy = read(T0 + 5);
     assert_eq!(healthy.state, ServerReplicationState::Healthy);
@@ -241,15 +240,14 @@ fn replication_is_not_healthy_with_a_partner_that_does_not_supply() {
     assert_eq!(partners[0].last_in_sync, Some(to_time(at(MIDNIGHT + T0))));
 
     // Partner 2 still answers, but is unwilling to supply.
-    for peer in [PEER_1, PEER_2] {
-        tracker.notify_replication_incremental_success(peer, T0 + 40);
-    }
-    tracker.notify_replication_caught_up(PEER_1, T0 + 40);
+    tracker.notify_replication_incremental_success(PEER_1, T0 + 39);
+    tracker.notify_replication_refused(PEER_2, T0 + 39);
+    // It is not stale yet, but this doesn't end on its own.
     assert_eq!(
-        tracker.get_replication_state(T0 + 40),
+        tracker.get_replication_state(T0 + 39),
         ReplicationState::Healthy
     );
-    let behind = read(T0 + 40);
+    let behind = read(T0 + 39);
     assert_eq!(behind.state, ServerReplicationState::Degraded);
     assert_eq!(
         behind
