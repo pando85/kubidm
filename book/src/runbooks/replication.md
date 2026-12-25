@@ -236,8 +236,14 @@ the entry, and the log says what it did:
 - **`Changes from two servers don't fit together, so the entry goes to the recycle bin on all servers`**: **after a week
   it is deleted for good.** To keep it, revive it before that, and set what is missing again.
 - **`An entry was deleted on one server, and changed later on another one that didn't know`**: the deletion counts, and
-  the entry is in the recycle bin on all nodes. If it should not be deleted, revive it within a week. Only built-in
-  entries stay live.
+  the entry is in the recycle bin on all nodes. If it should not be deleted, revive it within a week, and check the
+  groups that it is in. `member_of` has those that the node still knew. Built-in entries that are not groups stay live,
+  such as `admin`, and the
+  [groups that protect others](../developers/designs/missing_builtin_entries.md#groups-that-protect-others) are
+  restored.
+- **`SECURITY: this entry was taken out of groups`**: this can happen during a rolling upgrade, see below. `restored` is
+  the group that the entry was put back into, such as `idm_high_privilege`. Add it to those in `not_restored` if it
+  should be in them.
 
 ```bash
 kubidm recycle-bin revive --name admin <uuid>
@@ -248,6 +254,11 @@ upgraded node brings the entry back on all nodes if it gets that change from the
 the two changes can be lost, see `attributes_removed`. In other cases the entry stays in the recycle bin of the old node
 only, and the first start after its upgrade logs `An entry is in the recycle bin of this server`, see below. Upgrade all
 nodes within a week, and don't enable POSIX, temporary members or account policies for a group until that is done.
+
+An old node also takes the entry out of all its groups, and that goes to all nodes. An upgraded node puts a privileged
+group back into `idm_high_privilege`, so that lower administrators can't change it, and logs the other groups. If it
+can't tell whether the group was privileged, it also puts it there. If the group should not be in `idm_high_privilege`,
+take it out again a day after the repair. Before that, a node can put it back once more.
 
 Before 1.13.0, and in upstream, each node decided this for itself. An entry could be in the recycle bin of one node and
 live on the others, and **after a week that node deleted it on all of them**. Each start of a node logs such entries:

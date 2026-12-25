@@ -32,9 +32,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   bin, and deleted it everywhere after a week. Now both changes stay. If one server switched something off that the
   other one changed, the group stays live with less access, and the log names what was removed. Once all servers have
   this version, a deletion counts more than a change that another server made without knowing. Until now, a group could
-  be live again if it was in no other group, for example. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the same code.
-  **Upgrade every server, and look for `An entry is in the recycle bin of this server` in the log of the first start.**
-  See
+  be live again if it was in no other group, for example. This includes built-in groups, and the server then restores
+  those that protect others. During the upgrade, an older server can take a repaired group out of its groups: a
+  privileged one is put back into `idm_high_privilege`, and the log names the others. Affects v1.13.0-rc.1 to rc.4, and
+  Kanidm has the same code. **Upgrade every server, and look for `An entry is in the recycle bin of this server` in the
+  log of the first start.** See
   [Changes that don't fit together](https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together)
 - **A dynamic group that is in a built-in group, directly or through other groups, or whose rule depends on its own
   membership, now has no members until this is corrected. People who have access through it lose it at the upgrade**,

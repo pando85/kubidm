@@ -52,8 +52,9 @@ The server still starts, as only a running server can restore the group or purge
 ### Automatic Restore
 
 A server checks these three groups before it accepts connections, and then every minute. If one is in the recycle bin,
-it restores it. Nobody can delete these groups on purpose, so this undoes nobody's choice. Other built-in entries are
-not restored: those only take access away.
+it restores it. It also adds `idm_high_privilege` to its own members again if it is not there: without that, lower
+administrators could change its members. Nobody can delete these groups on purpose, so this undoes nobody's choice.
+Other built-in entries are not restored: those only take access away.
 
 **After a restore, check what changed while the group was missing.** People could do more than they should: a lower
 administrator could have joined a privileged group, and the restored group then protects them too. The log has a warning

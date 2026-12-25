@@ -859,7 +859,10 @@ everywhere after a week.
 that didn't know of it**. If one server deleted the entry, and another one changed its class later, the class of the
 change would win and the entry would be live again. The entry goes back to the recycle bin instead. A revive always
 changes `recycled_directmemberof`, also if it is empty, so a later change knew of the deletion if the change id of that
-attribute is newer than the deletion. Only built-in entries stay live, because the server needs them.
+attribute is newer than the deletion. This includes built-in groups: while one is in the recycle bin, others lose their
+references to it, so it would come back without its place in `idm_high_privilege`, and lower administrators could change
+it. The [groups that protect others](missing_builtin_entries.md#groups-that-protect-others) are then restored. Other
+built-in entries stay live, such as `admin` and `idm_admin`.
 
 Then, if the entry is not valid:
 
@@ -875,7 +878,7 @@ Then, if the entry is not valid:
 3. In any other case the entry goes to the recycle bin. A revive works, as attributes that would prevent it are removed.
 4. Built-in entries, groups with an account policy, and entries in `idm_high_privilege` stay live. They get back an
    attribute that they require, and other classes than those in point 2, and lose what still doesn't fit. If an older
-   server undid a deletion, this is only for built-in entries.
+   server undid a deletion, this is only for built-in entries that are not groups.
 
 All of this is a normal change, with the change id of the transaction that merged. So other servers get it, also those
 with an older version. The class always gets the new change id too: an older server that has the entry in its own
@@ -899,6 +902,19 @@ During a rolling upgrade, an older server moves such an entry to its own recycle
 change id that the class already had. `conflict_kind` tells this from a deletion and from a real conflict by the change
 ids that changed together with the class. A server with the repair then repairs the entry, and the older one takes that.
 If the older server made the earlier change, it has already lost the class of it, so that change is removed.
+
+The older server also takes the entry out of all groups, and that is a normal change of those groups. Others get it,
+also after they repaired the entry. A privileged group would then be live with all its rights, but outside of
+`idm_high_privilege`. So `consumer_keep_protected` puts it back in the same transaction, and `admin` and `idm_admin`
+back into their groups. Other memberships are only logged. Such a removal looks the same as one that somebody made:
+
+- If the supplier sent the entry as an older server marks it, that server did it.
+- After a repair, any removal counts as one of an older server if it is less than a day away from the repair, and if
+  another server than the one that repaired made it. A repair changes `cascade_deleted` without a value, so every server
+  can see when it was (`repaired_at`).
+- If a server repairs an entry that it had marked itself before its upgrade, nobody knows the groups any more. A group
+  then goes into `idm_high_privilege`, whether it was there or not.
+- `idm_high_privilege` always gets its own membership back.
 
 If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
 upstream does, on this server only. Every start logs entries that are in that state, see
