@@ -306,7 +306,9 @@ refuses the result, or starts on it and reads it when the extension level is the
   [Merged Attributes and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#merged-attributes-and-change-identifiers)
 - Using `internal_modify` in a migration that runs again on every start or server: use `kubidm_migrate_modify`. An
   unchanged value that gets a new change ID undoes what was changed on another replica, such as a member that was
-  removed from a built-in group. An upstream sync can revert this in `server/migrations.rs` without a conflict. See
+  removed from a built-in group. An upstream sync can revert this in `server/migrations.rs` without a conflict.
+  Extending `upgrade_keeps` to a migration that can run on one replica alone is as bad: the change never replicates. The
+  members and classes that built-in groups ship with are frozen per domain level (`shipped_groups_guard.rs`). See
   [Migrations and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#migrations-and-change-identifiers)
 - Letting a tombstone or a live entry win by another rule than `is_purged_at` in `merge_state`, dropping the check for
   missing entries in `consumer_apply_changes_v1`, or letting it start an automatic refresh (#766): deleted accounts come

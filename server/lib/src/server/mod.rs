@@ -83,6 +83,8 @@ pub mod identity;
 pub(crate) mod keys;
 pub(crate) mod migrations;
 pub mod modify;
+#[cfg(test)]
+mod shipped_groups_guard;
 // Kubidm: the groups of the caller, and when they leave them.
 pub mod my_access;
 pub(crate) mod recycle;
@@ -301,6 +303,9 @@ pub struct QueryServerWriteTransaction<'a> {
     pub(crate) replication_apply: bool,
     // Kubidm: set while a domain level change runs on a running server.
     live_migration: LiveMigration,
+    // Kubidm: while start up runs migrations that every replica runs on its own, the attributes
+    // of a group that keep their change id, see `kubidm_migrate_modify`.
+    upgrade_keeps: &'static [Attribute],
     // Kubidm: while the access controls are reloaded, the entries excluded from every
     // delegated target, computed once for the reload (see `access::profiles`).
     pub(crate) delegation_excluded: Option<BTreeSet<Uuid>>,
@@ -2517,6 +2522,7 @@ impl QueryServer {
             changed_uuid: HashSet::new(),
             replication_apply: false,
             live_migration: LiveMigration::No,
+            upgrade_keeps: &[],
             delegation_excluded: None,
             _db_ticket: db_ticket,
             _write_ticket: write_ticket,
@@ -3684,6 +3690,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             changed_uuid: _,
             replication_apply: _,
             live_migration: _,
+            upgrade_keeps: _,
             delegation_excluded: _,
             resolve_filter_cache: _,
             resolve_filter_cache_clear,

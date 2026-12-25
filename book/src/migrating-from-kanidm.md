@@ -241,7 +241,8 @@ with each other.
 2. Back up every node (step [1](#1-back-up)).
 3. Swap the image on the first node, start it and [verify](#3-verify) it.
 4. Swap the image on the remaining nodes and start them. Replication resumes between Kubidm nodes with the existing
-   replication certificates and configuration.
+   replication certificates and configuration. If you change the members of a group before all nodes run Kubidm, do it
+   on one node only: of two changes on different nodes, the later one wins.
 5. If a node does not converge, reinitialise it from the migrated node with
    `kanidmd refresh-replication-consumer --i-want-to-refresh-this-servers-database`, as you would in an upstream
    deployment (see [replication administration](repl/administration.md)).

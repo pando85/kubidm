@@ -5,12 +5,12 @@
 
 use super::{
     assert_repl_entry_equal, repl_entry, repl_modify, repl_session_setup, repl_settle,
-    repl_settle_pair, FirstPull,
+    repl_settle_pair, FirstPull, ReplSessionSetup,
 };
 use crate::prelude::*;
 use crate::repl::cid::Cid;
 use crate::repl::entry::State;
-use crate::server::builtin_missing::tests::{remigrate, start_up};
+use crate::server::builtin_missing::tests::{delete, reap, remigrate, start_up, Deleted};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -358,4 +358,313 @@ async fn test_repl_migration_that_adds_a_member_replaces_the_list(
         assert!(!has_member(server, GROUP, setup.account).await);
     }
     assert_repl_entry_equal(&[a, b], GROUP).await;
+}
+
+/// Members of [GROUP] that upstream 1.12 did not ship.
+const NEW_IN_1_13: [Uuid; 2] = [UUID_IDM_APPROVAL_ADMINS, UUID_IDM_DYNGROUP_ADMINS];
+
+/// Make both servers look like they were never upgraded from 1.12, with the same member list
+/// under the same change id. They replicate before that, as this version does not do so at the
+/// level of 1.12.
+async fn back_to_1_12(a: &QueryServer, b: &QueryServer, ct: Duration) {
+    let remove = NEW_IN_1_13.into_iter().flat_map(remove_member).collect();
+    repl_modify(a, ct, GROUP, remove).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    for server in [a, b] {
+        repl_modify(
+            server,
+            ct + SECOND * 2,
+            UUID_DOMAIN_INFO,
+            vec![
+                Modify::Purged(Attribute::Version),
+                Modify::Present(Attribute::Version, Value::new_uint32(DOMAIN_LEVEL_1_12)),
+            ],
+        )
+        .await;
+        assert_eq!(
+            server.read().await.unwrap().get_domain_version(),
+            DOMAIN_LEVEL_1_12
+        );
+        assert!(!has_member(server, GROUP, NEW_IN_1_13[0]).await);
+    }
+}
+
+/// A is upgraded from 1.12, and an administrator changes the members of a group on it that the
+/// upgrade adds members to. Then B is upgraded. It must not undo the changes.
+async fn check_changes_survive_upgrade(a: &QueryServer, b: &QueryServer, first: FirstPull) {
+    let ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&[a, b], ct).await;
+    let (removed, added) = (setup.account, setup.client);
+    let ct = ct + SECOND;
+    repl_modify(a, ct, GROUP, add_member(removed)).await;
+    back_to_1_12(a, b, ct + SECOND).await;
+
+    let ct = ct + SECOND * 10;
+    start_up(a, ct).await;
+    repl_modify(a, ct + SECOND, GROUP, remove_member(removed)).await;
+    repl_modify(a, ct + SECOND, GROUP, remove_member(UUID_IDM_ADMINS)).await;
+    repl_modify(a, ct + SECOND * 2, GROUP, add_member(added)).await;
+
+    let ct = ct + SECOND * 3;
+    start_up(b, ct).await;
+    // Not received yet, but upgraded.
+    assert!(!has_member(b, GROUP, added).await);
+    assert!(has_member(b, GROUP, NEW_IN_1_13[0]).await);
+
+    repl_settle_pair(a, b, first, ct + SECOND).await;
+    for server in [a, b] {
+        assert!(has_member(server, GROUP, added).await);
+        assert!(!has_member(server, GROUP, removed).await);
+        // Also a shipped one that was removed.
+        assert!(!has_member(server, GROUP, UUID_IDM_ADMINS).await);
+        for member in NEW_IN_1_13 {
+            assert!(has_member(server, GROUP, member).await);
+        }
+    }
+    assert_repl_entry_equal(&[a, b], GROUP).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_member_changes_survive_upgrade_b_first(a: &QueryServer, b: &QueryServer) {
+    check_changes_survive_upgrade(a, b, FirstPull::BFromA).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_member_changes_survive_upgrade_a_first(a: &QueryServer, b: &QueryServer) {
+    check_changes_survive_upgrade(a, b, FirstPull::AFromB).await;
+}
+
+/// A change on the server that is not upgraded yet survives as well, with the shipped members
+/// that both upgrades add.
+#[qs_pair_test]
+async fn test_repl_member_added_before_the_last_upgrade_survives(a: &QueryServer, b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let setup = repl_session_setup(&[a, b], ct).await;
+    back_to_1_12(a, b, ct + SECOND).await;
+
+    let ct = ct + SECOND * 10;
+    start_up(a, ct).await;
+    repl_modify(b, ct + SECOND, GROUP, add_member(setup.account)).await;
+    start_up(b, ct + SECOND * 2).await;
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+
+    for server in [a, b] {
+        assert!(has_member(server, GROUP, setup.account).await);
+        assert!(has_member(server, GROUP, NEW_IN_1_13[0]).await);
+    }
+    assert_repl_entry_equal(&[a, b], GROUP).await;
+}
+
+/// Without a change by an administrator, both upgrades end with the same list and change id.
+#[qs_pair_test]
+async fn test_repl_upgrades_agree_on_members(a: &QueryServer, b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    repl_session_setup(&[a, b], ct).await;
+    back_to_1_12(a, b, ct + SECOND).await;
+    let member_cid = attr_cid(a, GROUP, Attribute::Member).await;
+
+    let ct = ct + SECOND * 10;
+    start_up(a, ct).await;
+    start_up(b, ct + SECOND).await;
+    // Before anything is replicated.
+    let [on_a, on_b] = [repl_entry(a, GROUP).await, repl_entry(b, GROUP).await];
+    assert!(on_a.attribute_equality(Attribute::Member, &PartialValue::Refer(NEW_IN_1_13[0])));
+    assert_eq!(
+        on_a.get_ava_set(Attribute::Member),
+        on_b.get_ava_set(Attribute::Member)
+    );
+    for server in [a, b] {
+        assert_eq!(attr_cid(server, GROUP, Attribute::Member).await, member_cid);
+    }
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+    assert_repl_entry_equal(&[a, b], GROUP).await;
+}
+
+/// Why the shipped members of a domain level must not change once it is released, see
+/// `shipped_groups_guard`: builds that ship different members for the same level leave
+/// different lists under one change id. Replication does not repair that, only the next change
+/// of the group, or a migration on the server with the shorter list. In this test the list is
+/// newer than the marker, as if Kubidm had been running before the upgrade.
+#[qs_pair_test]
+async fn test_repl_upgrades_with_different_builds_disagree(a: &QueryServer, b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    repl_session_setup(&[a, b], ct).await;
+    back_to_1_12(a, b, ct + SECOND).await;
+
+    let ct = ct + SECOND * 10;
+    start_up(b, ct).await;
+    start_up(a, ct).await;
+    // As if the build of A shipped one member less.
+    let missing = NEW_IN_1_13[0];
+    let mut txn = a.write(ct + SECOND).await.unwrap();
+    txn.kubidm_modify_as_upgrade(GROUP, remove_member(missing));
+    txn.commit().expect("commit");
+
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+    assert!(!has_member(a, GROUP, missing).await);
+    assert!(has_member(b, GROUP, missing).await);
+    assert_eq!(
+        attr_cid(a, GROUP, Attribute::Member).await,
+        attr_cid(b, GROUP, Attribute::Member).await
+    );
+
+    // The later build runs on A.
+    Migration::Remigrate.run(a, ct + SECOND * 3).await;
+    repl_settle(&[a, b], ct + SECOND * 5).await;
+    for server in [a, b] {
+        assert!(has_member(server, GROUP, missing).await);
+    }
+    assert_repl_entry_equal(&[a, b], GROUP).await;
+}
+
+/// Members of [GROUP] that upstream does not ship at any level.
+const FORK_MEMBERS: [Uuid; 4] = [
+    UUID_IDM_APPROVAL_ADMINS,
+    UUID_IDM_SCIM_PROVISIONING_ADMINS,
+    UUID_IDM_DYNGROUP_ADMINS,
+    UUID_IDM_ACCESS_REVIEW_ADMINS,
+];
+
+/// Make both servers look like an upstream database at the target domain level: without the
+/// marker of the extension level, and without the members of the fork. Returns a later time.
+async fn setup_upstream_1_13(a: &QueryServer, b: &QueryServer) -> (ReplSessionSetup, Duration) {
+    let marker = [UUID_KUBIDM_EXTENSION_INFO];
+    let ct = delete(a, duration_from_epoch_now(), &marker, Deleted::Tombstone).await;
+    let ct = reap(a, ct).await;
+    let remove = FORK_MEMBERS.into_iter().flat_map(remove_member).collect();
+    repl_modify(a, ct, GROUP, remove).await;
+    let setup = repl_session_setup(&[a, b], ct + SECOND).await;
+    (setup, ct + SECOND * 2)
+}
+
+async fn assert_fork_members(server: &QueryServer) {
+    for member in FORK_MEMBERS {
+        assert!(has_member(server, GROUP, member).await);
+    }
+}
+
+/// The first start of Kubidm on an upstream database that has the target domain level runs no
+/// domain migration, but the extension levels add members. On B that must not undo what was
+/// changed on A in the meantime.
+#[qs_pair_test]
+async fn test_repl_member_changes_survive_conversion(a: &QueryServer, b: &QueryServer) {
+    let (setup, ct) = setup_upstream_1_13(a, b).await;
+
+    start_up(a, ct).await;
+    assert_fork_members(a).await;
+    repl_modify(a, ct + SECOND, GROUP, add_member(setup.account)).await;
+    repl_modify(a, ct + SECOND, GROUP, remove_member(UUID_IDM_ADMINS)).await;
+    start_up(b, ct + SECOND * 2).await;
+    assert_fork_members(b).await;
+    assert!(!has_member(b, GROUP, setup.account).await);
+
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+    for server in [a, b] {
+        assert!(has_member(server, GROUP, setup.account).await);
+        assert!(!has_member(server, GROUP, UUID_IDM_ADMINS).await);
+        assert_fork_members(server).await;
+    }
+    assert_repl_entry_equal(&[a, b], GROUP).await;
+
+    // The next start does not add the removed member again. Only that of a pre-release does, so
+    // this is not the whole start.
+    let mut txn = b.write(ct + SECOND * 5).await.unwrap();
+    txn.kubidm_complete_member_lists().expect("complete");
+    txn.commit().expect("commit");
+    assert!(!has_member(b, GROUP, UUID_IDM_ADMINS).await);
+}
+
+/// The same if B still ran upstream when A started, against the documentation. The marker of A
+/// replicates to B, so that B does not run the migrations of the extension levels.
+#[qs_pair_test]
+async fn test_repl_conversion_while_the_other_server_runs(a: &QueryServer, b: &QueryServer) {
+    let (_, ct) = setup_upstream_1_13(a, b).await;
+
+    start_up(a, ct).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    assert!(!has_member(b, GROUP, UUID_IDM_APPROVAL_ADMINS).await);
+
+    start_up(b, ct + SECOND * 2).await;
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+    for server in [a, b] {
+        assert_fork_members(server).await;
+    }
+    assert_repl_entry_equal(&[a, b], GROUP).await;
+}
+
+/// Servers that were converted with different versions hold different lists under one change
+/// id. The first start of A with the version of B repairs that.
+#[qs_pair_test]
+async fn test_repl_conversion_with_different_builds(a: &QueryServer, b: &QueryServer) {
+    let (_, ct) = setup_upstream_1_13(a, b).await;
+    let missing = FORK_MEMBERS[3];
+
+    start_up(a, ct).await;
+    start_up(b, ct + SECOND).await;
+    // As if the build of A shipped one member less.
+    let mut txn = a.write(ct + SECOND * 2).await.unwrap();
+    txn.kubidm_modify_as_upgrade(GROUP, remove_member(missing));
+    txn.commit().expect("commit");
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+    assert!(!has_member(a, GROUP, missing).await);
+
+    start_up(a, ct + SECOND * 4).await;
+    assert!(has_member(a, GROUP, missing).await);
+    repl_settle(&[a, b], ct + SECOND * 5).await;
+    assert_repl_entry_equal(&[a, b], GROUP).await;
+}
+
+/// The upgrade from 1.12 adds the `memberof` class to a group that was in no other group. That
+/// must not undo the class of a limit for temporary access that was set on A in the meantime:
+/// without the class, the group fails the schema check and is recycled on both servers.
+#[qs_pair_test]
+async fn test_repl_grant_limit_survives_upgrade(a: &QueryServer, b: &QueryServer) {
+    const LIMITED: Uuid = UUID_IDM_PEOPLE_SELF_NAME_WRITE;
+    let memberof_class = PartialValue::from(EntryClass::MemberOf);
+    let ct = duration_from_epoch_now();
+    repl_session_setup(&[a, b], ct).await;
+    back_to_1_12(a, b, ct + SECOND).await;
+    // As upstream 1.12 left it. On each server, as replication would add the class again.
+    for server in [a, b] {
+        let mut txn = server.write(ct + SECOND * 5).await.unwrap();
+        let mut changes = txn
+            .internal_search_writeable(&filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(LIMITED))))
+            .expect("search");
+        for (_, group) in &mut changes {
+            group.purge_ava(Attribute::MemberOf);
+            group.purge_ava(Attribute::DirectMemberOf);
+            group.remove_ava(Attribute::Class, &memberof_class);
+        }
+        txn.kubidm_apply_as_upgrade(changes);
+        txn.commit().expect("commit");
+        assert!(!repl_entry(server, LIMITED)
+            .await
+            .attribute_equality(Attribute::Class, &memberof_class));
+    }
+
+    let ct = ct + SECOND * 10;
+    start_up(a, ct).await;
+    repl_modify(
+        a,
+        ct + SECOND,
+        LIMITED,
+        vec![
+            Modify::Present(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+            Modify::Present(Attribute::MaxGrantDuration, Value::new_uint32(3600)),
+        ],
+    )
+    .await;
+    start_up(b, ct + SECOND * 2).await;
+    assert!(repl_entry(b, LIMITED)
+        .await
+        .attribute_equality(Attribute::Class, &memberof_class));
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+
+    for server in [a, b] {
+        let group = repl_entry(server, LIMITED).await;
+        assert!(group.mask_recycled_ts().is_some());
+        assert!(group.attribute_equality(Attribute::Class, &EntryClass::TimeBoundedGrant.into()));
+        assert!(group.attribute_pres(Attribute::MaxGrantDuration));
+    }
+    assert_repl_entry_equal(&[a, b], LIMITED).await;
 }

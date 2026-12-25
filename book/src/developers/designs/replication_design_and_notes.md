@@ -444,7 +444,8 @@ session valueset, keep the behaviour described here, also if git reports no conf
 
 ### Migrations and Change Identifiers
 
-> **Invariant:** a migration only gives a new change ID to an attribute whose value it really changes.
+> **Invariants:** a migration only gives a new change ID to an attribute whose value it really changes. In a migration
+> that every server runs on its own, the members and classes of a group keep their change ID also if they change.
 
 A migration writes the shipped definition of the built-in entries again. That happens on every server: when the domain
 level is raised, with `kubidmd domain remigrate`, and at every start of a pre-release.
@@ -476,18 +477,49 @@ those made after the migration, were safe.
 
 No storage or replication format changed.
 
+#### Migrations that every server runs on its own
+
+An upgrade can ship new members of a group that exists already. From Kanidm 1.12, that is only `idm_high_privilege`.
+With a new change ID, the longer list of the server that is upgraded last would replace what was changed on the others
+after their upgrade. For example, a group that an administrator adds to `idm_high_privilege` would silently lose the
+protection of privileged groups.
+
+So the list keeps its change ID in these two cases (`upgrade_keeps` in `server/lib/src/server/migrations.rs`):
+
+| Start up                                                       | Keeps          | Why every server does it                                    |
+| -------------------------------------------------------------- | -------------- | ----------------------------------------------------------- |
+| It raises the domain level                                     | Members, class | Servers of different levels don't replicate                 |
+| The first one on an upstream database at the same domain level | Members        | All nodes are stopped, and the extension levels add members |
+
+All servers add the same members to the same list, and end with the same value under the same change ID. A change by an
+administrator has a later one, and wins with the shipped members included. The class is kept because the `memberof`
+plugin adds one to a group that had none. That would replace the class of a limit for temporary access, and the group
+would be recycled as a conflict.
+
+A value that keeps its change ID does not replicate. Two rules follow:
+
+- **Never do this in a migration that can run on one server alone**, such as `kubidmd domain remigrate`, the start of a
+  pre-release, or a new extension level on a database that has the marker of an earlier one.
+- **What the built-in groups ship with must not change once a domain level is released.** Servers that are upgraded with
+  different versions would hold different values under one change ID. `shipped_groups_guard.rs` fails if it does.
+
+If the lists of two servers do differ, `kubidm_complete_member_lists` repairs that at the next start. A list that is
+older than the marker of the extension level went through the upgrade and was not changed since, so it must have all
+shipped members. This also covers a server that still ran upstream while another one already ran Kubidm: it receives the
+marker, and skips the migrations of the extension levels. Mixing them is not supported, but a rolling restart does it.
+
 #### What it does not cover
 
-Replication keeps the newest value of an attribute as a whole. If a migration really changes a member list, that list
-still replaces one that was changed elsewhere in the meantime:
+Replication keeps the newest value of an attribute as a whole:
 
-- An upgrade that ships a new member of a built-in group. The upgrade from Kanidm 1.12 changes `idm_high_privilege`, and
-  no other group that existed before. An extension level that adds a privileged group does the same.
+- If the members of one group are changed on two servers during an upgrade, the later change wins.
+- If the members of `idm_high_privilege` are changed on a server that still runs upstream and replicates with Kubidm,
+  the group can lose the members that Kubidm ships.
 - An administrator removed a member that Kubidm ships. Each migration adds it again, so at every start of a pre-release.
 - `kubidmd domain remigrate` runs the migrations of two levels. A value that differs between the two changes there and
   back, and counts as changed. In 1.13 these are values of four access control profiles.
 
-A server without the fix still does it when it starts, and what was undone before is not repaired.
+A server without these rules still undoes changes when it starts, and what was undone before is not repaired.
 
 The tests are in `server/lib/src/repl/tests/migration_change_ids.rs`. When an upstream sync touches the migrations, keep
 the behaviour described here, also if git reports no conflict.
