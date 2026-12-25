@@ -3412,6 +3412,116 @@ async fn test_repl_increment_attrunique_conflict_complex(
 // consumer mismatch on the domain_uuid, leading to the consumer with a
 // refresh required message. This should then be refreshed and succeed
 
+/// Kubidm: a name that one entry gave up and another one took, both since the last replication,
+/// resolves to the new owner on the consumer. The entries arrive in one batch, so the consumer can
+/// see the new owner before the old one. The external id of a synchronised entry is the same.
+#[qs_pair_test]
+async fn test_repl_increment_name_moves_between_entries(
+    server_a: &QueryServer,
+    server_b: &QueryServer,
+) {
+    let ct = duration_from_epoch_now();
+
+    let mut server_a_txn = server_a.write(ct).await.unwrap();
+    let mut server_b_txn = server_b.read().await.unwrap();
+    assert!(repl_initialise(&mut server_b_txn, &mut server_a_txn)
+        .and_then(|_| server_a_txn.commit())
+        .is_ok());
+    drop(server_b_txn);
+
+    // Entries are supplied in the order in which they were created, so have one pair for each
+    // order of the old and the new owner.
+    let uuid_first = Uuid::new_v4();
+    let uuid_second = Uuid::new_v4();
+    let uuid_third = Uuid::new_v4();
+    let uuid_fourth = Uuid::new_v4();
+    // Name, from, to
+    let moves = [
+        ("moves_later", uuid_first, uuid_second),
+        ("moves_earlier", uuid_fourth, uuid_third),
+    ];
+
+    let mut server_b_txn = server_b.write(ct).await.unwrap();
+    for (uuid, name) in [
+        (uuid_first, "moves_later"),
+        (uuid_second, "moves_later_new"),
+        (uuid_third, "moves_earlier_new"),
+        (uuid_fourth, "moves_earlier"),
+    ] {
+        server_b_txn
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Class, EntryClass::ExtensibleObject.to_value()),
+                (Attribute::Name, Value::new_iname(name)),
+                (Attribute::SyncExternalId, Value::new_iutf8(name)),
+                (Attribute::Uuid, Value::Uuid(uuid))
+            )])
+            .expect("create");
+    }
+    server_b_txn.commit().expect("Failed to commit");
+
+    let mut server_a_txn = server_a.write(ct).await.unwrap();
+    let mut server_b_txn = server_b.read().await.unwrap();
+    repl_incremental(&mut server_b_txn, &mut server_a_txn);
+    for (name, from, _) in moves {
+        assert_eq!(server_a_txn.name_to_uuid(name), Ok(from));
+    }
+    server_a_txn.commit().expect("Failed to commit");
+    drop(server_b_txn);
+
+    // Two writes on the supplier: a value has to be free before another entry takes it.
+    let ct = ct + Duration::from_secs(1);
+    let mut server_b_txn = server_b.write(ct).await.unwrap();
+    let rename = |txn: &mut QueryServerWriteTransaction<'_>, uuid: Uuid, name: &str| {
+        txn.internal_modify_uuid(
+            uuid,
+            &ModifyList::new_list(vec![
+                Modify::Purged(Attribute::Name),
+                Modify::Present(Attribute::Name, Value::new_iname(name)),
+                Modify::Purged(Attribute::SyncExternalId),
+                Modify::Present(Attribute::SyncExternalId, Value::new_iutf8(name)),
+            ]),
+        )
+        .expect("rename")
+    };
+    for (name, from, to) in moves {
+        rename(&mut server_b_txn, from, &format!("{name}_old"));
+        rename(&mut server_b_txn, to, name);
+    }
+    server_b_txn.commit().expect("Failed to commit");
+
+    let mut server_a_txn = server_a.write(ct).await.unwrap();
+    let mut server_b_txn = server_b.read().await.unwrap();
+    repl_incremental(&mut server_b_txn, &mut server_a_txn);
+    // Look before the commit: it rebuilds all indexes, which would hide a wrong one. Plugins
+    // resolve names in this transaction, for example those in the rules of dynamic groups.
+    for (name, from, to) in moves {
+        let old = format!("{name}_old");
+        assert_eq!(server_a_txn.name_to_uuid(name), Ok(to));
+        assert_eq!(server_a_txn.sync_external_id_to_uuid(name), Ok(Some(to)));
+        assert_eq!(server_a_txn.name_to_uuid(&old), Ok(from));
+        assert_eq!(server_a_txn.sync_external_id_to_uuid(&old), Ok(Some(from)));
+    }
+    server_a_txn.commit().expect("Failed to commit");
+    drop(server_b_txn);
+
+    for server in [server_a, server_b] {
+        let mut txn = server.read().await.unwrap();
+        for (name, from, to) in moves {
+            let old = format!("{name}_old");
+            let new = format!("{name}_new");
+            assert_eq!(txn.name_to_uuid(name), Ok(to));
+            assert_eq!(txn.name_to_uuid(&format!("{name}@example.com")), Ok(to));
+            assert_eq!(txn.sync_external_id_to_uuid(name), Ok(Some(to)));
+            assert_eq!(txn.name_to_uuid(&old), Ok(from));
+            assert_eq!(txn.sync_external_id_to_uuid(&old), Ok(Some(from)));
+            assert!(txn.name_to_uuid(&new).is_err());
+            assert_eq!(txn.sync_external_id_to_uuid(&new), Ok(None));
+        }
+    }
+}
+
 #[qs_pair_test]
 async fn test_repl_initial_consumer_join(server_a: &QueryServer, server_b: &QueryServer) {
     let ct = duration_from_epoch_now();
