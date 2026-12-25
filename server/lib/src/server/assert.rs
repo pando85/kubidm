@@ -207,13 +207,41 @@ impl QueryServerWriteTransaction<'_> {
 
         // While we do load then discard these, it doesn't really matter as it means
         // all the entries we are about to modify/delete are now "cache hot".
-        let existing_entries = self.internal_search(filter).or_else(|err| {
+        let existing_entries = self.internal_search(filter.clone()).or_else(|err| {
             if err == OperationError::NoMatchingEntries {
                 Ok(Vec::with_capacity(0))
             } else {
                 Err(err)
             }
         })?;
+
+        // Kubidm: entries of a kind that this identity can't change are left out of the operations
+        // below, and nothing would say so.
+        if !existing_entries.is_empty() {
+            let filter = filter
+                .validate(self.get_schema())
+                .map_err(OperationError::SchemaViolation)?;
+            let allowed: BTreeSet<Uuid> = self
+                .impersonate_search_valid(filter.clone(), filter, &ident)?
+                .iter()
+                .map(|entry| entry.get_uuid())
+                .collect();
+            let mut refused = false;
+            for entry in &existing_entries {
+                if !allowed.contains(&entry.get_uuid()) {
+                    error!(
+                        uuid = %entry.get_uuid(),
+                        name = %entry.get_display_id(),
+                        classes = ?entry.get_ava_as_iutf8(Attribute::Class),
+                        "assert: an entry of this kind can't be changed or deleted this way. Remove it from the migration file. Nothing in the file was applied"
+                    );
+                    refused = true;
+                }
+            }
+            if refused {
+                return Err(OperationError::MissingEntries);
+            }
+        }
 
         // Which uuids need to be created?
         let existing_uuids: BTreeSet<Uuid> = existing_entries

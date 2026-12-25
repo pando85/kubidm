@@ -56,6 +56,13 @@ you would expect of the `idm_admin` or `admin` account.
 Not all attributes may be asserted via migrations. Examples include password hashes, OAuth2 basic secrets, and other
 credentials. Only a subset of values may be asserted on entries.
 
+Not all entries can be changed or deleted either. A file that names an existing entry of another kind, such as the
+system configuration or a built-in entry, fails as a whole, and the server logs an error that names the entry.
+
+The `class` of an entry is replaced like any other attribute. For a group that allows
+[time-bounded memberships](accounts/time_bounded_membership.md), include `time_bounded_grant` in it, or leave `class`
+out. `max_grant_duration` can be set too, but not the memberships themselves.
+
 ### Only Once
 
 When you apply a migration, the content of the file is hashed and saved with the ID of the applied migration. If the

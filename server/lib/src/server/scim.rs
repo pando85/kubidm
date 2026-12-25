@@ -856,4 +856,111 @@ mod tests {
 
         server_txn.scim_assert(scim_assert).expect("Must not fail!");
     }
+
+    fn group_assertion(
+        id: Uuid,
+        name: &str,
+        classes: &[&str],
+        attrs: &[(Attribute, JsonValue)],
+    ) -> ScimEntryAssertion {
+        let mut all = BTreeMap::from([
+            (Attribute::Name, Some(JsonValue::String(name.into()))),
+            (Attribute::Class, Some(serde_json::json!(classes))),
+        ]);
+        all.extend(
+            attrs
+                .iter()
+                .map(|(attr, value)| (attr.clone(), Some(value.clone()))),
+        );
+        ScimEntryAssertion::Present { id, attrs: all }
+    }
+
+    /// Kubidm: a migration file changes and deletes a group that allows time-bounded
+    /// memberships, and can allow them.
+    #[qs_test]
+    async fn test_scim_migration_time_bounded_group(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let group = Uuid::new_v4();
+        let mut apply = |assertion| {
+            txn.scim_assert(ScimAssertEvent::new_migration(
+                vec![assertion],
+                Uuid::new_v4(),
+                Some(Default::default()),
+            ))
+            .expect("migration");
+            txn.internal_search_uuid(group)
+        };
+
+        apply(group_assertion(group, "group", &["group"], &[])).expect("created");
+        let classes = ["group", "time_bounded_grant"];
+        let max = (Attribute::MaxGrantDuration, serde_json::json!(3600));
+        let entry = apply(group_assertion(group, "group", &classes, &[max])).expect("enabled");
+        assert_eq!(
+            entry.get_ava_single_uint32(Attribute::MaxGrantDuration),
+            Some(3600)
+        );
+        let description = (Attribute::Description, serde_json::json!("changed"));
+        let entry =
+            apply(group_assertion(group, "group", &classes, &[description])).expect("changed");
+        assert_eq!(
+            entry.get_ava_single_utf8(Attribute::Description),
+            Some("changed")
+        );
+        // What the file doesn't name stays.
+        assert_eq!(
+            entry.get_ava_single_uint32(Attribute::MaxGrantDuration),
+            Some(3600)
+        );
+        assert_eq!(
+            apply(ScimEntryAssertion::Absent { id: group }).map(|_| ()),
+            Err(OperationError::NoMatchingEntries)
+        );
+    }
+
+    /// Kubidm: a migration file that names an entry it can't change fails. It is not recorded
+    /// as applied.
+    #[qs_test]
+    async fn test_scim_migration_entry_not_allowed(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let id = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let mut txn = server.write(ct).await.unwrap();
+        txn.internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Group.to_value()),
+            (Attribute::Name, Value::new_iname("other")),
+            (Attribute::Uuid, Value::Uuid(other))
+        )])
+        .expect("group");
+        txn.commit().expect("commit");
+
+        let not_allowed = UUID_SYSTEM_CONFIG;
+        let description = serde_json::json!("changed");
+        let changed = ScimEntryAssertion::Present {
+            id: not_allowed,
+            attrs: BTreeMap::from([(Attribute::Description, Some(description))]),
+        };
+        for asserts in [
+            vec![changed],
+            vec![ScimEntryAssertion::Absent { id: not_allowed }],
+            // With another one that it can delete.
+            vec![
+                ScimEntryAssertion::Absent { id: not_allowed },
+                ScimEntryAssertion::Absent { id: other },
+            ],
+        ] {
+            let mut txn = server.write(ct).await.unwrap();
+            assert_eq!(
+                txn.scim_assert(ScimAssertEvent::new_migration(
+                    asserts,
+                    id,
+                    Some(Default::default())
+                )),
+                Err(OperationError::MissingEntries)
+            );
+        }
+        let mut txn = server.read().await.unwrap();
+        assert!(txn.internal_search_uuid(id).is_err());
+        assert!(txn.internal_search_uuid(other).is_ok());
+    }
 }
