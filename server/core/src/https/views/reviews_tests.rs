@@ -105,7 +105,7 @@ fn find(view: &mut AccessReviewRunView, uuid: Uuid) -> &mut AccessReviewMember {
 fn navbar(page: Page) -> NavbarCtx {
     NavbarCtx::from_parts(
         &kubidmd_lib::server::DomainInfo::new_test().read(),
-        &BTreeSet::new(),
+        Default::default(),
         "ines@example.com",
         page,
         0,
@@ -587,6 +587,7 @@ fn the_list() {
         let waiting = OpenDecisions {
             requests: Vec::new(),
             reviews,
+            admin: Default::default(),
             now: NOW,
         };
         ReviewsPage::new(navbar(Page::Reviews), &waiting, rows)

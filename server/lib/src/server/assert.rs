@@ -1,4 +1,8 @@
-use crate::{prelude::*, redact::LoggableAttrs, server::batch_modify::ModSetValid};
+use crate::{
+    prelude::*,
+    redact::LoggableAttrs,
+    server::{access::migration::MIGRATION_IGNORE_CLASSES, batch_modify::ModSetValid},
+};
 use crypto_glue::s256::Sha256Output;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -90,6 +94,49 @@ enum AssertionInner {
 }
 
 impl QueryServerWriteTransaction<'_> {
+    /// Kubidm: an assertion replaces `class` as a whole, but doesn't have to name the classes that
+    /// the server adds to an entry itself, such as `memberof` when it joins a group. It couldn't
+    /// remove them. This also warns when a group stops allowing temporary memberships.
+    fn assert_keep_managed_classes(
+        &mut self,
+        asserts: &mut [Assertion],
+    ) -> Result<(), OperationError> {
+        for Assertion { target, attrs } in asserts {
+            let Some(Some(wanted)) = attrs.get_mut(&Attribute::Class) else {
+                continue;
+            };
+            let entry = self.internal_search_uuid(*target)?;
+            let Some(current) = entry.get_ava_as_iutf8(Attribute::Class) else {
+                continue;
+            };
+            let dropped: Vec<&String> = match wanted.as_iutf8_set() {
+                Some(wanted) => current
+                    .iter()
+                    .filter(|class| !wanted.contains(*class))
+                    .collect(),
+                None => continue,
+            };
+            if dropped
+                .iter()
+                .any(|class| *class == EntryClass::TimeBoundedGrant.as_ref())
+            {
+                warn!(
+                    uuid = %target,
+                    name = %entry.get_display_id(),
+                    "assert: this turns temporary memberships off for a group, because its class doesn't list time_bounded_grant. It fails if the group still has a maximum grant duration or temporary members. To keep them on, add time_bounded_grant to the class of the group in the migration file, or leave class out"
+                );
+            }
+            for class in dropped {
+                if class == EntryClass::MemberOf.as_ref()
+                    || MIGRATION_IGNORE_CLASSES.contains(class)
+                {
+                    wanted.insert_checked(Value::new_iutf8n(class))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[instrument(level = "debug", skip_all)]
     /// Document me please senpai.
     pub fn assert(&mut self, ae: AssertEvent) -> Result<(), OperationError> {
@@ -207,13 +254,41 @@ impl QueryServerWriteTransaction<'_> {
 
         // While we do load then discard these, it doesn't really matter as it means
         // all the entries we are about to modify/delete are now "cache hot".
-        let existing_entries = self.internal_search(filter).or_else(|err| {
+        let existing_entries = self.internal_search(filter.clone()).or_else(|err| {
             if err == OperationError::NoMatchingEntries {
                 Ok(Vec::with_capacity(0))
             } else {
                 Err(err)
             }
         })?;
+
+        // Kubidm: entries of a kind that this identity can't change are left out of the operations
+        // below, and nothing would say so.
+        if !existing_entries.is_empty() {
+            let filter = filter
+                .validate(self.get_schema())
+                .map_err(OperationError::SchemaViolation)?;
+            let allowed: BTreeSet<Uuid> = self
+                .impersonate_search_valid(filter.clone(), filter, &ident)?
+                .iter()
+                .map(|entry| entry.get_uuid())
+                .collect();
+            let mut refused = false;
+            for entry in &existing_entries {
+                if !allowed.contains(&entry.get_uuid()) {
+                    error!(
+                        uuid = %entry.get_uuid(),
+                        name = %entry.get_display_id(),
+                        classes = ?entry.get_ava_as_iutf8(Attribute::Class),
+                        "assert: an entry of this kind can't be changed or deleted this way. Remove it from the migration file. Nothing in the file was applied"
+                    );
+                    refused = true;
+                }
+            }
+            if refused {
+                return Err(OperationError::MissingEntries);
+            }
+        }
 
         // Which uuids need to be created?
         let existing_uuids: BTreeSet<Uuid> = existing_entries
@@ -334,7 +409,9 @@ impl QueryServerWriteTransaction<'_> {
 
                     self.create(&create_event)?;
                 }
-                AssertionInner::Modify { asserts } => {
+                AssertionInner::Modify { mut asserts } => {
+                    self.assert_keep_managed_classes(&mut asserts)?;
+
                     let modset = asserts
                         .into_iter()
                         .map(|Assertion { target, attrs }| {

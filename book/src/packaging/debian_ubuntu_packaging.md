@@ -102,6 +102,34 @@ a required reviewer to `apt-signing` first.
 The workflows that can push a tag or lead to the key name their actions by commit. `auto-tag.yml` holds a key that can
 push tags, so it runs no action of a third party.
 
+### When no release tag can be created
+
+Nobody can create a `v*` tag by hand, not even an administrator. If the "Auto tag" workflow can't push the tag, use one
+of these ways. Never add a second deploy key with write access, because the ruleset lets every such key create tags.
+
+**The deploy key is lost, or could be known to others:** replace it. The ruleset needs no change.
+
+1. In the settings of the repository, under "Deploy keys", delete the key "Release tags".
+2. Make a new one, as one script:
+
+   ```bash
+   set -euo pipefail
+   dir="$(mktemp -d)"
+   ssh-keygen -q -t ed25519 -N '' -C 'Kubidm release tags' -f "$dir/tag"
+   gh api -X POST repos/pando85/kubidm/keys -f title='Release tags' -f key="$(cat "$dir/tag.pub")" -F read_only=false
+   gh secret set RELEASE_TAG_KEY --repo pando85/kubidm --env release-tag < "$dir/tag"
+   rm "$dir/tag" "$dir/tag.pub"
+   ```
+
+3. Start the "Auto tag" workflow by hand on `master`, while the version there is still the one of the release.
+
+**The release is urgent and the workflow doesn't work:** the project owner creates the tag.
+
+1. In the ruleset "Release tags", add "Repository admin" to the bypass list.
+2. Create the signed tag `vX.Y.Z` on the release commit of `master`, and push it. The release and the signing run as
+   usual.
+3. Remove "Repository admin" from the bypass list again.
+
 ### Create a key
 
 Use a trusted computer with `gpg` and `gh`. Don't set a passphrase, because the workflow can't type it. The directory

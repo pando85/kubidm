@@ -3,11 +3,16 @@
 
 Both inputs are uncompressed `database backup` JSON files. The converted backup must:
 - keep every live upstream entry with the same UUID and name;
+- keep every group member and membership of those entries (more may be added);
+- leave every other attribute of the entries that upstream did not ship as it was. No client
+  may use the converted server before the backup: a sign-in alone changes its account;
 - contain the upstream account signup entry;
 - be at the compiled domain target and patch level;
 - contain every fork-owned, non-retired registry entry (schema is in memory only),
   none of which may already exist upstream;
-- record the compiled Kubidm extension level.
+- record the compiled Kubidm extension level;
+- with --build, carry the development taint if a pre-release converted it, and not if a
+  stable release did.
 
 With --restarted, a backup taken after a further restart must hold the same entries
 and values; only modification metadata may change. Values are never printed.
@@ -21,6 +26,8 @@ from pathlib import Path
 
 # Change metadata, refreshed when an unchanged built-in is rewritten on start up.
 VOLATILE_ATTRS = {"last_modified_cid"}
+MEMBER_ATTRS = ("member", "directmemberof", "memberof")
+BUILTIN_PREFIX = "00000000-0000-0000-0000-"
 DEAD_CLASSES = {"tombstone", "recycled"}
 
 
@@ -57,7 +64,11 @@ def live(attrs):
     return attrs is not None and not classes(attrs) & DEAD_CLASSES
 
 
-def check(upstream, fork, registry, uuids, constants, restarted=None):
+def references(attrs, name):
+    return set(attrs.get(name, {}).get("RF", []))
+
+
+def check(upstream, fork, registry, uuids, constants, restarted=None, build=None):
     errors = []
     up, conv = entries(upstream), entries(fork)
 
@@ -68,6 +79,18 @@ def check(upstream, fork, registry, uuids, constants, restarted=None):
             errors.append(f"upstream entry {uuid} is missing after conversion")
         elif attrs.get("name") != conv[uuid].get("name"):
             errors.append(f"upstream entry {uuid} changed its name")
+        else:
+            for attr in MEMBER_ATTRS:
+                for lost in sorted(references(attrs, attr) - references(conv[uuid], attr)):
+                    errors.append(f"upstream entry {uuid} lost {lost} from {attr}")
+            if not uuid.startswith(BUILTIN_PREFIX):
+                changed = sorted(
+                    attr
+                    for attr in (attrs.keys() | conv[uuid].keys()) - VOLATILE_ATTRS - set(MEMBER_ATTRS)
+                    if attrs.get(attr) != conv[uuid].get(attr)
+                )
+                if changed:
+                    errors.append(f"entry {uuid} changed in the conversion: {', '.join(changed)}")
 
     signup = uuids["UUID_ACCOUNT_SIGNUP_FEATURE"]
     if not live(conv.get(signup)):
@@ -81,6 +104,11 @@ def check(upstream, fork, registry, uuids, constants, restarted=None):
         expected = [int_constant(constants, constant)]
         if domain.get(attr, {}).get(tag) != expected:
             errors.append(f"domain {attr} is {domain.get(attr)}, expected {expected}")
+
+    if build is not None:
+        tainted = domain.get("domain_development_taint", {}).get("BO", [False]) == [True]
+        if tainted != (build == "pre-release"):
+            errors.append(f"development taint is {tainted} after conversion by a {build} build")
 
     for name, uuid in sorted(registry.items()):
         # Schema is in memory only; a retired entry ({"uuid", "retired"}) is no
@@ -120,6 +148,7 @@ def main():
     parser.add_argument("--upstream", type=Path, required=True)
     parser.add_argument("--fork", type=Path, required=True)
     parser.add_argument("--restarted", type=Path)
+    parser.add_argument("--build", choices=("stable", "pre-release"))
     parser.add_argument("--registry", type=Path, default=Path("scripts/kubidm-uuid-registry.json"))
     parser.add_argument("--uuids", type=Path, default=Path("server/lib/src/constants/uuids.rs"))
     parser.add_argument("--constants", type=Path, default=Path("server/lib/src/constants/mod.rs"))
@@ -131,6 +160,7 @@ def main():
         uuid_constants(args.uuids.read_text()),
         args.constants.read_text(),
         json.loads(args.restarted.read_text()) if args.restarted else None,
+        args.build,
     )
     if errors:
         print("\n".join(errors), file=sys.stderr)

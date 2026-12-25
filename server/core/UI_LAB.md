@@ -290,8 +290,11 @@ NavbarCtx::new(&state, &kopid, &client_auth_info, domain_info, Page::Groups)
   title, the section menu and the sentence of a page that does not call `say`.
 - Navigation and section menu are outside `main`, so a partial for htmx has only `main`. After a swap that replaces it,
   `static/swap.js` moves the focus there.
-- "Admin" is shown to members of `idm_ui_enable_experimental_features`. "Decisions" is shown while something waits for
-  the person, and on its own page. This only hides entries: each page still has to check what its reader may see.
+- "Admin" is shown to people who can manage something there besides their own account, and leads to the first page that
+  is of use to them. The section menu has only such pages, and the one that is open. `admin_pages`
+  (`server/lib/src/server/admin_pages.rs`) decides it from the access rights: a new page of the administration needs a
+  field there. "Decisions" is shown while something waits for the person, and on its own page. This only hides entries:
+  each page still has to check what its reader may see.
 - `handle_open_decisions` (`src/actors/decisions.rs`) returns what waits: the approval requests and access review runs
   that this person can decide on now. It runs for every full page, and leaves early for people who can't decide on
   anything. `/ui/decisions` lists the same, and what is over.
@@ -318,11 +321,12 @@ lasting, and don't show the rule.
 A list of more than 20 groups is folded with `<details>`. `tests/ui/access.e2e.mjs` takes pictures of a short page, of a
 long one and of the open list: `my-access…` in the CI artifact `web-ui-pictures-…`.
 
-## People and groups
+## People, groups and OAuth2 clients
 
-The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `membership.rs` and `shared.rs` for what both
-use. They read through `src/actors/directory.rs` and `server/lib/src/server/directory.rs`, and write through the same
-handlers as the SCIM and `/v1` APIs. `persons.rs` only keeps what the profile page uses of upstream's file.
+The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, `oauth2.rs`, `membership.rs` for what the first two
+share, and `shared.rs` for what all use. They read through `src/actors/directory.rs` and
+`server/lib/src/server/directory.rs`, and write through the same handlers as the SCIM and `/v1` APIs. `persons.rs` only
+keeps what the profile page uses of upstream's file.
 
 - **Access.** The library reads with the rights of the reader, counts included, and says what they may change. In a
   session that can only read, these are the rights after unlocking, so that the page can offer `admin/locked.html`. The
@@ -345,6 +349,15 @@ handlers as the SCIM and `/v1` APIs. `persons.rs` only keeps what the profile pa
 - **Reset link.** It is only in the answer to the button, as text in `#reset-card`: never in an address, a log, the
   history of htmx or the storage of the browser. `admin.js` removes it when the reader leaves the page, and all admin
   pages have `Cache-Control: no-store`. The view has no `Debug`, so that nobody logs it by accident.
+- **OAuth2 clients.** `server/lib/src/server/directory/oauth2.rs` reads what only a client has. `None` means that the
+  reader can't read it, and the page leaves it out. The settings show the value in effect, so their defaults have to be
+  those of `reload` in `idm/oauth2.rs`: compare them after an upstream sync. Addresses are text and never links, because
+  they can have any scheme.
+- **Adding a client.** `oauth2_new.rs` sends one request with everything, so that there is never half a client. What it
+  checks before is only for better words: the server decides. The rule for `http` addresses is the one of
+  `idm/oauth2.rs` at sign-in: compare them after an upstream sync.
+- **Client secret.** Handled like the reset link, in `#secret-card`. `OAuth2ClientDetail` never has it, only whether the
+  reader may ask for it. The handler wants an unlocked session, although the API gives it to one that can only read.
 - The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
   `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 

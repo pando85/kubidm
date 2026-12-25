@@ -195,7 +195,6 @@ pub(crate) async fn view_apps_get(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
 
     const EVIL: &str = r#""><script>alert(1)</script>"#;
 
@@ -216,7 +215,7 @@ mod tests {
         AppsView {
             navbar_ctx: NavbarCtx::from_parts(
                 &kubidmd_lib::server::DomainInfo::new_test().read(),
-                &BTreeSet::new(),
+                Default::default(),
                 "ines.varga@idm.example.com",
                 Page::Apps,
                 decisions,

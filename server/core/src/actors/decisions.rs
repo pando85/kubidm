@@ -11,6 +11,7 @@ use kubidmd_lib::{
         access_review::{
             AccessReviewChoice, AccessReviewRunRow, AccessReviewRunView, AccessReviewSaved,
         },
+        admin_pages::AdminPages,
         approval::{ApprovalRequestSummary, ApprovalRequestView, OwnApprovalRequests},
         my_access::MyGroup,
     },
@@ -25,6 +26,9 @@ pub(crate) const HISTORY: usize = 20;
 pub(crate) struct OpenDecisions {
     pub(crate) requests: Vec<ApprovalRequestSummary>,
     pub(crate) reviews: Vec<AccessReviewRunSummary>,
+    /// The pages of the administration to offer to this person. The navigation of the same pages
+    /// needs it, so it is read together.
+    pub(crate) admin: AdminPages,
     /// When this was read, to tell how much time is left.
     pub(crate) now: OffsetDateTime,
 }
@@ -50,6 +54,13 @@ impl OpenDecisions {
         Ok(OpenDecisions {
             requests: qs.approval_request_to_decide(ident, ct)?,
             reviews: qs.access_review_run_to_decide(ident, ct)?,
+            // Without it, the navigation only has fewer entries.
+            admin: qs
+                .admin_pages(ident)
+                .inspect_err(|err| {
+                    warn!(?err, "Unable to tell which administration pages to offer")
+                })
+                .unwrap_or_default(),
             now: OffsetDateTime::UNIX_EPOCH + ct,
         })
     }

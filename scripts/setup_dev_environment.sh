@@ -107,9 +107,6 @@ ${KUBIDM} person create "${TEST_USER_NAME}" "${TEST_USER_DISPLAY}" -D "${IDM_ADM
 echo "Adding ${TEST_USER_NAME} to ${TEST_GROUP}"
 ${KUBIDM} group add-members "${TEST_GROUP}" "${TEST_USER_NAME}" -D "${IDM_ADMIN_USER}" || echo "Member already exists, continuing..."
 
-echo "Enable experimental UI for admin idm_admin ${TEST_USER_NAME}"
-${KUBIDM} group add-members idm_ui_enable_experimental_features "${IDM_ADMIN_USER}" "${TEST_USER_NAME}" -D "${IDM_ADMIN_USER}" || echo "UI experimental features membership already set, continuing..."
-
 # create oauth2 rp for kubidm.com
 echo "Creating the kubidm.com OAuth2 RP"
 ${KUBIDM} system oauth2 create "kubidm.com" "Kubidm.com" "https://kubidm.com" -D "${IDM_ADMIN_USER}" || echo "OAuth2 RP kubidm.com already exists, continuing..."

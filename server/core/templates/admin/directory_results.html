@@ -1,6 +1,6 @@
 /* The content of #directory-results. */
 (% if results.partial %)
-<div class="k-tablehead k-small k-muted"><span>(% if results.is_groups() %)You can see too many groups to search the descriptions too. This looked at names only.(% else %)You can see too many people to search the display names too. This looked at usernames and email addresses only.(% endif %)</span></div>
+<div class="k-tablehead k-small k-muted"><span>(% if results.is_groups() %)You can see too many groups to search the descriptions too. This looked at names only.(% else if results.is_clients() %)You can see too many OAuth2 clients to search the names too. This looked at client IDs only.(% else %)You can see too many people to search the display names too. This looked at usernames and email addresses only.(% endif %)</span></div>
 (% endif %)
 (% match &results.rows %)
 (% when Rows::Some(rows) %)
@@ -14,6 +14,18 @@
 			<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span><div class="k-min0"><a class="k-cover" href="/ui/admin/group/(( row.uuid ))/view">(( row.name ))</a></div></div></td>
 			<td class="k-col-wide">(% if let Some(description) = &row.description %)(( description ))(% else %)<span class="k-muted">No description</span>(% endif %)</td>
 			<td class="text-end k-num">(% if let Some(members) = row.members %)(( members ))(% else %)<span class="k-muted">Hidden</span>(% endif %)</td>
+		</tr>
+		(% endfor %)
+	</tbody>
+	(% else if results.is_clients() %)
+	<caption class="visually-hidden">OAuth2 clients</caption>
+	<thead><tr><th scope="col">Name</th><th scope="col" class="k-col-wide">Client ID</th></tr></thead>
+	<tbody id="oauth2">
+		(% for row in rows %)
+		(% let name = row.displayname.as_ref().unwrap_or(&row.name) %)
+		<tr>
+			<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/app.html" %)</span><div class="k-min0"><a class="k-cover" href="/ui/admin/oauth2/(( row.uuid ))/view">(( name ))</a><small class="d-sm-none">(( row.name ))</small></div></div></td>
+			<td class="k-col-wide">(( row.name ))</td>
 		</tr>
 		(% endfor %)
 	</tbody>
@@ -40,6 +52,10 @@
 	<h2>No group matches “(( results.query ))”</h2>
 	(% if !results.partial %)<p>We looked at names and descriptions.</p>(% endif %)
 	<a class="btn btn-secondary" href="(( results.path() ))">Show all groups</a>
+	(% else if results.is_clients() %)
+	<h2>No OAuth2 client matches “(( results.query ))”</h2>
+	(% if !results.partial %)<p>We looked at names and client IDs.</p>(% endif %)
+	<a class="btn btn-secondary" href="(( results.path() ))">Show all OAuth2 clients</a>
 	(% else %)
 	<h2>Nobody matches “(( results.query ))”</h2>
 	(% if !results.partial %)<p>We looked at names, usernames and email addresses.</p>(% endif %)
@@ -52,6 +68,9 @@
 	(% if results.is_groups() %)
 	<h2>There are no groups that you can see</h2>
 	<p>Your account has no right to read groups. Ask an administrator if you need it.</p>
+	(% else if results.is_clients() %)
+	<h2>There are no OAuth2 clients that you can see</h2>
+	<p>Either there are none, or your account has no right to read them.</p>
 	(% else %)
 	<h2>There is nobody that you can see</h2>
 	<p>Your account has no right to read other people. Ask an administrator if you need it.</p>

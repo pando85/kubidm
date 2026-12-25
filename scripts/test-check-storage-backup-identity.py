@@ -16,6 +16,8 @@ SIGNUP = "00000000-0000-0000-0000-00000000d002"
 ADMINS = "00000000-0000-0000-0000-00000000d003"
 FORK_GROUP = "00000000-0000-0000-0000-00000000f001"
 MARKER = "00000000-0000-0000-0000-00000000f002"
+PERSON = "7c1b5c5e-0f3a-4f0e-9a53-3d1e5f0a0001"
+STAFF = "7c1b5c5e-0f3a-4f0e-9a53-3d1e5f0a0002"
 UUIDS = {"UUID_DOMAIN_INFO": DOMAIN, "UUID_ACCOUNT_SIGNUP_FEATURE": SIGNUP}
 REGISTRY = {
     "UUID_SCHEMA_ATTR_FORK": "00000000-0000-0000-0000-00000000f003",
@@ -48,11 +50,26 @@ def backup(*items):
 
 UPSTREAM = backup(
     entry(DOMAIN, version={"UI": [16]}, patch_level={"UI": [3]}),
-    entry(ADMINS, name=name("idm_admins")),
+    entry(ADMINS, name=name("idm_admins"), member={"RF": [PERSON]}),
+    entry(PERSON, name=name("person"), displayname={"U8": ["Person"]}, memberof={"RF": [ADMINS, STAFF]}),
+    entry(STAFF, name=name("staff"), member={"RF": [PERSON]}),
 )
 FORK = backup(
     entry(DOMAIN, version={"UI": [17]}, patch_level={"UI": [3]}),
-    entry(ADMINS, name=name("idm_admins"), last_modified_cid={"CI": [1]}),
+    entry(
+        ADMINS,
+        name=name("idm_admins"),
+        description={"U8": ["New text"]},
+        member={"RF": [PERSON]},
+        last_modified_cid={"CI": [1]},
+    ),
+    entry(
+        PERSON,
+        name=name("person"),
+        displayname={"U8": ["Person"]},
+        memberof={"RF": [ADMINS, FORK_GROUP, STAFF]},
+    ),
+    entry(STAFF, name=name("staff"), member={"RF": [PERSON]}),
     entry(SIGNUP),
     entry(FORK_GROUP, name=name("fork_group")),
     entry(MARKER, kubidm_extension_level={"UI": [1]}),
@@ -68,8 +85,8 @@ def without(data, uuid):
 
 
 class BackupIdentityTests(unittest.TestCase):
-    def check(self, upstream=UPSTREAM, fork=FORK, restarted=None):
-        return guard.check(upstream, fork, REGISTRY, UUIDS, CONSTANTS, restarted)
+    def check(self, upstream=UPSTREAM, fork=FORK, restarted=None, build=None):
+        return guard.check(upstream, fork, REGISTRY, UUIDS, CONSTANTS, restarted, build)
 
     def assertRejected(self, message, **kwargs):
         errors = self.check(**kwargs)
@@ -88,6 +105,29 @@ class BackupIdentityTests(unittest.TestCase):
         recycled = copy.deepcopy(FORK)
         attrs(recycled, ADMINS)["class"] = {"I8": ["object", "recycled"]}
         self.assertRejected("missing after conversion", fork=recycled)
+
+    def test_members_kept(self):
+        for uuid, attr in ((ADMINS, "member"), (STAFF, "member"), (PERSON, "memberof")):
+            with self.subTest(uuid=uuid):
+                lost = copy.deepcopy(FORK)
+                attrs(lost, uuid)[attr] = {"RF": []}
+                self.assertRejected(f"from {attr}", fork=lost)
+
+    def test_operator_data_unchanged(self):
+        changed = copy.deepcopy(FORK)
+        attrs(changed, PERSON)["displayname"] = {"U8": ["Someone else"]}
+        self.assertRejected("changed in the conversion: displayname", fork=changed)
+        dropped = copy.deepcopy(FORK)
+        del attrs(dropped, PERSON)["displayname"]
+        self.assertRejected("changed in the conversion: displayname", fork=dropped)
+
+    def test_development_taint(self):
+        tainted = copy.deepcopy(FORK)
+        attrs(tainted, DOMAIN)["domain_development_taint"] = {"BO": [True]}
+        self.assertEqual(self.check(build="stable"), [])
+        self.assertEqual(self.check(fork=tainted, build="pre-release"), [])
+        self.assertRejected("development taint", fork=tainted, build="stable")
+        self.assertRejected("development taint", build="pre-release")
 
     def test_signup_required(self):
         self.assertRejected("account signup", fork=without(FORK, SIGNUP))

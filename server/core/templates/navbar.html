@@ -11,8 +11,8 @@
 			(% call entry(crate::https::views::navbar::Section::Decisions, Urls::Decisions, "Decisions") %)(% endcall %)(% if navbar_ctx.decisions > 0 %) <span class="k-count">(( navbar_ctx.decisions ))</span>(% endif %)</a>
 			(% endif %)
 			(% call entry(crate::https::views::navbar::Section::Account, Urls::Profile, "My account") %)(% endcall %)</a>
-			(% if navbar_ctx.is_admin %)
-			(% call entry(crate::https::views::navbar::Section::Admin, Urls::Admin, "Admin") %)(% endcall %)</a>
+			(% if let Some((_, start)) = navbar_ctx.admin_start() %)
+			(% call entry(crate::https::views::navbar::Section::Admin, start, "Admin") %)(% endcall %)</a>
 			(% endif %)
 		</nav>
 		<a class="k-out" href="(( Urls::Logout ))" data-bs-toggle="modal" data-bs-target="#signoutModal">Sign out</a>

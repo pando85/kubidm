@@ -133,6 +133,7 @@ impl Plugin for ApprovalProtect {
         pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         _conflict_uuids: &BTreeSet<Uuid>,
+        _uuid_conflicts: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
         for (pre, post) in pre_cand.iter().zip(cand) {
             qs.jit_audit_replicated_end(pre, Some(post));

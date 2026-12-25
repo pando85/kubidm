@@ -1,4 +1,4 @@
-//! Kubidm: people and groups for the pages of the web interface.
+//! Kubidm: people, groups and OAuth2 clients for the pages of the web interface.
 
 use super::QueryServerReadV1;
 use kubidm_proto::internal::OperationError;
@@ -6,8 +6,8 @@ use kubidmd_lib::{
     idm::server::IdmServerTransaction,
     prelude::*,
     server::directory::{
-        DirectoryKind, DirectoryPage, DirectoryPosition, DirectoryRecord, DirectoryRef,
-        DirectoryRow,
+        oauth2::OAuth2ClientDetail, DirectoryKind, DirectoryPage, DirectoryPosition,
+        DirectoryRecord, DirectoryRef, DirectoryRow,
     },
 };
 use time::OffsetDateTime;
@@ -21,6 +21,13 @@ pub(crate) struct DirectoryDetail {
     /// On the page of a person: there is a group that the reader may add someone to.
     pub(crate) may_add_to_groups: bool,
     pub(crate) now: OffsetDateTime,
+}
+
+pub(crate) struct DirectoryClient {
+    pub(crate) record: DirectoryRecord,
+    pub(crate) client: OAuth2ClientDetail,
+    /// Missing if the list is too long for the limits of the session.
+    pub(crate) position: Option<DirectoryPosition>,
 }
 
 impl QueryServerReadV1 {
@@ -95,6 +102,64 @@ impl QueryServerReadV1 {
             may_add_to_groups,
             now: OffsetDateTime::UNIX_EPOCH + ct,
         })
+    }
+
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_client(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        uuid: Uuid,
+    ) -> Result<DirectoryClient, OperationError> {
+        const KIND: DirectoryKind = DirectoryKind::Clients;
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let qs = &mut idms_prox_read.qs_read;
+        Ok(DirectoryClient {
+            record: qs.directory_record(&ident, KIND, uuid)?,
+            client: qs.directory_oauth2_client(&ident, uuid)?,
+            position: match qs.directory_position(&ident, KIND, uuid) {
+                Err(OperationError::ResourceLimit) => None,
+                position => position?,
+            },
+        })
+    }
+
+    /// The group with this name, SPN or UUID, for the scopes of a new OAuth2 client.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_client_group(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        name: &str,
+    ) -> Result<Uuid, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        idms_prox_read.qs_read.directory_client_group(&ident, name)
+    }
+
+    /// The secret of an OAuth2 client, if this account may read it. Don't log the answer.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_client_secret(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        uuid: Uuid,
+    ) -> Result<String, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        idms_prox_read
+            .qs_read
+            .directory_oauth2_client_secret(&ident, uuid)
     }
 
     /// The entry with this name, SPN or UUID, for a change that then checks what the reader may do.
