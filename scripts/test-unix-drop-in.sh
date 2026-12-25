@@ -11,7 +11,8 @@
 #     the upstream binary, PAM and NSS names resolve, and glibc binds the
 #     `_nss_kanidm_*` symbols for `passwd: kanidm`,
 #   - purges kanidm-unixd, which must not delete the configuration in use,
-#   - installs kanidm-unixd again, which must find its unit names free.
+#   - installs kanidm-unixd again, which must find its unit names free,
+#   - switches once more on a host where the administrator diverted one of the files.
 #
 # It does not run systemd or a Kubidm server, so unit aliases, offline cache
 # reuse and real logins are not covered here (see the unit tests).
@@ -136,6 +137,20 @@ dpkg -i --force-confold /tmp/kanidm-unixd.deb >/dev/null
 left=$(find /etc/systemd/system /run -lname '*kubidm*'; dpkg-divert --list | grep kubidm || true)
 [ -z "$left" ] || fail "left behind by kubidm-unixd: $left"
 [ "$(md5sum $configs)" = "$config_sums" ] || fail "going back changed the configuration in use"
+
+# A diversion of the administrator must not stop the switch halfway, and it must stay.
+sshd=/etc/ssh/sshd_config.d/10-kanidm.conf
+dpkg-divert --local --rename --divert "$sshd.site" --add "$sshd" >/dev/null
+cp "$sshd.site" "$sshd"
+dpkg -i --force-depends /debs/*.deb >/dev/null || fail "the switch stopped at the diversion of the administrator"
+dpkg --purge kanidm-unixd >/dev/null 2>&1
+[ "$(md5sum $configs)" = "$config_sums" ] || fail "with a diversion, purging kanidm-unixd changed the configuration"
+dpkg -r kubidm-unixd >/dev/null
+[ "$(dpkg-divert --listpackage "$sshd")" = LOCAL ] || fail "the diversion of the administrator is gone"
+
+# Without upstream's package there is nothing to protect, also when dpkg knows its name.
+dpkg -i --force-depends /debs/kubidm-unixd_*.deb >/dev/null
+[ -z "$(dpkg-divert --list | grep kubidm)" ] || fail "diversions on a host without kanidm-unixd"
 
 echo "OK: drop-in checks passed on $(. /etc/os-release; echo "$PRETTY_NAME")"
 EOF

@@ -48,7 +48,12 @@ case "$1" in
         fi
     ;;
 
-    abort-upgrade|abort-remove|abort-deconfigure)
+    abort-remove)
+        # prerm may have taken the PAM profile out already.
+        pam-auth-update --package
+    ;;
+
+    abort-upgrade|abort-deconfigure)
     ;;
 
     *)
