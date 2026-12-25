@@ -10,6 +10,7 @@ use super::interface::{
 use hashbrown::HashMap;
 use kubidm_lib_file_permissions::diagnose_path;
 use std::{
+    collections::BTreeMap,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Arc,
@@ -29,6 +30,7 @@ pub struct SystemProviderInternal {
     user_list: Vec<Arc<EtcUser>>,
     groups: HashMap<Id, Arc<EtcGroup>>,
     group_list: Vec<Arc<EtcGroup>>,
+    names: Arc<LocalNames>,
 
     /// What the files were like when we last read them.
     files_stamp: Option<[Option<FileStamp>; 2]>,
@@ -44,6 +46,29 @@ pub struct LocalGid {
     pub groups: Vec<String>,
     /// The accounts that have it as their own group.
     pub accounts: Vec<String>,
+}
+
+/// The names in use on this host.
+///
+/// Sudo ignores the case of names, so they are compared in lower case. See [`LocalNames::key`].
+#[derive(Default)]
+pub struct LocalNames {
+    /// The names of the local accounts, or None if they are not known.
+    pub accounts: Option<BTreeMap<String, Vec<String>>>,
+    /// The local groups, or None if they are not known.
+    pub groups: Option<BTreeMap<String, Vec<NamedGroup>>>,
+}
+
+pub struct NamedGroup {
+    pub name: String,
+    /// The local accounts that have it as their own group.
+    pub accounts: Vec<String>,
+}
+
+impl LocalNames {
+    pub fn key(name: &str) -> String {
+        name.to_lowercase()
+    }
 }
 
 pub enum SystemProviderAuthInit {
@@ -277,6 +302,39 @@ impl SystemProviderInternal {
             }
             self.user_list.push(user);
         }
+
+        self.load_names();
+    }
+
+    fn load_names(&mut self) {
+        let mut accounts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut own_group_of: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+        for user in &self.user_list {
+            accounts
+                .entry(LocalNames::key(&user.name))
+                .or_default()
+                .push(user.name.clone());
+            own_group_of
+                .entry(user.gid)
+                .or_default()
+                .push(user.name.clone());
+        }
+
+        let mut groups: BTreeMap<String, Vec<NamedGroup>> = BTreeMap::new();
+        for group in &self.group_list {
+            groups
+                .entry(LocalNames::key(&group.name))
+                .or_default()
+                .push(NamedGroup {
+                    name: group.name.clone(),
+                    accounts: own_group_of.get(&group.gid).cloned().unwrap_or_default(),
+                });
+        }
+
+        self.names = Arc::new(LocalNames {
+            accounts: self.loaded.then_some(accounts),
+            groups: self.groups_loaded.then_some(groups),
+        });
     }
 
     /// Read the local accounts and groups again if one of the files has changed.
@@ -363,6 +421,7 @@ impl SystemProvider {
                 user_list: Default::default(),
                 groups: Default::default(),
                 group_list: Default::default(),
+                names: Default::default(),
                 shadow_enabled: Default::default(),
                 shadow_outdated: Default::default(),
                 shadow: Default::default(),
@@ -526,6 +585,10 @@ impl SystemProvider {
                 .map(|user| user.name.clone())
                 .collect(),
         )
+    }
+
+    pub async fn local_names(&self) -> Arc<LocalNames> {
+        self.current().await.names.clone()
     }
 
     /// The local groups and accounts with this gid, or None if the local groups are not known.

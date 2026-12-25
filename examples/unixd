@@ -125,6 +125,10 @@ version = '2'
 # Default: spn
 # NOTE: Users from a trust will always use spn.
 
+#
+# With "name", accounts with the name of a local account or group are refused, and rules for a name, such as
+# those in /etc/sudoers, apply to whoever has that name in Kubidm. "spn" is recommended.
+
 # uid_attr_map = "spn"
 
 
@@ -132,6 +136,10 @@ version = '2'
 
 # Default: spn
 # NOTE: Groups from a trust will always use spn.
+
+#
+# With "name", groups with the name of a local group are ignored, unless they are mapped with `map_group`.
+# "spn" is recommended.
 
 # gid_attr_map = "spn"
 
@@ -167,7 +175,7 @@ pam_allowed_login_groups = ["posix_group"]
 # `libvirt` can have its membership extended with the members from
 # `virt-admins`. This section can be repeated many times.
 #
-# A kubidm group with the same gid as a local group is ignored, unless the two are mapped here.
+# A kubidm group with the same gid, or the same shown name, as a local group is ignored, unless the two are mapped here.
 #
 # Default: empty set (no group maps)
 
@@ -183,6 +191,8 @@ pam_allowed_login_groups = ["posix_group"]
 # this the Kubidm account is refused, because the system can't tell the two apart: it has the files
 # and the rights of the local account. Only list accounts of the same person, for example while you move local users to
 # Kubidm. This section can be repeated many times.
+#
+# This also allows the same name, if `uid_attr_map` or `gid_attr_map` is "name".
 #
 # `local` is the name in /etc/passwd, `with` is the name, SPN or UUID of the Kubidm account.
 #

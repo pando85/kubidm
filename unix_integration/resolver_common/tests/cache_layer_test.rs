@@ -21,7 +21,7 @@ use sparkle_unix_common::{
         DEFAULT_HOME_ALIAS, DEFAULT_HOME_ATTR, DEFAULT_HOME_PREFIX, DEFAULT_SHELL,
         DEFAULT_UID_ATTR_MAP,
     },
-    unix_config::{GroupMap, KubidmConfig, SharedUid},
+    unix_config::{GroupMap, KubidmConfig, SharedUid, UidAttr},
     unix_passwd::{CryptPw, EtcGroup, EtcShadow, EtcUser},
     unix_proto::{PamAuthRequest, PamAuthResponse, PamServiceInfo},
 };
@@ -96,6 +96,21 @@ async fn setup_test(fix_fn: Fixture) -> (Resolver, mpsc::Receiver<Id>, KubidmCli
 async fn setup_test_without_local_accounts(
     fix_fn: Fixture,
     allow_shared_uid: Vec<SharedUid>,
+) -> (Resolver, mpsc::Receiver<Id>, KubidmClient) {
+    setup_test_with_attr_map(
+        fix_fn,
+        allow_shared_uid,
+        DEFAULT_UID_ATTR_MAP,
+        DEFAULT_GID_ATTR_MAP,
+    )
+    .await
+}
+
+async fn setup_test_with_attr_map(
+    fix_fn: Fixture,
+    allow_shared_uid: Vec<SharedUid>,
+    uid_attr_map: UidAttr,
+    gid_attr_map: UidAttr,
 ) -> (Resolver, mpsc::Receiver<Id>, KubidmClient) {
     sketching::test_init();
 
@@ -204,10 +219,16 @@ async fn setup_test_without_local_accounts(
             conn_timeout: 1,
             request_timeout: 1,
             pam_allowed_login_groups: vec!["allowed_group".to_string()],
-            map_group: vec![GroupMap {
-                local: "extensible_group".to_string(),
-                with: "testgroup1".to_string(),
-            }],
+            map_group: vec![
+                GroupMap {
+                    local: "extensible_group".to_string(),
+                    with: "testgroup1".to_string(),
+                },
+                GroupMap {
+                    local: "masked_group".to_string(),
+                    with: "masked_group".to_string(),
+                },
+            ],
             allow_shared_uid,
             service_account_token: Some(service_api_token),
         },
@@ -233,8 +254,8 @@ async fn setup_test_without_local_accounts(
         DEFAULT_HOME_PREFIX.into(),
         DEFAULT_HOME_ATTR,
         DEFAULT_HOME_ALIAS,
-        DEFAULT_UID_ATTR_MAP,
-        DEFAULT_GID_ATTR_MAP,
+        uid_attr_map,
+        gid_attr_map,
     )
     .await
     .expect("Failed to build cache layer.");
@@ -1575,7 +1596,7 @@ async fn sign_in(cachelayer: &Resolver, account_id: &str) -> SignIn {
             .await
             .unwrap()
             .iter()
-            .any(|user| user.name == TESTACCOUNT1_SPN),
+            .any(|user| user.gecos == "Posix Demo Account"),
         allowed: cachelayer
             .pam_account_allowed(account_id, &pam_info)
             .await
@@ -1925,4 +1946,210 @@ async fn test_local_groups_not_known() {
         SIGN_IN_REFUSED
     );
     assert_eq!(has_testgroup1(&cachelayer).await, [false; 3]);
+}
+
+async fn rename(cachelayer: &Resolver, adminclient: &KubidmClient, from: &str, to: &str) -> String {
+    adminclient
+        .idm_person_account_update(from, Some(to), None, None, None)
+        .await
+        .unwrap();
+    cachelayer.invalidate().await.unwrap();
+    format!("{to}@idm.example.com")
+}
+
+async fn group_members(cachelayer: &Resolver, group: &str) -> Vec<String> {
+    let group = cachelayer.get_nssgroup_name(group).await.unwrap().unwrap();
+    // The list is another way to the same answer.
+    let listed = cachelayer.get_nssgroups().await.unwrap();
+    let listed = listed.iter().find(|nss| nss.name == group.name).unwrap();
+    assert_eq!(listed.members, group.members);
+    group.members
+}
+
+/// The names that this host shows are compared too.
+#[tokio::test]
+async fn test_local_names_compared() {
+    let (cachelayer, _async_refresh_rx, adminclient) = setup_test_with_attr_map(
+        fixture(test_fixture),
+        Vec::new(),
+        UidAttr::Name,
+        UidAttr::Name,
+    )
+    .await;
+    setup_sign_in(&cachelayer, &adminclient).await;
+
+    let users = vec![local_user("root", 0), local_user("localaccount", 30000)];
+    let groups = vec![
+        local_group("root", 0),
+        // Sudo ignores the case.
+        local_group("LocalGroup", 30001),
+        local_group("extensible_group", 30002),
+    ];
+    cachelayer
+        .reload_system_identities(users.clone(), vec![], groups.clone())
+        .await;
+
+    assert_eq!(sign_in(&cachelayer, TESTACCOUNT1_SPN).await, SIGN_IN_WORKS);
+    for group in ["testgroup1", "extensible_group"] {
+        assert_eq!(group_members(&cachelayer, group).await, ["testaccount1"]);
+    }
+
+    let mut current = "testaccount1";
+    for taken in ["localaccount", "localgroup"] {
+        let spn = rename(&cachelayer, &adminclient, current, taken).await;
+        current = taken;
+        assert_eq!(sign_in(&cachelayer, &spn).await, SIGN_IN_REFUSED);
+        // Otherwise the local account would be a member.
+        for group in ["testgroup1", "extensible_group"] {
+            assert!(group_members(&cachelayer, group).await.is_empty());
+        }
+        // The own group of the account.
+        assert!(cachelayer.get_nssgroup_gid(20000).await.unwrap().is_none());
+
+        cachelayer.mark_offline().await;
+        assert_eq!(sign_in(&cachelayer, &spn).await, SIGN_IN_REFUSED);
+        cachelayer.mark_next_check_now(SystemTime::now()).await;
+        assert!(cachelayer.test_connection().await);
+    }
+
+    let spn = rename(&cachelayer, &adminclient, current, "renamed").await;
+    assert_eq!(sign_in(&cachelayer, &spn).await, SIGN_IN_WORKS);
+    assert_eq!(group_members(&cachelayer, "testgroup1").await, ["renamed"]);
+
+    // The local one can also be the newer one, and the account comes from the cache.
+    cachelayer.mark_offline().await;
+    let mut more_users = users.clone();
+    more_users.push(local_user("renamed", 30003));
+    let mut more_groups = groups.clone();
+    more_groups.push(local_group("testgroup1", 30004));
+    cachelayer
+        .reload_system_identities(more_users, vec![], more_groups)
+        .await;
+    assert_eq!(sign_in(&cachelayer, &spn).await, SIGN_IN_REFUSED);
+    assert!(cachelayer.get_nssgroup_gid(20001).await.unwrap().is_none());
+
+    cachelayer
+        .reload_system_identities(users, vec![], groups)
+        .await;
+    assert_eq!(sign_in(&cachelayer, &spn).await, SIGN_IN_WORKS);
+    assert!(cachelayer.get_nssgroup_gid(20001).await.unwrap().is_some());
+}
+
+/// Each option only changes the names that it is for.
+#[tokio::test]
+async fn test_local_names_shown() {
+    for (uid_attr_map, gid_attr_map, works) in [
+        (UidAttr::Spn, UidAttr::Spn, true),
+        (UidAttr::Name, UidAttr::Spn, false),
+        (UidAttr::Spn, UidAttr::Name, false),
+    ] {
+        let (cachelayer, _async_refresh_rx, adminclient) = setup_test_with_attr_map(
+            fixture(test_fixture),
+            Vec::new(),
+            uid_attr_map,
+            gid_attr_map,
+        )
+        .await;
+        setup_sign_in(&cachelayer, &adminclient).await;
+        cachelayer
+            .reload_system_identities(
+                vec![local_user("root", 0)],
+                vec![],
+                vec![local_group("testaccount1", 30000)],
+            )
+            .await;
+        assert_eq!(
+            sign_in(&cachelayer, TESTACCOUNT1_SPN).await,
+            if works {
+                SIGN_IN_WORKS
+            } else {
+                SIGN_IN_REFUSED
+            },
+            "{uid_attr_map} {gid_attr_map}"
+        );
+    }
+}
+
+/// The same configuration as for the numbers allows it for a pair.
+#[tokio::test]
+async fn test_local_names_shared_on_purpose() {
+    let (cachelayer, _async_refresh_rx, adminclient) = setup_test_with_attr_map(
+        fixture(test_fixture),
+        vec![SharedUid {
+            local: "testaccount1".to_string(),
+            with: TESTACCOUNT1_SPN.to_string(),
+        }],
+        UidAttr::Name,
+        UidAttr::Name,
+    )
+    .await;
+    setup_sign_in(&cachelayer, &adminclient).await;
+    // The account and its group exist on both sides, with other numbers.
+    cachelayer
+        .reload_system_identities(
+            vec![local_user("root", 0), local_user("testaccount1", 30000)],
+            vec![],
+            vec![
+                local_group("root", 0),
+                local_group("testaccount1", 30000),
+                local_group("masked_group", 30003),
+            ],
+        )
+        .await;
+    assert_eq!(sign_in(&cachelayer, TESTACCOUNT1_SPN).await, SIGN_IN_WORKS);
+    assert_eq!(
+        group_members(&cachelayer, "testgroup1").await,
+        ["testaccount1"]
+    );
+
+    // A mapped group.
+    let group = cachelayer.get_nssgroup_gid(20003).await.unwrap().unwrap();
+    assert_eq!(group.name, "masked_group");
+
+    // It is only for this pair.
+    cachelayer
+        .reload_system_identities(
+            vec![local_user("root", 0), local_user("Testaccount1", 30000)],
+            vec![],
+            vec![local_group("root", 0)],
+        )
+        .await;
+    assert_eq!(
+        sign_in(&cachelayer, TESTACCOUNT1_SPN).await,
+        SIGN_IN_REFUSED
+    );
+}
+
+/// Without the local accounts, a plain name may be the name of one.
+#[tokio::test]
+async fn test_local_names_not_known() {
+    for (attr_map, spn_works) in [(UidAttr::Spn, true), (UidAttr::Name, false)] {
+        let (cachelayer, _async_refresh_rx, adminclient) =
+            setup_test_with_attr_map(fixture(test_fixture), Vec::new(), attr_map, attr_map).await;
+        setup_sign_in(&cachelayer, &adminclient).await;
+        adminclient
+            .idm_person_account_unix_extend("testaccount1", Some(0x7000_0000), None)
+            .await
+            .unwrap();
+
+        let by_spn = sign_in(&cachelayer, TESTACCOUNT1_SPN).await;
+        assert_eq!(by_spn.password, Some(spn_works));
+        assert_eq!(by_spn.resolves, spn_works);
+
+        let by_name = sign_in(&cachelayer, "testaccount1").await;
+        assert_eq!(by_name.password, Some(false));
+        assert_eq!(by_name.allowed, Some(false));
+        assert!(!by_name.keys);
+
+        cachelayer
+            .reload_system_identities(
+                vec![local_user("root", 0)],
+                vec![],
+                vec![local_group("root", 0)],
+            )
+            .await;
+        let by_name = sign_in(&cachelayer, "testaccount1").await;
+        assert_eq!(by_name.password, Some(true));
+        assert!(by_name.keys);
+    }
 }

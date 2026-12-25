@@ -82,6 +82,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     upgrade.** To find these groups, run `getent group | awk -F: '!name[$1]++ && gid[$3]++'` on the host. It only finds
     Kubidm groups that were already looked up there. After the upgrade, the log has `Refusing the group`. See
     [Groups with the GID of a local group](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#groups-with-the-gid-of-a-local-group)
+- Unix clients: **if `uid_attr_map` or `gid_attr_map` is `name` in `/etc/kubidm/unixd`, the names are compared too.**
+  The default `spn` is not affected. An account that the host would show with the name of a local account or group can't
+  sign in there, and a group with the name of a local group is no longer a group on that host. Upper and lower case are
+  the same
+  - **If you use the same names on both sides on purpose, act before the upgrade**, or these people can't sign in, or
+    lose the rights of the group. List the accounts under `[[kubidm.allow_shared_uid]]`, which also allows the same
+    name, and the groups under `[[kubidm.map_group]]`, or change the option to `spn` and adapt your sudo rules
+  - We recommend `spn`. See
+    [Accounts and groups with the name of a local one](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-and-groups-with-the-name-of-a-local-one)
 - Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
   deployment, and a revived group gives its members their memberships back at once
 

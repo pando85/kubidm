@@ -168,6 +168,36 @@ getent group | awk -F: '!name[$1]++ && gid[$3]++'
 
 It only finds Kubidm groups that were already looked up on that host: no output does not prove that there are none.
 
+### Accounts and groups with the name of a local one
+
+`uid_attr_map` and `gid_attr_map` choose the names that the host shows for the accounts and groups of Kubidm. The
+default is `spn`, such as `william@idm.example.com`, which is never the name of a local account or group.
+
+With `name`, the host shows `william`. Programs such as `sudo` then can't tell this account from a local `william`. So
+the UNIX daemon also compares the names, without regard to upper and lower case, each time and also offline:
+
+- With `uid_attr_map = "name"`, an account with the name of a local account or group is refused.
+- With `gid_attr_map = "name"`, a group with the name of a local group is not a group on that host, and an account with
+  the name of a local group is refused.
+- A refused account is not shown as a member of any group.
+
+The log says `Refusing the account` or `Refusing the group` with the name. If the two belong together, allow it as
+above: `allow_shared_uid` for an account, `map_group` for a group. This also works when only the names are the same.
+
+> [!WARNING]
+>
+> We recommend `spn` for both options. People can change their own name in Kubidm by default, and the daemon only knows
+> the names in `/etc/passwd` and `/etc/group`. With `name`, a rule for another name, for example in `/etc/sudoers`,
+> `/etc/security/access.conf` or in the member list of a local group, applies to whoever has that name in Kubidm, now or
+> later. If you need `name`, write no rules for names that don't exist on the host, or take away the right to change
+> names: remove the members of the group `idm_people_self_name_write`.
+>
+> For `with` in `allow_shared_uid` and `map_group`, and for `pam_allowed_login_groups`, a UUID is the safest value,
+> because it never changes.
+
+If the daemon can't read `/etc/passwd` and `/etc/group`, and `kubidm-unixd-tasks` has not sent them, it can't compare
+the names. Until then people must sign in with their SPN, and nobody can sign in if one of these options is `name`.
+
 ## Using a service account
 
 By default kubidm-unixd relies on anonymous access to Kubidm for queries. In environments where the anonymous account is
