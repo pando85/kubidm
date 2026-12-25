@@ -377,7 +377,7 @@ impl KubidmProviderInternal {
     /// Ask the server now if the next check is due. A valid token from the cache does not cause this
     /// check, so without it a sign-in after a restart would only use the cache.
     #[instrument(level = "debug", skip_all)]
-    async fn check_online_for_sign_in(
+    async fn check_online_when_due(
         &mut self,
         can_proceed_offline: bool,
         tpm: &mut BoxedDynTpm,
@@ -508,7 +508,7 @@ impl IdProvider for KubidmProvider {
         inner.check_online_right_meow(tpm, now).await
     }
 
-    async fn check_online_for_sign_in(
+    async fn check_online_when_due(
         &self,
         can_proceed_offline: bool,
         tpm: &mut BoxedDynTpm,
@@ -516,7 +516,7 @@ impl IdProvider for KubidmProvider {
     ) -> bool {
         let mut inner = self.inner.lock().await;
         inner
-            .check_online_for_sign_in(can_proceed_offline, tpm, now)
+            .check_online_when_due(can_proceed_offline, tpm, now)
             .await
     }
 

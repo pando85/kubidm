@@ -1468,7 +1468,7 @@ impl Resolver {
             // a check is due. This holds the lock that every authentication needs, so nobody may
             // cause a check each time while the server can't be reached.
             let online_at_init = client
-                .check_online_for_sign_in(can_proceed_offline, hsm_lock.deref_mut(), now)
+                .check_online_when_due(can_proceed_offline, hsm_lock.deref_mut(), now)
                 .await;
 
             // We're online, go for it.
@@ -1524,7 +1524,7 @@ impl Resolver {
             for client in self.clients.iter() {
                 // Anybody can send a name that does not exist, so this must not check each time either.
                 let online_at_init = client
-                    .check_online_for_sign_in(false, hsm_lock.deref_mut(), now)
+                    .check_online_when_due(false, hsm_lock.deref_mut(), now)
                     .await;
                 debug!(?online_at_init);
 
@@ -1682,16 +1682,31 @@ impl Resolver {
                         debug!(?err, "get_usertoken error");
                     })?;
 
-                let mut result = client
-                    .unix_user_online_auth_step(
-                        account_id,
-                        current_token.as_ref(),
-                        cred_handler,
-                        pam_next_req.clone(),
-                        hsm_lock.deref_mut(),
-                        shutdown_rx,
-                    )
+                let can_proceed_offline = match current_token.as_ref() {
+                    Some(token) => client.unix_user_can_offline_auth(token).await,
+                    None => false,
+                };
+
+                // The server may have been lost while we waited for the password. Then don't ask it
+                // for each session that began before, because all others have to wait meanwhile.
+                let still_online = client
+                    .check_online_when_due(can_proceed_offline, hsm_lock.deref_mut(), current_time)
                     .await;
+
+                let mut result = if still_online {
+                    client
+                        .unix_user_online_auth_step(
+                            account_id,
+                            current_token.as_ref(),
+                            cred_handler,
+                            pam_next_req.clone(),
+                            hsm_lock.deref_mut(),
+                            shutdown_rx,
+                        )
+                        .await
+                } else {
+                    Err(IdpError::Transport)
+                };
 
                 // Only when the server did not answer. Any answer of the server is final, whatever
                 // the cached credentials say.
@@ -1981,7 +1996,9 @@ impl Resolver {
     }
 
     #[instrument(level = "debug", skip_all)]
-    pub async fn provider_status(&self) -> Vec<ProviderStatus> {
+    /// The state of the providers. This always asks the server if `check_now` is set. Only root may do
+    /// that, because every authentication waits for the answer.
+    pub async fn provider_status(&self, check_now: bool) -> Vec<ProviderStatus> {
         let now = SystemTime::now();
         let mut hsm_lock = self.hsm.lock().await;
 
@@ -1993,7 +2010,13 @@ impl Resolver {
         });
 
         for client in self.clients.iter() {
-            let online = client.attempt_online(hsm_lock.deref_mut(), now).await;
+            let online = if check_now {
+                client.attempt_online(hsm_lock.deref_mut(), now).await
+            } else {
+                client
+                    .check_online_when_due(false, hsm_lock.deref_mut(), now)
+                    .await
+            };
 
             let name = client.origin().to_string();
 

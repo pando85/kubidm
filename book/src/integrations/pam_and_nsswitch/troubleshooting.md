@@ -13,6 +13,9 @@ system: online
 Kubidm: online
 ```
 
+Run it as root to see the current state. For other users it can still show `offline` for up to about 40 seconds after
+the server is back, because they can't make the host ask the server each time.
+
 Example of a minimum `/etc/kubidm/unixd` config:
 
 ```toml
