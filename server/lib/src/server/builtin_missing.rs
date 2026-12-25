@@ -280,7 +280,8 @@ impl QueryServerWriteTransaction<'_> {
     }
 
     /// Restore one of `PROTECTING_BUILTINS` from the recycle bin, or make `idm_high_privilege` its
-    /// own member again. Returns false, without a change, if there is nothing to do. After an error, this transaction must not be committed.
+    /// own member again. Returns false, without a change, if there is nothing to do. After an error,
+    /// this transaction must not be committed.
     pub fn kubidm_restore_protection(&mut self, uuid: Uuid) -> Result<bool, OperationError> {
         let Some((_, name, _)) = PROTECTING_BUILTINS
             .iter()
