@@ -25,9 +25,9 @@ matches your host.
 > [!NOTE]
 >
 > Our preferred deployment method is in containers, and this documentation assumes you're running in docker. Kubidm will
-> alternately run as a daemon/service, and [community-supported builds](packaging/packaging.md#community-packages) are
-> available for multiple platforms if you prefer this option. You may need to adjust the example commands throughout
-> this document to suit your desired server type if you choose not to use containers.
+> alternately run as a daemon/service, and [each release](https://github.com/pando85/kubidm/releases) has the server for
+> Linux if you prefer this option. You may need to adjust the example commands throughout this document to suit your
+> desired server type if you choose not to use containers.
 
 ## Development Version
 

@@ -274,7 +274,8 @@ See the "Design Documents" section of this book.
 
 ## Rust Documentation
 
-A list of links to the library documentation is at [kubidm.com/documentation](https://kubidm.com/documentation/).
+The library documentation is published with this book, starting with the
+[client library](https://pando85.github.io/kubidm/master/rustdoc/kubidm_client/).
 
 ## Advanced
 
@@ -291,9 +292,9 @@ Build profiles allow us to change the operation of Kubidm during it's compilatio
 platforms. By default the "developer" profile is used that assumes the correct relative paths within the monorepo.
 
 Setting different developer profiles while building is done by setting the environment variable `KUBIDM_BUILD_PROFILE`
-to one of the bare filename of the TOML files in `/profiles`.
+to one of the bare filename of the TOML files in `libs/profiles`.
 
-For example, this will set the CPU flags to "none" and the location for the Web UI files to `/usr/share/kubidm/ui/pkg`:
+For example, this will set the CPU flags to "none" and the location for the Web UI files to `/usr/share/kubidm/ui/hpkg`:
 
 ```bash
 KUBIDM_BUILD_PROFILE=release_linux cargo build --release --bin kubidmd
@@ -410,7 +411,7 @@ Whenever code is merged with the `master` branch of Kubidm, containers are autom
 `radius`. Sometimes they fail to build, but we'll try to keep them available.
 
 To find information on the packages,
-[visit the Kubidm packages page](https://github.com/orgs/kubidm/packages?repo_name=kubidm).
+[visit the Kubidm packages page](https://github.com/pando85?tab=packages&repo_name=kubidm).
 
 An example command for pulling and running the RADIUS container is below. You'll need to
 [authenticate with the GitHub container registry first](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry).

@@ -27,9 +27,9 @@ There is no `/livez`: use `/healthz`. The fields of `/readyz` (`serving_ready`, 
 curl -sk https://idm.example.com:8443/healthz
 curl -sk -w '\n%{http_code}\n' https://idm.example.com:8443/readyz
 curl -sk https://idm.example.com:8443/maintenance
-curl -sk -H "Authorization: Bearer $(cat /etc/kubidm/metrics-token)" https://idm.example.com:8443/metrics
+curl -sk -H "Authorization: Bearer $(cat /etc/kubidmd/metrics-token)" https://idm.example.com:8443/metrics
 # On the node: exit 0 when /healthz answers with a 2xx status, 1 otherwise (liveness only).
-kubidmd scripting healthcheck -c /etc/kubidm/server.toml
+kubidmd scripting healthcheck -c /etc/kubidmd/server.toml
 ```
 
 Database health has **no Prometheus metric**: it is only in `/readyz`, as is the overall answer whether a node may
@@ -95,7 +95,7 @@ names a peer.
    ```toml
    [online_backup]
    metrics_endpoint = true
-   metrics_token_file = "/etc/kubidm/metrics-token"
+   metrics_token_file = "/etc/kubidmd/metrics-token"
    ```
 
 2. Scrape `/metrics` with the token (the scrape configuration is in

@@ -36,10 +36,10 @@ backups that were copied off the host are left, and changes after the newest of 
 3. Check the configuration and what is recoverable. With S3, these read the bucket directly:
 
    ```bash
-   kubidmd configtest -c /etc/kubidm/server.toml
-   kubidmd database list-backups -c /etc/kubidm/server.toml
-   kubidmd database pitr-list -c /etc/kubidm/server.toml
-   kubidmd database recover -c /etc/kubidm/server.toml --latest --dry-run
+   kubidmd configtest -c /etc/kubidmd/server.toml
+   kubidmd database list-backups -c /etc/kubidmd/server.toml
+   kubidmd database pitr-list -c /etc/kubidmd/server.toml
+   kubidmd database recover -c /etc/kubidmd/server.toml --latest --dry-run
    ```
 
    The dry run proves that the secret opens every artifact it needs. When the primary bucket is gone too, add
@@ -51,10 +51,10 @@ backups that were copied off the host are left, and changes after the newest of 
 
    ```bash
    # With a WAL archive: the newest recoverable state
-   kubidmd database recover -c /etc/kubidm/server.toml --latest
+   kubidmd database recover -c /etc/kubidmd/server.toml --latest
    # Without one: the newest backup (S3 or local)
-   kubidmd database restore-s3 -c /etc/kubidm/server.toml --key backup-<time>.json.gz.enc
-   kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/backups/backup-<time>.json.gz.enc
+   kubidmd database restore-s3 -c /etc/kubidmd/server.toml --key backup-<time>.json.gz.enc
+   kubidmd database restore -c /etc/kubidmd/server.toml /var/lib/private/kubidmd/backups/backup-<time>.json.gz.enc
    ```
 
    Exit code 0 is a success, 4 a success whose archive update is left to the server (do not run it again), and 3 a
@@ -71,8 +71,8 @@ backups that were copied off the host are left, and changes after the newest of 
 6. Take a backup right away, so that the new host has a base of its own:
 
    ```bash
-   kubidmd database backup -c /etc/kubidm/server.toml \
-       "/var/lib/kubidm/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
+   kubidmd database backup -c /etc/kubidmd/server.toml \
+       "/var/lib/private/kubidmd/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
    ```
 
 7. Replicated deployments: rebuild one node this way, then join the others and refresh them from it, see

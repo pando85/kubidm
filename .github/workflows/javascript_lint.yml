@@ -25,7 +25,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Run ESLint
         working-directory: server/core
-        run: pnpm exec eslint static tests scripts --no-warn-ignored
+        run: pnpm exec eslint static tests --no-warn-ignored
       - name: Run Prettier check
         working-directory: server/core
         run: pnpm run prettier
@@ -40,7 +40,7 @@ jobs:
     uses: ./.github/workflows/changes.yml
 
   guide_browser:
-    name: Guide browser and Rive verification
+    name: Browser tests of the web UI
     needs: changes
     if: >-
       !cancelled() && needs.changes.outputs.docs_only != 'true' &&
@@ -55,7 +55,8 @@ jobs:
       KUBIDM_BUILD_PROFILE: developer
       KUBIDM_UI_LAB: 1
       KUBIDM_GUIDED_UI: full
-      KUBIDM_GUIDED_MOTION: full
+      # The messages in the page, with still pictures. The crab that moves has a server of its own below.
+      KUBIDM_GUIDED_MOTION: static
     steps:
       - uses: actions/checkout@v7
       - name: Install Rust
@@ -181,46 +182,10 @@ jobs:
         # Also after a failure above, so that one run tells everything.
         if: success() || steps.pages.outcome == 'failure'
         run: server/core/tests/ui/start_server.sh /tmp/kubidm-guide-server.log
-      - name: Run mock browser scenarios, authenticated HTMX stress and CSP gates
+      - name: Run the browser tests of the guide with still pictures
         if: success() || steps.pages.outcome == 'failure'
         working-directory: server/core
         run: pnpm test:guide:e2e
-      - name: Run mock performance and leak gate
-        working-directory: server/core
-        env:
-          KUBIDM_RIVE_TEST_MODE: mock
-        run: pnpm guide:performance
-      - name: Generate mock visual evidence smoke bundle
-        working-directory: server/core
-        env:
-          KUBIDM_RIVE_TEST_MODE: mock
-        run: pnpm guide:evidence
-      - name: Detect production Rive asset
-        id: rive_asset
-        working-directory: server/core
-        run: |
-          if test -s static/img/guide/kubidm-guide.riv; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "Production Rive asset is not present; real-runtime gates remain pending." >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Run real Rive browser, contract and failure gates
-        if: steps.rive_asset.outputs.present == 'true'
-        working-directory: server/core
-        env:
-          KUBIDM_EXPECT_REAL_RIVE: 1
-        run: pnpm test:guide:e2e
-      - name: Run real Rive performance and leak gate
-        if: steps.rive_asset.outputs.present == 'true'
-        working-directory: server/core
-        run: pnpm guide:performance
-      - name: Generate full production visual evidence matrix
-        if: steps.rive_asset.outputs.present == 'true'
-        working-directory: server/core
-        env:
-          KUBIDM_GUIDE_FULL_MATRIX: 1
-        run: pnpm guide:evidence
       - name: Start the server with the settings that everybody has
         # Also after a failure above, so that one run tells everything.
         if: ${{ !cancelled() && steps.pages.outcome != 'skipped' }}

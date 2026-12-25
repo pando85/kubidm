@@ -85,6 +85,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and when, which come through another group, and which of their access requests wait. It shows nothing about others.
   See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
 
+### Removed
+
+- Web UI: the player for an animation of the crab that was never made (Rive, 1.3 MB). The crab stays as it is, because
+  it never used the player. `KUBIDM_GUIDED_MOTION=full` now means the same as `auto`: the crab moves about on the page.
+  Until now it only showed still pictures
+
 ### Fixed
 
 - Debian packages, on a host that moved from upstream Kanidm's packages:

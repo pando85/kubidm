@@ -7,14 +7,83 @@ that item's row (status and PR link) in the same PR. Change only the rows you ow
 
 Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ won't do
 
+## Path to stable 1.13.0
+
+Stable 1.13.0 comes when everything on this page that is not deferred is done, and the frozen Phase 4 rows as well,
+which need an upstream release first. This section gives the order. The rows in the sections below have the detail and
+the status.
+
+**Upgrade tests:** until stable is out, only the migration from the latest Kanidm release to the latest Kubidm counts.
+That is Kanidm 1.12.4 today, and each newer Kanidm release once it is out. Upgrades between release candidates are not a
+goal.
+
+### Stages
+
+1. **v1.13.0-rc.4:** [#782](https://github.com/pando85/kubidm/pull/782), then the release
+   [#776](https://github.com/pando85/kubidm/pull/776).
+2. **Right after rc.4:**
+   - The administration for everyone who can manage something ([#778](https://github.com/pando85/kubidm/pull/778)), then
+     the page of an OAuth2 client.
+   - The restore of protecting groups ([#783](https://github.com/pando85/kubidm/pull/783)), then the row about two
+     groups with the same name or gid number, once its pull request adds it.
+   - Conditions of access rules in the command line tool ([#784](https://github.com/pando85/kubidm/pull/784)), and the
+     cleanup of the mascot code ([#785](https://github.com/pando85/kubidm/pull/785)).
+3. **In progress:** a migration test with two replicating Kanidm servers
+   ([#781](https://github.com/pando85/kubidm/pull/781)), group changes that are made during that migration, and group
+   memberships after replication.
+4. **The rest of the backlog**, in the order below, with more release candidates along the way.
+5. **The upstream release with the token rework**, 1.13.0 or 1.14.0, which unblocks the last items, listed below.
+6. **Stable 1.13.0**, which publishes `1.13` and `latest`.
+
+### Order of the backlog
+
+The lists can go on at the same time. Within a list, the order counts.
+
+- **Migration from Kanidm**
+  1. Migrate a Kanidm 1.12.4 database with a build that has a stable version. Today that test uses a `-dev` build.
+  2. Test with richer Kanidm data: nested groups, own access rules, changed built-in groups, deleted entries.
+  3. Correct the [migration guide](book/src/migrating-from-kanidm.md) and the help links in the errors of the server.
+- **Replication**
+  1. Replication checks.
+  2. Status per peer, and a server that gets "unwilling to supply".
+  3. `kubidmd database verify` also checks indirect memberships.
+  4. The rebuild of all indexes on each pull that brings changes: measure it, then fix it.
+  5. The purge that can fail with `ReplInvalidRUVState`.
+- **Web interface** ([U2](#u2-end-user-essentials), [U3](#u3-admin-console-ga),
+  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): create an OAuth2 client, dynamic group rules, the
+  operations dashboard, delegations, SCIM targets, access rule conditions, sign-in policies, federation providers, and
+  last the "Sign in with" buttons.
+- **Server:** administrators can end the sessions of another person, except for high privilege accounts, the
+  [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2 client
+  credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
+- **Packages and release**
+  1. A CI job for Kanidm's Debian and Ubuntu packages against our server, then our own packages, see
+     [Debian and Ubuntu packages](#debian-and-ubuntu-packages).
+  2. A "stable" version of the book.
+  3. The login storm test on a quiet machine.
+
+### Blocked by upstream releases
+
+Stable waits for upstream's token rework. We expect it in Kanidm 1.13.0 or 1.14.0, but upstream has not named a version
+or a date. A stable Kubidm runs the migration of its level only once, and upstream can change that migration until its
+release, so stable can't come before the upstream release either. The final sync and the migration tests cover the
+Kanidm release that is the latest at that point.
+
+| Item                                                                                                                                          | Can be prepared before                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| The three rows that are [still frozen](#phase-4-upstream-token-rework): sign-in details on access tokens, DPoP, and workload token federation | Nothing that touches the token formats                    |
+| Final upstream sync, with the UUID and storage guards                                                                                         | Regular syncs, and one when upstream cuts its branch      |
+| Migration tests from the latest Kanidm release, with one and with two servers                                                                 | The source version as a setting, a run against the branch |
+| Migration guide and [compatibility contract](book/src/kanidm-compatibility.md) for the source versions                                        | The text                                                  |
+| Release pull request, with the compatibility matrix and the image swap on the stable version                                                  | The first item under "Migration from Kanidm"              |
+
 ## Next up
 
 State of `master` on 2026-12-24, after v1.13.0-rc.3. The last upstream sync is from 2026-12-21
 ([#707](https://github.com/pando85/kubidm/pull/707)).
 
-No maintainer decisions are open. Two were settled on 2026-12-22, see the [operations backlog](#operations-backlog-):
-the helm-kind CI job stays non-required for now, and read-only `db-scan` commands keep refusing to run next to the
-server.
+No maintainer decisions are open. Two were settled on 2026-12-22: the helm-kind CI job stays non-required, and read-only
+`db-scan` commands keep refusing to run next to the server (see the [operations backlog](#operations-backlog-)).
 
 The Forkline bot does not touch PRs: every PR carries the `no-merge-conflict-fix` and `no-ci-auto-fix` labels, and
 Renovate adds them itself ([#698](https://github.com/pando85/kubidm/pull/698)).
@@ -120,7 +189,7 @@ Queued after access reviews (no longer frozen):
 | `acr` and `amr` on ID tokens only                                                              | ✅     | [#760](https://github.com/pando85/kubidm/pull/760) |
 | Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |                                                    |
 
-Still frozen:
+Still frozen, until the upstream release that brings the rework. Stable waits for them:
 
 | Item                                                                                      | Status | PR |
 | ----------------------------------------------------------------------------------------- | ------ | -- |
@@ -183,7 +252,6 @@ own `instance_display_name` setting.
 | U1a: name and logo on every page, favicon and touch icon, `theme-color`, web app manifest                                                    | configuration                 | ✅     | [723](https://github.com/pando85/kubidm/pull/723) |
 | U1b: three colours (primary, navbar, link) for light and dark, with computed text colours and contrast warnings; a forced light or dark mode | configuration                 | ✅     | [723](https://github.com/pando85/kubidm/pull/723) |
 | U1c: sign-in heading and notice; Support, Privacy and Terms links in the footer                                                              | configuration                 | ✅     | [723](https://github.com/pando85/kubidm/pull/723) |
-| U1d: theme directory with a stylesheet, fonts and images, only if the settings are not enough. `/hpkg/override.css` keeps working until then | configuration                 | ⏳     |                                                   |
 | U1e: show the OAuth2 app's image and display name on the consent page (UI redesign, pull request 4)                                          | ✅ upstream OAuth2 app images | ✅     | [726](https://github.com/pando85/kubidm/pull/726) |
 | U1f: texts in other languages, `[branding.text.<language>]`, together with the translation of the web UI                                     | configuration                 | ⏳     |                                                   |
 
@@ -192,11 +260,11 @@ own `instance_display_name` setting.
 The crab explains the account pages in plain words (see [Guided Web UI](book/src/guided_web_ui.md)), and comes to the
 thing that it explains. Nothing in the UI may depend on it, and it only fades for anyone who asks for reduced motion.
 
-| Item                                                                                                                                                                                                                  | Needs                        | Status | PR                                                                                                     |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------ | ------------------------------------------------------------------------------------------------------ |
-| Plain-language messages on the account pages, on by default, which each person can turn off                                                                                                                           | choice stored on the account | ✅     | [#741](https://github.com/pando85/kubidm/pull/741)                                                     |
-| [Animated mascot: parts of the approved picture, moved by a script](book/src/developers/designs/mascot_animation.md). Rive ([#388](https://github.com/pando85/kubidm/issues/388)) is the fallback, and its code stays | the guide has shipped        | ✅     | [#744](https://github.com/pando85/kubidm/pull/744), [#749](https://github.com/pando85/kubidm/pull/749) |
-| Improve the guide with feedback from users: texts, moments, translations                                                                                                                                              | the guide has shipped        | 🧊     |                                                                                                        |
+| Item                                                                                                                                                                                                            | Needs                        | Status | PR                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ------ | ------------------------------------------------------------------------------------------------------ |
+| Plain-language messages on the account pages, on by default, which each person can turn off                                                                                                                     | choice stored on the account | ✅     | [#741](https://github.com/pando85/kubidm/pull/741)                                                     |
+| [Animated mascot: parts of the approved picture, moved by a script](book/src/developers/designs/mascot_animation.md). Rive ([#388](https://github.com/pando85/kubidm/issues/388)) is not needed, and is removed | the guide has shipped        | ✅     | [#744](https://github.com/pando85/kubidm/pull/744), [#749](https://github.com/pando85/kubidm/pull/749) |
+| Improve the guide with feedback from users: texts, moments, translations                                                                                                                                        | the guide has shipped        | 🧊     |                                                                                                        |
 
 ### U2: end-user essentials
 
@@ -233,10 +301,10 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 
 ### U5: policy editors
 
-| Item                                                          | Backend                                                         | Status | PR |
-| ------------------------------------------------------------- | --------------------------------------------------------------- | ------ | -- |
-| Sign-in policy editor                                         | ⚠️ dedicated REST routes (the CLI and SDK go through `/v1/raw`) | ⏳     |    |
-| ACP condition editor: reauth, reauth max age and time windows | ⚠️ CLI and SDK for ACP conditions                               | ⏳     |    |
+| Item                                                          | Backend                                    | Status | PR |
+| ------------------------------------------------------------- | ------------------------------------------ | ------ | -- |
+| Sign-in policy editor                                         | ✅ through `/v1/raw`, like the CLI and SDK | ⏳     |    |
+| ACP condition editor: reauth, reauth max age and time windows | ⚠️ CLI and SDK for ACP conditions          | ⏳     |    |
 
 ### Backend prerequisites for the UI
 
@@ -246,7 +314,6 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Public list of enabled federation providers for the login page                                                                                      | U2       | ⏳     |                                                    |
 | Sign-in denial reasons carried in the authorise response, for the web UI only                                                                       | U2       | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
 | CLI and SDK for ACP conditions (today raw API only)                                                                                                 | U5       | ⏳     |                                                    |
-| Dedicated REST routes for sign-in policies and dynamic groups (optional; today `/v1/raw` and generic attributes)                                    | U3, U5   | ⏳     |                                                    |
 | Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand) | U4       | ⏳     |                                                    |
 | Audit sink status API (today metrics only)                                                                                                          | U4       | ⏳     |                                                    |
 | Structured replication-health endpoint (today only in the `/readyz` body)                                                                           | U4       | ⏳     |                                                    |
@@ -264,8 +331,7 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Renovate tracking for the upstream kanidm/\* test image tags                                                                                                                                                                                                                                                                                  | ✅     | [#755](https://github.com/pando85/kubidm/pull/755) |
 | Renovate automerges safe updates through GitHub auto-merge, gated by the required checks; storage and crypto crates stay manual                                                                                                                                                                                                               | ✅     | [#698](https://github.com/pando85/kubidm/pull/698) |
 | CI: `javascript_lint` is a required check; the oauth2-tester manifest no longer breaks Renovate lock file maintenance                                                                                                                                                                                                                         | ✅     | [#701](https://github.com/pando85/kubidm/pull/701) |
-| systemd VM swap test                                                                                                                                                                                                                                                                                                                          | ⏳     |                                                    |
-| Debian bookworm packages                                                                                                                                                                                                                                                                                                                      | ⏳     |                                                    |
+| Debian and Ubuntu packages in two stages, see [below](#debian-and-ubuntu-packages)                                                                                                                                                                                                                                                            | ⏳     |                                                    |
 | Release v1.13.0-rc.1: tag, GitHub pre-release with notes, and amd64 + arm64 images `ghcr.io/pando85/{kubidmd,kubidm,kubidm-tools,radius}:1.13.0-rc.1`; `1.13` and `latest` not moved                                                                                                                                                          | ✅     | [#694](https://github.com/pando85/kubidm/pull/694) |
 | Release v1.13.0-rc.2: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.2`; `1.13` and `latest` not moved                                                                                                                                                                                                                   | ✅     | [#738](https://github.com/pando85/kubidm/pull/738) |
 | Release v1.13.0-rc.3: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.3`; `1.13` and `latest` not moved                                                                                                                                                                                                                   | ✅     | [#751](https://github.com/pando85/kubidm/pull/751) |
@@ -283,13 +349,11 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Bump `master` back to `1.13.0-dev` after rc.2, as after rc.1                                                                                                                                                                                                                                                                                  | ✅     | [#740](https://github.com/pando85/kubidm/pull/740) |
 | After rc.3: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.3` and `OLD_LEVEL` `8` in `scripts/test-upgrade-from-release.sh`                                                                                                                                                                                                      | ✅     | [#752](https://github.com/pando85/kubidm/pull/752) |
 | Merge upstream sync PRs within 48 h                                                                                                                                                                                                                                                                                                           | ⏳     |                                                    |
-| helm-kind stays a non-required CI job (owner decision, 2026-12-22). Prerequisite for revisiting it: a gate job that always reports, since the job is path filtered                                                                                                                                                                            | 🧊     |                                                    |
 | CI: master checks run one at a time per workflow; a newer push replaces the queued run (#680, #689)                                                                                                                                                                                                                                           | ✅     | [#689](https://github.com/pando85/kubidm/pull/689) |
 | Release rule: stable patch releases add no extension level or stored data; snapshot guard and upgrade docs                                                                                                                                                                                                                                    | ✅     | [#720](https://github.com/pando85/kubidm/pull/720) |
 | CI: skip docs-only changes                                                                                                                                                                                                                                                                                                                    | ✅     | [#755](https://github.com/pando85/kubidm/pull/755) |
 | CI: a pull request runs each check once (`push` only for `master` and release tags)                                                                                                                                                                                                                                                           | ✅     | [#763](https://github.com/pando85/kubidm/pull/763) |
 | Writes refused during maintenance return 503 (`MT0001NodeInMaintenance`), not 500                                                                                                                                                                                                                                                             | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
-| Casing mismatch: `/readyz` says `Fenced` but `/maintenance` says `fenced`. The message of `/readyz` is for people; the maintenance runbook says to read `/maintenance`                                                                                                                                                                        | 🧊     |                                                    |
 | Flaky test `backup_observability_test::test_metrics_survive_a_restart`: the tolerance now covers the duration of the backup                                                                                                                                                                                                                   | ✅     | [#707](https://github.com/pando85/kubidm/pull/707) |
 | Flaky test `replication_health_test::test_replication_health_end_to_end`: refresh messages were dropped (#707), and a foreign peer kept its refresh request for ever                                                                                                                                                                          | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Before stable 1.13.0: replication sees that a server was away for over 7 days, so deleted accounts and revoked sessions do not come back; same code upstream                                                                                                                                                                                  | ✅     | [#767](https://github.com/pando85/kubidm/pull/767) |
@@ -297,7 +361,6 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Before stable 1.13.0: a server that could not pull from another one for over 7 days refuses its changes, instead of missing deletions silently                                                                                                                                                                                                | ✅     | [#770](https://github.com/pando85/kubidm/pull/770) |
 | Replication: `automatic_refresh` never repairs a server that gets "unwilling to supply" (it was away for over 7 days and has purged). It counts as a success, so `/readyz` stays healthy                                                                                                                                                      | ⏳     |                                                    |
 | Replication: a purge can fail with `ReplInvalidRUVState` if two servers made a tombstone of the same entry at different times. Nothing is lost, and it works again once the newer change ID has expired                                                                                                                                       | ⏳     |                                                    |
-| Shared `CARGO_TARGET_DIR`: build-script output keeps paths of deleted worktrees (workaround: touch `build.rs`)                                                                                                                                                                                                                                | ⏳     |                                                    |
 | PITR: recovery across a key-rotation window that needs more than one key                                                                                                                                                                                                                                                                      | ⏳     |                                                    |
 | PITR: error mapping when a restore cannot decrypt the base backup                                                                                                                                                                                                                                                                             | ✅     | [#731](https://github.com/pando85/kubidm/pull/731) |
 | Outbound SCIM: OAuth2 client-credentials auth to targets                                                                                                                                                                                                                                                                                      | ⏳     |                                                    |
@@ -320,7 +383,6 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Prometheus metrics for replication state and peers, maintenance mode and the time-bounded tick's last successful check; database health is still only in `/readyz`                                                                                                                                                                            | ✅     | [#748](https://github.com/pando85/kubidm/pull/748) |
 | Log volume: with `[audit] log = true` the load test wrote a 1.7 GB server log; document log rotation and sending audit events to a dedicated sink                                                                                                                                                                                             | ✅     | [#753](https://github.com/pando85/kubidm/pull/753) |
 | WAL archive: the default `open_segment_journal = "Commit"` costs about 37 % of writes (`Interval` about 10 %). The Helm values and PITR runbook link [Performance](book/src/performance.md)                                                                                                                                                   | ✅     | [#753](https://github.com/pando85/kubidm/pull/753) |
-| WAL archive: consider group commit, to lower the cost of the `Commit` journal                                                                                                                                                                                                                                                                 | ⏳     |                                                    |
 | Offline `kubidmd` commands `domain rename`, `reindex` and `db-scan` exit non-zero on failure                                                                                                                                                                                                                                                  | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Read-only `db-scan` commands next to a running server (owner decision, 2026-12-22): they keep refusing; run them on a restored backup copy, see [Database Maintenance](book/src/database_maintenance.md#inspecting-the-database)                                                                                                              | ❌     |                                                    |
 | `database verify` names the entries that can not be loaded: UUID, name, attribute ([#362](https://github.com/pando85/kubidm/issues/362))                                                                                                                                                                                                      | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
@@ -331,7 +393,6 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Maintenance: logins still succeed on a drained node                                                                                                                                                                                                                                                                                           | ✅     | [#733](https://github.com/pando85/kubidm/pull/733) |
 | Read-ticket overload (`Failed to acquire read ticket`) returns HTTP 503, not 500                                                                                                                                                                                                                                                              | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Docs: `server_updates.md` is Docker-only and does not say to take a backup after upgrading; `integrations/ldap.md` does not name the read group an LDAP bind account needs                                                                                                                                                                    | ✅     | [#753](https://github.com/pando85/kubidm/pull/753) |
-| Orca: no passkey, LDAP or OAuth2 models; `populate` ignores each person task's result; an `auth_only` run writes no raw CSV                                                                                                                                                                                                                   | ⏳     |                                                    |
 | Security review: time-bounded grants can target dynamic groups; one bad dyngroup state blocks writes                                                                                                                                                                                                                                          | ✅     | [#733](https://github.com/pando85/kubidm/pull/733) |
 | Security review: dyngroup recompute cost and self-referential rules                                                                                                                                                                                                                                                                           | ✅     | [#733](https://github.com/pando85/kubidm/pull/733) |
 | Security review: federation client secret readable by client admins; no maximum ID token age                                                                                                                                                                                                                                                  | ✅     | [#733](https://github.com/pando85/kubidm/pull/733) |
@@ -351,6 +412,51 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Dynamic groups follow the membership that their rule names: access through a rule on `memberof` ends with the temporary membership, just-in-time access or removal that it depends on. Each start corrects the groups an older version left wrong                                                                                             | ✅     | [#759](https://github.com/pando85/kubidm/pull/759) |
 | Replication status tracks failures per peer: today a success from any supplier clears the failures of another one, so the node stays `degraded` and `/readyz` answers 200                                                                                                                                                                     | ⏳     |                                                    |
 | CI: a pull request builds each container image once per architecture, and the drop-in tests run on those builds                                                                                                                                                                                                                               | ✅     | [#768](https://github.com/pando85/kubidm/pull/768) |
+
+### Debian and Ubuntu packages
+
+Two stages: Kanidm's packages work with our server, and later we publish our own. Servers stay on containers, so the
+packages are only for the hosts that people sign in to and for the command line tool.
+
+**Stage 1: Kanidm's packages, now.** On 2026-12-25 we tested the published Kanidm 1.12.3 packages on amd64 with a build
+of `master`. Accounts and groups, SSH with keys and passwords, sudo, sign-in without the server, and the command line
+tool work on Debian 12 and 13 and on Ubuntu 24.04, 26.04 and 26.10. arm64 and hosts with a TPM are not tested.
+
+| Item                                                                                                                     | Status | PR                                                 |
+| ------------------------------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
+| The book points to Kanidm's packages, and no longer to package addresses that do not exist                               | 🔄     | [#787](https://github.com/pando85/kubidm/pull/787) |
+| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ⏳     |                                                    |
+
+The job starts a container with systemd and sshd for each version, and checks sign-in, groups, SSH keys, sudo, offline
+use and the command line tool. It is not required, because Kanidm's repository keeps only its newest packages, so a new
+Kanidm release can break it without a change of ours.
+
+Two limits stay in this stage. Kanidm's command line tool has no commands for what only Kubidm has, and warns about the
+server version. Upstream also supports its Unix clients only up to one minor release behind the server.
+
+**Stage 2: our own packages.** The packages are `kubidm`, `kubidm-unixd`, `libpam-kubidm` and `libnss-kubidm`, for
+Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64 and arm64.
+
+- **Where:** `https://pando85.github.io/kubidm/apt/`, on the site of the book. The project owner chose this on
+  2026-12-25.
+- **Build:** the release workflow builds once per architecture, on Debian 12, the oldest version. One such build for
+  amd64 installs and works on all five versions. The packages must be stripped of debug information, which takes them
+  from about 50 MB to 14 MB per architecture.
+- **Repository:** the release workflow signs one repository with the current and the previous release and attaches it to
+  the GitHub release. The deployment of the book adds it to the site. No package and no key goes into git.
+- **Moving over:** a host adds our repository and installs our packages, which replace Kanidm's and keep using its
+  configuration files.
+
+| Item                                                                                                                 | Status | PR |
+| -------------------------------------------------------------------------------------------------------------------- | ------ | -- |
+| Moving between the packages: a purge of Kanidm's package keeps the configuration, and going back starts the service  | 🔄     |    |
+| `kubidm-unixd` needs the PAM and NSS packages of its own version                                                     | ⏳     |    |
+| Build script in this repository with cargo-deb 3 or later, and removal of the submodule with Kanidm's scripts        | ⏳     |    |
+| Project owner: choose the name and email of the maintainer, today an upstream developer                              | ⏳     |    |
+| Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ⏳     |    |
+| Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ⏳     |    |
+| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |    |
+| Package page of the book: how to add the repository, how to check the key, and how to move over                      | ⏳     |    |
 
 ## Won't do ❌
 

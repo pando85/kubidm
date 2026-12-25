@@ -129,3 +129,9 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 ^book/src/runbooks/(upgrade_kubidm|restore_and_pitr)\.md$	(/data/)?kanidm\.db
 # Renovate tracks the upstream images that the drop-in tests start from.
 ^renovate\.json5$	io/kanidm/|kanidm-test-images
+
+# --- Upstream names the book has to state ------------------------------------
+# The packaging submodule's directory, the unit file in platform/linux, the container's
+# admin socket and the database file of a migrated server.
+^book/src/packaging/debian_ubuntu_packaging\.md$	platform/debian/kanidm_ppa_automation
+^book/src/server_configuration\.md$	/data/kanidmd\.sock|`kanidmd\.service`|from Kanidm is usually `kanidm\.db`
