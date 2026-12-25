@@ -25,7 +25,8 @@ waits for an upstream Kanidm release that it has to be compatible with.
 
 - `X.Y.Z` is a stable release. `MAJOR.MINOR` follows the upstream Kanidm series that Kubidm is
   [storage-compatible](kanidm-compatibility.md) with. `PATCH` is Kubidm's own: it counts the releases of a series, and
-  can bring new features as well as fixes.
+  can bring new features as well as fixes. A feature that has to store new kinds of data in the database comes only with
+  a new `MAJOR.MINOR` series, never with a `PATCH` release.
 - `X.Y.Z-rc.N` is a release candidate, for testing before a stable release.
 - `X.Y.Z-dev` is the `master` branch between releases. The `devel` images are built from it.
 
