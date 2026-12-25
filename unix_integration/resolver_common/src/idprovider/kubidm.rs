@@ -39,6 +39,20 @@ const LEGACY_PWV1_KEY: &str = "kanidm-pw-v1";
 const START_PERIOD: Duration = Duration::from_secs(DEFAULT_OFFLINE_PROVIDER_CHECK_TIME);
 /// The least time between two of these checks. Without a network, each one can take a few seconds.
 const START_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// The same for a sign-in that needs the server, because nothing is cached for this name. Anybody can
+/// cause this with a name that does not exist, and other sign-ins have to wait during the check.
+const REQUIRED_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How long after the server was lost a sign-in may check again, before the next regular check.
+fn early_check_interval(since_start: Duration, can_proceed_offline: bool) -> Option<Duration> {
+    if since_start < START_PERIOD {
+        Some(START_CHECK_INTERVAL)
+    } else if can_proceed_offline {
+        None
+    } else {
+        Some(REQUIRED_CHECK_INTERVAL)
+    }
+}
 
 fn next_offline_check(now: SystemTime) -> SystemTime {
     let jitter = rand::random_range(0..DEFAULT_CACHE_TIMEOUT_JITTER_MS);
@@ -363,17 +377,21 @@ impl KubidmProviderInternal {
     /// Ask the server now if the next check is due. A valid token from the cache does not cause this
     /// check, so without it a sign-in after a restart would only use the cache.
     #[instrument(level = "debug", skip_all)]
-    async fn check_online_for_sign_in(&mut self, tpm: &mut BoxedDynTpm, now: SystemTime) -> bool {
+    async fn check_online_for_sign_in(
+        &mut self,
+        can_proceed_offline: bool,
+        tpm: &mut BoxedDynTpm,
+        now: SystemTime,
+    ) -> bool {
         let next_check = match self.state {
             CacheState::Online => return true,
             CacheState::Offline => return false,
             CacheState::OfflineNextCheck(at_time) => at_time,
         };
 
-        let check_early = self.started.elapsed() < START_PERIOD
-            && self
-                .last_lost
-                .is_none_or(|at| at.elapsed() >= START_CHECK_INTERVAL);
+        let early_interval = early_check_interval(self.started.elapsed(), can_proceed_offline);
+        let check_early = early_interval
+            .is_some_and(|interval| self.last_lost.is_none_or(|at| at.elapsed() >= interval));
 
         if now < next_check && !check_early {
             return false;
@@ -384,7 +402,7 @@ impl KubidmProviderInternal {
         match tokio::time::timeout(request_timeout, self.attempt_online(tpm, now)).await {
             Ok(online) => online,
             Err(_) => {
-                warn!("The server is too slow, using the cached credentials");
+                warn!("The server is too slow, continuing without it");
                 self.server_lost(now);
                 false
             }
@@ -490,9 +508,16 @@ impl IdProvider for KubidmProvider {
         inner.check_online_right_meow(tpm, now).await
     }
 
-    async fn check_online_for_sign_in(&self, tpm: &mut BoxedDynTpm, now: SystemTime) -> bool {
+    async fn check_online_for_sign_in(
+        &self,
+        can_proceed_offline: bool,
+        tpm: &mut BoxedDynTpm,
+        now: SystemTime,
+    ) -> bool {
         let mut inner = self.inner.lock().await;
-        inner.check_online_for_sign_in(tpm, now).await
+        inner
+            .check_online_for_sign_in(can_proceed_offline, tpm, now)
+            .await
     }
 
     async fn mark_next_check(&self, now: SystemTime) {
@@ -945,8 +970,9 @@ impl IdProvider for KubidmProvider {
 #[cfg(test)]
 mod tests {
     use super::{
-        KubidmProvider, UserToken, KUBIDM_HMAC_KEY, KUBIDM_PWV1_KEY, LEGACY_HMAC_KEY,
-        LEGACY_PWV1_KEY,
+        early_check_interval, KubidmProvider, UserToken, KUBIDM_HMAC_KEY, KUBIDM_PWV1_KEY,
+        LEGACY_HMAC_KEY, LEGACY_PWV1_KEY, REQUIRED_CHECK_INTERVAL, START_CHECK_INTERVAL,
+        START_PERIOD,
     };
     use crate::{
         db::{Cache, CacheWriteTxn, Db, KeyStoreTxn},
@@ -960,8 +986,23 @@ mod tests {
     use kubidm_client::KubidmClientBuilder;
     use kubidm_lib_crypto::CryptoPolicy;
     use sparkle_unix_common::unix_config::KubidmConfig;
-    use std::time::SystemTime;
+    use std::time::{Duration, SystemTime};
     use uuid::Uuid;
+
+    #[test]
+    fn test_early_check_interval() {
+        for can_proceed_offline in [true, false] {
+            assert_eq!(
+                early_check_interval(Duration::ZERO, can_proceed_offline),
+                Some(START_CHECK_INTERVAL)
+            );
+        }
+        assert_eq!(early_check_interval(START_PERIOD, true), None);
+        assert_eq!(
+            early_check_interval(START_PERIOD, false),
+            Some(REQUIRED_CHECK_INTERVAL)
+        );
+    }
 
     fn test_token() -> UserToken {
         UserToken {

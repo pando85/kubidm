@@ -225,10 +225,15 @@ pub trait IdProvider {
     /// Attempt to go online *immediately*
     async fn attempt_online(&self, _tpm: &mut BoxedDynTpm, _now: SystemTime) -> bool;
 
-    /// Indicate if this provider is online, for a sign-in that can also proceed offline. If the
-    /// provider is offline, this only attempts to go online when a check is due, so that not every
-    /// sign-in has to wait for a server that can't be reached.
-    async fn check_online_for_sign_in(&self, _tpm: &mut BoxedDynTpm, _now: SystemTime) -> bool;
+    /// Indicate if this provider is online, for a sign-in. If the provider is offline, this only
+    /// attempts to go online when a check is due, so that not every sign-in has to wait for a server
+    /// that can't be reached. A sign-in that can't proceed offline can check more often.
+    async fn check_online_for_sign_in(
+        &self,
+        _can_proceed_offline: bool,
+        _tpm: &mut BoxedDynTpm,
+        _now: SystemTime,
+    ) -> bool;
 
     /// Mark that this provider should attempt to go online next time it
     /// receives a request
