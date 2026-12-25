@@ -278,6 +278,8 @@ refuses the result, or starts on it and reads it when the extension level is the
   The post-merge CI runs on master are the safety net; any failure there is a release blocker and must be fixed forward
   immediately in a new PR.
 - Never force-push master, and never create release tags without the owner's say-so.
+- Never create or move a `v*` tag by hand, with `git push` or with the API. A `v*` tag publishes images and signed
+  packages, and no approval comes after it. `auto-tag.yml` creates the tag when the release pull request is merged.
 - Merge locally verified PRs one at a time; before each merge, re-check that the head still merges cleanly with current
   master.
 - After a merge, delete the PR branch and any local worktree or build directory it used.

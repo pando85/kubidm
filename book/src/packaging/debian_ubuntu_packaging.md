@@ -67,9 +67,8 @@ The packages go to `https://pando85.github.io/kubidm/apt/`, on the site of the b
 1. The "Release" workflow builds the packages on Debian 12, for amd64 and arm64, and adds them to the GitHub release.
    The GitHub release doesn't wait for them, so a failure here never stops it. Pull requests that change the packages
    run the same build.
-2. Its job "Sign the apt repository" waits until the project owner approves it. **Before you approve, check that the tag
-   is a release that you want, and that its commit is on `master`:** the job gets the signing key, and hosts trust as
-   root what it signs.
+2. Its job "Sign the apt repository" gets the signing key and starts without an approval. Merging the release pull
+   request is the decision to publish: hosts trust as root what this job signs.
 3. The job makes the repository and adds it to the GitHub release as `kubidm-apt.tar.gz`. The suite `testing` has the
    two newest releases and the two newest stable ones. The suite `stable` has only the stable ones. The job signs a
    package only when its build attestation shows that this workflow built it from the tag of its release.
@@ -88,11 +87,16 @@ The private key is the secret `APT_SIGNING_KEY` of the environment `apt-signing`
 `E3EB 114F 6588 2DE8 5E6B B223 3293 8220 CE94 1C30`, and only the project owner has the offline copy. These settings of
 the repository on GitHub protect it, and all of them are needed:
 
-- Only tags that match `v*` can use the environment, the project owner has to approve each job that does, and
-  administrators can't bypass that.
+- Only tags that match `v*` can use the environment, and administrators can't bypass that.
 - A ruleset lets only administrators create, move or delete tags that match `v*`.
 - The token that creates the release tags, `PAT`, is a secret of the environment `release-tag`, which only `master` can
   use. It is not a secret of the repository, because a workflow on any branch could read it there and create a tag.
+
+**Accepted risk:** the project owner decided on 2026-12-25 that signing needs no manual approval, so that a release is
+fully automatic. Anyone who can create a `v*` tag as an administrator, or who can change `master`, can therefore get
+packages signed. The container images have the same risk. So nobody, and no tool that uses an administrator's account,
+creates or moves a `v*` tag by hand. If one of the settings above can't be kept, add a required reviewer to
+`apt-signing` first.
 
 The workflows that can push a tag or lead to the key name their actions by commit. `auto-tag.yml` holds a token that can
 push tags, so it runs no action of a third party.

@@ -53,9 +53,9 @@ release. Don't create tags or release branches by hand.
 
 - [ ] the "Auto tag" workflow created the tag `vX.Y.Z`
 - [ ] the "Release" workflow published the GitHub release with its archives
-- [ ] the job "Sign the apt repository" of the "Release" workflow is
-      [approved](../packaging/debian_ubuntu_packaging.md#publishing-packages). After that, the release has eight `.deb`
-      files and `kubidm-apt.tar.gz`, and the version is in
+- [ ] the job "Sign the apt repository" of the "Release" workflow
+      [passed](../packaging/debian_ubuntu_packaging.md#publishing-packages). The release has eight `.deb` files and
+      `kubidm-apt.tar.gz`, and the version is in
       <https://pando85.github.io/kubidm/apt/dists/testing/main/binary-amd64/Packages>
 - [ ] the "Container" workflows published the images. A stable release also moves the tags `X.Y` and `latest`
 - [ ] stable release: [the book is published](#the-stable-book)
