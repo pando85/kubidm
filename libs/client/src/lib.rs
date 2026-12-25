@@ -70,6 +70,7 @@ mod person;
 mod schema;
 mod scim;
 mod scim_target;
+mod server_status;
 mod service_account;
 mod sign_in_policy;
 mod sync_account;

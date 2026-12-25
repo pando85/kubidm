@@ -29,6 +29,9 @@
 		(% if navbar_ctx.has_admin_page(&crate::https::views::navbar::Page::OAuth2) %)
 		(% call entry(crate::https::views::navbar::Page::OAuth2, "/ui/admin/oauth2") %)(% endcall %)(% include "kit/icons/app.html" %)OAuth2</a></li>
 		(% endif %)
+		(% if navbar_ctx.has_admin_page(&crate::https::views::navbar::Page::Server) %)
+		(% call entry(crate::https::views::navbar::Page::Server, "/ui/admin/server") %)(% endcall %)(% include "kit/icons/server.html" %)This server</a></li>
+		(% endif %)
 	</ul>
 </nav>
 (% when _ %)

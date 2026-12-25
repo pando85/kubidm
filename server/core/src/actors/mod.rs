@@ -48,6 +48,7 @@ pub(crate) mod decisions;
 pub(crate) mod directory;
 pub mod internal;
 pub mod read_action;
+pub mod server_status;
 pub(crate) mod signin_policy;
 pub(crate) mod ui_guide;
 pub mod v1_read;

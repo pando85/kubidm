@@ -3,6 +3,7 @@ use crate::{
     actors::{QueryServerReadV1, QueryServerWriteV1},
     branding::Branding,
     config::{AddressSet, Configuration, HttpVersions, ServerRole, TcpAddressInfo},
+    server_status::ServerStatus,
     tcp::process_client_addr,
     CoreAction,
 };
@@ -73,6 +74,7 @@ mod v1_oauth2;
 mod v1_oauth2_federation;
 mod v1_scim;
 mod v1_scim_provisioning;
+mod v1_server_status;
 mod views;
 
 struct ServerContext {
@@ -100,6 +102,8 @@ pub struct ServerState {
     pub(crate) oauth2_client_http: oauth2_client_http::OAuth2ClientHttp,
     /// Kubidm: the look of the web UI, from the configuration.
     pub(crate) branding: Arc<Branding>,
+    /// Kubidm: the state of this server, for the people who operate it.
+    pub(crate) server_status: Arc<ServerStatus>,
 }
 
 impl ServerState {
@@ -210,6 +214,7 @@ pub(crate) async fn create_https_server(
     tls_acceptor_reload_tx: &broadcast::Sender<TlsAcceptor>,
     metrics_endpoint: Option<generic::MetricsEndpoint>,
     branding: Arc<Branding>,
+    server_status: Arc<ServerStatus>,
 ) -> Result<Vec<task::JoinHandle<()>>, ()> {
     let js_checksums = match config.role {
         ServerRole::WriteReplicaNoUI => String::new(),
@@ -327,6 +332,7 @@ pub(crate) async fn create_https_server(
         logging_pipeline,
         oauth2_client_http,
         branding,
+        server_status,
     };
 
     let static_routes = match config.role {

@@ -25,6 +25,7 @@ mod domain;
 pub(crate) mod dyngroup;
 pub(crate) mod dyngroup_admin;
 pub(crate) mod dyngroup_blocked;
+mod dyngroup_graph;
 mod eckeygen;
 mod federation_link;
 pub(crate) mod gidnumber;

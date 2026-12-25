@@ -32,6 +32,8 @@ pub struct DynGroupCache {
     blocked: BTreeMap<Uuid, Reason>,
     /// Kubidm: what the commit logs about them. A change that is refused logs nothing.
     reports: Vec<Report>,
+    /// Kubidm: `blocked` as it was before the current change by a user.
+    blocked_before: BTreeMap<Uuid, Reason>,
 }
 
 /// Kubidm: a cached rule that refers to membership, or that matches nobody because one of its
@@ -83,8 +85,8 @@ pub struct DynGroup;
 
 impl DynGroup {
     /// Kubidm: check a rule against the current schema and make it ready to be matched.
-    fn resolve_rule(
-        qs: &mut QueryServerWriteTransaction,
+    pub(super) fn resolve_rule<'a>(
+        qs: &mut impl QueryServerTransaction<'a>,
         ident_internal: &Identity,
         rule: &Filter<FilterInvalid>,
     ) -> Result<Filter<FilterValidResolved>, OperationError> {
@@ -409,18 +411,41 @@ impl DynGroup {
             return Ok(());
         }
         let dyn_groups = qs.get_dyngroup_cache();
-        // A group can only become blocked by a change that affects someone. The end of it can
-        // affect nobody else, because the group had no members.
-        let settled = affected_uuids.is_empty() && dyn_groups.blocked.is_empty();
         let has_admin_groups = dyn_groups
             .insts
             .keys()
             .chain(dyn_groups.blocked.keys())
             .any(|group| *group >= DYNAMIC_RANGE_MINIMUM_UUID);
-        if !settled && has_admin_groups {
-            affected_uuids.extend(Self::follow_blocked(qs)?);
+        if !has_admin_groups {
+            return Ok(());
         }
+        // A group can only become blocked by a change of a rule, or of the groups that a group is
+        // in. Both affect a group. The end of it can affect nobody else, because the blocked group
+        // had no members.
+        if dyn_groups.blocked.is_empty() && !Self::has_group(qs, affected_uuids)? {
+            return Ok(());
+        }
+        affected_uuids.extend(Self::follow_blocked(qs)?);
         Ok(())
+    }
+
+    /// Kubidm: whether one of `uuids` is a live group.
+    fn has_group(
+        qs: &mut QueryServerWriteTransaction,
+        uuids: &BTreeSet<Uuid>,
+    ) -> Result<bool, OperationError> {
+        if uuids.is_empty() {
+            return Ok(false);
+        }
+        let terms = uuids
+            .iter()
+            .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(*uuid)))
+            .collect();
+        let filter = filter!(f_and(vec![
+            f_eq(Attribute::Class, EntryClass::Group.into()),
+            f_or(terms)
+        ]));
+        qs.internal_exists(&filter)
     }
 
     /// Kubidm: empty the groups that are blocked now, and evaluate the rules of those that no
@@ -429,25 +454,8 @@ impl DynGroup {
         qs: &mut QueryServerWriteTransaction,
     ) -> Result<BTreeSet<Uuid>, OperationError> {
         let mut affected_uuids = BTreeSet::new();
-        // The first round finds the groups in a built-in group. What they and the groups that are
-        // no longer blocked contain can decide which rules depend on themselves, which the second
-        // round finds. That changes the members of no other rule that matters here, so the third
-        // one finds no change.
-        for _ in 0..3 {
-            if !Self::follow_blocked_once(qs, &mut affected_uuids)? {
-                break;
-            }
-        }
-        Ok(affected_uuids)
-    }
-
-    /// Kubidm: a round of [`Self::follow_blocked`]. Returns whether a group changed.
-    fn follow_blocked_once(
-        qs: &mut QueryServerWriteTransaction,
-        affected_uuids: &mut BTreeSet<Uuid>,
-    ) -> Result<bool, OperationError> {
         let references = qs.get_dyngroup_cache().references.clone();
-        let now = dyngroup_blocked::find_blocked(qs, &references)?;
+        let now = dyngroup_blocked::find_blocked(qs, &references, None)?;
         let before = std::mem::take(&mut qs.get_dyngroup_cache().blocked);
 
         let changed: BTreeSet<Uuid> = now
@@ -468,7 +476,7 @@ impl DynGroup {
         }
         qs.get_dyngroup_cache().blocked = now;
         if groups.is_empty() {
-            return Ok(false);
+            return Ok(affected_uuids);
         }
 
         // Nothing below reads the cache of the transaction.
@@ -477,7 +485,7 @@ impl DynGroup {
             groups.iter().map(|group| group.as_ref()).collect();
         let applied = Self::apply_dyngroup_change(
             qs,
-            affected_uuids,
+            &mut affected_uuids,
             // No rule was written.
             &BTreeSet::new(),
             &Identity::from_internal(),
@@ -485,7 +493,36 @@ impl DynGroup {
             &groups,
         );
         *qs.get_dyngroup_cache() = dyn_groups;
-        applied.map(|()| true)
+        applied.map(|()| affected_uuids)
+    }
+
+    /// Kubidm: a user is about to change something, see [`Self::closed_loops`].
+    pub(super) fn note_blocked(qs: &mut QueryServerWriteTransaction) {
+        let dyn_groups = qs.get_dyngroup_cache();
+        dyn_groups.blocked_before = dyn_groups.blocked.clone();
+    }
+
+    /// Kubidm: the groups whose rule depends on itself because of the change since
+    /// [`Self::note_blocked`]. None if that change also ended the reason of another block: it
+    /// corrects something, and what it reveals is reported.
+    pub(super) fn closed_loops(qs: &mut QueryServerWriteTransaction) -> BTreeMap<Uuid, Reason> {
+        let dyn_groups = qs.get_dyngroup_cache();
+        let before = std::mem::take(&mut dyn_groups.blocked_before);
+        dyngroup_blocked::new_loops(&before, &dyn_groups.blocked)
+    }
+
+    /// Kubidm: the groups whose rule would depend on itself if `group` listed `member`.
+    pub(super) fn loops_with(
+        qs: &mut QueryServerWriteTransaction,
+        member: Uuid,
+        group: Uuid,
+    ) -> Result<BTreeMap<Uuid, Reason>, OperationError> {
+        let references = qs.get_dyngroup_cache().references.clone();
+        let then = dyngroup_blocked::find_blocked(qs, &references, Some((member, group)))?;
+        Ok(dyngroup_blocked::new_loops(
+            &qs.get_dyngroup_cache().blocked,
+            &then,
+        ))
     }
 
     /// Kubidm: log what this transaction did to the groups that have no members for now.

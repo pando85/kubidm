@@ -365,7 +365,7 @@ impl QueryServerWriteTransaction<'_> {
             ));
         }
 
-        check_time_bounded_grant(self, &entry, member)?;
+        check_time_bounded_grant(self, ident, &entry, member)?;
 
         let start = grant.valid_from.map_or(now, |vf| vf.max(now));
         if grant.valid_until <= start {

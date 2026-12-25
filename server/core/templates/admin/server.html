@@ -1,0 +1,48 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)This server(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	<div class="k-note">
+		(% include "kit/icons/info.html" %)
+		<div class="k-min0">
+			<p>This is what one server knows about itself, at (( page.as_of() )). If you have more than one, open this page on each: the others can be in another state.</p>
+			<p>Server <span class="k-mono k-id" id="server-uuid">(( page.source.server_uuid ))</span></p>
+		</div>
+		<a class="btn btn-secondary btn-sm" href="/ui/admin/server">Refresh</a>
+	</div>
+	(% if !page.todos.is_empty() %)
+	<section id="server-todos">
+		<div class="k-head"><div><h2>What to look at</h2></div></div>
+		<div class="k-todos">
+			(% for todo in &page.todos %)
+			<div class="k-note (( todo.level.class() ))">
+				(%- if todo.level.class() == "unknown" -%)(% include "kit/icons/info.html" %)(%- else -%)(% include "kit/icons/alert.html" %)(%- endif -%)
+				<div class="k-min0">
+					<h3>(( todo.what ))</h3>
+					<p>(( todo.next ))</p>
+					(% if let Some(command) = &todo.command %)<pre class="k-command" tabindex="0"><code>(( command ))</code></pre>(% endif %)
+					<p><a href="(( todo.guide.address() ))" rel="noreferrer">(( todo.guide.title() ))</a></p>
+				</div>
+			</div>
+			(% endfor %)
+		</div>
+	</section>
+	(% endif %)
+	(% for section in &page.sections %)
+	<section>
+		<div class="k-head"><div><h2>(( section.title ))</h2>(% if !section.about.is_empty() %)<p>(( section.about ))</p>(% endif %)</div></div>
+		<div class="k-card"><dl class="k-facts">
+			(% for line in &section.lines %)
+			<div><dt>(( line.title ))</dt><dd>
+				(%- let label = &line.label -%)
+				(%- if label.class.is_empty() -%)(( label.words ))(%- else -%)(% include "kit/state.html" %)(%- endif -%)
+				(%- for detail in &line.details -%)<small>(( detail ))</small>(%- endfor -%)
+			</dd></div>
+			(% endfor %)
+		</dl></div>
+	</section>
+	(% endfor %)
+</main>
+(% endblock %)
