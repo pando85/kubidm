@@ -72,7 +72,7 @@ pub(super) fn report_recycled_builtins(stored: &[Arc<EntrySealedCommitted>]) {
     }
 }
 
-/// One of [PROTECTING_BUILTINS] that is not live.
+/// One of `PROTECTING_BUILTINS` that is not live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissingProtection {
     pub uuid: Uuid,
@@ -87,7 +87,7 @@ fn is_in_recycle_bin(stored: &EntrySealedCommitted) -> bool {
 }
 
 impl QueryServerReadTransaction<'_> {
-    /// Those of [PROTECTING_BUILTINS] that are not live.
+    /// Those of `PROTECTING_BUILTINS` that are not live.
     pub fn kubidm_missing_protections(&mut self) -> Result<Vec<MissingProtection>, OperationError> {
         let mut missing = Vec::new();
         for (uuid, name, consequence) in PROTECTING_BUILTINS {
@@ -108,7 +108,7 @@ impl QueryServerReadTransaction<'_> {
     }
 }
 
-/// Whether this server may restore [PROTECTING_BUILTINS] now.
+/// Whether this server may restore `PROTECTING_BUILTINS` now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProtectionRestore {
     Allowed,
@@ -120,7 +120,7 @@ pub enum ProtectionRestore {
     NotReplicated,
 }
 
-/// When this server last tried to restore each of [PROTECTING_BUILTINS], and last reported it.
+/// When this server last tried to restore each of `PROTECTING_BUILTINS`, and last reported it.
 /// This is only kept in memory: a start tries and reports again.
 #[derive(Debug, Default)]
 pub struct ProtectionWatch {
@@ -136,8 +136,8 @@ impl ProtectionWatch {
     }
 
     /// The groups to restore now. After an attempt that failed, a group is not tried again
-    /// before [PROTECTION_RETRY], and after one that worked, before
-    /// [PROTECTION_RESTORED_RETRY].
+    /// before `PROTECTION_RETRY`, and after one that worked, before
+    /// `PROTECTION_RESTORED_RETRY`.
     pub fn restores_due(&self, missing: &[MissingProtection], ct: Duration) -> Vec<Uuid> {
         missing
             .iter()
@@ -162,7 +162,7 @@ impl ProtectionWatch {
     }
 
     /// Log an error for each missing group: when that is new, when it left the recycle bin,
-    /// and then every [PROTECTION_RETRY]. Returns the groups it logged.
+    /// and then every `PROTECTION_RETRY`. Returns the groups it logged.
     pub fn report(
         &mut self,
         missing: &[MissingProtection],
@@ -249,7 +249,7 @@ impl QueryServerWriteTransaction<'_> {
         Err(OperationError::InvalidDbState)
     }
 
-    /// Restore one of [PROTECTING_BUILTINS] from the recycle bin. Returns false, without a
+    /// Restore one of `PROTECTING_BUILTINS` from the recycle bin. Returns false, without a
     /// change, if it is not there. After an error, this transaction must not be committed.
     pub fn kubidm_restore_protection(&mut self, uuid: Uuid) -> Result<bool, OperationError> {
         let Some((_, name, _)) = PROTECTING_BUILTINS
