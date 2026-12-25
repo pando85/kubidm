@@ -6,7 +6,8 @@ name: GitHub Pages
     branches:
       - "master"
   pull_request:
-  # The Release workflow starts this on master after a stable release. A maintainer can too.
+  # The Release workflow starts this on master after a stable release, and after it signed new
+  # packages. A maintainer can too.
   workflow_dispatch:
 
 # yamllint disable-line rule:line-length
@@ -75,6 +76,7 @@ jobs:
     permissions:
       id-token: write
       actions: read
+      attestations: read
       checks: read
       contents: write
       deployments: write
@@ -139,6 +141,11 @@ jobs:
         env:
           ACTIONS_RUNNER_DEBUG: true
           LATEST: ${{ needs.pre_deploy.outputs.latest }}
+      # Each deployment replaces the whole site, so it has to bring the packages too.
+      - name: Add the apt repository
+        run: scripts/fetch-apt-repository.sh docs/apt
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Setup Pages
         uses: actions/configure-pages@v6
       - name: Upload pages artifacts

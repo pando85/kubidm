@@ -23,7 +23,7 @@ pkg-config = { workspace = true }
 ## Debian packaging
 [package.metadata.deb]
 name = "libpam-sparkle"
-maintainer = "James Hodgkinson <james@terminaloutcomes.com>"
+maintainer = "Alexander Gil Casas <pando855@gmail.com>"
 depends = ["libc6", "libpam0g"]
 section = "network"
 priority = "optional"

@@ -1,12 +1,7 @@
 # Debian / Ubuntu Packaging
 
-Kubidm does not publish packages yet, see [Debian and Ubuntu Packages](ppa_packages.md). This page is for developers who
-change the packages and want to build and test them.
-
-> [!NOTE]
->
-> The submodule `platform/debian/kanidm_ppa_automation` holds the build scripts of upstream Kanidm. They can't build the
-> packages of Kubidm.
+This page is for developers who change the packages, and for the maintainers who publish them. To install packages, see
+[Debian and Ubuntu Packages](ppa_packages.md).
 
 ## Building packages
 
@@ -17,39 +12,18 @@ package that is built on a newer version may need a newer glibc than the host ha
 
    ```bash
    sudo apt-get install -y build-essential clang lld libpam0g-dev libssl-dev libsystemd-dev \
-     libtss2-dev libudev-dev pkg-config
+     libudev-dev pkg-config
    cargo install --locked cargo-deb
    ```
 
-2. In the root directory of the repository, build the programs. The profile sets the default paths for Debian:
+2. In the root directory of the repository, build the programs and make the packages:
 
    ```bash
-   KUBIDM_BUILD_PROFILE=release_debian cargo build --release \
-     -p nss_kubidm -p pam_kubidm -p kubidm_unix_int -p kubidm_tools
+   ./scripts/build-debian-packages.sh
    ```
 
-3. Write the changelog that `cargo-deb` asks for:
-
-   ```bash
-   mkdir -p target/debian
-   cat > target/debian/changelog <<'EOF'
-   kubidm (0.0.0-1) unstable; urgency=medium
-
-     * Local build.
-
-    -- Kubidm <noreply@example.com>  Thu, 01 Jan 1970 00:00:00 +0000
-   EOF
-   ```
-
-4. Make the packages:
-
-   ```bash
-   for package in nss_kubidm pam_kubidm kubidm_unix_int kubidm_tools; do
-     cargo deb --no-build --strip --multiarch=foreign -p "$package" -o target/debian/
-   done
-   ```
-
-The packages are `libnss-kubidm`, `libpam-kubidm`, `kubidm-unixd` and `kubidm`, in `target/debian/`.
+The packages `libnss-kubidm`, `libpam-kubidm`, `kubidm-unixd` and `kubidm` are in `target/debian/`. The version of a
+release candidate is written with `~`, such as `1.13.0~rc.4-1`, so that the release replaces it.
 
 ## Testing packages
 
@@ -61,7 +35,15 @@ configuration of an upstream Kanidm host, and checks that the host keeps working
 ./scripts/test-unix-drop-in.sh debian:trixie
 ```
 
-CI runs it on each pull request that changes more than documentation. It does not start systemd or a Kubidm server, so
+`scripts/test-apt-repository.sh` makes an apt repository from these packages with a throwaway key. It installs and
+upgrades them with apt, and checks that apt refuses a changed repository and another key. It needs `apt-utils`,
+`dpkg-dev` and `gpg`:
+
+```bash
+./scripts/test-apt-repository.sh target/debian-drop-in debian:trixie
+```
+
+CI runs both on each pull request that changes more than documentation. They do not start systemd or a Kubidm server, so
 test a real sign-in on a virtual machine when you change the services, PAM or the installation scripts. Keep a root
 session open while you do.
 
@@ -74,5 +56,44 @@ session open while you do.
   [cargo-deb documentation](https://github.com/kornelski/cargo-deb).
 - The packages replace those of upstream Kanidm, so they must keep the files, the services and the command names of
   upstream working.
-- Add a new package to the steps on this page. If hosts need it for sign-in, add it to `scripts/test-unix-drop-in.sh`
-  too.
+- Add a new package to `scripts/build-debian-packages.sh`. If hosts need it for sign-in, add it to
+  `scripts/test-unix-drop-in.sh` too.
+
+## Publishing packages
+
+The packages go to `https://pando85.github.io/kubidm/apt/`, on the site of the book. This happens only when
+`platform/debian/kubidm-archive-keyring.asc`, the public signing key, is in the release tag:
+
+1. The "Release" workflow builds the packages on Debian 12, for amd64 and arm64, and adds them to the GitHub release.
+2. Its job "Sign the apt repository" makes the repository and adds it to the GitHub release as `kubidm-apt.tar.gz`. The
+   suite `testing` has the two newest releases and the two newest stable ones. The suite `stable` has only the stable
+   ones. The job signs a package only when its build attestation shows that this workflow built it from the tag of its
+   release.
+3. The "GitHub Pages" workflow checks the attestation and the signature, and adds the repository to the site. Each
+   deployment does this again, because it replaces the whole site.
+
+### The signing key
+
+The private key is the secret `APT_SIGNING_KEY` of the environment `apt-signing`, and only tags that match `v*` can use
+this environment. Nobody else needs the key, and only the project owner has the offline copy.
+
+Create it once, on a trusted computer with `gpg` and `gh`. Don't set a passphrase, because the workflow can't type it.
+The directory `kubidm-apt-key` is the offline copy: put it on an encrypted medium and delete it from the computer.
+
+```bash
+mkdir -m 700 kubidm-apt-key
+export GNUPGHOME="$PWD/kubidm-apt-key"
+gpg --batch --passphrase '' --quick-gen-key 'Kubidm Packages <pando855@gmail.com>' ed25519 sign never
+gpg --armor --export > kubidm-archive-keyring.asc
+
+repo=repos/pando85/kubidm/environments/apt-signing
+gh api -X PUT "$repo" -F 'deployment_branch_policy[protected_branches]=false' \
+  -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST "$repo/deployment-branch-policies" -f name='v*' -f type=tag
+gpg --armor --export-secret-keys | gh secret set APT_SIGNING_KEY --repo pando85/kubidm --env apt-signing
+```
+
+Then add `kubidm-archive-keyring.asc` to `platform/debian/` with a pull request. It is public.
+
+If the private key leaks, delete the secret, create a new key and publish a release with it. Hosts trust the old key
+until somebody replaces `/etc/apt/keyrings/kubidm.asc` on them, so announce it as a security problem.

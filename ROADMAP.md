@@ -442,19 +442,20 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 - **Build:** the release workflow builds once per architecture, on Debian 12, the oldest version. One such build for
   amd64 installs and works on all five versions. The packages must be stripped of debug information, which takes them
   from about 50 MB to 14 MB per architecture.
-- **Repository:** the release workflow signs one repository with the current and the previous release and attaches it to
-  the GitHub release. The deployment of the book adds it to the site. No package and no key goes into git.
+- **Repository:** the release workflow signs one repository and attaches it to the GitHub release, and the deployment of
+  the book adds it to the site. The suite `testing` has the two newest releases and the two newest stable ones, and the
+  suite `stable` has only the stable ones. No package and no private key goes into git.
 - **Moving over:** a host adds our repository and installs our packages, which replace Kanidm's and keep using its
   configuration files.
 
 | Item                                                                                                                 | Status | PR |
 | -------------------------------------------------------------------------------------------------------------------- | ------ | -- |
 | Moving between the packages: a purge of Kanidm's package keeps the configuration, and going back starts the service  | 🔄     |    |
-| `kubidm-unixd` needs the PAM and NSS packages of its own version                                                     | ⏳     |    |
-| Build script in this repository with cargo-deb 3 or later, and removal of the submodule with Kanidm's scripts        | ⏳     |    |
-| Project owner: choose the name and email of the maintainer, today an upstream developer                              | ⏳     |    |
+| `kubidm-unixd` needs the PAM and NSS packages of its own version                                                     | 🔄     |    |
+| Build script in this repository with cargo-deb 3 or later, and removal of the submodule with Kanidm's scripts        | 🔄     |    |
+| The packages name the project owner as their maintainer, no longer an upstream developer                             | 🔄     |    |
 | Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ⏳     |    |
-| Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ⏳     |    |
+| Release workflow: build, sign and attach the repository. Book deployment: add it to the site. Both wait for the key  | 🔄     |    |
 | The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |    |
 | Package page of the book: how to add the repository, how to check the key, and how to move over                      | ⏳     |    |
 

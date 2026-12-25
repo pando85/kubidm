@@ -369,6 +369,11 @@ jobs:
           tool: cargo-deb
       - name: Run unix drop-in test
         run: ./scripts/test-unix-drop-in.sh debian:trixie
+      - name: Test the apt repository with these packages
+        run: |
+          sudo apt-get install -y apt-utils dpkg-dev
+          python3 scripts/test-select-apt-releases.py
+          ./scripts/test-apt-repository.sh target/debian-drop-in debian:trixie
 
   kanidm-image-swap-required:
     name: kanidm-image-swap-required

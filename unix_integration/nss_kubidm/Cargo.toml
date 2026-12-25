@@ -27,7 +27,7 @@ cc = "^1.2.63"
 ## Debian packaging
 [package.metadata.deb]
 name = "libnss-kubidm"
-maintainer = "James Hodgkinson <james@terminaloutcomes.com>"
+maintainer = "Alexander Gil Casas <pando855@gmail.com>"
 depends = ""
 # Drop-in replacement for upstream Kanidm's NSS module.
 conflicts = "libnss-kanidm"

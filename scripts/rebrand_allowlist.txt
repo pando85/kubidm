@@ -81,8 +81,6 @@ kanidm[-_]hsm[-_]crypto
 ^artwork/README\.md$	Kanidm-related
 ^artwork/README\.md$	Kanidm maintainers
 
-# --- Upstream submodule --------------------------------------------------------
-^\.gitmodules$	kanidm_ppa_automation
 
 # Storage compatibility checks deliberately name and execute the original upstream.
 ^\.github/workflows/kanidm-compatibility\.yml$	Kanidm|KANIDM_BUILD_PROFILE|kanidm-uuids\.rs|kanidm-value\.rs|check-kanidm-uuids\.py|test-kanidm-storage-compatibility\.sh|kanidmd?
@@ -131,7 +129,5 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 ^renovate\.json5$	io/kanidm/|kanidm-test-images
 
 # --- Upstream names the book has to state ------------------------------------
-# The packaging submodule's directory, the unit file in platform/linux, the container's
-# admin socket and the database file of a migrated server.
-^book/src/packaging/debian_ubuntu_packaging\.md$	platform/debian/kanidm_ppa_automation
+# The unit file in platform/linux, the container's admin socket and the database file of a migrated server.
 ^book/src/server_configuration\.md$	/data/kanidmd\.sock|`kanidmd\.service`|from Kanidm is usually `kanidm\.db`

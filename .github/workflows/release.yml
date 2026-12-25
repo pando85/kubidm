@@ -13,6 +13,10 @@ name: Release
 # images (X.Y.Z, X.Y, latest) are built, pushed, signed and attested by the "Container - *"
 # workflows, which run on the same tag. After a stable release the last job starts the
 # "GitHub Pages" workflow, which publishes the book of the newest stable tag as "stable".
+#
+# Once platform/debian/kubidm-archive-keyring.asc exists, it also builds the Debian packages and
+# signs the apt repository, which "GitHub Pages" publishes. See
+# book/src/packaging/debian_ubuntu_packaging.md.
 "on":
   push:
     tags:
@@ -32,6 +36,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      packages: ${{ steps.packages.outputs.packages }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -46,6 +51,14 @@ jobs:
             echo "prerelease=true" >> "${GITHUB_OUTPUT}"
           else
             echo "prerelease=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Decide whether to publish Debian packages
+        id: packages
+        run: |
+          if [ -f platform/debian/kubidm-archive-keyring.asc ]; then
+            echo "packages=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "packages=false" >> "${GITHUB_OUTPUT}"
           fi
       - name: Extract release notes
         env:
@@ -137,9 +150,85 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
+  packages:
+    name: Build ${{ matrix.arch }} Debian packages
+    needs: prepare
+    if: needs.prepare.outputs.packages == 'true'
+    runs-on: ${{ matrix.runner }}
+    # The oldest supported version, because the packages need the glibc they are built with.
+    container: rust:1-bookworm
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    env:
+      KUBIDM_BUILD_PROFILE: release_debian
+      CARGO_TERM_COLOR: always
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y \
+            clang \
+            lld \
+            libpam0g-dev \
+            libssl-dev \
+            libsystemd-dev \
+            libudev-dev \
+            pkg-config
+          # The checkout belongs to another user than the one of the container.
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+      - name: Install cargo-auditable and cargo-deb
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-auditable,cargo-deb
+      - name: Build the programs
+        run: |
+          cargo auditable build --locked --release \
+            -p nss_kubidm -p pam_kubidm -p kubidm_unix_int -p kubidm_tools
+      - name: Make the packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/build-debian-packages.sh --no-build -o built
+          # A GitHub release changes "~" in the names of its files.
+          mkdir -p dist
+          for deb in built/*.deb; do
+            name="$(basename "${deb}")"
+            mv "${deb}" "dist/${name//\~/-}"
+          done
+          [ "$(find dist -name "*_${ARCH}.deb" | wc -l)" = 4 ]
+          ls -l dist
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.deb
+      - name: Upload packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: binaries-deb-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
-    needs: [prepare, binaries]
+    needs: [prepare, binaries, packages]
+    if: >-
+      !cancelled() && needs.binaries.result == 'success' &&
+      (needs.packages.result == 'success' || needs.prepare.outputs.packages == 'false')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -163,7 +252,9 @@ jobs:
         run: |
           set -euo pipefail
           owner="${OWNER,,}"
-          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS)
+          shopt -s nullglob
+          files=(dist/*.tar.gz dist/*.deb)
+          (cd dist && sha256sum -- "${files[@]#dist/}" > SHA256SUMS)
 
           {
             cat release-notes.md
@@ -177,7 +268,7 @@ jobs:
             echo "## Verification"
             echo
             echo "Images are signed with cosign (keyless) and carry SBOM and provenance attestations."
-            echo "Release archives have GitHub build provenance attestations."
+            echo "Release archives and Debian packages have GitHub build provenance attestations."
             echo
             echo '```sh'
             echo "cosign verify ghcr.io/${owner}/kubidmd:${VERSION} \\"
@@ -193,12 +284,73 @@ jobs:
           if [ "${PRERELEASE}" = "true" ]; then
             args+=(--prerelease --latest=false)
           fi
-          gh release create "${GITHUB_REF_NAME}" "${args[@]}" dist/*.tar.gz dist/SHA256SUMS
+          gh release create "${GITHUB_REF_NAME}" "${args[@]}" "${files[@]}" dist/SHA256SUMS
+
+  apt:
+    name: Sign the apt repository
+    needs: [prepare, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.prepare.outputs.packages == 'true' }}
+    runs-on: ubuntu-latest
+    # Holds the signing key, and only release tags can use it.
+    environment: apt-signing
+    # Two releases at the same time would each miss the packages of the other.
+    concurrency:
+      group: apt-repository
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev
+      - name: Download the packages of the releases to keep
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | scripts/select-apt-releases.py)"
+          echo "${tags}"
+          grep -qxF "${GITHUB_REF_NAME}" <<< "${tags}" ||
+            echo "::warning::${GITHUB_REF_NAME} is older than the releases in the repository"
+          # Files of a release can be replaced later. Only sign what this workflow built from that tag.
+          mkdir debs
+          for tag in ${tags}; do
+            gh release download "${tag}" --repo "${GITHUB_REPOSITORY}" --pattern '*.deb' --dir "downloads/${tag}"
+            for deb in "downloads/${tag}"/*.deb; do
+              gh attestation verify "${deb}" --repo "${GITHUB_REPOSITORY}" --source-ref "refs/tags/${tag}" \
+                --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+              mv "${deb}" debs/
+            done
+          done
+      - name: Make and sign the repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          scripts/make-apt-repository.sh debs apt
+          tar -czf kubidm-apt.tar.gz -C apt .
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: kubidm-apt.tar.gz
+      - name: Add the repository to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" kubidm-apt.tar.gz --repo "${GITHUB_REPOSITORY}" --clobber
 
   book:
-    name: Publish the stable book
-    needs: [prepare, publish]
-    if: needs.prepare.outputs.prerelease == 'false'
+    name: Publish the stable book and the packages
+    needs: [prepare, publish, apt]
+    # A stable release changes the book, and a signed repository changes the packages.
+    if: >-
+      !cancelled() && needs.publish.result == 'success' &&
+      (needs.prepare.outputs.prerelease == 'false' || needs.apt.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       actions: write

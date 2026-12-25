@@ -29,7 +29,7 @@ pkg-config = { workspace = true }
 ## Debian packaging
 [package.metadata.deb]
 name = "libpam-kubidm"
-maintainer = "James Hodgkinson <james@terminaloutcomes.com>"
+maintainer = "Alexander Gil Casas <pando855@gmail.com>"
 depends = ["libc6", "libpam0g"]
 # Drop-in replacement for upstream Kanidm's PAM module.
 conflicts = "libpam-kanidm"

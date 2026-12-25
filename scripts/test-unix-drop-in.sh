@@ -35,26 +35,10 @@ engine="${CONTAINER_ENGINE:-docker}"
 fixtures=unix_integration/common/fixtures/kanidm-v1.12.4
 out=target/debian-drop-in
 
-if [ "$build" = 1 ]; then
-    KUBIDM_BUILD_PROFILE=release_debian cargo build --release \
-        -p nss_kubidm -p pam_kubidm -p kubidm_unix_int
-fi
-
 rm -rf "$out"
-mkdir -p "$out"
-mkdir -p target/debian
-# cargo-deb insists on the changelog that the packaging repo normally generates.
-[ -f target/debian/changelog ] || cat > target/debian/changelog <<'EOF'
-kubidm (0.0.0-1) unstable; urgency=medium
-
-  * Local drop-in test build.
-
- -- Kubidm <noreply@example.com>  Thu, 01 Jan 1970 00:00:00 +0000
-EOF
-
-for pkg in nss_kubidm pam_kubidm kubidm_unix_int; do
-    cargo deb --no-build --multiarch=foreign -p "$pkg" -o "$out/"
-done
+options=(-o "$out")
+[ "$build" = 1 ] || options+=(--no-build)
+./scripts/build-debian-packages.sh "${options[@]}" nss_kubidm pam_kubidm kubidm_unix_int
 
 "$engine" run --rm -i \
     -v "$PWD/$out:/debs:ro" \
