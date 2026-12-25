@@ -201,6 +201,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   entries. The answer was always empty for attributes with an index
 - A search for an empty part of a name now finds every entry that has a name. It found none, while a rule with it
   matched all of them
+- Dynamic groups: a refused change that would make a rule depend on its own membership no longer describes the groups on
+  the way if you can't read one of them. The answer then says to ask an administrator, and the log of the server has the
+  details. Changes of groups are also faster if many rules follow each other
 - OAuth2: the public key of a client that uses `RS256` had zero bytes in front of its exponent, which the standard for
   such keys forbids. Applications with a strict check refused it: for example, the cryptography interface of Chromium
   reports `The JWK "e" member contained a leading zero`. Existing keys, also from Kanidm, are now published correctly.
