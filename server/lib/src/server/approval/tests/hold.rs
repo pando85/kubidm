@@ -404,3 +404,68 @@ async fn test_approval_hold_deleted_party(server: &QueryServer) {
         }
     }
 }
+
+/// Whether `who` counts as a member of `group`, in any way.
+fn is_in(txn: &mut QueryServerWriteTransaction<'_>, who: Uuid, group: Uuid) -> bool {
+    txn.internal_search_uuid(who)
+        .expect("person")
+        .attribute_equality(Attribute::MemberOf, &PartialValue::Refer(group))
+}
+
+/// A temporary member is not on the list of the request: they can't be made a permanent member
+/// while the group is held, and the start or end of their membership doesn't matter.
+#[qs_test]
+async fn test_approval_hold_temporary_member(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let mut txn = server.write(ct).await.unwrap();
+    let held = setup(&mut txn);
+    let (manager, outsider) = (held.fx.manager, held.fx.outsider);
+    let requester = identity(&mut txn, manager);
+    txn.internal_modify_uuid(
+        held.inner,
+        &ModifyList::new_append(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+    )
+    .expect("class");
+    let until = OffsetDateTime::UNIX_EPOCH + ct + Duration::from_secs(60);
+    txn.grant_time_bounded_member(&requester, held.inner, outsider, None, until)
+        .expect("grant");
+    assert!(is_in(&mut txn, outsider, held.inner));
+
+    let request = filed(&mut txn, &held, ct);
+    let details = read_request(&mut txn, request).operation_details;
+    assert!(!details["member_contents"].contains(&outsider.to_string()));
+    assert!(details["member_contents"].contains(&held.fx.target.to_string()));
+    decide_as(&mut txn, held.fx.approver, request, approve(), ct).expect("approve");
+    for group in [held.inner, held.team] {
+        assert_eq!(
+            try_add(&mut txn, manager, group, outsider),
+            Err(OperationError::AP0005GroupMembersHeld(request))
+        );
+    }
+
+    // Written by the server itself, which nothing holds: the approval can't be used.
+    internal_add_member(&mut txn, held.team, outsider);
+    assert_eq!(
+        execute_as(&mut txn, manager, request),
+        Err(OperationError::AP0003ApprovalNotUsable)
+    );
+    modify_member_as(
+        &mut txn,
+        manager,
+        held.team,
+        &ModifyList::new_remove(Attribute::Member, PartialValue::Refer(outsider)),
+    )
+    .expect("remove");
+    txn.commit().expect("commit");
+
+    // The temporary membership ends before the execution, or is still there.
+    let mut txn = server.write(ct + Duration::from_secs(120)).await.unwrap();
+    txn.refresh_time_bounded_memberships().expect("refresh");
+    assert!(!is_in(&mut txn, outsider, held.inner));
+    execute_as(&mut txn, manager, request).expect("execute after the end");
+    drop(txn);
+    let mut txn = server.write(ct + Duration::from_secs(1)).await.unwrap();
+    execute_as(&mut txn, manager, request).expect("execute before the end");
+    assert!(is_in(&mut txn, held.fx.target, UUID_IDM_HIGH_PRIVILEGE));
+    assert!(!is_in(&mut txn, outsider, UUID_IDM_HIGH_PRIVILEGE));
+}

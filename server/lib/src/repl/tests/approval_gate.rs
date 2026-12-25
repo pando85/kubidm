@@ -934,6 +934,53 @@ async fn test_repl_gate_keeps_just_in_time(a: &QueryServer, b: &QueryServer) {
     }
 }
 
+/// Someone with just-in-time access to a group doesn't come along when the group is approved for
+/// another high privilege group.
+#[qs_pair_test]
+async fn test_repl_gate_just_in_time_not_taken_along(a: &QueryServer, _b: &QueryServer) {
+    let ct = setup(&[a]).await;
+    let team = approved(a, ct, TEAM).await;
+    execute(a, ct + SEC(1), team).await.expect("execute");
+    let mut txn = a.write(ct + SEC(1)).await.unwrap();
+    txn.internal_modify_uuid(
+        UUID_IDM_PEOPLE_ADMINS,
+        &ModifyList::new_list(vec![
+            Modify::Present(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+            Modify::Present(Attribute::MaxGrantDuration, Value::Uint32(3600)),
+        ]),
+    )
+    .expect("requestable");
+    txn.commit().expect("commit");
+    let mut txn = a.write(ct + SEC(2)).await.unwrap();
+    let victim = ident(&mut txn, VICTIM);
+    let request = txn
+        .jit_access_request(
+            &victim,
+            &JitAccessRequestCreate {
+                group: "team".to_string(),
+                duration_seconds: 60,
+                justification: "why".to_string(),
+            },
+            ct + SEC(2),
+        )
+        .expect("request")
+        .uuid;
+    txn.commit().expect("commit");
+    decide(a, ct + SEC(3), request).await;
+    assert!(is_in(a, VICTIM, TEAM).await);
+
+    let other = approved_for(a, ct + SEC(4), ALICE, UUID_IDM_GROUP_ADMINS, TEAM).await;
+    assert_eq!(
+        execute(a, ct + SEC(5), other).await,
+        Err(OperationError::AP0003ApprovalNotUsable)
+    );
+    let mut txn = a.write(ct + SEC(70)).await.unwrap();
+    txn.refresh_time_bounded_memberships().expect("refresh");
+    txn.commit().expect("commit");
+    execute(a, ct + SEC(71), other).await.expect("execute");
+    assert!(!is_in(a, VICTIM, UUID_IDM_GROUP_ADMINS).await);
+}
+
 /// Enabling a policy that is on already doesn't count as a break in the gate.
 #[qs_pair_test]
 async fn test_repl_gate_enabled_again(a: &QueryServer, b: &QueryServer) {

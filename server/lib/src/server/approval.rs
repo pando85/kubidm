@@ -2603,12 +2603,29 @@ impl QueryServerWriteTransaction<'_> {
         // privilege without an approval.
         let member_entry = self.internal_search_uuid(member)?;
         let current_contents = approval_member_contents(self, &member_entry)?;
-        if current_contents.unwrap_or_default() != approved_contents.unwrap_or_default() {
+        if current_contents.unwrap_or_default() != approved_contents.clone().unwrap_or_default() {
             security_access!(
                 ident = %ident,
                 %request_uuid,
                 %member,
                 "denied - the member's nested members changed since the request was created"
+            );
+            return Err(not_usable);
+        }
+
+        // A just-in-time membership counts in a high privilege group, unlike other temporary ones,
+        // so it would take the member along. The request doesn't record it.
+        let now = self.get_curtime_odt();
+        let in_time = jit::jit_members_by_group(self, now)?;
+        let recorded = approved_contents.unwrap_or_default();
+        if in_time.iter().any(|(jit_group, members)| {
+            (*jit_group == member || recorded.contains(jit_group)) && !members.is_subset(&recorded)
+        }) {
+            security_access!(
+                ident = %ident,
+                %request_uuid,
+                %member,
+                "denied - someone has just-in-time access to the group to add, or to a group in it"
             );
             return Err(not_usable);
         }
@@ -3108,7 +3125,8 @@ fn approval_group_membership_member(
 
 /// Kubidm: the operation details key, set by the server, that records what a group member
 /// of a `group_membership_high_privilege` request contained when the request was created:
-/// the uuids of its nested members (direct and indirect), sorted and comma separated. The
+/// the uuids of its nested members (direct and indirect, but not temporary), sorted and comma
+/// separated. The
 /// request can only be executed while the group still contains exactly these, see
 /// [approval_group_membership_stored].
 const APPROVAL_DETAIL_MEMBER_CONTENTS: &str = "member_contents";
@@ -3171,7 +3189,9 @@ fn approval_group_membership_stored(
 }
 
 /// Kubidm: the nested members (direct and indirect) of `member` when it is a group, `None`
-/// otherwise.
+/// otherwise. Temporary members, and those of a group that is only there temporarily, are left
+/// out: once the group is high privilege they are no members. If they were recorded, someone could
+/// make them permanent members after the approval, although nothing said that they weren't.
 fn approval_member_contents<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     member: &EntrySealedCommitted,
@@ -3179,11 +3199,33 @@ fn approval_member_contents<'a, T: QueryServerTransactionPrivate<'a>>(
     if !member.attribute_equality(Attribute::Class, &EntryClass::Group.into()) {
         return Ok(None);
     }
-    let nested = qs.internal_search(filter!(f_eq(
-        Attribute::MemberOf,
-        PartialValue::Refer(member.get_uuid())
-    )))?;
-    Ok(Some(nested.iter().map(|entry| entry.get_uuid()).collect()))
+    let mut contents = BTreeSet::new();
+    let mut level = approval_permanent_members(member);
+    while !level.is_empty() {
+        let entries = qs.internal_search(filter!(f_or(
+            level
+                .iter()
+                .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(*uuid)))
+                .collect()
+        )))?;
+        level.clear();
+        for entry in &entries {
+            if contents.insert(entry.get_uuid()) {
+                level.extend(approval_permanent_members(entry));
+            }
+        }
+        level.retain(|uuid| !contents.contains(uuid));
+    }
+    Ok(Some(contents))
+}
+
+fn approval_permanent_members(group: &EntrySealedCommitted) -> BTreeSet<Uuid> {
+    [Attribute::Member, Attribute::DynMember]
+        .into_iter()
+        .filter_map(|attr| group.get_ava_refer(attr))
+        .flatten()
+        .copied()
+        .collect()
 }
 
 /// Kubidm: describe the member of a `group_membership_high_privilege` request for the
