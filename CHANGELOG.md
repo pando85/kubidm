@@ -64,10 +64,16 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   was used. The UIDs that Kubidm chooses by itself are not affected, only those that were set by hand
   - **If you use the same UID on both sides on purpose, for example while you move local users to Kubidm, act before the
     upgrade**, or these people can't sign in with Kubidm. Remove the local account, or list the pair under
-    `[[kubidm.allow_shared_uid]]` in `/etc/kubidm/unixd`. Older versions ignore that section, so you can add it first.
-    It needs a configuration with `version = '2'`
-  - To find these accounts, run `getent passwd | awk -F: '!name[$1]++ && uid[$3]++'` on the host before the upgrade.
-    After it, the log of `kubidm-unixd` has `Refusing the account`. See
+    `[[kubidm.allow_shared_uid]]` in `/etc/kubidm/unixd`. In a configuration with `version = '2'`, older versions ignore
+    that section, so you can add it first. **Without `version = '2'` the section stops `kubidm-unixd` from starting**
+  - **If you sign in to a local account with an SSH key that is only stored in Kubidm, that stops too.** This works
+    today with `%U` in `AuthorizedKeysCommand`, if a Kubidm account has the same UID. Put the key in
+    `~/.ssh/authorized_keys` of the local account before the upgrade, or you can be locked out. With `allow_shared_uid`
+    the key keeps working, but only if the Kubidm account is in one of the `pam_allowed_login_groups`
+  - To find these accounts, compare the UIDs in `/etc/passwd` with those that you have set in Kubidm. On a host,
+    `getent passwd | awk -F: '!name[$1]++ && uid[$3]++'` helps before the upgrade, but it only finds Kubidm accounts
+    that were already looked up there: no output does not prove that there are none. After the upgrade, the log of
+    `kubidm-unixd` has `Refusing the account`. See
     [Accounts with the UID of a local account](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-with-the-uid-of-a-local-account)
 - Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
   deployment, and a revived group gives its members their memberships back at once

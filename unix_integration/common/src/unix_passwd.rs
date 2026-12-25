@@ -289,7 +289,8 @@ pub fn read_etc_group_file<P: AsRef<Path>>(path: P) -> Result<Vec<EtcGroup>, Uni
 ///
 /// A line that can not be read is skipped. It must never hide the other lines: the resolver keeps
 /// Kubidm accounts apart from the local accounts that it finds here. For the same reason bytes that
-/// are not UTF-8 are replaced, and quotes have no meaning.
+/// are not UTF-8 are replaced, quotes have no meaning, and spaces around a field are ignored: libc
+/// accepts them in front of a number.
 fn parse_etc_lines<T: DeserializeOwned>(bytes: &[u8], file: &str) -> Vec<T> {
     String::from_utf8_lossy(bytes)
         .lines()
@@ -307,7 +308,7 @@ fn parse_etc_lines<T: DeserializeOwned>(bytes: &[u8], file: &str) -> Vec<T> {
             }
 
             // Do not log the content or the error, this could be a line with a password hash.
-            csv::StringRecord::from(line.split(':').collect::<Vec<_>>())
+            csv::StringRecord::from(line.split(':').map(str::trim).collect::<Vec<_>>())
                 .deserialize(None)
                 .inspect_err(|_| warn!(file, line = index + 1, "skipping an unreadable line"))
                 .ok()
@@ -378,7 +379,7 @@ nobody:x:65534:65534:nobody:/var/lib/nobody:/bin/bash
         passwd.extend(b"broken\nbroken:x:NaN:1:::\n");
         passwd.extend(b"quote:x:1500:1500:\"Q:/home/quote:/bin/sh\n");
         passwd.extend(b"latin:x:1501:1501:Andr\xe9:/home/latin:/bin/sh\n");
-        passwd.extend(b"short:x:1502:1502\n+::::::\n");
+        passwd.extend(b"short:x:1502:1502\nspace:x: 1503:\t1503:::\n+::::::\n");
 
         let users = parse_etc_passwd(&passwd).expect("Failed to parse passwd data");
         let found: Vec<_> = users.iter().map(|u| (u.name.as_str(), u.uid)).collect();
@@ -391,6 +392,7 @@ nobody:x:65534:65534:nobody:/var/lib/nobody:/bin/bash
                 ("quote", 1500),
                 ("latin", 1501),
                 ("short", 1502),
+                ("space", 1503),
             ]
         );
 

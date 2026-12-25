@@ -97,7 +97,8 @@ For more information, see the [Troubleshooting](pam_and_nsswitch/troubleshooting
 Linux and BSD systems only know the UID of a session. If a Kubidm account and an account in `/etc/passwd` have the same
 UID, the system can't tell them apart: they share their files and their rights. So the UNIX daemon refuses a Kubidm
 account whose UID belongs to a local account of the host: it can't sign in there, `getent passwd` does not show it, and
-it gets no SSH keys. The local account is not affected.
+it gets no SSH keys. The local account keeps its password and the keys in its `~/.ssh/authorized_keys`, but keys that
+are only stored in Kubidm don't open it.
 
 This does not happen with the UIDs that Kubidm chooses by itself. It can happen when you set the UID of an account by
 hand, for example to keep the ownership of files.
@@ -128,10 +129,13 @@ with = "william@idm.example.com"
 > [!WARNING]
 >
 > With `allow_shared_uid`, the Kubidm account has all rights of the local account. With `%U` in `AuthorizedKeysCommand`,
-> its SSH keys also open the local account.
+> its SSH keys also open the local account, as long as the Kubidm account is in one of the `pam_allowed_login_groups`.
+>
+> The section needs `version = '2'`. Without it, `kubidm-unixd` does not start.
 
 To find such accounts, run this on the host. It lists the accounts that have the UID of another account, among the local
-ones and the Kubidm ones that were used on this host. A version that refuses them only has them in the log.
+ones and the Kubidm ones that were used on this host. Kubidm accounts that were never looked up on the host are missing,
+so no output does not prove that there are none. A version that refuses them only has them in the log.
 
 ```bash
 getent passwd | awk -F: '!name[$1]++ && uid[$3]++'
