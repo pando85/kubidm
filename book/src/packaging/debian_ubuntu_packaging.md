@@ -45,7 +45,7 @@ package that is built on a newer version may need a newer glibc than the host ha
 
    ```bash
    for package in nss_kubidm pam_kubidm kubidm_unix_int kubidm_tools; do
-     cargo deb --no-build --multiarch=foreign -p "$package" -o target/debian/
+     cargo deb --no-build --strip --multiarch=foreign -p "$package" -o target/debian/
    done
    ```
 

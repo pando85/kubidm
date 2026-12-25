@@ -418,10 +418,9 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 Two stages: Kanidm's packages work with our server, and later we publish our own. Servers stay on containers, so the
 packages are only for the hosts that people sign in to and for the command line tool.
 
-**Stage 1: Kanidm's packages, now.** We tested the published Kanidm 1.12.3 packages on amd64 with a build of `master`
-from 2026-12-25: accounts and groups, SSH with keys and passwords, sudo, sign-in without the server, and the command
-line tool. They work on Ubuntu 24.04, 26.04 and 26.10. On Debian 12 and 13 the same is true for accounts, passwords and
-the offline cache, but we have not tested SSH and systemd there. arm64 and hosts with a TPM are also not tested.
+**Stage 1: Kanidm's packages, now.** On 2026-12-25 we tested the published Kanidm 1.12.3 packages on amd64 with a build
+of `master`. Accounts and groups, SSH with keys and passwords, sudo, sign-in without the server, and the command line
+tool work on Debian 12 and 13 and on Ubuntu 24.04, 26.04 and 26.10. arm64 and hosts with a TPM are not tested.
 
 | Item                                                                                                                     | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
@@ -440,8 +439,9 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 
 - **Where:** `https://pando85.github.io/kubidm/apt/`, on the site of the book. This is the proposal, and the project
   owner still has to confirm it.
-- **Build:** the release workflow builds once per architecture, on Debian 12, the oldest version. We expect these
-  packages to work on all the versions, and the job of stage 1 has to prove it before the first publication.
+- **Build:** the release workflow builds once per architecture, on Debian 12, the oldest version. One such build for
+  amd64 installs and works on all five versions. The packages must be stripped of debug information, which takes them
+  from about 50 MB to 14 MB per architecture.
 - **Repository:** the release workflow signs one repository with the current and the previous release and attaches it to
   the GitHub release. The deployment of the book adds it to the site. No package and no key goes into git.
 - **Moving over:** a host adds our repository and installs our packages, which replace Kanidm's and keep using its
