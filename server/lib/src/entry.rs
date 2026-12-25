@@ -1482,6 +1482,12 @@ impl Entry<EntryInvalid, EntryCommitted> {
         if let Some(vs) = ValueSetUuidN::from_iter(iter) {
             self.set_ava_set(&Attribute::SourceUuid, vs as ValueSet)
         };
+        // Kubidm: a repair in this transaction left this trace. With it, the conflict would count
+        // as one that only an older server saw, see `conflict_kind`.
+        let cid = self.valid.cid;
+        self.valid
+            .ecstate
+            .forget_change(&cid, &Attribute::CascadeDeleted);
     }
 
     /// Extract this entry from the recycle bin into a live state.

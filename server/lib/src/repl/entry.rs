@@ -167,6 +167,15 @@ impl EntryChangeState {
         }
     }
 
+    /// Kubidm: forget that `cid` changed this attribute, if it did.
+    pub(crate) fn forget_change(&mut self, cid: &Cid, attr: &Attribute) {
+        if let State::Live { changes, .. } = &mut self.st {
+            if changes.get(attr) == Some(cid) {
+                changes.remove(attr);
+            }
+        }
+    }
+
     pub fn tombstone(&mut self, cid: &Cid) {
         match &mut self.st {
             State::Live { at: _, changes: _ } => self.st = State::Tombstone { at: *cid },

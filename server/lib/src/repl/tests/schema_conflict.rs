@@ -546,6 +546,32 @@ async fn test_repl_schema_conflict_revived_and_changed(a: &QueryServer, b: &Quer
     }
 }
 
+/// A merge repairs the group, and finds in the same step that another one has the same gid number. All
+/// servers must see that as a conflict, not as something that only an older server did.
+#[tokio::test]
+async fn test_repl_schema_conflict_repaired_not_unique() {
+    for posix_is_later in [false, true] {
+        for a_first in [false, true] {
+            let a = &crate::testkit::setup_test(Default::default()).await;
+            let b = &crate::testkit::setup_test(Default::default()).await;
+            let c = &crate::testkit::setup_test(Default::default()).await;
+            let ct = setup(&[a, b, c]).await;
+            let mut gid = posix();
+            gid.extend(change_gid(70001));
+            repl_modify(a, ct, PARENT, gid.clone()).await;
+            repl_modify(a, ct + SECOND * 2, GROUP, grant(ct)).await;
+            let later = ct + SECOND * if posix_is_later { 3 } else { 1 };
+            repl_modify(b, later, GROUP, gid).await;
+            let servers = if a_first { [a, b, c] } else { [c, b, a] };
+            repl_settle(&servers, ct + SECOND * 4).await;
+            for server in servers {
+                assert!(!is_live(server, GROUP).await && !is_live(server, PARENT).await);
+                assert_repl_entry_equal(&[a, server], GROUP).await;
+            }
+        }
+    }
+}
+
 /// Two servers delete the group, and a third one changes its class later without knowing. The one
 /// that deleted it last pulls that first, and only the other deletion has left a membership behind.
 #[qs_pair_test]
