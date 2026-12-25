@@ -791,7 +791,9 @@ fn end_sessions_of_old_client_secret(
             .is_some_and(|session| !matches!(session.state, SessionState::RevokedAt(_)));
         if live {
             info!(%client_uuid, %session_id, "The client secret changed on another server, ending a session of the client");
-            ended |= sessions.remove(&PartialValue::Refer(session_id), txn_cid);
+            // The result of remove only says whether the value set is empty now.
+            let _ = sessions.remove(&PartialValue::Refer(session_id), txn_cid);
+            ended = true;
         }
     }
     ended

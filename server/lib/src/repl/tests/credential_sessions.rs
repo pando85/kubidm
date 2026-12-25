@@ -444,6 +444,9 @@ async fn client_secret_reset(a: &QueryServer, b: &QueryServer, first: FirstPull)
     assert!(server_b.introspect_active(&old, at(21)).await);
 
     repl_settle_pair(a, b, first, at(30)).await;
+    // Before any other change: that would hide that a server did not send its result.
+    assert_repl_entry_equal(&[a, b], client).await;
+    assert!(!server_a.introspect_active(&old, at(31)).await);
     // This change is only for the test: the pull above was made without the IDM server.
     let change = Modify::Present(Attribute::Description, Value::new_utf8s("changed on B"));
     server_b.modify(client, change, at(39)).await;
