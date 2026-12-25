@@ -1587,6 +1587,33 @@ impl Entry<EntrySealed, EntryCommitted> {
         self
     }
 
+    /// Kubidm: undo the change id of every attribute that has the same value as in `pre`, the
+    /// stored entry that a migration wrote its definition over. Only for migrations: they
+    /// assert what is there already, which is not a change. As a change it would win over one
+    /// that another replica made in the meantime, and that this one has not received yet.
+    pub(crate) fn keep_change_ids_of_unchanged(&mut self, pre: &Self) {
+        let attrs = &self.attrs;
+        self.valid.ecstate.retain(|attr, cid| {
+            let value = attrs.get(attr);
+            if value != pre.attrs.get(attr) {
+                return true;
+            }
+            match pre.valid.ecstate.get_attr_cid(attr) {
+                Some(pre_cid) => {
+                    *cid = *pre_cid;
+                    true
+                }
+                // Purging an attribute that never existed is no change either. A value that
+                // has no change id keeps the new one, as it would never replicate without.
+                None => value.is_some(),
+            }
+        });
+        // As in `seal`.
+        let last_mod_cid = *self.valid.ecstate.get_max_cid();
+        self.attrs
+            .insert(Attribute::LastModifiedCid, vs_cid![last_mod_cid]);
+    }
+
     pub(crate) fn stub_sealed_committed_id(
         id: u64,
         ctx_ent: &EntryIncrementalNew,
