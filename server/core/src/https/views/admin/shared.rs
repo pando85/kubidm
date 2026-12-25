@@ -1,4 +1,4 @@
-//! Kubidm: what the pages for people and groups have in common: who reads them, lists with
+//! Kubidm: what the pages for people, groups and OAuth2 clients have in common: who reads them, lists with
 //! search and pages, and the words for a refusal.
 
 use crate::https::{
@@ -114,7 +114,7 @@ impl Visit {
             .await
     }
 
-    /// A person or group that is not there, or that the reader has no right to see. It is the
+    /// A person, group or OAuth2 client that is not there, or that the reader has no right to see. It is the
     /// same answer for both, so that it does not tell which.
     pub(super) async fn missing(&self, kind: DirectoryKind) -> Response {
         if self.is_htmx {
@@ -123,18 +123,17 @@ impl Visit {
         let list = match kind {
             DirectoryKind::People => Page::People,
             DirectoryKind::Groups => Page::Groups,
+            DirectoryKind::Clients => Page::OAuth2,
         };
         let navbar_ctx = self.navbar(list).await.say(|band| {
             band.text(match kind {
                 DirectoryKind::People => "There is no person here that ",
                 DirectoryKind::Groups => "There is no group here that ",
+                DirectoryKind::Clients => "There is no OAuth2 client here that ",
             })
             .strong("you can see")
         });
-        let view = MissingView {
-            navbar_ctx,
-            is_group: kind == DirectoryKind::Groups,
-        };
+        let view = MissingView { navbar_ctx, kind };
         (StatusCode::NOT_FOUND, Extension(Explained), view).into_response()
     }
 
@@ -162,6 +161,7 @@ pub(super) fn path_of(kind: DirectoryKind, uuid: &Uuid) -> String {
     match kind {
         DirectoryKind::People => format!("/ui/admin/person/{uuid}/view"),
         DirectoryKind::Groups => format!("/ui/admin/group/{uuid}/view"),
+        DirectoryKind::Clients => format!("/ui/admin/oauth2/{uuid}/view"),
     }
 }
 
@@ -169,7 +169,7 @@ pub(super) fn path_of(kind: DirectoryKind, uuid: &Uuid) -> String {
 #[template(path = "admin/missing.html")]
 struct MissingView {
     navbar_ctx: NavbarCtx,
-    is_group: bool,
+    kind: DirectoryKind,
 }
 
 /// What was done on the page before this one, in the query of the address.
@@ -422,10 +422,15 @@ impl Results {
         self.kind == DirectoryKind::Groups
     }
 
+    pub(super) fn is_clients(&self) -> bool {
+        self.kind == DirectoryKind::Clients
+    }
+
     pub(super) fn deleted_words(&self) -> &'static str {
         match self.kind {
             DirectoryKind::People => "The person was deleted.",
             DirectoryKind::Groups => "The group was deleted.",
+            DirectoryKind::Clients => "The OAuth2 client was deleted.",
         }
     }
 
@@ -434,8 +439,10 @@ impl Results {
         let what = match (self.kind, self.total) {
             (DirectoryKind::People, 1) => "1 person",
             (DirectoryKind::Groups, 1) => "1 group",
+            (DirectoryKind::Clients, 1) => "1 OAuth2 client",
             (DirectoryKind::People, _) => "people",
             (DirectoryKind::Groups, _) => "groups",
+            (DirectoryKind::Clients, _) => "OAuth2 clients",
         };
         match (&self.rows, self.total) {
             (Rows::TooMany, _) => format!("Too many {what} to show"),
@@ -450,6 +457,7 @@ fn path_of_list(kind: DirectoryKind) -> &'static str {
     match kind {
         DirectoryKind::People => "/ui/admin/persons",
         DirectoryKind::Groups => "/ui/admin/groups",
+        DirectoryKind::Clients => "/ui/admin/oauth2",
     }
 }
 
@@ -463,7 +471,7 @@ pub(super) struct ResultsView {
     pub(super) results: Results,
 }
 
-/// Both lists.
+/// All lists.
 #[derive(Template, WebTemplate)]
 #[template(path = "admin/directory.html")]
 pub(super) struct ListView {
@@ -536,7 +544,11 @@ mod tests {
 
     #[test]
     fn names_and_queries_are_escaped() {
-        for kind in [DirectoryKind::People, DirectoryKind::Groups] {
+        for kind in [
+            DirectoryKind::People,
+            DirectoryKind::Groups,
+            DirectoryKind::Clients,
+        ] {
             for results in [
                 Results::of(kind, EVIL.to_string(), page(vec![row(EVIL)], 2, 3)),
                 Results::of(kind, EVIL.to_string(), page(vec![], 1, 1)),

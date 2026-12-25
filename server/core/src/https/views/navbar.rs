@@ -29,6 +29,8 @@ pub(crate) enum Page {
     /// One group, by name.
     Group(String),
     OAuth2,
+    /// One OAuth2 client, by its display name.
+    Client(String),
 }
 
 /// The entries of the navigation.
@@ -55,9 +57,12 @@ impl Page {
             Page::Credentials | Page::Profile | Page::Access | Page::EnrolDevice | Page::Radius => {
                 Section::Account
             }
-            Page::People | Page::Person(_) | Page::Groups | Page::Group(_) | Page::OAuth2 => {
-                Section::Admin
-            }
+            Page::People
+            | Page::Person(_)
+            | Page::Groups
+            | Page::Group(_)
+            | Page::OAuth2
+            | Page::Client(_) => Section::Admin,
         }
     }
 
@@ -77,7 +82,7 @@ impl Page {
             Page::People => "People",
             Page::Groups => "Groups",
             Page::OAuth2 => "OAuth2",
-            Page::Person(name) | Page::Group(name) => name,
+            Page::Person(name) | Page::Group(name) | Page::Client(name) => name,
         }
     }
 
@@ -87,6 +92,7 @@ impl Page {
         match (self, list) {
             (Page::Person(_), Page::People)
             | (Page::Group(_), Page::Groups)
+            | (Page::Client(_), Page::OAuth2)
             | (Page::Request, Page::Decisions)
             | (Page::Review, Page::Reviews) => Some("true"),
             _ => (self == list).then_some("page"),
@@ -98,6 +104,7 @@ impl Page {
         match self {
             Page::Person(name) => band.person(name),
             Page::Group(name) => band.group(name),
+            Page::Client(name) => band.app(name, None),
             Page::Credentials => band.text("Your ").strong("credentials"),
             Page::Profile => band.text("Your ").strong("profile"),
             Page::Access => band.text("Your ").strong("access"),
@@ -398,6 +405,11 @@ mod tests {
                 Page::OAuth2,
                 ("true", "/ui/admin/persons"),
                 Some(("page", "/ui/admin/oauth2")),
+            ),
+            (
+                Page::Client("Wiki".to_string()),
+                ("true", "/ui/admin/persons"),
+                Some(("true", "/ui/admin/oauth2")),
             ),
         ] {
             let html = page(at.clone(), ALL, 1);

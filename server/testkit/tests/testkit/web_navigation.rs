@@ -397,6 +397,12 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
         .idm_oauth2_rs_basic_create("nav_client", "Nav Client", "https://nav.example.com")
         .await
         .expect("Failed to create the client");
+    let client = uuid_of(
+        rsclient
+            .idm_oauth2_rs_get("nav_client")
+            .await
+            .expect("Failed to get the client"),
+    );
 
     // Unlocked, so only the rights are missing.
     let plain = &sessions[PLAIN];
@@ -405,6 +411,7 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
         format!("/ui/admin/group/{group}/view"),
         format!("/ui/admin/group/{secret}/view"),
         format!("/ui/admin/group/{secret}/edit"),
+        format!("/ui/admin/oauth2/{client}/view"),
     ];
     for path in &missing {
         let (status, html) = answer(plain, path).await;
@@ -420,6 +427,7 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
         "/ui/admin/groups",
         "/ui/admin/groups?q=nav_secre",
         "/ui/admin/oauth2",
+        "/ui/admin/oauth2?q=nav_clien",
         "/ui/admin/person/new",
         "/ui/admin/group/new",
     ] {
@@ -512,6 +520,11 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
             );
         }
     }
+    assert!(rsclient
+        .idm_oauth2_rs_get("nav_client")
+        .await
+        .expect("client")
+        .is_some());
     for made in [
         rsclient
             .idm_person_account_get("nav_made")
