@@ -45,9 +45,9 @@ use crate::{
     server::access::AccessEffectivePermission,
     value::{
         ApiToken, CredentialType, IndexType, IntentTokenState, OAuth2Session, PartialValue,
-        Session, SyntaxType, TimeBoundedMember, Value,
+        Session, SessionState, SyntaxType, TimeBoundedMember, Value,
     },
-    valueset::{self, ScimResolveStatus, ValueSet, ValueSetSpn},
+    valueset::{self, ScimResolveStatus, ValueSet, ValueSetApiTokenSet, ValueSetSpn},
 };
 use compact_jwt::JwsEs256Signer;
 use crypto_glue::s256::Sha256Output;
@@ -751,6 +751,106 @@ fn merge_newer_valueset(
     }
 }
 
+/// Kubidm: this server learns from another one that the secret of an OAuth2 client was changed. The
+/// sessions that the client itself started with the old secret end, also those that the other server
+/// did not know when it changed the secret. The sessions of people are on their accounts.
+///
+/// Every session that is already here was started with an old secret: one that was started with the
+/// new secret can only arrive together with it. So each server ends what it had when it learns of the
+/// change, and that replicates as any revocation.
+///
+/// `merged` is the result of the merge so far. Returns true if a session was ended. Then the
+/// attribute needs a new change id, because no other replica has this result.
+fn end_sessions_of_old_client_secret(
+    client_uuid: Uuid,
+    before: &Eattrs,
+    merged: &mut Eattrs,
+    txn_cid: &Cid,
+) -> bool {
+    let secret = Attribute::OAuth2RsBasicSecret;
+    if before.get(&secret) == merged.get(&secret) {
+        return false;
+    }
+
+    let old_sessions = before
+        .get(&Attribute::OAuth2Session)
+        .and_then(|vs| vs.as_oauth2session_map())
+        .into_iter()
+        .flatten()
+        .filter(|(_, session)| session.rs_uuid == client_uuid)
+        .map(|(session_id, _)| *session_id);
+    let Some(sessions) = merged.get_mut(&Attribute::OAuth2Session) else {
+        return false;
+    };
+
+    let mut ended = false;
+    for session_id in old_sessions {
+        let live = sessions
+            .as_oauth2session_map()
+            .and_then(|sessions| sessions.get(&session_id))
+            .is_some_and(|session| !matches!(session.state, SessionState::RevokedAt(_)));
+        if live {
+            info!(%client_uuid, %session_id, "The client secret changed on another server, ending a session of the client");
+            // The result of remove only says whether the value set is empty now.
+            let _ = sessions.remove(&PartialValue::Refer(session_id), txn_cid);
+            ended = true;
+        }
+    }
+    ended
+}
+
+/// Kubidm: the API tokens of the newer side that are kept, when an attribute with API tokens changed on
+/// two replicas. `None` if that is all of them, or if the attribute has no API tokens.
+///
+/// A token that only the newer side has, and that was issued before the last change of the older
+/// side, is not kept: the older side deleted it, or did not know it yet. These can't be told apart, and
+/// only one of them is safe to keep. The older side can't have seen a token that was issued after
+/// its last change, so that one is new.
+///
+/// Tokens that only the older side has are not kept either, because the newer side may have deleted them.
+///
+/// This only ever removes tokens, so the replicas stop exchanging changes when none is left to
+/// remove. It compares times of different servers, so it needs clocks that agree: a token that was
+/// deleted sooner after it was issued than the clocks differ can be kept.
+fn merge_newer_api_tokens(
+    entry_uuid: Uuid,
+    newer: Option<&ValueSet>,
+    older: Option<&ValueSet>,
+    older_cid: &Cid,
+) -> Option<ValueSet> {
+    let tokens_of = |vs: Option<&ValueSet>| {
+        vs.filter(|vs| vs.syntax() == SyntaxType::ApiToken)
+            .and_then(|vs| vs.as_apitoken_map())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let mut kept = tokens_of(newer);
+    let older = tokens_of(older);
+
+    for (token_id, token) in &older {
+        if !kept.contains_key(token_id) {
+            info!(%entry_uuid, %token_id, label = %token.label, "Removing an API token, because a later change on another server does not have it");
+        }
+    }
+
+    let changed_at = OffsetDateTime::UNIX_EPOCH + older_cid.ts;
+    let before = kept.len();
+    kept.retain(|token_id, token| {
+        let keep = older.contains_key(token_id) || token.issued_at >= changed_at;
+        if !keep {
+            // The book tells administrators to look for this text.
+            warn!(%entry_uuid, %token_id, label = %token.label, "Removing an API token, because the API tokens of this account changed on two servers at the same time. If it is still needed, create a new one");
+        }
+        keep
+    });
+
+    if kept.len() == before {
+        None
+    } else {
+        ValueSetApiTokenSet::from_iter(kept).map(|vs| vs as ValueSet)
+    }
+}
+
 impl Entry<EntryIncremental, EntryNew> {
     fn stub_ecstate(&self) -> EntryChangeState {
         self.valid.ecstate.stub()
@@ -995,6 +1095,28 @@ impl Entry<EntryIncremental, EntryNew> {
                             // if they exist.
                             let take_left = cid_left > cid_right;
 
+                            // Kubidm: API tokens keep no state when they are deleted, so an absent
+                            // token has to be told apart from a new one here. This includes that
+                            // the older side has no token left.
+                            let (newer, older, older_cid) = if take_left {
+                                (&self.attrs, &db_ent.attrs, cid_right)
+                            } else {
+                                (&db_ent.attrs, &self.attrs, cid_left)
+                            };
+                            if let Some(kept) = merge_newer_api_tokens(
+                                self.valid.uuid,
+                                newer.get(attr_name),
+                                older.get(attr_name),
+                                older_cid,
+                            ) {
+                                // No other replica has this result, as in merge_newer_valueset.
+                                changes.insert(attr_name.clone(), *txn_cid);
+                                if !kept.is_empty() {
+                                    eattrs.insert(attr_name.clone(), kept);
+                                }
+                                continue;
+                            }
+
                             match (self.attrs.get(attr_name), db_ent.attrs.get(attr_name)) {
                                 (Some(vs_left), Some(vs_right)) => {
                                     let (cid, vs) = if take_left {
@@ -1055,6 +1177,15 @@ impl Entry<EntryIncremental, EntryNew> {
                             debug_assert!(false);
                         }
                     }
+                }
+
+                if end_sessions_of_old_client_secret(
+                    self.valid.uuid,
+                    &db_ent.attrs,
+                    &mut eattrs,
+                    txn_cid,
+                ) {
+                    changes.insert(Attribute::OAuth2Session, *txn_cid);
                 }
 
                 let mut ecstate = EntryChangeState::build(State::Live {

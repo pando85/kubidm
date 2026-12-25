@@ -1,12 +1,6 @@
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_with::{formats::CommaSeparator, serde_as, DefaultOnNull, StringWithSeparator};
-use std::{
-    fmt,
-    fs::File,
-    io::{BufRead, Read},
-    path::Path,
-    str::FromStr,
-};
+use std::{fmt, fs::File, io::Read, path::Path, str::FromStr};
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone)]
 pub struct EtcDb {
@@ -21,24 +15,24 @@ pub struct EtcUser {
     pub password: String,
     pub uid: u32,
     pub gid: u32,
+    // libc accepts an account without the last fields, so it must not be missed here.
+    #[serde(default)]
     pub gecos: String,
+    #[serde(default)]
     pub homedir: String,
+    #[serde(default)]
     pub shell: String,
 }
 
 pub fn parse_etc_passwd(bytes: &[u8]) -> Result<Vec<EtcUser>, UnixIntegrationError> {
-    use csv::ReaderBuilder;
+    let users = parse_etc_lines(bytes, "passwd");
 
-    let filecontents = strip_comments(bytes);
-
-    let mut rdr = ReaderBuilder::new()
-        .has_headers(false)
-        .delimiter(b':')
-        .from_reader(filecontents.as_bytes());
-
-    rdr.deserialize()
-        .map(|result| result.map_err(|_e| UnixIntegrationError))
-        .collect::<Result<Vec<EtcUser>, UnixIntegrationError>>()
+    // Every system has local accounts. Without any, this is not the file we expect.
+    if users.is_empty() {
+        Err(UnixIntegrationError)
+    } else {
+        Ok(users)
+    }
 }
 
 pub fn read_etc_passwd_file<P: AsRef<Path>>(path: P) -> Result<Vec<EtcUser>, UnixIntegrationError> {
@@ -181,22 +175,7 @@ pub struct EtcShadow {
 
 #[cfg(any(all(target_family = "unix", not(target_os = "freebsd")), test))]
 fn parse_linux_etc_shadow(bytes: &[u8]) -> Result<Vec<EtcShadow>, UnixIntegrationError> {
-    use csv::ReaderBuilder;
-
-    let filecontents = strip_comments(bytes);
-
-    let mut rdr = ReaderBuilder::new()
-        .has_headers(false)
-        .delimiter(b':')
-        .from_reader(filecontents.as_bytes());
-    rdr.deserialize()
-        .map(|result| {
-            result.map_err(|err| {
-                eprintln!("{err:?}");
-                UnixIntegrationError
-            })
-        })
-        .collect::<Result<Vec<EtcShadow>, UnixIntegrationError>>()
+    Ok(parse_etc_lines(bytes, "shadow"))
 }
 
 pub fn parse_etc_shadow(bytes: &[u8]) -> Result<Vec<EtcShadow>, UnixIntegrationError> {
@@ -273,25 +252,10 @@ impl From<EtcMasterPasswd> for EtcShadow {
 
 #[cfg(any(all(target_family = "unix", target_os = "freebsd"), test))]
 fn parse_etc_master_passwd(bytes: &[u8]) -> Result<Vec<EtcShadow>, UnixIntegrationError> {
-    use csv::ReaderBuilder;
-
-    let filecontents = strip_comments(bytes);
-
-    let mut rdr = ReaderBuilder::new()
-        .has_headers(false)
-        .delimiter(b':')
-        .from_reader(filecontents.as_bytes());
-    let records = rdr
-        .deserialize()
-        .map(|result| {
-            result.map_err(|err| {
-                eprintln!("{err:?}");
-                UnixIntegrationError
-            })
-        })
-        .collect::<Result<Vec<EtcMasterPasswd>, UnixIntegrationError>>()?;
-
-    Ok(records.into_iter().map(EtcShadow::from).collect())
+    Ok(parse_etc_lines::<EtcMasterPasswd>(bytes, "master.passwd")
+        .into_iter()
+        .map(EtcShadow::from)
+        .collect())
 }
 
 #[serde_as]
@@ -308,17 +272,7 @@ pub struct EtcGroup {
 pub struct UnixIntegrationError;
 
 pub fn parse_etc_group(bytes: &[u8]) -> Result<Vec<EtcGroup>, UnixIntegrationError> {
-    use csv::ReaderBuilder;
-
-    let filecontents = strip_comments(bytes);
-
-    let mut rdr = ReaderBuilder::new()
-        .has_headers(false)
-        .delimiter(b':')
-        .from_reader(filecontents.as_bytes());
-    rdr.deserialize()
-        .map(|result| result.map_err(|_e| UnixIntegrationError))
-        .collect::<Result<Vec<EtcGroup>, UnixIntegrationError>>()
+    Ok(parse_etc_lines(bytes, "group"))
 }
 
 pub fn read_etc_group_file<P: AsRef<Path>>(path: P) -> Result<Vec<EtcGroup>, UnixIntegrationError> {
@@ -331,20 +285,35 @@ pub fn read_etc_group_file<P: AsRef<Path>>(path: P) -> Result<Vec<EtcGroup>, Uni
     parse_etc_group(contents.as_slice()).map_err(|_| UnixIntegrationError)
 }
 
-fn strip_comments(bytes: &[u8]) -> String {
-    bytes
+/// Parse a colon separated file such as `/etc/passwd`, one line at a time.
+///
+/// A line that can not be read is skipped. It must never hide the other lines: the resolver keeps
+/// Kubidm accounts apart from the local accounts that it finds here. For the same reason bytes that
+/// are not UTF-8 are replaced, quotes have no meaning, and spaces around a field are ignored: libc
+/// accepts them in front of a number.
+fn parse_etc_lines<T: DeserializeOwned>(bytes: &[u8], file: &str) -> Vec<T> {
+    String::from_utf8_lossy(bytes)
         .lines()
-        .filter_map(|line| {
-            let line = line.ok()?;
+        .enumerate()
+        .filter_map(|(index, line)| {
             let trimmed = line.trim();
-            if !trimmed.is_empty() && !trimmed.starts_with('#') {
-                Some(line)
-            } else {
-                None
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                return None;
             }
+
+            if trimmed.starts_with(['+', '-']) {
+                // An entry for the `compat` module of nsswitch, not a local one.
+                debug!(file, line = index + 1, "skipping a compat (NIS) entry");
+                return None;
+            }
+
+            // Do not log the content or the error, this could be a line with a password hash.
+            csv::StringRecord::from(line.split(':').map(str::trim).collect::<Vec<_>>())
+                .deserialize(None)
+                .inspect_err(|_| warn!(file, line = index + 1, "skipping an unreadable line"))
+                .ok()
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
 #[cfg(test)]
@@ -399,6 +368,52 @@ nobody:x:65534:65534:nobody:/var/lib/nobody:/bin/bash
                 shell: "/bin/bash".to_string(),
             }
         );
+    }
+
+    #[test]
+    fn test_parse_passwd_keeps_the_other_accounts() {
+        // A line that can't be read, or that means something to a naive parser, must not hide a
+        // local account.
+        let mut passwd = b"+@admins::::::\n-mallory::::::\n# comment\n\n".to_vec();
+        passwd.extend(EXAMPLE_PASSWD.as_bytes());
+        passwd.extend(b"broken\nbroken:x:NaN:1:::\n");
+        passwd.extend(b"quote:x:1500:1500:\"Q:/home/quote:/bin/sh\n");
+        passwd.extend(b"latin:x:1501:1501:Andr\xe9:/home/latin:/bin/sh\n");
+        passwd.extend(b"short:x:1502:1502\nspace:x: 1503:\t1503:::\n+::::::\n");
+
+        let users = parse_etc_passwd(&passwd).expect("Failed to parse passwd data");
+        let found: Vec<_> = users.iter().map(|u| (u.name.as_str(), u.uid)).collect();
+        assert_eq!(
+            found,
+            [
+                ("root", 0),
+                ("systemd-timesync", 498),
+                ("nobody", 65534),
+                ("quote", 1500),
+                ("latin", 1501),
+                ("short", 1502),
+                ("space", 1503),
+            ]
+        );
+
+        assert!(parse_etc_passwd(b"").is_err());
+        assert!(parse_etc_passwd(b"+::::::\n").is_err());
+    }
+
+    #[test]
+    fn test_parse_shadow_and_group_skip_compat_entries() {
+        let shadow = format!("{EXAMPLE_SHADOW}+::::::::\n");
+        assert_eq!(
+            parse_linux_etc_shadow(shadow.as_bytes())
+                .expect("Failed to parse shadow data")
+                .len(),
+            4
+        );
+
+        let groups =
+            parse_etc_group(b"root:x:0:\nwheel:x:10:a,b\n+:::\n").expect("Failed to parse groups");
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[1].members, ["a", "b"]);
     }
 
     // IMPORTANT this is the password "a". Very secure, totes secret.

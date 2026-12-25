@@ -38,8 +38,8 @@ trap cleanup EXIT
 trap 'echo "Compatibility test failed at line $LINENO" >&2; if [ -f "$work/server.log" ]; then tail -n 80 "$work/server.log" >&2; fi' ERR
 umask 077
 
-# A pre-release repeats the domain migration at every start and marks the database, a
-# stable release does neither, so the two take different paths through a migration.
+# A pre-release repeats the domain migration at every start, a stable release does not, so
+# the two take different paths through a migration.
 fork_version="$("$fork_daemon" version | awk '$1 == "kubidmd" { print $2 }')"
 test -n "$fork_version"
 fork_build=stable
@@ -58,6 +58,7 @@ config() {
     cat > "$work/server.toml" <<EOF
 version = "2"
 bindaddress = "127.0.0.1:8443"
+ldapbindaddress = "127.0.0.1:3636"
 db_fs_type = "zfs"
 db_path = "$work/$db_variant/idm.db"
 tls_chain = "$work/chain.pem"
@@ -199,16 +200,20 @@ domain_uuid="$(grep -oP 'pub const UUID_DOMAIN_INFO: Uuid = uuid!\("\K[0-9a-f-]+
 
 echo "Creating original upstream fixture ($source_kind)"
 start "$upstream_daemon"
-password="$("$upstream_daemon" scripting recover-account idm_admin 2>&1 |
-    jq -Rr 'fromjson? | .output // empty')"
+recover_account() {
+    "$upstream_daemon" scripting recover-account "$1" 2>&1 | jq -Rr 'fromjson? | .output // empty'
+}
+password="$(recover_account idm_admin)"
 test -n "$password"
+admin_password="$(recover_account admin)"
+test -n "$admin_password"
 fresh_login "$upstream_cli"
 "$upstream_cli" person create compat-person "Compatibility Fixture" -D idm_admin@localhost
 "$upstream_cli" group create compat-group -D idm_admin@localhost
 "$upstream_cli" group add-members compat-group compat-person -D idm_admin@localhost
 "$upstream_cli" system oauth2 create compat-oauth "Compatibility OAuth" "https://localhost:10443" -D idm_admin@localhost
 "$upstream_cli" system oauth2 update-scope-map compat-oauth compat-group openid -D idm_admin@localhost
-export COMPAT_CA="$ca" COMPAT_PASSWORD="$password"
+export COMPAT_CA="$ca" COMPAT_PASSWORD="$password" COMPAT_ADMIN_PASSWORD="$admin_password"
 coproc CREDENTIALS { KUBIDM_DEV_YOLO=1 "$credential_probe"; }
 probe_pid="$CREDENTIALS_PID"
 exec {probe_in}>&"${CREDENTIALS[1]}"
@@ -222,7 +227,7 @@ probe_command() {
 }
 read -r -t 90 -u "$probe_out" reply
 test "$reply" = ok
-unset COMPAT_PASSWORD
+unset COMPAT_PASSWORD COMPAT_ADMIN_PASSWORD
 snapshot "$upstream_cli" "$work/expected"
 stop
 "$upstream_daemon" database backup "$work/upstream.json" --compression nocompression
