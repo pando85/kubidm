@@ -11,12 +11,12 @@ We provide docker images for the server components. They can be found at:
 You can fetch these by running the commands:
 
 ```bash
-docker pull ghcr.io/pando85/kubidmd:1.13.0-rc.3
-docker pull ghcr.io/pando85/radius:1.13.0-rc.3
-docker pull ghcr.io/pando85/kubidm-tools:1.13.0-rc.3
+docker pull ghcr.io/pando85/kubidmd:1.13.0-rc.4
+docker pull ghcr.io/pando85/radius:1.13.0-rc.4
+docker pull ghcr.io/pando85/kubidm-tools:1.13.0-rc.4
 ```
 
-The current release is the release candidate `1.13.0-rc.3`. Pre-releases are tagged only with their full version; the
+The current release is the release candidate `1.13.0-rc.4`. Pre-releases are tagged only with their full version; the
 `1.13` and `latest` tags are published with stable 1.13.0.
 
 The images are multi-arch: each tag is published for `linux/amd64` and `linux/arm64`, and docker pulls the one that
@@ -25,9 +25,9 @@ matches your host.
 > [!NOTE]
 >
 > Our preferred deployment method is in containers, and this documentation assumes you're running in docker. Kubidm will
-> alternately run as a daemon/service, and [community-supported builds](packaging/packaging.md#community-packages) are
-> available for multiple platforms if you prefer this option. You may need to adjust the example commands throughout
-> this document to suit your desired server type if you choose not to use containers.
+> alternately run as a daemon/service, and [each release](https://github.com/pando85/kubidm/releases) has the server for
+> Linux if you prefer this option. You may need to adjust the example commands throughout this document to suit your
+> desired server type if you choose not to use containers.
 
 ## Development Version
 

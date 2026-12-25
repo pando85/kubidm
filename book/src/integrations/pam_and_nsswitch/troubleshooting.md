@@ -94,6 +94,9 @@ You should have:
 /usr/lib64/security/pam_kubidm.so
 ```
 
+The Debian packages put them in `/usr/lib/<architecture>-linux-gnu/`, for example
+`/usr/lib/x86_64-linux-gnu/libnss_kubidm.so.2` and `/usr/lib/x86_64-linux-gnu/security/pam_kubidm.so`.
+
 The exact path _may_ change depending on your distribution, `pam_unixd.so` should be co-located with pam_kubidm.so. Look
 for it with the find command:
 

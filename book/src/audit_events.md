@@ -109,7 +109,7 @@ To keep audit events apart from the server log, send them to their own sink and 
 log = false
 
 [audit.json]
-# The data directory of a container. With packages use /var/lib/private/kubidmd/audit.jsonl.
+# The data directory of a container. With the Debian package use /var/lib/private/kubidmd/audit.jsonl.
 path = "/data/audit.jsonl"
 max_file_size_bytes = 104857600
 max_files = 5

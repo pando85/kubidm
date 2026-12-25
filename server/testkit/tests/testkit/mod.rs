@@ -1,4 +1,5 @@
 mod access_review_test;
+mod access_rule_test;
 mod apidocs;
 mod approval_test;
 mod audit_events_test;
@@ -28,6 +29,7 @@ mod oauth2_federation_test;
 mod oauth2_test;
 mod person;
 mod pitr_test;
+mod protecting_groups_test;
 mod proto_v1_test;
 mod replication_health_test;
 mod restore_replace_test;

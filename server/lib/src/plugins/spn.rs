@@ -76,6 +76,7 @@ impl Plugin for Spn {
         pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         _conflict_uuids: &BTreeSet<Uuid>,
+        _uuid_conflicts: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
         Self::post_modify_inner(qs, pre_cand, cand)
     }

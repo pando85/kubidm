@@ -19,8 +19,8 @@ maintenance.
 
 ```bash
 curl -sk https://idm1.example.com:8443/maintenance        # state and capabilities, no operation ID
-kubidmd maintenance status -c /etc/kubidm/server.toml     # state, active operation ID and last error
-kubidmd maintenance -o json status -c /etc/kubidm/server.toml
+kubidmd maintenance status -c /etc/kubidmd/server.toml     # state, active operation ID and last error
+kubidmd maintenance -o json status -c /etc/kubidmd/server.toml
 ```
 
 The `kubidmd maintenance` commands talk to the admin socket (`adminbindpath` of the configuration): run them on the
@@ -43,32 +43,32 @@ Planned maintenance of node B with replication peer A. Every step of one operati
 
    ```bash
    OP=$(uuidgen)
-   kubidmd maintenance -o json drain --operation-id "$OP" -c /etc/kubidm/server.toml > drain.json
+   kubidmd maintenance -o json drain --operation-id "$OP" -c /etc/kubidmd/server.toml > drain.json
    ```
 
 2. On A, wait until A has everything B had (skip without replication). `timed_out` is retryable: run it again.
 
    ```bash
    kubidmd maintenance sync-until --operation-id "$OP" --fence "$(jq -c .output.fence drain.json)" \
-       -c /etc/kubidm/server.toml
+       -c /etc/kubidmd/server.toml
    ```
 
 3. On B, run the operation, `reindex` or `verify`:
 
    ```bash
-   kubidmd maintenance run --operation-id "$OP" verify -c /etc/kubidm/server.toml
+   kubidmd maintenance run --operation-id "$OP" verify -c /etc/kubidmd/server.toml
    ```
 
 4. With replication, capture a fence on A (`kubidmd maintenance -o json fence`) and run `sync-until` with it on B.
 5. On B, serve again:
 
    ```bash
-   kubidmd maintenance resume --operation-id "$OP" -c /etc/kubidm/server.toml
+   kubidmd maintenance resume --operation-id "$OP" -c /etc/kubidmd/server.toml
    ```
 
 A node **stuck** in maintenance (the orchestrator died, the state is `failed`):
 
-1. Read the active operation ID and the last error: `kubidmd maintenance status -c /etc/kubidm/server.toml`.
+1. Read the active operation ID and the last error: `kubidmd maintenance status -c /etc/kubidmd/server.toml`.
 2. On `busy`, wait and repeat the same command with the same operation ID: `busy` never changes any state.
 3. If the last error is a failed `verify`, `/readyz` also reports `database_health` `unhealthy`: fix the data first
    (reindex, [refresh](replication.md) or restore). `resume` clears the failed verification, so only resume a node that

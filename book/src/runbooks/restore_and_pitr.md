@@ -18,8 +18,8 @@ database file with the backup directory and the WAL directory still in place. Fo
 2. See what can be reached. Both commands may run next to the server:
 
    ```bash
-   kubidmd database list-backups -c /etc/kubidm/server.toml
-   kubidmd database pitr-list -c /etc/kubidm/server.toml
+   kubidmd database list-backups -c /etc/kubidmd/server.toml
+   kubidmd database pitr-list -c /etc/kubidmd/server.toml
    ```
 
    `pitr-list` prints the server uuid, the base backups with their watermarks, the WAL segments, the gaps, the abandoned
@@ -30,7 +30,7 @@ database file with the backup directory and the WAL directory still in place. Fo
    nothing:
 
    ```bash
-   kubidmd database recover -c /etc/kubidm/server.toml --target-time 2026-01-15T10:30:00Z --dry-run
+   kubidmd database recover -c /etc/kubidmd/server.toml --target-time 2026-01-15T10:30:00Z --dry-run
    ```
 
    ```text
@@ -74,13 +74,13 @@ database file with the backup directory and the WAL directory still in place. Fo
 
    ```bash
    # Point-in-time recovery (WAL archiving enabled)
-   kubidmd database recover -c /etc/kubidm/server.toml --target-time 2026-01-15T10:30:00Z
-   kubidmd database recover -c /etc/kubidm/server.toml --target-cid <nanoseconds>-<server uuid>
-   kubidmd database recover -c /etc/kubidm/server.toml --latest
+   kubidmd database recover -c /etc/kubidmd/server.toml --target-time 2026-01-15T10:30:00Z
+   kubidmd database recover -c /etc/kubidmd/server.toml --target-cid <nanoseconds>-<server uuid>
+   kubidmd database recover -c /etc/kubidmd/server.toml --latest
 
    # One backup (no WAL archiving, or deliberately this state)
-   kubidmd database verify-backup -c /etc/kubidm/server.toml /var/lib/private/kubidmd/backups/<name>
-   kubidmd database restore -c /etc/kubidm/server.toml /var/lib/private/kubidmd/backups/<name>
+   kubidmd database verify-backup -c /etc/kubidmd/server.toml /var/lib/private/kubidmd/backups/<name>
+   kubidmd database restore -c /etc/kubidmd/server.toml /var/lib/private/kubidmd/backups/<name>
    ```
 
    When the database file is missing, the log shows `SQLite Error ... no such table: id2entry` once while the new
@@ -120,7 +120,7 @@ database file with the backup directory and the WAL directory still in place. Fo
    `WAL ARCHIVE HOLE`):
 
    ```bash
-   kubidmd database backup -c /etc/kubidm/server.toml \
+   kubidmd database backup -c /etc/kubidmd/server.toml \
        "/var/lib/private/kubidmd/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz.enc"
    ```
 

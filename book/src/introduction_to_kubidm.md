@@ -69,4 +69,5 @@ See the [Operational Model](operational_model.md) for how this boundary applies 
 
 ## For Developers
 
-Looking for the `rustdoc` documentation for the libraries themselves? [Click here!](https://kubidm.com/documentation/)
+Looking for the `rustdoc` documentation for the libraries themselves?
+[Click here!](https://pando85.github.io/kubidm/master/rustdoc/kubidm_client/)

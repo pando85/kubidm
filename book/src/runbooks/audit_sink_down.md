@@ -14,7 +14,7 @@ Audit delivery never blocks or fails a request: a sink that is down loses events
 ## Check
 
 ```bash
-curl -sk -H "Authorization: Bearer $(cat /etc/kubidm/metrics-token)" https://idm.example.com:8443/metrics \
+curl -sk -H "Authorization: Bearer $(cat /etc/kubidmd/metrics-token)" https://idm.example.com:8443/metrics \
     | grep '^kubidm_audit_events_'
 ```
 

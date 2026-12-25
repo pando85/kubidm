@@ -5,7 +5,7 @@ use url::Url;
 
 pub static URL_SERVICE_DOCUMENTATION: LazyLock<Url> = LazyLock::new(|| {
     #[allow(clippy::expect_used)]
-    Url::parse("https://kubidm.github.io/kubidm/master/integrations/oauth2.html")
+    Url::parse("https://pando85.github.io/kubidm/master/integrations/oauth2.html")
         .expect("Failed to parse oauth2 service documentation url")
 });
 pub static PV_FALSE: PartialValue = PartialValue::new_bool(false);

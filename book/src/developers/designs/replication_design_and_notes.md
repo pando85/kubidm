@@ -219,6 +219,11 @@ References are classified into categories that determine how they are handled du
 - Derived references are skipped during validation since they are rebuilt by subsequent plugin passes.
 - Conflict entries (entries that could not be merged) have their references cleaned up to prevent group membership from
   leaking to unintended recipients.
+  - **Unique value conflicts** (the same name or gid number on two entries): the last value of a required reference
+    stays. The entry keeps its UUID, so the reference can't resolve to another entry, and it grants nothing while the
+    entry is in the recycle bin. Without this, the holder is not valid and replication fails on every pull.
+  - **UUID conflicts** (two entries created with the same UUID): the reference is always removed, because it would
+    resolve to the entry that won. If it was the last value of a required reference, replication fails.
 - Entries that transition from live to recycled/tombstoned state have their references cleaned up.
 
 **Full replication refresh**:
@@ -231,12 +236,48 @@ References are classified into categories that determine how they are handled du
     identity-critical references (e.g., access control target groups).
 - Derived references are skipped during validation since they are rebuilt by subsequent plugin passes.
 
+### Memberships After a Pull
+
+`memberof`, `directmemberof` and `dynmember` are not replicated. An entry that arrives is stored without them, and the
+`memberof` plugin computes them again. It starts with the entries that arrived, and goes on to the members of a group
+only if the `memberof` of the group changed. Four cases need more than the stored entries show, see `post_modify_inner`
+in `plugins/memberof.rs`:
+
+- A group that arrives has lost its `memberof` already. If it is now in no other group, the result is empty too, which
+  looks like no change. So the plugin compares with the entry as it was before the pull. Without this, its members keep
+  what the former parents grant.
+- A group that `attrunique` or `refint` moves to the recycle bin because of a conflict still looks live in the list of
+  changed entries, or is not in that list. So the plugin always computes the members of all groups in a conflict.
+- If two servers created a group with the same UUID, `refint` takes that UUID out of the `memberof` of all entries, also
+  of the members of the group that stays. The same rule gives it back to them.
+- Any other entry in a conflict also still looks live, so the dynamic groups would list it again after `refint` took it
+  out, and keep it when it is revived without matching the rule. So the plugin gives them the stored entry instead.
+
+Groups that are members of each other are a fifth case, which needs no replication. The `memberof` of a group is what
+the groups above it have, plus those groups. In a loop, each group finds its own old value in the others, so a parent
+that one of them lost stays in all. A group in a loop finds itself above. For such a group the plugin ignores what is
+stored, and follows the members of the groups upwards. All other groups are computed as before.
+
+Upstream has the same code and handles none of the five. The tests in `repl/tests/stale_memberof.rs` compare the stored
+memberships with a full computation, also after random changes on three servers.
+
+An upstream database can already have such memberships, and nothing would correct them. So the first start of Kubidm on
+it looks at all entries once (`correct_memberships`), and computes the memberships of the wrong ones again. Then it
+applies the rules of all dynamic groups again, and takes entries that are not live out of them. The log has a line for
+each entry whose `memberof` is not what it was before the start, without a limit, because nothing else says who gained
+or lost access. It runs if the domain level is raised, or if the database has no Kubidm extension level yet, which
+covers Kanidm 1.12 and 1.13. It needs no marker of its own.
+
 ### Database Verification
 
 The `verify` operation checks database consistency and reports refint violations. It skips derived references
 (`MemberOf` always; `DynMember` only for `DynGroup` entries) since these are expected to be temporarily inconsistent and
 are rebuilt by plugin passes. Only authoritative references with missing targets are reported as `RefintNotUpheld`
 errors.
+
+For memberships, `verify` compares `directmemberof` with the members of the groups, and `memberof` with what the
+`directmemberof` of the entry and of the groups above leads to. Upstream only does the first, so it does not report a
+membership that stayed as described above. Neither compares the members of a dynamic group with its rule.
 
 Verification errors include structured diagnostics: the internal entry ID, the entry's UUID, the entry's name (if
 available), the attribute containing the dangling reference, and the missing target UUID. This enables operators to
@@ -441,6 +482,95 @@ When you add an attribute type with a merge strategy:
 When an upstream sync touches `merge_state`, `remove_avas`, `consumer_incremental_apply_entries` or `trim` of the
 session valueset, keep the behaviour described here, also if git reports no conflict. Run
 `cargo test -p kubidmd_lib test_repl_` before you merge the sync.
+
+### Migrations and Change Identifiers
+
+> **Invariants:** a migration only gives a new change ID to an attribute whose value it really changes. In a migration
+> that every server runs on its own, the members and classes of a group keep their change ID also if they change.
+
+A migration writes the shipped definition of the built-in entries again. That happens on every server: when the domain
+level is raised, with `kubidmd domain remigrate`, and at every start of a pre-release.
+
+#### What broke
+
+`Modify::Present` and `Modify::Purged` record a change even if the value stays the same. So a migration made the whole
+member list of a built-in group, and nearly every other shipped attribute, the newest one. A start of a pre-release did
+that to 102 of the 110 entries of a new server. Example: B is stopped for an upgrade, and in the meantime a member is
+removed from `idm_admins` on A. B starts, runs the migration on its old list, and that list gets a later change ID than
+the removal. When the servers replicate, the list of B wins, and the removed member is back on both.
+
+Lost in this way were added and removed members, changes of the password badlist, and the class `time_bounded_grant` of
+a built-in group that got a limit for temporary access. That group lost the class but kept `max_grant_duration`, so it
+failed the schema check and was recycled as a conflict on all servers. Reviving it fails the same check. The access
+rules refuse other changes that the migration could undo, such as deleting a built-in group or making it a POSIX group.
+The tests do these internally, as they show the same loss of a class. Changes that the server had already pulled, and
+those made after the migration, were safe.
+
+#### The rule for migrations
+
+- `kubidm_migrate_modify` in `server/lib/src/server/migrations.rs` does the same as `internal_modify`, but before the
+  entries are stored `keep_change_ids_of_unchanged` in `server/lib/src/entry.rs` gives each attribute whose value is the
+  same as before its old change ID back. This includes what plugins wrote.
+- A modification of a migration that runs more than once has to use it. `internal_modify` is right only if its filter
+  finds nothing the second time.
+- Other modifications still record a change if the value was there already. An administrator who adds a member again
+  wants it to be there, also if it is removed elsewhere at the same time.
+
+No storage or replication format changed.
+
+#### Migrations that every server runs on its own
+
+An upgrade can ship new members of a group that exists already. From Kanidm 1.12, that is only `idm_high_privilege`.
+With a new change ID, the longer list of the server that is upgraded last would replace what was changed on the others
+after their upgrade. For example, a group that an administrator adds to `idm_high_privilege` would silently lose the
+protection of privileged groups.
+
+So the list keeps its change ID in these two cases (`upgrade_keeps` in `server/lib/src/server/migrations.rs`):
+
+| Start up                                                       | Keeps          | Why every server does it                                    |
+| -------------------------------------------------------------- | -------------- | ----------------------------------------------------------- |
+| It raises the domain level                                     | Members, class | Servers of different levels don't replicate                 |
+| The first one on an upstream database at the same domain level | Members        | All nodes are stopped, and the extension levels add members |
+
+All servers add the same members to the same list, and end with the same value under the same change ID. A change by an
+administrator has a later one, and wins with the shipped members included. The class is kept because the `memberof`
+plugin adds one to a group that had none. That would replace the class of a limit for temporary access, and the group
+would be recycled as a conflict.
+
+A value that keeps its change ID does not replicate. Two rules follow:
+
+- **Never do this in a migration that can run on one server alone**, such as `kubidmd domain remigrate`, the start of a
+  pre-release, or a new extension level on a database that has the marker of an earlier one.
+- **What the built-in groups ship with must not change once a domain level is released.** Servers that are upgraded with
+  different versions would hold different values under one change ID. `shipped_groups_guard.rs` fails if it does.
+
+If the lists of two servers do differ, `kubidm_complete_member_lists` repairs some cases at the next start. A list that
+is older than the marker of the extension level went through the upgrade and was not changed since, so it must have all
+members that Kubidm ships. This covers a server that received the marker while it still ran upstream, and so skips the
+migrations of the extension levels. It adds only the members that upstream does not ship. An administrator can have
+removed one of the others before the first start of Kubidm, and must not get that access back.
+
+It does not repair a list that was changed after the marker was made. That happens if servers that run upstream
+replicate with Kubidm, which is not supported: Kubidm pulls a change of `idm_high_privilege` from upstream, and the
+other server becomes Kubidm before it has pulled from the first one. Then the first server lacks the members that Kubidm
+ships, under the same change ID. Neither replication nor a restart repairs that, only a refresh of the server that lacks
+them.
+
+#### What it does not cover
+
+Replication keeps the newest value of an attribute as a whole:
+
+- If the members of one group are changed on two servers during an upgrade, the later change wins.
+- If the members of `idm_high_privilege` are changed on a server that still runs upstream and replicates with Kubidm,
+  the group can lose the members that Kubidm ships, on one server or on all, see above.
+- An administrator removed a member that Kubidm ships. Each migration adds it again, so at every start of a pre-release.
+- `kubidmd domain remigrate` runs the migrations of two levels. A value that differs between the two changes there and
+  back, and counts as changed. In 1.13 these are values of four access control profiles.
+
+A server without these rules still undoes changes when it starts, and what was undone before is not repaired.
+
+The tests are in `server/lib/src/repl/tests/migration_change_ids.rs`. When an upstream sync touches the migrations, keep
+the behaviour described here, also if git reports no conflict.
 
 ### An Entry Is Created Again
 

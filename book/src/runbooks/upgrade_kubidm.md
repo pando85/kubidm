@@ -11,12 +11,12 @@ Moving a Kubidm server to a newer Kubidm release, and rolling back.
 
 ```bash
 kubidmd version
-kubidmd domain show -c /etc/kubidm/server.toml            # note domain_uuid and domain_level
-kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be PASS
+kubidmd domain show -c /etc/kubidmd/server.toml            # note domain_uuid and domain_level
+kubidmd domain upgrade-check -c /etc/kubidmd/server.toml   # every item must be PASS
 ```
 
-- Upgrade one `MAJOR.MINOR` series at a time (1.13 to 1.14, then 1.14 to 1.15), never skipping one. Read the release
-  notes of every version you cross.
+- Upgrade to the newest release: it is the only one that gets fixes. You can skip releases, but not a `MAJOR.MINOR`
+  series (1.13 to 1.14, then 1.14 to 1.15). Read the release notes of every version you cross.
 - A `FAIL` of `upgrade-check` lists the entries to fix first. A future upgrade with an open `FAIL` will fail.
 - Downgrades are not possible: going back is restoring a backup with the old version, see [Roll back](#roll-back).
 
@@ -25,8 +25,8 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
 1. **Back up**, with the version that is running now, and keep the old binary or image:
 
    ```bash
-   kubidmd database backup -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz
-   kubidmd database verify-backup -c /etc/kubidm/server.toml -l full /var/lib/kubidm/pre-upgrade.json.gz
+   kubidmd database backup -c /etc/kubidmd/server.toml /var/lib/private/kubidmd/pre-upgrade.json.gz
+   kubidmd database verify-backup -c /etc/kubidmd/server.toml -l full /var/lib/private/kubidmd/pre-upgrade.json.gz
    ```
 
    In a container, write the backup into the data volume. The image has no `/tmp`, so give `verify-backup` a place for
@@ -44,7 +44,7 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
 3. **Stop** the server (`systemctl stop kubidmd`), install the new binary, then check the configuration with it:
 
    ```bash
-   kubidmd configtest -c /etc/kubidm/server.toml
+   kubidmd configtest -c /etc/kubidmd/server.toml
    ```
 
 4. **Start** it (`systemctl start kubidmd`). The startup migrations, including raising the domain level, run in one
@@ -65,8 +65,8 @@ kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be P
    With local base backups, write it into `online_backup.path` under an online backup name, which makes it a PITR base:
 
    ```bash
-   kubidmd database backup -c /etc/kubidm/server.toml \
-       "/var/lib/kubidm/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz"
+   kubidmd database backup -c /etc/kubidmd/server.toml \
+       "/var/lib/private/kubidmd/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz"
    ```
 
    With S3 base backups a manual backup is never a base: the first scheduled online backup after the upgrade is.
@@ -83,7 +83,7 @@ The restore runs with the version you go back **to**, so that version decides wh
 
 | You go back to                          | Steps                                                               |
 | --------------------------------------- | ------------------------------------------------------------------- |
-| 1.13.0 or later                         | [Restore over the database](#restore-over-the-database)             |
+| 1.13.0-rc.4 or later                    | [Restore over the database](#restore-over-the-database)             |
 | 1.13.0-rc.1, 1.13.0-rc.2 or 1.13.0-rc.3 | [Move the database aside by hand](#move-the-database-aside-by-hand) |
 
 The database file is `db_path` of `server.toml`, or `KUBIDM_DB_PATH`. In containers it is usually `/data/kubidm.db`, and
@@ -97,7 +97,7 @@ Stop the server, and restore the backup with the old version. No file has to be 
 # Package install
 systemctl stop kubidmd
 # Install the old package, then:
-kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz
+kubidmd database restore -c /etc/kubidmd/server.toml /var/lib/private/kubidmd/pre-upgrade.json.gz
 systemctl start kubidmd
 ```
 
@@ -211,7 +211,7 @@ If that shows the moved database, install the old package. Then:
 
 ```bash
 cd /var/lib/private/kubidmd &&
-kubidmd database restore -c /etc/kubidm/server.toml /var/lib/kubidm/pre-upgrade.json.gz &&
+kubidmd database restore -c /etc/kubidmd/server.toml /var/lib/private/kubidmd/pre-upgrade.json.gz &&
 chown --reference=upgraded/kubidm.db kubidm.db* &&   # the restore ran as root, the server does not
 systemctl start kubidmd
 ```
@@ -321,7 +321,7 @@ that it keeps its replication certificate. Start them, then refresh all but one 
 
 - `kubidmd version` prints the expected version on every node.
 - `/readyz` answers 200 with `"serving_ready":"ready"` and, with replication, `"replication_state":"healthy"`.
-- With WAL archiving, `kubidmd database pitr-list -c /etc/kubidm/server.toml` shows a base of the new version and a
+- With WAL archiving, `kubidmd database pitr-list -c /etc/kubidmd/server.toml` shows a base of the new version and a
   recoverable window that starts after the upgrade.
 
 ## See also

@@ -40,7 +40,7 @@ case "$1" in
             echo "============================="
             echo "Please ensure you modify the configuration files at /etc/kubidm/unixd and /etc/kubidm/config"
             echo "Full examples are in /usr/share/kubidm-unixd/"
-            echo "PAM has already been autoconfigured by the libpam-kubidm package. To configure nsswitch, please follow instructions in https://kubidm.github.io/kubidm/master/integrations/pam_and_nsswitch.html"
+            echo "PAM has already been autoconfigured by the libpam-kubidm package. To configure nsswitch, please follow instructions in https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html"
         fi
     ;;
 
