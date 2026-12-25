@@ -67,9 +67,13 @@ versions to keep. An example is located in
 Kubidm supports backing up to S3-compatible object storage services (AWS S3, MinIO, Ceph, GCS, Azure Blob via S3 API).
 To enable S3 backup, add the `[online_backup.s3]` section to your `server.toml`:
 
+The paths in the examples of this chapter that start with `/var/lib/private/kubidmd/` or `/etc/kubidmd/` are those of
+the Debian package. In a container use paths under `/data/`. See
+[Where the files are](server_configuration.md#where-the-files-are).
+
 ```toml
 [online_backup]
-path = "/var/lib/kubidm/backups/"
+path = "/var/lib/private/kubidmd/backups/"
 schedule = "00 22 * * *"
 versions = 7
 compression = "gzip"
@@ -342,7 +346,7 @@ Enable it in the `[online_backup.encryption]` section:
 [online_backup.encryption]
 enabled = true
 key_source = "Passphrase"
-passphrase_file = "/etc/kubidm/backup-passphrase"
+passphrase_file = "/etc/kubidmd/backup-passphrase"
 key_identifier = "prod-2026"
 ```
 
@@ -364,8 +368,8 @@ derivation and never as the cipher key itself.
   `kubidmd` process. When `passphrase_file` is set, the passphrase is read from that file instead and the environment
   variable is not consulted. Trailing whitespace and newlines are ignored in both, so moving a passphrase from one to
   the other keeps the key. One of the two must be present, or the server refuses to start.
-- `{ File = { path = "/etc/kubidm/backup.key" } }`: the content of the file is the secret, byte for byte. Generate it
-  with for example `head -c 32 /dev/urandom > /etc/kubidm/backup.key` and keep it readable only by the server user.
+- `{ File = { path = "/etc/kubidmd/backup.key" } }`: the content of the file is the secret, byte for byte. Generate it
+  with for example `head -c 32 /dev/urandom > /etc/kubidmd/backup.key` and keep it readable only by the server user.
 - `{ HttpEndpoint = { url = "https://secrets.example.com/kubidm-backup-key" } }`: the raw response body of a GET request
   to the URL is the secret, byte for byte (at most 64 KiB, within 30 seconds). The request carries no credentials, and
   the body is not parsed, so the endpoint must return the bare key and exactly the same bytes every time: a JSON
@@ -499,7 +503,7 @@ replaying the archived changes up to it.
 
 ```toml
 [online_backup]
-path = "/var/lib/kubidm/backups/"
+path = "/var/lib/private/kubidmd/backups/"
 schedule = "00 22 * * *"
 versions = 7
 
@@ -512,7 +516,7 @@ enabled = true
 # Keep archived segments at least this long. Default 7.
 # retention_days = 7
 # Where segments are written before they are uploaded. Default: "wal" next to db_path.
-# local_path = "/var/lib/kubidm/wal"
+# local_path = "/var/lib/private/kubidmd/wal"
 # How the open segment survives an unclean stop: "Commit" (default), "Interval" or "Off".
 # open_segment_journal = "Commit"
 # With "Interval": sync the journal at most this often. Default 1000, at least 1.
@@ -640,14 +644,14 @@ lock support, and some setups lock per host only), and a file system without loc
 warning. Make sure only one server runs on a WAL directory.
 
 The database has a lock of its own: the server holds an exclusive lock on the `.klock` file next to the database (for
-`db_path = "/var/lib/kubidm/kubidm.db"`, `/var/lib/kubidm/kubidm.klock`) for as long as it runs. The offline commands
-that write the database or read it while assuming nothing else does (`configtest`, `database restore`, `restore-s3`,
-`recover` without `--dry-run`, `vacuum`, `reindex`, `verify`, `domain rename` and every `db-scan` command) take the same
-lock and refuse to run, exit 1, while a server or another of them holds it. `database backup`, `recover --dry-run`,
-`pitr-list`, `list-backups`, `verify-backup`, `replicate-status`, the commands that talk to the running server over its
-admin socket (such as `recover-account`, `domain show` or `domain raise`) and the `scripting` commands do not take it
-and may run next to the server. The lock file stays on disk when the process exits; an unheld lock file is harmless and
-must not be deleted while a process may still hold it.
+`db_path = "/var/lib/private/kubidmd/kubidm.db"`, `/var/lib/private/kubidmd/kubidm.klock`) for as long as it runs. The
+offline commands that write the database or read it while assuming nothing else does (`configtest`, `database restore`,
+`restore-s3`, `recover` without `--dry-run`, `vacuum`, `reindex`, `verify`, `domain rename` and every `db-scan` command)
+take the same lock and refuse to run, exit 1, while a server or another of them holds it. `database backup`,
+`recover --dry-run`, `pitr-list`, `list-backups`, `verify-backup`, `replicate-status`, the commands that talk to the
+running server over its admin socket (such as `recover-account`, `domain show` or `domain raise`) and the `scripting`
+commands do not take it and may run next to the server. The lock file stays on disk when the process exits; an unheld
+lock file is harmless and must not be deleted while a process may still hold it.
 
 A second lock, on the `.restore-lock` file next to the database, keeps a backup and an offline restore apart.
 `database backup` and `scripting backup` share it, so they still run next to each other and to the server. `restore`,
@@ -688,8 +692,8 @@ an online backup would have, `backup-<RFC3339 UTC time>.json`, then `.gz` when c
 is a base like any other:
 
 ```bash
-kubidmd database backup -c /data/server.toml \
-    "/var/lib/kubidm/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz"
+kubidmd database backup -c /etc/kubidmd/server.toml \
+    "/var/lib/private/kubidmd/backups/backup-$(date -u +%Y-%m-%dT%H:%M:%SZ).json.gz"
 ```
 
 The command prints whether the backup became a base, and why not. Since it may run next to a running server, which owns
@@ -1026,12 +1030,12 @@ schedule, using the same cron syntax as `schedule`. It is off by default and req
 
 ```toml
 [online_backup]
-path = "/var/lib/kubidm/backups"
+path = "/var/lib/private/kubidmd/backups"
 schedule = "00 22 * * *"
 # Every Sunday at 03:30 UTC
 verify_schedule = "30 3 * * Sun"
 # Where the scratch data goes; next to the database by default.
-# verify_temp_path = "/var/lib/kubidm/verify"
+# verify_temp_path = "/var/lib/private/kubidmd/verify"
 ```
 
 A run verifies the newest backup of the local backup directory and, when `[online_backup.s3]` is configured, the newest
@@ -1059,8 +1063,8 @@ complete backup of the S3 prefix, each picked by the time in its name:
 
 The live database is never opened. Every scratch directory of a run (the copied or downloaded artifact, the scratch
 database) is named `kubidm-verify-*` and created in a directory named after the database file, `<database file>.verify`
-(for `db_path = "/var/lib/kubidm/kubidm.db"`, `/var/lib/kubidm/kubidm.db.verify`). It is next to the database by
-default, and in `verify_temp_path` when that is set. The scratch database is not encrypted, like the one of
+(for `db_path = "/var/lib/private/kubidmd/kubidm.db"`, `/var/lib/private/kubidmd/kubidm.db.verify`). It is next to the
+database by default, and in `verify_temp_path` when that is set. The scratch database is not encrypted, like the one of
 `kubidmd database verify-backup`, so the default keeps it as private as the database; a `verify_temp_path` must be too.
 The directories are removed when the run ends, and at the next start when the process was killed during a run. That
 clean-up only looks in the server's own `<database file>.verify`, so servers whose databases share a directory, or that
@@ -1118,9 +1122,9 @@ Restrict who can read it, in one or both of these ways:
 
 ```toml
 [online_backup]
-path = "/var/lib/kubidm/backups"
+path = "/var/lib/private/kubidmd/backups"
 metrics_endpoint = true
-metrics_token_file = "/etc/kubidm/metrics-token"
+metrics_token_file = "/etc/kubidmd/metrics-token"
 ```
 
 | Metric                                                      | Type    | Labels                  | Meaning                                                              |
@@ -1150,12 +1154,12 @@ metrics_token_file = "/etc/kubidm/metrics-token"
   timestamp also fires for a destination that never received a backup. The WAL archive series exist when
   `[online_backup.wal_archive]` is enabled.
 - **Restarts.** The timestamps survive a restart. They are written next to the database, to
-  `<database file>.backup-metrics.json` (for `db_path = "/var/lib/kubidm/kubidm.db"`,
-  `/var/lib/kubidm/kubidm.db.backup-metrics.json`), whenever they change, and read back when the server starts. The last
-  success of every destination is also taken, at start, from the newest complete backup it holds (by the time in its
-  name), which covers a server that has no state file yet; for S3 and the regions this is read in the background within
-  seconds of the start. The counters restart at `0`, as Prometheus expects of a restarted process: alert on them with
-  `increase()`.
+  `<database file>.backup-metrics.json` (for `db_path = "/var/lib/private/kubidmd/kubidm.db"`,
+  `/var/lib/private/kubidmd/kubidm.db.backup-metrics.json`), whenever they change, and read back when the server starts.
+  The last success of every destination is also taken, at start, from the newest complete backup it holds (by the time
+  in its name), which covers a server that has no state file yet; for S3 and the regions this is read in the background
+  within seconds of the start. The counters restart at `0`, as Prometheus expects of a restarted process: alert on them
+  with `increase()`.
 - Backups taken by `kubidmd database backup` and verifications by `kubidmd database verify-backup` run in another
   process and are not counted.
 

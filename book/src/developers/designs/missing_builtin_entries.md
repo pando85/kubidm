@@ -91,7 +91,7 @@ This is the only stage at which the entry comes back as it was. Later, it is cre
    [a restored copy of a new backup](../../database_maintenance.md#inspecting-the-database).
 
    ```bash
-   if kubidmd db-scan list-id2entry -c /etc/kubidm/server.toml > entries.txt; then
+   if kubidmd db-scan list-id2entry -c /etc/kubidmd/server.toml > entries.txt; then
        grep -e 00000000-0000-0000-0000-ffffff000025 -e "<uuid>" entries.txt
    else
        echo "The scan failed, this says nothing about the entry. See entries.txt"

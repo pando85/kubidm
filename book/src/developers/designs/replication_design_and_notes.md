@@ -463,6 +463,54 @@ When an upstream sync touches `merge_state`, `remove_avas`, `consumer_incrementa
 session valueset, keep the behaviour described here, also if git reports no conflict. Run
 `cargo test -p kubidmd_lib test_repl_` before you merge the sync.
 
+### Migrations and Change Identifiers
+
+> **Invariant:** a migration only gives a new change ID to an attribute whose value it really changes.
+
+A migration writes the shipped definition of the built-in entries again. That happens on every server: when the domain
+level is raised, with `kubidmd domain remigrate`, and at every start of a pre-release.
+
+#### What broke
+
+`Modify::Present` and `Modify::Purged` record a change even if the value stays the same. So a migration made the whole
+member list of a built-in group, and nearly every other shipped attribute, the newest one. A start of a pre-release did
+that to 102 of the 110 entries of a new server. Example: B is stopped for an upgrade, and in the meantime a member is
+removed from `idm_admins` on A. B starts, runs the migration on its old list, and that list gets a later change ID than
+the removal. When the servers replicate, the list of B wins, and the removed member is back on both.
+
+Lost in this way were added and removed members, but also changes of the class: a built-in group that was deleted,
+revived or made a POSIX group. The last one lost its new class but kept the GID number, so it failed the schema check
+and was recycled as a conflict. Changes that the server had already pulled, and those made after the migration, were
+safe.
+
+#### The rule for migrations
+
+- `kubidm_migrate_modify` in `server/lib/src/server/migrations.rs` does the same as `internal_modify`, but before the
+  entries are stored `keep_change_ids_of_unchanged` in `server/lib/src/entry.rs` gives each attribute whose value is the
+  same as before its old change ID back. This includes what plugins wrote.
+- A modification of a migration that runs more than once has to use it. `internal_modify` is right only if its filter
+  finds nothing the second time.
+- Other modifications still record a change if the value was there already. An administrator who adds a member again
+  wants it to be there, also if it is removed elsewhere at the same time.
+
+No storage or replication format changed.
+
+#### What it does not cover
+
+Replication keeps the newest value of an attribute as a whole. If a migration really changes a member list, that list
+still replaces one that was changed elsewhere in the meantime:
+
+- An upgrade that ships a new member of a built-in group. The upgrade from Kanidm 1.12 changes `idm_high_privilege`, and
+  no other group that existed before. An extension level that adds a privileged group does the same.
+- An administrator removed a member that Kubidm ships. Each migration adds it again, so at every start of a pre-release.
+- `kubidmd domain remigrate` runs the migrations of two levels. A value that differs between the two changes there and
+  back, and counts as changed. In 1.13 these are values of four access control profiles.
+
+A server without the fix still does it when it starts, and what was undone before is not repaired.
+
+The tests are in `server/lib/src/repl/tests/migration_change_ids.rs`. When an upstream sync touches the migrations, keep
+the behaviour described here, also if git reports no conflict.
+
 ### An Entry Is Created Again
 
 > **Invariants:** a change never brings a deleted entry back, and an incremental change never stores an entry that is

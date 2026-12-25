@@ -42,12 +42,30 @@ function guard(browser) {
     return browser;
 }
 
-const guarded = (type) => ({ name: () => type.name(), launch: async (options) => guard(await type.launch(options)) });
+/**
+ * The development server has a certificate that no browser knows. With `ignoreHTTPSErrors` alone,
+ * Chromium still reports it on every new connection, and then starts the request again. After 32 of
+ * those a request fails with `ERR_TOO_MANY_RETRIES`, now and then on pages with many pictures. This
+ * switch stops the report. The other browsers don't know it.
+ */
+function acceptCertificate(browserName, options = {}) {
+    if (browserName !== "chromium") return options;
+    return { ...options, args: [...(options.args ?? []), "--ignore-certificate-errors"] };
+}
+
+const guarded = (type) => ({
+    name: () => type.name(),
+    launch: async (options) => guard(await type.launch(acceptCertificate(type.name(), options))),
+});
 
 export const chromium = guarded(playwright.chromium);
 export const firefox = guarded(playwright.firefox);
 export const webkit = guarded(playwright.webkit);
 export const expect = playwright.expect;
 export const test = playwright.test.extend({
+    launchOptions: [
+        async ({ launchOptions, browserName }, use) => use(acceptCertificate(browserName, launchOptions)),
+        { scope: "worker" },
+    ],
     browser: [async ({ browser }, use) => use(guard(browser)), { scope: "worker" }],
 });
