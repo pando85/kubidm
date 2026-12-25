@@ -834,7 +834,7 @@ async fn test_repl_dyngroup_blocked_random(a: &QueryServer, b: &QueryServer) {
 
         // What a full look at the replicated data says.
         let mut lists = Vec::new();
-        for group in [BUILTIN, OUTER, TEAM] {
+        for group in [UUID_IDM_HIGH_PRIVILEGE, BUILTIN, OUTER, TEAM] {
             let entry = repl_entry(a, group).await;
             for member in entry.get_ava_refer(Attribute::Member).into_iter().flatten() {
                 lists.push((group, *member));
@@ -857,7 +857,10 @@ async fn test_repl_dyngroup_blocked_random(a: &QueryServer, b: &QueryServer) {
             first.get_ava_single_protofilter(Attribute::DynGroupFilter) == Some(&is_in_group(TEAM));
         let first_looped = names_team && within(FIRST).contains(&TEAM);
         for (group, looped_too) in [(DYNAMIC, false), (FIRST, first_looped)] {
-            let builtin = within(group).contains(&BUILTIN);
+            // If two servers change a list at the same time, a privileged group stays privileged,
+            // and is then in `idm_high_privilege` itself.
+            let above = within(group);
+            let builtin = above.contains(&BUILTIN) || above.contains(&UUID_IDM_HIGH_PRIVILEGE);
             let list = members(a, group).await;
             if builtin || looped_too {
                 assert!(list.is_empty(), "seed {seed}, {group}");
@@ -874,6 +877,12 @@ async fn test_repl_dyngroup_blocked_random(a: &QueryServer, b: &QueryServer) {
             let expected: Vec<_> = members(a, group).await.into_iter().collect();
             assert_all(&servers, ct, &[(group, expected.as_slice())]).await;
         }
+        ct += SECOND;
+        for group in [OUTER, TEAM, DYNAMIC, FIRST] {
+            repl_modify(a, ct, UUID_IDM_HIGH_PRIVILEGE, remove(group)).await;
+        }
+        repl_settle(&servers, ct + SECOND).await;
+        ct += SECOND * 2;
     }
     assert!(
         in_builtin >= 5 && looped >= 2 && neither >= 10,

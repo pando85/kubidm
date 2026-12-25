@@ -644,8 +644,9 @@ removed one of the others before the first start of Kubidm, and must not get tha
 It does not repair a list that was changed after the marker was made. That happens if servers that run upstream
 replicate with Kubidm, which is not supported: Kubidm pulls a change of `idm_high_privilege` from upstream, and the
 other server becomes Kubidm before it has pulled from the first one. Then the first server lacks the members that Kubidm
-ships, under the same change ID. Neither replication nor a restart repairs that, only a refresh of the server that lacks
-them.
+ships, under the same change ID. A restart does not repair that. The next pull does it for the groups in
+`idm_high_privilege`, because a privileged group stays privileged unless someone took it out. Any other list needs a
+refresh of the server that lacks the members.
 
 #### The first release on a database of a pre-release
 
@@ -689,7 +690,7 @@ Replication keeps the newest value of an attribute as a whole:
 
 - If the members of one group are changed on two servers during an upgrade, the later change wins.
 - If the members of `idm_high_privilege` are changed on a server that still runs upstream and replicates with Kubidm,
-  the group can lose the members that Kubidm ships, on one server or on all, see above.
+  the group can lose the members that Kubidm ships, on one server or on all, until the next pull, see above.
 - An administrator removed a member that Kubidm ships. Each migration adds it again, so at every start of a pre-release.
 - `kubidmd domain remigrate` runs the migrations of two levels. A value that differs between the two changes there and
   back, and counts as changed. In 1.13 these are values of four access control profiles.
