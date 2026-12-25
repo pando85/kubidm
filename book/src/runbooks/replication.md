@@ -213,9 +213,15 @@ If you run more than one server, check this once **all** of them run a later ver
 5. If you ran 1.13.0-rc.2 or rc.3 and allowed [temporary access](../accounts/time_bounded_membership.md) to a built-in
    group at such a time, check that the group still exists. With a limit (`enable-temporary --max`), it can be in the
    recycle bin on all servers, as a conflict. Its members then lack the access that it gave. `recycle-bin revive`
-   refuses it with a schema error for `max_grant_duration`. Either restore a backup from before the change, or wait
-   until the group [can be created again](../developers/designs/missing_builtin_entries.md#get-the-entry-back), after
-   about two weeks, and then add your own members again.
+   refuses it with a schema error for `max_grant_duration`. There are two ways back:
+   - **Restore a backup from before the change.** This loses every later change. If the restored server pulls from one
+     that is not restored, the damage comes back, so stop all servers first. Restore on one, and set its
+     `[replication."repl://..."]` sections to `allow-pull` with `consumer_cert`, so that it doesn't pull. Then start the
+     others one at a time and refresh each from it, with step 3 of [Fix](#fix). Once all have the group, put the
+     configuration back.
+   - **Wait** until the group
+     [can be created again](../developers/designs/missing_builtin_entries.md#get-the-entry-back), after about two weeks,
+     and then add your own members again.
 
 ## Verify recovery
 
