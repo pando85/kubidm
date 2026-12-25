@@ -54,6 +54,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with
   the groups that they gained and lost. An upgrade from a release candidate does not correct them, but
   `kubidmd database verify` now reports them, except for dynamic groups
+- A search gave wrong results if its filter has a "not" anywhere but directly in an "and", or a "not" around a condition
+  that no index can answer exactly, such as a part of a name. **A dynamic group with such a rule could let in entries
+  that don't match it, or miss some that do**, and servers could differ. Access rules are not affected, because they are
+  compared with each entry. Affects v1.13.0-rc.1 to rc.4. **At each start, every server now evaluates the rules with a
+  "not" again, so people can gain or lose access at the upgrade.** The log has a line
+  `Corrected the members of a dynamic group that did not follow its rule` for each group it changed, with who joined and
+  who left
 - Replication: changes to built-in groups that are made while the servers are upgraded from Kanidm one after another now
   survive. The upgrade from Kanidm 1.12, and the first start on a database of Kanidm 1.13, add members to
   `idm_high_privilege`. On the server that was upgraded last, that undid what was changed on the others after their
@@ -154,6 +161,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - We recommend `spn`. With `name`, a rule for a name that the host does not have, for example in `/etc/sudoers`,
     applies to whoever has that name in Kubidm, and people can change their own name by default. See
     [Accounts and groups with the name of a local one](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-and-groups-with-the-name-of-a-local-one)
+- LDAP, SCIM and API searches: a filter that has only a "not", or a "not" in an "or" without anything else that limits
+  the search, is now refused with a resource limit, because the server would have to look at every entry. Until now the
+  answer was empty or had only a part of the entries. Add what you search for, for example
+  `(&(class=person)(!(name=alice)))`
 
 ### Added
 
@@ -186,6 +197,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- SCIM searches with "greater than" and "greater or equal" (`gt` and `ge`), for example for a GID number, now find the
+  entries. The answer was always empty for attributes with an index
+- A search for an empty part of a name now finds every entry that has a name. It found none, while a rule with it
+  matched all of them
 - OAuth2: the public key of a client that uses `RS256` had zero bytes in front of its exponent, which the standard for
   such keys forbids. Applications with a strict check refused it: for example, the cryptography interface of Chromium
   reports `The JWK "e" member contained a leading zero`. Existing keys, also from Kanidm, are now published correctly.
