@@ -340,9 +340,18 @@ kubidm_time_bounded_check_last_success_timestamp_seconds 0
 
         let metrics = replica(true, true);
         for now in (T0..=T0 + FAILED).step_by(20) {
-            metrics.tracker.notify_replication_apply_failure(now);
+            metrics
+                .tracker
+                .notify_replication_apply_failure(PEER_1, now);
         }
         assert_replication_state(&metrics, T0 + FAILED, "failed");
+
+        // A supplier that refuses to send its changes is no success.
+        let metrics = replica(true, true);
+        metrics
+            .tracker
+            .notify_replication_refused(PEER_1, T0 + STALE);
+        assert_replication_state(&metrics, T0 + STALE, "degraded");
     }
 
     #[test]

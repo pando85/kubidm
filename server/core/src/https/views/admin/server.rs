@@ -281,16 +281,10 @@ fn replication_line(status: &ServerReplicationStatus) -> Line {
                 "Wait until it ends. Until then, this server may be out of service.",
             ),
         ),
-        ServerReplicationState::Failed => Line::todo(
-            TITLE,
-            "Changes can't be applied",
-            Todo::new(
-                Level::Bad,
-                Guide::Replication,
-                "This server gets changes from its partners and can't apply them",
-                "What was changed elsewhere is missing here, also access that was taken away. The log of the server says why. The guide tells how to replace the content of this server with that of a partner.",
-            ),
-        ),
+        // The partner says what to do.
+        ServerReplicationState::Failed => {
+            Line::new(TITLE, Level::Bad.class(), "Changes can't be applied")
+        }
         ServerReplicationState::Unknown => Line::todo(
             TITLE,
             "Not known",
@@ -333,6 +327,14 @@ fn partner_line(partner: &ReplicationPartnerStatus, now: OffsetDateTime) -> Line
                 "What was changed there is missing here, also access that was taken away. The log of this server says why. Often a replication certificate has expired.",
             )
             .command("kubidmd show-replication-certificate-metadata"),
+        ),
+        ReplicationPartnerState::NotApplied => Line::todo(
+            &title,
+            "Its changes can't be applied",
+            bad(
+                "sends changes that this server can't apply",
+                "What was changed there is missing here, also access that was taken away. The log of this server says why. Before you replace the content of one of the two servers, find out which of them has the right content.",
+            ),
         ),
         ReplicationPartnerState::Behind => Line::todo(
             &title,

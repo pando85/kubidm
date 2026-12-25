@@ -242,6 +242,8 @@ pub enum ReplicationPartnerState {
     Unreachable,
     /// The partner can be reached, but no exchange with it succeeds.
     Failing,
+    /// The partner sends its changes, but this server can't apply them.
+    NotApplied,
     /// The partner asks for this server to be refreshed.
     RefreshRequired,
     /// The partner belongs to another domain. This never ends on its own.

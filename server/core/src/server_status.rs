@@ -255,7 +255,7 @@ impl ServerStatus {
             // The tracker can not be read.
             (ReplicationState::Failed, None) => ServerReplicationState::Unknown,
             (_, None) => ServerReplicationState::NotConfigured,
-            // `/readyz` counts a partner that is unwilling to supply its changes as healthy.
+            // The tracker waits until such a partner is stale, but it never ends on its own.
             (ReplicationState::Healthy, Some(partners))
                 if partners
                     .iter()

@@ -76,7 +76,7 @@ names a peer.
 - `kubidm_replication_peers` counts the supplier peers, the nodes this node pulls from. It is 0 without replication, and
   on a node that others only pull from.
 - `kubidm_replication_peers_stale` counts the supplier peers with no successful sync within the stale window (4 ×
-  `task_poll_interval`, 1 minute by default), the foreign ones included.
+  `task_poll_interval`, 1 minute by default), those that are foreign or refuse to send their changes included.
 - `kubidm_replication_peers_foreign` counts the supplier peers that answered from another domain. They never recover on
   their own.
 - The three peer counts are missing when the node can't read its replication state, which it then reports as `failed`.
@@ -128,8 +128,8 @@ For programs, three endpoints tell more about one server than the public ones, t
   sink of the kind `log` or `otlp` is at best `handed_over`, as nothing tells the server whether the events arrived.
 - A backup is `overdue` if the next one should have ended an hour ago, also if there never was one, and the WAL archive
   after three missed intervals, at least 10 minutes.
-- A replication partner can be `behind`: it answers, but doesn't hand over its changes. `/readyz` and `/metrics` count
-  such a partner as healthy.
+- A replication partner can be `behind`: it answers, but doesn't hand over its changes. One of the two servers missed
+  changes for too long. `/readyz` and `/metrics` count such a partner as stale after 4 × `task_poll_interval`.
 - They don't have addresses or paths. The partners have numbers instead, and the log of the server says when it starts
   which is which: `Replication partner 1 of the status of this server is ...`. The numbers stay the same as long as the
   replication configuration does.

@@ -207,9 +207,13 @@ run of failures ends when no new failure happens for the stale window, and a lat
   `catching_up`, or `healthy` for an operator requested refresh of a synced node).
 - **Connection failure or failed exchange** (timeout, protocol or decode error, the supplier closed the connection): the
   peer keeps its last successful sync time and goes stale once the stale window passes, making the node `degraded`.
+- **Supplier refuses to send its changes**, because this node or the supplier missed changes for too long: this is not a
+  successful sync, so the supplier goes stale and the node `degraded`, but it stays ready. It can't tell which of the
+  two is out of date, and it is never refreshed automatically because of this. See
+  [A node was away for more than 7 days](../runbooks/replication.md#a-node-was-away-for-more-than-7-days).
 - **Local apply failure** (this node could not read its replication state, or could not apply or commit what the
-  supplier sent): the node becomes `failed` if such failures keep happening for the failed window. A successful sync
-  with any supplier, or the stale window passing without a new failure, ends the run.
+  supplier sent): the node becomes `failed` if such failures of one supplier keep happening for the failed window. A
+  successful sync with any supplier, or the stale window passing without a new failure, ends the run.
 
 `failed` deliberately only covers ongoing failures to apply changes locally. Suppliers that are unreachable, however
 long, only make the node `degraded`, even after an earlier apply failure: in a partition, or in a two node topology that

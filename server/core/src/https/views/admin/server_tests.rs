@@ -294,6 +294,11 @@ fn a_partner_that_fails() {
             "Partner 2 answers, but every exchange with it fails",
         ),
         (
+            ReplicationPartnerState::NotApplied,
+            ServerReplicationState::Failed,
+            "Partner 2 sends changes that this server can't apply",
+        ),
+        (
             ReplicationPartnerState::Behind,
             ServerReplicationState::Degraded,
             "Partner 2 doesn't hand over its changes",
@@ -321,7 +326,6 @@ fn a_partner_that_fails() {
     for (state, level) in [
         (ServerReplicationState::CatchingUp, Level::Warning),
         (ServerReplicationState::Refreshing, Level::Warning),
-        (ServerReplicationState::Failed, Level::Bad),
         (ServerReplicationState::Unknown, Level::Unknown),
     ] {
         assert_eq!(

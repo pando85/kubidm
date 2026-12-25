@@ -511,6 +511,7 @@ async fn repl_run_consumer_refresh(
         idms,
         consumer_conn_settings,
         tracker,
+        peer_url,
     )
     .await;
 
@@ -518,7 +519,9 @@ async fn repl_run_consumer_refresh(
     repl_consumer_disconnect_supplier(supplier_conn, consumer_conn_settings).await;
 
     match &result {
-        Ok(_) => tracker.notify_replication_refresh_success(peer_url, now_secs()),
+        Ok(Some(_)) => tracker.notify_replication_refresh_success(peer_url, now_secs()),
+        // Kubidm: nothing was applied, so this must not make an empty node ready.
+        Ok(None) => tracker.notify_replication_refresh_abandoned(),
         Err(_) => tracker.notify_replication_refresh_failed(now_secs()),
     }
 
@@ -532,6 +535,7 @@ async fn repl_run_consumer_refresh_inner(
     idms: &IdmServer,
     consumer_conn_settings: &ConsumerConnSettings,
     tracker: &ReplicationStateTracker,
+    peer_url: &str,
 ) -> Result<Option<SocketAddr>, ()> {
     // If we fail at any point, just RETURN because this leaves the next task to attempt, or
     // the channel drops and that tells the caller this failed.
@@ -620,7 +624,7 @@ async fn repl_run_consumer_refresh_inner(
             })
             .map_err(|err| {
                 error!(?err, "Consumer was not able to apply refresh.");
-                tracker.notify_replication_apply_failure(now_secs());
+                tracker.notify_replication_apply_failure(peer_url, now_secs());
             })?;
     }
 
@@ -720,7 +724,7 @@ async fn repl_run_consumer_inner(
                     ?err,
                     "consumer ruv range could not be accessed, unable to continue."
                 );
-                tracker.notify_replication_apply_failure(now_secs());
+                tracker.notify_replication_apply_failure(peer_url, now_secs());
                 return None;
             }
         }
@@ -800,7 +804,6 @@ async fn repl_run_consumer_inner(
     }
 
     // Kubidm: such a supplier has changes that this node doesn't get, or the other way round.
-    // It counts as a success below.
     let is_unwilling = matches!(changes, ReplIncrementalContext::UnwillingToSupply);
 
     // Now apply the changes if possible
@@ -821,7 +824,7 @@ async fn repl_run_consumer_inner(
             Ok(state) => state,
             Err(err) => {
                 error!(?err, "Consumer was not able to apply changes.");
-                tracker.notify_replication_apply_failure(now_secs());
+                tracker.notify_replication_apply_failure(peer_url, now_secs());
                 return None;
             }
         }
@@ -829,10 +832,16 @@ async fn repl_run_consumer_inner(
 
     match consumer_state {
         ConsumerState::Ok => {
-            info!("Incremental Replication Success");
-            tracker.notify_replication_incremental_success(peer_url, now_secs());
-            if !is_unwilling {
-                tracker.notify_replication_caught_up(peer_url, now_secs());
+            if is_unwilling {
+                error!(
+                    "Supplier {peer_url} refuses to send its changes to this node, and nothing \
+                     repairs this by itself: one of the two missed changes for too long. Find \
+                     out which one, and refresh it from the other."
+                );
+                tracker.notify_replication_refused(peer_url, now_secs());
+            } else {
+                info!("Incremental Replication Success");
+                tracker.notify_replication_incremental_success(peer_url, now_secs());
             }
             // return to bypass the failure message.
             Some(socket_addr)

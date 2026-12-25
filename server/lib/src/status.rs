@@ -270,10 +270,15 @@ pub struct ReplicationStartup {
 #[derive(Debug, Default)]
 struct PeerRecord {
     connected: bool,
+    /// When this node last had all changes of the peer.
     last_success: Option<u64>,
-    /// When this node last had all changes of the peer, see
-    /// `ReplicationStateTracker::notify_replication_caught_up`.
-    last_caught_up: Option<u64>,
+    /// When the peer last was unwilling to supply its changes, unless it did later, see
+    /// `ReplicationStateTracker::notify_replication_refused`.
+    last_refusal: Option<u64>,
+    /// When the current run of failures to apply the changes of the peer started.
+    apply_failing_since: Option<u64>,
+    /// The most recent failure to apply the changes of the peer.
+    last_apply_failure: Option<u64>,
     refresh_required: bool,
     /// The peer answered with a domain mismatch while this node was in sync with another
     /// supplier: the peer is the one that must be refreshed.
@@ -298,10 +303,7 @@ struct ReplicationTracking {
     /// `ReplicationStateTracker::notify_replication_domain_mismatch`.
     sync_evidence: bool,
     refreshing: bool,
-    /// When the current run of failures to apply replicated changes started.
-    apply_failing_since: Option<u64>,
-    /// The most recent failure to apply replicated changes.
-    last_apply_failure: Option<u64>,
+    /// The most recent sync with any peer.
     last_success: Option<u64>,
     last_failure: Option<u64>,
     peers: BTreeMap<String, PeerRecord>,
@@ -313,11 +315,39 @@ impl ReplicationTracking {
         peer.foreign_domain || now.saturating_sub(since) >= self.timings.stale_after
     }
 
-    /// Whether failures to apply changes are ongoing: the last one is within the stale
-    /// window. Otherwise an old failure is history, whatever happened since.
-    fn apply_failing(&self, now: u64) -> bool {
-        self.last_apply_failure
-            .is_some_and(|last| now.saturating_sub(last) < self.timings.stale_after)
+    fn is_recent(&self, time: Option<u64>, now: u64) -> bool {
+        time.is_some_and(|time| now.saturating_sub(time) < self.timings.stale_after)
+    }
+
+    /// Whether failures to apply the changes of the peer are ongoing: the last one is within
+    /// the stale window. Otherwise an old failure is history, whatever happened since.
+    fn apply_failing(&self, peer: &PeerRecord, now: u64) -> bool {
+        self.is_recent(peer.last_apply_failure, now)
+    }
+
+    /// Whether applying the changes of a peer has kept failing for the failed window, and no
+    /// sync with any peer succeeded in that time.
+    fn apply_failed(&self, now: u64) -> bool {
+        self.peers.values().any(|peer| {
+            self.apply_failing(peer, now)
+                && peer.apply_failing_since.is_some_and(|since| {
+                    let since = since.max(self.last_success.unwrap_or(since));
+                    now.saturating_sub(since) >= self.timings.failed_after
+                })
+        })
+    }
+
+    /// Whether the last answer of the peer was that it is unwilling to supply its changes.
+    fn is_refusing(&self, peer: &PeerRecord, now: u64) -> bool {
+        self.is_recent(peer.last_refusal, now)
+    }
+
+    /// How many peers are stale because they are unwilling to supply their changes.
+    fn count_refusing(&self, now: u64) -> usize {
+        self.peers
+            .values()
+            .filter(|peer| self.is_refusing(peer, now) && self.peer_stale(peer, now))
+            .count()
     }
 
     fn state(&self, now: u64) -> ReplicationState {
@@ -327,11 +357,7 @@ impl ReplicationTracking {
             ReplicationState::RefreshRequired
         } else if !self.synced {
             ReplicationState::CatchingUp
-        } else if self.apply_failing(now)
-            && self
-                .apply_failing_since
-                .is_some_and(|since| now.saturating_sub(since) >= self.timings.failed_after)
-        {
+        } else if self.apply_failed(now) {
             ReplicationState::Failed
         } else if self.peers.values().any(|peer| self.peer_stale(peer, now)) {
             ReplicationState::Degraded
@@ -353,20 +379,20 @@ impl ReplicationTracking {
             .collect()
     }
 
-    /// Kubidm: what an operator has to know about a peer. A peer that is unwilling to supply
-    /// its changes counts as a successful sync for the state of this node, but not here.
+    /// Kubidm: what an operator has to know about a peer.
     fn partner_state(&self, peer: &PeerRecord, now: u64) -> ReplicationPartnerState {
-        let is_recent = |time: u64| now.saturating_sub(time) < self.timings.stale_after;
         if peer.foreign_domain {
             ReplicationPartnerState::OtherDomain
         } else if peer.refresh_required {
             ReplicationPartnerState::RefreshRequired
-        } else if peer.last_caught_up.is_some_and(is_recent) {
-            ReplicationPartnerState::InSync
-        } else if peer.last_success.is_some_and(is_recent) {
+        } else if self.is_refusing(peer, now) {
             ReplicationPartnerState::Behind
-        } else if peer.last_success.is_none() && is_recent(self.started_at) {
+        } else if self.is_recent(peer.last_success, now) {
+            ReplicationPartnerState::InSync
+        } else if peer.last_success.is_none() && self.is_recent(Some(self.started_at), now) {
             ReplicationPartnerState::Waiting
+        } else if peer.connected && self.apply_failing(peer, now) {
+            ReplicationPartnerState::NotApplied
         } else if peer.connected {
             ReplicationPartnerState::Failing
         } else {
@@ -374,39 +400,46 @@ impl ReplicationTracking {
         }
     }
 
-    fn record_apply_failure(&mut self, now: u64) {
-        if !self.apply_failing(now) {
-            // The previous failures (if any) are over: this one starts a new run.
-            self.apply_failing_since = Some(now);
-        }
-        self.last_apply_failure = Some(now);
+    fn record_apply_failure(&mut self, peer_url: &str, now: u64) {
         self.last_failure = Some(now);
+        let stale_after = self.timings.stale_after;
+        if let Some(peer) = self.peers.get_mut(peer_url) {
+            let is_ongoing = peer
+                .last_apply_failure
+                .is_some_and(|last| now.saturating_sub(last) < stale_after);
+            if !is_ongoing {
+                // The previous failures (if any) are over: this one starts a new run.
+                peer.apply_failing_since = Some(now);
+            }
+            peer.last_apply_failure = Some(now);
+            peer.last_refusal = None;
+        }
     }
 
     fn record_sync_success(&mut self, peer_url: &str, now: u64) {
         self.synced = true;
         self.sync_evidence = true;
-        self.apply_failing_since = None;
-        self.last_apply_failure = None;
         self.last_success = Some(now);
         if let Some(peer) = self.peers.get_mut(peer_url) {
             peer.connected = true;
             peer.last_success = Some(now);
+            peer.last_refusal = None;
+            peer.apply_failing_since = None;
+            peer.last_apply_failure = None;
             peer.refresh_required = false;
             peer.foreign_domain = false;
         }
     }
 
-    /// Whether this node is in sync with a supplier other than `peer_url`: it holds the
-    /// domain's content and another supplier synced within the stale window.
+    /// Whether this node shares its domain with a supplier other than `peer_url`: it holds the
+    /// domain's content, and another supplier synced within the stale window, or was unwilling
+    /// to supply its changes. That is only answered to a node of the same domain.
     fn synced_with_other_peer(&self, peer_url: &str, now: u64) -> bool {
         self.synced
             && self.peers.iter().any(|(url, peer)| {
                 url != peer_url
                     && !peer.foreign_domain
-                    && peer
-                        .last_success
-                        .is_some_and(|last| now.saturating_sub(last) < self.timings.stale_after)
+                    && (self.is_recent(peer.last_success, now) || self.is_refusing(peer, now))
             })
     }
 }
@@ -474,8 +507,6 @@ impl ReplicationStateTracker {
                 synced,
                 sync_evidence: startup.has_synced || startup.sync_evidence,
                 refreshing: false,
-                apply_failing_since: None,
-                last_apply_failure: None,
                 last_success: None,
                 last_failure: None,
                 peers: startup
@@ -567,22 +598,37 @@ impl ReplicationStateTracker {
         self.with_replication(|tracking| tracking.last_failure = Some(now));
     }
 
-    /// This node failed to apply what a supplier sent (or to read its own replication
-    /// state). Replication fails if such failures keep happening for the failed window.
-    pub fn notify_replication_apply_failure(&self, now: u64) {
-        self.with_replication(|tracking| tracking.record_apply_failure(now));
+    /// This node failed to apply what a supplier peer sent (or to read its own replication
+    /// state for it). Replication fails if such failures keep happening for the failed window.
+    pub fn notify_replication_apply_failure(&self, peer_url: &str, now: u64) {
+        self.with_replication(|tracking| tracking.record_apply_failure(peer_url, now));
     }
 
-    /// An incremental sync with a supplier peer succeeded.
+    /// An incremental sync with a supplier peer succeeded: this node has all the changes that
+    /// the peer had just before `now`.
     pub fn notify_replication_incremental_success(&self, peer_url: &str, now: u64) {
         self.with_replication(|tracking| tracking.record_sync_success(peer_url, now));
     }
 
-    /// This node has all the changes that a supplier peer had just before `now`. That is less
-    /// often than [`Self::notify_replication_incremental_success`], which also counts a peer
-    /// that is unwilling to supply its changes.
-    pub fn notify_replication_caught_up(&self, peer_url: &str, now: u64) {
-        self.with_peer(peer_url, |peer| peer.last_caught_up = Some(now));
+    /// Kubidm: a supplier peer is unwilling to supply its changes, because one of the two nodes
+    /// missed changes for too long. This is no sync: the peer goes stale if it persists. It
+    /// doesn't make this node not ready, as it can't tell which of the two is out of date.
+    ///
+    /// Both are in the same domain, or the peer would have answered that. So this node holds
+    /// the content of the domain, and is never refreshed automatically from another one.
+    pub fn notify_replication_refused(&self, peer_url: &str, now: u64) {
+        self.with_replication(|tracking| {
+            tracking.sync_evidence = true;
+            tracking.last_failure = Some(now);
+            if let Some(peer) = tracking.peers.get_mut(peer_url) {
+                peer.connected = true;
+                peer.last_refusal = Some(now);
+                peer.apply_failing_since = None;
+                peer.last_apply_failure = None;
+                peer.refresh_required = false;
+                peer.foreign_domain = false;
+            }
+        });
     }
 
     /// Whether this node knows what happened on the other servers, so that a write based on
@@ -599,8 +645,8 @@ impl ReplicationStateTracker {
         let stale_after = tracking.timings.stale_after;
         let mut any_recent = tracking.peers.is_empty();
         for peer in tracking.peers.values() {
-            let age = now.saturating_sub(peer.last_caught_up.unwrap_or(tracking.started_at));
-            if peer.last_caught_up.is_some() && age < stale_after {
+            let age = now.saturating_sub(peer.last_success.unwrap_or(tracking.started_at));
+            if peer.last_success.is_some() && age < stale_after {
                 any_recent = true;
             } else if age < wait.max(stale_after) {
                 return false;
@@ -672,8 +718,13 @@ impl ReplicationStateTracker {
                 .for_each(|peer| peer.refresh_required = false);
             tracking.record_sync_success(peer_url, now);
         });
-        self.notify_replication_caught_up(peer_url, now);
         self.mark_database_healthy(DatabaseCheck::Verify);
+    }
+
+    /// Kubidm: nobody waits for the refresh any more, so it was not applied. This is neither a
+    /// sync nor a failure: the state returns to what it was before the refresh started.
+    pub fn notify_replication_refresh_abandoned(&self) {
+        self.with_replication(|tracking| tracking.refreshing = false);
     }
 
     /// A refresh failed. The refresh is applied in a single transaction, so the content
@@ -735,7 +786,7 @@ impl ReplicationStateTracker {
                 .values()
                 .map(|peer| PartnerHealth {
                     state: tracking.partner_state(peer, now),
-                    in_sync_secs_ago: peer.last_caught_up.map(|time| now.saturating_sub(time)),
+                    in_sync_secs_ago: peer.last_success.map(|time| now.saturating_sub(time)),
                 })
                 .collect()
         })
@@ -786,10 +837,18 @@ impl ReplicationStateTracker {
         // Peers held back by the domain mismatch guard look like unreachable ones in the
         // state, but unlike them they never recover on their own: say so.
         let foreign = peers.map(|peers| peers.foreign).unwrap_or_default();
+        // Nor do those that are unwilling to supply their changes.
+        let refusing = self
+            .read_replication(|tracking| tracking.count_refusing(now))
+            .unwrap_or_default();
         let message = match serving_ready {
             ServingReadiness::Ready if foreign > 0 => {
                 format!("Degraded: {foreign} peer(s) in another domain; operator action required")
             }
+            ServingReadiness::Ready if refusing > 0 => format!(
+                "Degraded: {refusing} peer(s) refuse to send their changes; operator action \
+                 required"
+            ),
             ServingReadiness::Ready => "Ready to serve traffic".to_string(),
             ServingReadiness::NotReady => {
                 if database_health != DatabaseHealth::Healthy {
@@ -1105,24 +1164,24 @@ mod tests {
 
         // Without any supplier that delivers, never. One that is unwilling to doesn't count.
         let tracker = replicated(&[PEER_1, PEER_2], true);
-        tracker.notify_replication_incremental_success(PEER_1, T0 + 1);
+        tracker.notify_replication_refused(PEER_1, T0 + 1);
         for now in [T0 + 1, T0 + WAIT, T0 + 100 * WAIT] {
             assert!(!tracker.has_recent_changes(WAIT, now));
         }
 
         // Both are needed, until one of them didn't deliver for too long.
         let tracker = replicated(&[PEER_1, PEER_2], true);
-        tracker.notify_replication_caught_up(PEER_1, T0 + 1);
+        tracker.notify_replication_incremental_success(PEER_1, T0 + 1);
         assert!(!tracker.has_recent_changes(WAIT, T0 + 1));
         tracker.notify_replication_refresh_success(PEER_2, T0 + 2);
         assert!(tracker.has_recent_changes(WAIT, T0 + 2));
-        tracker.notify_replication_caught_up(PEER_1, T0 + 90);
+        tracker.notify_replication_incremental_success(PEER_1, T0 + 90);
         assert!(!tracker.has_recent_changes(WAIT, T0 + 90));
-        tracker.notify_replication_caught_up(PEER_1, T0 + 2 + WAIT);
+        tracker.notify_replication_incremental_success(PEER_1, T0 + 2 + WAIT);
         assert!(tracker.has_recent_changes(WAIT, T0 + 2 + WAIT));
         // At least until it is stale, also if it never delivered any.
         let tracker = replicated(&[PEER_1, PEER_2], true);
-        tracker.notify_replication_caught_up(PEER_1, T0 + STALE - 1);
+        tracker.notify_replication_incremental_success(PEER_1, T0 + STALE - 1);
         assert!(!tracker.has_recent_changes(1, T0 + STALE - 1));
         assert!(tracker.has_recent_changes(1, T0 + STALE));
         // Then the other one is gone too.
@@ -1263,7 +1322,7 @@ mod tests {
         tracker.notify_replication_incremental_success(PEER_1, T0);
 
         let first_failure = T0 + 10;
-        tracker.notify_replication_apply_failure(first_failure);
+        tracker.notify_replication_apply_failure(PEER_1, first_failure);
         // Transient: degraded once stale, failed only after the failed window.
         assert_eq!(
             tracker.get_replication_state(first_failure),
@@ -1272,7 +1331,7 @@ mod tests {
         let mut now = first_failure;
         while now < first_failure + FAILED - 10 {
             now += 10;
-            tracker.notify_replication_apply_failure(now);
+            tracker.notify_replication_apply_failure(PEER_1, now);
         }
         assert_state(
             &tracker,
@@ -1314,7 +1373,7 @@ mod tests {
         let tracker = ReplicationStateTracker::new();
         tracker.mark_startup_complete(None, T0);
         tracker.notify_replication_refresh_started();
-        tracker.notify_replication_apply_failure(T0);
+        tracker.notify_replication_apply_failure(PEER_1, T0);
         assert_eq!(
             tracker.get_replication_state(T0 + 10 * FAILED),
             ReplicationState::Healthy
@@ -1448,7 +1507,7 @@ mod tests {
     fn test_single_apply_failure_then_unreachable_never_fails() {
         let tracker = replicated(&[PEER_1], true);
         tracker.notify_replication_incremental_success(PEER_1, T0);
-        tracker.notify_replication_apply_failure(T0 + 10);
+        tracker.notify_replication_apply_failure(PEER_1, T0 + 10);
         let mut now = T0 + 10;
         while now < T0 + 10 * FAILED {
             now += 10;
@@ -1463,7 +1522,7 @@ mod tests {
         );
 
         // A later failure starts a new run: failed only after a full window of it.
-        tracker.notify_replication_apply_failure(now);
+        tracker.notify_replication_apply_failure(PEER_1, now);
         assert_eq!(
             tracker.get_replication_state(now),
             ReplicationState::Degraded
@@ -1471,7 +1530,7 @@ mod tests {
         let restart = now;
         while now < restart + FAILED {
             now += 10;
-            tracker.notify_replication_apply_failure(now);
+            tracker.notify_replication_apply_failure(PEER_1, now);
         }
         assert_eq!(tracker.get_replication_state(now), ReplicationState::Failed);
         // And it stops being failed once the failures stop for the stale window.
@@ -1847,7 +1906,6 @@ mod tests {
         assert_eq!(states(&tracker, T0), [(Waiting, None), (Waiting, None)]);
 
         tracker.notify_replication_incremental_success(PEER_1, T0 + 1);
-        tracker.notify_replication_caught_up(PEER_1, T0 + 1);
         assert_eq!(
             states(&tracker, T0 + 3),
             [(InSync, Some(2)), (Waiting, None)]
@@ -1861,24 +1919,168 @@ mod tests {
             [(Unreachable, Some(STALE)), (Failing, None)]
         );
 
-        // A peer that is unwilling to supply is a success for the state of this node.
+        // Which of the two peers fails, and how, whatever the other one does.
         let now = T0 + 2 * STALE;
-        for peer in [PEER_1, PEER_2] {
-            tracker.notify_replication_incremental_success(peer, now);
-        }
-        tracker.notify_replication_caught_up(PEER_2, now);
-        assert_eq!(
-            tracker.get_replication_state(now),
-            ReplicationState::Healthy
-        );
+        tracker.notify_replication_refused(PEER_1, now);
+        tracker.notify_replication_apply_failure(PEER_2, now);
         assert_eq!(
             states(&tracker, now),
-            [(Behind, Some(2 * STALE - 1)), (InSync, Some(0))]
+            [(Behind, Some(2 * STALE - 1)), (NotApplied, None)]
         );
+        tracker.notify_replication_incremental_success(PEER_2, now);
+        assert_eq!(states(&tracker, now)[1], (InSync, Some(0)));
+        // At once, although it was in sync a moment ago.
+        tracker.notify_replication_refused(PEER_2, now + 1);
+        assert_eq!(states(&tracker, now + 1)[1], (Behind, Some(1)));
+        // And no longer when it stopped answering.
+        assert_eq!(states(&tracker, now + 1 + STALE)[1].0, Failing);
 
         tracker.notify_replication_refresh_required(PEER_1);
         assert_eq!(states(&tracker, now)[0].0, RefreshRequired);
         assert!(!tracker.notify_replication_domain_mismatch(PEER_1, now));
         assert_eq!(states(&tracker, now)[0].0, OtherDomain);
+    }
+
+    #[test]
+    fn test_an_abandoned_refresh_is_no_success() {
+        let tracker = replicated(&[PEER_1], false);
+        tracker.notify_replication_refresh_started();
+        tracker.notify_replication_refresh_abandoned();
+        assert_state(
+            &tracker,
+            T0 + 1,
+            ReplicationState::CatchingUp,
+            ServingReadiness::NotReady,
+        );
+        assert_eq!(tracker.get_last_replication_success(), None);
+        assert_eq!(tracker.get_last_replication_failure(), None);
+    }
+
+    #[test]
+    fn test_a_peer_that_refuses_is_no_success() {
+        let tracker = replicated(&[PEER_1], true);
+        tracker.notify_replication_incremental_success(PEER_1, T0);
+        let refuse_until = |end: u64| {
+            for now in (T0 + 10..=end).step_by(10) {
+                tracker.notify_replication_refused(PEER_1, now);
+            }
+        };
+        refuse_until(T0 + STALE - 10);
+        assert_eq!(
+            tracker.get_replication_state(T0 + STALE - 1),
+            ReplicationState::Healthy
+        );
+        assert_eq!(
+            tracker.build_readiness_status(T0 + STALE - 1).message,
+            "Ready to serve traffic"
+        );
+
+        // It is the same for as long as it lasts, and this node goes on serving.
+        for now in [T0 + STALE, T0 + 10 * FAILED] {
+            refuse_until(now);
+            assert_state(
+                &tracker,
+                now,
+                ReplicationState::Degraded,
+                ServingReadiness::Ready,
+            );
+            let status = tracker.build_readiness_status(now);
+            assert_eq!(
+                status.message,
+                "Degraded: 1 peer(s) refuse to send their changes; operator action required"
+            );
+            let peers = status.peers.expect("peers");
+            assert_eq!((peers.healthy, peers.stale, peers.foreign), (0, 1, 0));
+            assert_eq!(tracker.get_last_replication_success(), Some(T0));
+            assert_eq!(tracker.get_last_replication_failure(), Some(now));
+        }
+
+        // One of the two was refreshed.
+        let now = T0 + 10 * FAILED + 10;
+        tracker.notify_replication_incremental_success(PEER_1, now);
+        assert_state(
+            &tracker,
+            now,
+            ReplicationState::Healthy,
+            ServingReadiness::Ready,
+        );
+    }
+
+    /// The answer of a refusing peer does not make a node ready that never had the content.
+    /// But it shows that the node has content of this domain, which a peer in another domain
+    /// must not replace.
+    #[test]
+    fn test_a_refusal_protects_the_content() {
+        let tracker = replicated(&[PEER_1, PEER_2], false);
+        tracker.notify_replication_refused(PEER_1, T0 + 1);
+        assert_state(
+            &tracker,
+            T0 + 1,
+            ReplicationState::CatchingUp,
+            ServingReadiness::NotReady,
+        );
+        assert!(!tracker.notify_replication_domain_mismatch(PEER_2, T0 + 2));
+
+        // Without `automatic_refresh`, the other peer counts as long as it answers.
+        let tracker = replicated_with(&[PEER_1, PEER_2], false, false);
+        tracker.notify_replication_refused(PEER_1, T0 + 1);
+        assert!(!tracker.notify_replication_domain_mismatch(PEER_2, T0 + 2));
+        assert!(tracker.notify_replication_domain_mismatch(PEER_2, T0 + 1 + STALE));
+
+        // It replaces what the peer answered before.
+        tracker.notify_replication_refresh_required(PEER_1);
+        tracker.notify_replication_refused(PEER_1, T0 + 2 + STALE);
+        assert_eq!(
+            tracker.get_partners(T0 + 2 + STALE).expect("partners")[0].state,
+            ReplicationPartnerState::Behind
+        );
+    }
+
+    /// The failures of one peer are not ended or continued by those of another.
+    #[test]
+    fn test_failures_are_kept_per_peer() {
+        let tracker = replicated(&[PEER_1, PEER_2], true);
+        tracker.notify_replication_connected(PEER_1);
+        let mut now = T0;
+        while now < T0 + 2 * FAILED {
+            now += 10;
+            tracker.notify_replication_apply_failure(PEER_1, now);
+            tracker.notify_replication_incremental_success(PEER_2, now);
+        }
+        // The other peer still delivers.
+        assert_eq!(
+            tracker.get_replication_state(now),
+            ReplicationState::Degraded
+        );
+        let states: Vec<_> = tracker
+            .get_partners(now)
+            .expect("partners")
+            .iter()
+            .map(|partner| partner.state)
+            .collect();
+        assert_eq!(
+            states,
+            [
+                ReplicationPartnerState::NotApplied,
+                ReplicationPartnerState::InSync
+            ]
+        );
+        // Since the last sync with any peer, as before.
+        let last_success = now;
+        while now < last_success + FAILED {
+            assert_ne!(tracker.get_replication_state(now), ReplicationState::Failed);
+            now += 10;
+            tracker.notify_replication_apply_failure(PEER_1, now);
+        }
+        assert_eq!(tracker.get_replication_state(now), ReplicationState::Failed);
+
+        // Two peers that fail once each are not a run.
+        let tracker = replicated(&[PEER_1, PEER_2], true);
+        tracker.notify_replication_apply_failure(PEER_1, T0);
+        tracker.notify_replication_apply_failure(PEER_2, T0 + FAILED);
+        assert_ne!(
+            tracker.get_replication_state(T0 + FAILED),
+            ReplicationState::Failed
+        );
     }
 }
