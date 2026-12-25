@@ -6,6 +6,7 @@ use super::{repl_entry, repl_group, repl_initialise, repl_modify, repl_pull, rep
 use crate::credential::Credential;
 use crate::prelude::*;
 use crate::testkit::setup_test;
+use crate::value::TimeBoundedMember;
 use kubidm_proto::internal::Filter as ProtoFilter;
 use std::collections::BTreeSet;
 use time::OffsetDateTime;
@@ -19,6 +20,7 @@ const OUTER: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e03");
 /// The rules match those that are in the group [`STAFF`].
 const FIRST: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e04");
 const LAST: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e05");
+const OTHER_DYNAMIC: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e07");
 const STAFF: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e06");
 const MATCHING: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e11");
 const LATER: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e12");
@@ -329,31 +331,208 @@ async fn test_repl_dyngroup_rule_and_nesting_meet(a: &QueryServer, b: &QueryServ
     .await;
 }
 
-/// Nobody but a member of the dynamic group could sign in with a high privilege.
+/// The dynamic group is emptied even if only its members could sign in with a high privilege, on
+/// each server, whatever it heard first. An ordinary administrator, whose access the server gives
+/// back with `recover-account`, corrects it with the command from the log.
 #[qs_pair_test]
 async fn test_repl_dyngroup_last_administrators(a: &QueryServer, b: &QueryServer) {
     let ct = setup(&[a, b]).await;
-    repl_modify(a, ct, UUID_IDM_ADMINS, remove(ADMINISTRATOR)).await;
-    repl_settle(&[a, b], ct + SECOND).await;
-    let ct = ct + SECOND * 2;
     repl_modify(a, ct, TEAM, add(DYNAMIC)).await;
-    repl_modify(b, ct, BUILTIN, add(TEAM)).await;
-    repl_settle(&[a, b], ct + SECOND).await;
-    assert_all(&[a, b], ct, &[(DYNAMIC, &[MATCHING])]).await;
-    restart(a, ct + SECOND * 2).await;
-    assert_all(&[a, b], ct, &[(DYNAMIC, &[MATCHING])]).await;
-    assert!(is_in(a, MATCHING, BUILTIN).await);
+    repl_modify(a, ct, BUILTIN, add(TEAM)).await;
+    repl_modify(a, ct + SECOND, UUID_IDM_ADMINS, remove(ADMINISTRATOR)).await;
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+    assert_all(&[a, b], ct, &[(DYNAMIC, &[])]).await;
+    restart(b, ct + SECOND * 3).await;
+    assert_all(&[a, b], ct, &[(DYNAMIC, &[])]).await;
 
-    // Someone else can now. If they can't later, the group doesn't get its members back.
-    let ct = ct + SECOND * 3;
-    repl_modify(b, ct, UUID_IDM_ADMINS, add(ADMINISTRATOR)).await;
+    let ct = ct + SECOND * 4;
+    let as_idm_admin = async |group: Uuid, change: Vec<Modify>| {
+        let mut txn = a.write(ct).await.unwrap();
+        let admin = txn.internal_search_uuid(UUID_IDM_ADMIN).unwrap();
+        let ident = Identity::from_impersonate_entry_readwrite(admin);
+        let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group)));
+        txn.impersonate_modify(&filter, &filter, &ModifyList::new_list(change), &ident)
+            .and_then(|()| txn.commit())
+    };
+    // The team is high privilege now, so it can't be changed by them.
+    assert_eq!(
+        as_idm_admin(TEAM, remove(DYNAMIC)).await,
+        Err(OperationError::AccessDenied)
+    );
+    as_idm_admin(BUILTIN, remove(TEAM)).await.expect("correct");
     repl_settle(&[a, b], ct + SECOND).await;
-    assert_all(&[a, b], ct, &[(DYNAMIC, &[])]).await;
-    let ct = ct + SECOND * 2;
-    repl_modify(b, ct, UUID_IDM_ADMINS, remove(ADMINISTRATOR)).await;
+    assert_all(&[a, b], ct, &[(DYNAMIC, &[MATCHING])]).await;
+}
+
+/// `idm_admin` or `admin` may take a member out of every built-in group, as the log says.
+#[qs_test]
+async fn test_dyngroup_correct_every_builtin(server: &QueryServer) {
+    let ct = setup(&[server]).await;
+    let mut txn = server.write(ct).await.unwrap();
+    let groups: Vec<_> = txn
+        .internal_search(filter!(f_eq(Attribute::Class, EntryClass::Group.into())))
+        .unwrap()
+        .iter()
+        .filter(|group| {
+            group.get_uuid() < DYNAMIC_RANGE_MINIMUM_UUID
+                && !group.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
+        })
+        .map(|group| (group.get_uuid(), group.get_display_id()))
+        .collect();
+    let (mut refused, mut by_admin) = (Vec::new(), Vec::new());
+    for (group, name) in groups {
+        txn.internal_modify_uuid(group, &ModifyList::new_list(add(TEAM)))
+            .expect("add");
+        let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group)));
+        let change = ModifyList::new_list(remove(TEAM));
+        let mut may = Vec::new();
+        for who in [UUID_IDM_ADMIN, UUID_ADMIN] {
+            let entry = txn.internal_search_uuid(who).unwrap();
+            let ident = Identity::from_impersonate_entry_readwrite(entry);
+            let done = txn.impersonate_modify(&filter, &filter, &change, &ident);
+            may.push(done.is_ok());
+        }
+        if !may.contains(&true) {
+            refused.push(name);
+        } else if !may[0] {
+            by_admin.push(name);
+        }
+    }
+    assert_eq!(refused, Vec::<String>::new());
+    // The book names examples of those that only `admin` may change.
+    for name in ["idm_access_control_admins", "domain_admins"] {
+        assert!(by_admin
+            .iter()
+            .any(|group: &String| group.starts_with(name)));
+    }
+}
+
+/// A rule about those that are not in a group doesn't let them in when the group is emptied, also
+/// if the rule names a group around it or one that follows it.
+#[qs_pair_test]
+async fn test_repl_dyngroup_excludes_blocked(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    let not_in = |group: Uuid| {
+        rule(ProtoFilter::And(vec![
+            ProtoFilter::Eq(Attribute::Class.to_string(), "person".to_string()),
+            ProtoFilter::AndNot(Box::new(is_in_group(group))),
+        ]))
+    };
+    repl_modify(a, ct, TEAM, add(DYNAMIC)).await;
+    let all: BTreeSet<Uuid> = BTreeSet::from([ADMINISTRATOR, LATER, WORKER]);
+    let mut ct = ct + SECOND;
+    // `LAST` follows the team for the third one.
+    for (excluded, last) in [(DYNAMIC, STAFF), (TEAM, STAFF), (LAST, TEAM)] {
+        repl_modify(a, ct, LAST, rule(is_in_group(last))).await;
+        repl_modify(a, ct, FIRST, not_in(excluded)).await;
+        repl_settle(&[a, b], ct + SECOND).await;
+        for server in [a, b] {
+            assert_eq!(members(server, FIRST).await, all);
+        }
+        repl_modify(
+            b,
+            ct + SECOND * 2,
+            UUID_IDM_UNIX_AUTHENTICATION_READ,
+            add(TEAM),
+        )
+        .await;
+        repl_settle(&[a, b], ct + SECOND * 3).await;
+        assert_all(&[a, b], ct, &[(DYNAMIC, &[]), (FIRST, &[])]).await;
+        restart(a, ct + SECOND * 4).await;
+        assert_all(&[a, b], ct, &[(DYNAMIC, &[]), (FIRST, &[])]).await;
+        ct += SECOND * 5;
+        repl_modify(a, ct, UUID_IDM_UNIX_AUTHENTICATION_READ, remove(TEAM)).await;
+        repl_settle(&[a, b], ct + SECOND).await;
+        for server in [a, b] {
+            assert_eq!(members(server, FIRST).await, all);
+        }
+        ct += SECOND * 2;
+    }
+    // A rule that only follows an emptied group keeps its other members.
+    repl_modify(a, ct, TEAM, add(LATER)).await;
+    repl_modify(a, ct, UUID_IDM_UNIX_AUTHENTICATION_READ, add(TEAM)).await;
+    assert_all(&[a], ct, &[(DYNAMIC, &[]), (LAST, &[DYNAMIC, LATER])]).await;
+}
+
+/// A temporary membership in a built-in group counts while it is valid.
+#[qs_test]
+async fn test_dyngroup_temporary_in_builtin(server: &QueryServer) {
+    let ct = setup(&[server]).await;
+    repl_modify(server, ct, TEAM, add(DYNAMIC)).await;
+    let until = OffsetDateTime::UNIX_EPOCH + ct + SECOND * 3600;
+    let grant = TimeBoundedMember::new(TEAM, None, until);
+    repl_modify(
+        server,
+        ct,
+        UUID_IDM_UNIX_AUTHENTICATION_READ,
+        vec![
+            Modify::Present(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+            Modify::Present(
+                Attribute::TimeBoundedMemberAttr,
+                Value::TimeBoundedMember(grant),
+            ),
+        ],
+    )
+    .await;
+    assert_all(&[server], ct, &[(DYNAMIC, &[])]).await;
+    // It ends by itself, or someone ends it.
+    let mut txn = server.write(ct + SECOND * 3601).await.unwrap();
+    txn.refresh_time_bounded_memberships().expect("refresh");
+    assert!(txn
+        .internal_search_uuid(DYNAMIC)
+        .unwrap()
+        .attribute_equality(Attribute::DynMember, &PartialValue::Refer(MATCHING)));
+    drop(txn);
+    let ct = ct + SECOND;
+    repl_modify(
+        server,
+        ct,
+        UUID_IDM_UNIX_AUTHENTICATION_READ,
+        vec![Modify::Purged(Attribute::TimeBoundedMemberAttr)],
+    )
+    .await;
+    assert_all(&[server], ct, &[(DYNAMIC, &[MATCHING])]).await;
+}
+
+/// A dynamic group follows the rule of another one like any other entry, but never its own.
+#[qs_pair_test]
+async fn test_repl_dyngroup_matches_rule(a: &QueryServer, b: &QueryServer) {
+    let mut ct = setup(&[a, b]).await;
+    for with_rule in [false, true] {
+        for (text, expected) in [
+            ("matches", BTreeSet::from([MATCHING, FIRST])),
+            ("none", BTreeSet::from([MATCHING])),
+        ] {
+            let mut change = set(Attribute::Description, Value::new_utf8s(text));
+            if with_rule {
+                change.extend(rule(is_in_group(if text == "none" {
+                    STAFF
+                } else {
+                    OUTER
+                })));
+            }
+            repl_modify(a, ct, FIRST, change.clone()).await;
+            repl_modify(
+                a,
+                ct,
+                DYNAMIC,
+                set(Attribute::Description, Value::new_utf8s(text)),
+            )
+            .await;
+            assert_eq!(members(a, DYNAMIC).await, expected);
+            repl_settle(&[a, b], ct + SECOND).await;
+            assert_eq!(members(b, DYNAMIC).await, expected);
+            assert_all(&[a, b], ct, &[]).await;
+            ct += SECOND * 2;
+        }
+    }
+    let mut group = dyngroup(OTHER_DYNAMIC, "other_dynamic", described("nobody"));
+    group.add_ava(Attribute::Description, Value::new_utf8s("matches"));
+    let mut txn = a.write(ct).await.unwrap();
+    txn.internal_create(vec![group]).expect("create");
+    txn.commit().expect("commit");
     repl_settle(&[a, b], ct + SECOND).await;
-    restart(b, ct + SECOND * 2).await;
-    assert_all(&[a, b], ct, &[(DYNAMIC, &[])]).await;
+    assert_all(&[a, b], ct, &[(DYNAMIC, &[MATCHING, OTHER_DYNAMIC])]).await;
 }
 
 /// xorshift: the same order for the same seed.

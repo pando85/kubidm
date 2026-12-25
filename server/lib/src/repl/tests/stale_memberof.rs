@@ -318,6 +318,40 @@ async fn assert_left(servers: &[&QueryServer], ct: Duration) {
     }
 }
 
+/// The same in a high privilege group, where temporary members don't count. The dynamic group is
+/// not in it, because it would have no members.
+#[qs_pair_test]
+async fn test_repl_memberof_high_privilege(a: &QueryServer, b: &QueryServer) {
+    let mut ct = setup(&[a, b]).await;
+    repl_modify(a, ct, NESTED, remove_member(DYNAMIC)).await;
+    repl_modify(a, ct, UUID_IDM_PEOPLE_ADMINS, add_member(TOP)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    for in_parent in [true, false, true] {
+        assert_memberships(&[a, b], ct).await;
+        for server in [a, b] {
+            for (who, group, expected) in [
+                (MEMBER, UUID_IDM_PEOPLE_ADMINS, in_parent),
+                (MEMBER, UUID_IDM_HIGH_PRIVILEGE, in_parent),
+                (TEMPORARY, UUID_IDM_HIGH_PRIVILEGE, false),
+                // The grant counts while its group isn't high privilege.
+                (TEMPORARY, INNER, !in_parent),
+                (MATCHING, DYNAMIC, true),
+            ] {
+                assert_eq!(is_in(server, who, group).await, expected, "{who} {group}");
+            }
+        }
+        ct += SECOND * 2;
+        let change = if in_parent {
+            remove_member(NESTED)
+        } else {
+            add_member(NESTED)
+        };
+        repl_modify(a, ct, PARENT, change).await;
+        repl_modify(b, ct, NESTED, describe("changed")).await;
+        repl_settle(&[a, b], ct + SECOND).await;
+    }
+}
+
 /// A group is taken out of its parent and also changed, before the other servers pull.
 #[qs_pair_test]
 async fn test_repl_memberof_nested_removed_and_changed(a: &QueryServer, b: &QueryServer) {
@@ -573,7 +607,7 @@ async fn test_memberof_loop_parent_changes(a: &QueryServer, b: &QueryServer) {
     repl_modify(a, ct + SECOND * 2, TOP, remove_member(PARENT)).await;
     assert_memberships(&[a], ct + SECOND * 2).await;
     assert!(!is_in(a, MEMBER, TOP).await);
-    // The grant counts, now that its group is not high privilege any more.
+    // The grant still counts: nothing here is high privilege.
     assert!(is_in(a, TEMPORARY, INNER).await);
     delete(a, ct + SECOND * 3, PARENT).await;
     assert_left(&[a], ct + SECOND * 3).await;
