@@ -138,6 +138,9 @@ impl Events {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct DestinationMetrics {
     backups: Events,
+    /// The last backup that this server is known to have made itself. `backups` can have a
+    /// newer one that was found in a place that several servers use.
+    own_backup: Option<Duration>,
     backup_failures: Events,
     verifications: Events,
     verification_failures: Events,
@@ -172,6 +175,12 @@ struct MetricsState {
 struct StoredDestination {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_success_ms: Option<u64>,
+    /// Whether that backup was found when the server started. Then it can be another server's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    last_success_was_found: bool,
+    /// The last one that this server made itself, if it is not the one above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    own_last_success_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_failure_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -279,7 +288,10 @@ impl BackupMetrics {
 
     /// A backup was stored in `destination` at `now`.
     pub fn backup_succeeded(&self, destination: &BackupDestination, now: Duration) {
-        self.with_destination(destination, |metrics| metrics.backups.record(now));
+        self.with_destination(destination, |metrics| {
+            metrics.backups.record(now);
+            metrics.own_backup = Some(now);
+        });
     }
 
     /// A backup could not be stored in `destination` at `now`.
@@ -349,10 +361,13 @@ impl BackupMetrics {
                 .destinations
                 .iter()
                 .map(|(destination, metrics)| {
+                    let was_found = metrics.own_backup != metrics.backups.last;
                     (
                         destination.state_key(),
                         StoredDestination {
                             last_success_ms: to_ms(metrics.backups.last),
+                            last_success_was_found: was_found,
+                            own_last_success_ms: to_ms(metrics.own_backup).filter(|_| was_found),
                             last_failure_ms: to_ms(metrics.backup_failures.last),
                             verification_last_success_ms: to_ms(metrics.verifications.last),
                             verification_last_failure_ms: to_ms(metrics.verification_failures.last),
@@ -377,6 +392,12 @@ impl BackupMetrics {
                     continue;
                 };
                 metrics.backups.seed(from_ms(stored.last_success_ms));
+                let own = if stored.last_success_was_found {
+                    stored.own_last_success_ms
+                } else {
+                    stored.last_success_ms
+                };
+                metrics.own_backup = metrics.own_backup.max(from_ms(own));
                 metrics
                     .backup_failures
                     .seed(from_ms(stored.last_failure_ms));
@@ -466,7 +487,8 @@ impl BackupMetrics {
                 .iter()
                 .map(|(destination, metrics)| DestinationSnapshot {
                     destination: destination.clone(),
-                    last_success: metrics.backups.last,
+                    last_success: metrics.own_backup.or(metrics.backups.last),
+                    is_found: metrics.own_backup.is_none() && metrics.backups.last.is_some(),
                     last_failure: metrics.backup_failures.last,
                     verification: (destination.is_verified()
                         && (state.full_verification || metrics.has_verification_events()))
@@ -500,7 +522,10 @@ pub(crate) struct BackupSnapshot {
 #[derive(Debug)]
 pub(crate) struct DestinationSnapshot {
     pub destination: BackupDestination,
+    /// The last one that this server made, or else the newest one that it found.
     pub last_success: Option<Duration>,
+    /// Whether the last success is only known from the place, so another server can have made it.
+    pub is_found: bool,
     pub last_failure: Option<Duration>,
     pub verification: Option<VerificationSnapshot>,
 }
@@ -1191,6 +1216,28 @@ mod tests {
             sample(&metrics.render(), LAST_SUCCESS, "destination=\"local\""),
             Some(timestamp_value(Some(expected)))
         );
+        // Another server can have made it, and that is not forgotten over a restart.
+        let own = |metrics: &BackupMetrics| {
+            let local = metrics.snapshot().destinations.remove(0);
+            (local.is_found, local.last_success)
+        };
+        assert_eq!(own(&metrics), (true, Some(expected)));
+        let restarted = BackupMetrics::new(Some(&config));
+        restarted.restore(&metrics.stored());
+        assert_eq!(own(&restarted), (true, Some(expected)));
+        // Its own one counts, whatever others put there later.
+        let made = expected + Duration::from_secs(1);
+        let later = expected + Duration::from_secs(9);
+        metrics.backup_succeeded(&BackupDestination::Local, made);
+        metrics.seed_last_success(&BackupDestination::Local, later);
+        assert_eq!(own(&metrics), (false, Some(made)));
+        let restarted = BackupMetrics::new(Some(&config));
+        restarted.restore(&metrics.stored());
+        assert_eq!(own(&restarted), (false, Some(made)));
+        assert_eq!(restarted.stored(), metrics.stored());
+
+        let metrics = BackupMetrics::new(Some(&config));
+        seed_from_backups(&metrics, &config).await;
         // Seeding counts no backup.
         assert_eq!(
             sample(

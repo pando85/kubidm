@@ -33,9 +33,18 @@ use time::{Duration, OffsetDateTime};
 const LOSS_IS_NEWS: Duration = Duration::DAY;
 /// How late a run of a SCIM target may be, besides two intervals.
 const SCIM_GRACE: Duration = Duration::minutes(5);
+/// A time that is this much ahead shows that a clock was wrong.
+const CLOCK_TOLERANCE: Duration = Duration::minutes(5);
+
+fn is_in_the_future(time: OffsetDateTime, now: OffsetDateTime) -> bool {
+    time - now > CLOCK_TOLERANCE
+}
 
 /// "3 hours ago (22 December 2026, 12:04 UTC)"
 fn ago(time: OffsetDateTime, now: OffsetDateTime) -> String {
+    if is_in_the_future(time, now) {
+        return format!("at a time in the future ({})", at(time));
+    }
     let passed = usize::try_from((now - time).whole_seconds()).unwrap_or(0);
     let words = match passed {
         0..60 => "less than a minute".to_string(),
@@ -395,6 +404,27 @@ fn backup_line(place: &BackupDestinationStatus, now: OffsetDateTime) -> Line {
     let line = match place.state {
         BackupState::Ok => Line::ok(title, "The last backup worked"),
         BackupState::NoneKnown => Line::unknown(title, "No backup is known yet"),
+        BackupState::Unknown
+            if place
+                .last_success
+                .is_some_and(|time| is_in_the_future(time, now)) =>
+        {
+            Line::todo(
+                title,
+                "Not known",
+                Todo::new(
+                    Level::Unknown,
+                    Guide::Backup,
+                    format!("The last backup {place_words} has a time in the future"),
+                    "A clock was wrong, or is wrong now. Until the next backup, this server can't tell whether one is missing. Check the clock of the server, and that there are recent backups.",
+                ),
+            )
+        }
+        BackupState::Unknown if place.maybe_of_another_server => {
+            Line::unknown(title, "There is one, maybe of another server").detail(
+                "This server found it when it started, and knows of none that it made itself. It can tell after its next backup.",
+            )
+        }
         BackupState::Unknown => Line::unknown(title, "Not known"),
         BackupState::Failed => Line::todo(
             title,
@@ -665,8 +695,12 @@ fn scim_line(target: &ScimTargetHealth, now: OffsetDateTime) -> Line {
     let pending = target.pending.map_or(0, |pending| pending as usize);
     let line = match (target.enabled, &target.last_error, target.last_success) {
         (Some(false), _, _) => Line::new(name, "off", "Switched off"),
-        (None, _, _) => Line::new(name, "off", "Not switched on")
-            .detail("Or your account can't see that it is."),
+        (Some(true), None, _) | (None, _, _) if target.is_partly_hidden => {
+            Line::unknown(name, "Can't be shown to you").detail(
+                "Your account may see this target, but not whether it works. Ask somebody who manages the SCIM targets.",
+            )
+        }
+        (None, _, _) => Line::new(name, "off", "Not switched on"),
         (Some(true), Some(error), _) => Line::todo(
             name,
             "The last run failed",
@@ -686,6 +720,11 @@ fn scim_line(target: &ScimTargetHealth, now: OffsetDateTime) -> Line {
                 "It never had a run. One server, and only one, needs scim_provisioning_node in its configuration.",
             ),
         ),
+        (Some(true), None, Some(last)) if is_in_the_future(last, now) => {
+            Line::unknown(name, "Not known").detail(
+                "A clock was wrong, or is wrong now, so it can't be told whether a run is missing.",
+            )
+        }
         (Some(true), None, Some(last)) if now - last > allowed => Line::todo(
             name,
             "No recent run",
@@ -768,7 +807,7 @@ impl ServerPage {
             },
             Section {
                 title: "Replication",
-                about: "The servers that this one gets changes from. To see which server a number stands for, look for “Replication partner” in the log of this server: it says so when it starts.",
+                about: "The servers that this one gets changes from. Their numbers follow the alphabetical order of their addresses in the configuration of this server. Its log also says which is which when it starts, unless it leaves out lines of the level info: look for “Replication partner”.",
                 lines: [replication_line(&reports.replication)]
                     .into_iter()
                     .chain(partners.map(|partner| partner_line(partner, now)))

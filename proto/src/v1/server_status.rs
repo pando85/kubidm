@@ -46,7 +46,8 @@ pub enum BackupState {
     Overdue,
     /// The server knows of none, neither successful nor failed.
     NoneKnown,
-    /// A state this client does not know, sent by a newer server.
+    /// The server can't tell: the last one lies in the future, because a clock was wrong, or it
+    /// can be another server's. Also a state this client does not know, sent by a newer server.
     #[serde(other)]
     Unknown,
 }
@@ -65,7 +66,7 @@ pub enum BackupVerificationState {
     Overdue,
     /// The server knows of no verification.
     NoneKnown,
-    /// A state this client does not know, sent by a newer server.
+    /// The last one lies in the future, because a clock was wrong. Also a state this client does not know, sent by a newer server.
     #[serde(other)]
     Unknown,
 }
@@ -92,6 +93,10 @@ pub struct BackupDestinationStatus {
     #[serde(default)]
     pub region: Option<String>,
     pub state: BackupState,
+    /// The server knows of none that it made itself. The last success is the newest backup that
+    /// it found there when it started, and another server can have made it.
+    #[serde(default)]
+    pub maybe_of_another_server: bool,
     #[serde(default, with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub last_success: Option<OffsetDateTime>,
