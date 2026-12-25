@@ -980,6 +980,39 @@ impl QueryServerWriteTransaction<'_> {
         }
     }
 
+    /// Kubidm: [QueryServerWriteTransaction::internal_modify] for a migration that runs more
+    /// than once: on every replica, and at every start of a pre-release. Only attributes whose
+    /// value it really changes get a new change id. Otherwise the unchanged value would be the
+    /// newest one, and replace what was changed on another replica in the meantime, such as
+    /// the members of a built-in group. Keep this on an upstream sync, see "Migrations and
+    /// Change Identifiers" in replication_design_and_notes.md.
+    ///
+    /// The entries still pass all plugins, and are written and reloaded as before.
+    fn kubidm_migrate_modify(
+        &mut self,
+        filter: &Filter<FilterInvalid>,
+        modlist: &ModifyList<ModifyInvalid>,
+    ) -> Result<(), OperationError> {
+        let filter = filter
+            .validate(self.get_schema())
+            .map_err(OperationError::SchemaViolation)?;
+        let modlist = modlist
+            .validate(self.get_schema())
+            .map_err(OperationError::SchemaViolation)?;
+        let me = ModifyEvent::new_internal(filter, modlist);
+        let Some(mut partial) = self.modify_pre_apply(&me)? else {
+            return Ok(());
+        };
+        for (pre, post) in partial
+            .pre_candidates
+            .iter()
+            .zip(partial.norm_cand.iter_mut())
+        {
+            post.keep_change_ids_of_unchanged(pre);
+        }
+        self.modify_apply(partial)
+    }
+
     /// This is the same as [QueryServerWriteTransaction::internal_migrate_or_create]
     /// but it will ignore the specified list of attributes, so that if an admin has
     /// modified those values then we don't stomp them.
@@ -1042,7 +1075,7 @@ impl QueryServerWriteTransaction<'_> {
                 Ok(modlist) => {
                     // Apply to &results[0]
                     trace!(?modlist);
-                    self.internal_modify(&filt, &modlist)
+                    self.kubidm_migrate_modify(&filt, &modlist)
                 }
                 Err(e) => Err(OperationError::SchemaViolation(e)),
             }
@@ -1676,7 +1709,7 @@ impl QueryServerWriteTransaction<'_> {
         ),]));
         let modlist =
             ModifyList::new_append(Attribute::Class, EntryClass::KeyObjectJweA256GCM.into());
-        self.internal_modify(&filter, &modlist)?;
+        self.kubidm_migrate_modify(&filter, &modlist)?;
 
         Ok(())
     }
@@ -1791,7 +1824,7 @@ impl QueryServerWriteTransaction<'_> {
             ValueSetAsymmetricAlg::new(AsymmetricAlg::RS256),
         );
 
-        self.internal_modify(&filter, &modlist)?;
+        self.kubidm_migrate_modify(&filter, &modlist)?;
 
         // Purge the legacy flag now.
         let filter = filter_all!(f_eq(
@@ -1801,7 +1834,7 @@ impl QueryServerWriteTransaction<'_> {
 
         let modlist = ModifyList::new_purge(Attribute::OAuth2JwtLegacyCryptoEnable);
 
-        self.internal_modify(&filter, &modlist)?;
+        self.kubidm_migrate_modify(&filter, &modlist)?;
 
         Ok(())
     }

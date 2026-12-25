@@ -578,7 +578,7 @@ pub(crate) mod tests {
     }
 
     /// Start the server as a new process of this version would.
-    async fn start_up(server: &QueryServer, ct: Duration) {
+    pub(crate) async fn start_up(server: &QueryServer, ct: Duration) {
         let mut txn = server.write(ct).await.unwrap();
         txn.set_phase_bootstrap();
         txn.commit().expect("commit");
