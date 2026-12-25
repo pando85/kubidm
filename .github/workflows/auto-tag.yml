@@ -6,8 +6,8 @@ name: Auto tag
 # - the newest CHANGELOG.md section is a release version (vX.Y.Z or vX.Y.Z-pre), and
 # - it equals [workspace.package].version in Cargo.toml (so "-dev" versions never tag), and
 # - the tag does not exist yet.
-# Pushing the tag (with the PAT, so other workflows trigger) starts the Release and Container
-# workflows.
+# Pushing the tag (with a deploy key, because GITHUB_TOKEN would not trigger other workflows) starts
+# the Release and Container workflows.
 'on':
   push:
     branches:
@@ -28,17 +28,21 @@ jobs:
   tag:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/master'
+    # The deploy key can push a tag, and a tag can reach the signing key of the packages. So it is a
+    # secret of this environment, which only master can use: a workflow on another branch can't read it.
+    # Only the step that pushes gets it, and no action of a third party runs here.
+    environment: release-tag
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          token: ${{ secrets.PAT }}
+          persist-credentials: false
 
       - name: Get last changelog version
         id: changelog_reader
-        uses: mindsers/changelog-reader-action@v2
-        with:
-          path: ./CHANGELOG.md
+        run: |
+          version="$(sed -nE 's/^## \[v?([0-9][^]]*)\].*/\1/p' CHANGELOG.md | head -n 1)"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
       - name: Decide whether to tag
         env:
@@ -67,10 +71,18 @@ jobs:
       - name: Create new tag
         if: env.CREATE_TAG == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           OWNER: ${{ github.repository_owner }}
+          RELEASE_TAG_KEY: ${{ secrets.RELEASE_TAG_KEY }}
         run: |
           git config --global user.name "${OWNER}"
           git config --global user.email "${OWNER}@users.noreply.github.com"
           key="$(gpg --list-keys --with-colons | grep '^pub' | cut -d':' -f5)"
           git tag -s "${TAG}" -m "${TAG}" --local-user "${key}"
-          git push origin "${TAG}"
+
+          umask 077
+          printf '%s\n' "${RELEASE_TAG_KEY}" > "${RUNNER_TEMP}/tag-key"
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "${RUNNER_TEMP}/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i ${RUNNER_TEMP}/tag-key -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${RUNNER_TEMP}/known_hosts"
+          git push "git@github.com:${GITHUB_REPOSITORY}.git" "refs/tags/${TAG}"

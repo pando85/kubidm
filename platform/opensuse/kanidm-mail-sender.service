@@ -10,8 +10,7 @@ Wants=time-sync.target network-online.target
 Type=exec
 DynamicUser=yes
 LoadCredential=config:/etc/kubidm/mail-sender
-Environment=KUBIDM_IPA_SYNC_CONFIG=%d/config
-ExecStart=/usr/sbin/kubidm-mail-sender
+ExecStart=/usr/sbin/kubidm-mail-sender --mail-sender-config %d/config
 
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE

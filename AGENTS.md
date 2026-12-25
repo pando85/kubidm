@@ -251,7 +251,8 @@ it), and `scripts/check-builtin-acp-list.py` compares them with the stable relea
 - **Helm**: `helm-lint` job in `.github/workflows/helm.yml` (lint, template, kubeconform, helm-unittest and
   `kubidmd configtest` on every rendered `server.toml`); non-required `helm-kind` job in
   `.github/workflows/helm-kind.yml`
-- **Docs**: mdBook deployed to GitHub Pages at https://pando85.github.io/kubidm/ (book under `/master/`)
+- **Docs**: mdBook deployed to GitHub Pages at https://pando85.github.io/kubidm/: `master` under `/master/`, the newest
+  stable release tag under `/stable/` (see the [release checklist](book/src/developers/release_checklist.md))
 - **Triggers**: `push` starts checks only for `master` and release tags. Other branches are checked through their pull
   request, so a branch without one gets no checks
 - **Docs-only pull requests** skip clippy, the Rust tests, image builds, compatibility and drop-in tests, Windows and
@@ -300,6 +301,8 @@ release) have to refuse each other instead, and converge once both nodes are upg
   The post-merge CI runs on master are the safety net; any failure there is a release blocker and must be fixed forward
   immediately in a new PR.
 - Never force-push master, and never create release tags without the owner's say-so.
+- Never create or move a `v*` tag by hand, with `git push` or with the API. A `v*` tag publishes images and signed
+  packages, and no approval comes after it. `auto-tag.yml` creates the tag when the release pull request is merged.
 - Merge locally verified PRs one at a time; before each merge, re-check that the head still merges cleanly with current
   master.
 - After a merge, delete the PR branch and any local worktree or build directory it used.

@@ -258,6 +258,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     `kubidm service-account api-token destroy ACCOUNT_ID TOKEN_ID`. If you destroyed or replaced the token of a sync
     account, do it again with `kubidm system sync destroy-token` and `kubidm system sync generate-token`, and give the
     new token to the sync tool
+- Debian packages, on a host that moved from upstream Kanidm's packages:
+  - Purging the old `kanidm-unixd` package deleted `/etc/kanidm/unixd`, `/etc/kanidm/config` and the `sshd`
+    configuration that `kubidm-unixd` still used, and nobody could sign in. The files now stay
+  - Going back to upstream Kanidm's packages left `kanidm-unixd` stopped, because its unit names and runtime directory
+    were still links to those of Kubidm
+  - Removing only `kubidm-unixd` and installing it again left its PAM profile out, so passwords were refused
+- openSUSE units: the LDAP sync unit started the IPA sync, and the mail sender unit did not pass its configuration. Both
+  now use their own. The example `server.toml` has the paths of the Debian package
 
 ### Removed
 
