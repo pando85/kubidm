@@ -9,7 +9,7 @@
 //! only if nobody changed the list since the first start of Kubidm.
 
 use crate::prelude::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SNAPSHOT: &str = include_str!("shipped_groups_1_13.txt");
 
@@ -20,19 +20,36 @@ fn test_shipped_groups_only_change_with_the_domain_level() {
     // Replicas that are upgraded together start from the same level.
     const { assert!(DOMAIN_PREVIOUS_TGT_LEVEL == DOMAIN_LEVEL_1_12) };
 
+    let entries = super::migrations::kubidm_shipped_entries().expect("built-in entries");
+    // The snapshot has names: UUIDs of built-in entries are only written in `constants/uuids.rs`.
+    let names: BTreeMap<Uuid, &str> = entries
+        .iter()
+        .filter_map(|entry| {
+            Some((
+                entry.get_uuid()?,
+                entry.get_ava_single_iname(Attribute::Name)?,
+            ))
+        })
+        .collect();
+    let name = |uuid: Uuid| {
+        names
+            .get(&uuid)
+            .map_or_else(|| uuid.to_string(), |name| name.to_string())
+    };
+
     let mut shipped = BTreeSet::new();
-    for entry in super::migrations::kubidm_shipped_entries().expect("built-in entries") {
-        let uuid = entry.get_uuid().expect("uuid");
+    for entry in &entries {
+        let group = name(entry.get_uuid().expect("uuid"));
         for member in entry
             .get_ava_as_refuuid(Attribute::Member)
             .into_iter()
             .flatten()
         {
-            shipped.insert(format!("{uuid} member {member}"));
+            shipped.insert(format!("{group} member {}", name(member)));
         }
         if entry.attribute_equality(Attribute::Class, &EntryClass::Group.into()) {
             for class in entry.get_ava_as_iutf8(Attribute::Class).expect("class") {
-                shipped.insert(format!("{uuid} class {class}"));
+                shipped.insert(format!("{group} class {class}"));
             }
         }
     }
