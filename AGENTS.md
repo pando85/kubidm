@@ -48,10 +48,13 @@ make buildx/kubidmd
 # Kanidm drop-in check: start the Kubidm image on a Kanidm 1.12 data volume
 make test/kanidm-image-swap
 
-# Upgrade the previous release to the local server image and go back (needs docker: CI runs it)
+# Migrate two replicating Kanidm servers to Kubidm, one after the other (needs docker: CI runs it)
+make test/kanidm-two-nodes
+
+# Upgrade the previous release to the local server image and go back (needs docker)
 make test/upgrade-from-release
 
-# The same for two replicating nodes, one after the other (needs docker: CI runs it)
+# The same for two replicating nodes, one after the other (needs docker)
 make test/upgrade-two-nodes
 
 # Spell check
@@ -216,7 +219,8 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 3. Update RELEASE_NOTES.md and CHANGELOG.md (Kubidm changes only; upstream history stays upstream)
 4. Build release binaries
 5. Build and push Docker images with version tags
-6. Set `OLD_VERSION` and `OLD_LEVEL` in `scripts/upgrade-test-lib.sh` to the new release
+6. Set `OLD_VERSION` and `OLD_LEVEL` in `scripts/upgrade-test-lib.sh` to the new release. After the stable 1.13.0, also
+   remove the `workflow_dispatch` condition of the job `upgrade-from-release` in `kanidm-image-swap.yml`
 
 **Extension level rule.** Within a stable `MAJOR.MINOR` series, a patch release never raises
 `KUBIDM_EXTENSION_TGT_LEVEL` and never adds stored data that an earlier patch release of the series can't read (a fork
@@ -254,17 +258,24 @@ it), and `scripts/check-builtin-acp-list.py` compares them with the stable relea
 Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python_tests`, `cargo-deny`, `helm-lint`,
 `Build kubidmd Docker image`, `Build kubidm Docker image`, `Build radius Docker image`, `compatibility-required`
 (storage/UUID parity and upstream-generated database matrix, `kanidm-compatibility.yml`), `kanidm-image-swap-required`
-(`kanidm-image-swap.yml`: Kanidm 1.12 containers swapped for the Kubidm images, plus the Debian unix package drop-in
-test `scripts/test-unix-drop-in.sh`) and `javascript_lint` (`javascript_lint.yml`: ESLint, Prettier and the guide tests;
-it also gates Renovate automerge of JS tooling).
+(`kanidm-image-swap.yml`: Kanidm 1.12 containers swapped for the Kubidm images, two replicating Kanidm servers migrated
+one after the other, plus the Debian unix package drop-in test `scripts/test-unix-drop-in.sh`) and `javascript_lint`
+(`javascript_lint.yml`: ESLint, Prettier and the guide tests; it also gates Renovate automerge of JS tooling).
 
 On pushes to master and release tags the three `Build ... Docker image` checks come from `docker_build_*.yml`, for every
 other event from `kanidm-image-swap.yml`. Their jobs there must exclude `push` only: a required check that is skipped
 counts as passed (`scripts/test-container-builds.py` checks it). Nothing is published except on a push.
 
+`scripts/test-kanidm-two-nodes.sh` runs in the image swap job. It migrates two replicating servers of the latest Kanidm
+release as the [migration guide](book/src/migrating-from-kanidm.md#replicated-deployments) says, with changes between the
+two, and compares every entry, login, token and right before and after. It also covers a Kanidm server that goes on
+running next to a migrated one. When Kanidm releases a version, change `OLD_VERSION` there together with the versions in
+`test-kanidm-image-swap.sh`.
+
 The "Upgrade from the previous Kubidm release" job of `kanidm-image-swap.yml` (`scripts/test-upgrade-from-release.sh`)
-is not a required check. It upgrades the previous release to the built server image, checks that the previous release
-refuses the result, or starts on it and reads it when the extension level is the same, and goes back as
+is not a required check. Until 1.13.0 is out it only runs when somebody starts the workflow by hand, because nobody has
+to upgrade from a release candidate. It upgrades the previous release to the built server image, checks that the
+previous release refuses the result, or starts on it and reads it when the extension level is the same, and goes back as
 [the upgrade runbook](book/src/runbooks/upgrade_kubidm.md#roll-back) says: change both together.
 
 The same job then runs `scripts/test-upgrade-two-nodes.sh`: two replicating nodes of the previous release are upgraded

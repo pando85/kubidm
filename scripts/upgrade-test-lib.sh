@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What the upgrade tests share: the versions to test, containers, checks and the summary.
-# Sourced by test-upgrade-from-release.sh and test-upgrade-two-nodes.sh. The caller sets
+# Sourced by test-upgrade-from-release.sh and upgrade-test-nodes-lib.sh. The caller sets
 # TEST_NAME first.
 #
 # The functions act on the server in SERVER, with its volume in VOL and its published port in
@@ -21,6 +21,11 @@ OLD_LEVEL="${OLD_LEVEL:-8}"
 OLD_SERVER_IMAGE="${OLD_SERVER_IMAGE:-ghcr.io/pando85/kubidmd:${OLD_VERSION}}"
 OLD_TOOLS_IMAGE="${OLD_TOOLS_IMAGE:-ghcr.io/pando85/kubidm-tools:${OLD_VERSION}}"
 NEW_SERVER_IMAGE="${NEW_SERVER_IMAGE:-kubidm/server:devel}"
+# The server's command and database file. Kanidm has others.
+DAEMON="${DAEMON:-/sbin/kubidmd}"
+# shellcheck disable=SC2034 # used in upgrade-test-nodes-lib.sh
+DB_FILE="${DB_FILE:-kubidm.db}"
+AUTH_HEADER="${AUTH_HEADER:-X-KUBIDM-AUTH-SESSION-ID}"
 NEW_LEVEL="$(jq -er .level scripts/kubidm-extension-level.json)"
 MARKER="$(jq -er .UUID_KUBIDM_EXTENSION_INFO scripts/kubidm-uuid-registry.json)"
 
@@ -265,15 +270,15 @@ http_password_auth() {
     api -D "${hdr}" -H 'Content-Type: application/json' \
         -d "{\"step\":{\"init2\":{\"username\":\"${user}\",\"issue\":\"token\",\"privileged\":${privileged}}}}" \
         "${ORIGIN}/v1/auth" >&2
-    sid="$(awk -F': ' 'tolower($1) == "x-kubidm-auth-session-id" { print $2 }' "${hdr}" | tr -d '\r')"
+    sid="$(awk -F': ' -v h="${AUTH_HEADER}" 'tolower($1) == tolower(h) { print $2 }' "${hdr}" | tr -d '\r')"
     if [[ -z "${sid}" ]]; then
-        echo "response to /v1/auth init2 lacks the X-KUBIDM-AUTH-SESSION-ID header:" >&2
+        echo "response to /v1/auth init2 lacks the ${AUTH_HEADER} header:" >&2
         cat "${hdr}" >&2
         return 1
     fi
-    api -H 'Content-Type: application/json' -H "X-KUBIDM-AUTH-SESSION-ID: ${sid}" \
+    api -H 'Content-Type: application/json' -H "${AUTH_HEADER}: ${sid}" \
         -d '{"step":{"begin":"password"}}' "${ORIGIN}/v1/auth" >&2
-    out="$(api -H 'Content-Type: application/json' -H "X-KUBIDM-AUTH-SESSION-ID: ${sid}" \
+    out="$(api -H 'Content-Type: application/json' -H "${AUTH_HEADER}: ${sid}" \
         -d "$(jq -cn --arg p "${pw}" '{step:{cred:{password:$p}}}')" "${ORIGIN}/v1/auth")"
     jq -r '.state.success // empty' <<<"${out}"
 }
@@ -340,7 +345,7 @@ stop_server() {
 offline() {
     local image="$1"
     shift
-    docker run --rm --label "${LABEL}" -v "${VOL}:/data" "${image}" /sbin/kubidmd "$@"
+    docker run --rm --label "${LABEL}" -v "${VOL}:/data" "${image}" "${DAEMON}" "$@"
 }
 
 # dump <image> <name>: the whole database as plain JSON in ${STATE}/<name>.json. The backup

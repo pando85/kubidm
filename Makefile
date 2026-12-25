@@ -156,6 +156,11 @@ test/kanidm-image-swap: ## Swap upstream Kanidm 1.12 containers for Kubidm image
 test/kanidm-image-swap:
 	./scripts/test-kanidm-image-swap.sh
 
+.PHONY: test/kanidm-two-nodes
+test/kanidm-two-nodes: ## Migrate two replicating Kanidm servers to the local image, one after the other
+test/kanidm-two-nodes:
+	./scripts/test-kanidm-two-nodes.sh
+
 .PHONY: test/upgrade-from-release
 test/upgrade-from-release: ## Upgrade the previous Kubidm release to the local image and check the way back
 test/upgrade-from-release:
