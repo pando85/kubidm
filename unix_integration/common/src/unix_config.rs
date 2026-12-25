@@ -230,6 +230,15 @@ pub struct GroupMap {
     pub with: String,
 }
 
+/// A Kubidm account that may sign in although its uid belongs to a local account.
+#[derive(Clone, Debug, Deserialize)]
+pub struct SharedUid {
+    /// The name of the local account.
+    pub local: String,
+    /// The name, SPN or UUID of the Kubidm account.
+    pub with: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct KubidmConfigV2 {
     conn_timeout: Option<u64>,
@@ -237,6 +246,8 @@ struct KubidmConfigV2 {
     pam_allowed_login_groups: Option<Vec<String>>,
     #[serde(default)]
     map_group: Vec<GroupMap>,
+    #[serde(default)]
+    allow_shared_uid: Vec<SharedUid>,
     service_account_token_path: Option<PathBuf>,
 }
 
@@ -284,6 +295,7 @@ pub struct KubidmConfig {
     pub request_timeout: u64,
     pub pam_allowed_login_groups: Vec<String>,
     pub map_group: Vec<GroupMap>,
+    pub allow_shared_uid: Vec<SharedUid>,
     pub service_account_token: Option<String>,
 }
 
@@ -361,6 +373,9 @@ impl Display for UnixdConfig {
                 "kubidm pam_allowed_login_groups: {:#?}",
                 kconfig.pam_allowed_login_groups
             )?;
+            for SharedUid { local, with } in &kconfig.allow_shared_uid {
+                writeln!(f, "kubidm allow_shared_uid: {with} as local {local}")?;
+            }
             writeln!(f, "kubidm conn_timeout: {}", kconfig.conn_timeout)?;
             writeln!(f, "kubidm request_timeout: {}", kconfig.request_timeout)?;
         } else {
@@ -500,6 +515,7 @@ impl UnixdConfig {
             request_timeout: config.request_timeout.unwrap_or(DEFAULT_CONN_TIMEOUT * 2),
             pam_allowed_login_groups: config.pam_allowed_login_groups.unwrap_or_default(),
             map_group,
+            allow_shared_uid: Vec::new(),
             service_account_token: None,
         });
 
@@ -625,6 +641,7 @@ impl UnixdConfig {
                 request_timeout: kconfig.request_timeout.unwrap_or(DEFAULT_CONN_TIMEOUT * 2),
                 pam_allowed_login_groups: kconfig.pam_allowed_login_groups.unwrap_or_default(),
                 map_group: kconfig.map_group,
+                allow_shared_uid: kconfig.allow_shared_uid,
                 service_account_token,
             })
         } else {
@@ -920,12 +937,15 @@ mod tests {
     fn test_v2_provider_section_names() {
         for section in ["kanidm", "kubidm"] {
             let cfg = parse_str(&format!(
-                "version = '2'\n[{section}]\npam_allowed_login_groups = [\"g\"]\n[[{section}.map_group]]\nlocal = \"a\"\nwith = \"b\"\n"
+                "version = '2'\n[{section}]\npam_allowed_login_groups = [\"g\"]\n[[{section}.map_group]]\nlocal = \"a\"\nwith = \"b\"\n[[{section}.allow_shared_uid]]\nlocal = \"c\"\nwith = \"d\"\n"
             ))
             .expect("must parse");
             let kconfig = cfg.kubidm_config.expect("provider enabled");
             assert_eq!(kconfig.pam_allowed_login_groups, vec!["g"]);
             assert_eq!(kconfig.map_group.len(), 1);
+            assert_eq!(kconfig.allow_shared_uid.len(), 1);
+            assert_eq!(kconfig.allow_shared_uid[0].local, "c");
+            assert_eq!(kconfig.allow_shared_uid[0].with, "d");
         }
 
         // Both names at once is ambiguous and must be rejected.
