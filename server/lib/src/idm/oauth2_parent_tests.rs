@@ -477,6 +477,15 @@ async fn test_oauth2_client_credentials_session_lasts(
     _idms_delayed: &mut IdmServerDelayed,
 ) {
     let _client = TestClient::new(idms, CONFIDENTIAL).await;
+    let (client_uuid, tokens) = client_credentials(idms, START).await;
+
+    change_account(idms, after(6), client_uuid).await;
+    assert!(active(idms, &tokens, after(14)).await.0);
+    assert!(!active(idms, &tokens, after(15)).await.0);
+}
+
+/// The client signs in as itself, with the secret that it has now.
+async fn client_credentials(idms: &IdmServer, ct: Duration) -> (Uuid, AccessTokenResponse) {
     let entry = idms
         .proxy_read()
         .await
@@ -493,11 +502,27 @@ async fn test_oauth2_client_credentials_session_lasts(
         .get_ava_single_secret(Attribute::OAuth2RsBasicSecret)
         .map(str::to_string);
     let grant_type = GrantTypeReq::ClientCredentials { scope: None };
-    let tokens = token_request(idms, grant_type, secret, START).await;
+    let tokens = token_request(idms, grant_type, secret, ct).await;
+    (entry.get_uuid(), tokens)
+}
 
-    change_account(idms, after(6), entry.get_uuid()).await;
-    assert!(active(idms, &tokens, after(14)).await.0);
-    assert!(!active(idms, &tokens, after(15)).await.0);
+/// A reset of the client secret ends the sessions of the client itself at once. A person who signed
+/// in to the client stays signed in.
+#[idm_test]
+async fn test_oauth2_client_secret_reset(idms: &IdmServer, _idms_delayed: &mut IdmServerDelayed) {
+    let client = TestClient::new(idms, CONFIDENTIAL).await;
+    let person = certificate_sign_in(idms, &client, START).await;
+    let (client_uuid, old) = client_credentials(idms, START).await;
+    assert!(active(idms, &old, after(1)).await.0);
+
+    let reset = Modify::Purged(Attribute::OAuth2RsBasicSecret);
+    modify(idms, after(1), client_uuid, reset).await;
+    assert!(!active(idms, &old, after(1)).await.0);
+    assert_eq!(active(idms, &person, after(1)).await, (true, true));
+
+    let (_, new) = client_credentials(idms, after(1)).await;
+    change_account(idms, after(8), client_uuid).await;
+    assert!(active(idms, &new, after(8)).await.0);
 }
 
 /// Someone signs out in the minute before the client exchanges its code.

@@ -425,6 +425,10 @@ kubidm system oauth2 reset-basic-secret
 
 Each client has unique access secrets, so this is limited to each oauth2 client.
 
+This also ends the sessions that the client started for itself with the client credentials grant. People who signed in
+to the client stay signed in. If you run more than one server, each one ends them when the reset has replicated to it. A
+service that checks a token by itself, without asking Kubidm, accepts it until it expires, 15 minutes at most.
+
 ## Cryptographic Key Management
 
 Each client has unique cryptographic keys for signing and encryption. These keys are uniquely identifier by a key

@@ -489,6 +489,23 @@ A parent that is not found may not have replicated yet, so it is accepted in the
 
 The tests are in `server/lib/src/idm/oauth2_parent_tests.rs`.
 
+### Client Secrets and Sessions
+
+> **Invariant:** when a server has the new secret of an OAuth2 client, it does not accept a session that the client
+> started for itself with an old one.
+
+The session consistency plugin ends these sessions on the server where the secret is changed. Another server may start
+one with the old secret before the change arrives there, and no plugin runs for a pull. So `merge_state` calls
+`end_sessions_of_old_client_secret` in `server/lib/src/entry.rs`: when the merge changes the secret, the server ends all
+sessions of the client that it had before.
+
+These were all started with an old secret. A session that was started with the new one can only arrive together with it,
+because a server that sends the session also has the change of the secret, and sends it in the same pull. The result
+gets the change ID of the current transaction, and replicates as any revocation.
+
+Until every server has pulled from the others, a session that was started with the old secret can still be accepted. The
+tests are in `server/lib/src/repl/tests/credential_sessions.rs`.
+
 ### API Tokens
 
 A session or a key that is revoked stays in the database as revoked until the trim window has passed, so a merge can see

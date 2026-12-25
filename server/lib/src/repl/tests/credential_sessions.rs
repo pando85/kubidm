@@ -4,7 +4,10 @@
 //! such a change. So the merged account can hold a live session without its credential, and each
 //! server must refuse it when it is used.
 
-use super::{repl_entry, repl_initialise, repl_modify, repl_settle, repl_settle_pair, FirstPull};
+use super::{
+    assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_pull, repl_settle,
+    repl_settle_pair, FirstPull,
+};
 use crate::credential::{tests::webauthn_credential, Credential};
 use crate::idm::account::Account;
 use crate::idm::accountpolicy::ResolvedAccountPolicy;
@@ -19,7 +22,10 @@ use crate::value::{AuthType, SessionState};
 use compact_jwt::{JweCompact, JwsCompact};
 use kubidm_lib_crypto::CryptoPolicy;
 use kubidm_proto::internal::UserAuthToken;
-use kubidm_proto::oauth2::{AccessTokenIntrospectRequest, AccessTokenResponse, ClientPostAuth};
+use kubidm_proto::oauth2::{
+    AccessTokenIntrospectRequest, AccessTokenRequest, AccessTokenResponse, ClientPostAuth,
+    GrantTypeReq,
+};
 use kubidm_proto::v1::{AuthIssueSession, AuthMech};
 use std::str::FromStr;
 use time::OffsetDateTime;
@@ -94,6 +100,38 @@ impl Server {
             .check_oauth2_token_introspect(&request, ct)
             .expect("introspect")
             .active
+    }
+
+    /// The OAuth2 client signs in as itself, with the secret that it has on this server.
+    async fn client_credentials(&self, client: Uuid, ct: Duration) -> AccessTokenResponse {
+        let mut txn = self.idms.proxy_write(ct).await.expect("write txn");
+        let client_secret = txn
+            .qs_write
+            .internal_search_uuid(client)
+            .expect("client")
+            .get_ava_single_secret(Attribute::OAuth2RsBasicSecret)
+            .map(str::to_string);
+        let request = AccessTokenRequest {
+            grant_type: GrantTypeReq::ClientCredentials { scope: None },
+            client_post_auth: ClientPostAuth {
+                client_id: Some(CLIENT_ID.to_string()),
+                client_secret,
+            },
+        };
+        let tokens = txn
+            .check_oauth2_token_exchange(&ClientAuthInfo::none(), &request, ct)
+            .expect("client credentials");
+        txn.commit().expect("commit");
+        tokens
+    }
+
+    /// A change through the IDM server. That also makes it load the clients again.
+    async fn modify(&self, uuid: Uuid, modify: Modify, ct: Duration) {
+        let mut txn = self.idms.proxy_write(ct).await.expect("write txn");
+        txn.qs_write
+            .internal_modify_uuid(uuid, &ModifyList::new_list(vec![modify]))
+            .expect("modify");
+        txn.commit().expect("commit");
     }
 
     async fn userinfo_ok(&self, tokens: &AccessTokenResponse, ct: Duration) -> bool {
@@ -368,4 +406,80 @@ async fn test_repl_oauth2_session_unknown_parent_ended(a: &QueryServer, b: &Quer
     repl_modify(a, at(20), UUID_TESTPERSON_1, modify).await;
     assert!(!server_a.introspect_active(&tokens, at(21)).await);
     assert!(!server_a.userinfo_ok(&tokens, at(21)).await);
+}
+
+/// The secret of an OAuth2 client is reset on A, and before B learns of it the client signs in as
+/// itself there, with the old secret.
+async fn client_secret_reset(a: &QueryServer, b: &QueryServer, first: FirstPull) {
+    let ct = duration_from_epoch_now();
+    let at = |secs: u64| ct + Duration::from_secs(secs);
+
+    let server_b = Server::start(b, ct).await;
+    TestClient::new(&server_b.idms, CONFIDENTIAL).await;
+    let client = b
+        .read()
+        .await
+        .unwrap()
+        .internal_search(filter!(f_eq(
+            Attribute::Name,
+            PartialValue::new_iname(CLIENT_ID)
+        )))
+        .expect("search")
+        .pop()
+        .expect("client")
+        .get_uuid();
+    let known = server_b.client_credentials(client, at(1)).await;
+    let mut from_txn = b.read().await.unwrap();
+    let mut to_txn = a.write(at(2)).await.unwrap();
+    repl_initialise(&mut from_txn, &mut to_txn).expect("Failed to refresh");
+    to_txn.commit().expect("Failed to commit");
+    drop(from_txn);
+    let server_a = Server::start(a, at(3)).await;
+
+    let reset = Modify::Purged(Attribute::OAuth2RsBasicSecret);
+    server_a.modify(client, reset, at(10)).await;
+    let new_a = server_a.client_credentials(client, at(11)).await;
+    let old = server_b.client_credentials(client, at(20)).await;
+    assert!(!server_a.introspect_active(&known, at(21)).await);
+    assert!(server_b.introspect_active(&old, at(21)).await);
+
+    repl_settle_pair(a, b, first, at(30)).await;
+    // This change is only for the test: the pull above was made without the IDM server.
+    let change = Modify::Present(Attribute::Description, Value::new_utf8s("changed on B"));
+    server_b.modify(client, change, at(39)).await;
+    let new_b = server_b.client_credentials(client, at(40)).await;
+    repl_settle(&[a, b], at(50)).await;
+
+    assert_repl_entry_equal(&[a, b], client).await;
+    for (name, server) in [("A", &server_a), ("B", &server_b)] {
+        for (tokens, active) in [
+            (&known, false),
+            (&old, false),
+            (&new_a, true),
+            (&new_b, true),
+        ] {
+            assert_eq!(
+                server.introspect_active(tokens, at(60)).await,
+                active,
+                "wrong state on {name}"
+            );
+        }
+    }
+
+    // Another change of the client that replicates leaves the sessions alone.
+    let change = Modify::Purged(Attribute::Description);
+    repl_modify(a, at(70), client, vec![change]).await;
+    assert!(repl_pull(a, b, at(71)).await);
+    assert!(server_b.introspect_active(&new_a, at(72)).await);
+    assert!(server_b.introspect_active(&new_b, at(72)).await);
+}
+
+#[qs_pair_test]
+async fn test_repl_client_secret_reset_a_first(a: &QueryServer, b: &QueryServer) {
+    client_secret_reset(a, b, FirstPull::AFromB).await
+}
+
+#[qs_pair_test]
+async fn test_repl_client_secret_reset_b_first(a: &QueryServer, b: &QueryServer) {
+    client_secret_reset(a, b, FirstPull::BFromA).await
 }

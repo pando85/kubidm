@@ -45,7 +45,7 @@ use crate::{
     server::access::AccessEffectivePermission,
     value::{
         ApiToken, CredentialType, IndexType, IntentTokenState, OAuth2Session, PartialValue,
-        Session, SyntaxType, TimeBoundedMember, Value,
+        Session, SessionState, SyntaxType, TimeBoundedMember, Value,
     },
     valueset::{self, ScimResolveStatus, ValueSet, ValueSetApiTokenSet, ValueSetSpn},
 };
@@ -751,6 +751,52 @@ fn merge_newer_valueset(
     }
 }
 
+/// Kubidm: this server learns from another one that the secret of an OAuth2 client was changed. The
+/// sessions that the client itself started with the old secret end, also those that the other server
+/// did not know when it changed the secret. The sessions of people are on their accounts.
+///
+/// Every session that is already here was started with an old secret: one that was started with the
+/// new secret can only arrive together with it. So each server ends what it had when it learns of the
+/// change, and that replicates as any revocation.
+///
+/// `merged` is the result of the merge so far. Returns true if a session was ended. Then the
+/// attribute needs a new change id, because no other replica has this result.
+fn end_sessions_of_old_client_secret(
+    client_uuid: Uuid,
+    before: &Eattrs,
+    merged: &mut Eattrs,
+    txn_cid: &Cid,
+) -> bool {
+    let secret = Attribute::OAuth2RsBasicSecret;
+    if before.get(&secret) == merged.get(&secret) {
+        return false;
+    }
+
+    let old_sessions = before
+        .get(&Attribute::OAuth2Session)
+        .and_then(|vs| vs.as_oauth2session_map())
+        .into_iter()
+        .flatten()
+        .filter(|(_, session)| session.rs_uuid == client_uuid)
+        .map(|(session_id, _)| *session_id);
+    let Some(sessions) = merged.get_mut(&Attribute::OAuth2Session) else {
+        return false;
+    };
+
+    let mut ended = false;
+    for session_id in old_sessions {
+        let live = sessions
+            .as_oauth2session_map()
+            .and_then(|sessions| sessions.get(&session_id))
+            .is_some_and(|session| !matches!(session.state, SessionState::RevokedAt(_)));
+        if live {
+            info!(%client_uuid, %session_id, "The client secret changed on another server, ending a session of the client");
+            ended |= sessions.remove(&PartialValue::Refer(session_id), txn_cid);
+        }
+    }
+    ended
+}
+
 /// Kubidm: the API tokens of the newer side that are kept, when an attribute with API tokens changed on
 /// two replicas. `None` if that is all of them, or if the attribute has no API tokens.
 ///
@@ -1129,6 +1175,15 @@ impl Entry<EntryIncremental, EntryNew> {
                             debug_assert!(false);
                         }
                     }
+                }
+
+                if end_sessions_of_old_client_secret(
+                    self.valid.uuid,
+                    &db_ent.attrs,
+                    &mut eattrs,
+                    txn_cid,
+                ) {
+                    changes.insert(Attribute::OAuth2Session, *txn_cid);
                 }
 
                 let mut ecstate = EntryChangeState::build(State::Live {

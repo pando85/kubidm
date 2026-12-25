@@ -96,25 +96,45 @@ impl Plugin for SessionConsistency {
     #[instrument(level = "debug", name = "session_consistency", skip_all)]
     fn pre_modify(
         qs: &mut QueryServerWriteTransaction,
-        _pre_cand: &[Arc<EntrySealedCommitted>],
+        pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &mut Vec<Entry<EntryInvalid, EntryCommitted>>,
         _me: &ModifyEvent,
     ) -> Result<(), OperationError> {
+        Self::end_sessions_of_old_secret(pre_cand, cand);
         Self::modify_inner(qs, cand)
     }
 
     #[instrument(level = "debug", name = "session_consistency", skip_all)]
     fn pre_batch_modify(
         qs: &mut QueryServerWriteTransaction,
-        _pre_cand: &[Arc<EntrySealedCommitted>],
+        pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &mut Vec<Entry<EntryInvalid, EntryCommitted>>,
         _me: &BatchModifyEvent,
     ) -> Result<(), OperationError> {
+        Self::end_sessions_of_old_secret(pre_cand, cand);
         Self::modify_inner(qs, cand)
     }
 }
 
 impl SessionConsistency {
+    /// Kubidm: a client that signed in with client credentials has a session on its own entry. It
+    /// ends when the client secret changes, as the sessions of a person do with their credential. For a
+    /// change that arrives by replication see `end_sessions_of_old_client_secret` in `entry.rs`.
+    fn end_sessions_of_old_secret(
+        pre_cand: &[Arc<EntrySealedCommitted>],
+        cand: &mut [Entry<EntryInvalid, EntryCommitted>],
+    ) {
+        for (pre, post) in pre_cand.iter().zip(cand.iter_mut()) {
+            let secret = Attribute::OAuth2RsBasicSecret;
+            if post.attribute_pres(Attribute::OAuth2Session)
+                && pre.get_ava_single_secret(&secret) != post.get_ava_single_secret(&secret)
+            {
+                info!(client = %pre.get_uuid(), "The client secret changed, ending the sessions of the client");
+                post.purge_ava(&Attribute::OAuth2Session);
+            }
+        }
+    }
+
     /// Kubidm: the valid client certificates that are the parent of an oauth2 session of these
     /// entries, each with its account.
     fn client_certificates<T: Clone + std::fmt::Debug>(

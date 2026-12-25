@@ -27,6 +27,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - OAuth2: the session of a service account that exchanged its API token now also ends when that API token is deleted or
   expires. **After the upgrade, a refresh token from an exchange before it is refused once with `invalid_grant`.** The
   service has to exchange its API token again. Until every server is upgraded, this can happen more than once
+- OAuth2: a reset of a client's basic secret now ends the sessions that the client started for itself with client
+  credentials, on every server. People who signed in to the client stay signed in
 
 ### Fixed
 

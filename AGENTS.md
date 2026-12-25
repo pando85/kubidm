@@ -308,6 +308,9 @@ refuses the result, or starts on it and reads it when the extension level is the
   session of it, and nothing revokes that session until the account changes. An upstream sync can revert this in
   `idm/account.rs`, `idm/server.rs` or `idm/oauth2.rs` without a conflict. See
   [Sessions Without a Credential](book/src/developers/designs/replication_design_and_notes.md#sessions-without-a-credential)
+- Dropping `end_sessions_of_old_client_secret` from `merge_state`: a session that a client started with its old secret
+  on another server stays valid after the reset. An upstream sync can revert this in `entry.rs` without a conflict. See
+  [Client Secrets and Sessions](book/src/developers/designs/replication_design_and_notes.md#client-secrets-and-sessions)
 - Dropping `merge_newer_api_tokens` from `merge_state`: API tokens keep no state when they are deleted, so the merge
   must compare times. An upstream sync can revert this in `entry.rs` without a conflict. See
   [API Tokens](book/src/developers/designs/replication_design_and_notes.md#api-tokens)
