@@ -21,7 +21,7 @@ OLD_LEVEL="${OLD_LEVEL:-8}"
 OLD_SERVER_IMAGE="${OLD_SERVER_IMAGE:-ghcr.io/pando85/kubidmd:${OLD_VERSION}}"
 OLD_TOOLS_IMAGE="${OLD_TOOLS_IMAGE:-ghcr.io/pando85/kubidm-tools:${OLD_VERSION}}"
 NEW_SERVER_IMAGE="${NEW_SERVER_IMAGE:-kubidm/server:devel}"
-# The server's command and database file. Kanidm has others.
+# The server's command and database file. Upstream has others.
 DAEMON="${DAEMON:-/sbin/kubidmd}"
 # shellcheck disable=SC2034 # used in upgrade-test-nodes-lib.sh
 DB_FILE="${DB_FILE:-kubidm.db}"
