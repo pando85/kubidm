@@ -35,6 +35,16 @@ from an older release candidate, read the sections below too. To migrate from Ka
   of it, is withheld, and transport and parse errors no longer name the URL or quote the response. Affects v1.13.0-rc.1
   to rc.3. Nothing already written is rewritten: if a target may have repeated its token, set a new one. See
   [SCIM target failing](https://pando85.github.io/kubidm/master/runbooks/scim_target_failing.html#a-token-in-an-old-error)
+- Replication: a server that starts no longer undoes changes to built-in groups that were made on another server while
+  it was down. Until now **a member removed from `idm_admins` or another built-in group could come back on all
+  servers**, and an added one could disappear. The same went for a built-in group that was deleted or revived, and one
+  that was made a POSIX group could end up in the recycle bin. Affects v1.13.0-rc.1 to rc.3 at every start,
+  `kubidmd domain remigrate`, and the upgrade to a new `MAJOR.MINOR`. Kanidm 1.12 has the same code
+  - **If you run more than one server, check the members of the built-in groups once all are upgraded.** What was undone
+    is not repaired. See
+    [A Removed Member Is Back](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-removed-member-is-back-in-a-built-in-group)
+  - The upgrade from Kanidm 1.12 adds a member to `idm_high_privilege`, so there it can still undo a change that was
+    made on another server in the meantime. Check the members of this group once all servers are upgraded
 
 **Behaviour changes operators must know:**
 

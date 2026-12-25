@@ -42,7 +42,10 @@ older release candidate, read its steps as well.
   membership or just-in-time access ended. The upgrade corrects these groups. See [Dynamic groups].
 - **A server that was away for more than 7 days** could keep deleted accounts and revoked sessions, and bring them back
   on other servers. Now it has to be refreshed first. This only matters if you run more than one server.
-
+- **People removed from a built-in group could get their access back** in 1.13.0-rc.1 to 1.13.0-rc.3. If a member was
+  removed from a group such as `idm_admins` on one server while another one was down, the start of the other server
+  could add them again everywhere. The upgrade stops this, but does not repair what was undone. This only matters if you
+  run more than one server.
 - **The bearer token of an outbound SCIM target** could be stored and logged in 1.13.0-rc.1 to 1.13.0-rc.3, if the
   target repeated it in an error. Now it is kept out. Errors that are already written are not changed.
 
@@ -95,6 +98,12 @@ older release candidate, read its steps as well.
 - **Servers that already differ need a refresh by hand.** The upgrade does not repair them. If a server was ever away
   for more than 7 days, or could not pull from another one for that long, and was not refreshed after that, follow
   [a node was away for more than 7 days]. It also says which server to refresh.
+- **Check who is in the privileged built-in groups once all servers are upgraded.** Someone you removed can be back.
+  Follow [a removed member is back], and also look at the groups that its list does not name, such as
+  `idm_service_desk`.
+- **If you upgrade several servers from Kanidm 1.12**, don't change the members of `idm_high_privilege` during the
+  upgrade, and check them once all servers are upgraded. The upgrade adds a member to this group, which can undo a
+  change that was made on another server in the meantime.
 - **Alert on two new log lines.** `/readyz` can stay 200 with both. Each means that one of two servers must be refreshed
   by hand, and the runbook says which. For the second one, do it within 7 days:
   - `this server has missed changes of another server for too long`
@@ -106,6 +115,7 @@ older release candidate, read its steps as well.
   1.13 domain migration at every start. Stable 1.13.0 waits for upstream Kanidm to finalise its 1.13 storage series.
 - Static members that an earlier revive left in a dynamic group are not removed: remove them by hand.
 - Replication:
+  - If you removed a member that Kubidm ships from a built-in group, each start of a pre-release adds it again.
   - A server that was away for more than 7 days can still show `healthy`. The runbook has the log lines to look for.
   - For up to 10 minutes after a server comes back from almost exactly 7 days, a healthy one that pulls from it can be
     told to refresh. Refresh the server that was away first, or turn `automatic_refresh` off on the others.
@@ -410,3 +420,4 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [entries that are not complete]: https://pando85.github.io/kubidm/master/runbooks/replication.html#entries-that-are-not-complete
 [a node was away for more than 7 days]: https://pando85.github.io/kubidm/master/runbooks/replication.html#a-node-was-away-for-more-than-7-days
 [a token in an old error]: https://pando85.github.io/kubidm/master/runbooks/scim_target_failing.html#a-token-in-an-old-error
+[a removed member is back]: https://pando85.github.io/kubidm/master/runbooks/replication.html#a-removed-member-is-back-in-a-built-in-group
