@@ -214,6 +214,10 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 
 ### Release Workflow
 
+**Rolling releases.** There is no release schedule. Only the newest release gets fixes, including security fixes: no
+backports, no release branches, no maintained old series. The policy for users is in
+[the book](book/src/support.md#releases): don't write dates or support periods for Kubidm releases anywhere.
+
 1. Update version in Cargo.toml
 2. Run `make prep` to check outdated/audit
 3. Update RELEASE_NOTES.md and CHANGELOG.md (Kubidm changes only; upstream history stays upstream)

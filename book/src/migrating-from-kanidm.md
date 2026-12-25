@@ -41,8 +41,8 @@ own and is independent of upstream patch numbers.
 | Tools (CLI) | `docker.io/kanidm/tools`  | `ghcr.io/pando85/kubidm-tools` |
 | RADIUS      | `docker.io/kanidm/radius` | `ghcr.io/pando85/radius`       |
 
-Release images are tagged `X.Y.Z`, `X.Y` and `latest`; `devel` follows the `master` branch. Pin `X.Y.Z` (or at least
-`X.Y`) in production, the same way you would pin a Kanidm version.
+Release images are tagged `X.Y.Z`, `X.Y` and `latest`; `devel` follows the `master` branch. Pin `X.Y.Z` in production,
+and move it with each release: [only the newest release gets fixes](support.md#releases), also when you pin `X.Y`.
 
 Pre-releases are tagged only with their full version, such as `1.13.0-rc.4`, and do not move `X.Y` or `latest`. The
 current Kubidm release is the release candidate `1.13.0-rc.4`: `1.13` and `latest` are published with stable 1.13.0, so
