@@ -163,6 +163,15 @@ fn authorized(headers: &HeaderMap) -> bool {
         == Some(&format!("Bearer {TOKEN}"))
 }
 
+/// Repeat the credential that was sent, as a careless service provider would.
+fn unauthorized(headers: &HeaderMap) -> Response {
+    let sent = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    error(StatusCode::UNAUTHORIZED, &format!("bad token: {sent}"))
+}
+
 /// One page of `items`, two at a time whatever was asked, to exercise paging.
 fn page<T: Clone + serde::Serialize>(items: Vec<T>, query: &BTreeMap<String, String>) -> Response {
     let start = query
@@ -188,7 +197,7 @@ async fn list_users(
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Response {
     if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "bad token");
+        return unauthorized(&headers);
     }
     let provider = lock(&provider);
     let users = provider
@@ -208,7 +217,7 @@ async fn create_user(
     Json(mut user): Json<ScimUserResource>,
 ) -> Response {
     if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "bad token");
+        return unauthorized(&headers);
     }
     let mut provider = lock(&provider);
     provider.posted_users.push(user.user_name.clone());
@@ -237,7 +246,7 @@ async fn user(
     body: String,
 ) -> Response {
     if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "bad token");
+        return unauthorized(&headers);
     }
     let mut provider = lock(&provider);
     if !provider.users.contains_key(&id) {
@@ -288,7 +297,7 @@ async fn list_groups(
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Response {
     if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "bad token");
+        return unauthorized(&headers);
     }
     let provider = lock(&provider);
     let groups = provider
@@ -308,7 +317,7 @@ async fn create_group(
     Json(mut group): Json<ScimGroupResource>,
 ) -> Response {
     if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "bad token");
+        return unauthorized(&headers);
     }
     let mut provider = lock(&provider);
     if provider
@@ -336,7 +345,7 @@ async fn group(
     body: String,
 ) -> Response {
     if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "bad token");
+        return unauthorized(&headers);
     }
     let mut provider = lock(&provider);
     if !provider.groups.contains_key(&id) {
@@ -1093,7 +1102,7 @@ async fn test_scim_provisioning_rejected_token() {
     set_target(&admin, ATTR_SCIM_TARGET_ENABLED, "true").await;
 
     let entry = status_eventually(&admin, "the rejection is recorded", |entry| {
-        status_value(entry, ATTR_SCIM_TARGET_LAST_ERROR) == Some("HTTP 401: bad token")
+        status_value(entry, ATTR_SCIM_TARGET_LAST_ERROR) == Some("HTTP 401: Unauthorized")
     })
     .await;
     assert_eq!(status_value(&entry, ATTR_SCIM_TARGET_LAST_SUCCESS), None);
@@ -1116,7 +1125,7 @@ async fn test_scim_provisioning_rejected_token() {
     status_eventually(&admin, "the error is cleared", up_to_date).await;
 
     // The audit log records the failed pass with its error, and no token.
-    let audit = audit_eventually(&audit_path, r#""reason":"HTTP 401: bad token""#).await;
+    let audit = audit_eventually(&audit_path, r#""reason":"HTTP 401: Unauthorized""#).await;
     for token in [REJECTED_TOKEN, TOKEN] {
         let line = audit.lines().find(|line| line.contains(token));
         assert_eq!(line, None, "a bearer token is in the audit log");
