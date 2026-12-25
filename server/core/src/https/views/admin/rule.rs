@@ -3,6 +3,7 @@
 use kubidm_proto::{attribute::Attribute, internal::Filter as Rule};
 use kubidmd_lib::{
     constants::EntryClass,
+    prelude::Uuid,
     server::directory::{
         rules::{DirectoryRule, DirectoryRuleFault},
         DirectoryRef,
@@ -17,8 +18,8 @@ pub(super) struct Term {
     /// The entry that the value refers to.
     pub(super) target: Option<DirectoryRef>,
     pub(super) after: &'static str,
-    /// It refers to an entry that is not there.
-    pub(super) is_missing: bool,
+    /// What it means that the entry is not there.
+    pub(super) missing: Option<&'static str>,
 }
 
 /// A rule is a tree. The template gets it as a row of parts, because it can't call itself.
@@ -83,7 +84,7 @@ fn term(rule: &DirectoryRule, filter: &Rule, not: bool) -> Term {
     match filter {
         Rule::Eq(attr, value) => {
             let attr = Attribute::from(attr.as_str());
-            let (before, after) = match attr {
+            let (before, after) = match &attr {
                 Attribute::Class => {
                     let class = value.to_lowercase();
                     let classes = [
@@ -111,15 +112,28 @@ fn term(rule: &DirectoryRule, filter: &Rule, not: bool) -> Term {
                 Attribute::DirectMemberOf => (format!("{is} a direct member of"), ""),
                 Attribute::EntryManagedBy => (format!("{is} managed by"), ""),
                 Attribute::Uuid => (format!("{is} exactly"), ""),
-                attr => (about(&attr, "is", "is not", not), ""),
+                attr => (about(attr, "is", "is not", not), ""),
             };
-            let target = rule.names.get(value);
+            // The server compares a UUID with those of entries, also if nothing has it. Any other
+            // reference to nothing ends the whole rule, see `plugins::dyngroup`.
+            let is_plain_value = attr == Attribute::Uuid && Uuid::parse_str(value).is_ok();
+            let target = rule.names.get(value.as_str());
             Term {
                 before,
                 value: Some(value.clone()),
                 target: target.cloned().flatten(),
                 after,
-                is_missing: target == Some(&None),
+                missing: (target == Some(&None)).then_some(match (is_plain_value, not) {
+                    (false, _) => {
+                        "There is nothing with this name or UUID, so the rule matches nobody."
+                    }
+                    (true, false) => {
+                        "There is nothing with this UUID, so nobody matches this part."
+                    }
+                    (true, true) => {
+                        "There is nothing with this UUID, so this part excludes nobody."
+                    }
+                }),
             }
         }
         Rule::Cnt(attr, value) => Term {

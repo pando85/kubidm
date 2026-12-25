@@ -82,6 +82,14 @@ fn a_list_never_hides_a_part_of_a_rule() {
         Rule::And(vec![person(), eq("gidnumber", "7")]),
         Rule::And(vec![person(), Rule::Pres("mail".to_string())]),
         Rule::And(vec![person(), Rule::Or(vec![]), eq("memberof", "a")]),
+        // It matches nobody. A list without conditions would match everyone.
+        Rule::And(vec![person(), Rule::Or(vec![])]),
+        // The form takes away the spaces.
+        Rule::And(vec![
+            person(),
+            Rule::Cnt("displayname".to_string(), " li".to_string()),
+        ]),
+        Rule::And(vec![person(), Rule::Cnt("name".to_string(), String::new())]),
         Rule::And(vec![person(), eq("class", "account")]),
         Rule::And(vec![
             person(),
@@ -135,9 +143,29 @@ fn form_is_read_in_order() {
             ],
         }
     );
-    // A condition never goes away because half of it is missing.
-    let half = Draft::read(None, pairs(Some(("test", "in_group")))).0;
-    assert_eq!(half.simple.conditions[2], condition(Test::InGroup, ""));
+    assert!(!draft.is_broken);
+    // Nothing is guessed: what is left could match more people.
+    for extra in [
+        ("test", "in_group"),
+        ("value", "x"),
+        ("action", "x"),
+        ("remove", "x"),
+    ] {
+        assert!(Draft::read(None, pairs(Some(extra))).0.is_broken);
+    }
+    let read = |form: &[(&str, &str)]| {
+        let form = form.iter().map(|(a, b)| (a.to_string(), b.to_string()));
+        Draft::read(None, form.collect()).0
+    };
+    for form in [
+        &[("name", "a")][..],
+        &[("who", "everything")],
+        &[("who", "people"), ("test", "x"), ("value", "x")],
+    ] {
+        assert!(read(form).is_broken, "{form:?}");
+    }
+    // Someone removed all conditions, and the form said what that means.
+    assert!(!read(&[("who", "people"), ("join", "all")]).is_broken);
     for (extra, expected) in [
         (("action", "add"), Some(Action::Add)),
         (("action", "switch"), Some(Action::Switch)),
@@ -157,6 +185,7 @@ fn form_for_the_rule_of_a_group() {
         fault: None,
     };
     let group = record(1, "vienna");
+    let unseen = "no right to read. What you save here replaces it.";
     let draft = Draft::of(&group, Some(&rule));
     assert_eq!(
         draft.simple.conditions,
@@ -168,12 +197,16 @@ fn form_for_the_rule_of_a_group() {
     rule.filter = Some(eq("memberof", "staff"));
     let html = html(Draft::of(&group, Some(&rule)));
     assert!(html.contains("Rule as JSON"));
-    assert!(!html.contains("name=\"test\""));
+    assert!(!html.contains("name=\"test\"") && !html.contains(unseen));
 
-    // Not readable: nothing pretends to be the rule.
+    // Not readable: nothing pretends to be the rule, also after a button in the form.
     rule.filter = None;
     let draft = Draft::of(&group, Some(&rule));
-    assert_eq!((draft.simple, draft.json), (Simple::default(), None));
+    assert_eq!((&draft.simple, &draft.json), (&Simple::default(), &None));
+    let html = super::tests::html(draft);
+    assert!(html.contains(unseen) && html.contains("name=\"unseen\""));
+    let form = vec![("unseen".to_string(), "1".to_string())];
+    assert!(Draft::read(Some(group.row.uuid), form).0.replaces_unseen);
 }
 
 #[test]

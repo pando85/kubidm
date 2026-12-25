@@ -13,7 +13,8 @@ pub struct DirectoryRule {
     /// `None` if the reader can't read it.
     pub filter: Option<ProtoFilter>,
     /// The entries that the rule refers to, by the name or UUID as the rule has it. `None` if there
-    /// is no such entry: then the rule matches nobody.
+    /// is no such entry: then the rule matches nobody, except for a UUID that is compared with the
+    /// `uuid` of entries. That one is only a value.
     pub names: BTreeMap<String, Option<DirectoryRef>>,
     pub fault: Option<DirectoryRuleFault>,
 }
@@ -134,8 +135,8 @@ impl QueryServerReadTransaction<'_> {
     }
 
     /// The entry that a rule refers to. Its name is part of the rule, which the reader can read, or
-    /// it is that of a group. The name of someone who only has their UUID there is not shown to a
-    /// reader who can't see them.
+    /// it is that of a group. If someone is there by their UUID or UNIX ID, a reader who can't see
+    /// them does not learn their name.
     fn directory_rule_target(
         &mut self,
         ident: &Identity,
@@ -153,8 +154,9 @@ impl QueryServerReadTransaction<'_> {
         }
         let mut target = self.directory_refs(ident, &BTreeSet::from([uuid]))?.pop();
         if let Some(hidden) = target.as_mut().filter(|target| target.entry.is_none()) {
-            if Uuid::parse_str(value).is_ok() && !self.directory_is_group(uuid)? {
-                hidden.name = uuid.to_string();
+            let name = value.split('@').next().unwrap_or_default();
+            if !name.eq_ignore_ascii_case(&hidden.name) && !self.directory_is_group(uuid)? {
+                hidden.name = value.to_string();
             }
         }
         Ok(target)

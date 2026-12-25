@@ -11,6 +11,8 @@ fn not(rule: Rule) -> Rule {
     Rule::AndNot(Box::new(rule))
 }
 
+const GONE: &str = "11111111-1111-4111-8111-111111111111";
+
 /// A rule on one line, with `(` and `)` around the parts of a title.
 fn said(filter: Rule) -> String {
     let rule = DirectoryRule {
@@ -21,6 +23,7 @@ fn said(filter: Rule) -> String {
                 Some(reference(DirectoryKind::Groups, 7, "staff")),
             ),
             ("gone".to_string(), None),
+            (GONE.to_string(), None),
         ]),
         fault: None,
     };
@@ -33,8 +36,8 @@ fn said(filter: Rule) -> String {
             Part::Close => ")".to_string(),
             Part::Term(term) => {
                 let value = term.value.as_deref().unwrap_or_default();
-                let missing = if term.is_missing { " MISSING" } else { "" };
-                format!("[{} {value}{}{missing}]", term.before, term.after)
+                let missing = term.missing.unwrap_or_default();
+                format!("[{} {value}{}]{missing}", term.before, term.after)
             }
         })
         .collect::<Vec<_>>()
@@ -54,7 +57,7 @@ fn rules_in_words() {
         ),
         (
             not(eq("memberof", "gone")),
-            "[Is not in gone, neither directly nor through another group MISSING]",
+            "[Is not in gone, neither directly nor through another group]There is nothing with this name or UUID, so the rule matches nobody.",
         ),
         (contains.clone(), "[An email address contains @example.com]"),
         (not(contains), "[No email address contains @example.com]"),
@@ -82,6 +85,14 @@ fn rules_in_words() {
         (
             not(not(eq("name", "a"))),
             "None of these: ( [The username or group name is not a] )",
+        ),
+        (
+            eq("uuid", GONE),
+            &format!("[Is exactly {GONE}]There is nothing with this UUID, so nobody matches this part."),
+        ),
+        (
+            not(eq("uuid", GONE)),
+            &format!("[Is not exactly {GONE}]There is nothing with this UUID, so this part excludes nobody."),
         ),
         (
             eq("name", EVIL),

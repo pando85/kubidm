@@ -178,15 +178,38 @@ async fn test_directory_rule_faults(server: &QueryServer) {
     let mut txn = server.write(ct).await.expect("txn");
     let managed_by = ProtoFilter::Eq(Attribute::EntryManagedBy.to_string(), PLAIN.to_string());
     let hidden = PLAIN.to_string();
+    // Only a rule from an earlier version can have a UNIX ID there.
+    txn.internal_modify_uuid(
+        PLAIN,
+        &ModifyList::new_list(vec![
+            Modify::Present(Attribute::Class, EntryClass::PosixAccount.to_value()),
+            Modify::Present(Attribute::GidNumber, Value::new_uint32(70007)),
+        ]),
+    )
+    .expect("modify");
+    let managed =
+        |who: &str| ProtoFilter::Eq(Attribute::EntryManagedBy.to_string(), who.to_string());
+    let (number, name) = ("70007".to_string(), "Plain".to_string());
     let admins = UUID_IDM_ADMINS.to_string();
     set_rule(
         &mut txn,
         RULE,
-        ProtoFilter::Or(vec![managed_by, in_group(&admins)]),
+        ProtoFilter::Or(vec![
+            managed_by,
+            in_group(&admins),
+            managed(&number),
+            managed(&name),
+        ]),
     );
     txn.commit().expect("commit");
     let rule = rule_for(server, RULE_ADMIN, RULE).await;
-    for (value, name) in [(&hidden, hidden.as_str()), (&admins, "idm_admins")] {
+    for (value, name) in [
+        (&hidden, hidden.as_str()),
+        (&admins, "idm_admins"),
+        (&number, "70007"),
+        // The rule says this name itself.
+        (&name, "plain"),
+    ] {
         let target = rule.names[value].as_ref().expect("target");
         assert_eq!((target.name.as_str(), &target.entry), (name, &None));
     }

@@ -23,7 +23,7 @@
 		(% when Part::Close %)
 		</ul></li>
 		(% when Part::Term with (term) %)
-		<li>(( term.before ))(% if let Some(target) = &term.target %) (% if let Some(link) = self::link_of(target) %)<a href="(( link ))">(( target.name ))</a>(% else %)<b>(( target.name ))</b>(% endif %)(% else if let Some(value) = &term.value %) <b>(( value ))</b>(% endif %)(( term.after ))(% if term.is_missing %)<small class="k-warn">(% include "kit/icons/alert.html" %)<span>There is nothing with this name, so the rule matches nobody.</span></small>(% endif %)</li>
+		<li>(( term.before ))(% if let Some(target) = &term.target %) (% if let Some(link) = self::link_of(target) %)<a href="(( link ))">(( target.name ))</a>(% else %)<b>(( target.name ))</b>(% endif %)(% else if let Some(value) = &term.value %) <b>(( value ))</b>(% endif %)(( term.after ))(% if let Some(missing) = term.missing %)<small class="k-warn">(% include "kit/icons/alert.html" %)<span>(( missing ))</span></small>(% endif %)</li>
 		(% endmatch %)
 		(% endfor %)
 	</ul>

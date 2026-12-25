@@ -168,6 +168,10 @@ impl Condition {
             },
             _ => return None,
         };
+        // The form takes spaces away and refuses an empty value, so it can't show these.
+        if value.is_empty() || value.trim() != value {
+            return None;
+        }
         Test::ALL
             .into_iter()
             .find(|test| test.rule(value.clone()) == *rule)
@@ -213,7 +217,8 @@ impl Simple {
         let (first, rest) = parts.split_first()?;
         let who = Who::of(first)?;
         let (any, conditions) = match rest {
-            [Rule::Or(parts)] => (
+            // One without parts matches nobody, and a list without conditions matches everyone.
+            [Rule::Or(parts)] if !parts.is_empty() => (
                 true,
                 parts
                     .iter()
@@ -318,6 +323,10 @@ struct Draft {
     /// In place of `simple`.
     json: Option<String>,
     problem: Option<Problem>,
+    /// The group has a rule that the reader can't read. Saving replaces it.
+    replaces_unseen: bool,
+    /// A part of the form is missing or unknown. It must not become a rule for more people.
+    is_broken: bool,
     /// The field that the reader needs next, if there is no problem.
     focus: Option<Field>,
 }
@@ -333,6 +342,7 @@ impl Draft {
         // The first test belongs to the first value. htmx sends all tests before all values.
         let (mut tests, mut values) = (Vec::new(), Vec::new());
         let mut action = None;
+        let (mut has_who, mut is_known) = (false, true);
         for (field, value) in form {
             match field.as_str() {
                 "name" => draft.name = value,
@@ -340,32 +350,35 @@ impl Draft {
                 "who" => {
                     if let Some(who) = Who::ALL.into_iter().find(|who| who.id() == value) {
                         draft.simple.who = who;
+                        has_who = true;
                     }
                 }
                 "join" => draft.simple.any = value == "any",
-                "test" => tests.push(
-                    Test::ALL
-                        .into_iter()
-                        .find(|test| test.id() == value)
-                        .unwrap_or_default(),
-                ),
+                "test" => {
+                    let test = Test::ALL.into_iter().find(|test| test.id() == value);
+                    is_known &= test.is_some();
+                    tests.push(test.unwrap_or_default());
+                }
                 "value" => values.push(value),
+                "unseen" => draft.replaces_unseen = true,
                 "json" => draft.json = Some(value),
                 "action" => {
                     action = match value.as_str() {
                         "add" => Some(Action::Add),
                         "switch" => Some(Action::Switch),
                         _ => None,
-                    }
+                    };
+                    is_known &= action.is_some();
                 }
-                "remove" => action = value.parse().ok().map(Action::Remove),
+                "remove" => {
+                    action = value.parse().ok().map(Action::Remove);
+                    is_known &= action.is_some();
+                }
                 _ => {}
             }
         }
-        // One without the other stays as a condition with nothing in it, which is a problem to correct.
-        let conditions = tests.len().max(values.len());
-        tests.resize(conditions, Test::default());
-        values.resize(conditions, String::new());
+        let is_whole = draft.json.is_some() || (has_who && tests.len() == values.len());
+        draft.is_broken = !is_known || !is_whole;
         draft.simple.conditions = tests
             .into_iter()
             .zip(values)
@@ -379,6 +392,7 @@ impl Draft {
         let mut draft = Draft {
             group: Some(group.row.uuid),
             name: group.row.name.clone(),
+            replaces_unseen: rule.is_none_or(|rule| rule.filter.is_none()),
             ..Draft::default()
         };
         // Without the right to read it, there is only a new one to write.
@@ -461,6 +475,9 @@ impl Draft {
     /// The rule that was entered. Names of groups become UUIDs, so that the rule stays right when a
     /// group gets another name.
     async fn rule(&self, visit: &Visit) -> Result<Rule, Unfinished> {
+        if self.is_broken {
+            return Err(Unfinished::Refused(OperationError::InvalidRequestState));
+        }
         if let Some(json) = &self.json {
             return read_json(json).map_err(Unfinished::Problem);
         }
@@ -505,6 +522,10 @@ impl Draft {
 
     /// The form after a button that changes only the form.
     async fn after(mut self, action: Action, visit: &Visit) -> Response {
+        if self.is_broken {
+            let err = OperationError::InvalidRequestState;
+            return visit.refuse(PLACE, Refusal::from_error(&err));
+        }
         match action {
             Action::Add => {
                 if self.may_add() {
@@ -534,13 +555,10 @@ impl Draft {
     async fn switched(&mut self, visit: &Visit) -> Result<(), Unfinished> {
         match &self.json {
             None => {
-                let nothing = self
-                    .simple
-                    .conditions
-                    .iter()
-                    .all(|c| c.value.trim().is_empty());
-                self.json = Some(if nothing {
-                    pretty(&self.simple.who.rule())
+                // Nothing was entered yet, so there is no rule yet either.
+                let untouched = self.simple.conditions == [Condition::default()];
+                self.json = Some(if untouched {
+                    String::new()
                 } else {
                     pretty(&self.rule(visit).await?)
                 });

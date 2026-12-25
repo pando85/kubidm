@@ -1,7 +1,7 @@
 //! Kubidm: the pages for the rules of dynamic groups: who reads and changes them, and what every
 //! refusal of the server says there.
 
-use super::web_directory::{group_uuid, login_idm_admin, visitor, Answer, Visitor};
+use super::web_directory::{group_uuid, login_idm_admin, person_uuid, visitor, Answer, Visitor};
 use kubidm_client::{KubidmClient, StatusCode};
 use kubidm_proto::constants::ATTR_DYNMEMBER;
 use kubidmd_core::config::ServerRole;
@@ -15,6 +15,11 @@ const GROUP: &str = "rule_group";
 /// A condition as the form sends it.
 fn condition<'a>(test: &'a str, value: &'a str) -> [(&'a str, &'a str); 2] {
     [("test", test), ("value", value)]
+}
+
+/// A list with one condition.
+fn list<'a>(test: &'a str, value: &'a str) -> [(&'a str, &'a str); 3] {
+    [("who", "people"), ("test", test), ("value", value)]
 }
 
 fn json(rule: &str) -> [(&str, &str); 1] {
@@ -143,7 +148,7 @@ async fn test_web_directory_rule_by_role(rsclient: &KubidmClient) {
     let html = group_admin.page(&edit).await;
     assert!(!html.contains(STAFF) && !html.contains("Save rule"));
     let path = format!("/group/{uuid}/rule");
-    let change = condition("not_in_group", STAFF);
+    let change = list("not_in_group", STAFF);
     let answer = group_admin.post(&path, &change).await;
     assert_eq!(answer.status, StatusCode::FORBIDDEN);
     assert_eq!(members(rsclient, GROUP).await, [PLAIN]);
@@ -194,25 +199,25 @@ async fn test_web_directory_rule_refusals(rsclient: &KubidmClient) {
 
     // Problems of one field, with the form.
     for (form, words) in [
-        (named(" ", &condition("in_group", STAFF)), "Enter a name."),
+        (named(" ", &list("in_group", STAFF)), "Enter a name."),
         (
-            named(STAFF, &condition("in_group", STAFF)),
+            named(STAFF, &list("in_group", STAFF)),
             "Another entry already uses",
         ),
         (
-            named("Not a name!", &condition("in_group", STAFF)),
+            named("Not a name!", &list("in_group", STAFF)),
             "be the name of a group",
         ),
         (
-            named(GROUP, &condition("in_group", "")),
+            named(GROUP, &list("in_group", "")),
             "or remove this condition.",
         ),
         (
-            named(GROUP, &condition("mail_contains", " ")),
+            named(GROUP, &list("mail_contains", " ")),
             "or remove this condition.",
         ),
         (
-            named(GROUP, &condition("in_group", PLAIN)),
+            named(GROUP, &list("in_group", PLAIN)),
             "No group has this name.",
         ),
         (named(GROUP, &json("{")), "be read as a rule"),
@@ -254,7 +259,7 @@ async fn test_web_directory_rule_refusals(rsclient: &KubidmClient) {
     // Someone who can't read people can't find out about them with a rule.
     let blind = visitor(rsclient, "rule_blind", &["idm_dyngroup_admins"]).await;
     blind.unlock().await;
-    let form = named(GROUP, &condition("mail_contains", "@"));
+    let form = named(GROUP, &list("mail_contains", "@"));
     let html = [&form[..], &json("{\"eq\":[\"name\",\"rule_plain\"]}")].concat();
     refused(
         &blind.post(create, &html).await,
@@ -263,11 +268,11 @@ async fn test_web_directory_rule_refusals(rsclient: &KubidmClient) {
 
     // Through relations with other groups.
     let answer = admin
-        .post(create, &named(GROUP, &condition("in_group", STAFF)))
+        .post(create, &named(GROUP, &list("in_group", STAFF)))
         .await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.html);
     let uuid = group_uuid(rsclient, GROUP).await;
-    let itself = condition("in_group", GROUP);
+    let itself = list("in_group", GROUP);
     refused(
         &admin.post(&format!("/group/{uuid}/rule"), &itself).await,
         &["ask for the members that it decides itself."],
@@ -299,4 +304,93 @@ async fn test_web_directory_rule_refusals(rsclient: &KubidmClient) {
     let html = admin.page(&format!("/ui/admin/group/{uuid}/view")).await;
     assert!(html.contains(">rule_crew</a>"));
     assert_eq!(members(rsclient, GROUP).await, [PLAIN]);
+}
+
+/// Nothing that was left empty, or that the form can't show, becomes a rule for everyone.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_directory_rule_never_for_everyone(rsclient: &KubidmClient) {
+    let (_, _, admin) = setup(rsclient).await;
+    admin.unlock().await;
+    let create = "/group/create_by_rule";
+    let empty_or = json("{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"or\":[]}]}");
+    let switch = ("action", "switch");
+    let name = ("name", GROUP);
+
+    let answer = admin.post(create, &[name, empty_or[0], switch]).await;
+    assert!(answer.html.contains("show all of this rule"));
+    assert!(answer.html.contains("name=\"json\""));
+    let answer = admin.post(create, &[name, empty_or[0]]).await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+
+    // The untouched form gives an empty field, which can't be saved.
+    let answer = admin
+        .post(
+            create,
+            &[&[name, switch][..], &list("in_group", "")].concat(),
+        )
+        .await;
+    assert!(answer.html.contains("name=\"json\"") && !answer.html.contains("person"));
+    let answer = admin.post(create, &[name, ("json", "")]).await;
+    assert!(answer.html.contains("Enter a rule."));
+    // More than that is not dropped.
+    for conditions in [
+        &list("not_in_group", "")[..],
+        &[&list("in_group", "")[..], &condition("in_group", "")].concat(),
+    ] {
+        let answer = admin
+            .post(create, &[&[name, switch][..], conditions].concat())
+            .await;
+        assert!(answer.html.contains("or remove this condition."));
+        assert!(!answer.html.contains("name=\"json\""));
+    }
+    // A form with something missing.
+    for form in [
+        &[name][..],
+        &[name, ("who", "people"), ("test", "in_group")],
+    ] {
+        let answer = admin.post(create, form).await;
+        assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    assert_eq!(rsclient.idm_group_get(GROUP).await.expect("get"), None);
+}
+
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_directory_rule_without_someone(rsclient: &KubidmClient) {
+    let (_, _, admin) = setup(rsclient).await;
+    admin.unlock().await;
+    let gone = person_uuid(rsclient, PLAIN).await;
+    let rule = format!("{{\"and\":[{{\"cnt\":[\"name\",\"rule_\"]}},{{\"eq\":[\"class\",\"person\"]}},{{\"andnot\":{{\"eq\":[\"uuid\",\"{gone}\"]}}}}]}}");
+    let answer = admin
+        .post("/group/create_by_rule", &[("name", GROUP), ("json", &rule)])
+        .await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.html);
+    let others = [RULE_ADMIN, GROUP_ADMIN];
+    assert_eq!(members(rsclient, GROUP).await, others);
+    rsclient
+        .idm_person_account_delete(PLAIN)
+        .await
+        .expect("Failed to delete");
+    assert_eq!(members(rsclient, GROUP).await, others);
+    let uuid = group_uuid(rsclient, GROUP).await;
+    let html = admin.page(&format!("/ui/admin/group/{uuid}/view")).await;
+    assert!(html.contains("so this part excludes nobody."));
+    assert!(!html.contains("matches nobody"));
+}
+
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_directory_rule_limit(rsclient: &KubidmClient) {
+    let (_, _, admin) = setup(rsclient).await;
+    admin.unlock().await;
+    let rule = "{\"eq\":[\"name\",\"nobody_has_this\"]}";
+    for at in 0..=100 {
+        let name = format!("rule_limit_{at}");
+        let answer = admin
+            .post("/group/create_by_rule", &[("name", &name), ("json", rule)])
+            .await;
+        if at < 100 {
+            assert_eq!(answer.status, StatusCode::OK, "{at}: {}", answer.html);
+        } else {
+            refused(&answer, &["already 100 groups with a rule"]);
+        }
+    }
 }

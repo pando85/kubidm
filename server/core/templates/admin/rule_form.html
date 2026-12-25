@@ -18,6 +18,13 @@
 		<p class="k-help" id="description-help">What members of the group can do.</p>
 	</div>
 	(% endif %)
+	(% if draft.replaces_unseen %)
+	<input type="hidden" name="unseen" value="1">
+	<div class="k-note wait mb-4">
+		(% include "kit/icons/alert.html" %)
+		<div class="k-min0"><p>This group has a rule that your account has no right to read. What you save here replaces it.</p></div>
+	</div>
+	(% endif %)
 	(% if let Some(json) = &draft.json %)
 	(% let json_error = draft.json_error() %)
 	<div class="k-field">

@@ -125,7 +125,7 @@ pub(crate) async fn visitor(rsclient: &KubidmClient, id: &str, groups: &[&str]) 
     login(rsclient, id, NOT_ADMIN_TEST_PASSWORD).await
 }
 
-async fn person_uuid(rsclient: &KubidmClient, id: &str) -> String {
+pub(crate) async fn person_uuid(rsclient: &KubidmClient, id: &str) -> String {
     rsclient
         .idm_person_account_get(id)
         .await

@@ -311,7 +311,7 @@ test("Groups with a rule", async ({ page, request }) => {
     }
     for (const [name, members] of [
         ["engineering", ["omar.stein", "lena.park"]],
-        ["contractors", ["lena.park"]],
+        ["freelancers", ["lena.park"]],
     ]) {
         await createGroup(idmAdmin, name);
         await idmAdmin.addMembers(name, members);
@@ -327,6 +327,18 @@ test("Groups with a rule", async ({ page, request }) => {
         await page.getByRole("link", { name: "Add a group with a rule" }).click();
         await expect(page.locator("#name")).toBeFocused();
         await picture(page, "rule-new");
+
+        // Nothing was entered, so there is no rule for everyone to save.
+        await page.locator("#name").fill("everyone");
+        await button(page, "Write it as JSON").click();
+        await expect(page.locator("#json")).toHaveValue("");
+        await ready(button(page, "Add group"));
+        await button(page, "Add group").click();
+        await expect(page.getByText("Enter a rule.")).toBeVisible();
+        await ready(button(page, "Use a list of conditions"));
+        await button(page, "Use a list of conditions").click();
+        await expect(values).toHaveValue("");
+        await ready(button(page, "Add group"));
         await page.locator("#name").fill("vpn_engineers");
         await page.locator("#description").fill("Can use the VPN of the engineers.");
         await values.fill("engineering");
@@ -336,7 +348,7 @@ test("Groups with a rule", async ({ page, request }) => {
         await expect(values.nth(0)).toHaveValue("engineering");
         await ready(button(page, "Add group"));
         await tests.nth(1).selectOption("not_in_group");
-        await values.nth(1).fill("contractor");
+        await values.nth(1).fill("freelancer");
 
         // The Enter key sends the form and does not press a button of a condition.
         await values.nth(1).press("Enter");
@@ -344,7 +356,7 @@ test("Groups with a rule", async ({ page, request }) => {
         await expect(values.nth(1)).toBeFocused();
         await picture(page, "rule-new-error");
         await ready(button(page, "Add group"));
-        await values.nth(1).fill("contractors");
+        await values.nth(1).fill("freelancers");
         await button(page, "Add group").click();
         await expect(page.getByText("The group was added. Its rule decides who is in it.")).toBeVisible();
         await expect(heading(page)).toContainText("vpn_engineers has 1 member");
@@ -354,7 +366,7 @@ test("Groups with a rule", async ({ page, request }) => {
 
     await test.step("Change the rule", async () => {
         await page.getByRole("link", { name: "Change the rule" }).click();
-        await expect(values.nth(1)).toHaveValue("contractors");
+        await expect(values.nth(1)).toHaveValue("freelancers");
         await picture(page, "rule-change");
         await page.getByRole("button", { name: "Remove condition 2" }).click();
         await expect(values).toHaveCount(1);
