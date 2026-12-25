@@ -458,6 +458,20 @@ of sessions can still show it as active.
 Revoking it during the pull instead would be a new change on every server that merges, and it would not cover databases
 that already have such sessions. The tests are in `server/lib/src/repl/tests/credential_sessions.rs`.
 
+An OAuth2 session names its parent, and lasts only as long as that parent. `oauth2_parent_session` in
+`server/lib/src/idm/server.rs` looks for it in three places:
+
+| Parent                 | Where it is                                    | Ends when                                                       |
+| ---------------------- | ---------------------------------------------- | --------------------------------------------------------------- |
+| Session                | On the account                                 | It is revoked, or its credential is gone                        |
+| API token              | On the service account                         | It is deleted or expires                                        |
+| TLS client certificate | An entry of its own that refers to the account | It is deleted, expires, or no longer refers to the same account |
+
+The session consistency plugin uses the same rules, so it does not revoke an OAuth2 session whose parent is an API token
+or a certificate. A parent that is not found may not have replicated yet, so it is accepted in the 5 minutes of the
+grace window. For that reason a deleted API token or certificate can take up to 5 minutes from the issue of the access
+token to take effect. The tests are in `server/lib/src/idm/oauth2_parent_tests.rs`.
+
 ### An Entry Is Created Again
 
 > **Invariants:** a change never brings a deleted entry back, and an incremental change never stores an entry that is

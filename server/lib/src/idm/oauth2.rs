@@ -9,7 +9,7 @@ use crate::{
         account::Account,
         server::{
             IdmServerProxyReadTransaction, IdmServerProxyWriteTransaction, IdmServerTransaction,
-            Token,
+            ParentSession, Token,
         },
         signin_policy::{acr_values_supported, SignInClaims, TokenRequest},
     },
@@ -1711,6 +1711,20 @@ impl IdmServerProxyWriteTransaction<'_> {
             },
             ct,
         )?;
+
+        // Kubidm: the session can have ended since the code was issued. The tokens would be refused
+        // later, but a client may only read the ID token.
+        let account = self
+            .qs_write
+            .internal_search_uuid(code_xchg.account_uuid)
+            .map_err(Oauth2Error::ServerError)?;
+        if self
+            .oauth2_parent_session(&account, code_xchg.session_id, ct)
+            .map_err(Oauth2Error::ServerError)?
+            == ParentSession::Ended
+        {
+            return Err(Oauth2Error::InvalidGrant);
+        }
 
         // ==== We are now GOOD TO GO! ====
         // Grant the access token response.
