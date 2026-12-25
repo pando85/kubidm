@@ -454,8 +454,8 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 | `kubidm-unixd` needs the PAM and NSS packages of its own version                                                     | 🔄     |    |
 | Build script in this repository with cargo-deb 3 or later, and removal of the submodule with Kanidm's scripts        | 🔄     |    |
 | The packages name the project owner as their maintainer, no longer an upstream developer                             | 🔄     |    |
-| Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ⏳     |    |
-| Release workflow: build, sign and attach the repository. Book deployment: add it to the site. Both wait for the key  | 🔄     |    |
+| Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ✅     |    |
+| Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | 🔄     |    |
 | The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |    |
 | Package page of the book: how to add the repository, how to check the key, and how to move over                      | ⏳     |    |
 

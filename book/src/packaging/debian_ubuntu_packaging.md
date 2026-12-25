@@ -77,8 +77,10 @@ The packages go to `https://pando85.github.io/kubidm/apt/`, on the site of the b
 The private key is the secret `APT_SIGNING_KEY` of the environment `apt-signing`, and only tags that match `v*` can use
 this environment. Nobody else needs the key, and only the project owner has the offline copy.
 
-Create it once, on a trusted computer with `gpg` and `gh`. Don't set a passphrase, because the workflow can't type it.
-The directory `kubidm-apt-key` is the offline copy: put it on an encrypted medium and delete it from the computer.
+The key was created on 2026-12-25. Its fingerprint is `E3EB 114F 6588 2DE8 5E6B B223 3293 8220 CE94 1C30`.
+
+To create a new one, use a trusted computer with `gpg` and `gh`. Don't set a passphrase, because the workflow can't type
+it. The directory `kubidm-apt-key` is the offline copy: put it on an encrypted medium and delete it from the computer.
 
 ```bash
 mkdir -m 700 kubidm-apt-key
