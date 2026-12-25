@@ -168,6 +168,13 @@ impl DestroyApiTokenEvent {
 }
 
 impl IdmServerProxyWriteTransaction<'_> {
+    /// Kubidm: the issue time that is stored with a new API token. Replication compares it with change
+    /// ids, see `merge_newer_api_tokens`. After the clock of this server was ahead, its change ids stay
+    /// ahead until the time catches up, so the time of this transaction can be later than the clock.
+    pub(crate) fn api_token_issued_at(&self, ct: Duration) -> time::OffsetDateTime {
+        time::OffsetDateTime::UNIX_EPOCH + ct.max(self.qs_write.get_cid().ts)
+    }
+
     pub fn service_account_generate_api_token(
         &mut self,
         gte: &GenerateApiTokenEvent,
@@ -212,7 +219,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                 expiry,
                 // Need the other inner bits?
                 // for the gracewindow.
-                issued_at,
+                issued_at: self.api_token_issued_at(ct),
                 // Who actually created this?
                 issued_by: gte.ident.get_event_origin_id(),
                 // What is the access scope of this session? This is

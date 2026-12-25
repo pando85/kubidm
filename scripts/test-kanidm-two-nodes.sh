@@ -313,8 +313,9 @@ access() {
 # ----------------------------------------------------------------------------
 # A change, and whether it has arrived
 # ----------------------------------------------------------------------------
-# Each change has a service account of its own. If two servers that don't reach each other revoke
-# two tokens of one account, only the later change of its token list stays, as with every list.
+# Each change has a service account of its own, so that each revoked token is one change. If two
+# Kanidm servers that don't reach each other revoke two tokens of one account, only the later change
+# of its token list stays. Kubidm keeps both, see the unit tests in repl/tests/api_tokens.rs.
 account_of() {
     case "$1" in
         ro | rw) echo upg_svc ;;

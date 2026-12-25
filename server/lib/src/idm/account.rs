@@ -13,6 +13,7 @@ use crate::{
         server::{IdmServerProxyReadTransaction, IdmServerProxyWriteTransaction},
     },
     modify::{ModifyInvalid, ModifyList},
+    plugins::session::session_credential_exists,
     prelude::*,
     schema::SchemaTransaction,
     value::{IntentTokenState, PartialValue, SessionState, Value},
@@ -822,6 +823,15 @@ impl Account {
             // already checked in token_to_token. Here we just need to check it's consistent
             // to our internal session knowledge.
             if let Some(session) = session_present {
+                // Kubidm: the credential can be gone while the session is not revoked yet, see
+                // session_credential_exists.
+                if !matches!(session.state, SessionState::RevokedAt(_))
+                    && !session_credential_exists(entry, session)
+                {
+                    security_info!("The credential that issued this session no longer exists");
+                    return false;
+                }
+
                 match (&session.state, &uat.expiry) {
                     (SessionState::ExpiresAt(s_exp), Some(u_exp)) if s_exp == u_exp => {
                         security_info!("A valid limited session value exists for this token");

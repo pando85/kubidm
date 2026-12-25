@@ -38,6 +38,22 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   `idm_people_self_name_write` removed that group. Affects v1.13.0-rc.1 to rc.4, and Kanidm 1.12 has the same code. What
   was undone is not repaired: if you run more than one server, compare the members of `idm_high_privilege`. See
   [Replicated deployments](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#replicated-deployments)
+- Replication: a session now ends on every server when its credential is removed or replaced. If someone signed in on
+  another server before that server had the change, the session was still accepted there and on all other servers, until
+  it expired or the account was changed again. OAuth2 sessions that were started from it were accepted too. Affects
+  v1.13.0-rc.1 to rc.4, and Kanidm has the same code. **Upgrade every server.** Sessions that should already have ended
+  are refused after the upgrade, without further steps
+- OAuth2: token introspection of an encrypted access token now also checks the session it was started from, as userinfo
+  and refresh already did
+- OAuth2: a code is no longer exchanged for tokens, the ID token included, once the session it was issued for has ended.
+  A session that is known to have ended is also refused at once if the server does not know the OAuth2 session yet
+- OAuth2: a sign-in with a TLS client certificate or an API token now ends when the certificate or the token expires or
+  is deleted, also if the client refreshes its tokens often
+- OAuth2: the session of a service account that exchanged its API token now also ends when that API token is deleted or
+  expires. **After the upgrade, a refresh token from an exchange before it is refused once with `invalid_grant`.** The
+  service has to exchange its API token again. Until every server is upgraded, this can happen more than once
+- OAuth2: a reset of a client's basic secret now ends the sessions that the client started for itself with client
+  credentials, on every server. People who signed in to the client stay signed in
 
 **Behaviour changes operators must know:**
 
@@ -161,6 +177,22 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Unix clients: the example for `sshd` in the packages passes `%U` to `AuthorizedKeysCommand`, as the documentation
   says. It passed `%u`. If you copied it, change it on your hosts: with the name, an account from another source, such
   as LDAP, can get the SSH keys of the Kubidm account with the same name
+- OAuth2: a sign-in to a client that was started with a TLS client certificate now lasts as long as any other, while the
+  certificate exists and is valid. Until now userinfo and refresh refused it after 5 minutes. A sign-in that a service
+  account started with an API token no longer ends when the account is changed
+- OAuth2: the session of a service account that exchanged its API token, and of a client that signed in with client
+  credentials, no longer ends early when the account or the client is changed
+- Replication: when the API tokens of one service account or sync account change on two servers at the same time, the
+  servers now merge the changes more strictly, and more often remove a new token. The log then has a line with
+  `Removing an API token`. Change the tokens of an account on one server at a time, and **upgrade every server**. See
+  [With more than one server](https://pando85.github.io/kubidm/master/accounts/service_accounts.html#with-more-than-one-server)
+  - **Check your tokens after every server is upgraded.** Until now a token that was destroyed could come back when the
+    tokens of the same account changed on two servers at the same time, also in Kanidm. The upgrade does not remove such
+    a token. List the service accounts with `kubidm service-account list` and the tokens of each with
+    `kubidm service-account api-token status ACCOUNT_ID`. Destroy those that should be gone with
+    `kubidm service-account api-token destroy ACCOUNT_ID TOKEN_ID`. If you destroyed or replaced the token of a sync
+    account, do it again with `kubidm system sync destroy-token` and `kubidm system sync generate-token`, and give the
+    new token to the sync tool
 
 ### Removed
 
