@@ -3661,6 +3661,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
     #[instrument(level = "debug", name="qswt_commit" skip_all)]
     pub fn commit(mut self) -> Result<(), OperationError> {
         self.reload()?;
+        DynGroup::log_blocked(&mut self);
 
         // Now destructure the transaction ready to reset it.
         let QueryServerWriteTransaction {

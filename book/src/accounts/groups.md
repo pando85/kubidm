@@ -119,9 +119,7 @@ Safety rules:
   own group, to a group that contains it, or to another dynamic group whose rule depends on it. A change that would
   create such a loop is refused, also when you add a member to a group or rename one. A dynamic group is never a member
   of itself through its own rule. For the same reason a rule can't test only whether `memberof` or `directmemberof` is
-  present: name the group. With replication, two servers can each accept one half of such a loop at the same time. Then
-  the servers can show different members until you correct one of the rules, because each server computes its own. After
-  a few steps entries can only leave such a group, and the log has an error that names it.
+  present: name the group.
 - A domain can hold at most 100 dynamic groups, and a rule can have at most 128 terms (each comparison, `and`, `or` and
   `andnot` counts as one). Every write re-evaluates the rules, so prefer indexed attributes such as `class`, `name` and
   `memberof`.
@@ -129,9 +127,53 @@ Safety rules:
 - Built-in dynamic groups such as `idm_all_persons` can't be changed or deleted.
 - A group can't change between ordinary and dynamic. Create a new group instead.
 
-Rules and memberships that an older version accepted keep working and block no other change. The server logs a warning
-about each one that these rules would refuse now, whenever someone changes a group. The rule of such a group can only be
-changed to one that is allowed.
+Rules and memberships that an older version accepted block no other change. The server logs a warning about each one
+that these rules would refuse now, whenever someone changes a group. The rule of such a group can only be changed to one
+that is allowed.
+
+### Dynamic Groups Without Members
+
+A dynamic group can still end up in a built-in group, or with a rule that depends on itself: an older version accepted
+it, a [migration file](../entry_management.md) or the server itself wrote it, or two servers each accepted one half of
+it before they had heard of each other. **Such a dynamic group has no members until you correct it.** Otherwise whoever
+comes to match the rule would get the privileges of the built-in group, and the members of a rule that depends on itself
+could differ between servers. People who have access only because of such a group lose it.
+
+Every server decides this in the same way, and logs an error that begins with
+`A dynamic group has no members until this is corrected` when it happens and at every start. It has the name of the
+group, the reason, who lost their membership (at most 50), and how to correct it:
+
+- **In a built-in group:** take the dynamic group out of the group that leads there, or that group out of the built-in
+  group:
+
+  ```bash
+  kubidm group remove-members <group> <dynamic group>
+  ```
+
+  Someone who should have the privilege needs a membership of their own: add them to a group with a list of members.
+- **The rule depends on itself:** correct the rule. If several rules depend on each other, one is enough:
+
+  ```bash
+  kubidm group set-rule <dynamic group> <rule>
+  ```
+
+The group has the members of its rule again at once, and the log says so. Groups that you have created and the dynamic
+groups in them are not affected, and neither are built-in dynamic groups.
+
+There is one exception. If nobody else could sign in with a high privilege, the group keeps its members, and the error
+begins with `A dynamic group should have no members, but keeps them`. Add another administrator to a group with a list
+of members. The dynamic group is then empty after the next change to a group or the next start, so correct it soon.
+
+To find these groups before an upgrade, list the dynamic groups:
+
+```bash
+kubidm raw search -D idm_admin 'class eq "dyngroup"'
+```
+
+Those without the class `builtin` are the ones that administrators created. Such a group is affected if its `memberof`
+has a built-in group: one with a UUID that begins with `00000000-0000-0000-0000`. Then read the `dyngroup_filter` of the
+others: a rule may not name, with `memberof` or `directmemberof`, its own group, a group that its group is in, or a
+dynamic group whose rule leads back to it.
 
 If the server finds a stored rule that it can't evaluate, for example because an upgrade removed an attribute that the
 rule refers to, it logs `The rule of a dynamic group can't be evaluated`. The group then keeps the members it has, and

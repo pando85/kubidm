@@ -38,12 +38,12 @@
 //! - an approval request can not add a dynamic group or a sync owned entry (or a group
 //!   containing one), whose members are decided by a filter or by the connector.
 //!
-//! A dynamic group that already is a member of a high privilege group (from before the gate
-//! was enabled) still gains members as entries come to match its filter: those changes are
-//! internal. Remove such nesting before relying on the gate.
+//! A dynamic group made by an administrator that already is in a high privilege group has no
+//! members, see `plugins::dyngroup_blocked`. It keeps them only while nobody else could sign in
+//! with a high privilege. A built-in one gains members as entries come to match its filter.
 //!
-//! While a request to add a group is open, nobody that it is not for can be added to that group and the groups nested
-//! in it either, although they are not high privilege yet: this is refused with
+//! While a request to add a group is open, nobody that it is not for can be added to that group
+//! and the groups nested in it either, although they are not high privilege yet: this is refused with
 //! `AP0005GroupMembersHeld`, see `server::approval::hold`. Turning such a group into a dynamic one
 //! is refused too, because its rule would add members.
 //!

@@ -22,6 +22,7 @@ use webauthn_rs_core::proto::Credential as WebauthnCredential;
 mod approval_gate;
 mod builtin_acp_repair;
 mod builtin_missing;
+mod dyngroup_blocked;
 mod extension_level_8;
 mod jit_access;
 mod migration_change_ids;

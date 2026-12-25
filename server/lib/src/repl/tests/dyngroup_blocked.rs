@@ -1,0 +1,469 @@
+//! Kubidm: dynamic groups that end up in a built-in group, or with a rule that depends on itself,
+//! because of changes on more than one server.
+
+use super::stale_memberof::wrong_memberships;
+use super::{repl_entry, repl_group, repl_initialise, repl_modify, repl_pull, repl_settle};
+use crate::credential::Credential;
+use crate::prelude::*;
+use crate::testkit::setup_test;
+use kubidm_proto::internal::Filter as ProtoFilter;
+use std::collections::BTreeSet;
+use time::OffsetDateTime;
+
+const SECOND: Duration = Duration::from_secs(1);
+
+/// The rule matches the description `matches`. In [`TEAM`] once a test puts it there.
+const DYNAMIC: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e01");
+const TEAM: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e02");
+const OUTER: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e03");
+/// The rules match those that are in the group [`STAFF`].
+const FIRST: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e04");
+const LAST: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e05");
+const STAFF: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e06");
+const MATCHING: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e11");
+const LATER: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e12");
+const WORKER: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e13");
+const ADMINISTRATOR: Uuid = uuid::uuid!("71a7c1de-52a5-4f7e-9d0b-0a1b2c3d4e14");
+
+const BUILTIN: Uuid = UUID_IDM_PEOPLE_ADMINS;
+
+fn person(uuid: Uuid, name: &str, description: &str) -> EntryInitNew {
+    entry_init!(
+        (Attribute::Class, EntryClass::Object.to_value()),
+        (Attribute::Class, EntryClass::Account.to_value()),
+        (Attribute::Class, EntryClass::Person.to_value()),
+        (Attribute::Name, Value::new_iname(name)),
+        (Attribute::DisplayName, Value::new_utf8s(name)),
+        (Attribute::Description, Value::new_utf8s(description)),
+        (Attribute::Uuid, Value::Uuid(uuid))
+    )
+}
+
+fn described(text: &str) -> ProtoFilter {
+    ProtoFilter::Eq(Attribute::Description.to_string(), text.to_string())
+}
+
+fn is_in_group(group: Uuid) -> ProtoFilter {
+    ProtoFilter::Eq(Attribute::MemberOf.to_string(), group.to_string())
+}
+
+fn dyngroup(uuid: Uuid, name: &str, rule: ProtoFilter) -> EntryInitNew {
+    let mut group = repl_group(uuid, name);
+    group.add_ava(Attribute::Class, EntryClass::DynGroup.to_value());
+    group.add_ava(Attribute::DynGroupFilter, Value::JsonFilt(rule));
+    group
+}
+
+fn add(member: Uuid) -> Vec<Modify> {
+    vec![Modify::Present(Attribute::Member, Value::ReferN(member))]
+}
+
+fn remove(member: Uuid) -> Vec<Modify> {
+    vec![Modify::Removed(
+        Attribute::Member,
+        PartialValue::Refer(member),
+    )]
+}
+
+fn set(attr: Attribute, value: Value) -> Vec<Modify> {
+    vec![Modify::Purged(attr.clone()), Modify::Present(attr, value)]
+}
+
+fn rule(rule: ProtoFilter) -> Vec<Modify> {
+    set(Attribute::DynGroupFilter, Value::JsonFilt(rule))
+}
+
+fn password() -> Value {
+    let policy = kubidm_lib_crypto::CryptoPolicy::minimum();
+    let credential = Credential::new_password_only(
+        &policy,
+        "a long enough password",
+        OffsetDateTime::UNIX_EPOCH,
+    )
+    .expect("credential");
+    Value::new_credential("primary", credential)
+}
+
+async fn initialise(from: &QueryServer, to: &QueryServer, ct: Duration) {
+    let mut from = from.read().await.unwrap();
+    let mut to = to.write(ct).await.unwrap();
+    repl_initialise(&mut from, &mut to)
+        .and_then(|()| to.commit())
+        .expect("initialise");
+}
+
+/// All servers have the groups and people, in no relation that matters. Returns the time to go
+/// on from.
+async fn setup(servers: &[&QueryServer]) -> Duration {
+    let ct = duration_from_epoch_now();
+    let (first, others) = servers.split_first().unwrap();
+    for other in others {
+        initialise(first, other, ct).await;
+    }
+    let mut administrator = person(ADMINISTRATOR, "administrator", "none");
+    administrator.set_ava(Attribute::PrimaryCredential, [password()]);
+    let mut matching = person(MATCHING, "matching", "matches");
+    matching.set_ava(Attribute::PrimaryCredential, [password()]);
+
+    let mut txn = first.write(ct + SECOND).await.unwrap();
+    txn.internal_create(vec![
+        administrator,
+        matching,
+        person(LATER, "later", "none"),
+        person(WORKER, "worker", "none"),
+        repl_group(TEAM, "team"),
+        repl_group(OUTER, "outer"),
+        repl_group(STAFF, "staff"),
+        dyngroup(DYNAMIC, "dynamic", described("matches")),
+    ])
+    .expect("create");
+    txn.internal_create(vec![
+        dyngroup(FIRST, "first", is_in_group(STAFF)),
+        dyngroup(LAST, "last", is_in_group(STAFF)),
+    ])
+    .expect("create");
+    for (group, member) in [(STAFF, WORKER), (UUID_IDM_ADMINS, ADMINISTRATOR)] {
+        txn.internal_modify_uuid(group, &ModifyList::new_list(add(member)))
+            .expect("add");
+    }
+    txn.commit().expect("commit");
+    repl_settle(servers, ct + SECOND * 2).await;
+    for server in servers {
+        assert_eq!(members(server, DYNAMIC).await, BTreeSet::from([MATCHING]));
+        assert_eq!(members(server, FIRST).await, BTreeSet::from([WORKER]));
+    }
+    ct + SECOND * 3
+}
+
+async fn members(server: &QueryServer, group: Uuid) -> BTreeSet<Uuid> {
+    repl_entry(server, group)
+        .await
+        .get_ava_refer(Attribute::DynMember)
+        .cloned()
+        .unwrap_or_default()
+}
+
+async fn is_in(server: &QueryServer, who: Uuid, group: Uuid) -> bool {
+    repl_entry(server, who)
+        .await
+        .attribute_equality(Attribute::MemberOf, &PartialValue::Refer(group))
+}
+
+/// The members of each of `groups` are the same on all servers, and every `memberof` is right.
+async fn assert_all(servers: &[&QueryServer], ct: Duration, groups: &[(Uuid, &[Uuid])]) {
+    for (i, server) in servers.iter().enumerate() {
+        for (group, expected) in groups {
+            assert_eq!(
+                members(server, *group).await,
+                expected.iter().copied().collect(),
+                "server {i}, {group}"
+            );
+        }
+        let wrong = wrong_memberships(server, ct).await;
+        assert!(wrong.is_empty(), "server {i}: {wrong:#?}");
+    }
+}
+
+/// `server` starts again, with nothing but its database.
+async fn restart(server: &QueryServer, ct: Duration) {
+    let mut txn = server.write(ct).await.unwrap();
+    *txn.get_dyngroup_cache() = Default::default();
+    txn.set_phase_bootstrap();
+    txn.commit().expect("commit");
+    server
+        .initialise_helper(ct, DOMAIN_TGT_LEVEL)
+        .await
+        .expect("start");
+}
+
+/// One server puts the dynamic group in a group, the other one puts that in a built-in group.
+async fn meet_in_builtin(a: &QueryServer, b: &QueryServer, b_first: bool) {
+    let c = &setup_test(Default::default()).await;
+    let ct = setup(&[a, b, c]).await;
+    repl_modify(a, ct, TEAM, add(DYNAMIC)).await;
+    repl_modify(b, ct + SECOND, BUILTIN, add(OUTER)).await;
+    repl_modify(b, ct + SECOND, OUTER, add(TEAM)).await;
+    assert!(is_in(a, MATCHING, TEAM).await);
+    let ct = ct + SECOND * 2;
+    // The third server only hears of it through the others.
+    let (from, to) = if b_first { (a, b) } else { (b, a) };
+    assert!(repl_pull(from, to, ct).await);
+    assert!(repl_pull(to, c, ct).await);
+    for server in [to, c] {
+        assert_all(&[server], ct, &[(DYNAMIC, &[])]).await;
+        assert!(!is_in(server, MATCHING, BUILTIN).await);
+        assert!(!is_in(server, MATCHING, TEAM).await);
+        assert!(is_in(server, DYNAMIC, BUILTIN).await);
+    }
+    repl_settle(&[a, b, c], ct + SECOND).await;
+
+    // Whoever comes to match the rule gets nothing, also after a restart and a refresh.
+    let ct = ct + SECOND * 2;
+    repl_modify(
+        b,
+        ct,
+        LATER,
+        set(Attribute::Description, Value::new_utf8s("matches")),
+    )
+    .await;
+    repl_settle(&[a, b, c], ct + SECOND).await;
+    assert_all(&[a, b, c], ct, &[(DYNAMIC, &[])]).await;
+    restart(a, ct + SECOND * 2).await;
+    initialise(a, c, ct + SECOND * 2).await;
+    assert_all(&[a, b, c], ct, &[(DYNAMIC, &[])]).await;
+
+    // Corrected on one server: all have the members of the rule again.
+    let ct = ct + SECOND * 3;
+    repl_modify(c, ct, OUTER, remove(TEAM)).await;
+    assert_all(&[c], ct, &[(DYNAMIC, &[MATCHING, LATER])]).await;
+    repl_settle(&[a, b, c], ct + SECOND).await;
+    assert_all(&[a, b, c], ct, &[(DYNAMIC, &[MATCHING, LATER])]).await;
+    for server in [a, b, c] {
+        assert!(is_in(server, LATER, TEAM).await);
+        assert!(!is_in(server, LATER, BUILTIN).await);
+    }
+}
+
+#[qs_pair_test]
+async fn test_repl_dyngroup_in_builtin(a: &QueryServer, b: &QueryServer) {
+    meet_in_builtin(a, b, false).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_dyngroup_in_builtin_other_order(a: &QueryServer, b: &QueryServer) {
+    meet_in_builtin(a, b, true).await;
+}
+
+/// Two servers each change a rule so that together they depend on each other.
+#[qs_pair_test]
+async fn test_repl_dyngroup_rules_meet(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    let either = |group: Uuid| {
+        rule(ProtoFilter::Or(vec![
+            is_in_group(STAFF),
+            is_in_group(group),
+        ]))
+    };
+    repl_modify(a, ct, FIRST, either(LAST)).await;
+    repl_modify(b, ct, LAST, either(FIRST)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    assert_all(&[a, b], ct, &[(FIRST, &[]), (LAST, &[])]).await;
+
+    // Without this the worker would stay in both after leaving the staff.
+    let ct = ct + SECOND * 2;
+    repl_modify(b, ct, STAFF, remove(WORKER)).await;
+    repl_modify(b, ct, STAFF, add(LATER)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    restart(b, ct + SECOND * 2).await;
+    assert_all(&[a, b], ct, &[(FIRST, &[]), (LAST, &[])]).await;
+
+    // One corrected rule is enough for both.
+    let ct = ct + SECOND * 3;
+    repl_modify(a, ct, LAST, rule(is_in_group(STAFF))).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    assert_all(&[a, b], ct, &[(FIRST, &[LATER]), (LAST, &[LATER])]).await;
+
+    // The same if the end comes from deleting the other one, which has no members then.
+    let ct = ct + SECOND * 2;
+    repl_modify(a, ct, LAST, either(FIRST)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    assert_all(&[a, b], ct, &[(FIRST, &[]), (LAST, &[])]).await;
+    let mut txn = b.write(ct + SECOND * 2).await.unwrap();
+    txn.internal_modify_uuid(
+        FIRST,
+        &ModifyList::new_list(rule(ProtoFilter::Or(vec![
+            described("matches"),
+            is_in_group(TEAM),
+        ]))),
+    )
+    .expect("rule");
+    txn.commit().expect("commit");
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+    assert_all(
+        &[a, b],
+        ct,
+        &[(FIRST, &[MATCHING]), (LAST, &[MATCHING, LATER])],
+    )
+    .await;
+}
+
+/// The rule names a group, and another server puts the dynamic group in it through others. One of
+/// them is there only because of a rule.
+#[qs_pair_test]
+async fn test_repl_dyngroup_rule_and_nesting_meet(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    repl_modify(a, ct, FIRST, rule(is_in_group(DYNAMIC))).await;
+    assert_all(&[a], ct, &[(FIRST, &[MATCHING])]).await;
+    // TEAM comes to match the rule of DYNAMIC.
+    repl_modify(b, ct, TEAM, add(FIRST)).await;
+    repl_modify(
+        b,
+        ct,
+        TEAM,
+        set(Attribute::Description, Value::new_utf8s("matches")),
+    )
+    .await;
+    repl_modify(b, ct, OUTER, add(LAST)).await;
+    repl_modify(a, ct, LAST, rule(is_in_group(OUTER))).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    for server in [a, b] {
+        assert_eq!(
+            members(server, DYNAMIC).await,
+            BTreeSet::from([MATCHING, TEAM])
+        );
+        assert_eq!(members(server, FIRST).await, BTreeSet::new());
+    }
+    repl_modify(a, ct + SECOND * 2, OUTER, add(WORKER)).await;
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+    assert_all(&[a, b], ct, &[(LAST, &[])]).await;
+
+    let ct = ct + SECOND * 4;
+    repl_modify(a, ct, TEAM, remove(FIRST)).await;
+    repl_modify(b, ct, OUTER, remove(LAST)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    assert_all(
+        &[a, b],
+        ct,
+        &[(FIRST, &[MATCHING, TEAM]), (LAST, &[WORKER])],
+    )
+    .await;
+}
+
+/// Nobody but a member of the dynamic group could sign in with a high privilege.
+#[qs_pair_test]
+async fn test_repl_dyngroup_last_administrators(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    repl_modify(a, ct, UUID_IDM_ADMINS, remove(ADMINISTRATOR)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    let ct = ct + SECOND * 2;
+    repl_modify(a, ct, TEAM, add(DYNAMIC)).await;
+    repl_modify(b, ct, BUILTIN, add(TEAM)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    assert_all(&[a, b], ct, &[(DYNAMIC, &[MATCHING])]).await;
+    restart(a, ct + SECOND * 2).await;
+    assert_all(&[a, b], ct, &[(DYNAMIC, &[MATCHING])]).await;
+    assert!(is_in(a, MATCHING, BUILTIN).await);
+
+    // Someone else can now. If they can't later, the group doesn't get its members back.
+    let ct = ct + SECOND * 3;
+    repl_modify(b, ct, UUID_IDM_ADMINS, add(ADMINISTRATOR)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    assert_all(&[a, b], ct, &[(DYNAMIC, &[])]).await;
+    let ct = ct + SECOND * 2;
+    repl_modify(b, ct, UUID_IDM_ADMINS, remove(ADMINISTRATOR)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    restart(b, ct + SECOND * 2).await;
+    assert_all(&[a, b], ct, &[(DYNAMIC, &[])]).await;
+}
+
+/// xorshift: the same order for the same seed.
+struct Order(u64);
+
+impl Order {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 >> 33).expect("fits") % limit
+    }
+}
+
+/// Three servers change the groups and rules, and pull from each other, in a random order. At any
+/// time nobody is in a built-in group because of a rule. In the end all have the same members,
+/// and a group has none exactly while it is in one of the two relations.
+#[qs_pair_test]
+async fn test_repl_dyngroup_blocked_random(a: &QueryServer, b: &QueryServer) {
+    let c = setup_test(Default::default()).await;
+    let servers = [a, b, &c];
+    let mut ct = setup(&servers).await;
+    let (mut in_builtin, mut looped, mut neither) = (0, 0, 0);
+    for seed in 1..=30u64 {
+        let mut order = Order(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        for _ in 0..14 {
+            ct += SECOND;
+            let server = servers[order.below(3)];
+            let turn = order.below(2) == 0;
+            let switch = |member: Uuid| if turn { add(member) } else { remove(member) };
+            match order.below(9) {
+                0 => repl_modify(server, ct, BUILTIN, switch(OUTER)).await,
+                1 => repl_modify(server, ct, OUTER, switch(TEAM)).await,
+                2 => repl_modify(server, ct, TEAM, switch(DYNAMIC)).await,
+                3 => repl_modify(server, ct, TEAM, switch(FIRST)).await,
+                4 => {
+                    let group = if turn { TEAM } else { STAFF };
+                    repl_modify(server, ct, FIRST, rule(is_in_group(group))).await
+                }
+                5 => {
+                    let group = if turn { FIRST } else { OUTER };
+                    repl_modify(server, ct, LAST, rule(is_in_group(group))).await
+                }
+                6 => {
+                    let text = if turn { "matches" } else { "none" };
+                    let change = set(Attribute::Description, Value::new_utf8s(text));
+                    repl_modify(server, ct, LATER, change).await
+                }
+                _ => {
+                    let from = servers[order.below(3)];
+                    if !std::ptr::eq(from, server) {
+                        repl_pull(from, server, ct).await;
+                    }
+                }
+            };
+            for who in [MATCHING, LATER, WORKER] {
+                assert!(!is_in(server, who, BUILTIN).await, "seed {seed}");
+            }
+        }
+        ct += SECOND;
+        repl_settle(&servers, ct).await;
+        if seed % 5 == 0 {
+            restart(servers[order.below(3)], ct).await;
+        }
+
+        // What a full look at the replicated data says.
+        let mut lists = Vec::new();
+        for group in [BUILTIN, OUTER, TEAM] {
+            let entry = repl_entry(a, group).await;
+            for member in entry.get_ava_refer(Attribute::Member).into_iter().flatten() {
+                lists.push((group, *member));
+            }
+        }
+        let within = |member: Uuid| {
+            let mut above = BTreeSet::from([member]);
+            for _ in 0..4 {
+                let more: Vec<_> = lists
+                    .iter()
+                    .filter(|(_, member)| above.contains(member))
+                    .map(|(group, _)| *group)
+                    .collect();
+                above.extend(more);
+            }
+            above
+        };
+        let first = repl_entry(a, FIRST).await;
+        let names_team =
+            first.get_ava_single_protofilter(Attribute::DynGroupFilter) == Some(&is_in_group(TEAM));
+        let first_looped = names_team && within(FIRST).contains(&TEAM);
+        for (group, looped_too) in [(DYNAMIC, false), (FIRST, first_looped)] {
+            let builtin = within(group).contains(&BUILTIN);
+            let list = members(a, group).await;
+            if builtin || looped_too {
+                assert!(list.is_empty(), "seed {seed}, {group}");
+            } else if group == DYNAMIC {
+                assert!(list.contains(&MATCHING), "seed {seed}");
+            } else if !names_team {
+                assert_eq!(list, BTreeSet::from([WORKER]), "seed {seed}");
+            }
+            in_builtin += usize::from(builtin);
+            looped += usize::from(looped_too && !builtin);
+            neither += usize::from(!builtin && !looped_too);
+        }
+        for group in [DYNAMIC, FIRST, LAST] {
+            let expected: Vec<_> = members(a, group).await.into_iter().collect();
+            assert_all(&servers, ct, &[(group, expected.as_slice())]).await;
+        }
+    }
+    assert!(
+        in_builtin >= 5 && looped >= 2 && neither >= 10,
+        "{in_builtin} {looped} {neither}"
+    );
+}

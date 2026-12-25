@@ -272,10 +272,10 @@ Not gated:
 - writes made internally by the server (migrations, referential integrity, `memberof`);
 - changes arriving by replication; the gate applies on the server where the change is made. See
   [more than one server](#more-than-one-server);
-- members that a dynamic group gains because entries come to match its filter. A dynamic group that is already nested in
-  a high privilege group (from before the gate was enabled) is therefore outside the gate: remove such nesting before
-  relying on it. Creating or enabling a policy that covers `group_membership_high_privilege` logs a warning on the
-  server for each dynamic group, or group owned by a sync agreement, that is nested in a high privilege group.
+- members that a built-in dynamic group gains because entries come to match its filter. A dynamic group that you created
+  has [no members](../accounts/groups.md#dynamic-groups-without-members) while it is nested in a high privilege group.
+  Remove such nesting, and the nesting of groups owned by a sync agreement, before relying on the gate. Enabling the
+  policy logs a warning on the server for each such group that is nested in a high privilege group.
 
 Time-bounded grants are refused on high privilege groups whether or not the gate is enabled. Temporary membership of
 these groups goes through [`group_membership_just_in_time`](#group_membership_just_in_time).
