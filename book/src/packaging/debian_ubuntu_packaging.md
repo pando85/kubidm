@@ -89,8 +89,9 @@ the repository on GitHub protect it, and all of them are needed:
 
 - Only tags that match `v*` can use the environment, and administrators can't bypass that.
 - A ruleset lets only administrators create, move or delete tags that match `v*`.
-- The token that creates the release tags, `PAT`, is a secret of the environment `release-tag`, which only `master` can
-  use. It is not a secret of the repository, because a workflow on any branch could read it there and create a tag.
+- The token that creates the release tags, `PAT`, and the key that signs them, `GPG_PRIVATE_KEY`, are secrets of the
+  environment `release-tag`, which only `master` can use. They are not secrets of the repository, because a workflow on
+  any branch could read them there and create a tag.
 
 **Accepted risk:** the project owner decided on 2026-12-25 that signing needs no manual approval, so that a release is
 fully automatic. Anyone who can create a `v*` tag as an administrator, or who can change `master`, can therefore get
