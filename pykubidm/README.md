@@ -8,7 +8,8 @@ requests and bugs.
 ## Installation
 
 ```bash
-python -m pip install kubidm
+git clone https://github.com/pando85/kubidm
+python -m pip install ./kubidm/pykubidm
 ```
 
 ## Upstream Kanidm (pykanidm) compatibility
@@ -59,7 +60,7 @@ uv run kubidm_openapi_codegen --spec-url https://localhost:8443/docs/v1/openapi.
 Programmatic code generation lives in `kubidm.openapi_codegen`, which is behind the optional feature `openapi_codegen`:
 
 ```bash
-python -m pip install "kubidm[openapi_codegen]"
+python -m pip install "./kubidm/pykubidm[openapi_codegen]"
 ```
 
 Programmatic use is also supported:

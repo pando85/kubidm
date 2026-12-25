@@ -1,3 +1,9 @@
+# Kubidm server example configuration.
+#
+# The paths are those of the Debian package, which reads /etc/kubidmd/server.toml and keeps its
+# data in /var/lib/private/kubidmd. The systemd units in platform/linux and platform/opensuse read
+# /etc/kubidm/server.toml and can only write to /var/lib/private/kubidm: change the paths for them.
+
 # The server configuration file version.
 version = "2"
 
@@ -18,7 +24,7 @@ bindaddress = "[::]:443"
 # ldapbindaddress = ["[::]:636", "0.0.0.0:636"]
 #
 #   The path to the kubidm database.
-db_path = "/var/lib/private/kubidm/kubidm.db"
+db_path = "/var/lib/private/kubidmd/kubidm.db"
 #
 #   If you have a known filesystem, kubidm can tune the
 #   database page size to match. Valid choices are:
@@ -44,8 +50,8 @@ db_path = "/var/lib/private/kubidm/kubidm.db"
 #   TLS chain and key in pem format. Both must be present.
 #   If the server receives a SIGHUP, these files will be
 #   re-read and reloaded if their content is valid.
-tls_chain = "/var/lib/private/kubidm/chain.pem"
-tls_key = "/var/lib/private/kubidm/key.pem"
+tls_chain = "/var/lib/private/kubidmd/chain.pem"
+tls_key = "/var/lib/private/kubidmd/key.pem"
 
 #   The path where entry migrations will be read from.
 #   This path should contain files that match the pattern
@@ -158,7 +164,7 @@ origin = "https://idm.example.com"
 
 [online_backup]
 #   The path to the output folder for online backups
-path = "/var/lib/private/kubidm/backups/"
+path = "/var/lib/private/kubidmd/backups/"
 #   The schedule to run online backups (see https://crontab.guru/)
 #   every day at 22:00 UTC (default)
 schedule = "00 22 * * *"
@@ -196,7 +202,7 @@ compression = "gzip"
 # metrics_endpoint = true
 #   Require "Authorization: Bearer <token>" on /metrics, with the token read from this
 #   file. Without it /metrics needs no authentication: block it at your reverse proxy.
-# metrics_token_file = "/etc/kubidm/metrics-token"
+# metrics_token_file = "/etc/kubidmd/metrics-token"
 
 #   S3-compatible backup storage (optional)
 #   If configured, backups will also be uploaded to S3.
@@ -301,9 +307,9 @@ compression = "gzip"
 #   Where the secret comes from. "Passphrase" reads the KUBIDM_BACKUP_PASSPHRASE
 #   environment variable, or the file named by passphrase_file when set.
 # key_source = "Passphrase"
-# passphrase_file = "/etc/kubidm/backup-passphrase"
+# passphrase_file = "/etc/kubidmd/backup-passphrase"
 #   Alternatively a key file, used byte for byte (for example 32 random bytes) ...
-# key_source = { File = { path = "/etc/kubidm/backup.key" } }
+# key_source = { File = { path = "/etc/kubidmd/backup.key" } }
 #   ... or an HTTPS endpoint whose raw response body is the key material and must be the
 #   same bytes on every request (plain http is only accepted for a loopback address; no
 #   proxy, no redirects).
@@ -339,7 +345,7 @@ compression = "gzip"
 #   base backup needs are always kept (default 7)
 # retention_days = 7
 #   Where segments are written before upload (default: "wal" next to db_path)
-# local_path = "/var/lib/private/kubidm/wal"
+# local_path = "/var/lib/private/kubidmd/wal"
 #   How the open segment survives an unclean stop. "Commit" (default) journals it and
 #   syncs the journal at every commit; "Interval" syncs it every journal_sync_interval_ms,
 #   so a power loss can lose that much (recorded as a gap); "Off" keeps it in memory

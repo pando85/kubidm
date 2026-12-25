@@ -17,8 +17,13 @@
 		(% include "admin/neighbours.html" %)
 	</div>
 	(% if done == Some(Done::Added) %)
+	(% if group.dynamic %)
+	(% let done_words = "The group was added. Its rule decides who is in it." %)
+	(% include "admin/done.html" %)
+	(% else %)
 	(% let done_words = "The group was added. It has no members yet." %)
 	(% include "admin/done.html" %)
+	(% endif %)
 	(% else if done == Some(Done::Saved) %)
 	(% let done_words = "Your changes were saved." %)
 	(% include "admin/done.html" %)
@@ -57,6 +62,14 @@
 				</dl></div>
 				(% endif %)
 			</section>
+			(% if group.dynamic %)
+			<section>
+				<div class="k-head"><div><h2>Rule</h2></div>
+					(% if page.can_change_rule() %)<a class="btn btn-link btn-sm" href="/ui/admin/group/(( group.row.uuid ))/rule">Change<span class="visually-hidden"> the rule</span></a>(% endif %)
+				</div>
+				(% include "admin/group_rule.html" %)
+			</section>
+			(% endif %)
 			<section id="group-members">
 				(% include "admin/group_members.html" %)
 			</section>

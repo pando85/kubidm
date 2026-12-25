@@ -29,10 +29,10 @@ runs:
   using: composite
   steps:
     - name: Set up ORAS
-      uses: oras-project/setup-oras@v2
+      uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2
     # sigstore/cosign-installer publishes no floating major tag (no `v4`), only full versions.
     - name: Install cosign
-      uses: sigstore/cosign-installer@v4.1.4
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
     # Docker won't directly import OCI images and keep their multi-arch features, but ORAS will:
     # https://oras.land/docs/commands/oras_copy
     - name: Push image
@@ -59,7 +59,7 @@ runs:
         done
         exit 1
     - name: Attest build provenance
-      uses: actions/attest-build-provenance@v4
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
       with:
         subject-name: ${{ inputs.image }}
         subject-digest: ${{ steps.push.outputs.digest }}

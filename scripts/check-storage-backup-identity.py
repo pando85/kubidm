@@ -13,8 +13,9 @@ Both inputs are uncompressed `database backup` JSON files. The converted backup 
 - contain every fork-owned, non-retired registry entry (schema is in memory only),
   none of which may already exist upstream;
 - record the compiled Kubidm extension level;
-- with --build stable, not carry the development taint. A pre-release acts on the taint at
-  every start, but does not store it, so nothing is checked for one.
+- with --build, carry the development taint if a pre-release converted it, and have it
+  stored as false if a stable release did. Without a stored value, the next start of a
+  stable release takes it for the database of an early release candidate.
 
 With --restarted, a backup taken after a further restart must hold the same entries
 and values; only modification metadata may change. Values are never printed.
@@ -130,8 +131,10 @@ def check(upstream, fork, registry, uuids, constants, restarted=None, build=None
         if domain.get(attr, {}).get(tag) != expected:
             errors.append(f"domain {attr} is {domain.get(attr)}, expected {expected}")
 
-    if build == "stable" and domain.get("domain_development_taint", {}).get("BO") == [True]:
-        errors.append("a stable build left the development taint")
+    if build is not None:
+        taint = domain.get("domain_development_taint", {}).get("BO")
+        if taint != [build == "pre-release"]:
+            errors.append(f"development taint is {taint} after conversion by a {build} build")
 
     for name, uuid in sorted(registry.items()):
         # Schema is in memory only; a retired entry ({"uuid", "retired"}) is no

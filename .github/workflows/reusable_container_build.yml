@@ -69,7 +69,7 @@ jobs:
       tags: ${{ steps.meta.outputs.tags }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Verify release tag matches the workspace version
@@ -82,10 +82,10 @@ jobs:
           CONTAINER_NAME: ${{ inputs.container_name }}
         run: echo "name=ghcr.io/${OWNER,,}/${CONTAINER_NAME}" >> "${GITHUB_OUTPUT}"
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         env:
           NODE_OPTIONS: --use-system-ca
         with:
@@ -97,7 +97,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
       - name: Build ${{ inputs.container_name }} (${{ matrix.platform }})
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           platforms: ${{ matrix.platform }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -114,7 +114,7 @@ jobs:
       # docker exporter can't carry attestations, hence the second build).
       - name: Load ${{ inputs.container_name }} (${{ matrix.platform }}) for the smoke test
         if: inputs.smoke_command != ''
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           platforms: ${{ matrix.platform }}
           tags: smoke-test/${{ inputs.container_name }}:${{ matrix.arch }}
@@ -144,7 +144,7 @@ jobs:
       # load. Only after the smoke test passed.
       - name: Export ${{ inputs.container_name }} for the drop-in tests
         if: inputs.swap_image != '' && matrix.arch == 'amd64'
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           platforms: ${{ matrix.platform }}
           tags: kubidm/${{ inputs.swap_image }}:devel
@@ -157,7 +157,7 @@ jobs:
           outputs: type=docker,dest=${{ runner.temp }}/kubidm-${{ inputs.swap_image }}.tar
       - name: Upload the image for the drop-in tests
         if: inputs.swap_image != '' && matrix.arch == 'amd64'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: kanidm-image-swap-image-${{ inputs.swap_image }}
           path: ${{ runner.temp }}/kubidm-${{ inputs.swap_image }}.tar
@@ -166,7 +166,7 @@ jobs:
           # A re-run of this job replaces the archive of the earlier attempt.
           overwrite: true
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ inputs.container_name }}-docker-${{ matrix.arch }}
           path: ${{ runner.temp }}/container-image-${{ matrix.arch }}.tar
@@ -185,12 +185,12 @@ jobs:
       tags: ${{ needs.container_build.outputs.tags }}
     steps:
       - name: Checkout merge script
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
       - name: Download per-arch images
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: ${{ inputs.container_name }}-docker-*
           path: ${{ runner.temp }}/per-arch
@@ -204,7 +204,7 @@ jobs:
             "${PER_ARCH_DIR}/container-image-amd64.tar" \
             "${PER_ARCH_DIR}/container-image-arm64.tar"
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ inputs.container_name }}-docker
           path: /tmp/container-image.tar
@@ -226,12 +226,12 @@ jobs:
       attestations: write
     steps:
       - name: Checkout push action
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           sparse-checkout: .github/actions
       - name: Download artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ inputs.container_name }}-docker
           path: /tmp

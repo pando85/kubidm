@@ -127,13 +127,14 @@ settings. The probe uses each of them on the source server and again after each 
 also changes something each time, for example it takes somebody out of a loop of groups, continues the synchronisation,
 and brings a deleted person back. Custom access rules are not in the fixture, because Kanidm lets nobody create them.
 
-The version of the Kubidm build matters. A pre-release (`-dev`, `-rc.N`) repeats the domain migration at every start. A
-stable release does not, so a mistake that a later start repairs stays there. All legs that start from a Kanidm release
-therefore migrate with a build that has the version of the stable release (`scripts/compat-release-shape.py` removes the
-pre-release suffix and changes nothing else), and the test fails if the build is not a stable one. The `merged-stable`
-leg does the same to both sides, which gives an untainted database at the target level without changing its replication
-change state. The pre-release path is covered by the `merged` leg and by the drop-in test, which swaps the images of
-Kanidm 1.12.4.
+The version of the Kubidm build matters. A pre-release (`-dev`, `-rc.N`) marks the database with the development taint
+and repeats the domain migration at every start. A stable release repeats it only once, on a database that a pre-release
+used, and never on one that comes straight from Kanidm. So a mistake that a later start repairs stays there. All legs
+that start from a Kanidm release therefore migrate with a build that has the version of the stable release
+(`scripts/compat-release-shape.py` removes the pre-release suffix and changes nothing else), and the test fails if the
+build is not a stable one. The `merged-stable` leg does the same to both sides, which gives an untainted database at the
+target level without changing its replication change state. The pre-release path is covered by the `merged` leg and by
+the drop-in test, which swaps the images of Kanidm 1.12.4.
 
 Each leg names its Kanidm version in the matrix of `kanidm-compatibility.yml`: to test another release, add a leg. When
 the supported domain level advances, update the pinned previous release there, in the drop-in tests

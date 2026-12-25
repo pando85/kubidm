@@ -26,6 +26,24 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: a dynamic group could keep an account on one server that no longer matched its rule. This happened if the
   account was in a name conflict, and was then revived and changed. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the
   same code
+- **A dynamic group that is in a built-in group, directly or through other groups, or whose rule depends on its own
+  membership, now has no members until this is corrected. People who have access through it lose it at the upgrade**,
+  also that of its other groups and their account policy. Kubidm refuses to create this, but earlier versions accepted
+  it, and so could two servers that each accepted one half of it. Then whoever came to match the rule got the privileges
+  of the built-in group. A dynamic group whose rule excludes the members of such a group has no members either, so that
+  it doesn't let them in. The server logs each such group as an error, with the reason, who lost their membership and
+  the command to correct it. The members are back at once after the correction. Built-in dynamic groups are not
+  affected, and neither are dynamic groups in groups that you created. **Before the upgrade, look for such groups**,
+  give people who need the access a membership of their own, and make sure that you can sign in as `idm_admin`. If you
+  come from Kanidm, see
+  [Check your dynamic groups](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#check-your-dynamic-groups).
+  See also
+  [Dynamic Groups Without Members](https://pando85.github.io/kubidm/master/accounts/groups.html#dynamic-groups-without-members).
+  Upgrade every server: one that is not upgraded still gives the members access
+- A dynamic group that matches the rule of another dynamic group is now a member of it as soon as it matches, and no
+  longer when it stops. Until now this was only decided when the other group was created or its rule changed, so servers
+  could differ. **Members of such a group can gain or lose access when it is changed after the upgrade.** Kanidm has the
+  same code
 - **The migration from Kanidm corrects such memberships once. People can lose access that they should not have had, and
   gain access that they should have had**, for example if they match the rule of a dynamic group but were missing from
   it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with
@@ -67,6 +85,29 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and 60 seconds, because the first start after an upgrade can take several minutes with a very large database, and
   began again if it was stopped. For other setups, see
   [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#2-change-the-image)
+- Approvals with more than one server: if a high privilege group has a member that a server knows no approval for after
+  replication, the server now reports it when it arrives and, if a request put the group there, at every start. The
+  server logs an error and writes the audit event `approval.action` with the action `member_unapproved`. It says which
+  member, group and server it is about, and what to do. **The member is not removed**: check each report. A report can
+  also be about a member that is meant to be there, such as one that a migration file added. See
+  [Approvals](https://pando85.github.io/kubidm/master/access_control/approvals.html#more-than-one-server)
+- **While an approval request to add a group to a high privilege group is open, nobody new can be added to that group or
+  the groups nested in it.** The answer is `AP0005GroupMembersHeld` with the request. Removing members still works, and
+  who was in them when the request was filed can come back. The hold ends when the request is executed, rejected,
+  cancelled or past its time, and whoever filed it or an approval admin can now also cancel it when it is approved
+  already. Filing a request only holds groups that the requester manages; other ones are held once it is approved. See
+  [Held groups](https://pando85.github.io/kubidm/master/access_control/approvals.html#held-groups)
+- An approval request to add a group to a high privilege group no longer lists temporary members of the group. They
+  don't count there, and can't be made permanent members while the request is open. Such a request can now be executed
+  when a temporary membership started or ended meanwhile. **Cancel open requests from before the upgrade that list
+  temporary members, and file new ones.** They can't be executed while these members are temporary, but they can again
+  if someone makes them permanent
+- Replication: a server now also tells the others which changes it has. Older servers ignore this, and nothing is
+  stored. The reports of members without an approval use it to say if the approval and the change of the members were
+  made on servers that had not heard of each other
+- An approval request that was executed stays `consumed`, also if a server that had not heard of it ended it later
+- Enabling an approval policy that is enabled already no longer counts as a break in what it covers, and still wins over
+  an older change that disabled it on another server
 - Unix clients: a Kubidm account can no longer sign in to a host where its UID belongs to an account in `/etc/passwd`.
   It gets no SSH keys there and `getent passwd` does not show it. The two shared their files and rights, whatever name
   was used. The UIDs that Kubidm chooses by itself are not affected, only those that were set by hand
@@ -125,6 +166,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   People who may create clients can add one, with its redirect addresses and the group that can use it. Changing a
   client still needs the command line tool. See
   [In the Web Interface](https://pando85.github.io/kubidm/master/integrations/oauth2.html#in-the-web-interface)
+- Web interface: **Admin > Groups** makes groups with a rule (dynamic groups) from a list of conditions or as JSON, and
+  changes the rule. The page of such a group shows its rule in words, and says what to correct if it is in a built-in
+  group or its rule depends on itself. See
+  [Rule-Based Groups](https://pando85.github.io/kubidm/master/accounts/groups.html#rule-based-dynamic-groups)
 - Web interface: "Admin" no longer needs the group `idm_ui_enable_experimental_features`. It appears for everyone who
   can manage people, groups or OAuth2 clients, also for the entry manager of a single group, and has only the pages that
   are of use to them. **Members of that group without such rights no longer see it.** No access rights change: the pages
@@ -156,6 +201,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   the rule grants nothing until the group is revived. The log names both groups and the rule. A server with an older
   version works again once it pulls from an upgraded one. See
   [Two Entries With the Same Name or Number](https://pando85.github.io/kubidm/master/repl/administration.html#troubleshooting-two-entries-with-the-same-name-or-number)
+- The first stable release now updates the built-in entries of a database that a release candidate used, once at its
+  first start. Without this, changes to them after that release candidate, for example to an access rule, would not
+  arrive. Members of built-in groups and the password badlist stay as you set them. The log says that the database was
+  used by a pre-release. If you run more than one server, don't start one on the release candidate again once another
+  runs the stable release. See
+  [Replicated Servers](https://pando85.github.io/kubidm/master/server_updates.html#replicated-servers). A migration
+  straight from Kanidm is not affected. Kanidm has the same code
 - Migration files: a change to a group that allows temporary memberships was skipped without a message, and the file
   counted as applied. Such groups can now be changed and deleted, and a file can allow temporary memberships. A file
   that turns them off, because it sets `class` without `time_bounded_grant`, logs a warning. A file that was skipped
@@ -181,12 +233,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   keep working. An account that the server reports as expired or deleted can't sign in offline afterwards
 - Unix clients: after a restart of `kubidm-unixd`, a sign-in asks the server first. Until now it used the cache for a
   few minutes, so that a password that was changed still worked. The cache is used if the server can't be reached. The
-  first sign-in can then wait for it, up to `request_timeout` (4 seconds by default). In the first 3 minutes a sign-in
-  tries again after 5 seconds, because the network of a host can come up later than its first lookups
-- Unix clients: while the server did not answer, sign-ins with names that are not in the cache made all others wait, and
-  offline sign-ins could fail. Such a name now causes a check of the server at most every 30 seconds, or every 5 seconds
-  in the first 3 minutes. Somebody who signs in to a host for the first time may have to try again after that time when
-  the server is back
+  first sign-in can then wait for it, up to `request_timeout` (4 seconds by default). Sign-ins try again 30 seconds
+  after the server was lost, or 5 seconds in the first 3 minutes, because the network of a host can come up later than
+  its first lookups. Until then, a password that was changed meanwhile still works on hosts that have it cached
+- Unix clients: while the server did not answer, others could make everybody wait for it, and offline sign-ins could
+  fail: with sign-ins for names that are not in the cache, with many sign-ins that were waiting for a password when the
+  server was lost, or with `kubidm-unix status` as a local user. Now these ask the server again at the earliest 30
+  seconds after it was lost, or 5 seconds in the first 3 minutes. Somebody who signs in to a host for the first time may
+  have to try again when the server is back, for up to about 40 seconds. `kubidm-unix status` can show the server as
+  offline for as long. As root, it always asks the server
 - Unix clients: while the server can't be reached, wrong passwords are limited. After three wrong ones for an account,
   the same source has to wait 3 seconds before the next one, and 10 seconds after ten. Others can still sign in to that
   account
@@ -211,6 +266,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     `kubidm service-account api-token destroy ACCOUNT_ID TOKEN_ID`. If you destroyed or replaced the token of a sync
     account, do it again with `kubidm system sync destroy-token` and `kubidm system sync generate-token`, and give the
     new token to the sync tool
+- Debian packages, on a host that moved from upstream Kanidm's packages:
+  - Purging the old `kanidm-unixd` package deleted `/etc/kanidm/unixd`, `/etc/kanidm/config` and the `sshd`
+    configuration that `kubidm-unixd` still used, and nobody could sign in. The files now stay
+  - Going back to upstream Kanidm's packages left `kanidm-unixd` stopped, because its unit names and runtime directory
+    were still links to those of Kubidm
+  - Removing only `kubidm-unixd` and installing it again left its PAM profile out, so passwords were refused
+- openSUSE units: the LDAP sync unit started the IPA sync, and the mail sender unit did not pass its configuration. Both
+  now use their own. The example `server.toml` has the paths of the Debian package
 
 ### Removed
 

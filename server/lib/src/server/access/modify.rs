@@ -675,6 +675,69 @@ mod tests {
         )
     }
 
+    /// Kubidm: the first release on a database of a pre-release repeats the migration, and must
+    /// not undo what an administrator changed, see `ADMIN_CHANGES`.
+    #[test]
+    fn test_shipped_values_that_an_admin_can_change() {
+        use crate::migration_data::{dl14, dl_1_13 as dl_target};
+        use crate::server::migrations::{
+            kubidm_extension_access_control_profiles, kubidm_extension_entries, ADMIN_CHANGES,
+        };
+        // A new level needs its migration data here.
+        const { assert!(DOMAIN_TGT_LEVEL == DOMAIN_LEVEL_1_13) };
+
+        let mut acps = dl_target::phase_7_builtin_access_control_profiles();
+        acps.extend(dl14::kubidm_builtin_access_control_profiles());
+        acps.extend(kubidm_extension_access_control_profiles(
+            KUBIDM_EXTENSION_TGT_LEVEL,
+        ));
+        acps.iter_mut().for_each(dl14::kubidm_patch_builtin_acp);
+        let entries = [
+            dl_target::phase_3_key_provider(),
+            dl_target::phase_4_system_entries(),
+            dl_target::phase_5_builtin_admin_entries().expect("admin entries"),
+            dl_target::phase_6_builtin_non_admin_entries().expect("non admin entries"),
+            dl14::kubidm_builtin_entries().expect("fork entries"),
+            kubidm_extension_entries(KUBIDM_EXTENSION_TGT_LEVEL).expect("extension entries"),
+            acps,
+        ]
+        .concat();
+
+        let mut changeable = BTreeSet::new();
+        for entry in &entries {
+            let uuid = entry.get_uuid().expect("uuid");
+            let Some(classes) = entry.get_ava_as_iutf8(Attribute::Class) else {
+                continue;
+            };
+            let AccessModResult::Constrain {
+                pres_attr,
+                rem_attr,
+                pres_cls,
+                rem_cls,
+            } = modify_protected_entry_attrs(uuid, classes)
+            else {
+                continue;
+            };
+            changeable.extend(
+                pres_attr
+                    .into_iter()
+                    .chain(rem_attr)
+                    .filter(|attr| *attr != Attribute::Class && entry.attribute_pres(attr)),
+            );
+            for class in pres_cls.into_iter().chain(rem_cls).flatten() {
+                assert!(!classes.contains(class), "{uuid} ships with {class}");
+            }
+        }
+
+        // No migration writes this one to an entry that exists.
+        assert!(changeable.remove(&Attribute::CredentialTypeMinimum));
+        assert_eq!(
+            changeable,
+            ADMIN_CHANGES.iter().cloned().collect(),
+            "ADMIN_CHANGES must have each shipped value that an administrator can change"
+        );
+    }
+
     #[test]
     fn test_modify_protected_entry_attrs_tombstone_denied() {
         let classes = btreeset!["tombstone".to_string()];

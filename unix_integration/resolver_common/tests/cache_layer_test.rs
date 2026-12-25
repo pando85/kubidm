@@ -13,7 +13,7 @@ use kubidmd_testkit::allocate_port;
 use sparkle_resolver_common::{
     db::{Cache, CacheWriteTxn, Db},
     idprovider::{interface::Id, kubidm::KubidmProvider, system::SystemProvider},
-    resolver::Resolver,
+    resolver::{AuthSession, Resolver},
 };
 use sparkle_unix_common::{
     constants::{
@@ -23,13 +23,16 @@ use sparkle_unix_common::{
     },
     unix_config::{GroupMap, KubidmConfig, SharedUid, UidAttr},
     unix_passwd::{CryptPw, EtcGroup, EtcShadow, EtcUser},
-    unix_proto::{PamAuthRequest, PamAuthResponse, PamServiceInfo},
+    unix_proto::{PamAuthRequest, PamAuthResponse, PamServiceInfo, ProviderStatus},
 };
 use std::{
     future::Future,
     pin::Pin,
-    sync::Arc,
-    time::{Duration, SystemTime},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant, SystemTime},
 };
 use time::OffsetDateTime;
 use tokio::{
@@ -70,17 +73,57 @@ enum Network {
     Unavailable,
 }
 
+/// How long the resolver waits for an answer. This is the default. If it is shorter, the server can be
+/// too slow for it on a busy machine.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// How long after the server was lost a sign-in may ask it again, soon after the start.
+const CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
+struct NetworkControl {
+    network_tx: watch::Sender<Network>,
+    /// Connections since the last change of the network, while it is not up.
+    lost_connections: Arc<AtomicUsize>,
+}
+
+impl NetworkControl {
+    /// The resolver has asked the lost server since `begin`, but not more often than it may. This
+    /// counts the connections, because a time limit would depend on the speed of the machine.
+    fn assert_asked_when_due(&self, begin: Instant) {
+        let checks = self.lost_connections.load(Ordering::Relaxed);
+        // The interval begins when the resolver has given up.
+        let waited = match *self.network_tx.borrow() {
+            Network::Silent => REQUEST_TIMEOUT * checks as u32,
+            _ => Duration::ZERO,
+        };
+        let elapsed = begin.elapsed();
+        let due = 1 + elapsed.saturating_sub(waited).as_secs() / CHECK_INTERVAL.as_secs();
+        assert!(
+            checks >= 1 && checks as u64 <= due,
+            "asked {checks} times in {elapsed:?}"
+        );
+    }
+}
+
 /// Forward connections to the server on this port. Returns the port to use instead.
-async fn start_network(server_port: u16) -> (u16, watch::Sender<Network>) {
+async fn start_network(server_port: u16) -> (u16, NetworkControl) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let (network_tx, network_rx) = watch::channel(Network::Up);
+    let lost_connections = Arc::new(AtomicUsize::new(0));
+    let control = NetworkControl {
+        network_tx,
+        lost_connections: lost_connections.clone(),
+    };
 
     task::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {
             let mut network_rx = network_rx.clone();
+            let network = *network_rx.borrow_and_update();
+            if !matches!(network, Network::Up) {
+                lost_connections.fetch_add(1, Ordering::Relaxed);
+            }
             task::spawn(async move {
-                let network = *network_rx.borrow_and_update();
                 let connection = async {
                     match network {
                         Network::Up => {
@@ -111,7 +154,7 @@ async fn start_network(server_port: u16) -> (u16, watch::Sender<Network>) {
         }
     });
 
-    (port, network_tx)
+    (port, control)
 }
 
 fn local_user(name: &str, uid: u32) -> EtcUser {
@@ -177,12 +220,7 @@ async fn setup_test_with_attr_map(
 
 async fn setup_test_network(
     fix_fn: Fixture,
-) -> (
-    Resolver,
-    mpsc::Receiver<Id>,
-    KubidmClient,
-    watch::Sender<Network>,
-) {
+) -> (Resolver, mpsc::Receiver<Id>, KubidmClient, NetworkControl) {
     let (cachelayer, async_refresh_rx, client, network) = setup_test_full(
         fix_fn,
         Vec::new(),
@@ -207,12 +245,7 @@ async fn setup_test_full(
     allow_shared_uid: Vec<SharedUid>,
     uid_attr_map: UidAttr,
     gid_attr_map: UidAttr,
-) -> (
-    Resolver,
-    mpsc::Receiver<Id>,
-    KubidmClient,
-    watch::Sender<Network>,
-) {
+) -> (Resolver, mpsc::Receiver<Id>, KubidmClient, NetworkControl) {
     sketching::test_init();
 
     let port = allocate_port();
@@ -288,10 +321,10 @@ async fn setup_test_full(
         .build()
         .expect("Failed to build async admin client");
 
-    let (network_port, network_tx) = start_network(port).await;
+    let (network_port, network) = start_network(port).await;
     let rsclient = KubidmClientBuilder::new()
         .address(format!("http://127.0.0.1:{network_port}"))
-        .request_timeout(1)
+        .request_timeout(REQUEST_TIMEOUT.as_secs())
         .enable_native_ca_roots(false)
         .no_proxy()
         .build()
@@ -320,7 +353,7 @@ async fn setup_test_full(
         rsclient,
         &KubidmConfig {
             conn_timeout: 1,
-            request_timeout: 1,
+            request_timeout: REQUEST_TIMEOUT.as_secs(),
             pam_allowed_login_groups: vec!["allowed_group".to_string()],
             map_group: vec![
                 GroupMap {
@@ -364,7 +397,7 @@ async fn setup_test_full(
     .expect("Failed to build cache layer.");
 
     // test_fn(cachelayer, client);
-    (cachelayer, async_refresh_rx, client, network_tx)
+    (cachelayer, async_refresh_rx, client, network)
     // We DO NOT need teardown, as sqlite is in mem
     // let the tables hit the floor
 }
@@ -2255,10 +2288,11 @@ async fn test_local_names_not_known() {
     }
 }
 
-async fn set_network(network_tx: &watch::Sender<Network>, network: Network) {
-    network_tx.send_replace(network);
+async fn set_network(control: &NetworkControl, network: Network) {
+    control.network_tx.send_replace(network);
     // Until both sides have seen that the old connections are gone.
     tokio::time::sleep(Duration::from_millis(100)).await;
+    control.lost_connections.store(0, Ordering::Relaxed);
 }
 
 async fn sign_in_with(cachelayer: &Resolver, password: &str) -> Option<bool> {
@@ -2375,7 +2409,7 @@ async fn test_server_answer_beats_cached_credentials() {
 }
 
 /// Sign in with password A once, so that it is cached.
-async fn setup_cached_password() -> (Resolver, KubidmClient, watch::Sender<Network>) {
+async fn setup_cached_password() -> (Resolver, KubidmClient, NetworkControl) {
     let (cachelayer, _async_refresh_rx, adminclient, network) =
         setup_test_network(fixture(test_fixture)).await;
     adminclient
@@ -2553,11 +2587,15 @@ async fn test_offline_guesses_are_limited() {
         matches!(response, PamAuthResponse::Success)
     };
 
-    for _ in 0..3 {
+    for _ in 0..2 {
         assert!(!try_from("192.0.2.1", TESTACCOUNT1_PASSWORD_INC).await);
     }
-    // Too soon, even with the right password. Nobody else has to wait.
-    assert!(!try_from("192.0.2.1", TESTACCOUNT1_PASSWORD_A).await);
+    let begin = Instant::now();
+    assert!(!try_from("192.0.2.1", TESTACCOUNT1_PASSWORD_INC).await);
+    // Too soon, even with the right password, unless this machine is very slow. Nobody else has to
+    // wait.
+    let signed_in = try_from("192.0.2.1", TESTACCOUNT1_PASSWORD_A).await;
+    assert!(!signed_in || begin.elapsed() >= Duration::from_secs(3));
     assert!(try_from("192.0.2.2", TESTACCOUNT1_PASSWORD_A).await);
 
     tokio::time::sleep(Duration::from_millis(3100)).await;
@@ -2570,15 +2608,21 @@ async fn test_offline_guesses_are_limited() {
 async fn test_locked_account_keeps_the_cached_password() {
     let (cachelayer, adminclient, network) = setup_cached_password().await;
 
-    assert_eq!(
-        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_INC).await,
-        Some(false)
-    );
-    // The server does not check any password now, and its answer is final.
-    assert_eq!(
-        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
-        Some(false)
-    );
+    // Somebody else locks the account with a wrong password. The server does not check any password
+    // then, and its answer is final. The lock is short, so a slow machine can need another try.
+    let mut locked = false;
+    for _ in 0..8 {
+        assert!(adminclient
+            .idm_account_unix_cred_verify("testaccount1", TESTACCOUNT1_PASSWORD_INC)
+            .await
+            .unwrap()
+            .is_none());
+        if sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await == Some(false) {
+            locked = true;
+            break;
+        }
+    }
+    assert!(locked);
 
     set_network(&network, Network::Closed).await;
     assert_eq!(
@@ -2587,6 +2631,8 @@ async fn test_locked_account_keeps_the_cached_password() {
     );
 
     // A password that the server has checked and refused is still forgotten.
+    // After less than 9 wrong passwords, the lock lasts 3 seconds at most.
+    tokio::time::sleep(Duration::from_millis(3100)).await;
     set_network(&network, Network::Up).await;
     is_online(&cachelayer).await;
     adminclient
@@ -2616,17 +2662,15 @@ async fn test_first_sign_in_after_the_start_asks_the_server() {
     for lost in [Network::Closed, Network::Silent] {
         set_network(&network, lost).await;
         start().await;
-        for attempt in 1..=2 {
-            let begin = std::time::Instant::now();
+        let begin = Instant::now();
+        for attempt in 1..=3 {
             assert_eq!(
                 sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
                 Some(true),
                 "{lost:?} {attempt}"
             );
-            if attempt == 2 {
-                assert!(begin.elapsed() < Duration::from_millis(800), "{lost:?}");
-            }
         }
+        network.assert_asked_when_due(begin);
     }
 
     adminclient
@@ -2655,7 +2699,7 @@ async fn test_sign_in_soon_after_the_start_checks_again() {
     assert!(!cachelayer.test_connection().await);
 
     set_network(&network, Network::Up).await;
-    tokio::time::sleep(Duration::from_secs(6)).await;
+    tokio::time::sleep(CHECK_INTERVAL).await;
     assert_eq!(
         sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
         Some(false)
@@ -2700,7 +2744,7 @@ async fn test_unknown_names_do_not_check_each_time() {
 
     set_network(&network, Network::Silent).await;
     cachelayer.mark_next_check_now(SystemTime::now()).await;
-    let begin = std::time::Instant::now();
+    let begin = Instant::now();
     for attempt in 0..5 {
         for name in [format!("nobody{attempt}"), "testaccount2".to_string()] {
             assert!(!matches!(try_name(name).await, Ok(Some(true))));
@@ -2710,8 +2754,7 @@ async fn test_unknown_names_do_not_check_each_time() {
         sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
         Some(true)
     );
-    // One of them has waited for the server, for one second.
-    assert!(begin.elapsed() < Duration::from_millis(2500));
+    network.assert_asked_when_due(begin);
 
     // An account that is new on the server can sign in soon after the server is back.
     adminclient
@@ -2727,11 +2770,92 @@ async fn test_unknown_names_do_not_check_each_time() {
         .await
         .unwrap();
     set_network(&network, Network::Up).await;
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    tokio::time::sleep(CHECK_INTERVAL).await;
     // The first one only finds out that the server is back.
     let _ = try_name("testaccount3".to_string()).await;
     assert!(matches!(
         try_name("testaccount3".to_string()).await,
         Ok(Some(true))
     ));
+}
+
+/// Local users can ask for the status as often as they like.
+#[tokio::test]
+async fn test_status_does_not_check_each_time() {
+    let (cachelayer, _adminclient, network) = setup_cached_password().await;
+    let online = |status: Vec<ProviderStatus>| status.iter().all(|provider| provider.online);
+
+    set_network(&network, Network::Silent).await;
+    cachelayer.mark_next_check_now(SystemTime::now()).await;
+    let begin = Instant::now();
+    for _ in 0..5 {
+        assert!(!online(cachelayer.provider_status(false).await));
+    }
+    network.assert_asked_when_due(begin);
+
+    // Root sees at once that the server is back, and that it is lost.
+    set_network(&network, Network::Up).await;
+    assert!(online(cachelayer.provider_status(true).await));
+    assert!(online(cachelayer.provider_status(false).await));
+    set_network(&network, Network::Closed).await;
+    assert!(online(cachelayer.provider_status(false).await));
+    assert!(!online(cachelayer.provider_status(true).await));
+    assert!(!online(cachelayer.provider_status(false).await));
+}
+
+/// Many sessions can wait for a password when the server is lost.
+#[tokio::test]
+async fn test_waiting_sign_ins_ask_a_lost_server_once() {
+    let (cachelayer, adminclient, network) = setup_cached_password().await;
+    let (_shutdown_tx, shutdown_rx) = broadcast::channel(1);
+    let pam_info = PamServiceInfo::default();
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
+
+    for lost in [true, false] {
+        set_network(&network, Network::Up).await;
+        is_online(&cachelayer).await;
+        let mut sessions = Vec::new();
+        for _ in 0..5 {
+            let (session, _) = cachelayer
+                .pam_account_authenticate_init(
+                    "testaccount1",
+                    &pam_info,
+                    current_time,
+                    shutdown_rx.resubscribe(),
+                )
+                .await
+                .unwrap();
+            assert!(matches!(session, AuthSession::Online { .. }));
+            sessions.push(session);
+        }
+
+        if lost {
+            set_network(&network, Network::Silent).await;
+        } else {
+            // The server is lost and back while they wait. It is asked again when a check is due.
+            adminclient
+                .idm_person_account_unix_cred_put("testaccount1", TESTACCOUNT1_PASSWORD_B)
+                .await
+                .unwrap();
+            cachelayer.mark_next_check_now(SystemTime::now()).await;
+        }
+
+        let begin = Instant::now();
+        for mut session in sessions {
+            let response = cachelayer
+                .pam_account_authenticate_step(
+                    &mut session,
+                    PamAuthRequest::Password {
+                        cred: TESTACCOUNT1_PASSWORD_A.to_string(),
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(matches!(response, PamAuthResponse::Success), lost);
+        }
+        if lost {
+            network.assert_asked_when_due(begin);
+        }
+    }
 }

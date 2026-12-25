@@ -83,8 +83,7 @@ Apply to the UPSTREAM side only. The fork side is already branded.
   `scripts/rebrand_excluded_paths.txt`; the names are in `scripts/rebrand_allowlist.txt` under
   "Kanidm drop-in compatibility (permanent names)". `kanidm-image-swap-required` and
   `compatibility-required` must stay green after a sync.
-- URLs and git deps: `github.com/kanidm/...`, `kanidm/webauthn-rs.git`, `kanidm/ldap3.git`,
-  `kanidm_ppa_automation`.
+- URLs and git deps: `github.com/kanidm/...`, `kanidm/webauthn-rs.git`, `kanidm/ldap3.git`.
 - Things that genuinely refer to upstream: the FreeBSD port `security/kanidm`, "Kanidm ldap3 client"
   in examples.
 - File names under `platform/` (contents are rebranded; see the note on functional Debian unit file

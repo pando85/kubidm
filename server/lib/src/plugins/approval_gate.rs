@@ -25,7 +25,8 @@
 //!   someone must therefore apply the gate themselves (see below); time-bounded grants are
 //!   refused on high privilege groups for this reason (see `server::time_bounded`);
 //! - replication, which does not run these hooks: the gate applies where the change is
-//!   made.
+//!   made. A member without an approval that arrives is reported, see
+//!   `server::approval::replicated`.
 //!
 //! Paths that add members without these hooks apply the gate themselves:
 //!
@@ -37,9 +38,14 @@
 //! - an approval request can not add a dynamic group or a sync owned entry (or a group
 //!   containing one), whose members are decided by a filter or by the connector.
 //!
-//! A dynamic group that already is a member of a high privilege group (from before the gate
-//! was enabled) still gains members as entries come to match its filter: those changes are
-//! internal. Remove such nesting before relying on the gate.
+//! A dynamic group made by an administrator that already is in a high privilege group has no
+//! members, see `plugins::dyngroup_blocked`. A built-in one gains members as entries come to
+//! match its filter.
+//!
+//! While a request to add a group is open, nobody that it is not for can be added to that group
+//! and the groups nested in it either, although they are not high privilege yet: this is refused with
+//! `AP0005GroupMembersHeld`, see `server::approval::hold`. Turning such a group into a dynamic one
+//! is refused too, because its rule would add members.
 //!
 //! `dynmember` is computed by `plugins::dyngroup` (internally), and dynamic groups can not
 //! be modified by other identities, so in practice the gate concerns `member`. Checking
@@ -48,7 +54,7 @@
 //! The gate runs after the access controls, so a caller who may not add the member at all
 //! still gets `AccessDenied`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use kubidm_proto::v1::ApprovalOperationType;
@@ -56,7 +62,10 @@ use kubidm_proto::v1::ApprovalOperationType;
 use crate::event::{CreateEvent, ModifyEvent};
 use crate::plugins::Plugin;
 use crate::prelude::*;
-use crate::server::approval::approval_enabled_policies;
+use crate::server::approval::{
+    approval_enabled_policies,
+    hold::{approval_held_group, HeldGroup, NewMembers},
+};
 
 pub struct ApprovalGate {}
 
@@ -84,30 +93,28 @@ pub(crate) fn approval_gate_enabled(
         .map(|policies| !policies.is_empty())
 }
 
-/// Refuse a write by `ident` that makes something a direct member of each of `groups`, if
-/// one of them is a high privilege group and the gate is on. For write paths that add
+/// Refuse a write by `ident` that adds direct members to `groups`, if one of them is a high
+/// privilege group and the gate is on, or if its members are held. For write paths that add
 /// members outside the plugin hooks, such as reviving an entry, which restores its direct
 /// memberships with internal writes.
 pub(crate) fn approval_gate_check_member_adds(
     qs: &mut QueryServerWriteTransaction,
     ident: &Identity,
     op: &str,
-    groups: impl IntoIterator<Item = Uuid>,
+    groups: BTreeMap<Uuid, BTreeSet<Uuid>>,
 ) -> Result<(), OperationError> {
     if ident.is_internal() {
         return Ok(());
     }
-    let mut high_privilege = BTreeSet::new();
-    for group in groups {
+    let mut gains = Gains::default();
+    for (group, new) in groups {
         match qs.internal_search_uuid(group) {
-            Ok(entry) if is_high_privilege_group(entry.as_ref()) => {
-                high_privilege.insert(group);
-            }
-            Ok(_) | Err(OperationError::NoMatchingEntries) => {}
+            Ok(entry) => gains.insert(entry.as_ref(), group, new),
+            Err(OperationError::NoMatchingEntries) => {}
             Err(err) => return Err(err),
         }
     }
-    ApprovalGate::check(qs, ident, op, &high_privilege)
+    ApprovalGate::check(qs, ident, op, &gains)
 }
 
 /// Does `after` hold a member that `before` does not?
@@ -119,31 +126,71 @@ pub(crate) fn adds_member(before: Option<&BTreeSet<Uuid>>, after: Option<&BTreeS
     })
 }
 
+/// The groups that a write adds members to.
+#[derive(Default)]
+struct Gains {
+    high_privilege: BTreeSet<Uuid>,
+    others: BTreeMap<Uuid, NewMembers>,
+}
+
+impl Gains {
+    /// `entry` is the group before the write.
+    fn insert<VALID, STATE>(
+        &mut self,
+        entry: &Entry<VALID, STATE>,
+        uuid: Uuid,
+        new: BTreeSet<Uuid>,
+    ) {
+        if is_high_privilege_group(entry) {
+            self.high_privilege.insert(uuid);
+        } else {
+            self.others.insert(uuid, NewMembers::These(new));
+        }
+    }
+}
+
+fn is_dynamic<VALID, STATE>(entry: &Entry<VALID, STATE>) -> bool {
+    entry.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
+}
+
 impl ApprovalGate {
-    /// Refuse the write if it adds a member to one of `groups` (the uuids of the high
-    /// privilege groups it adds members to) while the gate is enabled.
+    /// Refuse the write if the gate is enabled and it adds a member to a high privilege group, or
+    /// to a group whose members are held.
     fn check(
         qs: &mut QueryServerWriteTransaction,
         ident: &Identity,
         op: &str,
-        groups: &BTreeSet<Uuid>,
+        gains: &Gains,
     ) -> Result<(), OperationError> {
-        if groups.is_empty() {
-            return Ok(());
+        if !gains.high_privilege.is_empty() && approval_gate_enabled(qs)? {
+            security_access!(
+                ident = %ident,
+                op,
+                groups = ?gains.high_privilege,
+                "denied - adding a member to a high privilege group requires an approved approval request"
+            );
+            return Err(OperationError::AP0002ApprovalRequired);
         }
-        if !approval_gate_enabled(qs)? {
-            return Ok(());
+        if let Some(HeldGroup {
+            group,
+            request,
+            until,
+        }) = approval_held_group(qs, &gains.others)?
+        {
+            security_access!(
+                ident = %ident,
+                op,
+                %group,
+                %request,
+                %until,
+                "denied - an open approval request to add this group to a high privilege group holds its members"
+            );
+            return Err(OperationError::AP0005GroupMembersHeld(request));
         }
-        security_access!(
-            ident = %ident,
-            op,
-            ?groups,
-            "denied - adding a member to a high privilege group requires an approved approval request"
-        );
-        Err(OperationError::AP0002ApprovalRequired)
+        Ok(())
     }
 
-    fn check_modify(
+    pub(crate) fn check_modify(
         qs: &mut QueryServerWriteTransaction,
         ident: &Identity,
         pre_cand: &[Arc<EntrySealedCommitted>],
@@ -152,18 +199,30 @@ impl ApprovalGate {
         if ident.is_internal() {
             return Ok(());
         }
-        let groups: BTreeSet<Uuid> = pre_cand
-            .iter()
-            .zip(cand.iter())
-            .filter(|(pre, post)| {
-                is_high_privilege_group(pre.as_ref())
-                    && MEMBER_ATTRS
-                        .iter()
-                        .any(|attr| adds_member(pre.get_ava_refer(attr), post.get_ava_refer(attr)))
-            })
-            .map(|(pre, _)| pre.get_uuid())
-            .collect();
-        Self::check(qs, ident, "modify", &groups)
+        let mut gains = Gains::default();
+        for (pre, post) in pre_cand.iter().zip(cand.iter()) {
+            let uuid = pre.get_uuid();
+            if MEMBER_ATTRS
+                .iter()
+                .any(|attr| adds_member(pre.get_ava_refer(attr), post.get_ava_refer(attr)))
+            {
+                let new = MEMBER_ATTRS
+                    .iter()
+                    .filter_map(|attr| Some((post.get_ava_refer(attr)?, pre.get_ava_refer(attr))))
+                    .flat_map(|(post, pre)| {
+                        post.iter()
+                            .filter(move |member| !pre.is_some_and(|pre| pre.contains(member)))
+                    })
+                    .copied()
+                    .collect();
+                gains.insert(pre.as_ref(), uuid, new);
+            }
+            if is_dynamic(post) && !is_dynamic(pre.as_ref()) {
+                // Not checked for a high privilege group.
+                gains.others.insert(uuid, NewMembers::ByRule);
+            }
+        }
+        Self::check(qs, ident, "modify", &gains)
     }
 }
 
@@ -183,7 +242,7 @@ impl Plugin for ApprovalGate {
         }
         // A new entry has no `memberof` yet, unless the caller supplied one, so this
         // rarely matches. It is checked anyway so that no write path skips the gate.
-        let groups: BTreeSet<Uuid> = cand
+        let high_privilege: BTreeSet<Uuid> = cand
             .iter()
             .filter(|entry| {
                 is_high_privilege_group(*entry)
@@ -193,7 +252,12 @@ impl Plugin for ApprovalGate {
             })
             .filter_map(|entry| entry.get_uuid())
             .collect();
-        Self::check(qs, &ce.ident, "create", &groups)
+        // No request can name a group that does not exist yet, so none is held.
+        let gains = Gains {
+            high_privilege,
+            others: BTreeMap::new(),
+        };
+        Self::check(qs, &ce.ident, "create", &gains)
     }
 
     #[instrument(level = "debug", name = "approval_gate_pre_modify", skip_all)]

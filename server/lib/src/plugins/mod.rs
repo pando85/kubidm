@@ -24,6 +24,7 @@ mod delegation_guard;
 mod domain;
 pub(crate) mod dyngroup;
 pub(crate) mod dyngroup_admin;
+pub(crate) mod dyngroup_blocked;
 mod eckeygen;
 mod federation_link;
 pub(crate) mod gidnumber;
@@ -465,7 +466,9 @@ impl Plugins {
         cand: &[EntrySealedCommitted],
     ) -> Result<(), OperationError> {
         refint::ReferentialIntegrity::post_repl_refresh(qs, cand)?;
-        memberof::MemberOf::post_repl_refresh(qs, cand)
+        memberof::MemberOf::post_repl_refresh(qs, cand)?;
+        // Kubidm: a refresh brings members without an approval too.
+        qs.approval_gate_report_unapproved()
     }
 
     #[instrument(level = "debug", name = "plugins::run_pre_repl_incremental", skip_all)]
@@ -531,7 +534,10 @@ impl Plugins {
             cand,
             conflict_uuids,
             uuid_conflicts,
-        )
+        )?;
+        // Kubidm: except for this, which has to know who is high privilege now. It changes no
+        // memberships.
+        qs.approval_gate_replicated(pre_cand, cand)
     }
 
     #[instrument(level = "debug", name = "plugins::run_verify", skip_all)]

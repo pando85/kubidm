@@ -32,6 +32,10 @@ case "$1" in
             deb-systemd-helper unmask kanidm-unixd-tasks.service >/dev/null || true
         fi
 
+        # prerm takes the PAM profile of libpam-kubidm out of the PAM stack. That
+        # package can stay installed, so put its profile back here.
+        pam-auth-update --package
+
         if [ -e /etc/kanidm/unixd ] && [ ! -e /etc/kubidm/unixd ]; then
             echo "Using the existing upstream Kanidm configuration in /etc/kanidm/"
         else
@@ -44,7 +48,12 @@ case "$1" in
         fi
     ;;
 
-    abort-upgrade|abort-remove|abort-deconfigure)
+    abort-remove)
+        # prerm may have taken the PAM profile out already.
+        pam-auth-update --package
+    ;;
+
+    abort-upgrade|abort-deconfigure)
     ;;
 
     *)
