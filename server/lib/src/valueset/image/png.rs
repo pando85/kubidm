@@ -123,7 +123,7 @@ fn png_consume_chunks_until_iend(
 }
 
 // needs to be pub for bench things
-pub fn png_has_trailer(contents: &Vec<u8>) -> Result<bool, ImageValidationError> {
+pub fn png_has_trailer(contents: &[u8]) -> Result<bool, ImageValidationError> {
     if contents.len() < PNG_PRELUDE.len() {
         return Err(ImageValidationError::InvalidImage(format!(
             "PNG file is too short to be valid, got {} bytes",
@@ -131,7 +131,7 @@ pub fn png_has_trailer(contents: &Vec<u8>) -> Result<bool, ImageValidationError>
         )));
     }
 
-    let (magic, mut buf) = contents.as_slice().split_at(PNG_PRELUDE.len());
+    let (magic, mut buf) = contents.split_at(PNG_PRELUDE.len());
     if magic != PNG_PRELUDE {
         return Err(ImageValidationError::InvalidPngPrelude);
     }
