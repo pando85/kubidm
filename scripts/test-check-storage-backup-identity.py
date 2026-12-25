@@ -132,6 +132,33 @@ class BackupIdentityTests(unittest.TestCase):
     def test_signup_required(self):
         self.assertRejected("account signup", fork=without(FORK, SIGNUP))
 
+    def test_backup_code_order(self):
+        def with_codes(source, *codes):
+            changed = copy.deepcopy(source)
+            attrs(changed, PERSON)["primary_credential"] = {"CR": [{"d": {"code_set": [*codes]}}]}
+            return changed
+
+        source = with_codes(UPSTREAM, "a", "b")
+        self.assertEqual(self.check(upstream=source, fork=with_codes(FORK, "b", "a")), [])
+        self.assertRejected(
+            "primary_credential", upstream=source, fork=with_codes(FORK, "a")
+        )
+
+    def test_legacy_crypto(self):
+        legacy = copy.deepcopy(UPSTREAM)
+        attrs(legacy, STAFF)["oauth2_jwt_legacy_crypto_enable"] = {"BO": [True]}
+        for algorithm, accepted in ((-257, True), (-7, False), (None, False)):
+            with self.subTest(algorithm=algorithm):
+                fork = copy.deepcopy(FORK)
+                if algorithm is not None:
+                    attrs(fork, STAFF)["oauth2_id_token_algorithm"] = {"AA": algorithm}
+                if accepted:
+                    self.assertEqual(self.check(upstream=legacy, fork=fork), [])
+                else:
+                    self.assertRejected(
+                        "oauth2_id_token_algorithm", upstream=legacy, fork=fork
+                    )
+
     def test_domain_levels(self):
         for attr in ("version", "patch_level"):
             with self.subTest(attr=attr):
