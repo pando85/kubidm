@@ -28,6 +28,8 @@ const MEMBER: Uuid = uuid::uuid!("2c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a05");
 /// A member of `OTHER`.
 const OUTSIDER: Uuid = uuid::uuid!("2c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a06");
 const SECOND_RECEIVER: Uuid = uuid::uuid!("2c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a07");
+/// A group that two servers create with the same UUID.
+const OWN: Uuid = uuid::uuid!("2c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a08");
 
 fn person(uuid: Uuid, name: &str) -> EntryInitNew {
     entry_init!(
@@ -93,6 +95,17 @@ fn set_gid(gid: u32) -> Vec<Modify> {
         Modify::Purged(Attribute::GidNumber),
         Modify::Present(Attribute::GidNumber, Value::new_uint32(gid)),
     ]
+}
+
+fn set_receiver(receiver: Uuid) -> Vec<Modify> {
+    vec![
+        Modify::Purged(Attribute::AcpReceiverGroup),
+        Modify::Present(Attribute::AcpReceiverGroup, Value::ReferN(receiver)),
+    ]
+}
+
+fn add_member(member: Uuid) -> Modify {
+    Modify::Present(Attribute::Member, Value::ReferN(member))
 }
 
 async fn create(server: &QueryServer, ct: Duration, entries: Vec<EntryInitNew>) {
@@ -259,16 +272,7 @@ async fn test_repl_receiver_conflict_seen_by_both(a: &QueryServer, b: &QueryServ
 
     // The other way to repair the rule: another receiver.
     let ct = ct + SECOND * 4;
-    repl_modify(
-        a,
-        ct,
-        RULE,
-        vec![
-            Modify::Purged(Attribute::AcpReceiverGroup),
-            Modify::Present(Attribute::AcpReceiverGroup, Value::ReferN(SECOND_RECEIVER)),
-        ],
-    )
-    .await;
+    repl_modify(a, ct, RULE, set_receiver(SECOND_RECEIVER)).await;
     repl_settle(&servers, ct + SECOND).await;
     for server in servers {
         assert!(has_access(server, MEMBER).await);
@@ -346,22 +350,15 @@ async fn test_repl_receiver_conflict_with_live_receiver(a: &QueryServer, b: &Que
 /// Both servers create a group with the same UUID, and the rule is for the one that loses. The
 /// receiver must not be kept then, because the group that wins would get the access of the rule.
 ///
-/// Replication stops until the rule has another receiver. This is a known gap, see
-/// "Known Gaps" in book/src/repl/administration.md.
+/// Replication stops until the rule has another receiver. This is a known gap, and the way out is
+/// in "Known Gaps" in book/src/repl/administration.md.
 #[qs_pair_test]
 async fn test_repl_receiver_uuid_conflict_gives_no_access(a: &QueryServer, b: &QueryServer) {
-    let own = uuid::uuid!("2c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a08");
     let ct = setup_rule(&[a, b], &[SECOND_RECEIVER]).await;
     // The older one wins, that is the group of B.
-    create(b, ct, vec![group(own, "test_own_b", OUTSIDER)]).await;
-    create(a, ct + SECOND, vec![group(own, "test_own_a", MEMBER)]).await;
-    let set_receiver = |receiver: Uuid| {
-        vec![
-            Modify::Purged(Attribute::AcpReceiverGroup),
-            Modify::Present(Attribute::AcpReceiverGroup, Value::ReferN(receiver)),
-        ]
-    };
-    repl_modify(a, ct + SECOND * 2, RULE, set_receiver(own)).await;
+    create(b, ct, vec![group(OWN, "test_own_b", OUTSIDER)]).await;
+    create(a, ct + SECOND, vec![group(OWN, "test_own_a", MEMBER)]).await;
+    repl_modify(a, ct + SECOND * 2, RULE, set_receiver(OWN)).await;
 
     let ct = ct + SECOND * 3;
     for (from, to) in [(a, b), (b, a)] {
@@ -372,6 +369,191 @@ async fn test_repl_receiver_uuid_conflict_gives_no_access(a: &QueryServer, b: &Q
     repl_modify(a, ct + SECOND, RULE, set_receiver(SECOND_RECEIVER)).await;
     repl_settle(&[a, b], ct + SECOND * 2).await;
     for server in [a, b] {
+        assert!(has_access(server, MEMBER).await);
+        assert!(!has_access(server, OUTSIDER).await);
+    }
+}
+
+/// The same group and rule are created on both servers, for example by the same migration file.
+/// The way out is another receiver on both. Then the group that won can be the receiver again.
+#[qs_pair_test]
+async fn test_repl_receiver_uuid_conflict_on_both(a: &QueryServer, b: &QueryServer) {
+    let ct = initialise(&[a, b]).await;
+    let mut target = repl_group(TARGET, "test_target");
+    target.add_ava(Attribute::Description, Value::new_utf8s("secret"));
+    create(
+        a,
+        ct,
+        vec![
+            person(MEMBER, "test_member"),
+            person(OUTSIDER, "test_outsider"),
+            target,
+            group(SECOND_RECEIVER, "test_second_receiver", MEMBER),
+        ],
+    )
+    .await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    // The older one wins, that is the group of A.
+    for (server, ct, member) in [(a, ct + SECOND * 2, MEMBER), (b, ct + SECOND * 3, OUTSIDER)] {
+        create(server, ct, vec![group(OWN, "test_own", member)]).await;
+        create(server, ct, vec![rule(&[OWN])]).await;
+    }
+
+    let ct = ct + SECOND * 4;
+    for (from, to) in [(a, b), (b, a)] {
+        assert!(try_pull(from, to, ct).await.is_err());
+    }
+
+    for server in [a, b] {
+        repl_modify(server, ct + SECOND, RULE, set_receiver(SECOND_RECEIVER)).await;
+    }
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+
+    // On the server that created the group that won, its members have lost their membership. Remove
+    // them there and add them again, and then the group can be the receiver.
+    let ct = ct + SECOND * 3;
+    repl_modify(a, ct, OWN, vec![Modify::Purged(Attribute::Member)]).await;
+    repl_modify(a, ct + SECOND, OWN, vec![add_member(MEMBER)]).await;
+    repl_modify(a, ct + SECOND * 2, RULE, set_receiver(OWN)).await;
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+    assert_repl_entry_equal(&[a, b], RULE).await;
+    assert_repl_entry_equal(&[a, b], OWN).await;
+    for server in [a, b] {
+        assert_eq!(receivers(server, RULE).await, BTreeSet::from([OWN]));
+        assert!(has_access(server, MEMBER).await);
+        assert!(!has_access(server, OUTSIDER).await);
+    }
+}
+
+/// The rule keeps a group because of its name, and then a group with the same UUID arrives and
+/// wins. It must not get the access of the rule.
+#[qs_pair_test]
+async fn test_repl_receiver_name_then_uuid_conflict(a: &QueryServer, b: &QueryServer) {
+    let c = &crate::testkit::setup_test(Default::default()).await;
+    let servers = [a, b, c];
+    let ct = setup_rule(&servers, &[SECOND_RECEIVER]).await;
+    create(b, ct, vec![group(OWN, "test_own_b", OUTSIDER)]).await;
+    create(a, ct + SECOND, vec![group(OWN, "test_own_a", MEMBER)]).await;
+    repl_modify(a, ct + SECOND * 2, RULE, set_receiver(OWN)).await;
+    repl_modify(c, ct + SECOND * 3, OTHER, set_name("test_own_a")).await;
+
+    let mut ct = ct + SECOND * 4;
+    assert_eq!(try_pull(c, a, ct).await, Ok(()));
+    assert_eq!(receivers(a, RULE).await, BTreeSet::from([OWN]));
+    assert!(!is_live(a, OWN).await);
+
+    // Some of these fail, that is the known gap.
+    for _ in 0..3 {
+        ct += SECOND;
+        for from in servers {
+            for to in servers {
+                if !std::ptr::eq(from, to) {
+                    let _ = try_pull(from, to, ct).await;
+                    assert!(!has_access(to, OUTSIDER).await);
+                }
+            }
+        }
+    }
+
+    repl_modify(a, ct + SECOND, RULE, set_receiver(SECOND_RECEIVER)).await;
+    repl_settle(&servers, ct + SECOND * 2).await;
+    assert_repl_entry_equal(&servers, RULE).await;
+    for server in servers {
+        assert!(has_access(server, MEMBER).await);
+        assert!(!has_access(server, OUTSIDER).await);
+    }
+}
+
+/// While the receiver is in the recycle bin, and after it is gone, nobody can take its place, and
+/// only a live group can be set as the receiver.
+#[qs_pair_test]
+async fn test_repl_receiver_conflict_not_taken_over(a: &QueryServer, b: &QueryServer) {
+    let ct = setup_rule(&[a, b], &[RECEIVER]).await;
+    repl_modify(a, ct, RECEIVER, set_name("test_same")).await;
+    repl_modify(b, ct + SECOND, OTHER, set_name("test_same")).await;
+    let mut ct = ct + SECOND * 2;
+    repl_settle(&[a, b], ct).await;
+
+    // The name is free, but the rule is not for the name.
+    ct += SECOND;
+    create(a, ct, vec![group(OWN, "test_same", OUTSIDER)]).await;
+    assert!(!has_access(a, OUTSIDER).await);
+
+    // The first of these is in the recycle bin too.
+    for receiver in [OTHER, Uuid::new_v4()] {
+        let mut txn = a.write(ct).await.unwrap();
+        assert!(txn
+            .internal_modify_uuid(RULE, &ModifyList::new_list(set_receiver(receiver)))
+            .is_err());
+    }
+    let mut txn = a.write(ct).await.unwrap();
+    assert!(txn
+        .internal_modify_uuid(RULE, &ModifyList::new_purge(Attribute::AcpReceiverGroup))
+        .is_err());
+    drop(txn);
+    let same_uuid = || vec![group(RECEIVER, "test_again", OUTSIDER)];
+    let mut txn = a.write(ct).await.unwrap();
+    assert!(txn.internal_create(same_uuid()).is_err());
+    drop(txn);
+
+    // Now it becomes a tombstone, and then that is gone too.
+    repl_settle(&[a, b], ct).await;
+    ct += Duration::from_secs(RECYCLEBIN_MAX_AGE + 5);
+    for server in [a, b] {
+        let mut txn = server.write(ct).await.unwrap();
+        txn.purge_recycled().expect("Failed to purge");
+        txn.commit().expect("Failed to commit");
+    }
+    repl_settle(&[a, b], ct + SECOND).await;
+    for server in [a, b] {
+        assert_eq!(receivers(server, RULE).await, BTreeSet::from([RECEIVER]));
+        assert!(!has_access(server, MEMBER).await);
+    }
+    ct += Duration::from_secs(CHANGELOG_MAX_AGE * 2 + 5);
+    for server in [a, b] {
+        let mut txn = server.write(ct).await.unwrap();
+        txn.purge_tombstones().expect("Failed to purge");
+        txn.commit().expect("Failed to commit");
+
+        let mut txn = server.write(ct + SECOND).await.unwrap();
+        assert_eq!(
+            txn.internal_search_all_uuid(RECEIVER).map(|_| ()),
+            Err(OperationError::NoMatchingEntries)
+        );
+        assert!(matches!(
+            txn.internal_create(same_uuid()),
+            Err(OperationError::Plugin(PluginError::ReferentialIntegrity(_)))
+        ));
+        drop(txn);
+
+        // So that the servers verify.
+        repl_modify(server, ct + SECOND, RULE, set_receiver(SECOND_RECEIVER)).await;
+    }
+}
+
+/// A new server gets its content while the receiver is in the recycle bin.
+#[qs_pair_test]
+async fn test_repl_receiver_conflict_refresh(a: &QueryServer, b: &QueryServer) {
+    let ct = setup_rule(&[a, b], &[RECEIVER]).await;
+    repl_modify(a, ct, RECEIVER, set_name("test_same")).await;
+    repl_modify(b, ct + SECOND, OTHER, set_name("test_same")).await;
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+
+    let c = &crate::testkit::setup_test(Default::default()).await;
+    let servers = [a, b, c];
+    let ct = ct + SECOND * 3;
+    let mut from = a.read().await.unwrap();
+    let mut to = c.write(ct).await.unwrap();
+    repl_initialise(&mut from, &mut to)
+        .and_then(|_| to.commit())
+        .expect("Failed to refresh");
+    drop(from);
+    repl_settle(&servers, ct + SECOND).await;
+    assert_conflict_settled(&servers, RULE, RECEIVER).await;
+
+    revive(c, ct + SECOND * 2, RECEIVER).await;
+    repl_settle(&servers, ct + SECOND * 3).await;
+    for server in servers {
         assert!(has_access(server, MEMBER).await);
         assert!(!has_access(server, OUTSIDER).await);
     }

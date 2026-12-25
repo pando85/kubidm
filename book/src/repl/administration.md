@@ -137,8 +137,18 @@ needed. The change replicates like any other.
 
 ### Known Gaps
 
-- If two nodes create an entry with the same **uuid**, and that uuid is the last value of a required reference,
-  replication still stalls. This predates the handling of dangling references. Keeping the value would make it resolve
-  to the winner of the conflict, which is not what the reference meant.
+- If two nodes create a group with the same **uuid**, and it is the only receiver of an access control profile,
+  replication still stops, on every pull. The log has `MissingMustAttribute([AcpReceiverGroup])`. Keeping the reference
+  would give the access to the group that wins, which may have other members. Nobody gains access while it is stopped.
+  It can happen if the same migration file runs on two nodes. To get out of it:
+  1. On each node that has the profile with that group, set another group as its receiver. The group must exist on that
+     node.
+  2. Wait until the nodes replicate. The group that was created first stays, and the other one goes to the recycle bin
+     with a new uuid.
+  3. Check the members of the group that stayed. On the node where it was created, remove them and add them again: they
+     may no longer count as members there, and `kubidmd database verify` reports `MemberOfInvalid`.
+  4. Set the group as the receiver again.
+
+  Other required references, such as the approver of a policy, have the same gap.
 - A dangling key provider reference never commits, because the keys are reloaded before the database commit. Only the
   internal key provider exists, so this can not happen in practice.
