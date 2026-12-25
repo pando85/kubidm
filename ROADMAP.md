@@ -10,7 +10,8 @@ Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ 
 ## Path to stable 1.13.0
 
 Stable 1.13.0 comes when everything on this page that is not deferred is done, including what needs the Kanidm 1.13.0
-release first. This section gives the order. The rows in the sections below have the detail and the status.
+release first. The only exception is the three items that wait for upstream's token rework. This section gives the
+order. The rows in the sections below have the detail and the status.
 
 **Upgrade tests:** until stable is out, only the migration from the latest Kanidm release to the latest Kubidm counts.
 That is Kanidm 1.12.4 today, and 1.13.0 as well once it is out. Upgrades between release candidates are not a goal.
@@ -51,8 +52,9 @@ The lists can go on at the same time. Within a list, the order counts.
   [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): create an OAuth2 client, dynamic group rules, the
   operations dashboard, delegations, SCIM targets, access rule conditions, sign-in policies, federation providers, and
   last the "Sign in with" buttons.
-- **Server:** the [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2
-  client credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
+- **Server:** administrators can end the sessions of another person, except for high privilege accounts, the
+  [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2 client
+  credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
 - **Packages and release:** Debian packages, a "stable" version of the book, and the login storm test on a quiet
   machine.
 
@@ -68,8 +70,9 @@ The next quarterly upstream release is planned for 2027-02-01, and we expect it 
 | Migration guide and [compatibility contract](book/src/kanidm-compatibility.md) for both source versions | The text                                                  |
 | Release pull request, with the compatibility matrix and the image swap on the stable version            | The first item under "Migration from Kanidm"              |
 
-The rows that are [still frozen](#phase-4-upstream-token-rework) wait for upstream's token rework, which has no version
-or date yet.
+The three rows that are [still frozen](#phase-4-upstream-token-rework) wait for upstream's token rework, which has no
+version or date yet. They don't hold back stable: they go into 1.13.0 if the rework arrives in time, and into 1.14.0
+otherwise.
 
 ## Next up
 
@@ -183,7 +186,7 @@ Queued after access reviews (no longer frozen):
 | `acr` and `amr` on ID tokens only                                                              | ✅     | [#760](https://github.com/pando85/kubidm/pull/760) |
 | Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |                                                    |
 
-Still frozen:
+Still frozen, for 1.13.0 if the rework arrives in time and for 1.14.0 otherwise:
 
 | Item                                                                                      | Status | PR |
 | ----------------------------------------------------------------------------------------- | ------ | -- |
