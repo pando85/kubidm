@@ -40,6 +40,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   See also
   [Dynamic Groups Without Members](https://pando85.github.io/kubidm/master/accounts/groups.html#dynamic-groups-without-members).
   Upgrade every server: one that is not upgraded still gives the members access
+- **The same goes for a dynamic group whose rule leads back to itself through a group that only matches another rule**,
+  for example because of its description. People could stay in such a group, and in the groups that it is in, after they
+  no longer matched, also on a single server, and servers could differ. It has no members until this is corrected. The
+  log names the groups and rules that form the loop. A change that closes such a loop is refused with the same
+  explanation, also an edit of a description. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the same code
 - A dynamic group that matches the rule of another dynamic group is now a member of it as soon as it matches, and no
   longer when it stops. Until now this was only decided when the other group was created or its rule changed, so servers
   could differ. **Members of such a group can gain or lose access when it is changed after the upgrade.** Kanidm has the
