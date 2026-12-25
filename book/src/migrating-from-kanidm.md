@@ -186,7 +186,9 @@ Kept as they are:
 One thing is different: an account can't sign in to a host where its UID belongs to an account in `/etc/passwd`. If you
 use the same UID on both sides on purpose, read
 [Accounts with the UID of a local account](integrations/pam_and_nsswitch.md#accounts-with-the-uid-of-a-local-account)
-before the swap. The same goes for groups with the GID of a group in `/etc/group`.
+before the swap. The same goes for groups with the GID of a group in `/etc/group`. **An account is also refused if its
+UID is the GID of a group in `/etc/group`**, for example one that was left behind when the local account was removed.
+Remove that group, or map it to the account with `map_group`.
 
 After the swap:
 
