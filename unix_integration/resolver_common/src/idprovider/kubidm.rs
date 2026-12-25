@@ -534,7 +534,7 @@ impl IdProvider for KubidmProvider {
     ) -> Result<AuthResult, IdpError> {
         match (cred_handler, pam_next_req) {
             (AuthCredHandler::Password, PamAuthRequest::Password { cred }) => {
-                let inner = self.inner.lock().await;
+                let mut inner = self.inner.lock().await;
 
                 let auth_result = inner
                     .client
@@ -576,6 +576,10 @@ impl IdProvider for KubidmProvider {
                     }
                     Err(ClientError::Transport(err)) => {
                         error!(?err, "A client transport error occurred.");
+                        // The resolver can now continue with the cached credentials, and the next
+                        // authentication does not wait for the server again.
+                        inner.state =
+                            CacheState::OfflineNextCheck(next_offline_check(SystemTime::now()));
                         Err(IdpError::Transport)
                     }
                     Err(ClientError::Http(StatusCode::UNAUTHORIZED, reason, opid)) => {

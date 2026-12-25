@@ -1,6 +1,7 @@
 // use async_trait::async_trait;
 use crate::idprovider::interface::{
     AuthCredHandler,
+    AuthRequest,
     AuthResult,
     GroupToken,
     GroupTokenState,
@@ -1251,6 +1252,43 @@ impl Resolver {
         }
     }
 
+    /// The server was lost after the authentication started. Check the password that the person has
+    /// already entered with the cached credentials, as if we had known that we are offline. Returns
+    /// None if this account can't authenticate offline in this way.
+    async fn offline_auth_after_transport_error(
+        &self,
+        client: &(dyn IdProvider + Sync + Send),
+        token: &UserToken,
+        pam_next_req: PamAuthRequest,
+        hsm: &mut BoxedDynTpm,
+    ) -> Option<Result<AuthResult, IdpError>> {
+        if !client.unix_user_can_offline_auth(token).await {
+            return None;
+        }
+
+        match (
+            client.unix_user_offline_auth_init(token).await,
+            &pam_next_req,
+        ) {
+            (Ok((AuthRequest::Password, mut cred_handler)), PamAuthRequest::Password { .. }) => {
+                info!("The server can't be reached, using the cached credentials.");
+                Some(
+                    client
+                        .unix_user_offline_auth_step(
+                            Some(token),
+                            token,
+                            &mut cred_handler,
+                            pam_next_req,
+                            hsm,
+                        )
+                        .await,
+                )
+            }
+            // It needs something that we have not asked for.
+            _ => None,
+        }
+    }
+
     #[instrument(level = "debug", skip_all)]
     pub async fn pam_account_authenticate_step(
         &self,
@@ -1281,16 +1319,34 @@ impl Resolver {
                         debug!(?err, "get_usertoken error");
                     })?;
 
-                let result = client
+                let mut result = client
                     .unix_user_online_auth_step(
                         account_id,
                         current_token.as_ref(),
                         cred_handler,
-                        pam_next_req,
+                        pam_next_req.clone(),
                         hsm_lock.deref_mut(),
                         shutdown_rx,
                     )
                     .await;
+
+                // Only when the server did not answer. Any answer of the server is final, whatever
+                // the cached credentials say.
+                if matches!(result, Err(IdpError::Transport)) {
+                    if let Some(token) = current_token.as_ref() {
+                        if let Some(offline_result) = self
+                            .offline_auth_after_transport_error(
+                                client.as_ref(),
+                                token,
+                                pam_next_req,
+                                hsm_lock.deref_mut(),
+                            )
+                            .await
+                        {
+                            result = offline_result;
+                        }
+                    }
+                }
 
                 match result {
                     Ok(AuthResult::SuccessUpdate { .. } | AuthResult::Success) => {

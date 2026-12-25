@@ -32,7 +32,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 use time::OffsetDateTime;
-use tokio::{sync::mpsc, task};
+use tokio::{
+    io::{copy_bidirectional, AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::{mpsc, watch},
+    task,
+};
 use tracing::debug;
 
 const ADMIN_TEST_USER: &str = "admin";
@@ -53,7 +58,75 @@ where
     Box::new(move |n| Box::pin(f(n)))
 }
 
+/// How the network between the resolver and the server behaves.
+#[derive(Clone, Copy, Debug)]
+enum Network {
+    Up,
+    /// Connections are closed.
+    Closed,
+    /// Connections stay open, but nothing answers.
+    Silent,
+    /// A proxy answers, and has no server.
+    Unavailable,
+}
+
+/// Forward connections to the server on this port. Returns the port to use instead.
+async fn start_network(server_port: u16) -> (u16, watch::Sender<Network>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (network_tx, network_rx) = watch::channel(Network::Up);
+
+    task::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut network_rx = network_rx.clone();
+            task::spawn(async move {
+                let network = *network_rx.borrow_and_update();
+                let connection = async {
+                    match network {
+                        Network::Up => {
+                            let mut server = TcpStream::connect(("127.0.0.1", server_port))
+                                .await
+                                .unwrap();
+                            let _ = copy_bidirectional(&mut stream, &mut server).await;
+                        }
+                        Network::Closed => {}
+                        Network::Silent => std::future::pending().await,
+                        Network::Unavailable => {
+                            let mut request = [0; 4096];
+                            let _ = stream.read(&mut request).await;
+                            let _ = stream
+                                .write_all(
+                                    b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                                )
+                                .await;
+                        }
+                    }
+                };
+                // When the network changes, the connections of before are gone.
+                tokio::select! {
+                    _ = connection => {}
+                    Ok(()) = network_rx.changed() => {}
+                }
+            });
+        }
+    });
+
+    (port, network_tx)
+}
+
 async fn setup_test(fix_fn: Fixture) -> (Resolver, mpsc::Receiver<Id>, KubidmClient) {
+    let (cachelayer, async_refresh_rx, client, _) = setup_test_network(fix_fn).await;
+    (cachelayer, async_refresh_rx, client)
+}
+
+async fn setup_test_network(
+    fix_fn: Fixture,
+) -> (
+    Resolver,
+    mpsc::Receiver<Id>,
+    KubidmClient,
+    watch::Sender<Network>,
+) {
     sketching::test_init();
 
     let port = allocate_port();
@@ -129,8 +202,10 @@ async fn setup_test(fix_fn: Fixture) -> (Resolver, mpsc::Receiver<Id>, KubidmCli
         .build()
         .expect("Failed to build async admin client");
 
+    let (network_port, network_tx) = start_network(port).await;
     let rsclient = KubidmClientBuilder::new()
-        .address(addr)
+        .address(format!("http://127.0.0.1:{network_port}"))
+        .request_timeout(1)
         .enable_native_ca_roots(false)
         .no_proxy()
         .build()
@@ -196,7 +271,7 @@ async fn setup_test(fix_fn: Fixture) -> (Resolver, mpsc::Receiver<Id>, KubidmCli
     .expect("Failed to build cache layer.");
 
     // test_fn(cachelayer, client);
-    (cachelayer, async_refresh_rx, client)
+    (cachelayer, async_refresh_rx, client, network_tx)
     // We DO NOT need teardown, as sqlite is in mem
     // let the tables hit the floor
 }
@@ -1424,4 +1499,123 @@ async fn test_cache_extend_group_members() {
     assert_eq!(gt.members.as_slice(), &["local_account".to_string()]);
     // Assert no outstanding async requests
     assert!(async_refresh_rx.is_empty());
+}
+
+async fn set_network(network_tx: &watch::Sender<Network>, network: Network) {
+    network_tx.send_replace(network);
+    // Until both sides have seen that the old connections are gone.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+}
+
+async fn sign_in_with(cachelayer: &Resolver, password: &str) -> Option<bool> {
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
+    cachelayer
+        .pam_account_authenticate("testaccount1", current_time, password)
+        .await
+        .expect("failed to authenticate")
+}
+
+async fn is_online(cachelayer: &Resolver) {
+    cachelayer.mark_next_check_now(SystemTime::now()).await;
+    assert!(cachelayer.test_connection().await);
+}
+
+/// The resolver still thinks that it is online when the person enters the password.
+#[tokio::test]
+async fn test_server_lost_during_authentication() {
+    let (cachelayer, _async_refresh_rx, _adminclient, network) =
+        setup_test_network(fixture(test_fixture)).await;
+
+    for lost in [Network::Closed, Network::Silent] {
+        // Nothing is cached yet, so only the server could check the password.
+        cachelayer.clear_cache().await.unwrap();
+        set_network(&network, Network::Up).await;
+        is_online(&cachelayer).await;
+        assert!(cachelayer
+            .get_nssaccount_name("testaccount1")
+            .await
+            .unwrap()
+            .is_some());
+        set_network(&network, lost).await;
+        assert_eq!(
+            sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+            Some(false),
+            "{lost:?}"
+        );
+
+        // This caches the password.
+        set_network(&network, Network::Up).await;
+        is_online(&cachelayer).await;
+        assert_eq!(
+            sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+            Some(true)
+        );
+
+        for (password, expected) in [
+            (TESTACCOUNT1_PASSWORD_A, true),
+            (TESTACCOUNT1_PASSWORD_INC, false),
+        ] {
+            set_network(&network, Network::Up).await;
+            is_online(&cachelayer).await;
+            set_network(&network, lost).await;
+            // The first time the server is lost during the authentication, the second time the
+            // resolver knows that it is offline.
+            for attempt in 1..=2 {
+                assert_eq!(
+                    sign_in_with(&cachelayer, password).await,
+                    Some(expected),
+                    "{lost:?} {password} {attempt}"
+                );
+            }
+        }
+    }
+}
+
+/// An answer of the server is final, also when the cached credentials say something else.
+#[tokio::test]
+async fn test_server_answer_beats_cached_credentials() {
+    let (cachelayer, _async_refresh_rx, adminclient, network) =
+        setup_test_network(fixture(test_fixture)).await;
+    is_online(&cachelayer).await;
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(true)
+    );
+
+    // Something answers, but it can't check the password.
+    set_network(&network, Network::Unavailable).await;
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(false)
+    );
+    set_network(&network, Network::Up).await;
+
+    // The server has a new password, the cache has the old one.
+    adminclient
+        .auth_simple_password("admin", ADMIN_TEST_PASSWORD)
+        .await
+        .expect("failed to auth as admin");
+    adminclient
+        .idm_person_account_unix_cred_put("testaccount1", TESTACCOUNT1_PASSWORD_B)
+        .await
+        .unwrap();
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(false)
+    );
+
+    // The account has expired on the server, the cache still has it as valid.
+    adminclient
+        .idm_person_account_unix_cred_put("testaccount1", TESTACCOUNT1_PASSWORD_A)
+        .await
+        .unwrap();
+    adminclient
+        .idm_person_account_set_attr("testaccount1", ATTR_ACCOUNT_EXPIRE, &[ACCOUNT_EXPIRE])
+        .await
+        .unwrap();
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(false)
+    );
 }

@@ -101,6 +101,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   keeps refusing that supplier with another log line. **Alert on the log line**
   `the supplier sent a change of an entry that this server does not have`, because `/readyz` can stay 200. See
   [The Node Refuses Changes](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-node-refuses-changes)
+- Unix clients: a password sign-in works with the cached credentials when the server is lost during the sign-in. Until
+  now it was denied, and so were the next ones until the cache of the account expired. An answer of the server is still
+  final: a wrong password, an expired account or an error is denied, whatever is cached
+- Unix clients: the PAM and NSS modules wait 2 seconds longer for `kubidm-unixd` than it waits for the server, and
+  respect a longer `request_timeout`. They could give up just before the answer from the cache
 - If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
   and says what to do. Before, a deleted domain info was taken for a new database
 - A deleted entry no longer keeps its name in the index, and a synchronised entry no longer keeps an external ID that it
