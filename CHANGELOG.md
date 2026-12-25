@@ -27,15 +27,20 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   account was in a name conflict, and was then revived and changed. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the
   same code
 - **A dynamic group that is in a built-in group, directly or through other groups, or whose rule depends on its own
-  membership, now has no members until this is corrected. People who have access only through it lose it at the
-  upgrade.** Kubidm refuses to create this, but earlier versions accepted it, and so could two servers that each
-  accepted one half of it. Then whoever came to match the rule got the privileges of the built-in group. The server logs
-  each such group as an error, with the reason, who lost their membership and how to correct it. The members are back at
-  once after the correction. Built-in dynamic groups are not affected, and neither are dynamic groups in groups that you
-  created. If nobody else could sign in with a high privilege, the group keeps its members and the log says so. **Before
-  the upgrade, look for such groups** and give people who need the access a membership of their own. See
+  membership, now has no members until this is corrected. People who have access through it lose it at the upgrade**,
+  also that of its other groups and their account policy. Kubidm refuses to create this, but earlier versions accepted
+  it, and so could two servers that each accepted one half of it. Then whoever came to match the rule got the privileges
+  of the built-in group. A dynamic group whose rule excludes the members of such a group has no members either, so that
+  it doesn't let them in. The server logs each such group as an error, with the reason, who lost their membership and
+  the command to correct it. The members are back at once after the correction. Built-in dynamic groups are not
+  affected, and neither are dynamic groups in groups that you created. **Before the upgrade, look for such groups**,
+  give people who need the access a membership of their own, and make sure that you can sign in as `idm_admin`. See
   [Dynamic Groups Without Members](https://pando85.github.io/kubidm/master/accounts/groups.html#dynamic-groups-without-members).
   Upgrade every server: one that is not upgraded still gives the members access
+- A dynamic group that matches the rule of another dynamic group is now a member of it as soon as it matches, and no
+  longer when it stops. Until now this was only decided when the other group was created or its rule changed, so servers
+  could differ. **Members of such a group can gain or lose access when it is changed after the upgrade.** Kanidm has the
+  same code
 - **The migration from Kanidm corrects such memberships once. People can lose access that they should not have had, and
   gain access that they should have had**, for example if they match the rule of a dynamic group but were missing from
   it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with

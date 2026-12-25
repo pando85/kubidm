@@ -157,32 +157,46 @@ A dynamic group can still end up in a built-in group, or with a rule that depend
 it, a [migration file](../entry_management.md) or the server itself wrote it, or two servers each accepted one half of
 it before they had heard of each other. **Such a dynamic group has no members until you correct it.** Otherwise whoever
 comes to match the rule would get the privileges of the built-in group, and the members of a rule that depends on itself
-could differ between servers. People who have access only because of such a group lose it.
+could differ between servers.
+
+The people who were in it lose everything that the group gave them: the built-in privileges, the other groups that it is
+in, such as a VPN group, and the [account policy](account_policy.md) of these groups, which can be stricter than the one
+that applies then.
+
+A dynamic group whose rule is about people who are **not** in such a group has no members either. Otherwise it would let
+in those that the group was meant to shut out. The same goes for a group that the emptied one is in, or that follows it.
 
 Every server decides this in the same way, and logs an error that begins with
 `A dynamic group has no members until this is corrected` when it happens and at every start. It has the name of the
-group, the reason, who lost their membership (at most 50), and how to correct it:
+group, the reason and the command to correct it. When it happens, the log also names everyone who lost their membership.
 
-- **In a built-in group:** take the dynamic group out of the group that leads there, or that group out of the built-in
-  group:
+- **In a built-in group:** take the group that leads there out of the built-in group. This is the dynamic group itself
+  or one that it is in, for example `team`:
 
   ```bash
-  kubidm group remove-members <group> <dynamic group>
+  kubidm group remove-members idm_people_admins team -D idm_admin
   ```
 
-  Someone who should have the privilege needs a membership of their own: add them to a group with a list of members.
+  Taking the dynamic group out of `team` instead is refused, because `team` is high privilege itself now. A few built-in
+  groups, such as `idm_access_control_admins` and `domain_admins`, can only be changed by `admin`. Someone who should
+  have the privilege needs a membership of their own: add them to a group with a list of members.
 - **The rule depends on itself:** correct the rule. If several rules depend on each other, one is enough:
 
   ```bash
   kubidm group set-rule <dynamic group> <rule>
   ```
 
-The group has the members of its rule again at once, and the log says so. Groups that you have created and the dynamic
-groups in them are not affected, and neither are built-in dynamic groups.
+- **The rule excludes a group that lacks members:** correct the other dynamic group, which the log names too.
 
-There is one exception. If nobody else could sign in with a high privilege, the group keeps its members, and the error
-begins with `A dynamic group should have no members, but keeps them`. Add another administrator to a group with a list
-of members. The dynamic group is then empty after the next change to a group or the next start, so correct it soon.
+The group has the members of its rule again at once, and the log says so. Dynamic groups in groups that you have created
+are not affected, and neither are built-in dynamic groups.
+
+This also happens if nobody else could sign in with a high privilege. Then get access to `idm_admin` on the server, and
+correct it with that account:
+
+```bash
+kubidmd recover-account idm_admin
+```
 
 To find these groups before an upgrade, list the dynamic groups:
 
@@ -191,9 +205,9 @@ kubidm raw search -D idm_admin 'class eq "dyngroup"'
 ```
 
 Those without the class `builtin` are the ones that administrators created. Such a group is affected if its `memberof`
-has a built-in group: one with a UUID that begins with `00000000-0000-0000-0000`. Then read the `dyngroup_filter` of the
-others: a rule may not name, with `memberof` or `directmemberof`, its own group, a group that its group is in, or a
-dynamic group whose rule leads back to it.
+has a built-in group: one with a UUID that begins with `00000000-0000-0000-0000`. You may not see the rule of such a
+group, because it is high privilege. Then read the `dyngroup_filter` of the others: a rule may not name, with `memberof`
+or `directmemberof`, its own group, a group that its group is in, or a dynamic group whose rule leads back to it.
 
 If the server finds a stored rule that it can't evaluate, for example because an upgrade removed an attribute that the
 rule refers to, it logs `The rule of a dynamic group can't be evaluated`. The group then keeps the members it has, and

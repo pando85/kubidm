@@ -151,6 +151,61 @@ async fn test_server_rest_group_read(rsclient: &KubidmClient) {
     println!("{g:?}");
 }
 
+/// The command that the log gives for a dynamic group in a built-in group works for an ordinary
+/// administrator, with the UUIDs of the groups. The other way round it doesn't.
+#[kubidmd_testkit::test]
+async fn test_server_group_out_of_builtin(rsclient: &KubidmClient) {
+    kubidmd_testkit::login_put_admin_idm_admins(rsclient).await;
+    rsclient.idm_group_create("team", None).await.unwrap();
+    rsclient.idm_group_create("inner", None).await.unwrap();
+    rsclient
+        .idm_group_add_members("team", &["inner"])
+        .await
+        .unwrap();
+    rsclient
+        .idm_person_account_create("operator", "Operator")
+        .await
+        .unwrap();
+    rsclient
+        .idm_person_account_primary_credential_set_password("operator", ADMIN_TEST_PASSWORD)
+        .await
+        .unwrap();
+    rsclient
+        .idm_group_add_members(NAME_IDM_ADMINS, &["operator"])
+        .await
+        .unwrap();
+    rsclient
+        .idm_group_add_members("idm_people_admins", &["team"])
+        .await
+        .unwrap();
+    let uuid = async |name: &str| -> String {
+        let group = rsclient.idm_group_get(name).await.unwrap().unwrap();
+        group.attrs["uuid"][0].clone()
+    };
+    let (builtin, team) = (uuid("idm_people_admins").await, uuid("team").await);
+
+    rsclient
+        .auth_simple_password("operator", ADMIN_TEST_PASSWORD)
+        .await
+        .unwrap();
+    rsclient
+        .reauth_simple_password(ADMIN_TEST_PASSWORD)
+        .await
+        .unwrap();
+    assert!(rsclient
+        .idm_group_remove_members("team", &["inner"])
+        .await
+        .is_err());
+    rsclient
+        .idm_group_remove_members(&builtin, &[team.as_str()])
+        .await
+        .unwrap();
+    rsclient
+        .idm_group_remove_members("team", &["inner"])
+        .await
+        .unwrap();
+}
+
 #[kubidmd_testkit::test]
 async fn test_server_rest_group_lifecycle(rsclient: &KubidmClient) {
     let res = rsclient

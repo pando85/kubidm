@@ -288,6 +288,7 @@ fn count_admin_dyngroups(qs: &mut QueryServerWriteTransaction) -> Result<usize, 
 }
 
 /// An administrator-managed dynamic group, as far as its relations to other groups matter.
+#[derive(Clone)]
 pub(super) struct AdminDynGroup {
     pub(super) uuid: Uuid,
     pub(super) display_id: String,

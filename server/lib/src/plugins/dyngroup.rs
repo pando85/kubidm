@@ -18,7 +18,7 @@ use crate::{
 
 /// Kubidm: the references in a rule, as attribute and value, with the live entry that each one
 /// resolves to.
-type References = BTreeMap<(Attribute, String), Option<Uuid>>;
+pub(super) type References = BTreeMap<(Attribute, String), Option<Uuid>>;
 
 #[derive(Clone, Default)]
 pub struct DynGroupCache {
@@ -30,8 +30,6 @@ pub struct DynGroupCache {
     stripped: BTreeSet<Uuid>,
     /// Kubidm: the groups that have no members for now, see `plugins::dyngroup_blocked`.
     blocked: BTreeMap<Uuid, Reason>,
-    /// Kubidm: the groups that should have none, but keep them for the last administrators.
-    kept: BTreeSet<Uuid>,
     /// Kubidm: what the commit logs about them. A change that is refused logs nothing.
     reports: Vec<Report>,
 }
@@ -448,64 +446,9 @@ impl DynGroup {
         qs: &mut QueryServerWriteTransaction,
         affected_uuids: &mut BTreeSet<Uuid>,
     ) -> Result<bool, OperationError> {
-        let mut refers: BTreeMap<Uuid, (BTreeSet<Uuid>, BTreeSet<Uuid>)> = BTreeMap::new();
-        for (group, references) in &qs.get_dyngroup_cache().references {
-            for ((attr, _), target) in references {
-                if !matches!(attr, Attribute::MemberOf | Attribute::DirectMemberOf) {
-                    continue;
-                }
-                let (refers, refers_direct) = refers.entry(*group).or_default();
-                if *attr == Attribute::MemberOf {
-                    refers.extend(target);
-                } else {
-                    refers_direct.extend(target);
-                }
-            }
-        }
-        let mut now = dyngroup_blocked::find_blocked(qs, &refers)?;
+        let references = qs.get_dyngroup_cache().references.clone();
+        let now = dyngroup_blocked::find_blocked(qs, &references)?;
         let before = std::mem::take(&mut qs.get_dyngroup_cache().blocked);
-
-        // The last administrators keep their access.
-        let entries = Self::live_entries(qs, &now.keys().copied().collect())?;
-        let candidates: BTreeSet<Uuid> = entries
-            .iter()
-            .filter(|group| {
-                let uuid = group.get_uuid();
-                !before.contains_key(&uuid)
-                    && group.attribute_pres(Attribute::DynMember)
-                    && matches!(
-                        now.get(&uuid),
-                        Some(Reason::Builtin {
-                            high_privilege: true,
-                            ..
-                        })
-                    )
-            })
-            .map(|group| group.get_uuid())
-            .collect();
-        let kept = if !candidates.is_empty()
-            && !dyngroup_blocked::can_administrate(qs, &candidates)?
-            && dyngroup_blocked::can_administrate(qs, &BTreeSet::new())?
-        {
-            candidates
-        } else {
-            BTreeSet::new()
-        };
-        let kept_before = std::mem::replace(&mut qs.get_dyngroup_cache().kept, kept.clone());
-
-        for group in &entries {
-            let uuid = group.get_uuid();
-            let is_new = if kept.contains(&uuid) {
-                !kept_before.contains(&uuid)
-            } else {
-                !before.contains_key(&uuid)
-            };
-            if let Some(reason) = now.get(&uuid).filter(|_| is_new) {
-                let report = dyngroup_blocked::report(qs, group, reason, kept.contains(&uuid))?;
-                qs.get_dyngroup_cache().reports.push(report);
-            }
-        }
-        now.retain(|group, _| !kept.contains(group));
 
         let changed: BTreeSet<Uuid> = now
             .keys()
@@ -515,12 +458,13 @@ impl DynGroup {
             .collect();
         let groups = Self::live_entries(qs, &changed)?;
         for group in &groups {
-            if !now.contains_key(&group.get_uuid()) {
-                let group = format!("{} ({})", group.get_display_id(), group.get_uuid());
-                qs.get_dyngroup_cache()
-                    .reports
-                    .push(Report::Refilled { group });
-            }
+            let report = match now.get(&group.get_uuid()) {
+                Some(reason) => dyngroup_blocked::report(qs, group, reason)?,
+                None => Report::Refilled {
+                    group: format!("{} ({})", group.get_display_id(), group.get_uuid()),
+                },
+            };
+            qs.get_dyngroup_cache().reports.push(report);
         }
         qs.get_dyngroup_cache().blocked = now;
         if groups.is_empty() {
@@ -938,9 +882,12 @@ impl DynGroup {
 
         let ident_internal = Identity::from_internal();
 
-        let (n_dyn_groups, entries): (Vec<&Entry<_, _>>, Vec<_>) = cand.iter().partition(|entry| {
-            entry.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
-        });
+        let n_dyn_groups: Vec<&Entry<_, _>> = cand
+            .iter()
+            .filter(|entry| {
+                entry.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
+            })
+            .collect();
 
         // DANGER: Why do we have to do this? During the use of qs for internal search
         // and other operations we need qs to be mut. But when we borrow dyn groups here we
@@ -971,10 +918,11 @@ impl DynGroup {
             };
 
             // Did any of our modified entries match our dyn group filter?
-            let matches: Vec<_> = entries
+            // Kubidm: a dynamic group can be a member of another one, but not of itself.
+            let matches: Vec<_> = cand
                 .iter()
                 .filter_map(|e| {
-                    if e.entry_match_no_index(&dg_filter_valid) {
+                    if e.get_uuid() != *dg_uuid && e.entry_match_no_index(&dg_filter_valid) {
                         Some(e.get_uuid())
                     } else {
                         None
@@ -1077,16 +1025,12 @@ impl DynGroup {
 
         let ident_internal = Identity::from_internal();
 
-        // Probably should be filter here instead.
-        let (_, pre_entries): (Vec<&Arc<Entry<_, _>>>, Vec<_>) =
-            pre_cand.iter().partition(|entry| {
+        let n_dyn_groups: Vec<&Entry<_, _>> = cand
+            .iter()
+            .filter(|entry| {
                 entry.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
-            });
-
-        let (n_dyn_groups, post_entries): (Vec<&Entry<_, _>>, Vec<_>) =
-            cand.iter().partition(|entry| {
-                entry.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
-            });
+            })
+            .collect();
 
         // DANGER: Why do we have to do this? During the use of qs for internal search
         // and other operations we need qs to be mut. But when we borrow dyn groups here we
@@ -1142,9 +1086,12 @@ impl DynGroup {
                 }
             };
 
-            let matches: Vec<_> = pre_entries
+            // Kubidm: a dynamic group can be a member of another one, but not of itself. Upstream
+            // left it out here, so it never followed a change.
+            let matches: Vec<_> = pre_cand
                 .iter()
-                .zip(post_entries.iter())
+                .zip(cand.iter())
+                .filter(|(_, post)| post.get_uuid() != *dg_uuid)
                 .filter_map(|(pre, post)| {
                     // Kubidm: a recycled entry is in no group, so a revive adds it again.
                     let matches = |entry: &EntrySealedCommitted| {

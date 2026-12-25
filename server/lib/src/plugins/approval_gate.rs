@@ -39,8 +39,8 @@
 //!   containing one), whose members are decided by a filter or by the connector.
 //!
 //! A dynamic group made by an administrator that already is in a high privilege group has no
-//! members, see `plugins::dyngroup_blocked`. It keeps them only while nobody else could sign in
-//! with a high privilege. A built-in one gains members as entries come to match its filter.
+//! members, see `plugins::dyngroup_blocked`. A built-in one gains members as entries come to
+//! match its filter.
 //!
 //! While a request to add a group is open, nobody that it is not for can be added to that group
 //! and the groups nested in it either, although they are not high privilege yet: this is refused with
