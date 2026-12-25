@@ -1,6 +1,7 @@
 // use async_trait::async_trait;
 use crate::idprovider::interface::{
     AuthCredHandler,
+    AuthRequest,
     AuthResult,
     GroupToken,
     GroupTokenState,
@@ -16,8 +17,10 @@ use crate::{
     db::{Cache, CacheReadTxn, CacheWriteTxn, Db},
     errors::Error,
     idprovider::system::{
-        Shadow, SystemAuthResult, SystemProvider, SystemProviderAuthInit, SystemProviderSession,
+        LocalGid, LocalNames, Shadow, SystemAuthResult, SystemProvider, SystemProviderAuthInit,
+        SystemProviderSession,
     },
+    offline_limit::OfflineLimit,
 };
 use hashbrown::HashMap;
 use kanidm_hsm_crypto::provider::BoxedDynTpm;
@@ -42,7 +45,7 @@ use std::{
     path::{Path, PathBuf},
     string::ToString,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use time::OffsetDateTime;
 use tokio::sync::{broadcast, mpsc, Mutex};
@@ -53,12 +56,23 @@ const NXCACHE_SIZE: NonZeroUsize =
 // Can sometimes have duplicates, so it can be a bit longer.
 const ASYNC_REFRESH_QUEUE: usize = 128;
 
+/// The first uid and gid that the server gives to accounts and groups by itself. Nothing else uses this range, see
+/// "GID Number Generation" in the book.
+const AUTOMATIC_ID_MIN: u32 = 0x7000_0000;
+
+// A refused account or group is looked up many times during one sign-in.
+const REFUSED_WARN_SIZE: NonZeroUsize =
+    NonZeroUsize::new(64).expect("Invalid REFUSED_WARN_SIZE constant at compile time");
+const REFUSED_WARN_INTERVAL: Duration = Duration::from_secs(60);
+
 pub enum AuthSession {
     Online {
         client: Arc<dyn IdProvider + Sync + Send>,
         account_id: String,
         id: Id,
         cred_handler: AuthCredHandler,
+        /// Where the person signs in, to limit wrong passwords while offline.
+        source: String,
         /// Some authentication operations may need to spawn background tasks. These tasks need
         /// to know when to stop as the caller has disconnected. This receiver allows that, so
         /// that tasks which .resubscribe() to this channel can then select! on it and be notified
@@ -71,6 +85,7 @@ pub enum AuthSession {
         client: Arc<dyn IdProvider + Sync + Send>,
         session_token: Box<UserToken>,
         cred_handler: AuthCredHandler,
+        source: String,
     },
     System {
         account_id: String,
@@ -129,6 +144,9 @@ pub struct Resolver {
     uid_attr_map: UidAttr,
     gid_attr_map: UidAttr,
     nxcache: Mutex<LruCache<Id, SystemTime>>,
+    /// Until when the log does not say again that an account or a group is refused.
+    refused_warned: Mutex<LruCache<(&'static str, Uuid), SystemTime>>,
+    offline_limit: Mutex<OfflineLimit>,
     async_refresh_tx: mpsc::Sender<Id>,
 }
 
@@ -195,6 +213,8 @@ impl Resolver {
                 uid_attr_map,
                 gid_attr_map,
                 nxcache: Mutex::new(LruCache::new(NXCACHE_SIZE)),
+                refused_warned: Mutex::new(LruCache::new(REFUSED_WARN_SIZE)),
+                offline_limit: Default::default(),
                 async_refresh_tx,
             },
             async_refresh_rx,
@@ -760,17 +780,270 @@ impl Resolver {
     where
         T: CacheReadTxn,
     {
+        let local_names = self.system_provider.local_names().await;
         dbtxn
             .get_group_members(g_uuid)
             .unwrap_or_else(|_| Vec::new())
             .into_iter()
+            // Members are only names, so this would make the local account a member.
+            .filter(|ut| self.account_name_reason(&local_names, ut).is_none())
             .map(|ut| self.token_uidattr(&ut))
             .collect()
+    }
+
+    /// Whether this account has the uid or the name of a local account, or the gid or the name of a
+    /// local group.
+    ///
+    /// The kernel only knows the numbers, and programs like sudo look at the names, so the two can't
+    /// be told apart. Such an account must not get a session, unless the configuration says that the
+    /// two may be the same. The names are the ones that this host shows. They are compared each time,
+    /// because an account can be renamed.
+    async fn is_refused_account(&self, token: &UserToken) -> bool {
+        let UserToken {
+            provider,
+            name,
+            spn,
+            uuid,
+            gidnumber,
+            ..
+        } = token;
+        let names = [name.as_str(), spn.as_str(), &uuid.hyphenated().to_string()];
+
+        let reason = match self.local_uid_reason(provider, &names, *gidnumber).await {
+            Some(reason) => reason,
+            // The number is also the gid of the account.
+            None => match self.local_gid_reason(provider, &names, *gidnumber).await {
+                Some(reason) => reason,
+                None => {
+                    let local_names = self.system_provider.local_names().await;
+                    match self.account_name_reason(&local_names, token) {
+                        Some(reason) => reason,
+                        None => return false,
+                    }
+                }
+            },
+        };
+
+        self.warn_refused("account", spn, *uuid, &reason).await;
+        true
+    }
+
+    /// Whether this account can't sign in with the name that was entered.
+    async fn is_refused_sign_in(&self, token: &UserToken, account_id: &str) -> bool {
+        if self.is_refused_account(token).await {
+            return true;
+        }
+
+        // The session belongs to a local account if there is one with the name that was entered.
+        let is_plain_name = !account_id.contains('@') && account_id.parse::<u32>().is_err();
+        if is_plain_name && self.system_provider.local_names().await.accounts.is_none() {
+            let reason = format!(
+                "name {account_id} may belong to a local account, and the local accounts are not known"
+            );
+            self.warn_refused("account", &token.spn, token.uuid, &reason)
+                .await;
+            return true;
+        }
+
+        false
+    }
+
+    /// Whether this group has the gid or the name of a local group. Its members would be members of
+    /// that one, or have its rights.
+    async fn is_refused_group(&self, token: &GroupToken) -> bool {
+        let GroupToken {
+            provider,
+            name,
+            spn,
+            uuid,
+            gidnumber,
+            ..
+        } = token;
+        let names = [name.as_str(), spn.as_str(), &uuid.hyphenated().to_string()];
+
+        let reason = match self.local_gid_reason(provider, &names, *gidnumber).await {
+            Some(reason) => reason,
+            None => {
+                let local_names = self.system_provider.local_names().await;
+                let shown = self.token_gidattr(token);
+                match self.local_group_name_reason(&local_names, provider, &names, &shown) {
+                    Some(reason) => reason,
+                    None => return false,
+                }
+            }
+        };
+
+        self.warn_refused("group", spn, *uuid, &reason).await;
+        true
+    }
+
+    async fn warn_refused(&self, kind: &'static str, spn: &str, uuid: Uuid, reason: &str) {
+        let now = SystemTime::now();
+        let mut warned = self.refused_warned.lock().await;
+        if warned.get(&(kind, uuid)).is_none_or(|until| now >= *until) {
+            warned.put((kind, uuid), now + REFUSED_WARN_INTERVAL);
+            warn!("Refusing the {kind} {spn} on this host: its {reason}.");
+        }
+    }
+
+    /// Whether the configuration lets the entry with these names share the uid of a local account.
+    fn may_share_uid(&self, provider: &ProviderOrigin, names: &[&str], local: &str) -> bool {
+        self.client_ids
+            .get(provider)
+            .and_then(|client| client.has_shared_uid(local))
+            .is_some_and(|with| names.iter().any(|name| with.contains(*name)))
+    }
+
+    /// Why an account with this uid is refused, if it is.
+    async fn local_uid_reason(
+        &self,
+        provider: &ProviderOrigin,
+        names: &[&str],
+        uid: u32,
+    ) -> Option<String> {
+        match self.system_provider.local_names_of_uid(uid).await {
+            Some(mut local_names) => {
+                local_names.retain(|local| !self.may_share_uid(provider, names, local));
+                (!local_names.is_empty()).then(|| {
+                    format!(
+                        "uid {uid} belongs to the local account {}. See `allow_shared_uid` in the unixd configuration",
+                        local_names.join(", ")
+                    )
+                })
+            }
+            // No local account has an automatic uid, so most people can still sign in.
+            None if uid >= AUTOMATIC_ID_MIN => None,
+            None => Some(format!(
+                "uid {uid} may belong to a local account, and the local accounts are not known"
+            )),
+        }
+    }
+
+    /// Why a group with this gid is refused, if it is.
+    async fn local_gid_reason(
+        &self,
+        provider: &ProviderOrigin,
+        names: &[&str],
+        gid: u32,
+    ) -> Option<String> {
+        let Some(LocalGid { groups, accounts }) = self.system_provider.local_gid(gid).await else {
+            return (gid < AUTOMATIC_ID_MIN).then(|| {
+                format!("gid {gid} may belong to a local group, and the local groups are not known")
+            });
+        };
+
+        // Whoever shares the uid of a local account also shares the group of that account.
+        if accounts
+            .iter()
+            .any(|local| self.may_share_uid(provider, names, local))
+        {
+            return None;
+        }
+
+        if let Some(local) = groups
+            .iter()
+            .find(|local| !self.is_mapped(provider, names, local))
+        {
+            Some(format!(
+                "gid {gid} belongs to the local group {local}. See `map_group` in the unixd configuration"
+            ))
+        } else if groups.is_empty() {
+            // It is not in /etc/group, but files can belong to it.
+            accounts
+                .first()
+                .map(|local| format!("gid {gid} is the group of the local account {local}"))
+        } else {
+            None
+        }
+    }
+
+    /// Whether the members of the entry with these names are members of the local group anyway,
+    /// because of `map_group`.
+    fn is_mapped(&self, provider: &ProviderOrigin, names: &[&str], local: &str) -> bool {
+        let with = self
+            .client_ids
+            .get(provider)
+            .and_then(|client| client.has_map_group(local));
+        matches!(with, Some(Id::Name(with)) if names.contains(&with.as_str()))
+    }
+
+    /// Why an account is refused for the names that this host shows for it, if it is.
+    fn account_name_reason(&self, local_names: &LocalNames, token: &UserToken) -> Option<String> {
+        let provider = &token.provider;
+        let uuid = token.uuid.hyphenated().to_string();
+        let names = [token.name.as_str(), token.spn.as_str(), uuid.as_str()];
+        let shown = self.token_uidattr(token);
+        let own_group = match self.gid_attr_map {
+            UidAttr::Spn => token.spn.as_str(),
+            UidAttr::Name => token.name.as_str(),
+        };
+
+        let Some(accounts) = local_names.accounts.as_ref() else {
+            // No local account has the name of a domain in its name.
+            return (!shown.contains('@')).then(|| {
+                format!(
+                    "name {shown} may belong to a local account, and the local accounts are not known"
+                )
+            });
+        };
+
+        accounts
+            .get(&LocalNames::key(&shown))
+            .and_then(|locals| {
+                locals
+                    .iter()
+                    .find(|local| !self.may_share_uid(provider, &names, local))
+            })
+            .map(|local| {
+                format!(
+                    "name {shown} belongs to the local account {local}. See `allow_shared_uid` in the unixd configuration"
+                )
+            })
+            // Some programs, such as pam_access, look for the name of an account in the groups too.
+            .or_else(|| self.local_group_name_reason(local_names, provider, &names, &shown))
+            .or_else(|| self.local_group_name_reason(local_names, provider, &names, own_group))
+    }
+
+    /// Why a group that this host shows with this name is refused, if it is.
+    fn local_group_name_reason(
+        &self,
+        local_names: &LocalNames,
+        provider: &ProviderOrigin,
+        names: &[&str],
+        shown: &str,
+    ) -> Option<String> {
+        let Some(groups) = local_names.groups.as_ref() else {
+            return (!shown.contains('@')).then(|| {
+                format!(
+                    "name {shown} may belong to a local group, and the local groups are not known"
+                )
+            });
+        };
+
+        groups
+            .get(&LocalNames::key(shown))?
+            .iter()
+            .find(|local| {
+                // Whoever may be the same as a local account may also have the group of that account.
+                !self.is_mapped(provider, names, &local.name)
+                    && !local
+                        .accounts
+                        .iter()
+                        .any(|account| self.may_share_uid(provider, names, account))
+            })
+            .map(|local| {
+                format!(
+                    "name {shown} belongs to the local group {}. See `map_group` in the unixd configuration",
+                    local.name
+                )
+            })
     }
 
     // Get ssh keys for an account id
     #[instrument(level = "debug", skip(self))]
     pub async fn get_sshkeys(&self, account_id: &str) -> Result<Vec<String>, Error> {
+        // sshd sends the uid (`%U`) or the name (`%u`).
+        let uid: Option<u32> = account_id.parse().ok();
         let account_id = Id::Name(account_id.to_string());
 
         // Don't allow a user account to map to a system one.
@@ -784,18 +1057,53 @@ impl Resolver {
             return Ok(Vec::default());
         }
 
-        let current_time = SystemTime::now();
-        let token = self.get_usertoken(&account_id, current_time).await?;
-        Ok(token
-            .map(|t| {
-                // Only return keys if the account is valid
-                if t.valid {
-                    t.sshkeys
-                } else {
-                    Vec::with_capacity(0)
-                }
+        let local_names = match uid {
+            Some(uid) => self
+                .system_provider
+                .local_names_of_uid(uid)
+                .await
+                .unwrap_or_default(),
+            None => Vec::with_capacity(0),
+        };
+        let is_local = !local_names.is_empty();
+        let entered = account_id.to_string();
+
+        // Without a lookup, so that local accounts don't have to wait for the server.
+        if is_local
+            && !local_names.iter().any(|local| {
+                self.clients
+                    .iter()
+                    .any(|client| client.has_shared_uid(local).is_some())
             })
-            .unwrap_or_else(|| Vec::with_capacity(0)))
+        {
+            debug!("system provider satisfied request");
+            return Ok(Vec::default());
+        }
+
+        let current_time = SystemTime::now();
+        let Some(token) = self.get_usertoken(&account_id, current_time).await? else {
+            return Ok(Vec::default());
+        };
+
+        // Only return keys if the account is valid
+        if !token.valid || self.is_refused_sign_in(&token, &entered).await {
+            return Ok(Vec::default());
+        }
+
+        // These keys also open the local account that shares the uid. PAM then only sees the local
+        // account, so check here that the Kubidm one may sign in.
+        if is_local {
+            let allowed = match self.client_ids.get(&token.provider) {
+                Some(client) => client.unix_user_authorise(&token).await,
+                None => Ok(None),
+            };
+            if !matches!(allowed, Ok(Some(true))) {
+                debug!("account with a shared uid is not allowed to sign in");
+                return Ok(Vec::default());
+            }
+        }
+
+        Ok(token.sshkeys)
     }
 
     fn token_homedirectory_alias(&self, token: &UserToken) -> Option<String> {
@@ -840,23 +1148,26 @@ impl Resolver {
 
     #[instrument(level = "debug", skip_all)]
     pub async fn get_nssaccounts(&self) -> Result<Vec<NssUser>, Error> {
-        // We don't need to filter the cached tokens as the cache shouldn't
-        // have anything that collides with system.
-        let system_nss_users = self.system_provider.get_nssaccounts().await;
+        let mut nss_users = self.system_provider.get_nssaccounts().await;
 
-        let cached = self.get_cached_usertokens().await?;
+        for tok in self.get_cached_usertokens().await? {
+            if !self.is_refused_account(&tok).await {
+                nss_users.push(self.token_nssuser(tok));
+            }
+        }
 
-        Ok(system_nss_users
-            .into_iter()
-            .chain(cached.into_iter().map(|tok| NssUser {
-                homedir: self.token_abs_homedirectory(&tok),
-                name: self.token_uidattr(&tok),
-                uid: tok.gidnumber,
-                gid: tok.gidnumber,
-                gecos: tok.displayname,
-                shell: tok.shell.unwrap_or_else(|| self.default_shell.clone()),
-            }))
-            .collect())
+        Ok(nss_users)
+    }
+
+    fn token_nssuser(&self, tok: UserToken) -> NssUser {
+        NssUser {
+            homedir: self.token_abs_homedirectory(&tok),
+            name: self.token_uidattr(&tok),
+            uid: tok.gidnumber,
+            gid: tok.gidnumber,
+            gecos: tok.displayname,
+            shell: tok.shell.unwrap_or_else(|| self.default_shell.clone()),
+        }
     }
 
     #[instrument(level = "trace", skip_all)]
@@ -870,15 +1181,10 @@ impl Resolver {
             return Ok(Some(nss_user));
         }
 
-        let token = self.get_usertoken(&account_id, current_time).await?;
-        Ok(token.map(|tok| NssUser {
-            homedir: self.token_abs_homedirectory(&tok),
-            name: self.token_uidattr(&tok),
-            uid: tok.gidnumber,
-            gid: tok.gidnumber,
-            gecos: tok.displayname,
-            shell: tok.shell.unwrap_or_else(|| self.default_shell.clone()),
-        }))
+        match self.get_usertoken(&account_id, current_time).await? {
+            Some(tok) if !self.is_refused_account(&tok).await => Ok(Some(self.token_nssuser(tok))),
+            _ => Ok(None),
+        }
     }
 
     #[instrument(level = "debug", skip(self))]
@@ -940,6 +1246,9 @@ impl Resolver {
         let l = self.get_cached_grouptokens(&mut dbtxn).await?;
         r.reserve(l.len());
         for tok in l.into_iter() {
+            if self.is_refused_group(&tok).await {
+                continue;
+            }
             let members = self.get_groupmembers(&mut dbtxn, tok.uuid).await;
             r.push(NssGroup {
                 name: self.token_gidattr(&tok),
@@ -998,6 +1307,7 @@ impl Resolver {
             .await?;
         // Get members set.
         match token {
+            Some(tok) if self.is_refused_group(&tok).await => Ok(None),
             Some(tok) => {
                 let members = self.get_groupmembers(dbtxn, tok.uuid).await;
                 Ok(Some(NssGroup {
@@ -1038,6 +1348,7 @@ impl Resolver {
 
         // If there is no token, return Ok(None) to trigger unknown-user path in pam.
         match token {
+            Some(token) if self.is_refused_sign_in(&token, account_id).await => Ok(Some(false)),
             Some(token) => {
                 let client = self.client_ids.get(&token.provider)
                     .cloned()
@@ -1071,6 +1382,11 @@ impl Resolver {
         let now = SystemTime::now();
 
         let id = Id::Name(account_id.to_string());
+        let source = format!(
+            "{} {}",
+            pam_info.service,
+            pam_info.rhost.as_deref().unwrap_or_default()
+        );
 
         match self.system_provider.auth_init(&id, current_time).await {
             // The system provider will not take part in this authentication.
@@ -1122,6 +1438,12 @@ impl Resolver {
 
         let token = self.get_usertoken(&id, now).await?;
 
+        if let Some(token) = token.as_ref() {
+            if self.is_refused_sign_in(token, account_id).await {
+                return Ok((AuthSession::Denied, PamAuthResponse::Denied));
+            }
+        }
+
         // Get the provider associated to this token.
 
         let mut hsm_lock = self.hsm.lock().await;
@@ -1138,24 +1460,16 @@ impl Resolver {
                     Error::Provider
                 })?;
 
-            // Can the auth proceed offline? This is important for us to make choices about
-            // if we attempt to force an online state check.
+            // Can the auth proceed offline? If not, the server is needed, and is asked more often.
             let can_proceed_offline = client.unix_user_can_offline_auth(&token).await;
 
-            // We can use is_online here because the earlier get_usertoken call leading up to this
-            // will have taken the provider online if possible. This way if we are already in an
-            // offline state, we don't needlessly delay the authentication operation.
-            // In addition as we now have background prefetching of accounts, this will also
-            // be checking frequently enough if we are online and will assist us to be online as
-            // much as possible.
-            let online_at_init = if can_proceed_offline {
-                // This is only for accounts we have previously resolved and authenticated.
-                client.is_online().await
-            } else {
-                // We know who the user is, but don't have cached credentials, so we need to try and
-                // force online if possible.
-                client.attempt_online(hsm_lock.deref_mut(), now).await
-            };
+            // The earlier get_usertoken call has not asked the server if the token in the cache is
+            // still valid, for example after a restart. So check here if we are online, but only when
+            // a check is due. This holds the lock that every authentication needs, so nobody may
+            // cause a check each time while the server can't be reached.
+            let online_at_init = client
+                .check_online_for_sign_in(can_proceed_offline, hsm_lock.deref_mut(), now)
+                .await;
 
             // We're online, go for it.
             if online_at_init {
@@ -1177,6 +1491,7 @@ impl Resolver {
                     account_id: account_id.to_string(),
                     id,
                     cred_handler,
+                    source,
                     shutdown_rx,
                 };
                 Ok((auth_session, next_req.into()))
@@ -1195,6 +1510,7 @@ impl Resolver {
                     client,
                     session_token: Box::new(token),
                     cred_handler,
+                    source,
                 };
                 Ok((auth_session, next_req.into()))
             }
@@ -1206,7 +1522,10 @@ impl Resolver {
             // service an auth that A *should* have serviced.
 
             for client in self.clients.iter() {
-                let online_at_init = client.attempt_online(hsm_lock.deref_mut(), now).await;
+                // Anybody can send a name that does not exist, so this must not check each time either.
+                let online_at_init = client
+                    .check_online_for_sign_in(false, hsm_lock.deref_mut(), now)
+                    .await;
                 debug!(?online_at_init);
 
                 if !online_at_init {
@@ -1235,6 +1554,7 @@ impl Resolver {
                             account_id: account_id.to_string(),
                             id,
                             cred_handler,
+                            source,
                             shutdown_rx,
                         };
                         return Ok((auth_session, next_req.into()));
@@ -1248,6 +1568,86 @@ impl Resolver {
             // No module signaled that they want it, bail.
             warn!("No provider is willing to service authentication of unknown account.");
             Ok((AuthSession::Denied, PamAuthResponse::Unknown))
+        }
+    }
+
+    /// Check a password with the cached credentials, unless there were too many wrong ones.
+    #[allow(clippy::too_many_arguments)]
+    async fn offline_auth_step(
+        &self,
+        client: &(dyn IdProvider + Sync + Send),
+        current_token: Option<&UserToken>,
+        session_token: &UserToken,
+        cred_handler: &mut AuthCredHandler,
+        pam_next_req: PamAuthRequest,
+        source: &str,
+        hsm: &mut BoxedDynTpm,
+    ) -> Result<AuthResult, IdpError> {
+        let account = session_token.uuid;
+        let mut limit = self.offline_limit.lock().await;
+
+        if limit.must_wait(account, source, Instant::now()) {
+            warn!(spn = %session_token.spn, %source, "Too many wrong passwords while offline, denied without a check. Try again in a few seconds");
+            return Ok(AuthResult::Denied);
+        }
+
+        let result = client
+            .unix_user_offline_auth_step(
+                current_token,
+                session_token,
+                cred_handler,
+                pam_next_req,
+                hsm,
+            )
+            .await;
+
+        match result {
+            Ok(AuthResult::Denied) => limit.wrong_password(account, source, Instant::now()),
+            Ok(AuthResult::Success | AuthResult::SuccessUpdate { .. }) => {
+                limit.right_password(account, source)
+            }
+            _ => {}
+        }
+
+        result
+    }
+
+    /// The server was lost after the authentication started. Check the password that the person has
+    /// already entered with the cached credentials, as if we had known that we are offline. Returns
+    /// None if this account can't authenticate offline in this way.
+    async fn offline_auth_after_transport_error(
+        &self,
+        client: &(dyn IdProvider + Sync + Send),
+        token: &UserToken,
+        pam_next_req: PamAuthRequest,
+        source: &str,
+        hsm: &mut BoxedDynTpm,
+    ) -> Option<Result<AuthResult, IdpError>> {
+        if !client.unix_user_can_offline_auth(token).await {
+            return None;
+        }
+
+        match (
+            client.unix_user_offline_auth_init(token).await,
+            &pam_next_req,
+        ) {
+            (Ok((AuthRequest::Password, mut cred_handler)), PamAuthRequest::Password { .. }) => {
+                info!("The server can't be reached, using the cached credentials.");
+                Some(
+                    self.offline_auth_step(
+                        client,
+                        Some(token),
+                        token,
+                        &mut cred_handler,
+                        pam_next_req,
+                        source,
+                        hsm,
+                    )
+                    .await,
+                )
+            }
+            // It needs something that we have not asked for.
+            _ => None,
         }
     }
 
@@ -1267,6 +1667,7 @@ impl Resolver {
                 ref account_id,
                 ref id,
                 ref mut cred_handler,
+                ref source,
                 ref shutdown_rx,
             } => {
                 // This is not used in the authentication, but is so that any new
@@ -1281,22 +1682,53 @@ impl Resolver {
                         debug!(?err, "get_usertoken error");
                     })?;
 
-                let result = client
+                let mut result = client
                     .unix_user_online_auth_step(
                         account_id,
                         current_token.as_ref(),
                         cred_handler,
-                        pam_next_req,
+                        pam_next_req.clone(),
                         hsm_lock.deref_mut(),
                         shutdown_rx,
                     )
                     .await;
 
+                // Only when the server did not answer. Any answer of the server is final, whatever
+                // the cached credentials say.
+                if matches!(result, Err(IdpError::Transport)) {
+                    if let Some(token) = current_token.as_ref() {
+                        if let Some(offline_result) = self
+                            .offline_auth_after_transport_error(
+                                client.as_ref(),
+                                token,
+                                pam_next_req,
+                                source,
+                                hsm_lock.deref_mut(),
+                            )
+                            .await
+                        {
+                            result = offline_result;
+                        }
+                    }
+                }
+
+                // The server says that the account is gone, so it can't be used offline either.
+                if let (Err(IdpError::NotFound), Some(token)) = (&result, &current_token) {
+                    info!(
+                        ?account_id,
+                        "Authentication Denied, the account does not exist"
+                    );
+                    self.delete_cache_usertoken(dbtxn, token.uuid).await?;
+                    self.set_nxcache(id).await;
+                    *auth_session = AuthSession::Denied;
+                    return Ok(PamAuthResponse::Denied);
+                }
+
                 match result {
                     Ok(AuthResult::SuccessUpdate { .. } | AuthResult::Success) => {
                         info!(?account_id, "Authentication Success");
                     }
-                    Ok(AuthResult::Denied) => {
+                    Ok(AuthResult::Denied | AuthResult::DeniedUpdate { .. }) => {
                         info!(?account_id, "Authentication Denied");
                     }
                     Ok(AuthResult::Next(_)) => {
@@ -1313,6 +1745,7 @@ impl Resolver {
                 ref client,
                 ref session_token,
                 ref mut cred_handler,
+                ref source,
             } => {
                 // This is not used in the authentication, but is so that any new
                 // extra keys or data on the token are updated correctly if the authentication
@@ -1328,12 +1761,14 @@ impl Resolver {
 
                 // We are offline, continue. Remember, authsession should have
                 // *everything you need* to proceed here!
-                let result = client
-                    .unix_user_offline_auth_step(
+                let result = self
+                    .offline_auth_step(
+                        client.as_ref(),
                         current_token.as_ref(),
                         session_token,
                         cred_handler,
                         pam_next_req,
+                        source,
                         hsm_lock.deref_mut(),
                     )
                     .await;
@@ -1342,7 +1777,7 @@ impl Resolver {
                     Ok(AuthResult::SuccessUpdate { .. } | AuthResult::Success) => {
                         info!(?account_id, "Authentication Success");
                     }
-                    Ok(AuthResult::Denied) => {
+                    Ok(AuthResult::Denied | AuthResult::DeniedUpdate { .. }) => {
                         info!(?account_id, "Authentication Denied");
                     }
                     Ok(AuthResult::Next(_)) => {
@@ -1396,12 +1831,25 @@ impl Resolver {
             }
             Ok(AuthResult::SuccessUpdate { mut new_token }) => {
                 self.set_cache_usertoken(dbtxn, &mut new_token).await?;
+
+                // The uid or the name may have changed since the authentication started.
+                if self.is_refused_account(&new_token).await {
+                    *auth_session = AuthSession::Denied;
+                    return Ok(PamAuthResponse::Denied);
+                }
+
                 *auth_session = AuthSession::Success;
 
                 Ok(PamAuthResponse::Success)
             }
             Ok(AuthResult::Denied) => {
                 *auth_session = AuthSession::Denied;
+
+                Ok(PamAuthResponse::Denied)
+            }
+            Ok(AuthResult::DeniedUpdate { mut new_token }) => {
+                *auth_session = AuthSession::Denied;
+                self.set_cache_usertoken(dbtxn, &mut new_token).await?;
 
                 Ok(PamAuthResponse::Denied)
             }
@@ -1516,6 +1964,14 @@ impl Resolver {
 
         // Not a system account, check based on the token and resolve.
         let token = self.get_usertoken(&id, current_time).await?;
+
+        if let Some(token) = token.as_ref() {
+            if self.is_refused_account(token).await {
+                // The home directory would belong to the local account.
+                return Ok(None);
+            }
+        }
+
         Ok(token.as_ref().map(|tok| HomeDirectoryInfo {
             uid: tok.gidnumber,
             gid: tok.gidnumber,

@@ -23,7 +23,7 @@ use axum::{
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use compact_jwt::{Jwk, Jws, JwsSigner};
 use kubidm_proto::{
-    constants::{uri::V1_AUTH_VALID, KSESSIONID_LEGACY},
+    constants::{uri::V1_AUTH_VALID, KSESSIONID_LEGACY, UNIX_AUTH, UNIX_AUTH_LOCKED},
     internal::{
         ApiToken, AppLink, CUIntentSend, CUIntentToken, CURequest, CUSessionToken, CUStatus,
         CreateRequest, CredentialStatus, DeleteRequest, IdentifyUserRequest, IdentifyUserResponse,
@@ -43,6 +43,7 @@ use kubidmd_lib::{
     idm::{
         authentication::{AuthState, AuthStep, ReauthRequest},
         event::AuthResult,
+        server::UnixAuthResult,
     },
     prelude::*,
     value::PartialValue,
@@ -2094,13 +2095,22 @@ pub async fn account_id_unix_auth_post(
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     Path(id): Path<String>,
     Json(obj): Json<SingleStringRequest>,
-) -> Result<Json<Option<UnixUserToken>>, WebError> {
-    state
+) -> Result<Response, WebError> {
+    let result = state
         .qe_r_ref
         .handle_idmaccountunixauth(client_auth_info, id, obj.value, kopid.eventid)
-        .await
-        .map(Json::from)
-        .map_err(WebError::from)
+        .await?;
+
+    // A lock is only an extra header, because older clients would not know another answer. An unknown
+    // account is an error before we get here, so this does not say more about which accounts exist.
+    let locked = matches!(result, UnixAuthResult::Locked);
+    let mut response = Json(result.success()).into_response();
+    if locked {
+        response
+            .headers_mut()
+            .insert(UNIX_AUTH, HeaderValue::from_static(UNIX_AUTH_LOCKED));
+    }
+    Ok(response)
 }
 
 #[utoipa::path(

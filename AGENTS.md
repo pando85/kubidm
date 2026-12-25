@@ -327,6 +327,16 @@ release) have to refuse each other instead, and converge once both nodes are upg
   loses logouts and key revocations (#708). An upstream sync can revert this in `entry.rs`, `repl/consumer.rs` or
   `valueset/session.rs` without a conflict. See
   [Merged Attributes and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#merged-attributes-and-change-identifiers)
+- Accepting a session without `session_credential_exists`: replication can merge the removal of a credential with a live
+  session of it, and nothing revokes that session until the account changes. An upstream sync can revert this in
+  `idm/account.rs`, `idm/server.rs` or `idm/oauth2.rs` without a conflict. See
+  [Sessions Without a Credential](book/src/developers/designs/replication_design_and_notes.md#sessions-without-a-credential)
+- Dropping `end_sessions_of_old_client_secret` from `merge_state`: a session that a client started with its old secret
+  on another server stays valid after the reset. An upstream sync can revert this in `entry.rs` without a conflict. See
+  [Client Secrets and Sessions](book/src/developers/designs/replication_design_and_notes.md#client-secrets-and-sessions)
+- Dropping `merge_newer_api_tokens` from `merge_state`: API tokens keep no state when they are deleted, so the merge
+  must compare times. An upstream sync can revert this in `entry.rs` without a conflict. See
+  [API Tokens](book/src/developers/designs/replication_design_and_notes.md#api-tokens)
 - Using `internal_modify` in a migration that runs again on every start or server: use `kubidm_migrate_modify`. An
   unchanged value that gets a new change ID undoes what was changed on another replica, such as a member that was
   removed from a built-in group. An upstream sync can revert this in `server/migrations.rs` without a conflict.

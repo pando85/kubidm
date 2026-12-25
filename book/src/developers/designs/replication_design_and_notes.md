@@ -483,6 +483,95 @@ When an upstream sync touches `merge_state`, `remove_avas`, `consumer_incrementa
 session valueset, keep the behaviour described here, also if git reports no conflict. Run
 `cargo test -p kubidmd_lib test_repl_` before you merge the sync.
 
+### Sessions Without a Credential
+
+> **Invariant:** a server accepts a session only while the credential that issued it is on the account.
+
+The session consistency plugin revokes the sessions of a removed credential, but only when the server itself changes the
+account. If a credential is removed on server A while someone signs in with it on server B, the merged account has a
+live session and no credential, on both servers. No plugin runs for that merge.
+
+So the check is made when a session is used: `session_credential_exists` in `server/lib/src/plugins/session.rs`, called
+by `check_user_auth_token_valid` and, for the session that an OAuth2 session was started from, by
+`check_oauth2_account_uuid_valid`. The next change of the account revokes the session in the database. Until then a list
+of sessions can still show it as active.
+
+Revoking it during the pull instead would be a new change on every server that merges, and it would not cover databases
+that already have such sessions. The tests are in `server/lib/src/repl/tests/credential_sessions.rs`.
+
+An OAuth2 session names its parent, and lasts only as long as that parent. `oauth2_parent_session` in
+`server/lib/src/idm/server.rs` looks for it in three places:
+
+| Parent                 | Where it is                                    | Ends when                                                       |
+| ---------------------- | ---------------------------------------------- | --------------------------------------------------------------- |
+| Session                | On the account                                 | It is revoked, or its credential is gone                        |
+| API token              | On the service account                         | It is deleted or expires                                        |
+| TLS client certificate | An entry of its own that refers to the account | It is deleted, expires, or no longer refers to the same account |
+
+If a service account exchanges its API token, only the OAuth2 session on the account names the token as its parent. The
+issued tokens don't. So a refresh can tell the exchange from a sign-in, and sign-in policies don't apply to it.
+
+A session without a parent is one of a client that signed in with client credentials, and is on the entry of that
+client. Older versions also stored one for an exchange. It can't be checked, so it gets no new tokens, and ends at the
+next change of the account.
+
+The session consistency plugin uses the same rules, so it does not revoke an OAuth2 session whose parent is an API token
+or a certificate.
+
+A parent that is not found may not have replicated yet, so it is accepted in the grace window of 5 minutes:
+
+- For an access token the window starts when the token was issued. So after an API token is deleted, an access token
+  that the client already has can work for up to 5 minutes from its issue. A deleted certificate is found in the recycle
+  bin, or as a tombstone, so it takes effect at once.
+- For new tokens, from a code or a refresh token, the window starts at the sign-in. Each refresh has a new issue time,
+  so with that one a client that refreshes often would never leave the window. An API token has no window here: a
+  deleted one leaves no trace. If a new API token is used on a server that it has not replicated to, the client can be
+  refused and has to try again.
+
+The tests are in `server/lib/src/idm/oauth2_parent_tests.rs`.
+
+### Client Secrets and Sessions
+
+> **Invariant:** when a server has the new secret of an OAuth2 client, it does not accept a session that the client
+> started for itself with an old one.
+
+The session consistency plugin ends these sessions on the server where the secret is changed. Another server may start
+one with the old secret before the change arrives there, and no plugin runs for a pull. So `merge_state` calls
+`end_sessions_of_old_client_secret` in `server/lib/src/entry.rs`: when the merge changes the secret, the server ends all
+sessions of the client that it had before.
+
+These were all started with an old secret. A session that was started with the new one can only arrive together with it,
+because a server that sends the session also has the change of the secret, and sends it in the same pull. The result
+gets the change ID of the current transaction, and replicates as any revocation.
+
+Until every server has pulled from the others, a session that was started with the old secret can still be accepted. The
+tests are in `server/lib/src/repl/tests/credential_sessions.rs`.
+
+### API Tokens
+
+A session or a key that is revoked stays in the database as revoked until the trim window has passed, so a merge can see
+it. An API token is just removed. Its stored format has no place for such a state, and older versions could not read
+one.
+
+So `merge_newer_api_tokens` in `server/lib/src/entry.rs` compares times, for each attribute with API tokens that changed
+on two servers. It starts from the tokens of the newer side, as for other attributes, and removes those that the older
+side does not have, if they were issued before the last change of the older side. This also applies if the older side
+has no tokens left, so it can't be part of `repl_merge_valueset`.
+
+- The older side can't tell whether it deleted such a token or never knew it. Removing it is the safe choice, and the
+  cost is that a new token can be lost.
+- A result that differs from the newer side gets the change ID of the current transaction, like other merges. Tokens are
+  only ever removed, so the servers stop exchanging changes.
+- Issue times and change IDs come from the clocks of different servers. The rule holds for tokens that are older than
+  the difference of the clocks.
+- After the clock of a server was ahead, its change IDs stay ahead until the time catches up. So the issue time that is
+  stored is the later of the clock and the change ID of the transaction (`api_token_issued_at`). Otherwise the other
+  servers would remove the new tokens of that server. The cost: until the time has caught up, such a token has to be
+  destroyed on that server. A deletion on another one looks older than the token.
+- Every server must have this rule. One that does not can still replicate its own result to the others.
+
+The tests are in `server/lib/src/repl/tests/api_tokens.rs`.
+
 ### Migrations and Change Identifiers
 
 > **Invariants:** a migration only gives a new change ID to an attribute whose value it really changes. In a migration
@@ -579,7 +668,14 @@ database of a release looks like one of those pre-releases.
 The repeat must not undo what an administrator changed. Of the values that built-in entries ship with, the access rules
 let an administrator change only the members of a group and the password badlist. So the repeat does not write these to
 an entry that exists already (`ADMIN_CHANGES`). It writes everything else, such as the access rules, and creates entries
-that are missing. If the access rules allow more in future (`modify_protected_entry_attrs`), add it there.
+that are missing. If the access rules allow more in future (`modify_protected_entry_attrs`), add it there: the test
+`test_shipped_values_that_an_admin_can_change` fails otherwise.
+
+The migration also changes OAuth2 clients, which are not built in: a client with `oauth2_jwt_legacy_crypto_enable` is
+switched to RS256, and the flag is removed. Every start of a pre-release does the same.
+
+Going back from a release to 1.13.0-rc.1 to rc.4 is not supported. These versions leave the stored `false`, so the next
+release does not repeat the migration, and keeps the older definitions that they wrote.
 
 It follows that some changes between a pre-release and the release do not reach a database of that pre-release:
 

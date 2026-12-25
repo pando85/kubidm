@@ -33,7 +33,7 @@ use kubidmd_lib::{
             AuthorisationRequestContext, AuthoriseReject, AuthoriseResponse, JwkKeySet,
             Oauth2Error, Oauth2Rfc8414MetadataResponse, OidcDiscoveryResponse, OidcToken,
         },
-        server::{DomainInfoRead, IdmServerTransaction},
+        server::{DomainInfoRead, IdmServerTransaction, UnixAuthResult},
         serviceaccount::ListApiTokenEvent,
     },
     maintenance::maintenance_state,
@@ -983,7 +983,7 @@ impl QueryServerReadV1 {
         uuid_or_name: String,
         cred: String,
         eventid: Uuid,
-    ) -> Result<Option<UnixUserToken>, OperationError> {
+    ) -> Result<UnixAuthResult<UnixUserToken>, OperationError> {
         let ct = duration_from_epoch_now();
         let mut idm_auth = self.idms.auth().await?;
         // resolve the id
@@ -1013,7 +1013,7 @@ impl QueryServerReadV1 {
         security_info!(event = ?uuae, "Begin unix auth event");
 
         let res = idm_auth
-            .auth_unix(&uuae, ct)
+            .auth_unix_or_locked(&uuae, ct)
             .await
             .and_then(|r| idm_auth.commit().map(|_| r));
 

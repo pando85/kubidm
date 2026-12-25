@@ -4,7 +4,7 @@ use compact_jwt::{
     JwsEs256Verifier, JwsVerifier,
 };
 use hyper::header::CONTENT_TYPE;
-use kubidm_client::{ClientError, KubidmClient};
+use kubidm_client::{ClientError, KubidmClient, UnixCredCheck};
 use kubidm_proto::{
     constants::{ATTR_GIDNUMBER, KSESSIONID},
     internal::{
@@ -714,9 +714,42 @@ async fn test_server_rest_posix_auth_lifecycle(rsclient: &KubidmClient) {
         _ => panic!("Oh no"),
     };
 
-    // lock? (admin-conn)
-    // attempt to verify (good pw, should fail, anon-conn)
-    // status? (self-conn)
+    // The server does not check the good password for a second. The client can tell this from a wrong
+    // one, and an older client sees the same answer as for a wrong one.
+    for cred in [UNIX_TEST_PASSWORD, "ntaotnhuohtsuoehtsu"] {
+        assert!(matches!(
+            anon_rsclient
+                .idm_account_unix_cred_check("posix_account", cred)
+                .await,
+            Ok(UnixCredCheck::Locked)
+        ));
+        let body = anon_rsclient
+            .perform_post_request::<_, serde_json::Value>(
+                "/v1/account/posix_account/_unix/_auth",
+                serde_json::json!({ "value": cred }),
+            )
+            .await;
+        assert!(matches!(body, Ok(serde_json::Value::Null)));
+    }
+
+    // After the lock, it checks again.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    assert!(matches!(
+        anon_rsclient
+            .idm_account_unix_cred_check("posix_account", UNIX_TEST_PASSWORD)
+            .await,
+        Ok(UnixCredCheck::Success(_))
+    ));
+
+    // An account that does not exist is an error, before and after wrong passwords.
+    for _ in 0..3 {
+        assert!(matches!(
+            anon_rsclient
+                .idm_account_unix_cred_check("no_such_account", UNIX_TEST_PASSWORD)
+                .await,
+            Err(ClientError::Http(_, _, _))
+        ));
+    }
 
     // clear password? (unix self)
     rsclient

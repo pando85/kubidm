@@ -23,8 +23,9 @@ const UPSTREAM_CONVERSION_KEEPS: &[Attribute] = &[Attribute::Member];
 
 /// Kubidm: the shipped values that an administrator can change in a built-in entry, see
 /// `modify_protected_entry_attrs`. `CredentialTypeMinimum` is one as well, but no migration
-/// changes it. See `release_repeats_migration`.
-const ADMIN_CHANGES: &[Attribute] = &[Attribute::Member, Attribute::BadlistPassword];
+/// changes it. `test_shipped_values_that_an_admin_can_change` checks this list. See
+/// `release_repeats_migration`.
+pub(crate) const ADMIN_CHANGES: &[Attribute] = &[Attribute::Member, Attribute::BadlistPassword];
 
 #[cfg(test)]
 thread_local! {
@@ -516,7 +517,7 @@ fn kubidm_own_members() -> Result<BTreeMap<Uuid, BTreeSet<Uuid>>, OperationError
 }
 
 /// Kubidm: the other built-in entries that only the extension levels up to `level` install.
-pub(super) fn kubidm_extension_entries(
+pub(crate) fn kubidm_extension_entries(
     level: KubidmExtensionLevel,
 ) -> Result<Vec<EntryInitNew>, OperationError> {
     let mut entries = Vec::new();
