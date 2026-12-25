@@ -438,7 +438,7 @@ tool work on Debian 12 and 13 and on Ubuntu 24.04, 26.04 and 26.10. arm64 and ho
 
 | Item                                                                                                                     | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
-| The book points to Kanidm's packages, and no longer to package addresses that do not exist                               | 🔄     | [#787](https://github.com/pando85/kubidm/pull/787) |
+| The book points to Kanidm's packages, and no longer to package addresses that do not exist                               | ✅     | [#787](https://github.com/pando85/kubidm/pull/787) |
 | Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ⏳     |                                                    |
 
 The job starts a container with systemd and sshd for each version, and checks sign-in, groups, SSH keys, sudo, offline
@@ -462,16 +462,16 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 - **Moving over:** a host adds our repository and installs our packages, which replace Kanidm's and keep using its
   configuration files.
 
-| Item                                                                                                                 | Status | PR |
-| -------------------------------------------------------------------------------------------------------------------- | ------ | -- |
-| Moving between the packages: a purge of Kanidm's package keeps the configuration, and going back starts the service  | 🔄     |    |
-| `kubidm-unixd` needs the PAM and NSS packages of its own version                                                     | 🔄     |    |
-| Build script in this repository with cargo-deb 3 or later, and removal of the submodule with Kanidm's scripts        | 🔄     |    |
-| The packages name the project owner as their maintainer, no longer an upstream developer                             | 🔄     |    |
-| Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ✅     |    |
-| Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | 🔄     |    |
-| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |    |
-| Package page of the book: how to add the repository, how to check the key, and how to move over                      | ⏳     |    |
+| Item                                                                                                                 | Status | PR                                                 |
+| -------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
+| Moving between the packages: a purge of Kanidm's package keeps the configuration, and going back starts the service  | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| `kubidm-unixd` needs the PAM and NSS packages of its own version                                                     | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| Build script in this repository with cargo-deb 3 or later, and removal of the submodule with Kanidm's scripts        | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| The packages name the project owner as their maintainer, no longer an upstream developer                             | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |                                                    |
+| Package page of the book: how to add the repository, how to check the key, and how to move over                      | ⏳     |                                                    |
 
 ## Won't do ❌
 
