@@ -294,7 +294,10 @@ impl QueryServerWriteTransaction<'_> {
             return Ok(false);
         };
         if is_not_its_own_member(&stored) {
-            self.kubidm_add_to_itself(uuid)?;
+            self.internal_modify_uuid(
+                uuid,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(uuid)),
+            )?;
             warn!(
                 %uuid,
                 %name,
@@ -314,12 +317,6 @@ impl QueryServerWriteTransaction<'_> {
             .map_err(OperationError::SchemaViolation)?;
         self.revive_recycled(&ReviveRecycledEvent::new_internal(filter))?;
 
-        // The group protects itself by being its own member. Referential integrity removed
-        // that when the group was deleted.
-        if uuid == UUID_IDM_HIGH_PRIVILEGE {
-            self.kubidm_add_to_itself(uuid)?;
-        }
-
         if !self.internal_exists_uuid(uuid)? {
             error!(%uuid, %name, "The group is still missing after it was restored");
             return Err(OperationError::InvalidEntryState);
@@ -336,13 +333,6 @@ impl QueryServerWriteTransaction<'_> {
             "SECURITY: a built-in group that protects others was deleted. The server restored it with its members and settings. {not_restored} Other references to it, such as OAuth2 scope maps, are not restored: check them, and run `kubidmd domain remigrate` for those that Kubidm ships. While it was missing, people could do more than they should: check the changes since then."
         );
         Ok(true)
-    }
-
-    fn kubidm_add_to_itself(&mut self, uuid: Uuid) -> Result<(), OperationError> {
-        self.internal_modify_uuid(
-            uuid,
-            &ModifyList::new_append(Attribute::Member, Value::ReferN(uuid)),
-        )
     }
 
     /// A merge takes the classes of one server, and can keep an attribute that needs a class

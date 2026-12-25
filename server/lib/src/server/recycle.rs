@@ -248,6 +248,14 @@ impl QueryServerWriteTransaction<'_> {
             })
             // Mutate to apply the revive.
             .map(|er| er.to_revived().repair_revived(&self.schema))
+            // Kubidm: this group protects itself by being its own member. Referential integrity
+            // removed that when it was deleted.
+            .map(|mut entry| {
+                if entry.get_uuid() == Some(UUID_IDM_HIGH_PRIVILEGE) {
+                    entry.add_ava(Attribute::Member, Value::ReferN(UUID_IDM_HIGH_PRIVILEGE));
+                }
+                entry
+            })
             .collect();
 
         // Are they all revived?

@@ -1000,6 +1000,7 @@ async fn random_changes(seed: u32, with_older: bool, skew: Duration) {
     let mut now = setup(&servers).await;
     let mut log = Vec::new();
     for _ in 0..60 {
+        assert_protected(&[a, b], UUID_IDM_HIGH_PRIVILEGE).await;
         now += Duration::from_millis(100);
         let on = next(3) as usize;
         let ct = now + skew * on as u32;
