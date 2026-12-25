@@ -119,6 +119,14 @@ every upstream entry with its UUID and name, the account signup entry, the domai
 built-in and the extension level. A second backup taken after a restart must hold the same entries and values. Each leg
 uploads its generated databases, backups and logs as the `storage-compatibility-<leg>` artifact (test credentials only).
 
+The fixture also has the data of a site that is in use: people with passkeys, or with a password, TOTP and backup codes;
+POSIX accounts and groups, SSH keys and RADIUS; service accounts with a password and API tokens; confidential, public
+and legacy OAuth2 clients with scope and claim maps; nested groups and a loop of groups; account policies; application
+passwords and LDAP; a synchronisation agreement; expired and deleted people; and built-in groups with other members and
+settings. The probe uses each of them on the source server and again after each migration, and compares the answers. It
+also changes something each time, for example it takes somebody out of a loop of groups, continues the synchronisation,
+and brings a deleted person back. Custom access rules are not in the fixture, because Kanidm lets nobody create them.
+
 The version of the Kubidm build matters. A pre-release (`-dev`, `-rc.N`) repeats the domain migration at every start. A
 stable release does not, so a mistake that a later start repairs stays there. All legs that start from a Kanidm release
 therefore migrate with a build that has the version of the stable release (`scripts/compat-release-shape.py` removes the
