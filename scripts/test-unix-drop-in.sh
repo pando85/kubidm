@@ -3,12 +3,15 @@
 # upstream Kanidm's on a Debian host.
 #
 # Builds the Debian packages with cargo-deb, then in a clean Debian container:
-#   - prepares the state an upstream Kanidm host has (/etc/kanidm/{unixd,config}
-#     from upstream's v1.12.4 examples, `kanidm` in nsswitch.conf),
+#   - prepares the state an upstream Kanidm host has: `kanidm` in nsswitch.conf and
+#     a stand-in for the kanidm-unixd package, with its configuration files
+#     (/etc/kanidm/{unixd,config} from upstream's v1.12.4 examples) and unit names,
 #   - installs libnss-kubidm, libpam-kubidm and kubidm-unixd,
 #   - checks the upstream config is used (not shadowed by a new /etc/kubidm),
 #     the upstream binary, PAM and NSS names resolve, and glibc binds the
-#     `_nss_kanidm_*` symbols for `passwd: kanidm`.
+#     `_nss_kanidm_*` symbols for `passwd: kanidm`,
+#   - purges kanidm-unixd, which must not delete the configuration in use,
+#   - installs kanidm-unixd again, which must find its unit names free.
 #
 # It does not run systemd or a Kubidm server, so unit aliases, offline cache
 # reuse and real logins are not covered here (see the unit tests).
@@ -65,9 +68,26 @@ apt-get update -qq >/dev/null
 apt-get install -y -qq libpam-runtime binutils >/dev/null
 
 # State left behind by upstream Kanidm's packages.
-mkdir -p /etc/kanidm
-cp /fixtures/unixd /etc/kanidm/unixd
-cp /fixtures/kanidm /etc/kanidm/config
+old=/tmp/kanidm-unixd
+mkdir -p "$old"/DEBIAN "$old"/etc/kanidm "$old"/etc/ssh/sshd_config.d "$old"/usr/lib/systemd/system
+cp /fixtures/unixd "$old"/etc/kanidm/unixd
+cp /fixtures/kanidm "$old"/etc/kanidm/config
+echo 'AuthorizedKeysCommand /usr/sbin/kanidm_ssh_authorizedkeys %u' > "$old"/etc/ssh/sshd_config.d/10-kanidm.conf
+for unit in kanidm-unixd kanidm-unixd-tasks; do
+    printf '[Service]\nExecStart=/bin/true\n' > "$old/usr/lib/systemd/system/$unit.service"
+done
+configs="/etc/kanidm/unixd /etc/kanidm/config /etc/ssh/sshd_config.d/10-kanidm.conf"
+printf '%s\n' $configs > "$old"/DEBIAN/conffiles
+cat > "$old"/DEBIAN/control <<'CONTROL'
+Package: kanidm-unixd
+Version: 1.12.4
+Architecture: all
+Maintainer: Kubidm <noreply@example.com>
+Description: Stand-in for upstream Kanidm's package
+CONTROL
+dpkg-deb --root-owner-group -b "$old" /tmp/kanidm-unixd.deb >/dev/null
+dpkg -i /tmp/kanidm-unixd.deb >/dev/null
+config_sums=$(md5sum $configs)
 sed -i -E 's/^(passwd|group):(.*)$/\1:\2 kanidm/' /etc/nsswitch.conf
 
 # tpm-udev is not available in every release; it is only needed for TPM use.
@@ -100,6 +120,22 @@ grep -q 'symbol=_nss_kanidm_getpwnam_r;.*libnss_kanidm\.so\.2' <<<"$lookups" \
 cfg=$(/usr/sbin/kanidm_unixd --skip-root-check --configtest 2>&1 || true)
 grep -q '/etc/kanidm/unixd' <<<"$cfg" || { echo "$cfg"; fail "unixd did not read /etc/kanidm/unixd"; }
 grep -q 'posix_group' <<<"$cfg" || { echo "$cfg"; fail "pam_allowed_login_groups from [kanidm] was lost"; }
+
+# dpkg removed kanidm-unixd, but still knows its configuration files. Purging it
+# must not take them away from kubidm-unixd.
+dpkg -s kanidm-unixd | grep -q '^Status: .* config-files$' || fail "kanidm-unixd was not replaced"
+dpkg --purge kanidm-unixd >/dev/null 2>&1
+[ "$(md5sum $configs)" = "$config_sums" ] || fail "purging kanidm-unixd changed the configuration in use"
+
+# The way back: nothing of kubidm-unixd may keep upstream's units from starting.
+# systemd-tmpfiles makes this link on a real host.
+ln -s /run/kubidm-unixd /run/kanidm-unixd
+[ -L /etc/systemd/system/kanidm-unixd.service ] || fail "the kanidm-unixd.service alias is missing"
+dpkg -r kubidm-unixd >/dev/null
+dpkg -i --force-confold /tmp/kanidm-unixd.deb >/dev/null
+left=$(find /etc/systemd/system /run -lname '*kubidm*'; dpkg-divert --list | grep kubidm || true)
+[ -z "$left" ] || fail "left behind by kubidm-unixd: $left"
+[ "$(md5sum $configs)" = "$config_sums" ] || fail "going back changed the configuration in use"
 
 echo "OK: drop-in checks passed on $(. /etc/os-release; echo "$PRETTY_NAME")"
 EOF

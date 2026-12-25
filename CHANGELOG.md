@@ -87,6 +87,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- Debian packages, on a host that moved from upstream Kanidm's packages:
+  - Purging the old `kanidm-unixd` package deleted `/etc/kanidm/unixd`, `/etc/kanidm/config` and the `sshd`
+    configuration that `kubidm-unixd` still used, and nobody could sign in. The files now stay
+  - Going back to upstream Kanidm's packages left `kanidm-unixd` stopped, because its unit names and runtime directory
+    were still links to those of Kubidm
+  - Removing only `kubidm-unixd` and installing it again left its PAM profile out, so passwords were refused
 - An upgrade to a new domain level and `kubidmd domain remigrate` no longer stop the server if a built-in entry was
   deleted. Before, a tombstone of one made the server panic, and a group in the recycle bin that other built-in entries
   refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If
