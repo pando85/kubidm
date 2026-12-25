@@ -37,7 +37,7 @@ jobs:
         run: python3 scripts/ci-docs-only.py
       - name: Setup sccache
         if: steps.changes.outputs.docs_only != 'true'
-        uses: mozilla-actions/sccache-action@v0.0.11
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         continue-on-error: true
       - name: Fallback if sccache unavailable
         if: steps.changes.outputs.docs_only != 'true'
@@ -81,7 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         continue-on-error: true
       - name: Fallback if sccache unavailable
         run: |
