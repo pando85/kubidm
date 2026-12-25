@@ -204,6 +204,7 @@ impl QueryServerWriteTransaction<'_> {
         // gate on high privilege membership here, before anything is written (see
         // `plugins::approval_gate`).
         let mut restored_groups: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+        let mut protected_by: Vec<(Uuid, Uuid)> = Vec::new();
         for entry in &pre_candidates {
             for group in entry
                 .get_ava_as_refuuid(Attribute::RecycledDirectMemberOf)
@@ -214,6 +215,22 @@ impl QueryServerWriteTransaction<'_> {
                     .entry(group)
                     .or_default()
                     .insert(entry.get_uuid());
+            }
+            // A conflict doesn't record the memberships, but the protection must come back.
+            let uuid = entry.get_uuid();
+            if let Some(group) = entry.conflict_protected_by() {
+                if group != uuid && self.internal_exists_uuid(group)? {
+                    protected_by.push((uuid, group));
+                    restored_groups.entry(group).or_default().insert(uuid);
+                }
+            }
+            if entry.attribute_equality(Attribute::Class, &EntryClass::Conflict.into()) {
+                warn!(
+                    %uuid,
+                    entry = %entry.get_display_id(),
+                    protected_by = ?entry.conflict_protected_by(),
+                    "SECURITY: reviving an entry that was in a conflict between servers. It is in none of its groups any more, except in `protected_by`. Add it to the others again. If this is a group that lower administrators must not change, make sure that it is in idm_high_privilege."
+                );
             }
         }
         crate::plugins::approval_gate::approval_gate_check_member_adds(
@@ -383,6 +400,13 @@ impl QueryServerWriteTransaction<'_> {
                         });
                 }
             }
+        }
+
+        for (uuid, group) in protected_by {
+            dm_mods
+                .entry(group)
+                .or_insert_with(|| ModifyList::new_list(Vec::with_capacity(1)))
+                .push_mod(Modify::Present(Attribute::Member, Value::ReferN(uuid)));
         }
 
         let revived: Vec<Uuid> = pre_candidates.iter().map(|e| e.get_uuid()).collect();

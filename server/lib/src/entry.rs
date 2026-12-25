@@ -1479,7 +1479,7 @@ impl Entry<EntryInvalid, EntryCommitted> {
         self.add_ava(Attribute::Class, EntryClass::Recycled.into());
         self.add_ava(Attribute::Class, EntryClass::Conflict.into());
         // Add all the source uuids we conflicted against.
-        if let Some(vs) = ValueSetUuidN::from_iter(iter) {
+        if let Some(vs) = ValueSetUuidN::from_iter(self.conflict_sources(iter)) {
             self.set_ava_set(&Attribute::SourceUuid, vs as ValueSet)
         };
         // Kubidm: a repair in this transaction left this trace. With it, the conflict would count

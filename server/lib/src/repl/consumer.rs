@@ -10,144 +10,161 @@ use std::{
     sync::Arc,
 };
 
-/// Kubidm: if a membership was removed this close to a repair, an older server can have done it.
-const REPAIR_DOUBT: Duration = Duration::from_secs(24 * 60 * 60);
+/// Kubidm: `admin` and `idm_admin` have their rights from these groups.
+const ADMINS: [(Uuid, Uuid); 2] = [
+    (UUID_ADMIN, UUID_SYSTEM_ADMINS),
+    (UUID_IDM_ADMIN, UUID_IDM_ADMINS),
+];
 
-/// Kubidm: see `consumer_keep_protected`.
-#[derive(Default)]
-struct LostMemberships {
-    groups: BTreeSet<Uuid>,
-    in_doubt: bool,
-    was_protected: bool,
+/// Kubidm: what must keep its protection, see `consumer_keep_protected`.
+struct Protected {
+    /// The entries as they were before the changes of the other server.
+    entries: Vec<Arc<EntrySealedCommitted>>,
+    /// The entries that the other server had moved to its own recycle bin, as only older ones do.
+    marked: BTreeSet<Uuid>,
+}
+
+fn is_member_of(entry: &EntrySealedCommitted, group: Uuid) -> bool {
+    entry.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(group))
+}
+
+fn is_direct_member_of(entry: &EntrySealedCommitted, group: Uuid) -> bool {
+    entry.attribute_equality(Attribute::DirectMemberOf, &PartialValue::Refer(group))
 }
 
 impl QueryServerWriteTransaction<'_> {
     // Apply the state changes if they are valid.
 
-    /// Kubidm: put a repaired group back into `idm_high_privilege`, and `admin` and `idm_admin` back
-    /// into their groups. If it isn't known whether a repaired group was privileged, it becomes so.
+    /// Kubidm: what [`Self::consumer_keep_protected`] needs from before the changes.
+    fn consumer_protected(&mut self, marked: BTreeSet<Uuid>) -> Result<Protected, OperationError> {
+        let mut entries = self.internal_search(filter!(f_and!([
+            f_eq(Attribute::Class, EntryClass::Group.into()),
+            f_eq(
+                Attribute::MemberOf,
+                PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE)
+            )
+        ])))?;
+        let others: BTreeSet<Uuid> = marked
+            .iter()
+            .copied()
+            .chain(ADMINS.map(|(admin, _)| admin))
+            .collect();
+        for uuid in others {
+            if entries.iter().any(|entry| entry.get_uuid() == uuid) {
+                continue;
+            }
+            match self.internal_search_all_uuid(uuid) {
+                Ok(entry) if entry.mask_recycled_ts().is_some() => entries.push(entry),
+                Ok(_) | Err(OperationError::NoMatchingEntries) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(Protected { entries, marked })
+    }
+
+    /// Kubidm: a group that was privileged before a pull, and is live after it, is still privileged,
+    /// unless somebody took it out of `idm_high_privilege`. `admin` and `idm_admin` stay in their
+    /// groups in the same way.
     ///
     /// If a merge breaks the schema, an older server moves the entry to its own recycle bin and takes
-    /// it out of all groups. Others get that, also after they repaired the entry. A privileged group
-    /// would then be live with all its rights, but lower administrators could change its members.
-    /// Other memberships only give access, so they are logged and not restored.
+    /// it out of all groups, and others get that. A conflict of a group in between does the same.
+    /// The group would then be live with all its rights, but lower administrators could change its
+    /// members. A server with this check marks its own changes of a member list, see
+    /// `MEMBER_TRACE`, so a removal by such a server is one that somebody wanted. Of an older server
+    /// it isn't known, and then the protection stays.
     ///
-    /// `marked` has the entries of which the supplier sent the class, and whether an older server
-    /// had moved them to its recycle bin.
+    /// Other memberships only give access, so they are logged and not restored.
     fn consumer_keep_protected(
         &mut self,
-        marked: &BTreeMap<Uuid, bool>,
+        before: Protected,
         pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
     ) -> Result<(), OperationError> {
-        let high_privilege = PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE);
-        let is_protecting = |entry: &EntrySealedCommitted| {
-            entry.get_uuid() == UUID_IDM_HIGH_PRIVILEGE
-                || entry.attribute_equality(Attribute::MemberOf, &high_privilege)
-        };
-
-        // The groups that each entry was in, and whether it lost them in doubtful circumstances.
-        let mut lost: BTreeMap<Uuid, LostMemberships> = BTreeMap::new();
-        for (pre, post) in pre_cand.iter().zip(cand) {
-            if marked.get(&pre.get_uuid()) == Some(&true) && pre.mask_recycled_ts().is_some() {
-                let entry = lost.entry(pre.get_uuid()).or_default();
-                entry.in_doubt = true;
-                entry.was_protected |= is_protecting(pre);
-                entry.groups.extend(
-                    pre.get_ava_refer(Attribute::DirectMemberOf)
-                        .into_iter()
-                        .flatten(),
-                );
-            }
-            if pre.is_local_schema_conflict() && post.repaired_at() == Some(self.get_cid()) {
-                // This server was upgraded since then, so nobody knows the groups any more.
-                let entry = lost.entry(pre.get_uuid()).or_default();
-                entry.in_doubt = true;
-                entry.was_protected = true;
-                if pre.get_uuid() == UUID_ADMIN {
-                    entry.groups.insert(UUID_SYSTEM_ADMINS);
-                } else if pre.get_uuid() == UUID_IDM_ADMIN {
-                    entry.groups.insert(UUID_IDM_ADMINS);
-                }
-            }
-            let Some(before) = pre.get_ava_refer(Attribute::Member) else {
-                continue;
-            };
-            let after = post.get_ava_refer(Attribute::Member);
-            let removed_at = post.get_changestate().get_attr_cid(&Attribute::Member);
-            for uuid in before {
-                if after.is_some_and(|after| after.contains(uuid)) {
-                    continue;
-                }
-                let in_doubt = match self.internal_search_all_uuid(*uuid) {
-                    // It is always its own member.
-                    Ok(_) if *uuid == UUID_IDM_HIGH_PRIVILEGE => pre.get_uuid() == *uuid,
-                    Ok(entry) => match (entry.repaired_at(), removed_at) {
-                        // The supplier is not an older server, so someone removed it.
-                        (Some(repaired), _)
-                            if repaired == self.get_cid() && marked.get(uuid) == Some(&false) =>
-                        {
-                            false
-                        }
-                        (Some(repaired), Some(removed)) => {
-                            // A server that repairs doesn't take it out by itself.
-                            repaired.s_uuid != removed.s_uuid
-                                && repaired.ts.abs_diff(removed.ts) < REPAIR_DOUBT
-                        }
-                        _ => false,
-                    },
-                    Err(OperationError::NoMatchingEntries) => false,
-                    Err(err) => return Err(err),
-                };
-                let entry = lost.entry(*uuid).or_default();
-                entry.in_doubt |= in_doubt;
-                entry.was_protected |= is_protecting(pre);
-                entry.groups.insert(pre.get_uuid());
-            }
+        #[cfg(test)]
+        if crate::entry::merge_repair::OLDER_VERSION.get() {
+            return Ok(());
         }
+        let merged: BTreeMap<Uuid, &EntrySealedCommitted> =
+            cand.iter().map(|entry| (entry.get_uuid(), entry)).collect();
+        let privileged: BTreeSet<Uuid> = before
+            .entries
+            .iter()
+            .filter(|entry| is_member_of(entry, UUID_IDM_HIGH_PRIVILEGE))
+            .map(|entry| entry.get_uuid())
+            .chain([UUID_IDM_HIGH_PRIVILEGE])
+            .collect();
 
-        for (uuid, lost) in lost {
-            if !lost.in_doubt {
-                continue;
-            }
+        // If this server had moved an entry to its recycle bin before its upgrade, nobody knows the
+        // groups any more.
+        let was_marked_here = pre_cand
+            .iter()
+            .filter(|pre| pre.is_local_schema_conflict())
+            .map(|pre| (pre, true));
+        for (pre, is_unknown) in before
+            .entries
+            .iter()
+            .map(|pre| (pre, false))
+            .chain(was_marked_here)
+        {
+            let uuid = pre.get_uuid();
             let entry = match self.internal_search_all_uuid(uuid) {
                 Ok(entry) if entry.mask_recycled_ts().is_some() => entry,
                 Ok(_) | Err(OperationError::NoMatchingEntries) => continue,
                 Err(err) => return Err(err),
             };
-            let is_in = |group: Uuid| {
-                entry.attribute_equality(Attribute::DirectMemberOf, &PartialValue::Refer(group))
-            };
-            let mut not_restored: BTreeSet<Uuid> = lost
-                .groups
-                .iter()
+            let before_in: BTreeSet<Uuid> = pre
+                .get_ava_refer(Attribute::DirectMemberOf)
+                .into_iter()
+                .flatten()
                 .copied()
-                .filter(|group| !is_in(*group))
                 .collect();
-            let target = match uuid {
-                UUID_ADMIN => Some(UUID_SYSTEM_ADMINS),
-                UUID_IDM_ADMIN => Some(UUID_IDM_ADMINS),
-                _ if entry.attribute_equality(Attribute::Class, &EntryClass::Group.into())
-                    && lost.was_protected
-                    && !entry.attribute_equality(Attribute::MemberOf, &high_privilege) =>
-                {
-                    Some(UUID_IDM_HIGH_PRIVILEGE)
-                }
-                _ => None,
-            }
-            .filter(|group| *group == UUID_IDM_HIGH_PRIVILEGE || not_restored.contains(group));
+            let is_group = entry.attribute_equality(Attribute::Class, &EntryClass::Group.into());
+            let own_group = ADMINS
+                .into_iter()
+                .find(|(admin, _)| *admin == uuid)
+                .map(|(_, group)| group);
+            // The group that has to protect it, and those that did.
+            let (target, protected_by) = if let Some(group) = own_group {
+                let has_lost = !is_direct_member_of(&entry, group)
+                    && (is_unknown || before_in.contains(&group));
+                (has_lost.then_some(group), BTreeSet::from([group]))
+            } else if is_group && (is_unknown || privileged.contains(&uuid)) {
+                let has_lost = !is_member_of(&entry, UUID_IDM_HIGH_PRIVILEGE);
+                (
+                    has_lost.then_some(UUID_IDM_HIGH_PRIVILEGE),
+                    before_in.intersection(&privileged).copied().collect(),
+                )
+            } else {
+                (None, BTreeSet::new())
+            };
 
+            let mut in_doubt = is_unknown || uuid == UUID_IDM_HIGH_PRIVILEGE;
+            if target.is_some() {
+                for group in protected_by {
+                    in_doubt |= self.consumer_removal_in_doubt(uuid, group, &merged)?;
+                }
+            }
             let mut restored = None;
-            if let Some(group) = target {
+            if let Some(group) = target.filter(|_| in_doubt) {
                 if self.internal_exists_uuid(group)? {
                     // The older server only takes the entry out of its recycle bin if the class is
                     // newer. Until then, it would remove the membership again after each pull.
-                    self.consumer_renew_repair(uuid)?;
-                    self.internal_modify_uuid(
-                        group,
-                        &ModifyList::new_append(Attribute::Member, Value::ReferN(uuid)),
-                    )?;
-                    not_restored.remove(&group);
+                    self.consumer_renew_repair(uuid)
+                        .and_then(|()| {
+                            self.internal_modify_uuid(
+                                group,
+                                &ModifyList::new_append(Attribute::Member, Value::ReferN(uuid)),
+                            )
+                        })
+                        .inspect_err(|err| {
+                            error!(
+                                ?err,
+                                %uuid,
+                                entry = %entry.get_display_id(),
+                                %group,
+                                "Unable to put an entry back into the group that protects it, so the changes of the other server can't be applied"
+                            );
+                        })?;
                     restored = Some(group);
                 } else {
                     error!(
@@ -158,7 +175,12 @@ impl QueryServerWriteTransaction<'_> {
                     );
                 }
             }
-            if restored.is_none() && not_restored.is_empty() {
+
+            let not_restored: BTreeSet<Uuid> = before_in
+                .into_iter()
+                .filter(|group| Some(*group) != restored && !is_direct_member_of(&entry, *group))
+                .collect();
+            if restored.is_none() && (not_restored.is_empty() || !before.marked.contains(&uuid)) {
                 continue;
             }
             warn!(
@@ -166,10 +188,37 @@ impl QueryServerWriteTransaction<'_> {
                 entry = %entry.get_display_id(),
                 ?restored,
                 ?not_restored,
-                "SECURITY: this entry was taken out of groups, because changes from two servers didn't fit together, and an older server can't repair that. If it should not be in the restored group, take it out again, but not within a day. Add it to the other groups if it should be in them."
+                "SECURITY: this entry was taken out of groups by an older server, or because changes from two servers didn't fit together. If it should not be in the restored group, take it out again on a server with this version. Add it to the other groups if it should be in them."
             );
         }
         Ok(())
+    }
+
+    /// Kubidm: whether `uuid` is no longer in `group`, and nobody is known to have wanted that.
+    /// `merged` are the entries as the pull merged them, before this server changed them further.
+    fn consumer_removal_in_doubt(
+        &mut self,
+        uuid: Uuid,
+        group: Uuid,
+        merged: &BTreeMap<Uuid, &EntrySealedCommitted>,
+    ) -> Result<bool, OperationError> {
+        let stored = match self.internal_search_all_uuid(group) {
+            Ok(stored) => stored,
+            Err(OperationError::NoMatchingEntries) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        if stored.mask_recycled_ts().is_none() {
+            // Somebody deleted the group, or it is in a conflict.
+            return Ok(group != UUID_IDM_HIGH_PRIVILEGE
+                && stored.attribute_equality(Attribute::Class, &EntryClass::Conflict.into()));
+        }
+        // If it is still a member, the group itself lost the protection, and gets it back or not.
+        Ok(
+            !stored.attribute_equality(Attribute::Member, &PartialValue::Refer(uuid))
+                && merged
+                    .get(&group)
+                    .is_some_and(|merged| !merged.get_changestate().is_member_traced()),
+        )
     }
 
     /// Kubidm: let older servers take the entry out of their recycle bins, see `renew_repair`.
@@ -293,15 +342,13 @@ impl QueryServerWriteTransaction<'_> {
         // Filter out None from conflict_create
         let conflict_create: Vec<EntrySealedNew> = conflict_create.into_iter().flatten().collect();
 
-        // Kubidm: what older servers did with the entries, see `consumer_keep_protected`.
-        let marked: BTreeMap<Uuid, bool> = proceed
+        // Kubidm: what must keep its protection, see `consumer_keep_protected`.
+        let marked: BTreeSet<Uuid> = proceed
             .iter()
-            .filter_map(|(ctx_ent, db_ent)| {
-                ctx_ent
-                    .is_marked_by_older()
-                    .map(|marked| (db_ent.get_uuid(), marked))
-            })
+            .filter(|(ctx_ent, _)| ctx_ent.is_marked_by_older())
+            .map(|(_, db_ent)| db_ent.get_uuid())
             .collect();
+        let protected = self.consumer_protected(marked)?;
 
         let proceed_update: Vec<(EntryIncrementalCommitted, Arc<EntrySealedCommitted>)> = proceed
             .into_iter()
@@ -450,7 +497,7 @@ impl QueryServerWriteTransaction<'_> {
             e
         })?;
 
-        self.consumer_keep_protected(&marked, &pre_cand, &cand)?;
+        self.consumer_keep_protected(protected, &pre_cand, &cand)?;
 
         self.changed_uuid.extend(cand.iter().map(|e| e.get_uuid()));
 

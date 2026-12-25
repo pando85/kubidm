@@ -13,6 +13,7 @@ use crate::prelude::*;
 use crate::repl::cid::Cid;
 use crate::repl::entry::{EntryChangeState, State};
 use crate::schema::{SchemaClass, SchemaTransaction};
+use crate::server::builtin_missing::is_shipped_privileged;
 use crate::valueset::{ValueSetIutf8N, ValueSetUuidN};
 use std::collections::BTreeSet;
 
@@ -31,9 +32,10 @@ const BIN_ATTRIBUTES: [Attribute; 3] = [
     Attribute::SourceUuid,
 ];
 
-/// A repair that keeps the entry live also changes these, without a value. So all servers can see
-/// when it was, see `repaired_at`. An older server that moves an entry to its own recycle bin gives it
-/// a `SourceUuid` without a change id. It has to remove that, or it would refuse the entry again.
+/// A repair that keeps the entry live also changes these, without a value. An older server that moves
+/// an entry to its own recycle bin gives it a `SourceUuid` without a change id. It has to remove that,
+/// or it would refuse the entry again. `CascadeDeleted` tells this from a conflict, see
+/// [`conflict_kind`].
 const REPAIR_TRACE: [Attribute; 2] = [Attribute::SourceUuid, Attribute::CascadeDeleted];
 
 /// Classes that are switched on and off, and that only give access. Without them there is less.
@@ -205,6 +207,28 @@ struct Repair {
     attributes_removed: BTreeSet<String>,
 }
 
+impl<STATE> Entry<EntryInvalid, STATE> {
+    /// Kubidm: a conflict takes the entry out of all groups. If it was privileged, add
+    /// `idm_high_privilege` to what it conflicts with, so that a revive on any server knows it, see
+    /// [`EntrySealedCommitted::conflict_protected_by`].
+    pub(crate) fn conflict_sources(&self, sources: impl IntoIterator<Item = Uuid>) -> Vec<Uuid> {
+        let mut sources: Vec<Uuid> = sources.into_iter().collect();
+        if self.is_privileged() {
+            sources.push(UUID_IDM_HIGH_PRIVILEGE);
+        }
+        sources
+    }
+}
+
+impl<VALID, STATE> Entry<VALID, STATE> {
+    fn is_privileged(&self) -> bool {
+        self.attribute_equality(
+            Attribute::MemberOf,
+            &PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE),
+        )
+    }
+}
+
 impl Entry<EntryIncremental, EntryCommitted> {
     fn repair_set(&mut self, attr: &Attribute, values: Option<ValueSet>, cid: &Cid) {
         match values {
@@ -238,8 +262,15 @@ impl Entry<EntryIncremental, EntryCommitted> {
         if let Some(classes) = ValueSetIutf8N::from_iter(classes.iter().map(String::as_str)) {
             self.attrs.insert(Attribute::Class, classes);
         }
-        let source = ValueSetUuidN::new(self.valid.uuid) as ValueSet;
-        self.attrs.insert(Attribute::SourceUuid, source);
+        let mut sources = vec![self.valid.uuid];
+        let privileged = PartialValue::Uuid(UUID_IDM_HIGH_PRIVILEGE);
+        if self.is_privileged() || self.attribute_equality(Attribute::SourceUuid, &privileged) {
+            sources.push(UUID_IDM_HIGH_PRIVILEGE);
+        }
+        if let Some(sources) = ValueSetUuidN::from_iter(sources) {
+            self.attrs
+                .insert(Attribute::SourceUuid, sources as ValueSet);
+        }
         for attr in [Attribute::Class, Attribute::SourceUuid] {
             self.valid.ecstate.change_ava(cid, &attr);
         }
@@ -640,24 +671,40 @@ impl Entry<EntryInvalid, EntryCommitted> {
 
 impl EntryIncrementalNew {
     /// Whether an older server moved the entry to its own recycle bin, see
-    /// [`EntrySealedCommitted::is_local_schema_conflict`]. `None` if it sent no class.
-    pub(crate) fn is_marked_by_older(&self) -> Option<bool> {
-        let classes = self.get_ava_as_iutf8(Attribute::Class)?;
-        let changes = &self.valid.ecstate;
-        changes.get_attr_cid(&Attribute::Class)?;
-        Some(conflict_kind(classes, changes) == Some(ConflictKind::LocalMark))
+    /// [`EntrySealedCommitted::is_local_schema_conflict`].
+    pub(crate) fn is_marked_by_older(&self) -> bool {
+        self.get_ava_as_iutf8(Attribute::Class)
+            .and_then(|classes| conflict_kind(classes, &self.valid.ecstate))
+            == Some(ConflictKind::LocalMark)
     }
 }
 
 impl EntrySealedCommitted {
-    /// Kubidm: when a server repaired the entry and kept it live. A repair changes `CascadeDeleted`
-    /// without a value. A revive does that too, but together with `RecycledDirectMemberOf`.
-    pub(crate) fn repaired_at(&self) -> Option<&Cid> {
-        let changes = self.get_changestate();
-        let repaired = changes.get_attr_cid(&Attribute::CascadeDeleted)?;
-        (!self.attribute_pres(Attribute::CascadeDeleted)
-            && changes.get_attr_cid(&Attribute::RecycledDirectMemberOf) != Some(repaired))
-        .then_some(repaired)
+    /// Kubidm: the built-in group that a revive must put this entry into, because a conflict moved it
+    /// to the recycle bin, and that doesn't record its groups. A deletion does.
+    pub(crate) fn conflict_protected_by(&self) -> Option<Uuid> {
+        if !self.attribute_equality(Attribute::Class, &EntryClass::Conflict.into())
+            || self.attribute_pres(Attribute::RecycledDirectMemberOf)
+        {
+            return None;
+        }
+        let uuid = self.get_uuid();
+        if uuid == UUID_ADMIN {
+            return Some(UUID_SYSTEM_ADMINS);
+        }
+        if uuid == UUID_IDM_ADMIN {
+            return Some(UUID_IDM_ADMINS);
+        }
+        let high_privilege = PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE);
+        let is_privileged = self.attribute_equality(Attribute::Class, &EntryClass::Group.into())
+            && (self.attribute_equality(
+                Attribute::SourceUuid,
+                &PartialValue::Uuid(UUID_IDM_HIGH_PRIVILEGE),
+            ) || self.attribute_equality(Attribute::MemberOf, &high_privilege)
+                || is_shipped_privileged(uuid)
+                // An older server moved it there, and nobody knows its groups any more.
+                || self.is_local_schema_conflict());
+        is_privileged.then_some(UUID_IDM_HIGH_PRIVILEGE)
     }
 
     /// Kubidm: whether only this server moved the entry to the recycle bin, because its schema didn't

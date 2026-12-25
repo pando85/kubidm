@@ -745,6 +745,140 @@ async fn test_repl_schema_conflict_upgraded_and_privileged() {
     }
 }
 
+/// The older server takes the group out. Before the new one gets that, someone makes the change there
+/// that the older one had, so the new one has nothing to repair.
+#[tokio::test]
+async fn test_repl_schema_conflict_privileged_and_repeated() {
+    for uuid in PRIVILEGED {
+        for older_pulls_again in [false, true] {
+            let a = &crate::testkit::setup_test(Default::default()).await;
+            let older = &crate::testkit::setup_test(Default::default()).await;
+            let ct = setup_privileged(&[a, older]).await;
+            repl_modify(older, ct, uuid, posix()).await;
+            repl_modify(a, ct + SECOND, uuid, policy(900)).await;
+            older_pull(a, older, ct + SECOND * 2).await;
+            assert!(!is_live(older, uuid).await);
+            repl_modify(a, ct + SECOND * 3, uuid, posix()).await;
+            if older_pulls_again {
+                older_pull(a, older, ct + SECOND * 4).await;
+            }
+            for round in 5..8 {
+                repl_pull(older, a, ct + SECOND * round).await;
+                assert!(is_live(a, uuid).await && is_protected(a, uuid).await);
+                older_pull(a, older, ct + SECOND * round).await;
+            }
+            assert!(is_live(older, uuid).await && is_protected(older, uuid).await);
+        }
+    }
+}
+
+/// A group is only privileged through another one, and that one goes to the bin after a conflict.
+#[tokio::test]
+async fn test_repl_schema_conflict_privileged_through_other() {
+    for a_first in [false, true] {
+        let a = &crate::testkit::setup_test(Default::default()).await;
+        let b = &crate::testkit::setup_test(Default::default()).await;
+        let ct = setup(&[a, b]).await;
+        let add = Modify::Present(Attribute::Member, Value::ReferN(PARENT));
+        repl_modify(a, ct, UUID_IDM_HIGH_PRIVILEGE, vec![add]).await;
+        repl_settle(&[a, b], ct + SECOND).await;
+        assert!(is_protected(b, GROUP).await);
+        let mut gid = posix();
+        gid.extend(change_gid(70001));
+        repl_modify(a, ct + SECOND * 10, PARENT, gid.clone()).await;
+        repl_modify(b, ct + SECOND * 10, UUID_IDM_UNIX_AUTHENTICATION_READ, gid).await;
+        let servers = if a_first { [a, b] } else { [b, a] };
+        repl_settle(&servers, ct + SECOND * 11).await;
+        for server in servers {
+            assert!(!is_live(server, PARENT).await);
+            assert!(is_live(server, GROUP).await && is_protected(server, GROUP).await);
+        }
+    }
+}
+
+/// A conflict moves the group to the bin. A revive on any server restores the protection, but only if
+/// the group had it.
+#[tokio::test]
+async fn test_repl_schema_conflict_revived_is_protected() {
+    for (uuid, privileged) in [
+        (UUID_IDM_PEOPLE_ADMINS, true),
+        (GROUP, true),
+        (GROUP, false),
+    ] {
+        for on_a in [false, true] {
+            let a = &crate::testkit::setup_test(Default::default()).await;
+            let b = &crate::testkit::setup_test(Default::default()).await;
+            let ct = if privileged {
+                setup_privileged(&[a, b]).await
+            } else {
+                setup(&[a, b]).await
+            };
+            let mut gid = posix();
+            gid.extend(change_gid(70001));
+            repl_modify(a, ct, uuid, gid.clone()).await;
+            repl_modify(b, ct, PARENT, gid).await;
+            repl_settle(&[a, b], ct + SECOND * 2).await;
+            assert!(!is_live(a, uuid).await && !is_live(b, uuid).await);
+            revive(if on_a { a } else { b }, ct + SECOND * 10, uuid).await;
+            repl_settle(&[a, b], ct + SECOND * 11).await;
+            for server in [a, b] {
+                assert!(is_live(server, uuid).await);
+                assert_eq!(is_protected(server, uuid).await, privileged);
+            }
+        }
+    }
+}
+
+/// Only older servers were there when a shipped group lost its protection. The first check after the
+/// upgrade restores that. If someone then takes the group out on purpose, it stays out.
+#[qs_test]
+async fn test_repl_schema_conflict_shipped_after_upgrade(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let out = Modify::Removed(
+        Attribute::Member,
+        PartialValue::Refer(UUID_IDM_PEOPLE_ADMINS),
+    );
+    OLDER_VERSION.set(true);
+    repl_modify(server, ct, UUID_IDM_HIGH_PRIVILEGE, vec![out.clone()]).await;
+    OLDER_VERSION.set(false);
+    assert!(!is_protected(server, UUID_IDM_PEOPLE_ADMINS).await);
+    let restored = restore(server, ct + SECOND, UUID_IDM_HIGH_PRIVILEGE).await;
+    assert_eq!(restored, Ok(true));
+    assert!(is_protected(server, UUID_IDM_PEOPLE_ADMINS).await);
+
+    repl_modify(server, ct + SECOND * 2, UUID_IDM_HIGH_PRIVILEGE, vec![out]).await;
+    let restored = restore(server, ct + SECOND * 3, UUID_IDM_HIGH_PRIVILEGE).await;
+    assert_eq!(restored, Ok(false));
+}
+
+/// A removal on purpose after a repair stays, on whichever server it is made.
+#[tokio::test]
+async fn test_repl_schema_conflict_privilege_removed_later() {
+    for on in 0..3 {
+        let a = &crate::testkit::setup_test(Default::default()).await;
+        let b = &crate::testkit::setup_test(Default::default()).await;
+        let c = &crate::testkit::setup_test(Default::default()).await;
+        let servers = [a, b, c];
+        let ct = setup_privileged(&servers).await;
+        repl_modify(a, ct, GROUP, grant(ct)).await;
+        repl_modify(b, ct + SECOND, GROUP, posix()).await;
+        settled(&servers, ct + SECOND * 2, GROUP).await;
+        assert_protected(&servers, GROUP).await;
+        let out = Modify::Removed(Attribute::Member, PartialValue::Refer(GROUP));
+        repl_modify(
+            servers[on],
+            ct + SECOND * 10,
+            UUID_IDM_HIGH_PRIVILEGE,
+            vec![out],
+        )
+        .await;
+        settled(&servers, ct + SECOND * 11, GROUP).await;
+        for server in servers {
+            assert!(is_live(server, GROUP).await && !is_protected(server, GROUP).await);
+        }
+    }
+}
+
 /// Someone takes the group out of `idm_high_privilege` on purpose. A repair doesn't undo that.
 #[tokio::test]
 async fn test_repl_schema_conflict_privilege_removed() {

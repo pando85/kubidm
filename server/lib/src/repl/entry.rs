@@ -19,6 +19,11 @@ pub enum State {
     },
 }
 
+/// Kubidm: a change of the member list also changes this attribute, which a group never has, so there
+/// is no value. An older server doesn't do that. It also takes live groups out of others by itself, if
+/// a merge breaks the schema, and nothing else tells that from a removal that somebody wanted.
+pub(crate) const MEMBER_TRACE: Attribute = Attribute::Refers;
+
 #[derive(Debug, Clone)]
 pub struct EntryChangeState {
     pub(super) st: State,
@@ -147,6 +152,14 @@ impl EntryChangeState {
     }
 
     pub fn change_ava(&mut self, cid: &Cid, attr: &Attribute) {
+        // Kubidm: see `MEMBER_TRACE`.
+        #[cfg(test)]
+        let is_traced = !crate::entry::merge_repair::OLDER_VERSION.get();
+        #[cfg(not(test))]
+        let is_traced = true;
+        if is_traced && attr == &Attribute::Member {
+            self.change_ava(cid, &MEMBER_TRACE);
+        }
         match &mut self.st {
             State::Live {
                 at: _,
@@ -165,6 +178,13 @@ impl EntryChangeState {
                 unreachable!();
             }
         }
+    }
+
+    /// Kubidm: whether a server that knows [`MEMBER_TRACE`] wrote the member list. If such a server
+    /// takes a live entry out, somebody wanted that.
+    pub(crate) fn is_member_traced(&self) -> bool {
+        self.get_attr_cid(&Attribute::Member)
+            .is_some_and(|member| self.get_attr_cid(&MEMBER_TRACE) == Some(member))
     }
 
     /// Kubidm: forget that `cid` changed this attribute, if it did.
