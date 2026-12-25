@@ -15,8 +15,9 @@ upstream Kanidm finalises its 1.13 storage series.
 
 **Upgrading from 1.13.0-rc.3:** back up first, and **upgrade every server**: the replication fixes protect only servers
 that have them. Upgrade a server before you refresh it. Servers that already differ are not repaired by the upgrade and
-need a refresh by hand. The Kubidm extension level stays at 8. To go back, move the database file aside and restore the
-backup into a new one with 1.13.0-rc.3, see
+need a refresh by hand. After the upgrade, stop each server that ran a release candidate once and run
+`kubidmd database reindex`. The Kubidm extension level stays at 8. To go back, move the database file aside and restore
+the backup into a new one with 1.13.0-rc.3, see
 [Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back). The
 [release notes](https://github.com/pando85/kubidm/blob/master/RELEASE_NOTES.md) list what to check before. If you come
 from an older release candidate, read the sections below too. To migrate from Kanidm 1.12, see
@@ -29,6 +30,11 @@ from an older release candidate, read the sections below too. To migrate from Ka
   that had ended. The first start after the upgrade takes this access away. See the first item below
 - In a replicated deployment, a server that was away for more than 7 days could keep deleted accounts and revoked
   sessions, and bring them back on other servers. See the replication item below
+- Outbound SCIM: a target that repeated its bearer token in an error could get it stored as the target's last error, and
+  from there logged and audited. The detail of a `401` is now dropped, another detail that holds the token, or a piece
+  of it, is withheld, and transport and parse errors no longer name the URL or quote the response. Affects v1.13.0-rc.1
+  to rc.3. Nothing already written is rewritten: if a target may have repeated its token, set a new one. See
+  [SCIM target failing](https://pando85.github.io/kubidm/master/runbooks/scim_target_failing.html#a-token-in-an-old-error)
 
 **Behaviour changes operators must know:**
 
@@ -119,6 +125,12 @@ from an older release candidate, read the sections below too. To migrate from Ka
 - If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
   and says what to do. Before, a deleted domain info was taken for a new database
 - `kubidmd --help` no longer shows the server settings as positional arguments. It lists their environment variables
+- A deleted entry no longer keeps its name in the index, and a synchronised entry no longer keeps an external ID that it
+  gave up. If the old value was looked up in the transaction that removed it, it was stored again, until the next
+  reindex. An upgrade from 1.12 reindexes. If the server already ran a 1.13.0 release candidate, stop it and run
+  `kubidmd database reindex` once to remove such values
+- Replication: if one entry gave up a name or an external ID and another one took it, both since the last replication,
+  the other server could fail to find the new owner while it applied the changes
 
 ## [v1.13.0-rc.3] - 2026-12-24
 

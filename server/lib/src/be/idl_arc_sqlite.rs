@@ -1120,12 +1120,24 @@ impl IdlArcSqliteWriteTransaction<'_> {
         Ok(())
     }
 
-    pub fn write_name2uuid_rem(&mut self, rem: BTreeSet<String>) -> Result<(), OperationError> {
+    /// Remove names that `uuid` gave up.
+    ///
+    /// Kubidm: a removal from one of the name indexes (this one, externalid2uuid, uuid2spn and
+    /// uuid2rdn) goes to the database now, not only at commit. The cache doesn't tell a removed
+    /// key from a miss, so a lookup later in this transaction reads the database. It would find
+    /// the old value, and cache it again in place of the removal, which would then never be
+    /// written.
+    pub fn write_name2uuid_rem(
+        &mut self,
+        uuid: Uuid,
+        rem: BTreeSet<String>,
+    ) -> Result<(), OperationError> {
         rem.into_iter().try_for_each(|k| {
-            // Kubidm: remove it from the database now, not only at commit. The cache doesn't
-            // tell a removed name from a miss, so a lookup later in this transaction reads the
-            // database. It would find the old name, and cache it again in place of the
-            // removal, which would then never be written.
+            // Kubidm: when a name moves from one entry to another in one write, the new owner can
+            // be indexed first. Then the name is no longer ours to remove.
+            if self.name2uuid(&k)?.is_some_and(|owner| owner != uuid) {
+                return Ok(());
+            }
             self.db.write_name2uuid_rem(&k)?;
             let cache_key = NameCacheKey::Name2Uuid(k);
             self.name_cache.remove_dirty(cache_key);
@@ -1148,7 +1160,19 @@ impl IdlArcSqliteWriteTransaction<'_> {
         Ok(())
     }
 
-    pub fn write_externalid2uuid_rem(&mut self, rem: String) -> Result<(), OperationError> {
+    /// Remove an external id that `uuid` gave up. See `write_name2uuid_rem`.
+    pub fn write_externalid2uuid_rem(
+        &mut self,
+        uuid: Uuid,
+        rem: String,
+    ) -> Result<(), OperationError> {
+        if self
+            .externalid2uuid(&rem)?
+            .is_some_and(|owner| owner != uuid)
+        {
+            return Ok(());
+        }
+        self.db.write_externalid2uuid_rem(&rem)?;
         let cache_key = NameCacheKey::ExternalId2Uuid(rem);
         self.name_cache.remove_dirty(cache_key);
         Ok(())
@@ -1164,7 +1188,11 @@ impl IdlArcSqliteWriteTransaction<'_> {
             Some(v) => self
                 .name_cache
                 .insert_dirty(cache_key, NameCacheValue::S(Box::new(v))),
-            None => self.name_cache.remove_dirty(cache_key),
+            None => {
+                // Kubidm: see write_name2uuid_rem.
+                self.db.write_uuid2spn(uuid, None)?;
+                self.name_cache.remove_dirty(cache_key)
+            }
         }
         Ok(())
     }
@@ -1179,7 +1207,11 @@ impl IdlArcSqliteWriteTransaction<'_> {
             Some(s) => self
                 .name_cache
                 .insert_dirty(cache_key, NameCacheValue::R(s)),
-            None => self.name_cache.remove_dirty(cache_key),
+            None => {
+                // Kubidm: see write_name2uuid_rem.
+                self.db.write_uuid2rdn(uuid, None)?;
+                self.name_cache.remove_dirty(cache_key)
+            }
         }
         Ok(())
     }

@@ -28,12 +28,12 @@ We value your feedback! First, please see our [code of conduct]. If you have que
 
 ## 2026-12-25 - Kubidm 1.13.0-rc.4
 
-This is the fourth Kubidm release candidate: **security fixes for dynamic groups and replication**, a page that shows
-people their own access, and a simpler way back after an upgrade. It is a pre-release, not a stable version: try it on a
-copy of your data first. Pin `ghcr.io/pando85/kubidmd:1.13.0-rc.4` (and `kubidm-tools`, `radius`); the `1.13` and
-`latest` tags are published with stable 1.13.0. The [changelog] has the full list of changes. If you run Kanidm today,
-read [Migrating from Kanidm][migration guide] instead of the upgrade steps below. If you come from an older release
-candidate, read its steps as well.
+This is the fourth Kubidm release candidate: **security fixes for dynamic groups, replication and outbound SCIM**, a
+page that shows people their own access, and a simpler way back after an upgrade. It is a pre-release, not a stable
+version: try it on a copy of your data first. Pin `ghcr.io/pando85/kubidmd:1.13.0-rc.4` (and `kubidm-tools`, `radius`);
+the `1.13` and `latest` tags are published with stable 1.13.0. The [changelog] has the full list of changes. If you run
+Kanidm today, read [Migrating from Kanidm][migration guide] instead of the upgrade steps below. If you come from an
+older release candidate, read its steps as well.
 
 ### 1.13.0-rc.4 Security Fixes
 
@@ -42,6 +42,9 @@ candidate, read its steps as well.
   membership or just-in-time access ended. The upgrade corrects these groups. See [Dynamic groups].
 - **A server that was away for more than 7 days** could keep deleted accounts and revoked sessions, and bring them back
   on other servers. Now it has to be refreshed first. This only matters if you run more than one server.
+
+- **The bearer token of an outbound SCIM target** could be stored and logged in 1.13.0-rc.1 to 1.13.0-rc.3, if the
+  target repeated it in an error. Now it is kept out. Errors that are already written are not changed.
 
 ### 1.13.0-rc.4 Release Highlights
 
@@ -60,6 +63,9 @@ candidate, read its steps as well.
 **Everyone**
 
 - **Back up first.** The Kubidm extension level stays at 8.
+- **Reindex once after the upgrade.** Every server that ran a 1.13.0 release candidate can have old names of deleted
+  entries in its index. Stop the server, run `kubidmd database reindex` with the new version, and start it again. This
+  is not needed if you come from Kanidm 1.12.
 - **To go back**, move the database file aside and restore the backup into a new one with 1.13.0-rc.3, see
   [how to roll back]. That version can't replace a database that it can't load.
 
@@ -72,6 +78,12 @@ candidate, read its steps as well.
   that rule again before the upgrade.
 - A group can't be renamed while a rule names it, nor deleted while a rule refers to it. New rules can only name groups
   that exist. This also applies to tools that manage groups, such as Kaniop.
+
+**If you use outbound SCIM**
+
+- If a target may have repeated its bearer token in an error, issue a new token on the target, revoke the old one, and
+  set the new one with `kubidm system scim-target set-bearer-token`. The old one can be in the last error of the target,
+  in server logs, audit logs and backups. See [a token in an old error].
 
 **If you run more than one server**
 
@@ -397,3 +409,4 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [My access]: https://pando85.github.io/kubidm/master/accounts/my_access.html
 [entries that are not complete]: https://pando85.github.io/kubidm/master/runbooks/replication.html#entries-that-are-not-complete
 [a node was away for more than 7 days]: https://pando85.github.io/kubidm/master/runbooks/replication.html#a-node-was-away-for-more-than-7-days
+[a token in an old error]: https://pando85.github.io/kubidm/master/runbooks/scim_target_failing.html#a-token-in-an-old-error
