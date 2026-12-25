@@ -6,6 +6,7 @@
 //! members of each other, where a single server could go wrong too.
 
 use super::{repl_entry, repl_group, repl_initialise, repl_modify, repl_pull, repl_settle};
+use crate::plugins::memberof::{correct_memberships, live_entries};
 use crate::prelude::*;
 use crate::server::approval::jit::jit_members_by_group;
 use crate::value::TimeBoundedMember;
@@ -585,6 +586,75 @@ async fn test_memberof_loop_parent_changes(a: &QueryServer, b: &QueryServer) {
     assert_left(&[a], ct + SECOND * 3).await;
     repl_settle(&[a, b], ct + SECOND * 4).await;
     assert_left(&[a, b], ct + SECOND * 4).await;
+}
+
+/// The migration from upstream returns and logs everyone who gains access: also more than a few, who
+/// are in a group that is in a dynamic group, and in a dynamic group that follows another group.
+#[tokio::test]
+async fn test_correct_memberships_names_everyone() {
+    let a = &crate::testkit::setup_test(Default::default()).await;
+    let ct = setup(&[a]).await;
+    let new_uuid = |i: u128| Uuid::from_u128(PARENT.as_u128() + 0x1000 + i);
+    let joiners: BTreeSet<Uuid> = (0..60).map(new_uuid).collect();
+    let (crew, sailor) = (new_uuid(100), new_uuid(101));
+
+    let mut txn = a.write(ct).await.unwrap();
+    let matching = |mut entry: EntryInitNew| {
+        entry.add_ava(Attribute::Description, Value::new_utf8s(MATCHES));
+        entry
+    };
+    let mut create: Vec<_> = joiners
+        .iter()
+        .enumerate()
+        .map(|(i, uuid)| matching(account(*uuid, &format!("joiner{i}"))))
+        .collect();
+    create.push(account(sailor, "sailor"));
+    create.push(matching(group(crew, "crew", &[sailor])));
+    txn.internal_create(create).unwrap();
+
+    // Take out what an upstream server can miss.
+    let mut affected = joiners.clone();
+    affected.extend([crew, sailor]);
+    let mut damaged = affected.clone();
+    damaged.extend([DYNAMIC, FOLLOWER]);
+    let filt = filter!(f_or(
+        damaged
+            .iter()
+            .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(*uuid)))
+            .collect()
+    ));
+    let mut work_set = txn.internal_search_writeable(&filt).unwrap();
+    for (_, entry) in work_set.iter_mut() {
+        let uuid = entry.get_uuid().unwrap();
+        if affected.contains(&uuid) {
+            entry.purge_ava(Attribute::MemberOf);
+            entry.purge_ava(Attribute::DirectMemberOf);
+        } else {
+            for affected in &affected {
+                entry.remove_ava(Attribute::DynMember, &PartialValue::Refer(*affected));
+            }
+        }
+    }
+    txn.internal_apply_writable(work_set).unwrap();
+
+    let before = live_entries(&mut txn).unwrap();
+    let changes = correct_memberships(&mut txn, &before).unwrap();
+    let gained: BTreeSet<Uuid> = changes
+        .iter()
+        .filter(|change| {
+            change.lost.is_empty()
+                && change.gained.contains(&UUID_IDM_PEOPLE_ADMINS)
+                && change.gained.contains(&FOLLOWER)
+        })
+        .map(|change| change.uuid)
+        .collect();
+    assert_eq!(gained, affected);
+    assert_eq!(changes.len(), affected.len());
+
+    let before = live_entries(&mut txn).unwrap();
+    assert_eq!(correct_memberships(&mut txn, &before), Ok(vec![]));
+    txn.commit().unwrap();
+    assert_memberships(&[a], ct).await;
 }
 
 /// A fixed pseudo random sequence, so that a failure can be reproduced.

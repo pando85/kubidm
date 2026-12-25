@@ -258,9 +258,10 @@ memberships with a full computation, also after random changes on three servers.
 
 An upstream database can already have such memberships, and nothing would correct them. So the first start of Kubidm on
 it looks at all entries once (`correct_memberships`), and computes the memberships of the wrong ones again. Then it
-applies the rules of all dynamic groups again, and takes entries that are not live out of them. It runs if the domain
-level is raised, or if the database has no Kubidm extension level yet, which covers Kanidm 1.12 and 1.13. It needs no
-marker of its own.
+applies the rules of all dynamic groups again, and takes entries that are not live out of them. The log has a line for
+each entry whose `memberof` is not what it was before the start, without a limit, because nothing else says who gained
+or lost access. It runs if the domain level is raised, or if the database has no Kubidm extension level yet, which
+covers Kanidm 1.12 and 1.13. It needs no marker of its own.
 
 ### Database Verification
 

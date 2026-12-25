@@ -111,8 +111,9 @@ repository, point it at your existing volume and configuration instead.
 
 On first start Kubidm performs a one-time conversion: it keeps the Kanidm domain and patch levels and serialised data,
 and adds the Kubidm-only built-in entries and access controls. Allow the same startup time you would allow for an
-upstream upgrade (the server may reindex). It also corrects memberships that Kanidm left wrong, and names them in the
-log.
+upstream upgrade (the server may reindex). It also corrects memberships that Kanidm left wrong. People can lose or gain
+access by that. The log has a line `Corrected the access of an entry` for each person and group affected, with the
+groups that they gained and lost.
 
 With a very large database, such as tens of thousands of people, the first start can take several minutes. Nothing may
 stop the server during that time, such as a Kubernetes probe or a service manager with a start timeout: it would begin
@@ -229,7 +230,7 @@ kanidm-unix status
 | Versioning       | `MAJOR.MINOR` follows the upstream storage series, `PATCH` is Kubidm's own                |
 | Built-in entries | Kubidm adds its own built-in groups and access controls (for example, approval admins)    |
 | Memberships      | People join `idm_people_self_display_name_write` (upstream 1.13 migration)                |
-| Wrong access     | Access that Kanidm left behind by mistake ends at the first start, and the log names it   |
+| Wrong access     | The first start corrects memberships that Kanidm left wrong, and logs who is affected     |
 | Web UI           | Kubidm branding                                                                           |
 
 The legacy names are supported permanently. You do not need to rename anything.

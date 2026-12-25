@@ -641,16 +641,17 @@ impl DynGroup {
         qs: &mut QueryServerWriteTransaction,
     ) -> Result<(), OperationError> {
         let rules = Self::membership_rules(qs);
-        Self::correct_members(qs, &rules, None)
+        Self::correct_members(qs, &rules, None).map(|_| ())
     }
 
     /// Kubidm: evaluate all rules again. Upstream can leave an entry in a dynamic group on one of
-    /// several servers, so the migration does this once. `live` are all live entries.
+    /// several servers, so the migration does this once. `live` are all live entries. Returns
+    /// whether any members were wrong.
     #[instrument(level = "debug", name = "dyngroup::correct_rules", skip_all)]
     pub(super) fn correct_rules(
         qs: &mut QueryServerWriteTransaction,
         live: &[Arc<EntrySealedCommitted>],
-    ) -> Result<(), OperationError> {
+    ) -> Result<bool, OperationError> {
         let rules = Self::cached_rules(qs, true);
         Self::correct_members(qs, &rules, Some(live))
     }
@@ -673,11 +674,12 @@ impl DynGroup {
     }
 
     /// Kubidm: evaluate `rules` again, for the entries `live`, or for those that a search finds.
+    /// Returns whether any members were wrong.
     fn correct_members(
         qs: &mut QueryServerWriteTransaction,
         rules: &[MembershipRule],
         live: Option<&[Arc<EntrySealedCommitted>]>,
-    ) -> Result<(), OperationError> {
+    ) -> Result<bool, OperationError> {
         let mut affected_uuids = BTreeSet::new();
         let groups = Self::rule_groups(qs, rules)?;
         for rule in rules {
@@ -709,6 +711,12 @@ impl DynGroup {
             }
             if !candidates.is_empty() {
                 Self::remove_members(qs, rule.group, &candidates)?;
+                warn!(
+                    dyngroup_id = %group.get_display_id(),
+                    dg_uuid = %rule.group,
+                    uuids = ?candidates,
+                    "A dynamic group listed entries that are not live. They had no access through it."
+                );
                 moved.left.append(&mut candidates);
             }
             if moved.joined.is_empty() && moved.left.is_empty() {
@@ -735,9 +743,9 @@ impl DynGroup {
             affected_uuids.extend(moved.left);
         }
         if affected_uuids.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
-        apply_memberof(qs, affected_uuids)
+        apply_memberof(qs, affected_uuids).map(|()| true)
     }
 
     #[instrument(level = "debug", name = "dyngroup::post_create", skip_all)]

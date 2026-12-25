@@ -220,8 +220,8 @@ Then:
 3. Wait until all nodes have the change, then remove the group or the members from `recompute` again, and delete it.
 4. Run the check again.
 
-A dynamic group could also keep an account on one node. That happened if the account was in a name conflict, and was then
-revived and changed so that it no longer matches the rule. The check doesn't find that, and the steps above don't
+A dynamic group could also keep an account on one node. That happened if the account was in a name conflict, and was
+then revived and changed so that it no longer matches the rule. The check doesn't find that, and the steps above don't
 correct it. Change the description of the dynamic group instead: each node then applies the rule again.
 
 ## A removed member is back in a built-in group

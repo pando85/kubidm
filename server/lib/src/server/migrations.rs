@@ -148,6 +148,18 @@ impl QueryServer {
         // are created in the next phase of migrations.
         write_txn.set_phase(ServerPhase::SchemaReady);
 
+        // Kubidm: the first start on an upstream database corrects its memberships. One of a later
+        // 1.13 is at the target domain level already, but has no extension level. The reload below
+        // corrects some dynamic groups, so keep what was stored before it, to log who is affected.
+        let memberships_before = if db_domain_version != DOMAIN_LEVEL_0
+            && (db_domain_version < domain_target_level
+                || db_extension_level == KUBIDM_EXTENSION_LEVEL_0)
+        {
+            Some(memberof::live_entries(&mut write_txn)?)
+        } else {
+            None
+        };
+
         // #2756 - if we *aren't* creating the base IDM entries, then we
         // need to force dyn groups to reload since we're now at schema
         // ready. This is done indirectly by ... reloading the schema again.
@@ -182,14 +194,10 @@ impl QueryServer {
 
         let mut reload_required = false;
 
-        // Kubidm: the first start on an upstream database. One of a later 1.13 is at the target
-        // domain level already, but has no extension level. This is before the migrations, because
-        // they compute some memberships again, and the log would not name those.
-        if db_domain_version != DOMAIN_LEVEL_0
-            && (domain_info_version < domain_target_level
-                || db_extension_level == KUBIDM_EXTENSION_LEVEL_0)
-        {
-            memberof::correct_memberships(&mut write_txn)?;
+        // Kubidm: this is before the migrations, because they compute some memberships again, and
+        // the log would not name those.
+        if let Some(before) = memberships_before {
+            memberof::correct_memberships(&mut write_txn, &before)?;
         }
 
         // If the database domain info is a lower version than our target level, we reload.

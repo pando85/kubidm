@@ -26,10 +26,11 @@ Target: Kubidm 1.13.0.
 - Replication: a dynamic group could keep an account on one server that no longer matched its rule. This happened if the
   account was in a name conflict, and was then revived and changed. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the
   same code
-- **The migration from Kanidm corrects such memberships once, so people can lose access that they should not have had.**
-  The log of the first start has `Corrected memberships that were wrong in the database` with the entries,
-  and `Corrected the members of a dynamic group that did not follow its rule` for each such group. An upgrade from a
-  release candidate does not correct them, but `kubidmd database verify` now reports them, except for dynamic groups
+- **The migration from Kanidm corrects such memberships once. People can lose access that they should not have had, and
+  gain access that they should have had**, for example if they match the rule of a dynamic group but were missing from
+  it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with
+  the groups that they gained and lost. An upgrade from a release candidate does not correct them, but
+  `kubidmd database verify` now reports them, except for dynamic groups
 
 ## [v1.13.0-rc.4] - 2026-12-25
 

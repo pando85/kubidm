@@ -35,9 +35,6 @@ pub struct MemberOf;
 /// differences between when memberof was applied and when verify runs.
 const TIME_BOUNDED_VERIFY_GRACE: u64 = PURGE_FREQUENCY;
 
-/// Kubidm: the most entries that the log names when a migration corrects memberships.
-const MAX_LOGGED_ENTRIES: usize = 50;
-
 fn has_time_bounded_member_attr<'a, T: QueryServerTransactionPrivate<'a>>(qs: &T) -> bool {
     qs.get_schema()
         .get_attributes()
@@ -1495,41 +1492,94 @@ fn wrong_directmemberof(entries: &[Arc<EntrySealedCommitted>]) -> BTreeSet<Uuid>
         .collect()
 }
 
+/// Kubidm: an entry that joined or left groups, directly or through other groups.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AccessChange {
+    pub(crate) uuid: Uuid,
+    pub(crate) gained: BTreeSet<Uuid>,
+    pub(crate) lost: BTreeSet<Uuid>,
+}
+
+/// Kubidm: all live entries, with the memberships that are stored.
+pub(crate) fn live_entries(
+    qs: &mut QueryServerWriteTransaction,
+) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
+    qs.internal_search(filter!(f_pres(Attribute::Class)))
+        .inspect_err(|err| error!(?err, "internal search failure"))
+}
+
+/// Kubidm: the entries whose memberof is not the same in `before` and `after`. The log gets a line
+/// for each of them, without a limit: it is the only trace of who gained or lost access.
+fn log_access_changes(
+    before: &[Arc<EntrySealedCommitted>],
+    after: &[Arc<EntrySealedCommitted>],
+) -> Vec<AccessChange> {
+    let empty = BTreeSet::new();
+    let before: BTreeMap<Uuid, &Arc<EntrySealedCommitted>> = before
+        .iter()
+        .map(|entry| (entry.get_uuid(), entry))
+        .collect();
+    let mut changes = Vec::new();
+    for entry in after {
+        let uuid = entry.get_uuid();
+        let old = before
+            .get(&uuid)
+            .and_then(|entry| entry.get_ava_refer(Attribute::MemberOf))
+            .unwrap_or(&empty);
+        let new = entry.get_ava_refer(Attribute::MemberOf).unwrap_or(&empty);
+        if old == new {
+            continue;
+        }
+        let gained: BTreeSet<Uuid> = new.difference(old).copied().collect();
+        let lost: BTreeSet<Uuid> = old.difference(new).copied().collect();
+        let named = |groups: &BTreeSet<Uuid>| -> Vec<String> {
+            groups
+                .iter()
+                .map(|group| match before.get(group) {
+                    Some(entry) => format!("{} ({group})", entry.get_display_id()),
+                    None => group.to_string(),
+                })
+                .collect()
+        };
+        warn!(
+            entry = %entry.get_display_id(),
+            %uuid,
+            gained = ?named(&gained),
+            lost = ?named(&lost),
+            "Corrected the access of an entry: it is now in the groups it gained, and no longer in those it lost."
+        );
+        changes.push(AccessChange { uuid, gained, lost });
+    }
+    changes
+}
+
 /// Kubidm: upstream can leave memberships behind that ended, or miss some, on one of several servers
 /// or if groups are members of each other. Nothing corrects them later, so the migration from Kanidm
-/// looks at all entries once, and computes the memberships of the wrong ones again.
+/// looks at all entries once, and computes the memberships of the wrong ones again. `before` are all
+/// live entries before anything corrected a dynamic group. Returns whose access changed since.
 pub(crate) fn correct_memberships(
     qs: &mut QueryServerWriteTransaction,
-) -> Result<(), OperationError> {
-    let entries = qs
-        .internal_search(filter!(f_pres(Attribute::Class)))
-        .inspect_err(|err| error!(?err, "internal search failure"))?;
+    before: &[Arc<EntrySealedCommitted>],
+) -> Result<Vec<AccessChange>, OperationError> {
+    let mut entries = live_entries(qs)?;
     let mut wrong = wrong_memberof(&entries);
     wrong.extend(wrong_directmemberof(&entries));
     if wrong.is_empty() {
         debug!("all memberships are right");
-        return DynGroup::correct_rules(qs, &entries);
+    } else {
+        warn!(
+            count = wrong.len(),
+            "Corrected memberships that were wrong in the database. A line follows for each entry whose access changed."
+        );
+        apply_memberof(qs, wrong)?;
+        entries = live_entries(qs)?;
     }
 
-    let named: Vec<String> = entries
-        .iter()
-        .filter(|entry| wrong.contains(&entry.get_uuid()))
-        .take(MAX_LOGGED_ENTRIES)
-        .map(|entry| format!("{} ({})", entry.get_display_id(), entry.get_uuid()))
-        .collect();
-    warn!(
-        count = wrong.len(),
-        entries = ?named,
-        "Corrected memberships that were wrong in the database, so these entries can lose or gain access. At most {MAX_LOGGED_ENTRIES} entries are listed."
-    );
-    drop(entries);
-    apply_memberof(qs, wrong)?;
-
     // The rules can refer to these memberships.
-    let entries = qs
-        .internal_search(filter!(f_pres(Attribute::Class)))
-        .inspect_err(|err| error!(?err, "internal search failure"))?;
-    DynGroup::correct_rules(qs, &entries)
+    if DynGroup::correct_rules(qs, &entries)? {
+        entries = live_entries(qs)?;
+    }
+    Ok(log_access_changes(before, &entries))
 }
 
 impl MemberOf {
