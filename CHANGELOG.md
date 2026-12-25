@@ -87,6 +87,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- Replication no longer stops when two servers give the same name or gid number to two groups and one of them is the
+  only receiver of an access rule. It failed with `MissingMustAttribute([AcpReceiverGroup])` in both directions, until
+  someone changed the name or number. Now both groups go to the recycle bin, as other entries with the same name do, and
+  the rule grants nothing until the group is revived. The log names both groups and the rule. A server with an older
+  version works again once it pulls from an upgraded one. See
+  [Two Entries With the Same Name or Number](https://pando85.github.io/kubidm/master/repl/administration.html#troubleshooting-two-entries-with-the-same-name-or-number)
 - An upgrade to a new domain level and `kubidmd domain remigrate` no longer stop the server if a built-in entry was
   deleted. Before, a tombstone of one made the server panic, and a group in the recycle bin that other built-in entries
   refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If

@@ -48,6 +48,39 @@ A refresh that cannot start within 15 seconds, for example because the supplier 
 is reported as failed and is dropped: it does not run later when the supplier comes back. Run the command again once the
 supplier is reachable.
 
+## Troubleshooting: Two Entries With the Same Name or Number
+
+A name, an SPN and a gid number belong to one entry. Each node checks this for its own changes, but two nodes can give
+the same value to two different entries before they replicate. The nodes can't know which of the two you want. So the
+first node that sees both moves **both** to the recycle bin, the other nodes follow, and that node logs an error for
+each:
+
+```text
+Moving an entry to the recycle bin: it was given the same name or other unique value as another entry on another server.
+The other entry is moved too. | entry_uuid: 2c0b7a1e-... | entry: my_group@idm.example.com | conflicts_with: {96ddb5ba-...}
+```
+
+An access control profile keeps a group in the recycle bin as its receiver if it has no other one. It grants nothing
+until you repair it.
+
+> [!WARNING]
+>
+> While a group is in the recycle bin, its members lose what it grants, but also what protects them: the account policy
+> of the group, and the groups that it was a member of. If it was a member of `idm_high_privilege`, lower administrators
+> can change its members meanwhile. Before you revive such a group, check its members and what was changed on them.
+
+To repair it, as a member of `idm_recycle_bin_admins`, within a week:
+
+1. Revive the entry that keeps the value: `kubidm recycle-bin revive --name admin <uuid>`. Access control profiles that
+   name it work again.
+2. Add it again to the groups that it was a member of. A conflict removes it from them, and a revive does not bring that
+   back. The same goes for other references to it, such as OAuth2 scope maps. For built-in groups, run
+   `kubidmd domain remigrate`.
+3. To keep the other entry too, first give the revived one another name or gid number, and then revive the other one.
+
+A node with an older version can't apply such a conflict if the group is the only receiver of a profile. It logs
+`MissingMustAttribute([AcpReceiverGroup])` and its replication stops, until it pulls from a node that has the fix.
+
 ## Troubleshooting: Dangling Required References
 
 A reference is dangling when the entry it points to does not exist, for example after a bug, a manual database repair,
@@ -56,12 +89,16 @@ removes dangling references from optional attributes. When a dangling reference 
 attribute, removing it would make the entry invalid and fail the refresh or the incremental replication every time.
 Replication keeps that value instead, so that the node can always catch up.
 
+The same happens when two nodes give the same name or gid number to two groups, and one of them is the only receiver of
+an access control profile. See
+[Two Entries With the Same Name or Number](#troubleshooting-two-entries-with-the-same-name-or-number).
+
 ### How They Appear
 
 The node that applies the replicated content logs an error for each kept reference:
 
 ```text
-Keeping a dangling reference in a required attribute: its target is missing. ... | source_entry_uuid: 840065a2-...
+Keeping a dangling reference in a required attribute: its target is missing or in the recycle bin. ... | source_entry_uuid: 840065a2-...
 | source_entry: my_policy | attribute: approver | missing_target_uuid: 96ddb5ba-...
 ```
 
@@ -100,8 +137,8 @@ needed. The change replicates like any other.
 
 ### Known Gaps
 
-- A conflicted uuid that is the last value of a required reference still stalls replication. This predates the handling
-  of dangling references. Keeping the value would make it resolve to the winner of the conflict, which is not what the
-  reference meant.
+- If two nodes create an entry with the same **uuid**, and that uuid is the last value of a required reference,
+  replication still stalls. This predates the handling of dangling references. Keeping the value would make it resolve
+  to the winner of the conflict, which is not what the reference meant.
 - A dangling key provider reference never commits, because the keys are reloaded before the database commit. Only the
   internal key provider exists, so this can not happen in practice.
