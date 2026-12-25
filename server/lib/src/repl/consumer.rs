@@ -220,6 +220,9 @@ impl QueryServerWriteTransaction<'_> {
                 e
             })?;
 
+        // Kubidm: referential integrity must tell these from the conflicts that the plugins add.
+        let uuid_conflicts = conflict_uuids.clone();
+
         Plugins::run_post_repl_incremental_conflict(
             self,
             all_updates_valid.as_slice(),
@@ -261,6 +264,7 @@ impl QueryServerWriteTransaction<'_> {
             pre_cand.as_slice(),
             cand.as_slice(),
             &conflict_uuids,
+            &uuid_conflicts,
         )
         .map_err(|e| {
             error!("Operation failed (post_repl_incremental plugin), {:?}", e);

@@ -276,14 +276,27 @@ If you run more than one server, check this once **all** of them run a later ver
    done
    ```
 
-   Then look at the other built-in groups that you ever changed. Your own groups were not affected.
+   Then do the same for every other group that `idm_high_privilege` lists, such as `idm_service_desk`,
+   `idm_account_policy_admins`, `idm_recycle_bin_admins`, `idm_schema_admins` and `idm_people_on_boarding`, and for the
+   other built-in groups that you ever changed. Your own groups were not affected.
 2. Think of people who left or changed roles around a restart or an upgrade. The change itself succeeded, and no message
    says that it was undone. If you keep the logs or the audit log, look for changes to these groups shortly before a
    server started.
 3. Remove who should not be there, and add who is missing. If a person should have had no access at all, also look at
    what the account did since.
-4. Check what else you changed on built-in entries at such a time: a group that you deleted or revived, its entry
-   manager, and the password badlist. A group that you made a POSIX group can be in the recycle bin, as a conflict.
+4. If you changed the password badlist at such a time, check it too.
+5. If you ran 1.13.0-rc.2 or rc.3 and allowed [temporary access](../accounts/time_bounded_membership.md) to a built-in
+   group at such a time, check that the group still exists. With a limit (`enable-temporary --max`), it can be in the
+   recycle bin on all servers, as a conflict. Its members then lack the access that it gave. `recycle-bin revive`
+   refuses it with a schema error for `max_grant_duration`. There are two ways back:
+   - **Restore a backup from before the change.** This loses every later change. If the restored server pulls from one
+     that is not restored, the damage comes back, so stop all servers first. Restore on one, and set its
+     `[replication."repl://..."]` sections to `allow-pull` with `consumer_cert`, so that it doesn't pull. Then start the
+     others one at a time and refresh each from it, with step 3 of [Fix](#fix). Once all have the group, put the
+     configuration back.
+   - **Wait** until the group
+     [can be created again](../developers/designs/missing_builtin_entries.md#get-the-entry-back), after about two weeks,
+     and then add your own members again.
 
 ## Verify recovery
 

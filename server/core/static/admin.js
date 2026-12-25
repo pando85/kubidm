@@ -1,6 +1,6 @@
 /* global bootstrap */
-/* Kubidm: the dialogs for deleting a person or group, for adding a person to a group, and for removing
-   a member. The last one serves all rows. */
+/* Kubidm: the dialogs for deleting a person, group or OAuth2 client, for adding a person to a group, and
+   for removing a member. The last one serves all rows. */
 
 const place = (modal) => modal.querySelector(".k-refusal");
 
@@ -50,9 +50,13 @@ document.addEventListener("htmx:afterSwap", (event) => {
     }
 });
 
-// A reset link is a secret. The browser may keep the page for its Back button.
+// These are secrets. The browser may keep the page for its Back button.
+const secrets = { "reset-link": "reset-card", "client-secret": "secret-card" };
+
 window.addEventListener("pagehide", () => {
-    if (document.getElementById("reset-link")) {
-        document.getElementById("reset-card").replaceChildren();
+    for (const [secret, card] of Object.entries(secrets)) {
+        if (document.getElementById(secret)) {
+            document.getElementById(card).replaceChildren();
+        }
     }
 });

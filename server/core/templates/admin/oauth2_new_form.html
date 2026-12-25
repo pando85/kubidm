@@ -1,0 +1,32 @@
+/* The problem is for one field, which gets the focus. */
+<form hx-post="/ui/api/admin/oauth2/create" hx-swap="outerHTML" hx-sync="this:drop">
+	(% for field in draft.first_fields() %)(% include "admin/oauth2_new_field.html" %)(% endfor %)
+	<fieldset class="k-field">
+		<legend class="form-label">Type</legend>
+		<div class="form-check">
+			<input class="form-check-input" type="radio" name="type" id="type-confidential" value="confidential" aria-describedby="type-confidential-help"(% if !draft.is_public() %) checked(% endif %)>
+			<label class="form-check-label" for="type-confidential">Confidential</label>
+			<p class="k-help mt-0" id="type-confidential-help">The app runs on a server and can keep a secret.</p>
+		</div>
+		<div class="form-check mt-2">
+			<input class="form-check-input" type="radio" name="type" id="type-public" value="public" aria-describedby="type-public-help"(% if draft.is_public() %) checked(% endif %)>
+			<label class="form-check-label" for="type-public">Public</label>
+			<p class="k-help mt-0" id="type-public-help">The app runs in the browser or on the devices of people. It gets no secret.</p>
+		</div>
+		<p class="k-help">The type can't be changed later.</p>
+	</fieldset>
+	(% for field in draft.landing_field() %)(% include "admin/oauth2_new_field.html" %)(% endfor %)
+	(% let redirects_error = draft.redirects_error() %)
+	<div class="k-field">
+		<label class="form-label" for="redirects">Redirect addresses (optional)</label>
+		<textarea class="form-control(% if redirects_error.is_some() %) is-invalid(% endif %)" id="redirects" name="redirects" rows="3"
+			autocomplete="off" autocapitalize="none" spellcheck="false"
+			aria-describedby="(% if redirects_error.is_some() %)redirects-err (% endif %)redirects-help"(% if redirects_error.is_some() %) aria-invalid="true" autofocus(% endif %)>
+(( draft.form.redirects ))</textarea>
+		(% if let Some(error) = redirects_error %)<p class="k-err" id="redirects-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
+		<p class="k-help" id="redirects-help">Where the app takes people back to after they sign in, one on each line. They have to be exactly as in the app. Its documentation may call them callback URLs.</p>
+	</div>
+	(% for field in draft.group_fields() %)(% include "admin/oauth2_new_field.html" %)(% endfor %)
+	<div id="form-refusal" class="k-refusal" role="alert"></div>
+	<div class="k-actions mt-4"><button type="submit" class="btn btn-primary">Add OAuth2 client</button><a class="btn btn-secondary" href="/ui/admin/oauth2">Cancel</a></div>
+</form>

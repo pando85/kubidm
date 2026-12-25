@@ -1519,11 +1519,14 @@ impl Entry<EntrySealed, EntryCommitted> {
     /// stored entry that a migration wrote its definition over. Only for migrations: they
     /// assert what is there already, which is not a change. As a change it would win over one
     /// that another replica made in the meantime, and that this one has not received yet.
-    pub(crate) fn keep_change_ids_of_unchanged(&mut self, pre: &Self) {
+    ///
+    /// The attributes in `also` keep their change id even if the value changed. That is only
+    /// safe if every replica makes the same change itself, as it does not replicate.
+    pub(crate) fn keep_change_ids_of_unchanged(&mut self, pre: &Self, also: &[Attribute]) {
         let attrs = &self.attrs;
         self.valid.ecstate.retain(|attr, cid| {
             let value = attrs.get(attr);
-            if value != pre.attrs.get(attr) {
+            if value != pre.attrs.get(attr) && !also.contains(attr) {
                 return true;
             }
             match pre.valid.ecstate.get_attr_cid(attr) {

@@ -49,12 +49,12 @@ When the variable is not set, the guide is on. A value that is not listed here t
 
 Whether the crab may move. Values are not case sensitive.
 
-| Value                          | Meaning                                                                                            |
-| ------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `auto` (the default, or empty) | With `KUBIDM_GUIDED_UI=full`, the crab moves about on the page and says the messages in a bubble.  |
-| `full`                         | For development: loads the player for another animation, which does not exist yet. Still pictures. |
-| `reduced`                      | Nothing moves. The messages stand in the page, with still pictures.                                |
-| `static`                       | The same as `reduced`.                                                                             |
+| Value                          | Meaning                                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `auto` (the default, or empty) | With `KUBIDM_GUIDED_UI=full`, the crab moves about on the page and says the messages in a bubble. |
+| `full`                         | The same as `auto`.                                                                               |
+| `reduced`                      | Nothing moves. The messages stand in the page, with still pictures.                               |
+| `static`                       | The same as `reduced`.                                                                            |
 
 When the variable is unset, or set to a value not listed here, it is `auto`. A device that asks for reduced motion
 (`prefers-reduced-motion`) never gets the animation: there the crab and its bubble only fade in and out. Nothing in the
