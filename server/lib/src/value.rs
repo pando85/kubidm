@@ -262,6 +262,14 @@ impl TryFrom<&str> for IndexType {
     }
 }
 
+impl FromStr for IndexType {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
+    }
+}
+
 impl IndexType {
     pub fn as_idx_str(&self) -> &str {
         match self {
@@ -431,6 +439,14 @@ impl TryFrom<&str> for SyntaxType {
 
             _ => Err(()),
         }
+    }
+}
+
+impl FromStr for SyntaxType {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
     }
 }
 
@@ -620,6 +636,14 @@ impl TryFrom<&str> for CredentialType {
             "invalid" => Ok(CredentialType::Invalid),
             _ => Err(()),
         }
+    }
+}
+
+impl FromStr for CredentialType {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::try_from(s)
     }
 }
 

@@ -2030,11 +2030,11 @@ impl<'a> BackendWriteTransaction<'a> {
 
             // Write the changes out to the backend
             if let Some(rem) = n2u_rem {
-                self.idlayer.write_name2uuid_rem(rem)?
+                self.idlayer.write_name2uuid_rem(uuid, rem)?
             }
 
             if let Some(rem) = eid2u_rem {
-                self.idlayer.write_externalid2uuid_rem(rem)?
+                self.idlayer.write_externalid2uuid_rem(uuid, rem)?
             }
 
             match u2s_act {
@@ -2076,14 +2076,14 @@ impl<'a> BackendWriteTransaction<'a> {
             self.idlayer.write_name2uuid_add(e_uuid, add)?
         }
         if let Some(rem) = n2u_rem {
-            self.idlayer.write_name2uuid_rem(rem)?
+            self.idlayer.write_name2uuid_rem(e_uuid, rem)?
         }
 
         if let Some(add) = eid2u_add {
             self.idlayer.write_externalid2uuid_add(e_uuid, add)?
         }
         if let Some(rem) = eid2u_rem {
-            self.idlayer.write_externalid2uuid_rem(rem)?
+            self.idlayer.write_externalid2uuid_rem(e_uuid, rem)?
         }
 
         match u2s_act {
@@ -4381,6 +4381,69 @@ mod tests {
                 be.uuid2rdn(claire_uuid),
                 Ok(Some("name=claire".to_string()))
             );
+        })
+    }
+
+    /// Kubidm: a name or external id that moves from one entry to another in one write belongs to
+    /// the new entry, whichever of the two is indexed first.
+    #[test]
+    fn test_be_index_modify_value_moves_between_entries() {
+        run_test!(|be: &mut BackendWriteTransaction| {
+            assert!(be.reindex(false).is_ok());
+            let uuid_a = uuid!("db237e8a-0079-4b8c-8a56-593b22aa44d1");
+            let uuid_b = uuid!("04091a7a-6ce4-42d2-abf5-c2ce244ac9e8");
+
+            let entry = |uuid: Uuid, name: &str, ext_id: &str| {
+                let mut e: Entry<EntryInit, EntryNew> = Entry::new();
+                e.add_ava(Attribute::Uuid, Value::Uuid(uuid));
+                e.add_ava(Attribute::Name, Value::new_iname(name));
+                e.add_ava(Attribute::SyncExternalId, Value::new_iutf8(ext_id));
+                e.into_sealed_new()
+            };
+            let set = |pre: &EntrySealedCommitted, name: &str, ext_id: &str| {
+                let mut e = pre.clone().into_invalid();
+                e.purge_ava(Attribute::Name);
+                e.purge_ava(Attribute::SyncExternalId);
+                e.add_ava(Attribute::Name, Value::new_iname(name));
+                e.add_ava(Attribute::SyncExternalId, Value::new_iutf8(ext_id));
+                e.into_sealed_committed()
+            };
+
+            let mut pre: Vec<_> = be
+                .create(
+                    &CID_ZERO,
+                    vec![
+                        entry(uuid_a, "name_1", "uid=1"),
+                        entry(uuid_b, "name_2", "uid=2"),
+                    ],
+                )
+                .unwrap()
+                .into_iter()
+                .map(Arc::new)
+                .collect();
+
+            // What a and b are called after each write. Values move in both directions.
+            for (a, b) in [("3", "1"), ("1", "4"), ("4", "1")] {
+                let post: Vec<_> = pre
+                    .iter()
+                    .zip([a, b])
+                    .map(|(e, n)| set(e, &format!("name_{n}"), &format!("uid={n}")))
+                    .collect();
+                be.modify(&CID_ZERO, &pre, &post).unwrap();
+
+                for n in ["1", "2", "3", "4"] {
+                    let owner = if n == a {
+                        Some(uuid_a)
+                    } else if n == b {
+                        Some(uuid_b)
+                    } else {
+                        None
+                    };
+                    assert_eq!(be.name2uuid(&format!("name_{n}")), Ok(owner), "{n}");
+                    assert_eq!(be.externalid2uuid(&format!("uid={n}")), Ok(owner), "{n}");
+                }
+                pre = post.into_iter().map(Arc::new).collect();
+            }
         })
     }
 

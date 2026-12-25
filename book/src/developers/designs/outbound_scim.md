@@ -207,8 +207,19 @@ the time memberships are patched, whatever the nesting.
 - **Audit.** Each pass that changes a target, or fails, emits a `scim.provisioning_completed` audit event: the target
   entry, the outcome, the error as `reason`, and in `details.extra` the operations applied (`applied`, and
   `applied.<operation>` by kind), those `pending` and whether it was a `full_reconcile`. Passes with nothing to do and
-  dry runs emit nothing. Each operation is also logged with `tracing` (target, operation, resource UUID). Tokens and
-  request bodies are never logged.
+  dry runs emit nothing. Each operation is also logged with `tracing` (target, operation, resource UUID). Kubidm does
+  not log request bodies or the token it sends; for a token that a target repeats, see Errors.
+- **Errors.** The error of a run is stored, logged and audited, so the only text of a response it carries is the SCIM
+  error `detail`, cut to 256 characters on one line. The `detail` of a `401` is always dropped: a target would repeat a
+  refused credential there. Any other `detail` that holds the bearer token, or 8 characters of it in a row (ignoring
+  case and backslashes), is withheld as a whole. Transport errors leave out the URL, and an unreadable response is
+  reported by line and column only. This has limits:
+  - A target that repeats the token in another form in an error other than `401`, such as base64, reversed or split by
+    separators, is not recognized.
+  - Someone who can choose text the target repeats (a user name), reads the errors and already knows 7 characters of the
+    token in a row can guess the rest, one character per failed run, from what is withheld. A target administrator gains
+    nothing by it.
+  - A token made of ordinary words can have a harmless `detail` withheld. The HTTP status is always kept.
 - **Transport.** Plain `http` URLs are refused except for loopback hosts, as for OAuth2 client requests; redirects are
   not followed; no proxy is used for loopback; connections time out after 10 s and requests after 30 s. Lists are read
   100 resources a page, and a response larger than 64 MiB is refused.
