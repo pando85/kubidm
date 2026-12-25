@@ -1,6 +1,6 @@
 (% extends "base_htmx_with_nav.html" %)
 
-(% block title %)(% if results.is_groups() %)Groups(% else %)People(% endif %)(% endblock %)
+(% block title %)(% if results.is_groups() %)Groups(% else if results.is_clients() %)OAuth2(% else %)People(% endif %)(% endblock %)
 
 (% block main %)
 <main id="main" class="k-stack" hx-history="false">
@@ -14,13 +14,13 @@
 			hx-trigger="input changed delay:300ms from:#directory-search, submit" hx-sync="this:replace"
 			hx-replace-url="true">
 			(% include "kit/icons/search.html" %)
-			<label class="visually-hidden" for="directory-search">(% if results.is_groups() %)Find a group(% else %)Find a person(% endif %)</label>
+			<label class="visually-hidden" for="directory-search">(% if results.is_groups() %)Find a group(% else if results.is_clients() %)Find an OAuth2 client(% else %)Find a person(% endif %)</label>
 			<input class="form-control form-control-sm" id="directory-search" type="search" name="q"
-				placeholder="(% if results.is_groups() %)Name or description(% else %)Name, username or email(% endif %)"
+				placeholder="(% if results.is_groups() %)Name or description(% else if results.is_clients() %)Name or client ID(% else %)Name, username or email(% endif %)"
 				autocomplete="off" value="(( results.query ))">
 			<span class="k-searching" aria-hidden="true">Searching…</span>
 		</form>
-		(% if may_create %)
+		(% if may_create && !results.is_clients() %)
 		<div class="k-end"><a class="btn btn-primary btn-sm" href="(% if results.is_groups() %)/ui/admin/group/new(% else %)/ui/admin/person/new(% endif %)">(% include "kit/icons/plus.html" %)(% if results.is_groups() %)Add group(% else %)Add person(% endif %)</a></div>
 		(% endif %)
 	</div>
@@ -28,5 +28,11 @@
 	<div id="directory-results" class="k-card">
 		(% include "admin/directory_results.html" %)
 	</div>
+	(% if may_create && results.is_clients() %)
+	<div class="k-note">
+		(% include "kit/icons/terminal.html" %)
+		<div class="k-min0"><p>Add and change OAuth2 clients with the command line tool: <span class="k-mono">kubidm system oauth2</span></p></div>
+	</div>
+	(% endif %)
 </main>
 (% endblock %)

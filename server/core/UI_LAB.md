@@ -321,11 +321,12 @@ lasting, and don't show the rule.
 A list of more than 20 groups is folded with `<details>`. `tests/ui/access.e2e.mjs` takes pictures of a short page, of a
 long one and of the open list: `my-access…` in the CI artifact `web-ui-pictures-…`.
 
-## People and groups
+## People, groups and OAuth2 clients
 
-The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, and `membership.rs` and `shared.rs` for what both
-use. They read through `src/actors/directory.rs` and `server/lib/src/server/directory.rs`, and write through the same
-handlers as the SCIM and `/v1` APIs. `persons.rs` only keeps what the profile page uses of upstream's file.
+The pages are in `src/https/views/admin/`: `people.rs`, `group.rs`, `oauth2.rs`, `membership.rs` for what the first two
+share, and `shared.rs` for what all use. They read through `src/actors/directory.rs` and
+`server/lib/src/server/directory.rs`, and write through the same handlers as the SCIM and `/v1` APIs. `persons.rs` only
+keeps what the profile page uses of upstream's file.
 
 - **Access.** The library reads with the rights of the reader, counts included, and says what they may change. In a
   session that can only read, these are the rights after unlocking, so that the page can offer `admin/locked.html`. The
@@ -348,6 +349,12 @@ handlers as the SCIM and `/v1` APIs. `persons.rs` only keeps what the profile pa
 - **Reset link.** It is only in the answer to the button, as text in `#reset-card`: never in an address, a log, the
   history of htmx or the storage of the browser. `admin.js` removes it when the reader leaves the page, and all admin
   pages have `Cache-Control: no-store`. The view has no `Debug`, so that nobody logs it by accident.
+- **OAuth2 clients.** `server/lib/src/server/directory/oauth2.rs` reads what only a client has. `None` means that the
+  reader can't read it, and the page leaves it out. The settings show the value in effect, so their defaults have to be
+  those of `reload` in `idm/oauth2.rs`: compare them after an upstream sync. Addresses are text and never links, because
+  they can have any scheme.
+- **Client secret.** Handled like the reset link, in `#secret-card`. `OAuth2ClientDetail` never has it, only whether the
+  reader may ask for it. The handler wants an unlocked session, although the API gives it to one that can only read.
 - The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
   `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 

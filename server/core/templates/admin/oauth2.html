@@ -1,35 +1,176 @@
 (% extends "base_htmx_with_nav.html" %)
 
-(% block title %)OAuth2(% endblock %)
+(% block title %)(( page.name() ))(% endblock %)
+
+(% block head %)
+<script
+	src="/pkg/admin.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+<script
+	src="/pkg/account.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% endblock %)
 
 (% block main %)
-<main id="main" class="k-stack">
-	<div class="k-note">
-		(% include "kit/icons/terminal.html" %)
-		<div class="k-min0"><p>Add, change and delete OAuth2 clients with the command line tool: <span class="k-mono">kubidm system oauth2</span></p></div>
+(% let record = &page.record %)
+(% let client = &page.client %)
+(% let name = page.name() %)
+<main id="main" class="k-stack" hx-history="false">
+	<div class="k-bar">
+		<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/oauth2">OAuth2</a></li><li class="breadcrumb-item active" aria-current="page">(( name ))</li></ol></nav>
+		(% include "admin/neighbours.html" %)
 	</div>
-	<div class="k-card">
-		(% if resources.is_empty() %)
-		<div class="k-empty">
-			(% include "kit/icons/app.html" %)
-			<h2>There are no OAuth2 clients that you can see</h2>
-			<p>Either there are none, or your account has no right to read them.</p>
+	(% if let Some(words) = page.locked_words() %)
+	<div class="k-note">
+		(% include "kit/icons/lock.html" %)
+		<div class="k-min0"><p>(( words ))</p></div>
+		/* See admin/locked.html for the referrer policy. */
+		<a class="btn btn-secondary btn-sm" href="/ui/unlock" referrerpolicy="same-origin">Unlock</a>
+	</div>
+	(% endif %)
+	<div class="(% if page.has_aside() %)k-with-aside(% else %)k-stack(% endif %)">
+		<div class="k-stack">
+			<section>
+				<div class="k-head"><div><h2>Details</h2></div></div>
+				<div class="k-card"><dl class="k-facts is-2up">
+					<div><dt>Name</dt><dd>(( name ))</dd></div>
+					(% if let Some((words, note)) = page.type_words() %)<div><dt>Type</dt><dd>(( words ))<small>(( note ))</small></dd></div>(% endif %)
+					(% if let Some(description) = &record.row.description %)<div><dt>Description</dt><dd>(( description ))</dd></div>(% endif %)
+					/* Addresses are text and not links: they can have any scheme. */
+					(% if let Some(landing) = &client.landing %)<div><dt>Website</dt><dd>(( landing ))</dd></div>(% endif %)
+					(% if let Some(redirects) = &client.redirects %)
+					<div><dt>Other redirect addresses</dt><dd>
+						(%- for address in redirects -%)<div>(( address ))</div>(%- else -%)<span class="k-muted">None</span>(%- endfor -%)
+					</dd></div>
+					(% endif %)
+					(% include "admin/managed_by.html" %)
+					<div><dt>UUID</dt><dd><span class="k-mono k-id">(( record.row.uuid ))</span></dd></div>
+				</dl></div>
+			</section>
+			<section>
+				<div class="k-head"><div><h2>Connect the app</h2><p>What the app needs to know about this server.</p></div></div>
+				<div class="k-card"><dl class="k-facts is-stacked">
+					<div><dt>Client ID</dt><dd><span class="k-mono" id="client-id">(( record.row.name ))</span> (% let copy_from = "client-id" %)(% let copy_what = "the client ID" %)(% include "kit/copy_button.html" %)</dd></div>
+					<div><dt>Discovery address</dt><dd><span class="k-mono" id="client-discovery">(( page.discovery ))</span> (% let copy_from = "client-discovery" %)(% let copy_what = "the discovery address" %)(% include "kit/copy_button.html" %)<small>Apps that support OpenID Connect find everything else there.</small></dd></div>
+				</dl></div>
+			</section>
+			<section>
+				<div class="k-head"><div><h2>Who can use it</h2>(% if page.has_groups() %)<p>Members of these groups, and what the app can ask for about them.</p>(% endif %)</div></div>
+				<div class="k-card">
+					(% match &client.scopes %)
+					(% when None %)
+					<div class="k-empty">
+						(% include "kit/icons/lock.html" %)
+						<h3>You can't see who can use it</h3>
+						<p>Your account has no right to read the groups of this client.</p>
+					</div>
+					(% when Some with (groups) %)
+					(% if groups.is_empty() %)
+					<div class="k-empty">
+						(% include "kit/icons/group.html" %)
+						<h3>Nobody can use it yet</h3>
+						<p>People can sign in once a group of theirs has scopes for this client.</p>
+						(% if page.may_change() %)<pre class="k-command text-start" tabindex="0"><code>kubidm system oauth2 update-scope-map (( record.row.name )) &lt;group&gt; openid profile email</code></pre>(% endif %)
+					</div>
+					(% else %)
+					<table class="table k-table-stack">
+						<caption class="visually-hidden">Groups that can use this client</caption>
+						<thead><tr><th scope="col">Group</th><th scope="col">Scopes</th></tr></thead>
+						<tbody id="client-scopes">(% for row in groups %)(% let group = &row.group %)<tr><td>(% include "admin/oauth2_group.html" %)</td><td>(( self::joined(&row.scopes) ))</td></tr>(% endfor %)</tbody>
+					</table>
+					(% endif %)
+					(% endmatch %)
+				</div>
+			</section>
+			(% if let Some(groups) = page.extra_scopes() %)
+			<section>
+				<div class="k-head"><div><h2>Extra scopes</h2><p>The app gets these for members of these groups, also without asking. They don't let anyone in who isn't in a group above.</p></div></div>
+				<div class="k-card">
+					<table class="table k-table-stack">
+						<caption class="visually-hidden">Extra scopes by group</caption>
+						<thead><tr><th scope="col">Group</th><th scope="col">Scopes</th></tr></thead>
+						<tbody id="client-extra-scopes">(% for row in groups %)(% let group = &row.group %)<tr><td>(% include "admin/oauth2_group.html" %)</td><td>(( self::joined(&row.scopes) ))</td></tr>(% endfor %)</tbody>
+					</table>
+				</div>
+			</section>
+			(% endif %)
+			(% if let Some(claims) = page.claims() %)
+			<section>
+				<div class="k-head"><div><h2>Custom claims</h2><p>What else the app learns about members of these groups.</p></div></div>
+				<div class="k-card">
+					<table class="table k-table-stack">
+						<caption class="visually-hidden">Custom claims by group</caption>
+						<thead><tr><th scope="col">Group</th><th scope="col">Claim</th></tr></thead>
+						<tbody id="client-claims">(% for row in claims %)(% let group = &row.group %)<tr><td>(% include "admin/oauth2_group.html" %)</td><td><span class="k-mono">(( row.claim ))</span>: (( self::joined(&row.values) ))</td></tr>(% endfor %)</tbody>
+					</table>
+				</div>
+			</section>
+			(% endif %)
+			(% let settings = page.settings() %)
+			(% if !settings.is_empty() %)
+			<section>
+				<div class="k-head"><div><h2>Sign-in settings</h2></div></div>
+				<div class="k-card"><dl class="k-facts is-2up" id="client-settings">
+					(% for setting in settings %)
+					<div><dt>(( setting.name ))</dt><dd>(( setting.value ))
+						(%- if let Some(warning) = setting.warning -%)<small class="k-warn">(% include "kit/icons/alert.html" %)<span>(( warning ))</span></small>(%- endif -%)
+					</dd></div>
+					(% endfor %)
+				</dl></div>
+			</section>
+			(% endif %)
+			(% if client.is_partial %)
+			<div class="k-note">
+				(% include "kit/icons/lock.html" %)
+				<div class="k-min0"><p>Your account can't see everything about this client. More can be set than this page shows.</p></div>
+			</div>
+			(% endif %)
+			(% if page.may_change() %)
+			<div class="k-note">
+				(% include "kit/icons/terminal.html" %)
+				<div class="k-min0"><p>Change this client, its groups or its secret with the command line tool: <span class="k-mono">kubidm system oauth2</span></p></div>
+			</div>
+			(% endif %)
 		</div>
-		(% else %)
-		<table class="table">
-			<caption class="visually-hidden">OAuth2 clients</caption>
-			<thead><tr><th scope="col">Name</th><th scope="col" class="k-col-wide">Client ID</th><th scope="col" class="k-col-wide">UUID</th></tr></thead>
-			<tbody id="oauth2">
-				(% for (client, _) in resources %)
-				<tr>
-					<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/app.html" %)</span><div class="k-min0"><span>(( client.display_name ))</span><small class="d-sm-none">(( client.name ))</small></div></div></td>
-					<td class="k-col-wide">(( client.name ))</td>
-					<td class="k-col-wide"><span class="k-mono k-id">(( client.uuid ))</span></td>
-				</tr>
-				(% endfor %)
-			</tbody>
-		</table>
+		(% if page.has_aside() %)
+		<aside class="k-stack" aria-label="Actions">
+			(% if page.can_show_secret() %)
+			<section class="k-card k-pad" id="secret-card">
+				<h2>Client secret</h2>
+				<p class="k-small k-muted mt-1">The app proves with it that it is (( name )). Show it only when you set up the app.</p>
+				<form hx-post="/ui/api/admin/oauth2/(( record.row.uuid ))/secret" hx-target="#secret-card" hx-sync="this:drop">
+					<button type="submit" class="btn btn-secondary btn-sm">Show secret</button>
+				</form>
+				<div id="secret-refusal" class="k-refusal" role="alert"></div>
+			</section>
+			(% endif %)
+			(% if page.can_delete() %)
+			<section class="k-card k-pad">
+				<h2>Delete this client</h2>
+				<p class="k-small k-muted mt-1">After that, nobody can sign in to (( name )) with this server. An administrator can restore it from the recycle bin.</p>
+				<button type="button" class="btn btn-secondary text-danger btn-sm" data-bs-toggle="modal" data-bs-target="#deleteModal">Delete client</button>
+			</section>
+			(% endif %)
+		</aside>
 		(% endif %)
 	</div>
+	(% if page.can_delete() %)
+	<div class="modal fade" id="deleteModal" tabindex="-1" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-text delete-policies" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/oauth2/(( record.row.uuid ))/remove" hx-target="#delete-refusal" hx-sync="this:drop">
+				<div class="modal-header"><h2 id="delete-title">Delete (( name ))?</h2></div>
+				<div class="modal-body">
+					<p class="mb-0" id="delete-text">After that, nobody can sign in to it with this server. People and groups stay. An administrator can restore the client from the recycle bin for 7 days.</p>
+					<p class="mt-2 mb-0" id="delete-policies">A restored client is not in its sign-in policies any more: they have to be set again.</p>
+					<div id="delete-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Keep</button>
+					<button type="submit" class="btn btn-danger">Delete client</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% endif %)
 </main>
 (% endblock %)

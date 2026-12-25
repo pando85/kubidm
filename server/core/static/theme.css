@@ -537,6 +537,7 @@ html:has(.k-savebar) {
   --bs-breadcrumb-item-active-color: var(--k-text);
   margin: 0;
   font-size: var(--k-t2);
+  overflow-wrap: anywhere;
 }
 .modal-content {
   background: var(--k-surface);
