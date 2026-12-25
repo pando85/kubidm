@@ -47,22 +47,53 @@ applies, so restricting a built-in profile can take rights away but never add th
 built-in profiles can grant the same right: restrict all of them. For example, both `idm_acp_group_read` and
 `idm_acp_group_entry_managed_by_modify` let access control admins read the names of groups.
 
-For example, to require a re-authenticated session to read groups through the raw API, with a privileged session of an
-access control admin:
+### Manage the Conditions with the CLI
+
+The commands call an access control profile an access rule. `list` and `show` need no re-authentication. A change needs
+a privileged session.
 
 ```bash
-curl -X POST https://idm.example.com/v1/raw/modify \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  --data '{
-    "filter": {"or": [
-      {"eq": ["name", "idm_acp_group_read"]},
-      {"eq": ["name", "idm_acp_group_entry_managed_by_modify"]}
-    ]},
-    "modlist": {"mods": [{"present": ["acp_require_reauth", "true"]}]}
-  }'
+kubidm system access-rule list --with-conditions
+kubidm system access-rule show idm_acp_group_read
 ```
 
-To lift it again, use the modification `{"purged": "acp_require_reauth"}`.
+`show` says who a rule applies to, which entries it is for, what it allows and on which conditions.
+
+| option of `set-conditions` and name for `clear-conditions` | attribute                    |
+| ---------------------------------------------------------- | ---------------------------- |
+| `--require-reauth`, `require-reauth`                       | `acp_require_reauth`         |
+| `--reauth-max-age`, `reauth-max-age`                       | `acp_reauth_max_age`         |
+| `--from`, `from`                                           | `acp_time_restriction_start` |
+| `--until`, `until`                                         | `acp_time_restriction_end`   |
+
+For example, to require a re-authenticated session to read groups, change both profiles that allow it:
+
+```bash
+kubidm system access-rule set-conditions idm_acp_group_read --require-reauth
+kubidm system access-rule set-conditions idm_acp_group_entry_managed_by_modify --require-reauth
+```
+
+To lift it again:
+
+```bash
+kubidm system access-rule clear-conditions idm_acp_group_read require-reauth
+kubidm system access-rule clear-conditions idm_acp_group_entry_managed_by_modify require-reauth
+```
+
+`clear-conditions <rule> all` removes all conditions of a rule.
+
+Both commands first show the rule, each condition that is added, removed or kept, and whether the rule then gives more
+or less access. Then they ask for confirmation. `--dry-run` only shows this, and `--yes` doesn't ask, for scripts.
+
+- Conditions that you don't name stay as they are. If somebody else changed the conditions of the rule in the meantime,
+  nothing is changed.
+- Times are in RFC 3339 with an offset, such as `2030-01-31T18:00:00+01:00`. A time without an offset is refused.
+- A maximum age of 0, an end that is not in the future and an end that is not after the start are refused: the rule
+  would never apply. So is every condition on `idm_acp_acp_manage`.
+- The commands only show rules whose conditions you may read. For [delegations](delegation.md), use `kubidm delegation`.
+
+The Rust client has the same checks in `idm_access_rule_set_conditions`. The raw API (`/v1/raw/modify`) does not have
+them.
 
 `acp_scope_filter` is reserved and has no effect: no profile can hold it. Use `acp_targetscope` to narrow the targets of
 a profile.

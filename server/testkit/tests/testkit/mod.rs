@@ -1,4 +1,5 @@
 mod access_review_test;
+mod access_rule_test;
 mod apidocs;
 mod approval_test;
 mod audit_events_test;

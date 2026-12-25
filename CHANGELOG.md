@@ -84,6 +84,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Web interface: "My access", under "My account", shows people which groups they are in, which of these memberships end
   and when, which come through another group, and which of their access requests wait. It shows nothing about others.
   See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
+- CLI and Rust client: `kubidm system access-rule` shows access rules (access control profiles) in words, and sets and
+  removes their conditions: re-authentication, its maximum age, and a start and an end. Until now this needed the raw
+  API. A change is shown first, with the conditions that stay and whether the rule then gives more or less access. See
+  [Manage the conditions with the CLI](https://pando85.github.io/kubidm/master/access_control/intro.html#manage-the-conditions-with-the-cli)
 
 ### Fixed
 

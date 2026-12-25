@@ -1857,8 +1857,93 @@ pub enum FederationOpt {
     Delete(Named),
 }
 
+/// A condition of an access rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum AccessRuleCondition {
+    /// Re-authentication is needed.
+    RequireReauth,
+    /// The maximum age of the last authentication.
+    ReauthMaxAge,
+    /// The time from which on the rule applies.
+    From,
+    /// The time until which the rule applies.
+    Until,
+    /// All conditions.
+    All,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct AccessRuleChangeOpt {
+    /// Only show what the change does
+    #[clap(short = 'n', long)]
+    pub dry_run: bool,
+    /// Don't ask for confirmation
+    #[clap(short = 'y', long, conflicts_with = "dry_run")]
+    pub yes: bool,
+}
+
+#[derive(Debug, Args, Clone)]
+#[clap(group(clap::ArgGroup::new("condition").required(true).multiple(true).args(["require_reauth", "reauth_max_age", "from", "until"])))]
+pub struct AccessRuleSetConditionsOpt {
+    /// The name or uuid of the access rule
+    pub name: String,
+    /// Only apply to privileged sessions: a person has to re-authenticate first
+    #[clap(long)]
+    pub require_reauth: bool,
+    /// Only apply to privileged sessions in which a person authenticated at most this many
+    /// seconds ago. API tokens never match.
+    #[clap(long, value_name = "SECONDS", value_parser = clap::value_parser!(u32).range(1..))]
+    pub reauth_max_age: Option<u32>,
+    /// Only apply from this time on: "now" or RFC 3339, such as 2030-01-31T08:00:00+01:00
+    #[clap(long, value_name = "TIME", value_parser = parse_rfc3339)]
+    pub from: Option<OffsetDateTime>,
+    /// Only apply before this time, in RFC 3339, such as 2030-01-31T18:00:00+01:00
+    #[clap(long, value_name = "TIME", value_parser = parse_rfc3339)]
+    pub until: Option<OffsetDateTime>,
+    #[clap(flatten)]
+    pub change: AccessRuleChangeOpt,
+}
+
+// Kubidm: access rules (access control profiles) and their conditions.
+#[derive(Debug, Subcommand, Clone)]
+pub enum AccessRuleOpt {
+    #[clap(name = "list")]
+    /// List the access rules and their conditions
+    List {
+        /// Only list the rules that have conditions
+        #[clap(long)]
+        with_conditions: bool,
+    },
+    #[clap(name = "show")]
+    /// Show who an access rule applies to, what it allows, and on which conditions
+    Show {
+        /// The name or uuid of the access rule
+        name: String,
+    },
+    #[clap(name = "set-conditions")]
+    /// Add or replace conditions of an access rule, which then only applies when all of them
+    /// are met. Conditions that you don't name stay as they are.
+    SetConditions(AccessRuleSetConditionsOpt),
+    #[clap(name = "clear-conditions")]
+    /// Remove conditions of an access rule. This can give people more access.
+    ClearConditions {
+        /// The name or uuid of the access rule
+        name: String,
+        #[clap(value_enum, required = true)]
+        conditions: Vec<AccessRuleCondition>,
+        #[clap(flatten)]
+        change: AccessRuleChangeOpt,
+    },
+}
+
 #[derive(Debug, Subcommand, Clone)]
 pub enum SystemOpt {
+    #[clap(name = "access-rule")]
+    /// Show access rules (access control profiles) and manage their conditions
+    AccessRule {
+        #[clap(subcommand)]
+        commands: AccessRuleOpt,
+    },
     #[clap(name = "pw-badlist")]
     /// Configure and manage the password badlist entry
     PwBadlist {

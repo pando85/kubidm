@@ -28,6 +28,7 @@ use uuid::Uuid;
 include!("../opt/kubidm.rs");
 
 mod access_review;
+mod access_rule;
 mod approval;
 mod common;
 mod delegation;
@@ -219,6 +220,7 @@ impl SelfOpt {
 impl SystemOpt {
     pub async fn exec(&self, opt: KubidmClientParser) {
         match self {
+            SystemOpt::AccessRule { commands } => commands.exec(opt).await,
             SystemOpt::Api { commands } => commands.exec(opt).await,
             SystemOpt::Application { commands } => commands.exec(opt).await,
             SystemOpt::Federation { commands } => commands.exec(opt).await,
