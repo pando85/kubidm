@@ -7,6 +7,70 @@ that item's row (status and PR link) in the same PR. Change only the rows you ow
 
 Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ won't do
 
+## Path to stable 1.13.0
+
+Stable 1.13.0 comes when everything on this page that is not deferred is done, including what needs the Kanidm 1.13.0
+release first. This section gives the order. The rows in the sections below have the detail and the status.
+
+**Upgrade tests:** until stable is out, only the migration from the latest Kanidm release to the latest Kubidm counts.
+That is Kanidm 1.12.4 today, and 1.13.0 as well once it is out. Upgrades between release candidates are not a goal.
+
+### Stages
+
+1. **v1.13.0-rc.4:** [#782](https://github.com/pando85/kubidm/pull/782), then the release
+   [#776](https://github.com/pando85/kubidm/pull/776).
+2. **Right after rc.4:**
+   - The administration for everyone who can manage something ([#778](https://github.com/pando85/kubidm/pull/778)), then
+     the page of an OAuth2 client.
+   - The restore of protecting groups ([#783](https://github.com/pando85/kubidm/pull/783)), then the row about two
+     groups with the same name or gid number, once its pull request adds it.
+   - Conditions of access rules in the command line tool ([#784](https://github.com/pando85/kubidm/pull/784)), and the
+     cleanup of the mascot code ([#785](https://github.com/pando85/kubidm/pull/785)).
+3. **In progress:** a migration test with two replicating Kanidm servers
+   ([#781](https://github.com/pando85/kubidm/pull/781)), group changes that are made during that migration, and group
+   memberships after replication.
+4. **The rest of the backlog**, in the order below, with more release candidates along the way.
+5. **Upstream releases 1.13.0**, which unblocks the last items, listed below.
+6. **Stable 1.13.0**, which publishes `1.13` and `latest`.
+
+### Order of the backlog
+
+The lists can go on at the same time. Within a list, the order counts.
+
+- **Migration from Kanidm**
+  1. Migrate a Kanidm 1.12.4 database with a build that has a stable version. Today that test uses a `-dev` build.
+  2. Test with richer Kanidm data: nested groups, own access rules, changed built-in groups, deleted entries.
+  3. Correct the [migration guide](book/src/migrating-from-kanidm.md) and the help links in the errors of the server.
+- **Replication**
+  1. Replication checks.
+  2. Status per peer, and a server that gets "unwilling to supply".
+  3. `kubidmd database verify` also checks indirect memberships.
+  4. The rebuild of all indexes on each pull that brings changes: measure it, then fix it.
+  5. The purge that can fail with `ReplInvalidRUVState`.
+- **Web interface** ([U2](#u2-end-user-essentials), [U3](#u3-admin-console-ga),
+  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): create an OAuth2 client, dynamic group rules, the
+  operations dashboard, delegations, SCIM targets, access rule conditions, sign-in policies, federation providers, and
+  last the "Sign in with" buttons.
+- **Server:** the [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2
+  client credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
+- **Packages and release:** Debian packages, a "stable" version of the book, and the login storm test on a quiet
+  machine.
+
+### Blocked by Kanidm 1.13.0
+
+The next quarterly upstream release is planned for 2027-02-01, and we expect it to be 1.13.0. A stable Kubidm runs the
+1.13 migration only once, and upstream can change that migration until its release, so stable 1.13.0 can't come first.
+
+| Item                                                                                                    | Can be prepared before                                    |
+| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Final upstream sync, with the UUID and storage guards                                                   | Regular syncs, and one when upstream cuts its branch      |
+| Migration tests from Kanidm 1.13.0, with one and with two servers                                       | The source version as a setting, a run against the branch |
+| Migration guide and [compatibility contract](book/src/kanidm-compatibility.md) for both source versions | The text                                                  |
+| Release pull request, with the compatibility matrix and the image swap on the stable version            | The first item under "Migration from Kanidm"              |
+
+The rows that are [still frozen](#phase-4-upstream-token-rework) wait for upstream's token rework, which has no version
+or date yet.
+
 ## Next up
 
 State of `master` on 2026-12-24, after v1.13.0-rc.3. The last upstream sync is from 2026-12-21
