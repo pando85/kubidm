@@ -62,12 +62,12 @@
 					</dd></div>
 					<div><dt>Over whom</dt><dd id="delegation-scope">
 						(%- if let Some(group) = &inner.scope -%)<div>(% include "admin/delegation_group.html" %)</div>(%- else -%)<span class="k-muted">A group that is gone</span>(%- endif -%)
-						(% if delegation.is_about_people() %)<small>The people in this group, also through other groups.</small>(% else %)<small>The groups in this group, also through other groups. It is not about the group itself.</small>(% endif %)
+						(% if delegation.is_about_people() %)<small>The people in this group, also through other groups.</small>(% else %)<small>The groups in this group, also through other groups. It is not about the people in it, or the group itself.</small>(% endif %)
 					</dd></div>
 					(% if let Some(words) = delegation.narrowed() %)
 					<div><dt>Only if</dt><dd id="delegation-narrowed">(% include "admin/rule_words.html" %)</dd></div>
 					(% endif %)
-					<div><dt>Never over</dt><dd>Administrators
+					<div><dt>Never over</dt><dd>Administrators of Kubidm
 						<small>That is everyone with high privilege, who has rights through any delegation, who manages an entry or decides on requests, or who is in a built-in group with special rights.</small>
 					</dd></div>
 					<div><dt>Until</dt><dd>Someone ends it
@@ -95,7 +95,7 @@
 				<div class="modal-header"><h2 id="end-title">End this delegation?</h2></div>
 				<div class="modal-body">
 					<div id="end-text">
-						<p>The people in (( delegation.who() )) can no longer (( delegation.short() ))(% if let Some(scope) = &inner.scope %) in (( scope.name ))(% endif %), unless something else gives them the right. If you have more than one server, the others follow as soon as they get the change.</p>
+						<p>The people in (( delegation.who() )) can no longer (( delegation.short() ))(% if let Some(scope) = &inner.scope %) in(% if delegation.is_narrowed() %) part of(% endif %) (( scope.name ))(% endif %), unless something else gives them the right. If you have more than one server, the others follow as soon as they get the change.</p>
 						(% if delegation.ends_links() %)<p>Links for new credentials that they already made stop working too.</p>(% endif %)
 						<p class="mb-0">It can't be restored, but you can add it again.</p>
 					</div>

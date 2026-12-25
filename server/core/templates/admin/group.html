@@ -77,7 +77,7 @@
 			(% if let Some(delegations) = &delegations %)
 			(% if !delegations.is_empty() %)
 			<section id="group-delegations">
-				<div class="k-head"><div><h2>Delegations</h2><p>Rights that its members have over another group, or that others have over its members.</p></div></div>
+				<div class="k-head"><div><h2>Delegations</h2><p>Rights that its members have over another group, or that others have in this group, also through a group that it is in. Nobody gets rights over administrators of Kubidm this way.</p></div></div>
 				<div class="k-card">(% include "admin/delegations_table.html" %)</div>
 			</section>
 			(% endif %)

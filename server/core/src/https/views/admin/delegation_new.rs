@@ -104,7 +104,7 @@ impl Draft {
         [TextField {
             id: "scope",
             label: "Over whom",
-            help: "The name of another group. The rights are about everyone in it, also through other groups. Whoever can add members to it decides about whom.",
+            help: "The name of another group. The rights are about the people in it, or with “See groups” about the groups in it, also through other groups. Whoever can add members to it decides about whom.",
             value: &self.form.scope,
             required: true,
             literal: true,

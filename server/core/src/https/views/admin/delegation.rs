@@ -79,8 +79,8 @@ pub(super) fn rights_of(template: DelegationTemplate) -> Rights {
         },
         DelegationTemplate::GroupAdmin => Rights {
             short: "see groups",
-            can: &["See the names, descriptions, email addresses, managers and members of the groups"],
-            not: "They can't change anything.",
+            can: &["See the names, descriptions, email addresses, managers and members of the groups that are in the group below"],
+            not: "They can't change anything, and this is not about the people in that group or the group itself.",
             warning: None,
         },
     }
@@ -172,6 +172,11 @@ impl Delegation {
         self.inner.narrowed.as_ref().and_then(Words::of_scope)
     }
 
+    /// It is not about everyone in the group, because of a filter.
+    pub(super) fn is_narrowed(&self) -> bool {
+        self.inner.narrowed.is_some()
+    }
+
     fn sentence(&self, band: Band) -> Band {
         let band = match self.inner.receivers.as_slice() {
             [] => band.strong("Nobody"),
@@ -182,6 +187,9 @@ impl Delegation {
         }
         let band = band.text(" can ").strong(self.short());
         match &self.inner.scope {
+            Some(scope) if self.is_narrowed() => {
+                band.text(" in part of ").group(scope.name.clone())
+            }
             Some(scope) => band.text(" in ").group(scope.name.clone()),
             None => band,
         }

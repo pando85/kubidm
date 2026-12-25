@@ -105,7 +105,7 @@ fn the_page_says_who_what_and_until_when() {
     assert!(page.contains("href=\"/ui/unlock\"") && !page.contains("/ui/api/admin/"));
 
     let page = html(delegation(DelegationTemplate::GroupAdmin), true);
-    assert!(page.contains("It is not about the group itself"));
+    assert!(page.contains("It is not about the people in it"));
     assert!(!page.contains("Links for new credentials"));
 }
 
@@ -176,6 +176,10 @@ fn the_filter_in_words() {
     };
     let page = html(narrowed(memberof.clone()), true);
     assert!(page.contains("Only if") && page.contains("nobody matches this part"));
+    // Not only there: the title and the dialog don't say more than it gives.
+    assert!(page.contains("</b> in part of <") && page.contains("in part of staff"));
+    let row = html(delegation(DelegationTemplate::UserAdmin), true);
+    assert!(!row.contains("part of"));
     let page = html(narrowed(Filter::AndNot(Box::new(memberof))), true);
     assert!(page.contains("this part excludes nobody"));
 }

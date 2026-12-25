@@ -262,6 +262,23 @@ async fn test_web_delegation_refusals_and_words(rsclient: &KubidmClient) {
     }
     assert!(page.contains(HELPERS) && !page.contains("delegation-drift"));
 
+    let part = "part of wdg_office".to_string();
+    assert!(boss.page(LIST).await.contains(&part));
+
+    // The page of a group has those that reach it through another group too.
+    make_group(rsclient, "wdg_inner", None, &[]).await;
+    let inner = format!(
+        "/ui/admin/group/{}/view",
+        group_uuid(rsclient, "wdg_inner").await
+    );
+    assert!(!boss.page(&inner).await.contains("group-delegations"));
+    rsclient
+        .idm_group_add_members("wdg_office", &["wdg_inner"])
+        .await
+        .expect("Failed to nest the group");
+    let html = boss.page(&inner).await;
+    assert!(html.contains("group-delegations") && html.contains(&part));
+
     // The receivers of one can't be the people that another one is about.
     let answer = boss
         .post(CREATE, &form("wdg_office", "helpdesk", HELPERS))

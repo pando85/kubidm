@@ -52,7 +52,8 @@ impl QueryServerReadTransaction<'_> {
         self.directory_of_grant(ident, grant)
     }
 
-    /// The delegations to the members of this group, and those over them. `None` if the reader may
+    /// The delegations to the members of this group, and those over them, also through a group that
+    /// it is in. Those over the members leave out people with high privilege. `None` if the reader may
     /// not see delegations.
     #[instrument(level = "debug", skip_all)]
     pub fn directory_delegations_of_group(
@@ -158,6 +159,8 @@ mod tests {
     const HELPERS: Uuid = Uuid::from_u128(0x2f21_0000_0000_4000_8000_0000_0000_0003);
     const STAFF: Uuid = Uuid::from_u128(0x2f21_0000_0000_4000_8000_0000_0000_0004);
     const OFFICE: Uuid = Uuid::from_u128(0x2f21_0000_0000_4000_8000_0000_0000_0005);
+    const TEAM: Uuid = Uuid::from_u128(0x2f21_0000_0000_4000_8000_0000_0000_0006);
+    const INNER: Uuid = Uuid::from_u128(0x2f21_0000_0000_4000_8000_0000_0000_0007);
 
     fn group(name: &str, uuid: Uuid) -> EntryInitNew {
         entry_init!(
@@ -199,11 +202,18 @@ mod tests {
     #[qs_test]
     async fn test_directory_delegations(server: &QueryServer) {
         let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+        // INNER is in TEAM, which is in STAFF.
+        let mut staff = group("staff", STAFF);
+        staff.add_ava(Attribute::Member, Value::ReferN(TEAM));
+        let mut team = group("team", TEAM);
+        team.add_ava(Attribute::Member, Value::ReferN(INNER));
         txn.internal_create(vec![
+            team,
+            group("inner", INNER),
             person("reader", READER),
             person("target", TARGET),
             group("helpers", HELPERS),
-            group("staff", STAFF),
+            staff,
             group("office", OFFICE),
         ])
         .expect("create");
@@ -276,7 +286,8 @@ mod tests {
         };
         assert_eq!(of(HELPERS), Some(2));
         assert_eq!(of(STAFF), Some(1));
-        assert_eq!(of(TARGET), Some(0));
+        assert_eq!((of(TEAM), of(INNER)), (Some(1), Some(1)));
+        assert_eq!(of(UUID_IDM_ALL_PERSONS), Some(0));
 
         assert_eq!(txn.directory_delegation_group(&reader, "staff"), Ok(STAFF));
         for name in ["target", "nothing", "not a name", &READER.to_string()] {

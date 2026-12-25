@@ -152,7 +152,8 @@ entry manager or approvers changes.
 
 **Admin > Delegations** lists all delegations, for the members of `idm_access_control_admins`. The page of each says in
 plain words who can do what, over whom, and until when, and has a button to end it. The page of a group lists the
-delegations to its members and over them. Adding and ending a delegation needs a confirmation that it is you.
+delegations to its members and over them, also those that reach it through a group that it is in. Adding and ending a
+delegation needs a confirmation that it is you.
 
 The web interface uses these words:
 
@@ -162,7 +163,8 @@ The web interface uses these words:
 | **Manage people**     | `user_admin`  |
 | **See groups**        | `group_admin` |
 
-A scope filter can only be set with the command line tool. The page shows it in words.
+A scope filter can only be set with the command line tool. The page shows it in words, and the list then says “part of”
+the group.
 
 ## How Long It Lasts
 

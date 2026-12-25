@@ -884,18 +884,31 @@ fn delegation_list<'a, T: QueryServerTransactionPrivate<'a>>(
     delegation_search(qs, ident, Vec::new())
 }
 
-/// The delegations to, or over, the group `uuid`, by name.
+/// The delegations to, or over, the members of the group `uuid`, by name: those that name it, or a
+/// group that it is in, directly or not.
 pub(crate) fn delegation_list_of_group<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
     uuid: Uuid,
 ) -> Result<Vec<DelegationGrant>, OperationError> {
-    let group = PartialValue::Refer(uuid);
-    let names_group = f_or(vec![
-        f_eq(Attribute::AcpReceiverGroup, group.clone()),
-        f_eq(Attribute::DelegatedScopeGroup, group),
-    ]);
-    delegation_search(qs, ident, vec![names_group])
+    delegation_check_admin(ident, false)?;
+
+    let group = qs.internal_search_uuid(uuid)?;
+    let parents = group.get_ava_refer(Attribute::MemberOf);
+    let names_group = parents
+        .into_iter()
+        .flatten()
+        .copied()
+        .chain([uuid])
+        .flat_map(|group| {
+            let group = PartialValue::Refer(group);
+            [
+                f_eq(Attribute::AcpReceiverGroup, group.clone()),
+                f_eq(Attribute::DelegatedScopeGroup, group),
+            ]
+        })
+        .collect();
+    delegation_search(qs, ident, vec![f_or(names_group)])
 }
 
 fn delegation_search<'a, T: QueryServerTransactionPrivate<'a>>(

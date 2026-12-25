@@ -21,7 +21,7 @@
 	(% for field in draft.scope() %)(% include "admin/text_field.html" %)(% endfor %)
 	<div class="k-note mt-4">
 		(% include "kit/icons/clock.html" %)
-		<div class="k-min0"><p>The rights hold at once, and until someone ends the delegation on its page. It is never about administrators.</p></div>
+		<div class="k-min0"><p>The rights hold at once, and until someone ends the delegation on its page. They are never about people with high privilege in Kubidm, but they can be about someone who is an administrator only in an app or on a UNIX host.</p></div>
 	</div>
 	/* It gets the focus, so that a screen reader says it: the whole form is new. */
 	<div id="form-refusal" class="k-refusal" role="alert"(% if draft.refusal.is_some() %) tabindex="-1" autofocus(% endif %)>(% if let Some((refusal, operation_id)) = &draft.refusal %)(% include "admin/refusal.html" %)(% endif %)</div>

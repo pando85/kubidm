@@ -398,6 +398,7 @@ test("Delegations", async ({ page, request }) => {
         const { uuid } = await grant("user_admin", longName, "staff_lisbon", narrow);
         await page.goto("/ui/admin/delegations");
         await expect(heading(page)).toContainText("3 delegations");
+        await expect(page.locator("#delegations")).toContainText("part of staff_lisbon");
         await picture(page, "delegations");
         await page.goto(`/ui/admin/delegation/${uuid}/view`);
         await expect(page.locator("#delegation-narrowed")).toContainText("Is not in contractors_lisbon");
