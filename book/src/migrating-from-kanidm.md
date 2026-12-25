@@ -184,14 +184,16 @@ list_memberships > memberships-after.txt
 diff memberships-before.txt memberships-after.txt
 ```
 
-- **No line may start with `<`.** It is a membership that got lost. Don't continue: keep the backup and
+- **A line that starts with `<` is a membership that is gone.** Look for the person or group in the log of the first
+  start. If a line `Corrected the access of an entry` names it with that group, Kanidm had left the membership wrong,
+  and the person should not have had it. If not, a membership got lost: don't continue, keep the backup and
   [open an issue](https://github.com/pando85/kubidm/issues/new/choose).
 - Lines that start with `>` are new. Kubidm adds built-in groups, such as `idm_access_review_admins`,
   `idm_approval_admins`, `idm_dyngroup_admins` and `idm_scim_provisioning_admins`. Members of `idm_admins` and
   `system_admins` join them, and the new groups join `idm_high_privilege`. People join
   `idm_people_self_display_name_write`.
 - Look closely at a new line that names a person, or a group that you made. Only those built-in groups are expected
-  there.
+  there, and groups that the same log line says were gained.
 
 For a deeper offline check, stop the server and run `kanidmd database verify -c /data/server.toml` with the Kubidm
 image.
