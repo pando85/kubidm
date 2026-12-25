@@ -9,12 +9,12 @@ Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ 
 
 ## Path to stable 1.13.0
 
-Stable 1.13.0 comes when everything on this page that is not deferred is done, including what needs the Kanidm 1.13.0
-release first. The only exception is the three items that wait for upstream's token rework. This section gives the
-order. The rows in the sections below have the detail and the status.
+Stable 1.13.0 comes when everything on this page that is not deferred is done, including what needs an upstream release
+first. This section gives the order. The rows in the sections below have the detail and the status.
 
 **Upgrade tests:** until stable is out, only the migration from the latest Kanidm release to the latest Kubidm counts.
-That is Kanidm 1.12.4 today, and 1.13.0 as well once it is out. Upgrades between release candidates are not a goal.
+That is Kanidm 1.12.4 today, and each newer Kanidm release once it is out. Upgrades between release candidates are not a
+goal.
 
 ### Stages
 
@@ -31,7 +31,7 @@ That is Kanidm 1.12.4 today, and 1.13.0 as well once it is out. Upgrades between
    ([#781](https://github.com/pando85/kubidm/pull/781)), group changes that are made during that migration, and group
    memberships after replication.
 4. **The rest of the backlog**, in the order below, with more release candidates along the way.
-5. **Upstream releases 1.13.0**, which unblocks the last items, listed below.
+5. **The upstream release with the token rework**, 1.13.0 or 1.14.0, which unblocks the last items, listed below.
 6. **Stable 1.13.0**, which publishes `1.13` and `latest`.
 
 ### Order of the backlog
@@ -58,21 +58,20 @@ The lists can go on at the same time. Within a list, the order counts.
 - **Packages and release:** Debian packages, a "stable" version of the book, and the login storm test on a quiet
   machine.
 
-### Blocked by Kanidm 1.13.0
+### Blocked by upstream releases
 
-The next quarterly upstream release is planned for 2027-02-01, and we expect it to be 1.13.0. A stable Kubidm runs the
-1.13 migration only once, and upstream can change that migration until its release, so stable 1.13.0 can't come first.
+Stable waits for upstream's token rework. We expect it in Kanidm 1.13.0 or 1.14.0, but upstream has not named a version
+or a date. A stable Kubidm runs the migration of its level only once, and upstream can change that migration until its
+release, so stable can't come before the upstream release either. The final sync and the migration tests cover the
+Kanidm release that is the latest at that point.
 
-| Item                                                                                                    | Can be prepared before                                    |
-| ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Final upstream sync, with the UUID and storage guards                                                   | Regular syncs, and one when upstream cuts its branch      |
-| Migration tests from Kanidm 1.13.0, with one and with two servers                                       | The source version as a setting, a run against the branch |
-| Migration guide and [compatibility contract](book/src/kanidm-compatibility.md) for both source versions | The text                                                  |
-| Release pull request, with the compatibility matrix and the image swap on the stable version            | The first item under "Migration from Kanidm"              |
-
-The three rows that are [still frozen](#phase-4-upstream-token-rework) wait for upstream's token rework, which has no
-version or date yet. They don't hold back stable: they go into 1.13.0 if the rework arrives in time, and into 1.14.0
-otherwise.
+| Item                                                                                                                                          | Can be prepared before                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| The three rows that are [still frozen](#phase-4-upstream-token-rework): sign-in details on access tokens, DPoP, and workload token federation | Nothing that touches the token formats                    |
+| Final upstream sync, with the UUID and storage guards                                                                                         | Regular syncs, and one when upstream cuts its branch      |
+| Migration tests from the latest Kanidm release, with one and with two servers                                                                 | The source version as a setting, a run against the branch |
+| Migration guide and [compatibility contract](book/src/kanidm-compatibility.md) for the source versions                                        | The text                                                  |
+| Release pull request, with the compatibility matrix and the image swap on the stable version                                                  | The first item under "Migration from Kanidm"              |
 
 ## Next up
 
@@ -186,7 +185,7 @@ Queued after access reviews (no longer frozen):
 | `acr` and `amr` on ID tokens only                                                              | ✅     | [#760](https://github.com/pando85/kubidm/pull/760) |
 | Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |                                                    |
 
-Still frozen, for 1.13.0 if the rework arrives in time and for 1.14.0 otherwise:
+Still frozen, until the upstream release that brings the rework. Stable waits for them:
 
 | Item                                                                                      | Status | PR |
 | ----------------------------------------------------------------------------------------- | ------ | -- |
