@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use webauthn_rs_core::proto::Credential as WebauthnCredential;
 
+mod api_tokens;
 mod builtin_acp_repair;
 mod builtin_missing;
 mod credential_sessions;

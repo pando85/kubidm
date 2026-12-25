@@ -489,6 +489,31 @@ A parent that is not found may not have replicated yet, so it is accepted in the
 
 The tests are in `server/lib/src/idm/oauth2_parent_tests.rs`.
 
+### API Tokens
+
+A session or a key that is revoked stays in the database as revoked until the trim window has passed, so a merge can see
+it. An API token is just removed. Its stored format has no place for such a state, and older versions could not read
+one.
+
+So `merge_newer_api_tokens` in `server/lib/src/entry.rs` compares times, for each attribute with API tokens that changed
+on two servers. It starts from the tokens of the newer side, as for other attributes, and removes those that the older
+side does not have, if they were issued before the last change of the older side. This also applies if the older side
+has no tokens left, so it can't be part of `repl_merge_valueset`.
+
+- The older side can't tell whether it deleted such a token or never knew it. Removing it is the safe choice, and the
+  cost is that a new token can be lost.
+- A result that differs from the newer side gets the change ID of the current transaction, like other merges. Tokens are
+  only ever removed, so the servers stop exchanging changes.
+- Issue times and change IDs come from the clocks of different servers. The rule holds for tokens that are older than
+  the difference of the clocks.
+- After the clock of a server was ahead, its change IDs stay ahead until the time catches up. So the issue time that is
+  stored is the later of the clock and the change ID of the transaction (`api_token_issued_at`). Otherwise the other
+  servers would remove the new tokens of that server. The cost: until the time has caught up, such a token has to be
+  destroyed on that server. A deletion on another one looks older than the token.
+- Every server must have this rule. One that does not can still replicate its own result to the others.
+
+The tests are in `server/lib/src/repl/tests/api_tokens.rs`.
+
 ### Migrations and Change Identifiers
 
 > **Invariant:** a migration only gives a new change ID to an attribute whose value it really changes.

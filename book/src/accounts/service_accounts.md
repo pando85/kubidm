@@ -66,6 +66,22 @@ kubidm service-account api-token destroy --name ENTRY_MANAGER ACCOUNT_ID TOKEN_I
 kubidm service-account api-token destroy --name demo_user demo_service 4de2a4e9-e06a-4c5e-8a1b-33f4e7dd5dc7
 ```
 
+#### With more than one server
+
+If you run [replicated servers](../repl/readme.md), make the changes to the API tokens of one service account on one
+server, or wait until a change has replicated before you make the next one on another server. If the tokens of an
+account change on two servers at the same time, a new token can be removed. All servers then refuse it, although it
+worked at first.
+
+If a new token stops working, look in the logs of all servers for `Removing an API token`. The line has the UUID of the
+account and the ID and label of the token. Generate a new token to replace it. A line that says
+`because a later change on another server does not have it` is also logged when a token was destroyed on another server.
+
+The same applies to the tokens of [sync accounts](../sync/concepts.md). The servers compare times for this, so keep
+their clocks synchronised. If they differ, or the clock of a server was ahead before, a token that you destroy can come
+back or keep working on the server that generated it. After you destroy a token, wait until the servers have replicated,
+and check the list of tokens on the other servers. If it is still there, destroy it on that server.
+
 ### API Tokens with Kubidm HTTPS/REST API
 
 The API token issued for a service account can be used by putting the token into the HTTP request `Authorization` header

@@ -35,6 +35,17 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   account started with an API token no longer ends when the account is changed
 - OAuth2: the session of a service account that exchanged its API token, and of a client that signed in with client
   credentials, no longer ends early when the account or the client is changed
+- Replication: when the API tokens of one service account or sync account change on two servers at the same time, the
+  servers now merge the changes more strictly, and more often remove a new token. The log then has a line with
+  `Removing an API token`. Change the tokens of an account on one server at a time, and **upgrade every server**. See
+  [With more than one server](https://pando85.github.io/kubidm/master/accounts/service_accounts.html#with-more-than-one-server)
+  - **Check your tokens after every server is upgraded.** Until now a token that was destroyed could come back when the
+    tokens of the same account changed on two servers at the same time, also in Kanidm. The upgrade does not remove such
+    a token. List the service accounts with `kubidm service-account list` and the tokens of each with
+    `kubidm service-account api-token status ACCOUNT_ID`. Destroy those that should be gone with
+    `kubidm service-account api-token destroy ACCOUNT_ID TOKEN_ID`. If you destroyed or replaced the token of a sync
+    account, do it again with `kubidm system sync destroy-token` and `kubidm system sync generate-token`, and give the
+    new token to the sync tool
 
 ## [v1.13.0-rc.4] - 2026-12-25
 
