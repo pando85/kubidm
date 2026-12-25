@@ -462,7 +462,9 @@ impl Plugins {
         cand: &[EntrySealedCommitted],
     ) -> Result<(), OperationError> {
         refint::ReferentialIntegrity::post_repl_refresh(qs, cand)?;
-        memberof::MemberOf::post_repl_refresh(qs, cand)
+        memberof::MemberOf::post_repl_refresh(qs, cand)?;
+        // Kubidm: a refresh takes what the supplier has.
+        qs.approval_gate_report_unapproved()
     }
 
     #[instrument(level = "debug", name = "plugins::run_pre_repl_incremental", skip_all)]
@@ -508,7 +510,10 @@ impl Plugins {
         // refint MUST proceed memberof.
         refint::ReferentialIntegrity::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
         // Memberof MUST BE LAST.
-        memberof::MemberOf::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)
+        memberof::MemberOf::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
+        // Kubidm: except for this, which has to know who is high privilege now. It changes groups
+        // in an operation of its own, that updates memberof again.
+        qs.approval_gate_replicated(pre_cand, cand)
     }
 
     #[instrument(level = "debug", name = "plugins::run_verify", skip_all)]

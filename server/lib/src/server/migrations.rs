@@ -324,6 +324,7 @@ impl QueryServer {
 
         // Kubidm: at every start up, as the server runs with less protection until they are back.
         write_txn.kubidm_report_missing_protections()?;
+        write_txn.approval_gate_report_unapproved()?;
 
         // We are ready to run
         write_txn.set_phase(ServerPhase::Running);

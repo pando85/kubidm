@@ -64,6 +64,32 @@ impl QueryServerWriteTransaction<'_> {
         self.audit_on_commit(event);
     }
 
+    /// Kubidm: report that the server took `member` out of the high privilege group `group`,
+    /// where the approval request `request` had put this group, because the member has no
+    /// approval. `remedy` says how to add it.
+    pub(crate) fn audit_approval_member_rejected(
+        &mut self,
+        request: Uuid,
+        group: Uuid,
+        member: Uuid,
+        remedy: &str,
+    ) {
+        let actor = self.audit_actor_of(None);
+        let event = self
+            .audit_event(AuditEventType::ApprovalAction, actor)
+            .with_target(entry_target(request))
+            .with_details(AuditDetails {
+                action: Some(ApprovalAuditAction::MemberRejected.as_str().to_string()),
+                extra: BTreeMap::from([
+                    ("group".to_string(), group.to_string()),
+                    ("member".to_string(), member.to_string()),
+                    ("remedy".to_string(), remedy.to_string()),
+                ]),
+                ..Default::default()
+            });
+        self.audit_on_commit(event);
+    }
+
     /// Kubidm: report the access review `action` of `ident` (`None` for the server) on the
     /// review or run `target` of the review named `review`.
     pub(crate) fn audit_access_review(

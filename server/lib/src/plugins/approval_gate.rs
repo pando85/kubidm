@@ -25,7 +25,8 @@
 //!   someone must therefore apply the gate themselves (see below); time-bounded grants are
 //!   refused on high privilege groups for this reason (see `server::time_bounded`);
 //! - replication, which does not run these hooks: the gate applies where the change is
-//!   made.
+//!   made. What two servers changed before they heard of each other is handled when the
+//!   changes meet, see `server::approval::replicated`.
 //!
 //! Paths that add members without these hooks apply the gate themselves:
 //!

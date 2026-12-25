@@ -506,6 +506,12 @@ impl QueryServerWriteTransaction<'_> {
 
         debug!(?ctx_ranges);
 
+        // Kubidm: the approval gate needs to know what the supplier had.
+        self.replication_supplier = ctx_ranges
+            .iter()
+            .map(|(server, range)| (*server, range.ts_max))
+            .collect();
+
         // Kubidm: the anchors of the supplier go first, because entries are only added to change
         // ids that the RUV has. See update_entry_changestate.
         self.be_txn

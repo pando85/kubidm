@@ -107,6 +107,7 @@ use time::OffsetDateTime;
 
 mod independence;
 pub(crate) mod jit;
+pub(crate) mod replicated;
 mod view;
 
 pub use view::{ApprovalRequestSummary, ApprovalRequestView, OwnApprovalRequests};
@@ -3030,6 +3031,18 @@ fn approval_policy_entry_enabled(policy: &EntrySealedCommitted) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether `policy` covers `operation_type`.
+fn approval_policy_covers(
+    policy: &EntrySealedCommitted,
+    operation_type: &ApprovalOperationType,
+) -> bool {
+    policy
+        .get_ava_iter_iutf8(Attribute::ApprovalOperationType)
+        .is_some_and(|mut types| {
+            types.any(|t| t.parse::<ApprovalOperationType>().ok().as_ref() == Some(operation_type))
+        })
+}
+
 /// Every policy that covers `operation_type`, enabled or not.
 fn approval_policies_covering<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
@@ -3041,15 +3054,7 @@ fn approval_policies_covering<'a, T: QueryServerTransactionPrivate<'a>>(
     )))?;
     Ok(entries
         .into_iter()
-        .filter(|entry| {
-            entry
-                .get_ava_iter_iutf8(Attribute::ApprovalOperationType)
-                .is_some_and(|mut types| {
-                    types.any(|t| {
-                        t.parse::<ApprovalOperationType>().ok().as_ref() == Some(operation_type)
-                    })
-                })
-        })
+        .filter(|entry| approval_policy_covers(entry, operation_type))
         .collect())
 }
 
