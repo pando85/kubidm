@@ -445,8 +445,8 @@ session valueset, keep the behaviour described here, also if git reports no conf
 ### API Tokens
 
 A session or a key that is revoked stays in the database as revoked until the trim window has passed, so a merge can see
-it. An API token is just removed. Its stored format has no place for such a state, and Kanidm and older versions could
-not read one.
+it. An API token is just removed. Its stored format has no place for such a state, and older versions could not read
+one.
 
 So `merge_newer_api_tokens` in `server/lib/src/entry.rs` compares times, for each attribute with API tokens that changed
 on two servers. It starts from the tokens of the newer side, as for other attributes, and removes those that the older
@@ -459,6 +459,9 @@ has no tokens left, so it can't be part of `repl_merge_valueset`.
   only ever removed, so the servers stop exchanging changes.
 - Issue times and change IDs come from the clocks of different servers. The rule holds for tokens that are older than
   the difference of the clocks.
+- After the clock of a server was ahead, its change IDs stay ahead until the time catches up. So the issue time that is
+  stored is the later of the clock and the change ID of the transaction (`api_token_issued_at`). Otherwise the other
+  servers would remove the new tokens of that server.
 - Every server must have this rule. One that does not can still replicate its own result to the others.
 
 The tests are in `server/lib/src/repl/tests/api_tokens.rs`.

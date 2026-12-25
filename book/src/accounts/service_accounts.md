@@ -78,7 +78,9 @@ account and the ID and label of the token. Generate a new token to replace it. A
 `because a later change on another server does not have it` is also logged when a token was destroyed on another server.
 
 The same applies to the tokens of [sync accounts](../sync/concepts.md). The servers compare times for this, so keep
-their clocks synchronised.
+their clocks synchronised. If they differ, a token that you destroy soon after you generated it can come back, and then
+it works again. After you destroy such a token, wait until the servers have replicated, and check the list of tokens on
+another server.
 
 ### API Tokens with Kubidm HTTPS/REST API
 

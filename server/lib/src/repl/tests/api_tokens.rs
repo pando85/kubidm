@@ -7,10 +7,12 @@ use super::{
     assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_open_server, repl_pull,
     repl_settle, repl_settle_pair, FirstPull,
 };
+use crate::idm::scim::GenerateScimSyncTokenEvent;
 use crate::idm::server::{IdmServer, IdmServerTransaction};
 use crate::idm::serviceaccount::{DestroyApiTokenEvent, GenerateApiTokenEvent};
 use crate::prelude::*;
 use crate::value::{ApiToken, ApiTokenScope};
+use compact_jwt::JwsCompact;
 use std::collections::{BTreeMap, BTreeSet};
 use time::OffsetDateTime;
 
@@ -206,6 +208,97 @@ async fn test_repl_api_token_sync_account(a: &QueryServer, b: &QueryServer) {
     }
 }
 
+/// A token that the server issues, so with the issue time that it stores.
+async fn issue(idms: &IdmServer, account: Uuid, ct: Duration) -> JwsCompact {
+    let mut txn = idms.proxy_write(ct).await.unwrap();
+    let token = txn
+        .service_account_generate_api_token(
+            &GenerateApiTokenEvent::new_internal(account, "token", None),
+            ct,
+        )
+        .expect("Unable to issue a token");
+    txn.commit().expect("Failed to commit");
+    token
+}
+
+/// The clock of B was an hour ahead, and is right again. Its change ids are still ahead, but its new
+/// tokens stay, those of a sync account too.
+#[qs_pair_test]
+async fn test_repl_api_token_clock_was_ahead(a: &QueryServer, b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let at = |secs: u64| ct + Duration::from_secs(secs);
+    let origin = Url::parse("https://idm.example.com").unwrap();
+    refresh(b, a, ct).await;
+    let (idms_b, _delayed_b, _audit_b) = IdmServer::new(b.clone(), &origin, true, ct)
+        .await
+        .expect("Unable to start the IDM server");
+    service_account(b, "clock_was_ahead", at(3600)).await;
+
+    let account = service_account(b, "test_service", at(10)).await;
+    let sync_account = Uuid::new_v4();
+    let mut txn = b.write(at(11)).await.unwrap();
+    txn.internal_create(vec![entry_init!(
+        (Attribute::Class, EntryClass::Object.to_value()),
+        (Attribute::Class, EntryClass::SyncAccount.to_value()),
+        (Attribute::Name, Value::new_iname("test_sync")),
+        (Attribute::Uuid, Value::Uuid(sync_account))
+    )])
+    .expect("Failed to create the sync account");
+    txn.commit().expect("Failed to commit");
+
+    for i in 1..=4 {
+        let now = at(20 * i);
+        issue(&idms_b, account, now).await;
+        // A sync account has one token, so the old one is replaced.
+        let mut txn = idms_b.proxy_write(now).await.unwrap();
+        txn.qs_write
+            .internal_modify_uuid(
+                sync_account,
+                &ModifyList::new_purge(Attribute::SyncTokenSession),
+            )
+            .expect("Unable to delete the token");
+        txn.scim_sync_generate_token(
+            &GenerateScimSyncTokenEvent::new_internal(sync_account, "token"),
+            now,
+        )
+        .expect("Unable to issue a token");
+        txn.commit().expect("Failed to commit");
+
+        let now = now + Duration::from_secs(5);
+        repl_settle_pair(a, b, FirstPull::AFromB, now).await;
+        for (name, server) in [("A", a), ("B", b)] {
+            assert_eq!(tokens(server, account).await.len(), i as usize, "{name}");
+            assert!(
+                repl_entry(server, sync_account)
+                    .await
+                    .get_ava_as_apitoken_map(Attribute::SyncTokenSession)
+                    .is_some_and(|tokens| tokens.len() == 1),
+                "{name} has no sync token"
+            );
+        }
+    }
+}
+
+/// Two requests on one server: the one that started first is written last, and A pulls in between.
+#[qs_pair_test]
+async fn test_repl_api_token_requests_overtake(a: &QueryServer, b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let at = |millis: u64| ct + Duration::from_millis(millis);
+    let origin = Url::parse("https://idm.example.com").unwrap();
+    refresh(b, a, ct).await;
+    let (idms_b, _delayed_b, _audit_b) = IdmServer::new(b.clone(), &origin, true, ct)
+        .await
+        .expect("Unable to start the IDM server");
+    let account = service_account(b, "test_service", at(1000)).await;
+
+    issue(&idms_b, account, at(2001)).await;
+    repl_pull(b, a, at(2002)).await;
+    issue(&idms_b, account, at(2000)).await;
+    repl_settle(&[a, b], at(3000)).await;
+    assert_eq!(tokens(a, account).await.len(), 2);
+    assert_eq!(tokens(b, account).await.len(), 2);
+}
+
 /// What the servers accept, with tokens that they issued.
 #[qs_pair_test]
 async fn test_repl_api_token_accepted(a: &QueryServer, b: &QueryServer) {
@@ -217,18 +310,7 @@ async fn test_repl_api_token_accepted(a: &QueryServer, b: &QueryServer) {
     let (idms_b, _delayed_b, _audit_b) = IdmServer::new(b.clone(), &origin, true, ct)
         .await
         .expect("Unable to start the IDM server");
-    let issue = async |ct: Duration| {
-        let mut txn = idms_b.proxy_write(ct).await.unwrap();
-        let token = txn
-            .service_account_generate_api_token(
-                &GenerateApiTokenEvent::new_internal(account, "token", None),
-                ct,
-            )
-            .expect("Unable to issue a token");
-        txn.commit().expect("Failed to commit");
-        token
-    };
-    let old = issue(at(1)).await;
+    let old = issue(&idms_b, account, at(1)).await;
     refresh(b, a, at(2)).await;
     let (idms_a, _delayed_a, _audit_a) = IdmServer::new(a.clone(), &origin, true, ct)
         .await
@@ -239,7 +321,7 @@ async fn test_repl_api_token_accepted(a: &QueryServer, b: &QueryServer) {
     txn.service_account_destroy_api_token(&DestroyApiTokenEvent::new_internal(account, old_id))
         .expect("Unable to delete the token");
     txn.commit().expect("Failed to commit");
-    let new = issue(at(20)).await;
+    let new = issue(&idms_b, account, at(20)).await;
     repl_settle_pair(a, b, FirstPull::BFromA, at(30)).await;
 
     let ct = at(20) + AUTH_TOKEN_GRACE_WINDOW + Duration::from_secs(1);
