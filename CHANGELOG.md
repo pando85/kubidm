@@ -225,12 +225,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   keep working. An account that the server reports as expired or deleted can't sign in offline afterwards
 - Unix clients: after a restart of `kubidm-unixd`, a sign-in asks the server first. Until now it used the cache for a
   few minutes, so that a password that was changed still worked. The cache is used if the server can't be reached. The
-  first sign-in can then wait for it, up to `request_timeout` (4 seconds by default). In the first 3 minutes a sign-in
-  tries again after 5 seconds, because the network of a host can come up later than its first lookups
-- Unix clients: while the server did not answer, sign-ins with names that are not in the cache made all others wait, and
-  offline sign-ins could fail. Such a name now causes a check of the server at most every 30 seconds, or every 5 seconds
-  in the first 3 minutes. Somebody who signs in to a host for the first time may have to try again after that time when
-  the server is back
+  first sign-in can then wait for it, up to `request_timeout` (4 seconds by default). Sign-ins try again 30 seconds
+  after the server was lost, or 5 seconds in the first 3 minutes, because the network of a host can come up later than
+  its first lookups. Until then, a password that was changed meanwhile still works on hosts that have it cached
+- Unix clients: while the server did not answer, others could make everybody wait for it, and offline sign-ins could
+  fail: with sign-ins for names that are not in the cache, with many sign-ins that were waiting for a password when the
+  server was lost, or with `kubidm-unix status` as a local user. Now these ask the server again at the earliest 30
+  seconds after it was lost, or 5 seconds in the first 3 minutes. Somebody who signs in to a host for the first time may
+  have to try again when the server is back, for up to about 40 seconds. `kubidm-unix status` can show the server as
+  offline for as long. As root, it always asks the server
 - Unix clients: while the server can't be reached, wrong passwords are limited. After three wrong ones for an account,
   the same source has to wait 3 seconds before the next one, and 10 seconds after ten. Others can still sign in to that
   account

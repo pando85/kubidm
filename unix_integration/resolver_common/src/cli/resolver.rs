@@ -422,7 +422,7 @@ async fn handle_client(
                     }
                 }
                 ClientRequest::Status => {
-                    let status = cachelayer.provider_status().await;
+                    let status = cachelayer.provider_status(ucred.uid() == 0).await;
                     ClientResponse::ProviderStatus(status)
                 }
             };

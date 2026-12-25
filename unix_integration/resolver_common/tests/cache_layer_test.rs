@@ -13,7 +13,7 @@ use kubidmd_testkit::allocate_port;
 use sparkle_resolver_common::{
     db::{Cache, CacheWriteTxn, Db},
     idprovider::{interface::Id, kubidm::KubidmProvider, system::SystemProvider},
-    resolver::Resolver,
+    resolver::{AuthSession, Resolver},
 };
 use sparkle_unix_common::{
     constants::{
@@ -23,13 +23,13 @@ use sparkle_unix_common::{
     },
     unix_config::{GroupMap, KubidmConfig, SharedUid, UidAttr},
     unix_passwd::{CryptPw, EtcGroup, EtcShadow, EtcUser},
-    unix_proto::{PamAuthRequest, PamAuthResponse, PamServiceInfo},
+    unix_proto::{PamAuthRequest, PamAuthResponse, PamServiceInfo, ProviderStatus},
 };
 use std::{
     future::Future,
     pin::Pin,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use time::OffsetDateTime;
 use tokio::{
@@ -2617,7 +2617,7 @@ async fn test_first_sign_in_after_the_start_asks_the_server() {
         set_network(&network, lost).await;
         start().await;
         for attempt in 1..=2 {
-            let begin = std::time::Instant::now();
+            let begin = Instant::now();
             assert_eq!(
                 sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
                 Some(true),
@@ -2700,7 +2700,7 @@ async fn test_unknown_names_do_not_check_each_time() {
 
     set_network(&network, Network::Silent).await;
     cachelayer.mark_next_check_now(SystemTime::now()).await;
-    let begin = std::time::Instant::now();
+    let begin = Instant::now();
     for attempt in 0..5 {
         for name in [format!("nobody{attempt}"), "testaccount2".to_string()] {
             assert!(!matches!(try_name(name).await, Ok(Some(true))));
@@ -2734,4 +2734,90 @@ async fn test_unknown_names_do_not_check_each_time() {
         try_name("testaccount3".to_string()).await,
         Ok(Some(true))
     ));
+}
+
+/// Local users can ask for the status as often as they like.
+#[tokio::test]
+async fn test_status_does_not_check_each_time() {
+    let (cachelayer, _adminclient, network) = setup_cached_password().await;
+    let online = |status: Vec<ProviderStatus>| status.iter().all(|provider| provider.online);
+
+    set_network(&network, Network::Silent).await;
+    cachelayer.mark_next_check_now(SystemTime::now()).await;
+    let begin = Instant::now();
+    for _ in 0..5 {
+        assert!(!online(cachelayer.provider_status(false).await));
+    }
+    // Only the first one has waited for the server, for one second.
+    assert!(begin.elapsed() < Duration::from_millis(1800));
+
+    // Root sees at once that the server is back, and that it is lost.
+    set_network(&network, Network::Up).await;
+    assert!(!online(cachelayer.provider_status(false).await));
+    assert!(online(cachelayer.provider_status(true).await));
+    assert!(online(cachelayer.provider_status(false).await));
+    set_network(&network, Network::Closed).await;
+    assert!(online(cachelayer.provider_status(false).await));
+    assert!(!online(cachelayer.provider_status(true).await));
+    assert!(!online(cachelayer.provider_status(false).await));
+}
+
+/// Many sessions can wait for a password when the server is lost.
+#[tokio::test]
+async fn test_waiting_sign_ins_ask_a_lost_server_once() {
+    let (cachelayer, adminclient, network) = setup_cached_password().await;
+    let (_shutdown_tx, shutdown_rx) = broadcast::channel(1);
+    let pam_info = PamServiceInfo::default();
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
+
+    for lost in [true, false] {
+        set_network(&network, Network::Up).await;
+        is_online(&cachelayer).await;
+        let mut sessions = Vec::new();
+        for _ in 0..5 {
+            let (session, _) = cachelayer
+                .pam_account_authenticate_init(
+                    "testaccount1",
+                    &pam_info,
+                    current_time,
+                    shutdown_rx.resubscribe(),
+                )
+                .await
+                .unwrap();
+            assert!(matches!(session, AuthSession::Online { .. }));
+            sessions.push(session);
+        }
+
+        if lost {
+            set_network(&network, Network::Silent).await;
+        } else {
+            // The server is lost and back while they wait. It is asked again when a check is due.
+            adminclient
+                .idm_person_account_unix_cred_put("testaccount1", TESTACCOUNT1_PASSWORD_B)
+                .await
+                .unwrap();
+            cachelayer.mark_next_check_now(SystemTime::now()).await;
+        }
+
+        let begin = Instant::now();
+        for mut session in sessions {
+            let response = cachelayer
+                .pam_account_authenticate_step(
+                    &mut session,
+                    PamAuthRequest::Password {
+                        cred: TESTACCOUNT1_PASSWORD_A.to_string(),
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(matches!(response, PamAuthResponse::Success), lost);
+        }
+        // Only the first one has waited for the server, for one second. The rest is the work to check
+        // the cached password. If each of them waits, this takes more than 5 seconds.
+        if lost {
+            let elapsed = begin.elapsed();
+            assert!(elapsed < Duration::from_millis(4500), "{elapsed:?}");
+        }
+    }
 }
