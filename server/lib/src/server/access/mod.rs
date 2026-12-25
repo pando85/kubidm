@@ -50,7 +50,7 @@ const ACP_RESOLVE_FILTER_CACHE_LOCAL: usize = 0;
 
 mod create;
 mod delete;
-mod migration;
+pub(crate) mod migration;
 mod modify;
 pub mod profiles;
 pub(crate) mod protected;

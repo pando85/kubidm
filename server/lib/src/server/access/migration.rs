@@ -19,6 +19,8 @@ pub static MIGRATION_ENTRY_CLASSES: LazyLock<BTreeSet<String>> = LazyLock::new(|
         EntryClass::AccountPolicy,
         EntryClass::PosixGroup,
         EntryClass::ServiceAccount,
+        // Kubidm: a group that allows time-bounded memberships.
+        EntryClass::TimeBoundedGrant,
     ];
 
     BTreeSet::from_iter(classes.into_iter().map(|ec| ec.into()))
@@ -64,6 +66,7 @@ pub fn migration_entry_attrs(
             EntryClass::Group.as_ref(),
             EntryClass::AccountPolicy.as_ref(),
             EntryClass::PosixGroup.as_ref(),
+            EntryClass::TimeBoundedGrant.as_ref(),
         ]);
         allow_attrs.extend([
             Attribute::Member,
@@ -71,6 +74,7 @@ pub fn migration_entry_attrs(
             Attribute::Description,
             Attribute::EntryManagedBy,
             Attribute::GidNumber,
+            Attribute::MaxGrantDuration,
         ])
     }
 
