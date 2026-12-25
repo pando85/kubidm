@@ -5,19 +5,11 @@
   position: relative;
 }
 
-[data-guide-rive-canvas] {
-  display: block;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
 [data-guide-slot] img,
 [data-lab-mascot-image] {
   display: block;
 }
 
-[data-guide-rive-canvas][hidden],
 [data-guide-image][hidden],
 [data-lab-mascot-image][hidden],
 [data-guide-fallback][hidden],
@@ -30,13 +22,7 @@
   display: none;
 }
 
-/* Internal character animation belongs exclusively to the Rive state machine.
- * Static/reduced/failure assets are intentionally still. */
-[data-motion="reduced"] [data-guide-rive-canvas],
-[data-motion="static"] [data-guide-rive-canvas] {
-  display: none !important;
-}
-
+/* These pictures are still on purpose. The crab that moves has guide_crab.css. */
 [data-motion="reduced"] img,
 [data-motion="static"] img {
   animation: none !important;
@@ -46,10 +32,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-guide-rive-canvas] {
-    display: none !important;
-  }
-
   [data-guide-slot] img,
   [data-lab-mascot-image] {
     animation: none !important;

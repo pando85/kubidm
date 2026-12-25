@@ -1,11 +1,5 @@
 import { MotionLevel } from "./guide_contract.mjs";
-import { GuideFallback, createGuideRenderer } from "./guide_renderer.mjs";
-
-const query = new URLSearchParams(window.location.search);
-if (query.get("rive") === "mock" || query.get("rive") === "mock-fail") {
-    const { installMockRiveRuntime } = await import("./guide_rive_mock.mjs");
-    installMockRiveRuntime({ failLoad: query.get("rive") === "mock-fail" });
-}
+import { GuideFallback, StaticGuideRenderer } from "./guide_renderer.mjs";
 
 const canvas = document.querySelector("#ui-lab-canvas");
 const preview = document.querySelector("#ui-lab-preview");
@@ -33,10 +27,7 @@ function numericDataset(value) {
 function syncSlot(slot) {
     let renderer = renderers.get(slot);
     if (!renderer) {
-        renderer = createGuideRenderer(slot, {
-            renderer: "auto",
-            fallback: GuideFallback.LABEL,
-        });
+        renderer = new StaticGuideRenderer(slot, { fallback: GuideFallback.LABEL });
         renderers.set(slot, renderer);
     }
     activeSlots.add(slot);

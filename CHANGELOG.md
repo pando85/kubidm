@@ -121,6 +121,12 @@ from an older release candidate, read the sections below too. To migrate from Ka
 - `kubidmd database list-backups` shows the key identifier of encrypted local backups. The plan of a recovery says how
   many records are replayed and skipped, and how many entries they change
 
+### Removed
+
+- Web UI: the player for an animation of the crab that was never made (Rive, 1.3 MB). The crab stays as it is, because
+  it never used the player. `KUBIDM_GUIDED_MOTION=full` now means the same as `auto`: the crab moves about on the page.
+  Until now it only showed still pictures
+
 ### Fixed
 
 - An upgrade to a new domain level and `kubidmd domain remigrate` no longer stop the server if a built-in entry was

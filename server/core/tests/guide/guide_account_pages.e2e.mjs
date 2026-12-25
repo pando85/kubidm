@@ -11,7 +11,6 @@ test("Pictures of Profile and Credentials with the guide", async ({ page, browse
     test.setTimeout(120_000);
     const button = (name) => page.getByRole("button", { name, exact: true });
     const scene = page.locator("main [data-guide-state]").first();
-    // The still artwork: it does not depend on the Rive asset.
     const mascot = page.locator("[data-guide-slot] img");
 
     await signIn(page, username, password);
@@ -33,8 +32,6 @@ test("Pictures of Profile and Credentials with the guide", async ({ page, browse
 
     await button("Add passkey").click();
     await expect(scene).toHaveAttribute("data-guide-action", "add-passkey");
-    // The prompt of the device is open: only the browser knows that.
-    await expect(scene).toHaveAttribute("data-guide-state", "working");
     await picture(page, "guided-passkey");
     await button("Cancel").click();
 

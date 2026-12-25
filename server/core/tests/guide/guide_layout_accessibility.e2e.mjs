@@ -13,8 +13,8 @@ function intersects(a, b) {
 for (const [name, viewport] of profiles) {
     test(`${name} guide layout has no horizontal overflow or actionable overlap`, async ({ page }) => {
         await page.setViewportSize(viewport);
-        await page.goto(`/ui/_lab?rive=mock#story=first-login&theme=light&viewport=${name}&motion=full`);
-        await page.waitForFunction(() => globalThis.__kubidmGuideDiagnostics?.loaded === true);
+        await page.goto(`/ui/_lab#story=first-login&theme=light&viewport=${name}&motion=full`);
+        await expect(page.locator("[data-lab-mascot-image]")).toBeVisible();
 
         const overflow = await page.evaluate(() => ({
             document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -35,9 +35,5 @@ for (const [name, viewport] of profiles) {
             if (!box) continue;
             expect(intersects(mascot, box), `mascot overlaps actionable control ${index} at ${name}`).toBe(false);
         }
-
-        const riveCanvas = page.locator("[data-guide-rive-canvas]");
-        await expect(riveCanvas).toHaveAttribute("aria-hidden", "true");
-        await expect(riveCanvas).not.toHaveAttribute("tabindex", /.+/);
     });
 }
