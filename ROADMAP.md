@@ -216,12 +216,17 @@ tool.
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
 | Remove the experimental-features gate                 | ✅                                              | ✅     |                                                    |
+| Offer to unlock when reading a list needs it          | ✅                                              | ⏳     |                                                    |
 | Add OAuth2 create, view and delete pages              | ✅ upstream OAuth2 API                          | ⏳     |                                                    |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ⏳     |                                                    |
 | Delegation management                                 | ✅                                              | ⏳     |                                                    |
 | SCIM target management: status, dry-run and reconcile | ✅                                              | ⏳     |                                                    |
 | Federation provider management and account linking    | ⚠️ federation CLI/SDK and account-linking first | ⏳     |                                                    |
+
+An access control profile can need an unlocked session also to read (`acp_require_reauth`). Until then the lists of
+people and groups are empty and say to ask an administrator. They should offer to unlock. No built-in profile is like
+this.
 
 ### U4: operations dashboard (read-only)
 

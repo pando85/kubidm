@@ -838,6 +838,17 @@ impl FilterComp {
         match self {
             FilterComp::SelfUuid | FilterComp::Invalid(_) => Some(false),
             FilterComp::Eq(Attribute::Class, value) => value.to_str().and_then(has_class),
+            // These entries always have their own class, so an entry that can't have it is not one
+            // of them.
+            FilterComp::Eq(Attribute::Uuid, PartialValue::Uuid(uuid)) => {
+                let class = match *uuid {
+                    UUID_DOMAIN_INFO => EntryClass::DomainInfo,
+                    UUID_SYSTEM_CONFIG => EntryClass::SystemConfig,
+                    UUID_SYSTEM_INFO => EntryClass::SystemInfo,
+                    _ => return None,
+                };
+                has_class(class.as_str()).filter(|has| !has)
+            }
             FilterComp::Pres(Attribute::Class | Attribute::Uuid) => Some(true),
             FilterComp::And(terms) => terms
                 .iter()

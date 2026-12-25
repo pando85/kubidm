@@ -29,6 +29,10 @@ use crate::server::access::{Access, AccessControlsTransaction, AccessEffectivePe
 use crate::server::directory::allows;
 use std::collections::BTreeSet;
 
+/// How many managed entries to check at once. One that counts is enough, and is mostly among the
+/// first.
+const MANAGED_CHUNK: usize = 64;
+
 /// The pages that an account has a use for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AdminPages {
@@ -85,6 +89,8 @@ impl AdminKind {
                 EntryClass::AccountPolicy,
                 EntryClass::DynGroup,
                 EntryClass::PosixGroup,
+                // Such as idm_all_persons.
+                EntryClass::System,
                 EntryClass::TimeBoundedGrant,
             ],
             AdminKind::OAuth2 => &[
@@ -241,11 +247,18 @@ impl QueryServerReadTransaction<'_> {
         ])))?;
         managed.retain(|entry| entry.get_uuid() != reader);
 
-        Ok(self
-            .get_accesscontrols()
-            .effective_permission_check(&ident.project_reauthenticated(now), None, &managed)?
-            .iter()
-            .any(|may| is_managed(may, kind)))
+        let unlocked = ident.project_reauthenticated(now);
+        for entries in managed.chunks(MANAGED_CHUNK) {
+            let found = self
+                .get_accesscontrols()
+                .effective_permission_check(&unlocked, None, entries)?
+                .iter()
+                .any(|may| is_managed(may, kind));
+            if found {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -409,6 +422,8 @@ mod tests {
             (UUID_IDM_SCHEMA_ADMINS, NOBODY),
             (UUID_IDM_SERVICE_ACCOUNT_ADMINS, NOBODY),
             (UUID_IDM_RECYCLE_BIN_ADMINS, NOBODY),
+            // Their rules are about the domain entry and about synchronisation.
+            (UUID_DOMAIN_ADMINS, NOBODY),
             // The switch that this replaces.
             (UUID_IDM_UI_ENABLE_EXPERIMENTAL_FEATURES, NOBODY),
         ] {
@@ -513,6 +528,43 @@ mod tests {
                 NOBODY,
             ),
             (
+                "built-in groups",
+                class_is(EntryClass::System),
+                &list[..],
+                mail.clone(),
+                GROUPS,
+            ),
+            (
+                "the domain",
+                ProtoFilter::Eq(
+                    Attribute::Uuid.to_string(),
+                    STR_UUID_DOMAIN_INFO.to_string(),
+                ),
+                &list[..],
+                mail.clone(),
+                NOBODY,
+            ),
+            (
+                "all but the domain",
+                ProtoFilter::AndNot(Box::new(ProtoFilter::Eq(
+                    Attribute::Uuid.to_string(),
+                    STR_UUID_DOMAIN_INFO.to_string(),
+                ))),
+                &list[..],
+                mail.clone(),
+                ALL,
+            ),
+            (
+                "one person",
+                ProtoFilter::Eq(
+                    Attribute::Uuid.to_string(),
+                    OTHER.as_hyphenated().to_string(),
+                ),
+                &list[..],
+                mail.clone(),
+                ALL,
+            ),
+            (
                 "people or clients",
                 ProtoFilter::Or(vec![person(), class_is(EntryClass::OAuth2ResourceServer)]),
                 &list[..],
@@ -577,5 +629,119 @@ mod tests {
         );
         txn.commit().expect("commit");
         assert_eq!(pages(server, READER).await, NOBODY);
+    }
+
+    /// Every class that an entry has must count as possible for its kind. This finds built-in
+    /// classes that are missing in [`AdminKind::sometimes`].
+    #[qs_test]
+    async fn test_admin_pages_know_the_classes_of_builtin_entries(server: &QueryServer) {
+        let mut txn = server.read().await.expect("txn");
+        for kind in [AdminKind::People, AdminKind::Groups, AdminKind::OAuth2] {
+            for entry in txn
+                .internal_search(filter!(f_eq(Attribute::Class, kind.class().into())))
+                .expect("search")
+            {
+                for class in entry
+                    .get_ava_as_iutf8(Attribute::Class)
+                    .into_iter()
+                    .flatten()
+                {
+                    assert_ne!(
+                        kind.has_class(class, txn.get_schema()),
+                        Some(false),
+                        "{kind:?} {} {class}",
+                        entry.get_display_id()
+                    );
+                }
+            }
+        }
+    }
+
+    /// For members of any two built-in groups: a page that is of use, by the access checks over
+    /// the entries that exist, is never missing.
+    #[qs_test]
+    async fn test_admin_pages_hide_nothing_from_builtin_groups(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+        setup(&mut txn);
+        let mut client = entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (
+                Attribute::Class,
+                EntryClass::OAuth2ResourceServer.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::OAuth2ResourceServerPublic.to_value()
+            ),
+            (Attribute::Name, Value::new_iname("client")),
+            (Attribute::DisplayName, Value::new_utf8s("client"))
+        );
+        client.add_ava(
+            Attribute::OAuth2RsOriginLanding,
+            Value::new_url_s("https://client.example.com").expect("url"),
+        );
+        txn.internal_create(vec![client]).expect("create");
+        let roles: Vec<Uuid> = txn
+            .internal_search(filter!(f_eq(Attribute::Class, EntryClass::Group.into())))
+            .expect("groups")
+            .iter()
+            .filter(|group| {
+                group.get_uuid() < DYNAMIC_RANGE_MINIMUM_UUID
+                    && !group.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
+            })
+            .map(|group| group.get_uuid())
+            .collect();
+        txn.commit().expect("commit");
+        assert!(roles.len() > 20);
+
+        for (i, first) in roles.iter().enumerate() {
+            // The first with itself is that group alone.
+            for second in &roles[i..] {
+                let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+                for role in BTreeSet::from([first, second]) {
+                    change(
+                        &mut txn,
+                        *role,
+                        Modify::Present(Attribute::Member, Value::ReferN(READER)),
+                    );
+                }
+                txn.commit().expect("commit");
+
+                let shown = pages(server, READER).await;
+                let mut txn = server.read().await.expect("txn");
+                let entry = txn.internal_search_uuid(READER).expect("entry");
+                let ident = Identity::from_impersonate_entry_readonly(entry);
+                for (kind, shown) in [
+                    (AdminKind::People, shown.people),
+                    (AdminKind::Groups, shown.groups),
+                    (AdminKind::OAuth2, shown.oauth2),
+                ] {
+                    let entries = txn
+                        .internal_search(filter!(f_eq(Attribute::Class, kind.class().into())))
+                        .expect("search");
+                    let access = txn.get_accesscontrols();
+                    let unlocked = ident.project_reauthenticated(access.get_curtime());
+                    let of_use = access.create_class_permission_check(&ident, &kind.class())
+                        || access
+                            .effective_permission_check(&unlocked, None, &entries)
+                            .expect("permissions")
+                            .iter()
+                            .any(|may| may.target != READER && is_managed(may, kind));
+                    assert!(shown || !of_use, "{kind:?} for {first} and {second}");
+                }
+                drop(txn);
+
+                let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+                for role in BTreeSet::from([first, second]) {
+                    change(
+                        &mut txn,
+                        *role,
+                        Modify::Removed(Attribute::Member, PartialValue::Refer(READER)),
+                    );
+                }
+                txn.commit().expect("commit");
+            }
+        }
     }
 }
