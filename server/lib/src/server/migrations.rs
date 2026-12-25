@@ -16,9 +16,17 @@ use std::collections::{BTreeMap, BTreeSet};
 /// makes the same changes.
 const LEVEL_UPGRADE_KEEPS: &[Attribute] = &[Attribute::Member, Attribute::Class];
 /// Kubidm: the same for the first start on an upstream database that has the target domain level.
-/// Only what `kubidm_complete_member_lists` repairs, as a replica that still runs upstream can
-/// replicate with one that runs Kubidm.
+/// Not the class: replicas of this level can replicate with each other, and nothing repairs a class
+/// that differs under one change id.
 const UPSTREAM_CONVERSION_KEEPS: &[Attribute] = &[Attribute::Member];
+
+#[cfg(test)]
+thread_local! {
+    /// Kubidm: start up without the development taint, also if the tests are built as a
+    /// pre-release. That is a constant of the build, and runs the last domain migration again.
+    pub(crate) static START_AS_RELEASE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
 
 impl QueryServer {
     #[instrument(level = "info", name = "system_initialisation", skip_all)]
@@ -196,6 +204,8 @@ impl QueryServer {
         let domain_info_version = write_txn.get_domain_version();
         let domain_patch_level = write_txn.get_domain_patch_level();
         let domain_development_taint = write_txn.get_domain_development_taint();
+        #[cfg(test)]
+        let domain_development_taint = domain_development_taint && !START_AS_RELEASE.get();
         debug!(
             ?db_domain_version,
             ?domain_patch_level,
@@ -409,6 +419,7 @@ pub(super) fn kubidm_extension_access_control_profiles(
 
 /// Kubidm: the built-in accounts and groups at the target domain and extension level. A group
 /// can be listed again to add members to it.
+#[cfg(test)]
 pub(super) fn kubidm_shipped_entries() -> Result<Vec<EntryInitNew>, OperationError> {
     // An upstream sync that raises the target must switch to the new level's migration data.
     const { assert!(DOMAIN_TGT_LEVEL == DOMAIN_LEVEL_1_13) };
@@ -416,15 +427,22 @@ pub(super) fn kubidm_shipped_entries() -> Result<Vec<EntryInitNew>, OperationErr
 
     let mut entries = dl_target::phase_5_builtin_admin_entries()?;
     entries.extend(dl_target::phase_6_builtin_non_admin_entries()?);
-    entries.extend(migration_data::dl14::kubidm_builtin_entries()?);
+    entries.extend(kubidm_own_entries()?);
+    Ok(entries)
+}
+
+/// Kubidm: the built-in accounts and groups that upstream does not ship, and the members that
+/// Kubidm adds to a group of upstream.
+fn kubidm_own_entries() -> Result<Vec<EntryInitNew>, OperationError> {
+    let mut entries = migration_data::dl14::kubidm_builtin_entries()?;
     entries.extend(kubidm_extension_entries(KUBIDM_EXTENSION_TGT_LEVEL)?);
     Ok(entries)
 }
 
-/// Kubidm: the members of the [kubidm_shipped_entries], by group.
-fn kubidm_shipped_members() -> Result<BTreeMap<Uuid, BTreeSet<Uuid>>, OperationError> {
+/// Kubidm: the members of the [kubidm_own_entries], by group.
+fn kubidm_own_members() -> Result<BTreeMap<Uuid, BTreeSet<Uuid>>, OperationError> {
     let mut shipped: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
-    for entry in kubidm_shipped_entries()? {
+    for entry in kubidm_own_entries()? {
         if let (Some(group), Some(members)) = (
             entry.get_uuid(),
             entry.get_ava_as_refuuid(Attribute::Member),
@@ -1080,16 +1098,20 @@ impl QueryServerWriteTransaction<'_> {
         self.modify_apply(partial)
     }
 
-    /// Add the shipped members that a list lacks although it went through an upgrade, and keep
-    /// its change id. As the upgrade does the same (see `kubidm_migrate_modify`), the lists of
+    /// Add the members that Kubidm ships and that a list lacks although it went through an
+    /// upgrade, and keep its change id. As the upgrade does the same (see `kubidm_migrate_modify`), the lists of
     /// two replicas can differ under one change id, which replication does not repair:
     ///
     /// - The other replica was upgraded with a version that ships more members.
     /// - The other replica was the first one on Kubidm, and this one received the marker of the
     ///   extension level from it while it still ran upstream. So it skips those migrations.
     ///
-    /// A list that is older than the marker had all shipped members after the upgrade, and a
-    /// member that an administrator removed since then makes the list newer.
+    /// A list that is older than the marker had all these members after the upgrade, and a member
+    /// that an administrator removed since then makes the list newer.
+    ///
+    /// Never add a member that upstream ships: an administrator can have removed it before the
+    /// first start of Kubidm. That list is older than the marker too, so this would give back
+    /// access that was removed.
     pub(crate) fn kubidm_complete_member_lists(&mut self) -> Result<(), OperationError> {
         let Some(marker) = self.kubidm_stored_builtin(UUID_KUBIDM_EXTENSION_INFO)? else {
             return Ok(());
@@ -1100,7 +1122,7 @@ impl QueryServerWriteTransaction<'_> {
         let upgraded_at = *marker.get_changestate().at();
 
         let keep_before = std::mem::replace(&mut self.upgrade_keeps, &[Attribute::Member]);
-        for (group, members) in kubidm_shipped_members()? {
+        for (group, members) in kubidm_own_members()? {
             let stored = match self.internal_search_uuid(group) {
                 Ok(stored) => stored,
                 // Deleted.
@@ -1126,7 +1148,7 @@ impl QueryServerWriteTransaction<'_> {
                 warn!(
                     %group,
                     count = mods.len(),
-                    "A built-in group lacked shipped members since the upgrade, adding them"
+                    "A built-in group lacked members that Kubidm ships since the upgrade, adding them"
                 );
                 self.kubidm_migrate_modify(
                     &filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group))),

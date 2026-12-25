@@ -409,10 +409,10 @@ impl QueryServerWriteTransaction<'_> {
 
         let mut norm_cand: Vec<Entry<_, _>> = res?;
 
-        // Kubidm: in an upgrade that every replica runs on its own, the class that the memberof
+        // Kubidm: in an upgrade to a new domain level, the class that the memberof
         // plugin adds to a group must not replace a class that was added on another replica in
         // the meantime. See `kubidm_migrate_modify`.
-        if !self.upgrade_keeps.is_empty() {
+        if self.upgrade_keeps.contains(&Attribute::Class) {
             for (pre, post) in pre_candidates.iter().zip(norm_cand.iter_mut()) {
                 post.keep_change_ids_of_unchanged(pre, &[Attribute::Class]);
             }

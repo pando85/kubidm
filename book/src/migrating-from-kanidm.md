@@ -246,6 +246,11 @@ with each other.
 5. If a node does not converge, reinitialise it from the migrated node with
    `kanidmd refresh-replication-consumer --i-want-to-refresh-this-servers-database`, as you would in an upstream
    deployment (see [replication administration](repl/administration.md)).
+6. Compare the members of `idm_high_privilege` on all nodes (`kubidm group get idm_high_privilege`, with the URL of each
+   node). They can differ if a Kanidm node replicated with a Kubidm node against the rule above, and a restart does not
+   repair that. Groups that are missing there are not protected as privileged groups. Reinitialise the node that lacks
+   members from one that has them all, as in step 5. Don't edit the group on the node that lacks members: that spreads
+   the incomplete list.
 
 ## Troubleshooting
 

@@ -4,13 +4,14 @@
 //! `replication_design_and_notes.md`.
 
 use super::{
-    assert_repl_entry_equal, repl_entry, repl_modify, repl_session_setup, repl_settle,
-    repl_settle_pair, FirstPull, ReplSessionSetup,
+    assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_pull,
+    repl_session_setup, repl_settle, repl_settle_pair, FirstPull, ReplSessionSetup,
 };
 use crate::prelude::*;
 use crate::repl::cid::Cid;
 use crate::repl::entry::State;
 use crate::server::builtin_missing::tests::{delete, reap, remigrate, start_up, Deleted};
+use crate::server::migrations::START_AS_RELEASE;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -574,7 +575,82 @@ async fn test_repl_member_changes_survive_conversion(a: &QueryServer, b: &QueryS
     assert!(!has_member(b, GROUP, UUID_IDM_ADMINS).await);
 }
 
-/// The same if B still ran upstream when A started, against the documentation. The marker of A
+/// The start of a release: no domain migration runs at the target level.
+async fn start_up_as_release(server: &QueryServer, ct: Duration) {
+    START_AS_RELEASE.set(true);
+    start_up(server, ct).await;
+    START_AS_RELEASE.set(false);
+}
+
+/// An administrator removed members that upstream ships while the database still ran upstream.
+/// No start of Kubidm gives that access back.
+#[qs_pair_test]
+async fn test_repl_conversion_keeps_removed_members(a: &QueryServer, b: &QueryServer) {
+    const REMOVED: [(Uuid, Uuid); 2] = [
+        (UUID_IDM_PEOPLE_ADMINS, UUID_IDM_ADMINS),
+        (GROUP, UUID_IDM_RADIUS_SERVERS),
+    ];
+    let (_, ct) = setup_upstream_1_13(a, b).await;
+    for (group, member) in REMOVED {
+        assert!(has_member(a, group, member).await);
+        repl_modify(a, ct, group, remove_member(member)).await;
+    }
+    repl_settle(&[a, b], ct + SECOND).await;
+
+    // The second round is a restart.
+    for round in 0..2 {
+        let ct = ct + SECOND * (10 + round * 10);
+        start_up_as_release(a, ct).await;
+        start_up_as_release(b, ct + SECOND * 2).await;
+        repl_settle(&[a, b], ct + SECOND * 4).await;
+        for server in [a, b] {
+            for (group, member) in REMOVED {
+                assert!(!has_member(server, group, member).await);
+            }
+            assert_fork_members(server).await;
+        }
+        assert_repl_entry_equal(&[a, b], GROUP).await;
+        assert_repl_entry_equal(&[a, b], UUID_IDM_PEOPLE_ADMINS).await;
+    }
+}
+
+/// A known limit, and why servers that run upstream must not replicate with Kubidm: A receives
+/// a change of the list that B made while it still ran upstream, and B becomes Kubidm before it
+/// pulls from A. Then the lists differ under one change id, and are newer than the marker of A.
+/// A restart does not repair that, only a refresh of the server that lacks members.
+#[qs_pair_test]
+async fn test_repl_conversion_after_a_pull_from_upstream(a: &QueryServer, b: &QueryServer) {
+    let (setup, ct) = setup_upstream_1_13(a, b).await;
+    start_up_as_release(a, ct).await;
+    repl_modify(b, ct + SECOND * 2, GROUP, add_member(setup.account)).await;
+    assert!(repl_pull(b, a, ct + SECOND * 3).await);
+    start_up_as_release(b, ct + SECOND * 4).await;
+    repl_settle(&[a, b], ct + SECOND * 6).await;
+
+    start_up_as_release(a, ct + SECOND * 7).await;
+    start_up_as_release(b, ct + SECOND * 9).await;
+    repl_settle(&[a, b], ct + SECOND * 11).await;
+    assert!(!has_member(a, GROUP, UUID_IDM_APPROVAL_ADMINS).await);
+    assert_fork_members(b).await;
+    assert_eq!(
+        attr_cid(a, GROUP, Attribute::Member).await,
+        attr_cid(b, GROUP, Attribute::Member).await
+    );
+
+    let mut from = b.read().await.unwrap();
+    let mut to = a.write(ct + SECOND * 12).await.unwrap();
+    repl_initialise(&mut from, &mut to).expect("refresh");
+    to.commit().expect("commit");
+    drop(from);
+    repl_settle(&[a, b], ct + SECOND * 13).await;
+    for server in [a, b] {
+        assert_fork_members(server).await;
+        assert!(has_member(server, GROUP, setup.account).await);
+    }
+    assert_repl_entry_equal(&[a, b], GROUP).await;
+}
+
+/// B still ran upstream when A started, against the documentation. The marker of A
 /// replicates to B, so that B does not run the migrations of the extension levels.
 #[qs_pair_test]
 async fn test_repl_conversion_while_the_other_server_runs(a: &QueryServer, b: &QueryServer) {

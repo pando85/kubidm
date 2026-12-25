@@ -5,8 +5,8 @@
 //! of the attribute (see `kubidm_migrate_modify`). So replicas that are upgraded with different
 //! versions of the same level must add the same ones. Otherwise they hold different values under
 //! one change id, which replication does not repair. A later start with the newer version does
-//! (see `kubidm_complete_member_lists`), but only for the members, and only if nobody changed the
-//! list since the first start of Kubidm.
+//! (see `kubidm_complete_member_lists`), but only for the members that upstream does not ship, and
+//! only if nobody changed the list since the first start of Kubidm.
 
 use crate::prelude::*;
 use std::collections::BTreeSet;

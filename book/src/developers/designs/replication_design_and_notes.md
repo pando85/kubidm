@@ -503,10 +503,17 @@ A value that keeps its change ID does not replicate. Two rules follow:
 - **What the built-in groups ship with must not change once a domain level is released.** Servers that are upgraded with
   different versions would hold different values under one change ID. `shipped_groups_guard.rs` fails if it does.
 
-If the lists of two servers do differ, `kubidm_complete_member_lists` repairs that at the next start. A list that is
-older than the marker of the extension level went through the upgrade and was not changed since, so it must have all
-shipped members. This also covers a server that still ran upstream while another one already ran Kubidm: it receives the
-marker, and skips the migrations of the extension levels. Mixing them is not supported, but a rolling restart does it.
+If the lists of two servers do differ, `kubidm_complete_member_lists` repairs some cases at the next start. A list that
+is older than the marker of the extension level went through the upgrade and was not changed since, so it must have all
+members that Kubidm ships. This covers a server that received the marker while it still ran upstream, and so skips the
+migrations of the extension levels. It adds only the members that upstream does not ship. An administrator can have
+removed one of the others before the first start of Kubidm, and must not get that access back.
+
+It does not repair a list that was changed after the marker was made. That happens if servers that run upstream
+replicate with Kubidm, which is not supported: Kubidm pulls a change of `idm_high_privilege` from upstream, and the
+other server becomes Kubidm before it has pulled from the first one. Then the first server lacks the members that Kubidm
+ships, under the same change ID. Neither replication nor a restart repairs that, only a refresh of the server that lacks
+them.
 
 #### What it does not cover
 
@@ -514,7 +521,7 @@ Replication keeps the newest value of an attribute as a whole:
 
 - If the members of one group are changed on two servers during an upgrade, the later change wins.
 - If the members of `idm_high_privilege` are changed on a server that still runs upstream and replicates with Kubidm,
-  the group can lose the members that Kubidm ships.
+  the group can lose the members that Kubidm ships, on one server or on all, see above.
 - An administrator removed a member that Kubidm ships. Each migration adds it again, so at every start of a pre-release.
 - `kubidmd domain remigrate` runs the migrations of two levels. A value that differs between the two changes there and
   back, and counts as changed. In 1.13 these are values of four access control profiles.
