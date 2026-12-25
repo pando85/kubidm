@@ -203,11 +203,19 @@ impl QueryServerWriteTransaction<'_> {
         // `RecycledDirectMemberOf`, which adds members with internal writes. Apply the approval
         // gate on high privilege membership here, before anything is written (see
         // `plugins::approval_gate`).
-        let restored_groups: BTreeSet<Uuid> = pre_candidates
-            .iter()
-            .filter_map(|entry| entry.get_ava_as_refuuid(Attribute::RecycledDirectMemberOf))
-            .flatten()
-            .collect();
+        let mut restored_groups: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+        for entry in &pre_candidates {
+            for group in entry
+                .get_ava_as_refuuid(Attribute::RecycledDirectMemberOf)
+                .into_iter()
+                .flatten()
+            {
+                restored_groups
+                    .entry(group)
+                    .or_default()
+                    .insert(entry.get_uuid());
+            }
+        }
         crate::plugins::approval_gate::approval_gate_check_member_adds(
             self,
             &re.ident,

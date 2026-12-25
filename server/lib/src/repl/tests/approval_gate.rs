@@ -887,10 +887,10 @@ async fn test_repl_gate_approved_into_approved(a: &QueryServer, b: &QueryServer)
             .await
             .expect("add");
         let target = if group == STAFF { TEAM } else { STAFF };
-        let request = approved_for(a, ct + SEC(at + 1), LEAD, target, group).await;
         if group == INNER {
-            converge(&[a, b], ct + SEC(at + 1)).await;
+            converge(&[a, b], ct + SEC(at)).await;
         }
+        let request = approved_for(a, ct + SEC(at + 1), LEAD, target, group).await;
         execute_as(a, ct + SEC(at + 2), LEAD, request)
             .await
             .expect("execute");

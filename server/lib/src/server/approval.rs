@@ -2778,8 +2778,8 @@ impl QueryServerWriteTransaction<'_> {
         let entry = entry.ok_or(OperationError::NoMatchingEntries)?;
 
         // Only pending (or invalid) requests can be cancelled, decided ones are final, except
-        // for an approval that can not be used, and one to add a group member: it holds the
-        // members of groups until it is used (see `hold`). A malformed request can still be cancelled
+        // for an approval that can not be used, and one to add a member to a high privilege
+        // group: if that member is a group, the request holds groups until it is used (see `hold`). A malformed request can still be cancelled
         // based on its stored state.
         let now = self.get_curtime_odt();
         let (state, lapsed) = match approval_request_resolve(self, &entry, now) {

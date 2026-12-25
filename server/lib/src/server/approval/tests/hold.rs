@@ -332,3 +332,75 @@ async fn test_approval_hold_revive(server: &QueryServer) {
     txn.revive_recycled(&revive).expect("revive");
     assert!(is_member(&mut txn, held.inner, held.fx.target));
 }
+
+/// Who is recorded in the request can come back, with a write, a revive, or in another held group.
+#[qs_test]
+async fn test_approval_hold_recorded_members(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let mut txn = server.write(ct).await.unwrap();
+    let held = setup(&mut txn);
+    let (manager, person) = (held.fx.manager, held.fx.target);
+    let request = filed(&mut txn, &held, ct);
+    decide_as(&mut txn, held.fx.approver, request, approve(), ct).expect("approve");
+
+    for (group, member) in [(held.inner, person), (held.team, held.inner)] {
+        let out = ModifyList::new_remove(Attribute::Member, PartialValue::Refer(member));
+        modify_member_as(&mut txn, manager, group, &out).expect("remove");
+        // Not together with someone else, and removing opens the group for nobody else.
+        let mut more = ModifyList::new_append(Attribute::Member, Value::ReferN(member));
+        more.push_mod(Modify::Present(
+            Attribute::Member,
+            Value::ReferN(held.fx.outsider),
+        ));
+        let refused = Err(OperationError::AP0005GroupMembersHeld(request));
+        assert_eq!(modify_member_as(&mut txn, manager, group, &more), refused);
+        assert_eq!(try_add(&mut txn, manager, group, held.fx.outsider), refused);
+        assert_eq!(
+            execute_as(&mut txn, manager, request),
+            Err(OperationError::AP0003ApprovalNotUsable)
+        );
+        add_member_as(&mut txn, manager, group, member).expect("back");
+    }
+
+    let admin = txn.internal_search_uuid(UUID_ADMIN).expect("admin");
+    let revive = crate::event::ReviveRecycledEvent::new_impersonate_entry(
+        admin,
+        filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(person))),
+    );
+    txn.internal_delete_uuid(person).expect("delete");
+    txn.revive_recycled(&revive).expect("revive");
+    assert!(is_member(&mut txn, held.inner, person));
+    execute_as(&mut txn, manager, request).expect("execute");
+}
+
+/// A request that can't be executed any more, because its requester or target is gone.
+#[qs_test]
+async fn test_approval_hold_deleted_party(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    for approved in [false, true] {
+        for requester in [false, true] {
+            // Dropped, so each case starts anew.
+            let mut txn = server.write(ct).await.unwrap();
+            let held = setup(&mut txn);
+            let request = filed(&mut txn, &held, ct);
+            if approved {
+                decide_as(&mut txn, held.fx.approver, request, approve(), ct).expect("approve");
+            }
+            let outsider = held.fx.outsider;
+            assert_eq!(
+                try_add(&mut txn, UUID_IDM_ADMIN, held.team, outsider),
+                Err(OperationError::AP0005GroupMembersHeld(request))
+            );
+            let gone = if requester {
+                held.fx.manager
+            } else {
+                held.fx.direct
+            };
+            txn.internal_delete_uuid(gone).expect("delete");
+            assert_eq!(
+                try_add(&mut txn, UUID_IDM_ADMIN, held.team, outsider),
+                Ok(())
+            );
+        }
+    }
+}

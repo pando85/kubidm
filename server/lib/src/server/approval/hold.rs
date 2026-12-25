@@ -1,7 +1,7 @@
 //! Kubidm: the groups whose members are held while an approval is open.
 //!
 //! An approval to add a group to a high privilege group is for the members that the group had
-//! when the request was filed. While the request is open, nobody can be added to the group, nor
+//! when the request was filed. While the request is open, nobody else can be added to the group, nor
 //! to the groups nested in it (`plugins::approval_gate` refuses it). A new member would make the
 //! request useless anyway, because it can only be executed for the recorded members.
 //!
@@ -15,12 +15,16 @@
 //! - otherwise from the moment the request is approved.
 //!
 //! The hold ends with the request: when it is executed, rejected, cancelled or past its time, or
-//! when its policy is disabled. Whoever filed it and approval admins can cancel it, also when it
+//! when its policy is disabled. A request whose target or requester was deleted can't be executed, so
+//! it holds nothing. One whose members differ goes on holding: they can become the same again, and
+//! removing a member must not open the group. Whoever filed it and approval admins can cancel it, also when it
 //! is approved already.
 //!
 //! # What is not held
 //!
 //! - removing members;
+//! - members that are recorded in the request, because the approval is for them: so a member who was
+//!   removed by mistake can come back;
 //! - writes by the server itself, such as migration files;
 //! - a SCIM sync. It only writes the members of groups that it owns, and a request can't name a
 //!   group that is, or contains, an entry of a sync agreement. So it never meets a hold;
@@ -60,11 +64,34 @@ fn may_add_members(
     }
 }
 
-/// The first of `groups` whose members are held. If more than one request holds it, the one that
-/// ends last.
+/// What a write adds to a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NewMembers {
+    These(BTreeSet<Uuid>),
+    /// The group becomes a dynamic one, so its rule adds the members.
+    ByRule,
+}
+
+/// Whether the entry that `uuid` names is there, and not in the recycle bin.
+fn is_live(
+    qs: &mut QueryServerWriteTransaction,
+    uuid: Option<Uuid>,
+) -> Result<bool, OperationError> {
+    let Some(uuid) = uuid else {
+        return Ok(false);
+    };
+    match qs.internal_search_uuid(uuid) {
+        Ok(_) => Ok(true),
+        Err(OperationError::NoMatchingEntries) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// The first of `groups` that is held and gets a member that the request is not for. If more than
+/// one request holds it, the one that ends last.
 pub(crate) fn approval_held_group(
     qs: &mut QueryServerWriteTransaction,
-    groups: &BTreeSet<Uuid>,
+    groups: &BTreeMap<Uuid, NewMembers>,
 ) -> Result<Option<HeldGroup>, OperationError> {
     if groups.is_empty() {
         return Ok(None);
@@ -119,8 +146,16 @@ pub(crate) fn approval_held_group(
         if until <= now {
             continue;
         }
-        for group in groups {
+        if !is_live(qs, entry.get_ava_single_refer(Attribute::ApprovalTarget))?
+            || !is_live(qs, entry.get_ava_single_refer(Attribute::ApprovalRequestor))?
+        {
+            continue;
+        }
+        for (group, new) in groups {
             if *group != member && !contents.contains(group) {
+                continue;
+            }
+            if matches!(new, NewMembers::These(new) if new.is_subset(&contents)) {
                 continue;
             }
             // The first group, and for it the last request to end.

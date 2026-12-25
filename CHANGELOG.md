@@ -48,11 +48,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   member, group and server it is about, and what to do. **The member is not removed**: check each report. A report can
   also be about a member that is meant to be there, such as one that a migration file added. See
   [Approvals](https://pando85.github.io/kubidm/master/access_control/approvals.html#more-than-one-server)
-- **While an approval request to add a group to a high privilege group is open, nobody can be added to that group or the
-  groups nested in it.** The answer is `AP0005GroupMembersHeld` with the request. Removing members still works. The hold
-  ends when the request is executed, rejected, cancelled or past its time, and whoever filed it or an approval admin can
-  now also cancel it when it is approved already. Filing a request only holds groups that the requester manages; other
-  ones are held once it is approved. See
+- **While an approval request to add a group to a high privilege group is open, nobody new can be added to that group or
+  the groups nested in it.** The answer is `AP0005GroupMembersHeld` with the request. Removing members still works, and
+  who was in them when the request was filed can come back. The hold ends when the request is executed, rejected,
+  cancelled or past its time, and whoever filed it or an approval admin can now also cancel it when it is approved
+  already. Filing a request only holds groups that the requester manages; other ones are held once it is approved. See
   [Held groups](https://pando85.github.io/kubidm/master/access_control/approvals.html#held-groups)
 - An approval request that was executed stays `consumed`, also if a server that had not heard of it ended it later
 - Enabling an approval policy that is enabled already no longer counts as a break in what it covers, and still wins over

@@ -302,7 +302,7 @@ pub(super) fn refusal(err: &OperationError, group: &DirectoryRecord) -> Refusal 
             "Nobody can be added to this group for now.",
         )
         .next(format!(
-            "Someone asked for approval to add {}, or a group it is in, to a high privilege group. That is for the members it has now, so nobody can join until the request {request} is carried out or ends. You can still remove members. Whoever filed the request, or an approval admin, can cancel it with the command line tool.",
+            "Someone asked for approval to add {}, or a group it is in, to a high privilege group. That is for the members it had then, so nobody new can join until the request {request} is carried out or ends. You can still remove members. Whoever filed the request, or an approval admin, can cancel it with the command line tool.",
             group.row.name
         ))
         .command(format!("kubidm system approval request cancel {request}")),
