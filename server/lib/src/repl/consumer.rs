@@ -509,6 +509,18 @@ impl QueryServerWriteTransaction<'_> {
 
         debug!(?ctx_ranges);
 
+        // Kubidm: what we write because of a merge must be newer than what we merged. If the clock of
+        // another server is a bit ahead, our change would lose against the one that it corrects, and
+        // the servers would stay different. A clock that is far off must not spread.
+        let newest = ctx_ranges
+            .values()
+            .map(|range| range.ts_max)
+            .filter(|ts| *ts <= txn_cid.ts + REPL_SUPPLIER_ADVANCE_WINDOW)
+            .max();
+        if let Some(newest) = newest {
+            self.advance_cid(&newest);
+        }
+
         // Kubidm: the anchors of the supplier go first, because entries are only added to change
         // ids that the RUV has. See update_entry_changestate.
         self.be_txn

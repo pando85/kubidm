@@ -701,6 +701,11 @@ recycle bin would otherwise keep it there. If two servers repair the same entry 
 attribute wins, and a removed attribute stays removed, because a repair never writes a value again that is still there.
 In the worst case that is invalid again and gets one more repair, which removes more.
 
+A repair must have a newer change id than what it repairs. The clock of the other server can be ahead, so
+`consumer_apply_changes_v1` first makes the change id of the transaction newer than all that arrives (`advance_cid`). It
+ignores clocks that are more than 10 minutes ahead, because a clock that is far off must not spread. Such servers can
+stay different until the entry is changed again.
+
 If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
 upstream does, on this server only. Every start logs entries that are in that state, see
 `kubidm_report_local_conflicts`. Nothing corrects them, because they can also have been deleted on purpose.

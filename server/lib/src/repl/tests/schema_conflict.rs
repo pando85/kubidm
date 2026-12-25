@@ -427,12 +427,14 @@ async fn test_repl_schema_conflict_older_version() {
 /// come to a rest, and those with the repair have the same.
 #[tokio::test]
 async fn test_repl_schema_conflict_random_changes() {
-    for seed in 0..6 {
-        random_changes(seed, seed % 2 == 1).await;
+    for seed in 0..4 {
+        random_changes(seed, seed % 2 == 1, Duration::ZERO).await;
+        random_changes(seed, seed % 2 == 1, SECOND).await;
     }
 }
 
-async fn random_changes(seed: u32, with_older: bool) {
+/// The clock of the second server is ahead by `skew`, and that of the third one by twice as much.
+async fn random_changes(seed: u32, with_older: bool, skew: Duration) {
     let a = &crate::testkit::setup_test(Default::default()).await;
     let b = &crate::testkit::setup_test(Default::default()).await;
     let c = &crate::testkit::setup_test(Default::default()).await;
@@ -442,11 +444,12 @@ async fn random_changes(seed: u32, with_older: bool) {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
         (state >> 16) % bound
     };
-    let mut ct = setup(&servers).await;
+    let mut now = setup(&servers).await;
     let mut log = Vec::new();
     for _ in 0..60 {
-        ct += Duration::from_millis(100);
+        now += Duration::from_millis(100);
         let on = next(3) as usize;
+        let ct = now + skew * on as u32;
         let uuid = [GROUP, PARENT, UUID_IDM_HIGH_PRIVILEGE][next(3) as usize];
         let kind = next(16);
         let modify = match kind {
@@ -494,11 +497,12 @@ async fn random_changes(seed: u32, with_older: bool) {
     }
 
     // The last pulls, until there is nothing left.
-    ct += SECOND;
+    now += SECOND * 3;
     let mut rounds = 0;
     loop {
         let mut changed = false;
         for (i, to) in servers.iter().enumerate() {
+            let ct = now + skew * i as u32;
             for (j, from) in servers.iter().enumerate() {
                 if i != j {
                     changed |= if with_older && i == 2 {
@@ -513,7 +517,10 @@ async fn random_changes(seed: u32, with_older: bool) {
             break;
         }
         rounds += 1;
-        assert!(rounds < 8, "seed {seed} doesn't settle: {log:#?}");
+        assert!(
+            rounds < 8,
+            "seed {seed}, skew {skew:?} doesn't settle: {log:#?}"
+        );
     }
     println!("seed {seed}, {rounds} rounds: {log:#?}");
     for uuid in [GROUP, PARENT, UUID_IDM_HIGH_PRIVILEGE] {

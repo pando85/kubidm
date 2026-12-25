@@ -120,7 +120,17 @@ impl Entry<EntryIncremental, EntryCommitted> {
                 self.attrs.remove(attr);
             }
         }
-        self.valid.ecstate.change_ava(cid, attr);
+        // An older change id would hide this change from others for good. It can only be older if a
+        // clock is far off, see `consumer_apply_changes_v1`. Then the server with that clock sees
+        // the same problem, and what it does counts.
+        if self
+            .valid
+            .ecstate
+            .get_attr_cid(attr)
+            .is_none_or(|current| current < cid)
+        {
+            self.valid.ecstate.change_ava(cid, attr);
+        }
     }
 
     /// The attributes that no class in `classes` allows.

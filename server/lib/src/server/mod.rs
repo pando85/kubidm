@@ -2642,6 +2642,12 @@ impl<'a> QueryServerWriteTransaction<'a> {
         &self.cid
     }
 
+    /// Kubidm: make the change id of this transaction newer than `ts`. This must be called before
+    /// the transaction changes anything. The next transactions follow, as if the clock was ahead.
+    pub(crate) fn advance_cid(&mut self, ts: &Duration) {
+        *self.cid = Cid::new_lamport(self.cid.s_uuid, self.cid.ts, ts);
+    }
+
     pub(crate) fn get_key_providers_mut(&mut self) -> &mut KeyProvidersWriteTransaction<'a> {
         &mut self.key_providers
     }
