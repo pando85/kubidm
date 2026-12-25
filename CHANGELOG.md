@@ -15,10 +15,10 @@ Target: Kubidm 1.13.0.
 
 - Replication: people could keep access on other servers after it was taken away. If a group was taken out of its parent
   group and also changed, for example its description, before another server pulled, the members of the group kept what
-  the parent grants on that server, up to high privilege. The same happened on the server that first saw two groups
-  with the same name, which moves both to the recycle bin. Also, after two
-  servers created a group with the same UUID, members of the group that stays could lose their membership on one
-  server. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the same code. **Upgrade every server.** See
+  the parent grants on that server, up to high privilege. The same happened on the server that first saw two groups with
+  the same name, which moves both to the recycle bin. Also, after two servers created a group with the same UUID,
+  members of the group that stays could lose their membership on one server. Affects v1.13.0-rc.1 to rc.4, and Kanidm
+  has the same code. **Upgrade every server.** See
   [Access Stays on One Node](https://pando85.github.io/kubidm/master/runbooks/replication.html#access-stays-on-one-node)
 - Groups that are members of each other: when one of them was taken out of another group, or that group lost access or
   was deleted, all of them and their members kept the access, also on a single server. Such a loop is unusual, but it

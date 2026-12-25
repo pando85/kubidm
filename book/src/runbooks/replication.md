@@ -184,8 +184,8 @@ first. Otherwise repeat the changes afterwards.
 
 ## Access stays on one node
 
-Before 1.13.0, and in upstream, a node could miss that people lost access. They still counted as members of a group on that
-node, and on the others not. This happened in two cases:
+Before 1.13.0, and in upstream, a node could miss that people lost access. They still counted as members of a group on
+that node, and on the others not. This happened in two cases:
 
 - A group was taken out of its parent group and also changed, for example renamed or given another description, before
   the node pulled.
@@ -201,6 +201,14 @@ reports `MemberOfInvalid`, and its log names the entries:
 
 ```bash
 kubidmd database verify -c /etc/kubidm/server.toml
+```
+
+The check leaves out who is directly in a group that has temporary members, because those can end a moment later than
+planned. For such a group, ask each node for its former members instead, and compare the groups:
+
+```bash
+kubidm person get alice --url https://idm1.example.com
+kubidm person get alice --url https://idm2.example.com
 ```
 
 To correct it, let the nodes compute the memberships again. Upgrade all nodes first, or the groups in a loop stay wrong.

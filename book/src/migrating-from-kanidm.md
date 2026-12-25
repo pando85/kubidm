@@ -111,7 +111,19 @@ repository, point it at your existing volume and configuration instead.
 
 On first start Kubidm performs a one-time conversion: it keeps the Kanidm domain and patch levels and serialised data,
 and adds the Kubidm-only built-in entries and access controls. Allow the same startup time you would allow for an
-upstream upgrade (the server may reindex).
+upstream upgrade (the server may reindex). It also corrects memberships that Kanidm left wrong, and names them in the
+log.
+
+With a very large database, such as tens of thousands of people, the first start can take several minutes. Nothing may
+stop the server during that time, such as a Kubernetes probe or a service manager with a start timeout: it would begin
+again from the start. Nothing is lost if that happens. Allow 30 minutes, as in the
+[Kubernetes example](integrations/kubernetes_probes.md#startup-probe-healthz). systemd stops a service that is not ready
+after 90 seconds by default, so raise that before the first start with `systemctl edit kubidmd`:
+
+```ini
+[Service]
+TimeoutStartSec=30min
+```
 
 ### 3. Verify
 
@@ -238,6 +250,9 @@ The legacy names are supported permanently. You do not need to rename anything.
 All nodes of a replicated topology migrate in the same maintenance window. Kanidm and Kubidm nodes must never replicate
 with each other.
 
+A Kanidm 1.13 node that got changes from a Kubidm node before its own first start of Kubidm looks migrated already. It
+would then keep memberships that Kanidm left wrong.
+
 1. Stop writes and stop **all** nodes.
 2. Back up every node (step [1](#1-back-up)).
 3. Swap the image on the first node, start it and [verify](#3-verify) it.
@@ -265,8 +280,9 @@ that path as an alias. If a script hard-codes a different path from a custom Kan
 **A client reports an unknown server version.** Upstream clients compare versions loosely and keep working; upgrade the
 client to the Kubidm build when convenient to silence the warning.
 
-**The startup takes a long time.** The first start may reindex the database. Make sure probes allow for it (see
-[Kubernetes health probes](integrations/kubernetes_probes.md)) so the container is not restarted mid-migration.
+**The startup takes a long time.** The first start may reindex the database, and takes several minutes for a very large
+one. Make sure probes allow for it (see [Kubernetes health probes](integrations/kubernetes_probes.md)) so the container
+is not restarted mid-migration.
 
 If you are stuck, go back to Kanidm as the [FAQ](#faq) describes and
 [open an issue](https://github.com/pando85/kubidm/issues/new/choose) with the server logs.
