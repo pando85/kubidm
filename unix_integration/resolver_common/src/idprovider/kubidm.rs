@@ -22,7 +22,7 @@ use kubidm_proto::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::{broadcast, Mutex};
 
@@ -33,6 +33,12 @@ const KUBIDM_PWV1_KEY: &str = "kubidm-pw-v1";
 // keeps working after migrating. These are permanent.
 const LEGACY_HMAC_KEY: &str = "kanidm-hmac-key-v2";
 const LEGACY_PWV1_KEY: &str = "kanidm-pw-v1";
+
+/// For this long after the start, a sign-in does not wait for the next regular check if the server
+/// could not be reached. When a host boots, the first lookups are often made before its network is up.
+const START_PERIOD: Duration = Duration::from_secs(DEFAULT_OFFLINE_PROVIDER_CHECK_TIME);
+/// The least time between two of these checks. Without a network, each one can take a few seconds.
+const START_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 fn next_offline_check(now: SystemTime) -> SystemTime {
     let jitter = rand::random_range(0..DEFAULT_CACHE_TIMEOUT_JITTER_MS);
@@ -48,6 +54,10 @@ enum CacheState {
 
 struct KubidmProviderInternal {
     state: CacheState,
+    started: Instant,
+    /// When the server could not be reached for the last time.
+    last_lost: Option<Instant>,
+    request_timeout: Duration,
     client: KubidmClient,
     hmac_key: HmacS256Key,
     crypto_policy: CryptoPolicy,
@@ -157,6 +167,9 @@ impl KubidmProvider {
         Ok(KubidmProvider {
             inner: Mutex::new(KubidmProviderInternal {
                 state: CacheState::OfflineNextCheck(now),
+                started: Instant::now(),
+                last_lost: None,
+                request_timeout: Duration::from_secs(config.request_timeout),
                 client,
                 hmac_key,
                 crypto_policy,
@@ -347,9 +360,41 @@ impl KubidmProviderInternal {
         }
     }
 
+    /// Ask the server now if the next check is due. A valid token from the cache does not cause this
+    /// check, so without it a sign-in after a restart would only use the cache.
     #[instrument(level = "debug", skip_all)]
-    async fn is_online(&mut self) -> bool {
-        matches!(self.state, CacheState::Online)
+    async fn check_online_for_sign_in(&mut self, tpm: &mut BoxedDynTpm, now: SystemTime) -> bool {
+        let next_check = match self.state {
+            CacheState::Online => return true,
+            CacheState::Offline => return false,
+            CacheState::OfflineNextCheck(at_time) => at_time,
+        };
+
+        let check_early = self.started.elapsed() < START_PERIOD
+            && self
+                .last_lost
+                .is_none_or(|at| at.elapsed() >= START_CHECK_INTERVAL);
+
+        if now < next_check && !check_early {
+            return false;
+        }
+
+        // The check can be more than one request, but PAM does not wait much longer than for one.
+        let request_timeout = self.request_timeout;
+        match tokio::time::timeout(request_timeout, self.attempt_online(tpm, now)).await {
+            Ok(online) => online,
+            Err(_) => {
+                warn!("The server is too slow, using the cached credentials");
+                self.server_lost(now);
+                false
+            }
+        }
+    }
+
+    /// The server can't be reached. Don't make everybody wait for it, and try again later.
+    fn server_lost(&mut self, now: SystemTime) {
+        self.last_lost = Some(Instant::now());
+        self.state = CacheState::OfflineNextCheck(next_offline_check(now));
     }
 
     #[instrument(level = "debug", skip_all)]
@@ -383,7 +428,7 @@ impl KubidmProviderInternal {
                 }
                 Err(err) => {
                     error!(?err, "Provider online failed");
-                    self.state = CacheState::OfflineNextCheck(next_offline_check(now));
+                    self.server_lost(now);
                     return false;
                 }
             }
@@ -445,9 +490,9 @@ impl IdProvider for KubidmProvider {
         inner.check_online_right_meow(tpm, now).await
     }
 
-    async fn is_online(&self) -> bool {
+    async fn check_online_for_sign_in(&self, tpm: &mut BoxedDynTpm, now: SystemTime) -> bool {
         let mut inner = self.inner.lock().await;
-        inner.is_online().await
+        inner.check_online_for_sign_in(tpm, now).await
     }
 
     async fn mark_next_check(&self, now: SystemTime) {
@@ -501,7 +546,7 @@ impl IdProvider for KubidmProvider {
             // Offline?
             Err(ClientError::Transport(err)) => {
                 error!(?err, "transport error");
-                inner.state = CacheState::OfflineNextCheck(next_offline_check(now));
+                inner.server_lost(now);
                 Ok(UserTokenState::UseCached)
             }
             // Provider session error, need to re-auth
@@ -650,8 +695,7 @@ impl IdProvider for KubidmProvider {
                         error!(?err, "A client transport error occurred.");
                         // The resolver can now continue with the cached credentials, and the next
                         // authentication does not wait for the server again.
-                        inner.state =
-                            CacheState::OfflineNextCheck(next_offline_check(SystemTime::now()));
+                        inner.server_lost(SystemTime::now());
                         Err(IdpError::Transport)
                     }
                     Err(ClientError::Http(StatusCode::UNAUTHORIZED, reason, opid)) => {
@@ -805,7 +849,7 @@ impl IdProvider for KubidmProvider {
             // Offline?
             Err(ClientError::Transport(err)) => {
                 error!(?err, "transport error");
-                inner.state = CacheState::OfflineNextCheck(next_offline_check(now));
+                inner.server_lost(now);
                 Ok(GroupTokenState::UseCached)
             }
             // Provider session error, need to re-auth
@@ -824,7 +868,7 @@ impl IdProvider for KubidmProvider {
                         e, opid
                     ),
                 };
-                inner.state = CacheState::OfflineNextCheck(next_offline_check(now));
+                inner.server_lost(now);
                 Ok(GroupTokenState::UseCached)
             }
             // 404 / Removed.

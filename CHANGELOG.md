@@ -149,6 +149,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   host keeps what it has. This means that a password that was changed can still be used offline on a host where nobody
   has tried it with the server outside of a lock. **Upgrade the servers and the hosts** for this. Kanidm's own packages
   keep working. An account that the server reports as expired or deleted can't sign in offline afterwards
+- Unix clients: after a restart of `kubidm-unixd`, a sign-in asks the server first. Until now it used the cache for a
+  few minutes, so that a password that was changed still worked. The cache is used if the server can't be reached. The
+  first sign-in can then wait for it, up to `request_timeout` (4 seconds by default). In the first 3 minutes a sign-in
+  tries again after 5 seconds, because the network of a host can come up later than its first lookups
 - Unix clients: while the server can't be reached, wrong passwords are limited. After three wrong ones for an account,
   the same source has to wait 3 seconds before the next one, and 10 seconds after ten. Others can still sign in to that
   account
