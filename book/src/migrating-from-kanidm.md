@@ -69,7 +69,7 @@ gave them**:
 - one whose rule excludes the members of such a group.
 
 Otherwise whoever comes to match the rule would get the privileges of the built-in group. List your dynamic groups with
-the built-in groups that they are in, while Kanidm still runs. This needs the `kanidm` command line tool and
+the groups that they are in, while Kanidm still runs. This needs the `kanidm` command line tool and
 [jq](https://jqlang.org/):
 
 ```bash
@@ -78,7 +78,9 @@ kanidm group list -D idm_admin -o json | jq -r '
     def builtin: .uuid[0] | startswith("00000000-0000-0000-0000-");
     [.[] | select(builtin) | .spn[0]] as $builtin
     | .[] | select((.class | index("dyngroup")) and (builtin | not))
-    | "\(.spn[0]): \([(.memberof // [])[] | select(IN($builtin[]))] | join(", "))"'
+    | "\(.spn[0])",
+      "  built-in groups: \([(.memberof // [])[] | select(IN($builtin[]))] | join(", "))",
+      "  other groups: \([(.memberof // [])[] | select(IN($builtin[]) | not)] | join(", "))"'
 ```
 
 No output means that you have none. For each group that is listed:
@@ -86,8 +88,8 @@ No output means that you have none. For each group that is listed:
 - **If it is in a built-in group**, give the people who need that access a membership of their own, in a group with a
   list of members. Then take the group that leads there out of the built-in group.
 - **Check its rule**, in the file or command that you created it with, because `idm_admin` can't see rules in Kanidm. A
-  rule may not name, with `memberof` or `directmemberof`, its own group, a group that its group is in, or a dynamic
-  group whose rule leads back to it.
+  rule may not name, with `memberof` or `directmemberof`, its own group, one of the `other groups` that its group is in,
+  or a dynamic group whose rule leads back to it. Otherwise whoever was in the group once stays in it.
 
 Also make sure that you can sign in as `idm_admin`. If you miss a group, the log of the first start has an error that
 begins with `A dynamic group has no members until this is corrected`, with the command to correct it. The members are

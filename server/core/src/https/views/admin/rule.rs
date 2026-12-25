@@ -220,7 +220,7 @@ impl Fault {
                     "This rule asks for the members that it decides itself."
                 },
                 why: "It asks who is in this group, in a group that contains it, or in a group whose rule leads back here. So nothing decides who is in it.".to_string(),
-                next: "Change the rule so that it asks only for other groups. If it does already, look at the rules of those groups.",
+                next: "Change the rule so that it asks only for other groups. If it does already, look at the rules of those groups, and at what this group is in. The server log names all groups that take part in it.",
                 groups: Vec::new(),
             },
             DirectoryRuleFault::Excludes { groups, hidden } => {

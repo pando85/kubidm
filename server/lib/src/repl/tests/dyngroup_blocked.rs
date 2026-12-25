@@ -4,6 +4,7 @@
 use super::stale_memberof::wrong_memberships;
 use super::{repl_entry, repl_group, repl_initialise, repl_modify, repl_pull, repl_settle};
 use crate::credential::Credential;
+use crate::plugins::dyngroup_blocked::{find_reason, Reason};
 use crate::prelude::*;
 use crate::testkit::setup_test;
 use crate::value::TimeBoundedMember;
@@ -533,6 +534,239 @@ async fn test_repl_dyngroup_matches_rule(a: &QueryServer, b: &QueryServer) {
     txn.commit().expect("commit");
     repl_settle(&[a, b], ct + SECOND).await;
     assert_all(&[a, b], ct, &[(DYNAMIC, &[MATCHING, OTHER_DYNAMIC])]).await;
+}
+
+/// Change `target` as `idm_admin` would, so that the rules of `plugins::dyngroup_admin` apply.
+async fn modify_as_admin(
+    server: &QueryServer,
+    ct: Duration,
+    target: Uuid,
+    change: Vec<Modify>,
+) -> Result<(), OperationError> {
+    let mut txn = server.write(ct).await.unwrap();
+    let admin = txn.internal_search_uuid(UUID_IDM_ADMIN).expect("admin");
+    let event = ModifyEvent::new_impersonate_identity(
+        Identity::from_impersonate_entry_readwrite(admin),
+        filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(target))),
+        ModifyList::new_list(change),
+    );
+    txn.modify(&event).and_then(|()| txn.commit())
+}
+
+fn all_of(rules: &[ProtoFilter]) -> ProtoFilter {
+    ProtoFilter::And(rules.to_vec())
+}
+
+fn any_of(rules: &[ProtoFilter]) -> ProtoFilter {
+    ProtoFilter::Or(rules.to_vec())
+}
+
+fn not(rule: ProtoFilter) -> ProtoFilter {
+    ProtoFilter::AndNot(Box::new(rule))
+}
+
+fn directly_in(group: Uuid) -> ProtoFilter {
+    ProtoFilter::Eq(Attribute::DirectMemberOf.to_string(), group.to_string())
+}
+
+fn refusal(result: Result<(), OperationError>) -> String {
+    match result {
+        Err(OperationError::InvalidAttribute(why)) => why,
+        other => panic!("not refused: {other:?}"),
+    }
+}
+
+/// The members of `dynamic` are in `last`, because `team`, which it is in, matches that rule by its
+/// description. The rule of `last` also refers to membership. Whoever was in `dynamic` once stayed.
+#[qs_pair_test]
+async fn test_repl_dyngroup_loop_through_rule(a: &QueryServer, b: &QueryServer) {
+    let c = &setup_test(Default::default()).await;
+    let ct = setup(&[a, b, c]).await;
+    repl_modify(a, ct, FIRST, rule(is_in_group(STAFF))).await;
+    let either = any_of(&[described("matches"), is_in_group(FIRST)]);
+    repl_modify(a, ct, LAST, rule(either)).await;
+    repl_modify(a, ct, DYNAMIC, rule(is_in_group(LAST))).await;
+    repl_settle(&[a, b, c], ct + SECOND).await;
+    assert_all(
+        &[a, b, c],
+        ct,
+        &[(LAST, &[MATCHING, WORKER]), (DYNAMIC, &[MATCHING, WORKER])],
+    )
+    .await;
+
+    // Each half is allowed. The servers hear of them in a different order.
+    let ct = ct + SECOND * 2;
+    let matches = || set(Attribute::Description, Value::new_utf8s("matches"));
+    modify_as_admin(a, ct, TEAM, add(DYNAMIC))
+        .await
+        .expect("add");
+    modify_as_admin(b, ct, TEAM, matches())
+        .await
+        .expect("describe");
+    assert!(repl_pull(b, c, ct + SECOND).await);
+    repl_modify(c, ct + SECOND, STAFF, remove(WORKER)).await;
+    repl_settle(&[a, b, c], ct + SECOND * 2).await;
+    // Only the rule that depends on itself has no members.
+    let expected: &[(Uuid, &[Uuid])] = &[(FIRST, &[]), (LAST, &[MATCHING, TEAM]), (DYNAMIC, &[])];
+    assert_all(&[a, b, c], ct, expected).await;
+    restart(b, ct + SECOND * 3).await;
+    initialise(b, c, ct + SECOND * 3).await;
+    assert_all(&[a, b, c], ct, expected).await;
+
+    // A page finds the same reason without the cache of the rules.
+    let mut txn = a.read().await.unwrap();
+    for (group, looped) in [(DYNAMIC, true), (LAST, false)] {
+        let reason = find_reason(&mut txn, group).expect("reason");
+        assert_eq!(matches!(reason, Some(Reason::SelfDependent(_))), looped);
+    }
+    drop(txn);
+
+    // Any of the links ends it.
+    let ct = ct + SECOND * 4;
+    let none = set(Attribute::Description, Value::new_utf8s("none"));
+    modify_as_admin(c, ct, TEAM, none).await.expect("describe");
+    repl_settle(&[a, b, c], ct + SECOND).await;
+    let expected: &[(Uuid, &[Uuid])] = &[(LAST, &[MATCHING]), (DYNAMIC, &[MATCHING])];
+    assert_all(&[a, b, c], ct, expected).await;
+
+    // A user can't close it on one server, and is told how it would be closed.
+    let ct = ct + SECOND * 2;
+    let why = refusal(modify_as_admin(a, ct, TEAM, matches()).await);
+    assert!(
+        why.contains("the rule of dynamic@")
+            && why.contains("names last@")
+            && why.contains("dynamic@example.com is a member of team@example.com")
+            && why.contains("team@example.com matches the rule of last@example.com"),
+        "{why}"
+    );
+    assert_all(&[a], ct, expected).await;
+    // Neither from the other side, or for some time.
+    repl_modify(a, ct, TEAM, remove(DYNAMIC)).await;
+    modify_as_admin(a, ct, TEAM, matches())
+        .await
+        .expect("describe");
+    refusal(modify_as_admin(a, ct, TEAM, add(DYNAMIC)).await);
+}
+
+/// "Not directly in this group" decides whether a group matches. There is no loop while it doesn't.
+#[qs_pair_test]
+async fn test_repl_dyngroup_loop_through_not_in(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    let outside = all_of(&[described("matches"), not(directly_in(OUTER))]);
+    let last = any_of(&[is_in_group(FIRST), is_in_group(STAFF)]);
+    repl_modify(a, ct, FIRST, rule(outside)).await;
+    repl_modify(a, ct, LAST, rule(last)).await;
+    repl_modify(a, ct, OUTER, add(TEAM)).await;
+    repl_modify(a, ct, TEAM, add(LAST)).await;
+    repl_modify(
+        a,
+        ct,
+        TEAM,
+        set(Attribute::Description, Value::new_utf8s("matches")),
+    )
+    .await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    let open: &[(Uuid, &[Uuid])] = &[(FIRST, &[MATCHING]), (LAST, &[MATCHING, WORKER])];
+    // The team is excluded, so nothing leads back to the rule.
+    assert_all(&[a, b], ct, open).await;
+
+    // Taking it out of the other group closes the loop.
+    let ct = ct + SECOND * 2;
+    let why = refusal(modify_as_admin(a, ct, OUTER, remove(TEAM)).await);
+    assert!(
+        why.contains("team@example.com matches the rule of first@"),
+        "{why}"
+    );
+    assert_all(&[a], ct, open).await;
+    repl_modify(b, ct, OUTER, remove(TEAM)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    assert_all(&[a, b], ct, &[(FIRST, &[MATCHING, TEAM]), (LAST, &[])]).await;
+
+    // In it if it is not in it: nobody can say. The rule that causes this is found.
+    let ct = ct + SECOND * 2;
+    let paradox = all_of(&[described("matches"), not(is_in_group(TEAM))]);
+    repl_modify(a, ct, OUTER, add(FIRST)).await;
+    repl_modify(
+        b,
+        ct,
+        FIRST,
+        rule(all_of(&[described("matches"), not(is_in_group(OUTER))])),
+    )
+    .await;
+    repl_modify(b, ct, LAST, rule(paradox)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    assert_eq!(members(a, FIRST).await, BTreeSet::new());
+    assert_eq!(members(a, LAST).await, BTreeSet::new());
+    assert_all(&[a, b], ct, &[(FIRST, &[]), (LAST, &[])]).await;
+}
+
+/// A rule that leads back to itself only through a group that has no members is no loop.
+#[qs_pair_test]
+async fn test_repl_dyngroup_loop_through_blocked(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    let mut txn = a.write(ct).await.unwrap();
+    txn.internal_create(vec![dyngroup(
+        OTHER_DYNAMIC,
+        "other_dynamic",
+        any_of(&[is_in_group(OUTER), is_in_group(STAFF)]),
+    )])
+    .expect("create");
+    txn.commit().expect("commit");
+    // TEAM matches the rule of FIRST, which is in OUTER, and OTHER_DYNAMIC is in TEAM.
+    repl_modify(
+        a,
+        ct,
+        FIRST,
+        rule(any_of(&[described("matches"), directly_in(LAST)])),
+    )
+    .await;
+    repl_modify(a, ct, TEAM, add(OTHER_DYNAMIC)).await;
+    repl_modify(
+        a,
+        ct,
+        TEAM,
+        set(Attribute::Description, Value::new_utf8s("matches")),
+    )
+    .await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    let ct = ct + SECOND * 2;
+    repl_modify(a, ct, OUTER, add(FIRST)).await;
+    repl_modify(b, ct, LAST, rule(directly_in(FIRST))).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    let expected: &[(Uuid, &[Uuid])] =
+        &[(FIRST, &[]), (LAST, &[]), (OTHER_DYNAMIC, &[FIRST, WORKER])];
+    assert_all(&[a, b], ct, expected).await;
+
+    // Once the first loop is corrected, the other one is real.
+    let ct = ct + SECOND * 2;
+    modify_as_admin(b, ct, LAST, rule(described("other")))
+        .await
+        .expect("a correction is not refused");
+    repl_settle(&[a, b], ct + SECOND).await;
+    let expected: &[(Uuid, &[Uuid])] = &[(FIRST, &[MATCHING, TEAM]), (OTHER_DYNAMIC, &[])];
+    assert_all(&[a, b], ct, expected).await;
+}
+
+/// A temporary membership can close a loop too.
+#[qs_test]
+async fn test_dyngroup_loop_by_grant(server: &QueryServer) {
+    let ct = setup(&[server]).await;
+    repl_modify(server, ct, FIRST, rule(directly_in(STAFF))).await;
+    repl_modify(server, ct, LAST, rule(is_in_group(FIRST))).await;
+    repl_modify(server, ct, TEAM, add(LAST)).await;
+    let mut txn = server.write(ct + SECOND).await.unwrap();
+    let staff = txn.internal_search_uuid(STAFF).expect("staff");
+    let ident = Identity::from_impersonate_entry_readwrite(
+        txn.internal_search_uuid(UUID_IDM_ADMIN).expect("admin"),
+    );
+    let check = crate::plugins::dyngroup_admin::check_time_bounded_grant;
+    check(&mut txn, &ident, &staff, OUTER).expect("not in a loop");
+    let why = refusal(check(&mut txn, &ident, &staff, TEAM));
+    assert!(
+        why.contains("team@example.com matches the rule of first@"),
+        "{why}"
+    );
+    drop(txn);
 }
 
 /// xorshift: the same order for the same seed.

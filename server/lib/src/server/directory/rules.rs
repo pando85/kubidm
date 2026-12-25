@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::filter::f_and;
-use crate::plugins::dyngroup_admin::{load_admin_dyngroups, self_dependent};
 use crate::plugins::dyngroup_blocked::{find_reason, Reason};
 use crate::server::access::protected::is_admin_dyngroup;
 
@@ -210,7 +209,7 @@ impl QueryServerReadTransaction<'_> {
         // The server says the same to everyone who writes such a rule, also if they can't read the
         // other groups that take part in it.
         Ok(match find_reason(self, uuid)? {
-            Some(Reason::SelfDependent) => Some(DirectoryRuleFault::SelfDependent),
+            Some(Reason::SelfDependent(_)) => Some(DirectoryRuleFault::SelfDependent),
             Some(Reason::Excludes(excluded)) => {
                 let mut groups = self.directory_refs(ident, &excluded)?;
                 groups.retain(|group| group.entry.is_some());
@@ -220,10 +219,7 @@ impl QueryServerReadTransaction<'_> {
                 })
             }
             Some(Reason::Builtin(_)) => Some(DirectoryRuleFault::Unseen),
-            // A loop through a group that is a member only because of such a rule.
-            None => self_dependent(&load_admin_dyngroups(self)?)
-                .contains(&uuid)
-                .then_some(DirectoryRuleFault::SelfDependent),
+            None => None,
         })
     }
 
