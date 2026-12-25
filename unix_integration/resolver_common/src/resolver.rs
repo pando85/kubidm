@@ -1,6 +1,7 @@
 // use async_trait::async_trait;
 use crate::idprovider::interface::{
     AuthCredHandler,
+    AuthRequest,
     AuthResult,
     GroupToken,
     GroupTokenState,
@@ -19,6 +20,7 @@ use crate::{
         LocalGid, LocalNames, Shadow, SystemAuthResult, SystemProvider, SystemProviderAuthInit,
         SystemProviderSession,
     },
+    offline_limit::OfflineLimit,
 };
 use hashbrown::HashMap;
 use kanidm_hsm_crypto::provider::BoxedDynTpm;
@@ -43,7 +45,7 @@ use std::{
     path::{Path, PathBuf},
     string::ToString,
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use time::OffsetDateTime;
 use tokio::sync::{broadcast, mpsc, Mutex};
@@ -69,6 +71,8 @@ pub enum AuthSession {
         account_id: String,
         id: Id,
         cred_handler: AuthCredHandler,
+        /// Where the person signs in, to limit wrong passwords while offline.
+        source: String,
         /// Some authentication operations may need to spawn background tasks. These tasks need
         /// to know when to stop as the caller has disconnected. This receiver allows that, so
         /// that tasks which .resubscribe() to this channel can then select! on it and be notified
@@ -81,6 +85,7 @@ pub enum AuthSession {
         client: Arc<dyn IdProvider + Sync + Send>,
         session_token: Box<UserToken>,
         cred_handler: AuthCredHandler,
+        source: String,
     },
     System {
         account_id: String,
@@ -141,6 +146,7 @@ pub struct Resolver {
     nxcache: Mutex<LruCache<Id, SystemTime>>,
     /// Until when the log does not say again that an account or a group is refused.
     refused_warned: Mutex<LruCache<(&'static str, Uuid), SystemTime>>,
+    offline_limit: Mutex<OfflineLimit>,
     async_refresh_tx: mpsc::Sender<Id>,
 }
 
@@ -208,6 +214,7 @@ impl Resolver {
                 gid_attr_map,
                 nxcache: Mutex::new(LruCache::new(NXCACHE_SIZE)),
                 refused_warned: Mutex::new(LruCache::new(REFUSED_WARN_SIZE)),
+                offline_limit: Default::default(),
                 async_refresh_tx,
             },
             async_refresh_rx,
@@ -1375,6 +1382,11 @@ impl Resolver {
         let now = SystemTime::now();
 
         let id = Id::Name(account_id.to_string());
+        let source = format!(
+            "{} {}",
+            pam_info.service,
+            pam_info.rhost.as_deref().unwrap_or_default()
+        );
 
         match self.system_provider.auth_init(&id, current_time).await {
             // The system provider will not take part in this authentication.
@@ -1487,6 +1499,7 @@ impl Resolver {
                     account_id: account_id.to_string(),
                     id,
                     cred_handler,
+                    source,
                     shutdown_rx,
                 };
                 Ok((auth_session, next_req.into()))
@@ -1505,6 +1518,7 @@ impl Resolver {
                     client,
                     session_token: Box::new(token),
                     cred_handler,
+                    source,
                 };
                 Ok((auth_session, next_req.into()))
             }
@@ -1545,6 +1559,7 @@ impl Resolver {
                             account_id: account_id.to_string(),
                             id,
                             cred_handler,
+                            source,
                             shutdown_rx,
                         };
                         return Ok((auth_session, next_req.into()));
@@ -1558,6 +1573,86 @@ impl Resolver {
             // No module signaled that they want it, bail.
             warn!("No provider is willing to service authentication of unknown account.");
             Ok((AuthSession::Denied, PamAuthResponse::Unknown))
+        }
+    }
+
+    /// Check a password with the cached credentials, unless there were too many wrong ones.
+    #[allow(clippy::too_many_arguments)]
+    async fn offline_auth_step(
+        &self,
+        client: &(dyn IdProvider + Sync + Send),
+        current_token: Option<&UserToken>,
+        session_token: &UserToken,
+        cred_handler: &mut AuthCredHandler,
+        pam_next_req: PamAuthRequest,
+        source: &str,
+        hsm: &mut BoxedDynTpm,
+    ) -> Result<AuthResult, IdpError> {
+        let account = session_token.uuid;
+        let mut limit = self.offline_limit.lock().await;
+
+        if limit.must_wait(account, source, Instant::now()) {
+            warn!(spn = %session_token.spn, %source, "Too many wrong passwords while offline, denied without a check. Try again in a few seconds");
+            return Ok(AuthResult::Denied);
+        }
+
+        let result = client
+            .unix_user_offline_auth_step(
+                current_token,
+                session_token,
+                cred_handler,
+                pam_next_req,
+                hsm,
+            )
+            .await;
+
+        match result {
+            Ok(AuthResult::Denied) => limit.wrong_password(account, source, Instant::now()),
+            Ok(AuthResult::Success | AuthResult::SuccessUpdate { .. }) => {
+                limit.right_password(account, source)
+            }
+            _ => {}
+        }
+
+        result
+    }
+
+    /// The server was lost after the authentication started. Check the password that the person has
+    /// already entered with the cached credentials, as if we had known that we are offline. Returns
+    /// None if this account can't authenticate offline in this way.
+    async fn offline_auth_after_transport_error(
+        &self,
+        client: &(dyn IdProvider + Sync + Send),
+        token: &UserToken,
+        pam_next_req: PamAuthRequest,
+        source: &str,
+        hsm: &mut BoxedDynTpm,
+    ) -> Option<Result<AuthResult, IdpError>> {
+        if !client.unix_user_can_offline_auth(token).await {
+            return None;
+        }
+
+        match (
+            client.unix_user_offline_auth_init(token).await,
+            &pam_next_req,
+        ) {
+            (Ok((AuthRequest::Password, mut cred_handler)), PamAuthRequest::Password { .. }) => {
+                info!("The server can't be reached, using the cached credentials.");
+                Some(
+                    self.offline_auth_step(
+                        client,
+                        Some(token),
+                        token,
+                        &mut cred_handler,
+                        pam_next_req,
+                        source,
+                        hsm,
+                    )
+                    .await,
+                )
+            }
+            // It needs something that we have not asked for.
+            _ => None,
         }
     }
 
@@ -1577,6 +1672,7 @@ impl Resolver {
                 ref account_id,
                 ref id,
                 ref mut cred_handler,
+                ref source,
                 ref shutdown_rx,
             } => {
                 // This is not used in the authentication, but is so that any new
@@ -1591,22 +1687,53 @@ impl Resolver {
                         debug!(?err, "get_usertoken error");
                     })?;
 
-                let result = client
+                let mut result = client
                     .unix_user_online_auth_step(
                         account_id,
                         current_token.as_ref(),
                         cred_handler,
-                        pam_next_req,
+                        pam_next_req.clone(),
                         hsm_lock.deref_mut(),
                         shutdown_rx,
                     )
                     .await;
 
+                // Only when the server did not answer. Any answer of the server is final, whatever
+                // the cached credentials say.
+                if matches!(result, Err(IdpError::Transport)) {
+                    if let Some(token) = current_token.as_ref() {
+                        if let Some(offline_result) = self
+                            .offline_auth_after_transport_error(
+                                client.as_ref(),
+                                token,
+                                pam_next_req,
+                                source,
+                                hsm_lock.deref_mut(),
+                            )
+                            .await
+                        {
+                            result = offline_result;
+                        }
+                    }
+                }
+
+                // The server says that the account is gone, so it can't be used offline either.
+                if let (Err(IdpError::NotFound), Some(token)) = (&result, &current_token) {
+                    info!(
+                        ?account_id,
+                        "Authentication Denied, the account does not exist"
+                    );
+                    self.delete_cache_usertoken(dbtxn, token.uuid).await?;
+                    self.set_nxcache(id).await;
+                    *auth_session = AuthSession::Denied;
+                    return Ok(PamAuthResponse::Denied);
+                }
+
                 match result {
                     Ok(AuthResult::SuccessUpdate { .. } | AuthResult::Success) => {
                         info!(?account_id, "Authentication Success");
                     }
-                    Ok(AuthResult::Denied) => {
+                    Ok(AuthResult::Denied | AuthResult::DeniedUpdate { .. }) => {
                         info!(?account_id, "Authentication Denied");
                     }
                     Ok(AuthResult::Next(_)) => {
@@ -1623,6 +1750,7 @@ impl Resolver {
                 ref client,
                 ref session_token,
                 ref mut cred_handler,
+                ref source,
             } => {
                 // This is not used in the authentication, but is so that any new
                 // extra keys or data on the token are updated correctly if the authentication
@@ -1638,12 +1766,14 @@ impl Resolver {
 
                 // We are offline, continue. Remember, authsession should have
                 // *everything you need* to proceed here!
-                let result = client
-                    .unix_user_offline_auth_step(
+                let result = self
+                    .offline_auth_step(
+                        client.as_ref(),
                         current_token.as_ref(),
                         session_token,
                         cred_handler,
                         pam_next_req,
+                        source,
                         hsm_lock.deref_mut(),
                     )
                     .await;
@@ -1652,7 +1782,7 @@ impl Resolver {
                     Ok(AuthResult::SuccessUpdate { .. } | AuthResult::Success) => {
                         info!(?account_id, "Authentication Success");
                     }
-                    Ok(AuthResult::Denied) => {
+                    Ok(AuthResult::Denied | AuthResult::DeniedUpdate { .. }) => {
                         info!(?account_id, "Authentication Denied");
                     }
                     Ok(AuthResult::Next(_)) => {
@@ -1719,6 +1849,12 @@ impl Resolver {
             }
             Ok(AuthResult::Denied) => {
                 *auth_session = AuthSession::Denied;
+
+                Ok(PamAuthResponse::Denied)
+            }
+            Ok(AuthResult::DeniedUpdate { mut new_token }) => {
+                *auth_session = AuthSession::Denied;
+                self.set_cache_usertoken(dbtxn, &mut new_token).await?;
 
                 Ok(PamAuthResponse::Denied)
             }

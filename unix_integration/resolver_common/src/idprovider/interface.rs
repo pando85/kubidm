@@ -205,8 +205,14 @@ impl Into<PamAuthResponse> for AuthRequest {
 
 pub enum AuthResult {
     Success,
-    SuccessUpdate { new_token: UserToken },
+    SuccessUpdate {
+        new_token: UserToken,
+    },
     Denied,
+    /// Denied, and the cached token must be replaced with this one.
+    DeniedUpdate {
+        new_token: UserToken,
+    },
     Next(AuthRequest),
 }
 

@@ -267,6 +267,18 @@ impl UserToken {
         debug!(spn = %self.spn, "Updated cached pw");
     }
 
+    fn kubidm_forget_cached_password(&mut self) {
+        self.extra_keys.remove(KUBIDM_PWV1_KEY);
+        self.extra_keys.remove(LEGACY_PWV1_KEY);
+    }
+
+    /// Take the keys of the previous token of this account. Another account may have its name now.
+    fn kubidm_keep_keys_of(&mut self, previous: &UserToken) {
+        if self.uuid == previous.uuid {
+            self.extra_keys = previous.extra_keys.clone();
+        }
+    }
+
     pub fn kubidm_has_offline_credentials(&self) -> bool {
         self.extra_keys.contains_key(KUBIDM_PWV1_KEY)
             || self.extra_keys.contains_key(LEGACY_PWV1_KEY)
@@ -381,6 +393,47 @@ impl KubidmProviderInternal {
     }
 }
 
+impl KubidmProviderInternal {
+    /// The server has refused this password. Don't accept it offline later, and remember if the
+    /// account has expired.
+    ///
+    /// Only a password that matches the cached one is forgotten. Otherwise anybody could take the
+    /// offline access of somebody else away with a wrong password.
+    async fn refused_by_server(
+        &mut self,
+        account_id: &str,
+        token: &UserToken,
+        cred: &str,
+        tpm: &mut BoxedDynTpm,
+    ) -> Result<AuthResult, IdpError> {
+        let was_cached = token.kubidm_check_cached_password(cred, tpm, &self.hmac_key);
+
+        let mut new_token = match self.client.idm_account_unix_token_get(account_id).await {
+            Ok(server_token) => {
+                let mut new_token = UserToken::from(server_token);
+                new_token.kubidm_keep_keys_of(token);
+                new_token
+            }
+            Err(err) => {
+                // It has refused the password, that is all we know.
+                debug!(?err, "unable to read the account after a refused password");
+                token.clone()
+            }
+        };
+
+        if was_cached {
+            info!(spn = %token.spn, "The server has refused the cached password, forgetting it");
+            new_token.kubidm_forget_cached_password();
+        }
+
+        if was_cached || new_token.valid != token.valid {
+            Ok(AuthResult::DeniedUpdate { new_token })
+        } else {
+            Ok(AuthResult::Denied)
+        }
+    }
+}
+
 #[async_trait]
 impl IdProvider for KubidmProvider {
     fn origin(&self) -> ProviderOrigin {
@@ -440,7 +493,7 @@ impl IdProvider for KubidmProvider {
                 let mut ut = UserToken::from(tok);
 
                 if let Some(previous_token) = token {
-                    ut.extra_keys = previous_token.extra_keys.clone();
+                    ut.kubidm_keep_keys_of(previous_token);
                 }
 
                 Ok(UserTokenState::Update(ut))
@@ -545,7 +598,7 @@ impl IdProvider for KubidmProvider {
     ) -> Result<AuthResult, IdpError> {
         match (cred_handler, pam_next_req) {
             (AuthCredHandler::Password, PamAuthRequest::Password { cred }) => {
-                let inner = self.inner.lock().await;
+                let mut inner = self.inner.lock().await;
 
                 let auth_result = inner
                     .client
@@ -561,7 +614,7 @@ impl IdProvider for KubidmProvider {
                         // Update any keys that may have been in the db in the current
                         // token.
                         if let Some(previous_token) = current_token {
-                            new_token.extra_keys = previous_token.extra_keys.clone();
+                            new_token.kubidm_keep_keys_of(previous_token);
                         }
 
                         // Set any new keys that are relevant from this authentication
@@ -575,18 +628,23 @@ impl IdProvider for KubidmProvider {
                         Ok(AuthResult::SuccessUpdate { new_token })
                     }
                     Ok(None) => {
-                        // TODO: i'm not a huge fan of this rn, but currently the way we handle
-                        // an expired account is we return Ok(None).
-                        //
-                        // We can't tell the difference between expired and incorrect password.
-                        // So in these cases we have to clear the cached password. :(
-                        //
-                        // In future once we have domain join, we should be getting the user token
-                        // at the start of the auth and checking for account validity instead.
-                        Ok(AuthResult::Denied)
+                        // This can be a wrong password, no password, an expired account, or a
+                        // short lock after wrong passwords. The server does not say which.
+                        match current_token {
+                            Some(token) => {
+                                inner
+                                    .refused_by_server(account_id, token, cred.as_str(), tpm)
+                                    .await
+                            }
+                            None => Ok(AuthResult::Denied),
+                        }
                     }
                     Err(ClientError::Transport(err)) => {
                         error!(?err, "A client transport error occurred.");
+                        // The resolver can now continue with the cached credentials, and the next
+                        // authentication does not wait for the server again.
+                        inner.state =
+                            CacheState::OfflineNextCheck(next_offline_check(SystemTime::now()));
                         Err(IdpError::Transport)
                     }
                     Err(ClientError::Http(StatusCode::UNAUTHORIZED, reason, opid)) => {
@@ -685,13 +743,17 @@ impl IdProvider for KubidmProvider {
             (AuthCredHandler::Password, PamAuthRequest::Password { cred }) => {
                 let inner = self.inner.lock().await;
 
-                if session_token.kubidm_check_cached_password(cred.as_str(), tpm, &inner.hmac_key) {
-                    // Ensure we have either the latest token, or if none, at least the session token.
-                    let new_token = current_token.unwrap_or(session_token).clone();
+                // Ensure we have either the latest token, or if none, at least the session token. The
+                // server may have refused the password or the account since the session started.
+                let token = current_token.unwrap_or(session_token);
 
-                    // TODO: We can update the token here and then do lockouts.
-
-                    Ok(AuthResult::SuccessUpdate { new_token })
+                if !token.valid {
+                    info!(spn = %token.spn, "The account was expired when the server was last seen");
+                    Ok(AuthResult::Denied)
+                } else if token.kubidm_check_cached_password(cred.as_str(), tpm, &inner.hmac_key) {
+                    Ok(AuthResult::SuccessUpdate {
+                        new_token: token.clone(),
+                    })
                 } else {
                     Ok(AuthResult::Denied)
                 }
