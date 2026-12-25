@@ -76,6 +76,7 @@ impl LineWriter {
                 self.write_counted(&line, counters);
             }
             if let Err(err) = self.flush() {
+                counters.lost_some();
                 eprintln!("Failed to flush the audit events: {err}");
             }
         }

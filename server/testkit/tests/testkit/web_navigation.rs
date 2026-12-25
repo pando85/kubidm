@@ -31,7 +31,7 @@ async fn session(rsclient: &KubidmClient, id: &str, password: &str) -> KubidmCli
 }
 
 /// Ask for a page the way a browser with this session does.
-async fn answer(session: &KubidmClient, path: &str) -> (StatusCode, String) {
+pub(super) async fn answer(session: &KubidmClient, path: &str) -> (StatusCode, String) {
     let token = session.get_token().await.expect("No session");
     let response = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -296,7 +296,12 @@ async fn test_web_navigation_counts_decisions(rsclient: &KubidmClient) {
     }
 }
 
-const ADMIN_LISTS: [&str; 3] = ["/ui/admin/persons", "/ui/admin/groups", "/ui/admin/oauth2"];
+const ADMIN_LISTS: [&str; 4] = [
+    "/ui/admin/persons",
+    "/ui/admin/groups",
+    "/ui/admin/oauth2",
+    "/ui/admin/server",
+];
 
 /// The addresses of the lists that the navigation of this page has.
 fn admin_lists(html: &str) -> Vec<&'static str> {
@@ -313,18 +318,26 @@ fn admin_lists(html: &str) -> Vec<&'static str> {
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_administration_follows_the_rights(rsclient: &KubidmClient) {
     let sessions = setup(rsclient).await;
-    let [people, groups, oauth2] = ADMIN_LISTS;
+    let [people, groups, oauth2, server] = ADMIN_LISTS;
 
     // The same session, which knows nothing of the change.
     let plain = &sessions[PLAIN];
+    let admin = session(rsclient, ADMIN_TEST_USER, ADMIN_TEST_PASSWORD).await;
     for (role, lists) in [
         ("idm_group_admins", &[groups][..]),
         ("idm_oauth2_admins", &[oauth2]),
         ("idm_service_desk", &[people]),
+        ("domain_admins", &[server]),
         // Membership alone was enough once.
         ("idm_ui_enable_experimental_features", &[]),
     ] {
-        rsclient
+        // Not for the administrators of people and groups to give.
+        let giver = if role == "domain_admins" {
+            &admin
+        } else {
+            rsclient
+        };
+        giver
             .idm_group_add_members(role, &[PLAIN])
             .await
             .expect("Failed to add the member");
@@ -340,7 +353,7 @@ async fn test_web_administration_follows_the_rights(rsclient: &KubidmClient) {
             }
             None => assert!(!apps.contains(">Admin<"), "{role}"),
         }
-        rsclient
+        giver
             .idm_group_remove_members(role, &[PLAIN])
             .await
             .expect("Failed to remove the member");
@@ -421,6 +434,10 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
             "{path}"
         );
     }
+    // It is about no entry, so it doesn't hide that it exists.
+    let (status, html) = answer(plain, "/ui/admin/server").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!html.contains("server-uuid"));
     for path in [
         "/ui/admin/persons",
         "/ui/admin/persons?q=nav_reviewer",

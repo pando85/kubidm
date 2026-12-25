@@ -39,6 +39,8 @@ pub struct AdminPages {
     pub people: bool,
     pub groups: bool,
     pub oauth2: bool,
+    /// The state of the server, see [`crate::server::operate`].
+    pub server: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +168,7 @@ impl QueryServerReadTransaction<'_> {
             people: offers(AdminKind::People)?,
             groups: offers(AdminKind::Groups)?,
             oauth2: offers(AdminKind::OAuth2)?,
+            server: self.may_operate_server(ident)?,
         })
     }
 
@@ -272,6 +275,7 @@ mod tests {
         people: false,
         groups: false,
         oauth2: false,
+        server: false,
     };
     const PEOPLE: AdminPages = AdminPages {
         people: true,
@@ -285,10 +289,16 @@ mod tests {
         oauth2: true,
         ..NOBODY
     };
+    /// Of the directory. Whoever has these does not operate the server.
     const ALL: AdminPages = AdminPages {
         people: true,
         groups: true,
         oauth2: true,
+        server: false,
+    };
+    const SERVER: AdminPages = AdminPages {
+        server: true,
+        ..NOBODY
     };
 
     const READER: Uuid = Uuid::from_u128(0x2f1e_0000_0000_4000_8000_0000_0000_0001);
@@ -399,7 +409,13 @@ mod tests {
         assert_eq!(pages(server, UUID_ANONYMOUS).await, NOBODY);
         assert_eq!(pages(server, UUID_IDM_ADMIN).await, ALL);
         // Sets who manages a group.
-        assert_eq!(pages(server, UUID_ADMIN).await, GROUPS);
+        assert_eq!(
+            pages(server, UUID_ADMIN).await,
+            AdminPages {
+                server: true,
+                ..GROUPS
+            }
+        );
 
         for (role, expected) in [
             (UUID_IDM_PEOPLE_ADMINS, PEOPLE),
@@ -423,7 +439,7 @@ mod tests {
             (UUID_IDM_SERVICE_ACCOUNT_ADMINS, NOBODY),
             (UUID_IDM_RECYCLE_BIN_ADMINS, NOBODY),
             // Their rules are about the domain entry and about synchronisation.
-            (UUID_DOMAIN_ADMINS, NOBODY),
+            (UUID_DOMAIN_ADMINS, SERVER),
             // The switch that this replaces.
             (UUID_IDM_UI_ENABLE_EXPERIMENTAL_FEATURES, NOBODY),
         ] {

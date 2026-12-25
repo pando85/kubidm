@@ -1509,6 +1509,13 @@ impl<'a> BackendTransaction for BackendReadTransaction<'a> {
 }
 
 impl BackendReadTransaction<'_> {
+    /// Kubidm: the uuid of this server.
+    pub(crate) fn get_db_s_uuid(&mut self) -> Result<Uuid, OperationError> {
+        self.get_idlayer()
+            .get_db_s_uuid()?
+            .ok_or(OperationError::InvalidDbState)
+    }
+
     pub fn list_indexes(&mut self) -> Result<Vec<String>, OperationError> {
         self.get_idlayer().list_idxs()
     }

@@ -2,5 +2,6 @@
 	(%- if label.class == "ok" -%)(% include "kit/icons/check.html" %)
 	(%- else if label.class == "bad" || label.class == "off" -%)(% include "kit/icons/x.html" %)
 	(%- else if label.class == "own" -%)(% include "kit/icons/lock.html" %)
+	(%- else if label.class == "unknown" -%)(% include "kit/icons/info.html" %)
 	(%- else -%)(% include "kit/icons/clock.html" %)(%- endif -%)
 	(( label.words ))</span>
