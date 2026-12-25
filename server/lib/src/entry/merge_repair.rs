@@ -31,6 +31,11 @@ const BIN_ATTRIBUTES: [Attribute; 3] = [
     Attribute::SourceUuid,
 ];
 
+/// A repair that keeps the entry live also changes these, without a value. So all servers can see
+/// when it was, see `repaired_at`. An older server that moves an entry to its own recycle bin gives it
+/// a `SourceUuid` without a change id. It has to remove that, or it would refuse the entry again.
+const REPAIR_TRACE: [Attribute; 2] = [Attribute::SourceUuid, Attribute::CascadeDeleted];
+
 /// Classes that are switched on and off, and that only give access. Without them there is less.
 const REMOVABLE: [EntryClass; 7] = [
     EntryClass::TimeBoundedGrant,
@@ -109,7 +114,8 @@ enum ConflictKind {
     /// It was deleted. That changes the class and `RecycledDirectMemberOf` together, also if the
     /// latter stays empty. An older server added the conflict.
     Deleted,
-    /// Only an older server moved it there. A revive before that changed all three together.
+    /// Only an older server moved it there. Before that, a revive changed all three together, or a
+    /// repair changed the class, `SourceUuid` and `CascadeDeleted`.
     LocalMark,
 }
 
@@ -119,6 +125,9 @@ fn conflict_kind(classes: &Classes, changes: &EntryChangeState) -> Option<Confli
     }
     let class_cid = changes.get_attr_cid(&Attribute::Class)?;
     let with_class = |attr: Attribute| changes.get_attr_cid(&attr) == Some(class_cid);
+    if with_class(Attribute::CascadeDeleted) && !with_class(Attribute::RecycledDirectMemberOf) {
+        return Some(ConflictKind::LocalMark);
+    }
     Some(
         match (
             with_class(Attribute::SourceUuid),
@@ -514,8 +523,9 @@ impl Entry<EntryIncremental, EntryCommitted> {
                 cid,
             );
             if !recycled {
-                // Only a trace that all servers get, see `repaired_at`.
-                entry.repair_set(&Attribute::CascadeDeleted, None, cid);
+                for attr in REPAIR_TRACE {
+                    entry.repair_set(&attr, None, cid);
+                }
             }
         }
 
@@ -574,6 +584,18 @@ impl Entry<EntryIncremental, EntryCommitted> {
 }
 
 impl Entry<EntryInvalid, EntryCommitted> {
+    /// Kubidm: change nothing, but give the class a new change id as a repair does. An older server
+    /// then takes the entry out of its own recycle bin.
+    pub(crate) fn renew_repair(&mut self) {
+        let classes = self.get_ava_set(Attribute::Class).cloned();
+        if let Some(classes) = classes {
+            self.set_ava_set(&Attribute::Class, classes);
+        }
+        for attr in REPAIR_TRACE {
+            self.purge_ava(attr);
+        }
+    }
+
     /// Kubidm: remove what the classes of a revived entry don't allow, as the revive would fail. An
     /// older server moved such entries to the recycle bin. Without these attributes there is less
     /// access, except for an account policy, so that gets its class back.

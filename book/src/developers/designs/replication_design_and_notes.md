@@ -916,6 +916,9 @@ back into their groups. Other memberships are only logged. Such a removal looks 
   then goes into `idm_high_privilege`, whether it was there or not.
 - `idm_high_privilege` always gets its own membership back.
 
+The class of the entry then gets a new change id too, as in a repair. Otherwise the older server can keep the entry in
+its recycle bin, and take it out of the group again after each pull.
+
 If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
 upstream does, on this server only. Every start logs entries that are in that state, see
 `kubidm_report_local_conflicts`. Nothing corrects them, because they can also have been deleted on purpose.

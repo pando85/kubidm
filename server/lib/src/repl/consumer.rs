@@ -140,6 +140,9 @@ impl QueryServerWriteTransaction<'_> {
             let mut restored = None;
             if let Some(group) = target {
                 if self.internal_exists_uuid(group)? {
+                    // The older server only takes the entry out of its recycle bin if the class is
+                    // newer. Until then, it would remove the membership again after each pull.
+                    self.consumer_renew_repair(uuid)?;
                     self.internal_modify_uuid(
                         group,
                         &ModifyList::new_append(Attribute::Member, Value::ReferN(uuid)),
@@ -167,6 +170,16 @@ impl QueryServerWriteTransaction<'_> {
             );
         }
         Ok(())
+    }
+
+    /// Kubidm: let older servers take the entry out of their recycle bins, see `renew_repair`.
+    fn consumer_renew_repair(&mut self, uuid: Uuid) -> Result<(), OperationError> {
+        let filter = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
+        let mut work_set = self.internal_search_writeable(&filter)?;
+        for (_, post) in &mut work_set {
+            post.renew_repair();
+        }
+        self.internal_apply_writable(work_set)
     }
 
     fn consumer_incremental_apply_entries(
