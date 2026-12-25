@@ -1460,24 +1460,16 @@ impl Resolver {
                     Error::Provider
                 })?;
 
-            // Can the auth proceed offline? This is important for us to make choices about
-            // if we attempt to force an online state check.
+            // Can the auth proceed offline? If not, the server is needed, and is asked more often.
             let can_proceed_offline = client.unix_user_can_offline_auth(&token).await;
 
             // The earlier get_usertoken call has not asked the server if the token in the cache is
             // still valid, for example after a restart. So check here if we are online, but only when
-            // the next check is due. If we already know that we are offline, we don't needlessly
-            // delay the authentication operation.
-            let online_at_init = if can_proceed_offline {
-                // This is only for accounts we have previously resolved and authenticated.
-                client
-                    .check_online_for_sign_in(hsm_lock.deref_mut(), now)
-                    .await
-            } else {
-                // We know who the user is, but don't have cached credentials, so we need to try and
-                // force online if possible.
-                client.attempt_online(hsm_lock.deref_mut(), now).await
-            };
+            // a check is due. This holds the lock that every authentication needs, so nobody may
+            // cause a check each time while the server can't be reached.
+            let online_at_init = client
+                .check_online_for_sign_in(can_proceed_offline, hsm_lock.deref_mut(), now)
+                .await;
 
             // We're online, go for it.
             if online_at_init {
@@ -1530,7 +1522,10 @@ impl Resolver {
             // service an auth that A *should* have serviced.
 
             for client in self.clients.iter() {
-                let online_at_init = client.attempt_online(hsm_lock.deref_mut(), now).await;
+                // Anybody can send a name that does not exist, so this must not check each time either.
+                let online_at_init = client
+                    .check_online_for_sign_in(false, hsm_lock.deref_mut(), now)
+                    .await;
                 debug!(?online_at_init);
 
                 if !online_at_init {

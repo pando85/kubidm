@@ -2661,3 +2661,77 @@ async fn test_sign_in_soon_after_the_start_checks_again() {
         Some(false)
     );
 }
+
+/// Anybody can try a name that does not exist. That must not keep the others waiting while the
+/// server does not answer.
+#[tokio::test]
+async fn test_unknown_names_do_not_check_each_time() {
+    let (cachelayer, adminclient, network) = setup_cached_password().await;
+
+    // This account is known, but it has never signed in here.
+    adminclient
+        .idm_person_account_create("testaccount2", "Test Account 2")
+        .await
+        .unwrap();
+    adminclient
+        .idm_person_account_unix_extend("testaccount2", None, None)
+        .await
+        .unwrap();
+    adminclient
+        .idm_person_account_unix_cred_put("testaccount2", TESTACCOUNT1_PASSWORD_B)
+        .await
+        .unwrap();
+    assert!(cachelayer
+        .get_nssaccount_name("testaccount2")
+        .await
+        .unwrap()
+        .is_some());
+
+    let try_name = |name: String| {
+        let cachelayer = &cachelayer;
+        async move {
+            #[allow(clippy::disallowed_methods)]
+            let current_time = OffsetDateTime::now_utc();
+            cachelayer
+                .pam_account_authenticate(&name, current_time, TESTACCOUNT1_PASSWORD_B)
+                .await
+        }
+    };
+
+    set_network(&network, Network::Silent).await;
+    cachelayer.mark_next_check_now(SystemTime::now()).await;
+    let begin = std::time::Instant::now();
+    for attempt in 0..5 {
+        for name in [format!("nobody{attempt}"), "testaccount2".to_string()] {
+            assert!(!matches!(try_name(name).await, Ok(Some(true))));
+        }
+    }
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(true)
+    );
+    // One of them has waited for the server, for one second.
+    assert!(begin.elapsed() < Duration::from_millis(2500));
+
+    // An account that is new on the server can sign in soon after the server is back.
+    adminclient
+        .idm_person_account_create("testaccount3", "Test Account 3")
+        .await
+        .unwrap();
+    adminclient
+        .idm_person_account_unix_extend("testaccount3", None, None)
+        .await
+        .unwrap();
+    adminclient
+        .idm_person_account_unix_cred_put("testaccount3", TESTACCOUNT1_PASSWORD_B)
+        .await
+        .unwrap();
+    set_network(&network, Network::Up).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    // The first one only finds out that the server is back.
+    let _ = try_name("testaccount3".to_string()).await;
+    assert!(matches!(
+        try_name("testaccount3".to_string()).await,
+        Ok(Some(true))
+    ));
+}

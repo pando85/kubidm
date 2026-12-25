@@ -175,6 +175,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   few minutes, so that a password that was changed still worked. The cache is used if the server can't be reached. The
   first sign-in can then wait for it, up to `request_timeout` (4 seconds by default). In the first 3 minutes a sign-in
   tries again after 5 seconds, because the network of a host can come up later than its first lookups
+- Unix clients: while the server did not answer, sign-ins with names that are not in the cache made all others wait, and
+  offline sign-ins could fail. Such a name now causes a check of the server at most every 30 seconds, or every 5 seconds
+  in the first 3 minutes. Somebody who signs in to a host for the first time may have to try again after that time when
+  the server is back
 - Unix clients: while the server can't be reached, wrong passwords are limited. After three wrong ones for an account,
   the same source has to wait 3 seconds before the next one, and 10 seconds after ten. Others can still sign in to that
   account
