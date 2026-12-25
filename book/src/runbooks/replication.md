@@ -241,9 +241,12 @@ the entry, and the log says what it did:
   such as `admin`, and the
   [groups that protect others](../developers/designs/missing_builtin_entries.md#groups-that-protect-others) are
   restored.
-- **`SECURITY: this entry was taken out of groups`**: this can happen during a rolling upgrade, see below. `restored` is
-  the group that the entry was put back into, such as `idm_high_privilege`. Add it to those in `not_restored` if it
-  should be in them.
+- **`A built-in group is in the recycle bin`**: each start logs it, and the metric `kubidm_builtin_groups_in_conflict`
+  counts it. Revive the group within a week. It is then in `idm_high_privilege` again, but not in its other groups. The
+  log of the revive says so.
+- **`SECURITY: this entry was taken out of groups`**: this can happen during a rolling upgrade, see below, or if two
+  nodes change the members of `idm_high_privilege` at the same time. `restored` is the group that the entry was put back
+  into, such as `idm_high_privilege`. Add it to those in `not_restored` if it should be in them.
 
 ```bash
 kubidm recycle-bin revive --name admin <uuid>
@@ -256,10 +259,18 @@ only, and the first start after its upgrade logs `An entry is in the recycle bin
 nodes within a week, and don't enable POSIX, temporary members or account policies for a group until that is done.
 
 An old node also takes the entry out of all its groups, and that goes to all nodes. An upgraded node puts a privileged
-group back into `idm_high_privilege`, so that lower administrators can't change it, and logs the other groups. If it
-can't tell whether the group was privileged, it also puts it there. An old node itself can have the group without that
-protection until its next pull, so upgrade it soon. If the group should not be in `idm_high_privilege`, take it out
-again a day after the repair. Before that, a node can put it back once more.
+group back into `idm_high_privilege`, so that lower administrators can't change it, and logs the other groups. An old
+node itself can have the group without that protection until its next pull, so upgrade it soon.
+
+- **To take a group out of `idm_high_privilege` on purpose, do it on an upgraded node.** On an old node it is undone
+  each time, because it looks the same as what the old node does by itself. If another node changes the members of
+  `idm_high_privilege` in the same moment, it can also come back once. Then take it out again.
+- **After the upgrade of the last node, check that your own privileged groups are still in `idm_high_privilege`.** If a
+  group lost that while all nodes were old, the new version can't know it. It restores the groups that Kubidm ships.
+
+  ```bash
+  kubidm group get idm_high_privilege --name admin
+  ```
 
 Before 1.13.0, and in upstream, each node decided this for itself. An entry could be in the recycle bin of one node and
 live on the others, and **after a week that node deleted it on all of them**. Each start of a node logs such entries:

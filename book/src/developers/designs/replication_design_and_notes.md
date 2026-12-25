@@ -904,20 +904,32 @@ ids that changed together with the class. A server with the repair then repairs 
 If the older server made the earlier change, it has already lost the class of it, so that change is removed.
 
 The older server also takes the entry out of all groups, and that is a normal change of those groups. Others get it,
-also after they repaired the entry. A privileged group would then be live with all its rights, but outside of
-`idm_high_privilege`. So `consumer_keep_protected` puts it back in the same transaction, and `admin` and `idm_admin`
-back into their groups. Other memberships are only logged. Such a removal looks the same as one that somebody made:
+whether they repaired the entry or had nothing to repair. A privileged group would then be live with all its rights, but
+outside of `idm_high_privilege`. The same happens without an older server if two servers change the members of
+`idm_high_privilege` at once, as the later list wins.
 
-- If the supplier sent the entry as an older server marks it, that server did it.
-- After a repair, any removal counts as one of an older server if it is less than a day away from the repair, and if
-  another server than the one that repaired made it. A repair changes `cascade_deleted` without a value, so every server
-  can see when it was (`repaired_at`).
-- If a server repairs an entry that it had marked itself before its upgrade, nobody knows the groups any more. A group
-  then goes into `idm_high_privilege`, whether it was there or not.
-- `idm_high_privilege` always gets its own membership back.
+So there is one rule for all of this: **a privileged group that is live stays privileged, unless someone took it out.**
 
-The class of the entry then gets a new change id too, as in a repair. Otherwise the older server can keep the entry in
-its recycle bin, and take it out of the group again after each pull.
+- **The mark.** If someone takes a group out of `idm_high_privilege`, or of a group in it, that server also changes the
+  attribute `refers` of the group that was taken out (`plugins/privilege_mark.rs`). A group never has a value there, so
+  only the change id is stored and replicated. Older versions replicate it, but don't make it.
+- **The check.** At the end of each pull, in the same transaction, `consumer_keep_protected` looks at all groups that
+  were privileged before, and at those that only the list of the other server had. If one is live and no longer
+  privileged, it goes back into `idm_high_privilege`, unless its mark is newer than the list that it was in. The same
+  goes for `admin` and `idm_admin` and their own groups. Other memberships are only logged.
+- **After an older server had marked an entry before its own upgrade**, nobody knows the groups any more. A group that
+  is repaired then becomes privileged, whether it was or not.
+- **A conflict** also takes an entry out of its groups, for example two groups with the same gid number. If it was
+  privileged, `source_uuid` also gets the UUID of `idm_high_privilege`, so that a revive on any server knows it.
+- **`idm_high_privilege`** always gets itself back. The check that runs every minute also adds the groups that Kubidm
+  ships in it, if they have no mark.
+
+When a group is put back, its class gets a new change id too, as in a repair. Otherwise the older server can keep the
+entry in its recycle bin, and take it out of the group again after each pull.
+
+Two limits remain. If someone takes a group out while another server changes the same list, the group can come back
+once, because the newer list still had it. And if only older servers were there when a group of an administrator lost
+its protection, nothing shows that afterwards.
 
 If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
 upstream does, on this server only. Every start logs entries that are in that state, see
