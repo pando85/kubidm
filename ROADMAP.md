@@ -215,7 +215,7 @@ tool.
 
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
-| Remove the experimental-features gate                 | ✅                                              | ✅     |                                                    |
+| Remove the experimental-features gate                 | ✅                                              | ✅     | [#778](https://github.com/pando85/kubidm/pull/778) |
 | Offer to unlock when reading a list needs it          | ✅                                              | ⏳     |                                                    |
 | Add OAuth2 create, view and delete pages              | ✅ upstream OAuth2 API                          | ⏳     |                                                    |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
