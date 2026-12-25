@@ -69,6 +69,10 @@ until you repair it.
 > of the group, and the groups that it was a member of. If it was a member of `idm_high_privilege`, lower administrators
 > can change its members meanwhile. Before you revive such a group, check its members and what was changed on them.
 
+The server restores `idm_high_privilege`, `idm_all_persons` and `idm_all_accounts` from the recycle bin itself, usually
+within a minute. The other entry of such a conflict stays there, and needs another name or gid number before you can
+revive it.
+
 To repair it, as a member of `idm_recycle_bin_admins`, within a week:
 
 1. Revive the entry that keeps the value: `kubidm recycle-bin revive --name admin <uuid>`. Access control profiles that

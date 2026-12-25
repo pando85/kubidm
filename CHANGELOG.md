@@ -91,6 +91,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   before is not applied again by itself: change it, for example with a comment
 - Migration files: a file no longer has to name the classes that the server manages itself, such as `memberof`. Until
   now, a file that set the `class` of an existing person or group that is in a group failed without it
+- The help links in errors of the server, in its API documentation and in the packages now open the published book
+- Migration guide: compare the memberships before and after the migration, and stop all Kanidm nodes first. The
+  migration from Kanidm 1.12.4 and 1.11 is now tested with a build that has a stable version
 
 ### Removed
 

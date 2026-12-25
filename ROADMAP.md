@@ -19,18 +19,12 @@ goal.
 
 ### Stages
 
-1. **v1.13.0-rc.4:** [#782](https://github.com/pando85/kubidm/pull/782), then the release
-   [#776](https://github.com/pando85/kubidm/pull/776).
-2. **Right after rc.4:**
-   - The administration for everyone who can manage something ([#778](https://github.com/pando85/kubidm/pull/778)), then
-     the page of an OAuth2 client.
-   - The restore of protecting groups ([#783](https://github.com/pando85/kubidm/pull/783)), then the row about two
-     groups with the same name or gid number, once its pull request adds it.
-   - Conditions of access rules in the command line tool ([#784](https://github.com/pando85/kubidm/pull/784)), and the
-     cleanup of the mascot code ([#785](https://github.com/pando85/kubidm/pull/785)).
-3. **In progress:** a migration test with two replicating Kanidm servers
-   ([#781](https://github.com/pando85/kubidm/pull/781)), group changes that are made during that migration, and group
-   memberships after replication.
+1. **v1.13.0-rc.4:** released on 2026-12-25 ([#776](https://github.com/pando85/kubidm/pull/776)).
+2. **Right after rc.4:** [#791](https://github.com/pando85/kubidm/pull/791) brings the finished fixes together: group
+   memberships after replication, group changes during the migration from Kanidm, migration files, two groups with the
+   same name or gid number, the administration for everyone who can manage something with the pages of OAuth2 clients,
+   and conditions of access rules in the command line tool.
+3. **In progress:** the next checks of replication and of ended sessions.
 4. **The rest of the backlog**, in the order below, with more release candidates along the way.
 5. **The upstream release with the token rework**, 1.13.0 or 1.14.0, which unblocks the last items, listed below.
 6. **Stable 1.13.0**, which publishes `1.13` and `latest`.
@@ -40,9 +34,7 @@ goal.
 The lists can go on at the same time. Within a list, the order counts.
 
 - **Migration from Kanidm**
-  1. Migrate a Kanidm 1.12.4 database with a build that has a stable version. Today that test uses a `-dev` build.
-  2. Test with richer Kanidm data: nested groups, own access rules, changed built-in groups, deleted entries.
-  3. Correct the [migration guide](book/src/migrating-from-kanidm.md) and the help links in the errors of the server.
+  1. Test with richer Kanidm data: nested groups, own access rules, changed built-in groups, deleted entries.
 - **Replication**
   1. Replication checks.
   2. Status per peer, and a server that gets "unwilling to supply".
@@ -50,9 +42,9 @@ The lists can go on at the same time. Within a list, the order counts.
   4. The rebuild of all indexes on each pull that brings changes: measure it, then fix it.
   5. The purge that can fail with `ReplInvalidRUVState`.
 - **Web interface** ([U2](#u2-end-user-essentials), [U3](#u3-admin-console-ga),
-  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): create an OAuth2 client, dynamic group rules, the
-  operations dashboard, delegations, SCIM targets, access rule conditions, sign-in policies, federation providers, and
-  last the "Sign in with" buttons.
+  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): dynamic group rules, the operations dashboard,
+  delegations, SCIM targets, access rule conditions, sign-in policies, federation providers, and last the "Sign in with"
+  buttons.
 - **Server:** administrators can end the sessions of another person, except for high privilege accounts, the
   [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2 client
   credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
@@ -72,7 +64,7 @@ Kanidm release that is the latest at that point.
 | Final upstream sync, with the UUID and storage guards                                                                                         | Regular syncs, and one when upstream cuts its branch      |
 | Migration tests from the latest Kanidm release, with one and with two servers                                                                 | The source version as a setting, a run against the branch |
 | Migration guide and [compatibility contract](book/src/kanidm-compatibility.md) for the source versions                                        | The text                                                  |
-| Release pull request, with the compatibility matrix and the image swap on the stable version                                                  | The first item under "Migration from Kanidm"              |
+| Release pull request, with the compatibility matrix and the image swap on the stable version                                                  | The migration test with a stable-version build            |
 
 ## Next up
 
@@ -288,8 +280,8 @@ line tool.
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
 | Remove the experimental-features gate                 | ✅                                              | ✅     | [#778](https://github.com/pando85/kubidm/pull/778) |
 | Offer to unlock when reading a list needs it          | ✅                                              | ⏳     |                                                    |
-| OAuth2 client page: view, secret on request, delete   | ✅ upstream OAuth2 API                          | ✅     |                                                    |
-| Create an OAuth2 client                               | ✅ upstream OAuth2 API                          | ✅     |                                                    |
+| OAuth2 client page: view, secret on request, delete   | ✅ upstream OAuth2 API                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
+| Create an OAuth2 client                               | ✅ upstream OAuth2 API                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ⏳     |                                                    |
 | Delegation management                                 | ✅                                              | ⏳     |                                                    |
@@ -374,12 +366,12 @@ this.
 | Before stable 1.13.0: replication sees that a server was away for over 7 days, so deleted accounts and revoked sessions do not come back; same code upstream                                                                                                                                                                                  | ✅     | [#767](https://github.com/pando85/kubidm/pull/767) |
 | Replication: each pull that brings changes rebuilds all indexes at commit, which may be slow on a large database. The rebuild hides wrong name indexes, so the fix for names that move between entries must be in first                                                                                                                       | ⏳     |                                                    |
 | Before stable 1.13.0: a server that could not pull from another one for over 7 days refuses its changes, instead of missing deletions silently                                                                                                                                                                                                | ✅     | [#770](https://github.com/pando85/kubidm/pull/770) |
-| Before stable 1.13.0: access that is taken away does not stay on other servers when a nested group also changed, or after a name conflict; same code upstream                                                                                                                                                                                 | ⏳     |                                                    |
-| Before stable 1.13.0: groups that are members of each other lose access when one of them is taken out of a group; same code upstream                                                                                                                                                                                                          | ⏳     |                                                    |
-| Before stable 1.13.0: a dynamic group no longer keeps an account on one server after a name conflict; same code upstream                                                                                                                                                                                                                      | ⏳     |                                                    |
+| Before stable 1.13.0: access that is taken away does not stay on other servers when a nested group also changed, or after a name conflict; same code upstream                                                                                                                                                                                 | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
+| Before stable 1.13.0: groups that are members of each other lose access when one of them is taken out of a group; same code upstream                                                                                                                                                                                                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
+| Before stable 1.13.0: a dynamic group no longer keeps an account on one server after a name conflict; same code upstream                                                                                                                                                                                                                      | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | Replication: `automatic_refresh` never repairs a server that gets "unwilling to supply" (it was away for over 7 days and has purged). It counts as a success, so `/readyz` stays healthy                                                                                                                                                      | ⏳     |                                                    |
 | Replication: a purge can fail with `ReplInvalidRUVState` if two servers made a tombstone of the same entry at different times. Nothing is lost, and it works again once the newer change ID has expired                                                                                                                                       | ⏳     |                                                    |
-| Before stable 1.13.0: replication goes on when two servers give the same name or gid number to two groups and one of them is the only receiver of an access rule                                                                                                                                                                              | ⏳     |                                                    |
+| Before stable 1.13.0: replication goes on when two servers give the same name or gid number to two groups and one of them is the only receiver of an access rule                                                                                                                                                                              | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | PITR: recovery across a key-rotation window that needs more than one key                                                                                                                                                                                                                                                                      | ⏳     |                                                    |
 | PITR: error mapping when a restore cannot decrypt the base backup                                                                                                                                                                                                                                                                             | ✅     | [#731](https://github.com/pando85/kubidm/pull/731) |
 | Outbound SCIM: OAuth2 client-credentials auth to targets                                                                                                                                                                                                                                                                                      | ⏳     |                                                    |

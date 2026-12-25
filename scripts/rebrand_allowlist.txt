@@ -136,3 +136,4 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 # admin socket and the database file of a migrated server.
 ^book/src/packaging/debian_ubuntu_packaging\.md$	platform/debian/kanidm_ppa_automation
 ^book/src/server_configuration\.md$	/data/kanidmd\.sock|`kanidmd\.service`|from Kanidm is usually `kanidm\.db`
+^book/src/entry_management\.md$	Earlier versions, and Kanidm,
