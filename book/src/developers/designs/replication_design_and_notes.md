@@ -219,6 +219,11 @@ References are classified into categories that determine how they are handled du
 - Derived references are skipped during validation since they are rebuilt by subsequent plugin passes.
 - Conflict entries (entries that could not be merged) have their references cleaned up to prevent group membership from
   leaking to unintended recipients.
+  - **Unique value conflicts** (the same name or gid number on two entries): the last value of a required reference
+    stays. The entry keeps its UUID, so the reference can't resolve to another entry, and it grants nothing while the
+    entry is in the recycle bin. Without this, the holder is not valid and replication fails on every pull.
+  - **UUID conflicts** (two entries created with the same UUID): the reference is always removed, because it would
+    resolve to the entry that won. If it was the last value of a required reference, replication fails.
 - Entries that transition from live to recycled/tombstoned state have their references cleaned up.
 
 **Full replication refresh**:

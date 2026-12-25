@@ -25,6 +25,7 @@ mod extension_level_8;
 mod jit_access;
 mod migration_change_ids;
 mod restore_protections;
+mod receiver_conflict;
 mod tombstone_uuid_reuse;
 mod trimmed_change_ids;
 
