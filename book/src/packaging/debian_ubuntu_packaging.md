@@ -109,15 +109,20 @@ Use a trusted computer with `gpg` and `gh`. Don't set a passphrase, because the 
 
 ```bash
 mkdir -m 700 kubidm-apt-key
-export GNUPGHOME="$PWD/kubidm-apt-key"
-gpg --batch --passphrase '' --quick-gen-key 'Kubidm Packages <pando855@gmail.com>' ed25519 sign never
-gpg --armor --export > new-key.asc
+gpg --homedir "$PWD/kubidm-apt-key" --batch --passphrase '' \
+  --quick-gen-key 'Kubidm Packages <pando855@gmail.com>' ed25519 sign never
+gpg --homedir "$PWD/kubidm-apt-key" --armor --export > new-key.asc
+gpg --show-keys --with-fingerprint new-key.asc
 ```
 
-Store the private key only when the steps below say so:
+Store the private key only when the steps below say so. Always name the directory and the fingerprint: without them,
+`gpg` exports all the private keys of your own keyring.
 
 ```bash
-gpg --armor --export-secret-keys | gh secret set APT_SIGNING_KEY --repo pando85/kubidm --env apt-signing
+fingerprint=E3EB114F65882DE85E6BB22332938220CE941C30   # the one of the new key, without spaces
+key="$(gpg --homedir "$PWD/kubidm-apt-key" --batch --armor --export-secret-keys "$fingerprint")"
+test "$(printf '%s\n' "$key" | gpg --show-keys --with-colons | grep -c '^sec')" = 1 &&
+  printf '%s\n' "$key" | gh secret set APT_SIGNING_KEY --repo pando85/kubidm --env apt-signing
 ```
 
 ### Change the key
