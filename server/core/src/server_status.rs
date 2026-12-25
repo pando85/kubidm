@@ -34,6 +34,8 @@ const SCHEDULE_TOLERANCE: Duration = Duration::from_secs(60);
 /// earlier than [`WAL_GRACE`].
 const WAL_OVERDUE_INTERVALS: u32 = 3;
 const WAL_GRACE: Duration = Duration::from_secs(10 * 60);
+/// A time that is this much ahead shows that a clock was wrong.
+const CLOCK_TOLERANCE: Duration = Duration::from_secs(5 * 60);
 
 /// A Unix time.
 pub(crate) fn to_time(unix: Duration) -> OffsetDateTime {
@@ -57,12 +59,18 @@ fn missed_a_run(schedule: &Schedule, last: Duration, now: Duration) -> bool {
     next_run(schedule, last + SCHEDULE_TOLERANCE).is_some_and(|due| due + SCHEDULE_GRACE < now)
 }
 
+/// Whether the clock was wrong when this was recorded, or is wrong now.
+fn is_in_the_future(time: Duration, now: Duration) -> bool {
+    time > now + CLOCK_TOLERANCE
+}
+
 /// `is_overdue` tells whether another one should have ended if the last one was at this time. If
 /// none is known, the start of the server counts.
 fn backup_state(
     last_success: Option<Duration>,
     last_failure: Option<Duration>,
     started: Duration,
+    now: Duration,
     is_overdue: impl Fn(Duration) -> bool,
 ) -> BackupState {
     match (last_success, last_failure) {
@@ -70,6 +78,8 @@ fn backup_state(
         (None, None) => BackupState::NoneKnown,
         (None, Some(_)) => BackupState::Failed,
         (Some(success), Some(failure)) if failure >= success => BackupState::Failed,
+        // Whether anything happened since then can't be told.
+        (Some(success), _) if is_in_the_future(success, now) => BackupState::Unknown,
         (Some(success), _) if is_overdue(success) => BackupState::Overdue,
         (Some(_), _) => BackupState::Ok,
     }
@@ -94,6 +104,9 @@ fn verification_status(
     let state = match last {
         None if is_overdue(started) => BackupVerificationState::Overdue,
         None => BackupVerificationState::NoneKnown,
+        Some((time, BackupVerificationState::Passed)) if is_in_the_future(time, now) => {
+            BackupVerificationState::Unknown
+        }
         Some((time, BackupVerificationState::Passed)) if is_overdue(time) => {
             BackupVerificationState::Overdue
         }
@@ -144,12 +157,22 @@ impl BackupPlan {
             BackupDestination::S3 => (BackupDestinationKind::S3, None),
             BackupDestination::S3Region(name) => (BackupDestinationKind::S3Region, Some(name)),
         };
+        let is_overdue = |last| missed_a_run(&self.schedule, last, now);
+        let state = match backup_state(
+            seen.last_success,
+            seen.last_failure,
+            started,
+            now,
+            is_overdue,
+        ) {
+            BackupState::Ok if seen.is_found => BackupState::Unknown,
+            state => state,
+        };
         BackupDestinationStatus {
             kind,
             region,
-            state: backup_state(seen.last_success, seen.last_failure, started, |last| {
-                missed_a_run(&self.schedule, last, now)
-            }),
+            state,
+            maybe_of_another_server: seen.is_found,
             last_success: seen.last_success.map(to_time),
             last_failure: seen.last_failure.map(to_time),
             verification: seen
@@ -216,10 +239,16 @@ impl ServerStatus {
                 .map(|seen| plan.destination(seen, self.started, now))
                 .collect(),
             wal_archive: seen.wal_archive.map(|seen| WalArchiveStatus {
-                state: backup_state(seen.last_success, seen.last_failure, self.started, |last| {
-                    let allowed = plan.wal_interval.unwrap_or_default() * WAL_OVERDUE_INTERVALS;
-                    last + allowed.max(WAL_GRACE) < now
-                }),
+                state: backup_state(
+                    seen.last_success,
+                    seen.last_failure,
+                    self.started,
+                    now,
+                    |last| {
+                        let allowed = plan.wal_interval.unwrap_or_default() * WAL_OVERDUE_INTERVALS;
+                        last + allowed.max(WAL_GRACE) < now
+                    },
+                ),
                 last_success: seen.last_success.map(to_time),
                 last_failure: seen.last_failure.map(to_time),
             }),

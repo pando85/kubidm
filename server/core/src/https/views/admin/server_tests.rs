@@ -14,6 +14,7 @@ fn place(state: BackupState) -> BackupDestinationStatus {
         kind: BackupDestinationKind::Local,
         region: None,
         state,
+        maybe_of_another_server: false,
         last_success: Some(now() - Duration::hours(3)),
         last_failure: None,
         verification: Some(BackupVerificationStatus {
@@ -48,6 +49,7 @@ fn partner(number: u32, state: ReplicationPartnerState) -> ReplicationPartnerSta
 fn target(name: &str) -> ScimTargetHealth {
     ScimTargetHealth {
         name: name.to_string(),
+        is_partly_hidden: false,
         enabled: Some(true),
         dry_run: false,
         last_success: Some(now() - Duration::minutes(1)),
@@ -144,8 +146,12 @@ fn times_in_words() {
     assert!(words(Duration::minutes(119)).starts_with("1 hour ago"));
     assert!(words(Duration::hours(47)).starts_with("47 hours ago"));
     assert!(words(Duration::hours(48)).starts_with("2 days ago"));
-    // Another server can have a clock that is ahead.
-    assert!(words(Duration::hours(-1)).starts_with("less than a minute ago"));
+    // Another server can have a clock that is a little ahead.
+    assert!(words(Duration::minutes(-5)).starts_with("less than a minute ago"));
+    assert_eq!(
+        words(Duration::hours(-1)),
+        "at a time in the future (22 December 2026, 16:04 UTC)"
+    );
 }
 
 /// Nothing that is unknown is shown as good, and it is counted.
@@ -428,4 +434,79 @@ fn the_worst_comes_first_and_names_are_text() {
     let page = html(&reports);
     assert!(page.contains("<b>3 problems</b> on this server"));
     assert!(!page.contains("<script>alert(1)"));
+}
+
+/// What the reader may not see is not taken for "there is none".
+#[test]
+fn a_target_that_is_partly_hidden() {
+    let show = |target: ScimTargetHealth| {
+        let line = scim_line(&target, now());
+        (line.label.class, line.label.words)
+    };
+    let hidden = ScimTargetHealth {
+        is_partly_hidden: true,
+        ..target("wiki")
+    };
+    let unknown = ("unknown", "Can't be shown to you".to_string());
+    assert_eq!(show(hidden.clone()), unknown);
+    assert_eq!(
+        show(ScimTargetHealth {
+            enabled: None,
+            ..hidden.clone()
+        }),
+        unknown
+    );
+    // An error that they may see is one.
+    let failed = ScimTargetHealth {
+        last_error: Some("HTTP 401".to_string()),
+        ..hidden
+    };
+    assert_eq!(show(failed).0, "bad");
+}
+
+#[test]
+fn times_in_the_future_are_not_good() {
+    let later = Some(now() + Duration::days(30));
+    let todo = todo_after(|reports| {
+        reports.backup.destinations = vec![BackupDestinationStatus {
+            last_success: later,
+            ..place(BackupState::Unknown)
+        }];
+    });
+    assert_eq!(
+        todo,
+        (
+            Level::Unknown,
+            "The last backup in the backup directory has a time in the future".to_string()
+        )
+    );
+    let line = scim_line(
+        &ScimTargetHealth {
+            last_success: later,
+            ..target("wiki")
+        },
+        now(),
+    );
+    assert!(line.is_unknown());
+}
+
+#[test]
+fn a_backup_of_another_server_is_not_taken_for_a_good_one() {
+    let line = backup_line(
+        &BackupDestinationStatus {
+            maybe_of_another_server: true,
+            ..place(BackupState::Unknown)
+        },
+        now(),
+    );
+    assert!(line.is_unknown());
+    assert_eq!(line.label.words, "There is one, maybe of another server");
+}
+
+/// The log can be set to leave out the line with the numbers.
+#[test]
+fn partner_numbers_can_be_found_without_the_log() {
+    let page = html(&good());
+    assert!(page.contains("alphabetical order of their addresses"));
+    assert!(page.contains("level info"));
 }

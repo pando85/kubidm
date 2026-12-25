@@ -264,3 +264,63 @@ fn replication_is_not_healthy_with_a_partner_that_does_not_supply() {
     let text = serde_json::to_string(&behind).expect("JSON");
     assert!(!text.contains("example.com"), "{text}");
 }
+
+/// The clock was wrong when it was recorded, and was corrected.
+#[test]
+fn a_time_in_the_future_is_not_good() {
+    let status = status(Some(daily()));
+    let now = MIDNIGHT + 4 * HOUR;
+    let state = |now| {
+        let backup = status.backup(SERVER, at(now));
+        let place = &backup.destinations[0];
+        (
+            place.state,
+            place.verification.as_ref().expect("a verification").state,
+            backup.wal_archive.expect("an archive").state,
+        )
+    };
+    let succeed = |time| {
+        let local = BackupDestination::Local;
+        status.backups.backup_succeeded(&local, at(time));
+        status.backups.verification_succeeded(&local, at(time));
+        status.backups.pitr_sync_succeeded(at(time));
+    };
+    let unknown = (
+        BackupState::Unknown,
+        BackupVerificationState::Unknown,
+        BackupState::Unknown,
+    );
+    let good = (
+        BackupState::Ok,
+        BackupVerificationState::Passed,
+        BackupState::Ok,
+    );
+    // Clocks are never exactly the same.
+    succeed(now + 5 * 60);
+    assert_eq!(state(now), good);
+    succeed(now + 30 * DAY);
+    assert_eq!(state(now), unknown);
+    // The next one ends it.
+    succeed(now + 1);
+    assert_eq!(state(now + 1), good);
+}
+
+#[test]
+fn a_backup_that_was_found_can_be_of_another_server() {
+    let status = status(Some(daily()));
+    let now = MIDNIGHT + 1;
+    status
+        .backups
+        .seed_last_success(&BackupDestination::Local, at(MIDNIGHT - HOUR));
+    let found = local(&status, now);
+    assert_eq!(found.state, BackupState::Unknown);
+    assert!(found.maybe_of_another_server && found.last_success.is_some());
+    // Whoever made it, one is missing.
+    assert_eq!(local(&status, now + 3 * DAY).state, BackupState::Overdue);
+    status
+        .backups
+        .backup_succeeded(&BackupDestination::Local, at(now));
+    let own = local(&status, now);
+    assert_eq!(own.state, BackupState::Ok);
+    assert!(!own.maybe_of_another_server);
+}

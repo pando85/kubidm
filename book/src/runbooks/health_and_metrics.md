@@ -132,7 +132,11 @@ For programs, three endpoints tell more about one server than the public ones, t
   changes for too long. `/readyz` and `/metrics` count such a partner as stale after 4 × `task_poll_interval`.
 - They don't have addresses or paths. The partners have numbers instead, and the log of the server says when it starts
   which is which: `Replication partner 1 of the status of this server is ...`. The numbers stay the same as long as the
-  replication configuration does.
+  replication configuration does: they follow the alphabetical order of the addresses that the server pulls from. The
+  line has the level `info`.
+- A backup is `unknown` if its time is in the future, because a clock was wrong. It is also `unknown`, with
+  `maybe_of_another_server`, if the server found it when it started and knows of none that it made itself. To avoid
+  that, give each server its own directory, or its own `path_prefix` in S3.
 
 A read-only API token of a service account in `domain_admins` is enough, but keep in mind what else that group may do.
 For monitoring, prefer `/metrics`.
