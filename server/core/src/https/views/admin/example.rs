@@ -67,5 +67,5 @@ pub(super) fn record(uuid: u128, name: &str) -> DirectoryRecord {
 
 pub(super) fn navbar(page: Page) -> NavbarCtx {
     let domain_info = DomainInfo::new_test().read();
-    NavbarCtx::from_parts(&domain_info, &Default::default(), "ines.varga", page, 0)
+    NavbarCtx::from_parts(&domain_info, Default::default(), "ines.varga", page, 0)
 }

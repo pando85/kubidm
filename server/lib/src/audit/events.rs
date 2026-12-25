@@ -29,6 +29,8 @@ pub(crate) struct MemberWithoutApproval {
     pub(crate) member_name: String,
     /// The server that last changed the members of `group`.
     pub(crate) changed_on: Option<Uuid>,
+    /// Whether that change and the approval were made with knowledge of each other.
+    pub(crate) knowledge: &'static str,
     /// What to do about it.
     pub(crate) remedy: &'static str,
 }
@@ -86,6 +88,7 @@ impl QueryServerWriteTransaction<'_> {
             ("group_name".to_string(), found.group_name),
             ("member".to_string(), found.member.to_string()),
             ("member_name".to_string(), found.member_name),
+            ("knowledge".to_string(), found.knowledge.to_string()),
             ("remedy".to_string(), found.remedy.to_string()),
         ]);
         if let Some(server) = found.changed_on {

@@ -1068,6 +1068,7 @@ impl Plugin for MemberOf {
         pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         conflict_uuids: &BTreeSet<Uuid>,
+        _uuid_conflicts: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
         // If a uuid was in a conflict state, it will be present in the cand/pre_cand set,
         // but it *may not* trigger dyn groups as the conflict before and after may satisfy

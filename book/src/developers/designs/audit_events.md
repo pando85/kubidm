@@ -197,9 +197,10 @@ written, not from the computed `memberof`.
 `request_escalated`, `request_state_changed` and `member_unapproved` (the server knows of no approval for
 `details.extra.member` in `details.extra.group`, the target, see
 [Approvals](../../access_control/approvals.md#more-than-one-server); `member_name`, `group_name`, `members_changed_on`
-(a server uuid), `request` and `remedy` say more). `admin.maintenance` actions: `renew_replication_certificate`,
-`refresh_replication_consumer`, `domain_raise`, `domain_remigrate`, `maintenance_drain`, `maintenance_run`,
-`maintenance_resume`, `replication_sync_until`, `reload` and `approval_policy_disable`.
+(a server uuid), `knowledge`, `request` and `remedy` say more). `admin.maintenance` actions:
+`renew_replication_certificate`, `refresh_replication_consumer`, `domain_raise`, `domain_remigrate`,
+`maintenance_drain`, `maintenance_run`, `maintenance_resume`, `replication_sync_until`, `reload` and
+`approval_policy_disable`.
 
 `access_review.action` actions: `created` and `deleted` (the target is the review), and `run_started`, `decided` (with
 `details.extra.keep` and `remove`, the member uuids), `applied` (with `details.extra.members`, the uuids removed),

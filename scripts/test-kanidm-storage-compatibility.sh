@@ -13,6 +13,8 @@ credential_probe="$6"
 intermediate_daemon="${7:-}"
 # Optional: keep the generated databases, backups and logs (test credentials only).
 artifact_dir="${COMPAT_ARTIFACT_DIR:-}"
+# Optional: stable or pre-release, to fail if the fork is not the build that the caller meant.
+expected_build="${COMPAT_FORK_BUILD:-}"
 work="$(mktemp -d)"
 pid=""
 probe_pid=""
@@ -35,6 +37,20 @@ cleanup() {
 trap cleanup EXIT
 trap 'echo "Compatibility test failed at line $LINENO" >&2; if [ -f "$work/server.log" ]; then tail -n 80 "$work/server.log" >&2; fi' ERR
 umask 077
+
+# A pre-release repeats the domain migration at every start and marks the database, a
+# stable release does neither, so the two take different paths through a migration.
+fork_version="$("$fork_daemon" version | awk '$1 == "kubidmd" { print $2 }')"
+test -n "$fork_version"
+fork_build=stable
+if [[ "$fork_version" == *-* ]]; then
+    fork_build=pre-release
+fi
+echo "Source: $source_kind, fork: $fork_version ($fork_build build)"
+if [ -n "$expected_build" ] && [ "$expected_build" != "$fork_build" ]; then
+    echo "Expected a $expected_build build of the fork, got $fork_version" >&2
+    exit 1
+fi
 
 config() {
     db_variant="$1"
@@ -150,7 +166,7 @@ reject_invalid_levels() {
     # Exercise production (not cfg(test)) skip/downgrade checks. An incompatible
     # domain must be rejected before replacing the already working destination.
     local base="$1" domain_level invalid_level expected_error
-    domain_level="$(jq -er --arg uuid "$domain_uuid" '.entries[].ent.V3.attrs | select(.uuid.US == $uuid) | .version.UI[0]' "$base")"
+    domain_level="$(backup_domain_level "$base")"
     for direction in future skip; do
         if [ "$direction" = future ]; then
             invalid_level=$((domain_level + 1))
@@ -175,6 +191,9 @@ reject_invalid_levels() {
         check_fixture rejected
         stop
     done
+}
+backup_domain_level() {
+    jq -er --arg uuid "$domain_uuid" '.entries[].ent.V3.attrs | select(.uuid.US == $uuid) | .version.UI[0]' "$1"
 }
 domain_uuid="$(grep -oP 'pub const UUID_DOMAIN_INFO: Uuid = uuid!\("\K[0-9a-f-]+' server/lib/src/constants/uuids.rs)"
 
@@ -220,25 +239,30 @@ if [ -n "$intermediate_daemon" ]; then
     baseline="$work/intermediate.json"
 fi
 echo "Migrating copied upstream database"
+# The backups are taken before any client signs in, which changes the account. The first
+# start serves clients in the "restored" case below.
 start "$fork_daemon"
-check_fixture copied
 stop
 "$fork_daemon" database backup "$work/converted.json" --compression nocompression
-# A restart alone (no client activity, which updates sessions) must not change data.
+# A restart alone must not change data.
 start "$fork_daemon"
 stop
 "$fork_daemon" database backup "$work/restarted.json" --compression nocompression
 python3 scripts/check-storage-backup-identity.py --upstream "$baseline" \
-    --fork "$work/converted.json" --restarted "$work/restarted.json"
+    --fork "$work/converted.json" --restarted "$work/restarted.json" --build "$fork_build"
 start "$fork_daemon"
-check_fixture restarted
+check_fixture copied
 stop
 
 # A matching-series backup must be directly restorable by the fork. For a previous
 # series, restore with its original binary first, then upgrade the resulting database.
+same_series=0
+if [ "$(backup_domain_level "$work/upstream.json")" = "$(backup_domain_level "$work/converted.json")" ]; then
+    same_series=1
+fi
 echo "Migrating restored upstream backup"
 config restored
-if [[ "$source_kind" == merged* ]]; then
+if [ "$same_series" = 1 ]; then
     "$fork_daemon" database restore "$work/upstream.json"
 else
     "$upstream_daemon" database restore "$work/upstream.json"
@@ -247,7 +271,7 @@ fi
 start "$fork_daemon"
 check_fixture restored
 stop
-if [ "$source_kind" = merged-stable ]; then
+if [ "$same_series" = 1 ] && [ "$fork_build" = stable ]; then
     # Both binaries were built with release version metadata. Assert the real
     # upstream fixture is untainted; never change attributes independently of
     # their replication change state.
@@ -268,7 +292,7 @@ start "$fork_daemon"
 check_fixture roundtrip
 stop
 # Matching-series legs use the exact upstream fixture; older legs the converted one.
-if [[ "$source_kind" == merged* ]]; then
+if [ "$same_series" = 1 ]; then
     reject_invalid_levels "$work/upstream.json"
 else
     reject_invalid_levels "$work/fork.json"

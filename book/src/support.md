@@ -11,85 +11,35 @@ The version of this document found
 [on the project page](https://github.com/pando85/kubidm/blob/master/book/src/support.md) is considered authoritative and
 applies to all versions.
 
-## Release Schedule and Versioning
+## Releases
 
-Kubidm is released on a 3 month (quarterly) schedule.
+Kubidm has rolling releases. There is no release schedule: a release comes out when there is something worth releasing.
 
-- February 1
-- May 1
-- August 1
-- November 1
+**Only the newest release gets fixes, including security fixes.** Older releases are not maintained, and fixes are not
+backported to them. To get a fix, upgrade to the newest release. That can mean moving to a new `MAJOR.MINOR` series.
 
-Versions follow semver using `major.minor.patch` with an optional `-tag`.
+Until the first stable release, the newest release is a release candidate. There is no date for the stable release. It
+waits for an upstream Kanidm release that it has to be compatible with.
 
-- development branch: `X.Y.Z-dev`
-- pre-release branch: `X.Y.Z-pre`
-- stable branch: `X.Y.Z`
+### Versions
 
-Release branches will be created and tagged 7 days prior to a release. The version will be set to the pre-release
-version.
+- `X.Y.Z` is a stable release. `MAJOR.MINOR` follows the upstream Kanidm series that Kubidm is
+  [storage-compatible](kanidm-compatibility.md) with. `PATCH` is Kubidm's own: it counts the releases of a series, and
+  can bring new features as well as fixes.
+- `X.Y.Z-rc.N` is a release candidate, for testing before a stable release.
+- `X.Y.Z-dev` is the `master` branch between releases. The `devel` images are built from it.
 
-```mermaid
-%%{init: { "gitGraph": { "mainBranchName": "master", "parallelCommits": true, "showCommitLabel": false }}}%%
-gitGraph
-  commit tag: "1.2.0-dev"
-  commit
+All releases are made from `master`. There are no release branches.
 
-  branch 1.2.0
-  commit tag: "1.2.0-pre"
-  commit
-  commit tag: "1.2.0"
-  commit
-  commit tag: "1.2.1"
-  commit
-  commit tag: "1.2.2"
-  commit
-  commit tag: "1.2.3"
-  commit
-  commit type: HIGHLIGHT tag: "Final 1.2.x Release"
+### Staying Up to Date
 
-  checkout master
-  commit tag: "1.3.0-dev"
-  commit
-  commit
-  commit
-  commit
-
-  branch 1.3.0
-  commit tag: "1.3.0-pre"
-  commit
-  commit tag: "1.3.0"
-  commit
-  commit tag: "1.3.1"
-  commit
-  commit tag: "1.3.2"
-
-  checkout master
-  commit tag: "1.4.0-dev"
-  commit
-  commit
-  commit
-  commit
-  commit
-  commit
-```
-
-The first stable release is version 1.2.0. All releases prior are release candidate, beta or alpha builds and will no
-longer be supported as of the release of 1.2.0.
+- Watch the [releases on GitHub](https://github.com/pando85/kubidm/releases) ("Watch", "Custom", "Releases"), and read
+  the [Release Notes](https://github.com/pando85/kubidm/blob/master/RELEASE_NOTES.md) before you upgrade.
+- The image tag `latest` is the newest stable release. A tag such as `1.13` stays on its series: once a newer series is
+  out, it gets no more fixes.
+- Distributions should package the newest stable release, and move to a new series when it comes out.
 
 ## Support
-
-Stable releases will be supported for 4 months after their release date. This allows a 1 month support overlap between N
-and N+1 versions.
-
-Stable releases will have the following support provided during their support window.
-
-- Security fixes
-- Fixes for flaws leading to dataloss or corruption
-- Fixes that impact the ability to upgrade
-- Other quality fixes at the discretion of the project team
-
-Distributions should track the stable branch.
 
 ### Replication
 
@@ -98,9 +48,23 @@ All nodes must be the same version. They may differ while you upgrade them: see
 
 ### Upgrade Policy
 
-Upgrades are supported from 1 release (minor version) before the current stable release.
+You don't have to install every release. What counts is the series, `MAJOR.MINOR`:
 
-> Example: A server running 1.2.0 may upgrade to version 1.3.0. A server running 1.2.0 may not upgrade to 1.4.0.
+| From                                | To the newest release                                                         |
+| ----------------------------------- | ----------------------------------------------------------------------------- |
+| Any stable release, same series     | Directly                                                                      |
+| Any stable release, series before   | Directly                                                                      |
+| A stable release of an older series | One series at a time, with the newest release of each series in between       |
+| A release candidate                 | Not promised. Read the release notes, and try it on a copy of your data first |
+| Upstream Kanidm                     | See the [migration guide](migrating-from-kanidm.md)                           |
+
+> Example: A server running 1.13.0 may upgrade directly to 1.13.7 or 1.14.3. To get to 1.15.2, it first upgrades to the
+> newest 1.14 release.
+
+The server refuses to start on a database that is more than one series behind, and changes nothing in it. Old releases
+stay available for these steps in between, but they get no fixes: don't stay on one.
+
+Downgrades are not possible. See [Server Updates](server_updates.md) for how to upgrade and how to go back.
 
 ### Tool Versions
 
@@ -109,8 +73,8 @@ the server that they communicate with at all times.
 
 ### Unix Clients
 
-The server supports communication from unix clients with a version from 1 release (minor version) before the servers
-release.
+The server supports unix clients of its own `MAJOR.MINOR` series and of the one before. Fixes for the clients are only
+in the newest release too.
 
 > Example: A server running 1.4.0 supports unix clients running 1.4.0 and 1.3.0 of the unix client tools. Unix client
 > tools of 1.2.0 and lower would not be supported.
@@ -161,8 +125,9 @@ See the [Operational Model](operational_model.md) and
 
 ### Deprecation Policy
 
-Features or APIs may be removed with 1 release versions notice. Deprecations will be announced in
-[the Release Notes](https://github.com/pando85/kubidm/blob/master/RELEASE_NOTES.md)
+Features or APIs may be removed with one `MAJOR.MINOR` series of notice: what is deprecated in 1.14 can be removed in
+1.15 at the earliest. Deprecations are announced in the
+[Release Notes](https://github.com/pando85/kubidm/blob/master/RELEASE_NOTES.md).
 
 ### Python module
 

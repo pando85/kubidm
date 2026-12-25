@@ -47,7 +47,6 @@ pub mod consent;
 pub(crate) mod decisions;
 pub(crate) mod directory;
 pub mod internal;
-pub mod models;
 pub mod read_action;
 pub(crate) mod signin_policy;
 pub(crate) mod ui_guide;

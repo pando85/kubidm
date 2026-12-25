@@ -93,6 +93,8 @@ kanidm[-_]hsm[-_]crypto
 ^scripts/test-check-kanidm-uuids\.py$	check-kanidm-uuids\.py
 ^server/lib/src/constants/uuids\.rs$	book/src/kanidm-compatibility\.md
 ^scripts/test-kanidm-storage-compatibility\.sh$	KANIDM_(CONFIG|URL|CA_PATH)
+# The migration test runs real Kanidm servers and names their files, commands and header.
+^scripts/test-kanidm-two-nodes\.sh$	Kanidm|docker\.io/kanidm/server|/sbin/kanidmd|kanidm\.db|X-KANIDM-AUTH-SESSION-ID|kanidm-(two-nodes|copy|a|b|\$1)
 ^book/src/SUMMARY\.md$	Kanidm storage compatibility|kanidm-compatibility\.md
 
 # --- Kanidm drop-in compatibility (permanent names) ---------------------------
@@ -109,7 +111,7 @@ Kanidm [0-9]+\.[0-9]+(\.[0-9x]+)?
 migrating-from-kanidm(\.html|\.md)?
 # RADIUS Reply-Message text, matched by NAS policies and log parsers.
 Kanidm-Uuid
-(make )?test/kanidm-image-swap|test-kanidm-image-swap(\.sh)?|kanidm-image-swap(-required)?|kanidm-compatibility(\.md|\.yml)?
+(make )?test/kanidm-(image-swap|two-nodes)|test-kanidm-(image-swap|two-nodes)(\.sh)?|kanidm-image-swap(-required)?|kanidm-compatibility(\.md|\.yml)?
 examples/kanidm-(ipa|ldap)-sync
 urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 # Code and docs implementing or describing the contract.
@@ -134,3 +136,4 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 # admin socket and the database file of a migrated server.
 ^book/src/packaging/debian_ubuntu_packaging\.md$	platform/debian/kanidm_ppa_automation
 ^book/src/server_configuration\.md$	/data/kanidmd\.sock|`kanidmd\.service`|from Kanidm is usually `kanidm\.db`
+^book/src/entry_management\.md$	Earlier versions, and Kanidm,
