@@ -59,6 +59,16 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     `the supplier has indicated that our RUV is ahead` or
     `this server has missed changes of another server for too long`, a server must be refreshed by hand. The page above
     says which one
+- Unix clients: a Kubidm account can no longer sign in to a host where its UID belongs to an account in `/etc/passwd`.
+  It gets no SSH keys there and `getent passwd` does not show it. The two shared their files and rights, whatever name
+  was used. The UIDs that Kubidm chooses by itself are not affected, only those that were set by hand
+  - **If you use the same UID on both sides on purpose, for example while you move local users to Kubidm, act before the
+    upgrade**, or these people can't sign in with Kubidm. Remove the local account, or list the pair under
+    `[[kubidm.allow_shared_uid]]` in `/etc/kubidm/unixd`. Older versions ignore that section, so you can add it first.
+    It needs a configuration with `version = '2'`
+  - To find these accounts, run `getent passwd | awk -F: '!name[$1]++ && uid[$3]++'` on the host before the upgrade.
+    After it, the log of `kubidm-unixd` has `Refusing the account`. See
+    [Accounts with the UID of a local account](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-with-the-uid-of-a-local-account)
 - Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
   deployment, and a revived group gives its members their memberships back at once
 
@@ -101,6 +111,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   keeps refusing that supplier with another log line. **Alert on the log line**
   `the supplier sent a change of an entry that this server does not have`, because `/readyz` can stay 200. See
   [The Node Refuses Changes](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-node-refuses-changes)
+- `kubidm-unixd` knows the local accounts from its start, also when `kubidm-unixd-tasks` is not running. A line in
+  `/etc/passwd`, `/etc/shadow` or `/etc/group` that can't be read, such as `+::::::` for NIS, no longer hides all other
+  local accounts and groups
 - If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
   and says what to do. Before, a deleted domain info was taken for a new database
 - A deleted entry no longer keeps its name in the index, and a synchronised entry no longer keeps an external ID that it

@@ -183,6 +183,11 @@ Kept as they are:
 - the `kanidm-unixd` and `kanidm-unixd-tasks` systemd units (aliases of the Kubidm units),
 - the existing offline cache, so cached users can still log in while the server is unreachable.
 
+One thing is different: an account can't sign in to a host where its UID belongs to an account in `/etc/passwd`. If you
+use the same UID on both sides on purpose, read
+[Accounts with the UID of a local account](integrations/pam_and_nsswitch.md#accounts-with-the-uid-of-a-local-account)
+before the swap.
+
 After the swap:
 
 ```bash

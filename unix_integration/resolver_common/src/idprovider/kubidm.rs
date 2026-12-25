@@ -5,7 +5,7 @@ use super::interface::{
     },
     unix_common::{
         constants::{DEFAULT_CACHE_TIMEOUT_JITTER_MS, DEFAULT_OFFLINE_PROVIDER_CHECK_TIME},
-        unix_config::{GroupMap, KubidmConfig},
+        unix_config::{GroupMap, KubidmConfig, SharedUid},
         unix_proto::PamAuthRequest,
     },
     AuthCredHandler, AuthRequest, AuthResult, GroupToken, GroupTokenState, Id, IdProvider,
@@ -21,7 +21,7 @@ use kubidm_proto::{
     v1::{UnixGroupToken, UnixUserToken},
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, SystemTime},
 };
 use tokio::sync::{broadcast, Mutex};
@@ -58,6 +58,7 @@ struct KubidmProviderInternal {
 pub struct KubidmProvider {
     inner: Mutex<KubidmProviderInternal>,
     map_group: HashMap<String, Id>,
+    shared_uid: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl KubidmProvider {
@@ -142,6 +143,11 @@ impl KubidmProvider {
             .map(|GroupMap { local, with }| (local, Id::Name(with)))
             .collect();
 
+        let mut shared_uid: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for SharedUid { local, with } in config.allow_shared_uid.iter().cloned() {
+            shared_uid.entry(local).or_default().insert(with);
+        }
+
         // Set the api token if one is set
         if let Some(token) = config.service_account_token.clone() {
             client.set_token(token).await;
@@ -158,6 +164,7 @@ impl KubidmProvider {
                 bearer_token_set,
             }),
             map_group,
+            shared_uid,
         })
     }
 }
@@ -397,6 +404,10 @@ impl IdProvider for KubidmProvider {
 
     fn has_map_group(&self, local: &str) -> Option<&Id> {
         self.map_group.get(local)
+    }
+
+    fn has_shared_uid(&self, local: &str) -> Option<&BTreeSet<String>> {
+        self.shared_uid.get(local)
     }
 
     async fn mark_offline(&self) {
@@ -924,6 +935,7 @@ mod tests {
             request_timeout: 1,
             pam_allowed_login_groups: vec![],
             map_group: vec![],
+            allow_shared_uid: vec![],
             service_account_token: None,
         };
 

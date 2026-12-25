@@ -44,6 +44,11 @@ Also, ensure the target user is in the group by running:
 >  kubidm group list-members example_group
 ```
 
+## The UID Belongs to a Local Account
+
+If the log of `kubidm-unixd` says `Refusing the account ... on this host`, see
+[Accounts with the UID of a local account](../pam_and_nsswitch.md#accounts-with-the-uid-of-a-local-account).
+
 ## Increase Logging
 
 For the unixd daemon, you can increase the logging with:

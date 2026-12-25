@@ -14,6 +14,8 @@ use tokio::sync::Mutex;
 const SYSTEM_GID_BOUNDARY: u32 = 1000;
 
 pub struct SystemProviderInternal {
+    /// False until the local accounts have been loaded.
+    loaded: bool,
     users: HashMap<Id, Arc<EtcUser>>,
     user_list: Vec<Arc<EtcUser>>,
     groups: HashMap<Id, Arc<EtcGroup>>,
@@ -135,6 +137,7 @@ impl SystemProvider {
     pub fn new() -> Result<Self, IdpError> {
         Ok(SystemProvider {
             inner: Mutex::new(SystemProviderInternal {
+                loaded: false,
                 users: Default::default(),
                 user_list: Default::default(),
                 groups: Default::default(),
@@ -146,7 +149,15 @@ impl SystemProvider {
     }
 
     pub async fn reload(&self, users: Vec<EtcUser>, shadow: Vec<EtcShadow>, groups: Vec<EtcGroup>) {
+        if users.is_empty() {
+            // Every system has local accounts, so whoever sent this could not read them. Without
+            // them we could not keep Kubidm accounts apart from local ones.
+            error!("Received an empty list of local accounts, keeping the previous one.");
+            return;
+        }
+
         let mut system_ids_txn = self.inner.lock().await;
+        system_ids_txn.loaded = true;
         system_ids_txn.users.clear();
         system_ids_txn.user_list.clear();
         system_ids_txn.groups.clear();
@@ -325,6 +336,28 @@ impl SystemProvider {
     pub async fn get_nssaccount(&self, account_id: &Id) -> Option<NssUser> {
         let inner = self.inner.lock().await;
         inner.users.get(account_id).map(NssUser::from)
+    }
+
+    /// The names of the local accounts with this uid, or None if the local accounts are not known.
+    pub async fn local_names_of_uid(&self, uid: u32) -> Option<Vec<String>> {
+        let inner = self.inner.lock().await;
+        if !inner.loaded {
+            return None;
+        }
+
+        if !inner.users.contains_key(&Id::Gid(uid)) {
+            return Some(Vec::with_capacity(0));
+        }
+
+        // More than one local account can have the same uid.
+        Some(
+            inner
+                .user_list
+                .iter()
+                .filter(|user| user.uid == uid)
+                .map(|user| user.name.clone())
+                .collect(),
+        )
     }
 
     pub async fn get_nssaccounts(&self) -> Vec<NssUser> {

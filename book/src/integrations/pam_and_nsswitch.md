@@ -92,6 +92,55 @@ system: online
 
 For more information, see the [Troubleshooting](pam_and_nsswitch/troubleshooting.md) section.
 
+## Accounts with the UID of a local account
+
+Linux and BSD systems only know the UID of a session. If a Kubidm account and an account in `/etc/passwd` have the same
+UID, the system can't tell them apart: they share their files and their rights. So the UNIX daemon refuses a Kubidm
+account whose UID belongs to a local account of the host: it can't sign in there, `getent passwd` does not show it, and
+it gets no SSH keys. The local account is not affected.
+
+This does not happen with the UIDs that Kubidm chooses by itself. It can happen when you set the UID of an account by
+hand, for example to keep the ownership of files.
+
+The person sees a failed sign-in (`Permission denied` with SSH). The log of `kubidm-unixd` has the reason:
+
+```text
+Refusing the account william@idm.example.com on this host: its uid 1000 belongs to the local account william. See `allow_shared_uid` in the unixd configuration.
+```
+
+- **If they are different people**, give one of them another UID, and change the owner of its files.
+- **If you have moved a local user to Kubidm**, remove the local account and keep its files: `userdel william`, without
+  `-r`. The Kubidm account can sign in a few seconds later. Add it to the groups and sudo rules it needs first.
+- **If both must exist for a while**, allow it for this pair of accounts in `/etc/kubidm/unixd`, and restart
+  `kubidm-unixd`:
+
+```toml
+version = '2'
+
+[kubidm]
+pam_allowed_login_groups = ["posix_group"]
+
+[[kubidm.allow_shared_uid]]
+local = "william"
+with = "william@idm.example.com"
+```
+
+> [!WARNING]
+>
+> With `allow_shared_uid`, the Kubidm account has all rights of the local account. With `%U` in `AuthorizedKeysCommand`,
+> its SSH keys also open the local account.
+
+To find such accounts, run this on the host. It lists the accounts that have the UID of another account, among the local
+ones and the Kubidm ones that were used on this host. A version that refuses them only has them in the log.
+
+```bash
+getent passwd | awk -F: '!name[$1]++ && uid[$3]++'
+```
+
+The daemon reads `/etc/passwd` when it starts, and `kubidm-unixd-tasks` tells it about later changes. Accounts from
+other sources, such as NIS, LDAP or `systemd-homed`, are not compared. If the daemon can't read `/etc/passwd`, only
+accounts with a UID that Kubidm chose can sign in until `kubidm-unixd-tasks` is running.
+
 ## Using a service account
 
 By default kubidm-unixd relies on anonymous access to Kubidm for queries. In environments where the anonymous account is

@@ -147,17 +147,6 @@ version = '2'
 # selinux = true
 
 
-# allows kubidm to "override" the content of a user or group that is defined locally when a name
-# collision occurs. By default kubidm will detect when a user/group conflict with their entries from
-# `/etc/passwd` or `/etc/group` and will ignore the kubidm entry. However if you want kubidm to
-# override users or groups from the local system, you must list them in this field. Note that this can
-# have many unexpected consequences, so it is not recommended to enable this.
-#
-# Default: Empty set (no overrides)
-
-# allow_local_account_override = ["admin"]
-
-
 # ========================================
 # This section enables the Kubidm provider
 # If enabled, /etc/kubidm/config MUST have a valid `uri` setting for the daemon to start.
@@ -187,3 +176,16 @@ pam_allowed_login_groups = ["posix_group"]
 # [[kubidm.map_group]]
 # local = "admins"
 # with = "system-admins"
+
+# Allow a Kubidm account to sign in although its uid belongs to a local account of this host. Without
+# this the Kubidm account is refused, because the system can't tell the two apart: it has the files
+# and the rights of the local account. Only list accounts of the same person, for example while you move local users to
+# Kubidm. This section can be repeated many times.
+#
+# `local` is the name in /etc/passwd, `with` is the name, SPN or UUID of the Kubidm account.
+#
+# Default: empty set (no shared uids)
+
+# [[kubidm.allow_shared_uid]]
+# local = "william"
+# with = "william@idm.example.com"

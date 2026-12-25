@@ -21,9 +21,9 @@ use sparkle_unix_common::{
         DEFAULT_HOME_ALIAS, DEFAULT_HOME_ATTR, DEFAULT_HOME_PREFIX, DEFAULT_SHELL,
         DEFAULT_UID_ATTR_MAP,
     },
-    unix_config::{GroupMap, KubidmConfig},
+    unix_config::{GroupMap, KubidmConfig, SharedUid},
     unix_passwd::{CryptPw, EtcGroup, EtcShadow, EtcUser},
-    unix_proto::PamServiceInfo,
+    unix_proto::{PamAuthRequest, PamAuthResponse, PamServiceInfo},
 };
 use std::{
     future::Future,
@@ -32,7 +32,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 use time::OffsetDateTime;
-use tokio::{sync::mpsc, task};
+use tokio::{
+    sync::{broadcast, mpsc},
+    task,
+};
 use tracing::debug;
 
 const ADMIN_TEST_USER: &str = "admin";
@@ -53,7 +56,34 @@ where
     Box::new(move |n| Box::pin(f(n)))
 }
 
+fn local_user(name: &str, uid: u32) -> EtcUser {
+    EtcUser {
+        name: name.to_string(),
+        uid,
+        gid: uid,
+        password: Default::default(),
+        gecos: Default::default(),
+        homedir: Default::default(),
+        shell: Default::default(),
+    }
+}
+
 async fn setup_test(fix_fn: Fixture) -> (Resolver, mpsc::Receiver<Id>, KubidmClient) {
+    let (cachelayer, async_refresh_rx, client) =
+        setup_test_without_local_accounts(fix_fn, Vec::new()).await;
+
+    cachelayer
+        .reload_system_identities(vec![local_user("root", 0)], vec![], vec![])
+        .await;
+
+    (cachelayer, async_refresh_rx, client)
+}
+
+/// The resolver as it is before it has read the local accounts.
+async fn setup_test_without_local_accounts(
+    fix_fn: Fixture,
+    allow_shared_uid: Vec<SharedUid>,
+) -> (Resolver, mpsc::Receiver<Id>, KubidmClient) {
     sketching::test_init();
 
     let port = allocate_port();
@@ -165,6 +195,7 @@ async fn setup_test(fix_fn: Fixture) -> (Resolver, mpsc::Receiver<Id>, KubidmCli
                 local: "extensible_group".to_string(),
                 with: "testgroup1".to_string(),
             }],
+            allow_shared_uid,
             service_account_token: Some(service_api_token),
         },
         SystemTime::now(),
@@ -340,19 +371,7 @@ async fn test_cache_sshkey_by_uid() {
 
     // A local account with the same uid must not get the keys, whatever its name is.
     cachelayer
-        .reload_system_identities(
-            vec![EtcUser {
-                name: "localaccount".to_string(),
-                uid: 20000,
-                gid: 20000,
-                password: Default::default(),
-                gecos: Default::default(),
-                homedir: Default::default(),
-                shell: Default::default(),
-            }],
-            vec![],
-            vec![],
-        )
+        .reload_system_identities(vec![local_user("localaccount", 20000)], vec![], vec![])
         .await;
 
     let sk = cachelayer
@@ -412,7 +431,8 @@ async fn test_cache_account() {
         .get_nssaccounts()
         .await
         .expect("failed to list all accounts");
-    assert_eq!(us.len(), 1);
+    // This is testaccount1 and the local root.
+    assert_eq!(us.len(), 2);
 
     // Set the time to when an async refresh should occur
     let ut = cachelayer
@@ -985,7 +1005,7 @@ async fn test_cache_nxset_group() {
     // because it's in the "local" group set.
     cachelayer
         .reload_system_identities(
-            vec![],
+            vec![local_user("root", 0)],
             vec![],
             vec![EtcGroup {
                 name: "testgroup1".to_string(),
@@ -1462,4 +1482,283 @@ async fn test_cache_extend_group_members() {
     assert_eq!(gt.members.as_slice(), &["local_account".to_string()]);
     // Assert no outstanding async requests
     assert!(async_refresh_rx.is_empty());
+}
+
+const TESTACCOUNT1_SPN: &str = "testaccount1@idm.example.com";
+
+/// Bring the resolver online and allow testaccount1 to sign in.
+async fn setup_sign_in(cachelayer: &Resolver, adminclient: &KubidmClient) {
+    adminclient
+        .auth_simple_password("admin", ADMIN_TEST_PASSWORD)
+        .await
+        .expect("failed to auth as admin");
+    adminclient
+        .idm_group_add_members("allowed_group", &["testaccount1"])
+        .await
+        .unwrap();
+
+    cachelayer.mark_next_check_now(SystemTime::now()).await;
+    assert!(cachelayer.test_connection().await);
+}
+
+/// Everything that testaccount1 needs for a session on this host, by the name that is used to sign
+/// in, and what sshd asks for with `%U`.
+#[derive(Debug, PartialEq)]
+struct SignIn {
+    resolves: bool,
+    listed: bool,
+    password: Option<bool>,
+    allowed: Option<bool>,
+    home: bool,
+    keys: bool,
+    keys_by_uid: bool,
+}
+
+const SIGN_IN_WORKS: SignIn = SignIn {
+    resolves: true,
+    listed: true,
+    password: Some(true),
+    allowed: Some(true),
+    home: true,
+    keys: true,
+    keys_by_uid: true,
+};
+
+const SIGN_IN_REFUSED: SignIn = SignIn {
+    resolves: false,
+    listed: false,
+    password: Some(false),
+    allowed: Some(false),
+    home: false,
+    keys: false,
+    keys_by_uid: false,
+};
+
+async fn sign_in(cachelayer: &Resolver, account_id: &str) -> SignIn {
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
+    let pam_info = PamServiceInfo::default();
+
+    // The password first, this also caches it for later.
+    let password = cachelayer
+        .pam_account_authenticate(account_id, current_time, TESTACCOUNT1_PASSWORD_A)
+        .await
+        .unwrap();
+
+    SignIn {
+        password,
+        resolves: cachelayer
+            .get_nssaccount_name(account_id)
+            .await
+            .unwrap()
+            .is_some(),
+        listed: cachelayer
+            .get_nssaccounts()
+            .await
+            .unwrap()
+            .iter()
+            .any(|user| user.name == TESTACCOUNT1_SPN),
+        allowed: cachelayer
+            .pam_account_allowed(account_id, &pam_info)
+            .await
+            .unwrap(),
+        home: cachelayer
+            .pam_account_beginsession(account_id, &pam_info)
+            .await
+            .unwrap()
+            .is_some(),
+        keys: !cachelayer.get_sshkeys(account_id).await.unwrap().is_empty(),
+        keys_by_uid: !cachelayer.get_sshkeys("20000").await.unwrap().is_empty(),
+    }
+}
+
+#[tokio::test]
+async fn test_local_uid_refused() {
+    let (cachelayer, _async_refresh_rx, adminclient) = setup_test(fixture(test_fixture)).await;
+    setup_sign_in(&cachelayer, &adminclient).await;
+
+    assert_eq!(sign_in(&cachelayer, TESTACCOUNT1_SPN).await, SIGN_IN_WORKS);
+
+    let local = vec![local_user("root", 0), local_user("localaccount", 20000)];
+    cachelayer
+        .reload_system_identities(local.clone(), vec![], vec![])
+        .await;
+
+    // Whatever name is used, the session would have the uid of the local account.
+    for account_id in ["testaccount1", TESTACCOUNT1_SPN, "20000"] {
+        assert_eq!(
+            sign_in(&cachelayer, account_id).await,
+            SIGN_IN_REFUSED,
+            "{account_id}"
+        );
+    }
+
+    // The local account itself is not affected, and is found by its uid.
+    let user = cachelayer.get_nssaccount_gid(20000).await.unwrap().unwrap();
+    assert_eq!(user.name, "localaccount");
+    assert_eq!(
+        cachelayer
+            .pam_account_allowed("localaccount", &PamServiceInfo::default())
+            .await
+            .unwrap(),
+        Some(true)
+    );
+
+    // An empty list is a failure to read it. It must not open the account again.
+    cachelayer
+        .reload_system_identities(vec![], vec![], vec![])
+        .await;
+    assert_eq!(
+        sign_in(&cachelayer, TESTACCOUNT1_SPN).await,
+        SIGN_IN_REFUSED
+    );
+
+    // Offline, with a password that is cached, and with an expired cache.
+    cachelayer.mark_offline().await;
+    assert_eq!(
+        sign_in(&cachelayer, TESTACCOUNT1_SPN).await,
+        SIGN_IN_REFUSED
+    );
+    cachelayer.invalidate().await.unwrap();
+    assert_eq!(
+        sign_in(&cachelayer, TESTACCOUNT1_SPN).await,
+        SIGN_IN_REFUSED
+    );
+
+    // Without the local account the person can sign in again, also offline.
+    cachelayer
+        .reload_system_identities(vec![local_user("root", 0)], vec![], vec![])
+        .await;
+    assert_eq!(sign_in(&cachelayer, TESTACCOUNT1_SPN).await, SIGN_IN_WORKS);
+}
+
+/// The uid is checked again at the end of the authentication.
+#[tokio::test]
+async fn test_local_uid_changed_while_authenticating() {
+    let (cachelayer, _async_refresh_rx, adminclient) = setup_test(fixture(test_fixture)).await;
+    setup_sign_in(&cachelayer, &adminclient).await;
+
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
+    let (_shutdown_tx, shutdown_rx) = broadcast::channel(1);
+    let (mut auth_session, response) = cachelayer
+        .pam_account_authenticate_init(
+            TESTACCOUNT1_SPN,
+            &PamServiceInfo::default(),
+            current_time,
+            shutdown_rx,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(response, PamAuthResponse::Password));
+
+    cachelayer
+        .reload_system_identities(vec![local_user("localaccount", 20000)], vec![], vec![])
+        .await;
+
+    let response = cachelayer
+        .pam_account_authenticate_step(
+            &mut auth_session,
+            PamAuthRequest::Password {
+                cred: TESTACCOUNT1_PASSWORD_A.to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(response, PamAuthResponse::Denied));
+    assert!(auth_session.is_complete());
+}
+
+#[tokio::test]
+async fn test_local_uid_shared_on_purpose() {
+    let (cachelayer, _async_refresh_rx, adminclient) = setup_test_without_local_accounts(
+        fixture(test_fixture),
+        vec![SharedUid {
+            local: "localaccount".to_string(),
+            with: TESTACCOUNT1_SPN.to_string(),
+        }],
+    )
+    .await;
+    setup_sign_in(&cachelayer, &adminclient).await;
+
+    cachelayer
+        .reload_system_identities(vec![local_user("localaccount", 20000)], vec![], vec![])
+        .await;
+    assert_eq!(sign_in(&cachelayer, TESTACCOUNT1_SPN).await, SIGN_IN_WORKS);
+
+    // The local account still only has its own password.
+    assert!(cachelayer
+        .get_sshkeys("localaccount")
+        .await
+        .unwrap()
+        .is_empty());
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
+    assert_ne!(
+        cachelayer
+            .pam_account_authenticate("localaccount", current_time, TESTACCOUNT1_PASSWORD_A)
+            .await
+            .unwrap(),
+        Some(true)
+    );
+
+    // It is only for this pair: every local account with the uid must be listed.
+    for local in [
+        vec![local_user("other", 20000)],
+        vec![
+            local_user("localaccount", 20000),
+            local_user("other", 20000),
+        ],
+        vec![
+            local_user("other", 20000),
+            local_user("localaccount", 20000),
+        ],
+    ] {
+        cachelayer
+            .reload_system_identities(local, vec![], vec![])
+            .await;
+        assert_eq!(
+            sign_in(&cachelayer, TESTACCOUNT1_SPN).await,
+            SIGN_IN_REFUSED
+        );
+    }
+
+    // With `%U` the keys open the local account, where PAM does not check the allowed groups.
+    cachelayer
+        .reload_system_identities(vec![local_user("localaccount", 20000)], vec![], vec![])
+        .await;
+    adminclient
+        .idm_group_remove_members("allowed_group", &["testaccount1"])
+        .await
+        .unwrap();
+    cachelayer.invalidate().await.unwrap();
+    assert!(cachelayer.get_sshkeys("20000").await.unwrap().is_empty());
+}
+
+/// When the local accounts can't be read, nobody who may have the uid of one can sign in.
+#[tokio::test]
+async fn test_local_accounts_not_known() {
+    let (cachelayer, _async_refresh_rx, adminclient) =
+        setup_test_without_local_accounts(fixture(test_fixture), Vec::new()).await;
+    setup_sign_in(&cachelayer, &adminclient).await;
+
+    assert_eq!(
+        sign_in(&cachelayer, TESTACCOUNT1_SPN).await,
+        SIGN_IN_REFUSED
+    );
+
+    // Most accounts have an automatic uid, which is never the uid of a local account.
+    adminclient
+        .idm_person_account_unix_extend("testaccount1", Some(0x7000_0000), None)
+        .await
+        .unwrap();
+    cachelayer.invalidate().await.unwrap();
+    assert_eq!(
+        sign_in(&cachelayer, TESTACCOUNT1_SPN).await,
+        SignIn {
+            keys_by_uid: false,
+            ..SIGN_IN_WORKS
+        }
+    );
+    assert_eq!(cachelayer.get_sshkeys("1879048192").await.unwrap().len(), 1);
 }

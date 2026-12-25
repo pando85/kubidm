@@ -53,6 +53,15 @@ const NXCACHE_SIZE: NonZeroUsize =
 // Can sometimes have duplicates, so it can be a bit longer.
 const ASYNC_REFRESH_QUEUE: usize = 128;
 
+/// The first uid that the server gives to accounts by itself. Nothing else uses this range, see
+/// "GID Number Generation" in the book.
+const AUTOMATIC_UID_MIN: u32 = 0x7000_0000;
+
+// A refused account is looked up many times during one sign-in.
+const LOCAL_UID_WARN_SIZE: NonZeroUsize =
+    NonZeroUsize::new(64).expect("Invalid LOCAL_UID_WARN_SIZE constant at compile time");
+const LOCAL_UID_WARN_INTERVAL: Duration = Duration::from_secs(60);
+
 pub enum AuthSession {
     Online {
         client: Arc<dyn IdProvider + Sync + Send>,
@@ -129,6 +138,8 @@ pub struct Resolver {
     uid_attr_map: UidAttr,
     gid_attr_map: UidAttr,
     nxcache: Mutex<LruCache<Id, SystemTime>>,
+    /// When the log last said that an account is refused because of its uid.
+    local_uid_warned: Mutex<LruCache<Uuid, SystemTime>>,
     async_refresh_tx: mpsc::Sender<Id>,
 }
 
@@ -195,6 +206,7 @@ impl Resolver {
                 uid_attr_map,
                 gid_attr_map,
                 nxcache: Mutex::new(LruCache::new(NXCACHE_SIZE)),
+                local_uid_warned: Mutex::new(LruCache::new(LOCAL_UID_WARN_SIZE)),
                 async_refresh_tx,
             },
             async_refresh_rx,
@@ -768,34 +780,115 @@ impl Resolver {
             .collect()
     }
 
+    /// Whether this account has the uid of a local account.
+    ///
+    /// The kernel only knows the uid, so the two can't be told apart. Such an account must not get a
+    /// session, unless the configuration says that the two may share the uid. The names don't matter: people can rename their own account.
+    async fn has_local_uid(&self, token: &UserToken) -> bool {
+        let uid = token.gidnumber;
+
+        let reason = match self.system_provider.local_names_of_uid(uid).await {
+            Some(mut names) => {
+                let client = self.client_ids.get(&token.provider);
+                names.retain(|local| {
+                    !client
+                        .and_then(|client| client.has_shared_uid(local))
+                        .is_some_and(|with| {
+                            with.contains(&token.name)
+                                || with.contains(&token.spn)
+                                || with.contains(&token.uuid.hyphenated().to_string())
+                        })
+                });
+                if names.is_empty() {
+                    return false;
+                }
+                format!(
+                    "belongs to the local account {}. See `allow_shared_uid` in the unixd configuration",
+                    names.join(", ")
+                )
+            }
+            // No local account has an automatic uid, so most people can still sign in.
+            None if uid >= AUTOMATIC_UID_MIN => return false,
+            None => "may belong to a local account, and the local accounts are not known".into(),
+        };
+
+        let now = SystemTime::now();
+        let mut warned = self.local_uid_warned.lock().await;
+        if warned.get(&token.uuid).is_none_or(|until| now >= *until) {
+            warned.put(token.uuid, now + LOCAL_UID_WARN_INTERVAL);
+            warn!(
+                "Refusing the account {} on this host: its uid {uid} {reason}.",
+                token.spn
+            );
+        }
+
+        true
+    }
+
     // Get ssh keys for an account id
     #[instrument(level = "debug", skip(self))]
     pub async fn get_sshkeys(&self, account_id: &str) -> Result<Vec<String>, Error> {
-        // sshd sends the uid (`%U`) or the name (`%u`). System accounts are only found by a
-        // uid when it is looked up as one.
-        let system_uid = account_id.parse().ok().map(Id::Gid);
+        // sshd sends the uid (`%U`) or the name (`%u`).
+        let uid: Option<u32> = account_id.parse().ok();
         let account_id = Id::Name(account_id.to_string());
 
         // Don't allow a user account to map to a system one.
-        for id in std::iter::once(&account_id).chain(&system_uid) {
-            if self.system_provider.get_nssaccount(id).await.is_some() {
-                debug!("system provider satisfied request");
+        if self
+            .system_provider
+            .get_nssaccount(&account_id)
+            .await
+            .is_some()
+        {
+            debug!("system provider satisfied request");
+            return Ok(Vec::default());
+        }
+
+        let local_names = match uid {
+            Some(uid) => self
+                .system_provider
+                .local_names_of_uid(uid)
+                .await
+                .unwrap_or_default(),
+            None => Vec::with_capacity(0),
+        };
+        let is_local = !local_names.is_empty();
+
+        // Without a lookup, so that local accounts don't have to wait for the server.
+        if is_local
+            && !local_names.iter().any(|local| {
+                self.clients
+                    .iter()
+                    .any(|client| client.has_shared_uid(local).is_some())
+            })
+        {
+            debug!("system provider satisfied request");
+            return Ok(Vec::default());
+        }
+
+        let current_time = SystemTime::now();
+        let Some(token) = self.get_usertoken(&account_id, current_time).await? else {
+            return Ok(Vec::default());
+        };
+
+        // Only return keys if the account is valid
+        if !token.valid || self.has_local_uid(&token).await {
+            return Ok(Vec::default());
+        }
+
+        // These keys also open the local account that shares the uid. PAM then only sees the local
+        // account, so check here that the Kubidm one may sign in.
+        if is_local {
+            let allowed = match self.client_ids.get(&token.provider) {
+                Some(client) => client.unix_user_authorise(&token).await,
+                None => Ok(None),
+            };
+            if !matches!(allowed, Ok(Some(true))) {
+                debug!("account with a shared uid is not allowed to sign in");
                 return Ok(Vec::default());
             }
         }
 
-        let current_time = SystemTime::now();
-        let token = self.get_usertoken(&account_id, current_time).await?;
-        Ok(token
-            .map(|t| {
-                // Only return keys if the account is valid
-                if t.valid {
-                    t.sshkeys
-                } else {
-                    Vec::with_capacity(0)
-                }
-            })
-            .unwrap_or_else(|| Vec::with_capacity(0)))
+        Ok(token.sshkeys)
     }
 
     fn token_homedirectory_alias(&self, token: &UserToken) -> Option<String> {
@@ -840,23 +933,26 @@ impl Resolver {
 
     #[instrument(level = "debug", skip_all)]
     pub async fn get_nssaccounts(&self) -> Result<Vec<NssUser>, Error> {
-        // We don't need to filter the cached tokens as the cache shouldn't
-        // have anything that collides with system.
-        let system_nss_users = self.system_provider.get_nssaccounts().await;
+        let mut nss_users = self.system_provider.get_nssaccounts().await;
 
-        let cached = self.get_cached_usertokens().await?;
+        for tok in self.get_cached_usertokens().await? {
+            if !self.has_local_uid(&tok).await {
+                nss_users.push(self.token_nssuser(tok));
+            }
+        }
 
-        Ok(system_nss_users
-            .into_iter()
-            .chain(cached.into_iter().map(|tok| NssUser {
-                homedir: self.token_abs_homedirectory(&tok),
-                name: self.token_uidattr(&tok),
-                uid: tok.gidnumber,
-                gid: tok.gidnumber,
-                gecos: tok.displayname,
-                shell: tok.shell.unwrap_or_else(|| self.default_shell.clone()),
-            }))
-            .collect())
+        Ok(nss_users)
+    }
+
+    fn token_nssuser(&self, tok: UserToken) -> NssUser {
+        NssUser {
+            homedir: self.token_abs_homedirectory(&tok),
+            name: self.token_uidattr(&tok),
+            uid: tok.gidnumber,
+            gid: tok.gidnumber,
+            gecos: tok.displayname,
+            shell: tok.shell.unwrap_or_else(|| self.default_shell.clone()),
+        }
     }
 
     #[instrument(level = "trace", skip_all)]
@@ -870,15 +966,10 @@ impl Resolver {
             return Ok(Some(nss_user));
         }
 
-        let token = self.get_usertoken(&account_id, current_time).await?;
-        Ok(token.map(|tok| NssUser {
-            homedir: self.token_abs_homedirectory(&tok),
-            name: self.token_uidattr(&tok),
-            uid: tok.gidnumber,
-            gid: tok.gidnumber,
-            gecos: tok.displayname,
-            shell: tok.shell.unwrap_or_else(|| self.default_shell.clone()),
-        }))
+        match self.get_usertoken(&account_id, current_time).await? {
+            Some(tok) if !self.has_local_uid(&tok).await => Ok(Some(self.token_nssuser(tok))),
+            _ => Ok(None),
+        }
     }
 
     #[instrument(level = "debug", skip(self))]
@@ -1038,6 +1129,7 @@ impl Resolver {
 
         // If there is no token, return Ok(None) to trigger unknown-user path in pam.
         match token {
+            Some(token) if self.has_local_uid(&token).await => Ok(Some(false)),
             Some(token) => {
                 let client = self.client_ids.get(&token.provider)
                     .cloned()
@@ -1121,6 +1213,12 @@ impl Resolver {
         }
 
         let token = self.get_usertoken(&id, now).await?;
+
+        if let Some(token) = token.as_ref() {
+            if self.has_local_uid(token).await {
+                return Ok((AuthSession::Denied, PamAuthResponse::Denied));
+            }
+        }
 
         // Get the provider associated to this token.
 
@@ -1396,6 +1494,13 @@ impl Resolver {
             }
             Ok(AuthResult::SuccessUpdate { mut new_token }) => {
                 self.set_cache_usertoken(dbtxn, &mut new_token).await?;
+
+                // The uid may have changed since the authentication started.
+                if self.has_local_uid(&new_token).await {
+                    *auth_session = AuthSession::Denied;
+                    return Ok(PamAuthResponse::Denied);
+                }
+
                 *auth_session = AuthSession::Success;
 
                 Ok(PamAuthResponse::Success)
@@ -1516,6 +1621,14 @@ impl Resolver {
 
         // Not a system account, check based on the token and resolve.
         let token = self.get_usertoken(&id, current_time).await?;
+
+        if let Some(token) = token.as_ref() {
+            if self.has_local_uid(token).await {
+                // The home directory would belong to the local account.
+                return Ok(None);
+            }
+        }
+
         Ok(token.as_ref().map(|tok| HomeDirectoryInfo {
             uid: tok.gidnumber,
             gid: tok.gidnumber,
