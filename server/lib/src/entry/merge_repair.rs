@@ -671,6 +671,11 @@ impl Entry<EntryInvalid, EntryCommitted> {
 }
 
 impl EntryIncrementalNew {
+    /// Kubidm: when this attribute was changed, if the other server sent it.
+    pub(crate) fn changed_at(&self, attr: &Attribute) -> Option<&Cid> {
+        self.valid.ecstate.get_attr_cid(attr)
+    }
+
     /// Whether an older server moved the entry to its own recycle bin, see
     /// [`EntrySealedCommitted::is_local_schema_conflict`].
     pub(crate) fn is_marked_by_older(&self) -> bool {

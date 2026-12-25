@@ -19,6 +19,29 @@ struct Protected {
     entries: Vec<Arc<EntrySealedCommitted>>,
     /// The entries that the other server had moved to its own recycle bin, as only older ones do.
     marked: BTreeSet<Uuid>,
+    offered: Offered,
+}
+
+/// Kubidm: the members of privileged groups that only the other server has, with their group and the
+/// change id of its member list. If the list of this server is newer, they get lost.
+type Offered = BTreeMap<Uuid, Vec<(Uuid, Cid)>>;
+
+fn offered_members(incoming: &EntryIncrementalNew, stored: &EntrySealedCommitted) -> Offered {
+    let mut offered = Offered::new();
+    let group = stored.get_uuid();
+    let changed_at = incoming.changed_at(&Attribute::Member);
+    if let (Some(changed_at), Some(members)) =
+        (changed_at, incoming.get_ava_refer(Attribute::Member))
+    {
+        if group == UUID_IDM_HIGH_PRIVILEGE || is_member_of(stored, UUID_IDM_HIGH_PRIVILEGE) {
+            for member in members {
+                if !stored.attribute_equality(Attribute::Member, &PartialValue::Refer(*member)) {
+                    offered.insert(*member, vec![(group, *changed_at)]);
+                }
+            }
+        }
+    }
+    offered
 }
 
 fn is_member_of(entry: &EntrySealedCommitted, group: Uuid) -> bool {
@@ -33,7 +56,11 @@ impl QueryServerWriteTransaction<'_> {
     // Apply the state changes if they are valid.
 
     /// Kubidm: what [`Self::consumer_keep_protected`] needs from before the changes.
-    fn consumer_protected(&mut self, marked: BTreeSet<Uuid>) -> Result<Protected, OperationError> {
+    fn consumer_protected(
+        &mut self,
+        marked: BTreeSet<Uuid>,
+        offered: Offered,
+    ) -> Result<Protected, OperationError> {
         let mut entries = self.internal_search(filter!(f_and!([
             f_eq(Attribute::Class, EntryClass::Group.into()),
             f_eq(
@@ -56,7 +83,11 @@ impl QueryServerWriteTransaction<'_> {
                 Err(err) => return Err(err),
             }
         }
-        Ok(Protected { entries, marked })
+        Ok(Protected {
+            entries,
+            marked,
+            offered,
+        })
     }
 
     /// Kubidm: a group that was privileged before a pull, and is live after it, is still privileged,
@@ -91,6 +122,16 @@ impl QueryServerWriteTransaction<'_> {
 
         // If this server had moved an entry to its recycle bin before its upgrade, nobody knows the
         // groups any more.
+        let mut only_offered = Vec::new();
+        for uuid in before.offered.keys() {
+            if !before.entries.iter().any(|pre| pre.get_uuid() == *uuid) {
+                match self.internal_search_all_uuid(*uuid) {
+                    Ok(entry) => only_offered.push(entry),
+                    Err(OperationError::NoMatchingEntries) => {}
+                    Err(err) => return Err(err),
+                }
+            }
+        }
         let was_marked_here = pre_cand
             .iter()
             .filter(|pre| pre.is_local_schema_conflict())
@@ -98,6 +139,7 @@ impl QueryServerWriteTransaction<'_> {
         for (pre, is_unknown) in before
             .entries
             .iter()
+            .chain(&only_offered)
             .map(|pre| (pre, false))
             .chain(was_marked_here)
         {
@@ -118,12 +160,22 @@ impl QueryServerWriteTransaction<'_> {
                 .into_iter()
                 .find(|(admin, _)| *admin == uuid)
                 .map(|(_, group)| group);
+            let offered_by: Vec<&Cid> = before
+                .offered
+                .get(&uuid)
+                .into_iter()
+                .flatten()
+                .filter(|(group, _)| own_group.is_none_or(|own_group| own_group == *group))
+                .map(|(_, changed_at)| changed_at)
+                .collect();
             // The group that has to protect it, and those that did.
             let (target, protected_by) = if let Some(group) = own_group {
                 let has_lost = !is_direct_member_of(&entry, group)
-                    && (is_unknown || before_in.contains(&group));
+                    && (is_unknown || before_in.contains(&group) || !offered_by.is_empty());
                 (has_lost.then_some(group), BTreeSet::from([group]))
-            } else if is_group && (is_unknown || privileged.contains(&uuid)) {
+            } else if is_group
+                && (is_unknown || privileged.contains(&uuid) || !offered_by.is_empty())
+            {
                 let has_lost = !is_member_of(&entry, UUID_IDM_HIGH_PRIVILEGE);
                 (
                     has_lost.then_some(UUID_IDM_HIGH_PRIVILEGE),
@@ -133,7 +185,12 @@ impl QueryServerWriteTransaction<'_> {
                 (None, BTreeSet::new())
             };
 
-            let mut in_doubt = is_unknown || uuid == UUID_IDM_HIGH_PRIVILEGE;
+            let removed_at = privilege_mark::removed_at(&entry);
+            let mut in_doubt = is_unknown
+                || uuid == UUID_IDM_HIGH_PRIVILEGE
+                || offered_by
+                    .into_iter()
+                    .any(|changed_at| removed_at <= Some(changed_at));
             if target.is_some() {
                 for group in protected_by {
                     in_doubt |= self.consumer_removal_in_doubt(&entry, group, pre_cand)?;
@@ -349,7 +406,13 @@ impl QueryServerWriteTransaction<'_> {
             .filter(|(ctx_ent, _)| ctx_ent.is_marked_by_older())
             .map(|(_, db_ent)| db_ent.get_uuid())
             .collect();
-        let protected = self.consumer_protected(marked)?;
+        let mut offered = Offered::new();
+        for (ctx_ent, db_ent) in &proceed {
+            for (member, groups) in offered_members(ctx_ent, db_ent.as_ref()) {
+                offered.entry(member).or_default().extend(groups);
+            }
+        }
+        let protected = self.consumer_protected(marked, offered)?;
 
         let proceed_update: Vec<(EntryIncrementalCommitted, Arc<EntrySealedCommitted>)> = proceed
             .into_iter()

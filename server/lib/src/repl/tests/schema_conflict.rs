@@ -869,6 +869,9 @@ async fn test_repl_schema_conflict_two_added() {
             repl_modify(server, at, UUID_IDM_HIGH_PRIVILEGE, vec![add]).await;
         }
         let servers = if a_first { [a, b] } else { [b, a] };
+        // One pull is enough on that server.
+        repl_pull(servers[1], servers[0], ct + SECOND * 2).await;
+        assert!(is_protected(servers[0], GROUP).await && is_protected(servers[0], PARENT).await);
         settled(&servers, ct + SECOND * 3, GROUP).await;
         for server in servers {
             assert!(is_protected(server, GROUP).await && is_protected(server, PARENT).await);
