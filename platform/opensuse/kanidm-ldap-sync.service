@@ -2,16 +2,15 @@
 #   /usr/lib/systemd/system/kubidmd.service.d/custom.conf
 
 [Unit]
-Description=Kubidm IPA Sync Service
+Description=Kubidm LDAP Sync Service
 After=time-sync.target network-online.target
 Wants=time-sync.target network-online.target
 
 [Service]
 Type=exec
 DynamicUser=yes
-LoadCredential=config:/etc/kubidm/ipa-sync
-Environment=KUBIDM_IPA_SYNC_CONFIG=%d/config
-ExecStart=/usr/sbin/kubidm-ipa-sync --schedule
+LoadCredential=config:/etc/kubidm/ldap-sync
+ExecStart=/usr/sbin/kubidm-ldap-sync --schedule --ldap-sync-config %d/config
 
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
