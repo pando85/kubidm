@@ -48,8 +48,11 @@ The lists can go on at the same time. Within a list, the order counts.
 - **Server:** administrators can end the sessions of another person, except for high privilege accounts, the
   [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2 client
   credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
-- **Packages and release:** Debian packages, a "stable" version of the book, and the login storm test on a quiet
-  machine.
+- **Packages and release**
+  1. A CI job for Kanidm's Debian and Ubuntu packages against our server, then our own packages, see
+     [Debian and Ubuntu packages](#debian-and-ubuntu-packages).
+  2. A "stable" version of the book.
+  3. The login storm test on a quiet machine.
 
 ### Blocked by upstream releases
 
@@ -333,7 +336,7 @@ this.
 | Renovate tracking for the upstream kanidm/\* test image tags                                                                                                                                                                                                                                                                                  | ✅     | [#755](https://github.com/pando85/kubidm/pull/755) |
 | Renovate automerges safe updates through GitHub auto-merge, gated by the required checks; storage and crypto crates stay manual                                                                                                                                                                                                               | ✅     | [#698](https://github.com/pando85/kubidm/pull/698) |
 | CI: `javascript_lint` is a required check; the oauth2-tester manifest no longer breaks Renovate lock file maintenance                                                                                                                                                                                                                         | ✅     | [#701](https://github.com/pando85/kubidm/pull/701) |
-| Debian bookworm packages                                                                                                                                                                                                                                                                                                                      | ⏳     |                                                    |
+| Debian and Ubuntu packages in two stages, see [below](#debian-and-ubuntu-packages)                                                                                                                                                                                                                                                            | ⏳     |                                                    |
 | Release v1.13.0-rc.1: tag, GitHub pre-release with notes, and amd64 + arm64 images `ghcr.io/pando85/{kubidmd,kubidm,kubidm-tools,radius}:1.13.0-rc.1`; `1.13` and `latest` not moved                                                                                                                                                          | ✅     | [#694](https://github.com/pando85/kubidm/pull/694) |
 | Release v1.13.0-rc.2: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.2`; `1.13` and `latest` not moved                                                                                                                                                                                                                   | ✅     | [#738](https://github.com/pando85/kubidm/pull/738) |
 | Release v1.13.0-rc.3: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.3`; `1.13` and `latest` not moved                                                                                                                                                                                                                   | ✅     | [#751](https://github.com/pando85/kubidm/pull/751) |
@@ -423,6 +426,52 @@ this.
 | Dynamic groups follow the membership that their rule names: access through a rule on `memberof` ends with the temporary membership, just-in-time access or removal that it depends on. Each start corrects the groups an older version left wrong                                                                                             | ✅     | [#759](https://github.com/pando85/kubidm/pull/759) |
 | Replication status tracks failures per peer: today a success from any supplier clears the failures of another one, so the node stays `degraded` and `/readyz` answers 200                                                                                                                                                                     | ⏳     |                                                    |
 | CI: a pull request builds each container image once per architecture, and the drop-in tests run on those builds                                                                                                                                                                                                                               | ✅     | [#768](https://github.com/pando85/kubidm/pull/768) |
+
+### Debian and Ubuntu packages
+
+Two stages: Kanidm's packages work with our server, and later we publish our own. Servers stay on containers, so the
+packages are only for the hosts that people sign in to and for the command line tool.
+
+**Stage 1: Kanidm's packages, now.** On 2026-12-25 we tested the published Kanidm 1.12.3 packages on amd64 with a build
+of `master`. Accounts and groups, SSH with keys and passwords, sudo, sign-in without the server, and the command line
+tool work on Debian 12 and 13 and on Ubuntu 24.04, 26.04 and 26.10. arm64 and hosts with a TPM are not tested.
+
+| Item                                                                                                                     | Status | PR                                                 |
+| ------------------------------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
+| The book points to Kanidm's packages, and no longer to package addresses that do not exist                               | ✅     | [#787](https://github.com/pando85/kubidm/pull/787) |
+| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ⏳     |                                                    |
+
+The job starts a container with systemd and sshd for each version, and checks sign-in, groups, SSH keys, sudo, offline
+use and the command line tool. It is not required, because Kanidm's repository keeps only its newest packages, so a new
+Kanidm release can break it without a change of ours.
+
+Two limits stay in this stage. Kanidm's command line tool has no commands for what only Kubidm has, and warns about the
+server version. Upstream also supports its Unix clients only up to one minor release behind the server.
+
+**Stage 2: our own packages.** The packages are `kubidm`, `kubidm-unixd`, `libpam-kubidm` and `libnss-kubidm`, for
+Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64 and arm64.
+
+- **Where:** `https://pando85.github.io/kubidm/apt/`, on the site of the book. The project owner chose this on
+  2026-12-25.
+- **Build:** the release workflow builds once per architecture, on Debian 12, the oldest version. One such build for
+  amd64 installs and works on all five versions. The packages must be stripped of debug information, which takes them
+  from about 50 MB to 14 MB per architecture.
+- **Repository:** the release workflow signs one repository and attaches it to the GitHub release, and the deployment of
+  the book adds it to the site. The suite `testing` has the two newest releases and the two newest stable ones, and the
+  suite `stable` has only the stable ones. No package and no private key goes into git.
+- **Moving over:** a host adds our repository and installs our packages, which replace Kanidm's and keep using its
+  configuration files.
+
+| Item                                                                                                                 | Status | PR                                                 |
+| -------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
+| Moving between the packages: a purge of Kanidm's package keeps the configuration, and going back starts the service  | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| `kubidm-unixd` needs the PAM and NSS packages of its own version                                                     | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| Build script in this repository with cargo-deb 3 or later, and removal of the submodule with Kanidm's scripts        | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| The packages name the project owner as their maintainer, no longer an upstream developer                             | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
+| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |                                                    |
+| Package page of the book: how to add the repository, how to check the key, and how to move over                      | ⏳     |                                                    |
 
 ## Won't do ❌
 

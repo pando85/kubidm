@@ -92,8 +92,8 @@ time = { workspace = true }
 ## Debian packaging
 [package.metadata.deb]
 name = "kubidm"
-maintainer = "James Hodgkinson <james@terminaloutcomes.com>"
-depends = ["libc6", "libudev1"]
+maintainer = "Alexander Gil Casas <pando855@gmail.com>"
+depends = ["libc6 (>= 2.36)", "libudev1"]
 # Drop-in replacement for upstream Kanidm's CLI package.
 conflicts = "kanidm"
 replaces = "kanidm"

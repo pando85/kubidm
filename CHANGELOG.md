@@ -94,6 +94,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - The help links in errors of the server, in its API documentation and in the packages now open the published book
 - Migration guide: compare the memberships before and after the migration, and stop all Kanidm nodes first. The
   migration from Kanidm 1.12.4 and 1.11 is now tested with a build that has a stable version
+- Debian packages, on a host that moved from upstream Kanidm's packages:
+  - Purging the old `kanidm-unixd` package deleted `/etc/kanidm/unixd`, `/etc/kanidm/config` and the `sshd`
+    configuration that `kubidm-unixd` still used, and nobody could sign in. The files now stay
+  - Going back to upstream Kanidm's packages left `kanidm-unixd` stopped, because its unit names and runtime directory
+    were still links to those of Kubidm
+  - Removing only `kubidm-unixd` and installing it again left its PAM profile out, so passwords were refused
+- openSUSE units: the LDAP sync unit started the IPA sync, and the mail sender unit did not pass its configuration. Both
+  now use their own. The example `server.toml` has the paths of the Debian package
 
 ### Removed
 

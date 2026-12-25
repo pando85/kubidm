@@ -1,0 +1,31 @@
+#!/bin/sh
+# preinst script for kubidm-unixd
+#
+# see: dh_installdeb(1)
+
+set -e
+
+# When this package replaces upstream Kanidm's kanidm-unixd, that package is
+# removed, but dpkg still lists its configuration files as its own. A later
+# `apt purge kanidm-unixd` would delete the files that this host still uses, and
+# nobody could sign in. Point dpkg at other names for that package, before the
+# files change hands. The files themselves stay where they are. postrm undoes it,
+# so the files are only protected while this package is installed.
+#
+# Keep the list in sync with postrm.
+case "$1" in
+    install|upgrade)
+        if [ -n "$(dpkg-query -W -f '${Version}' kanidm-unixd 2>/dev/null)" ]; then
+            for file in /etc/kanidm/unixd /etc/kanidm/config /etc/ssh/sshd_config.d/10-kanidm.conf; do
+                # A diversion of the administrator or of another package already points dpkg elsewhere.
+                [ -z "$(dpkg-divert --listpackage "${file}")" ] || continue
+                dpkg-divert --package kubidm-unixd --no-rename \
+                    --divert "${file}.kanidm-unixd" --add "${file}" >/dev/null
+            done
+        fi
+    ;;
+esac
+
+#DEBHELPER#
+
+exit 0

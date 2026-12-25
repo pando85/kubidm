@@ -11,7 +11,12 @@ name: Release
 #
 # This workflow builds the Linux release binaries and publishes the GitHub release. The container
 # images (X.Y.Z, X.Y, latest) are built, pushed, signed and attested by the "Container - *"
-# workflows, which run on the same tag.
+# workflows, which run on the same tag. After a stable release the last job starts the
+# "GitHub Pages" workflow, which publishes the book of the newest stable tag as "stable".
+#
+# Once platform/debian/kubidm-archive-keyring.asc exists, it also builds the Debian packages and
+# signs the apt repository, which "GitHub Pages" publishes. See
+# book/src/packaging/debian_ubuntu_packaging.md.
 "on":
   push:
     tags:
@@ -31,9 +36,10 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      packages: ${{ steps.packages.outputs.packages }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Verify tag matches the workspace version
@@ -46,12 +52,20 @@ jobs:
           else
             echo "prerelease=false" >> "${GITHUB_OUTPUT}"
           fi
+      - name: Decide whether to publish Debian packages
+        id: packages
+        run: |
+          if [ -f platform/debian/kubidm-archive-keyring.asc ]; then
+            echo "packages=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "packages=false" >> "${GITHUB_OUTPUT}"
+          fi
       - name: Extract release notes
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: scripts/extract_release_notes.sh "${VERSION}" > release-notes.md
       - name: Upload release notes
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-notes
           path: release-notes.md
@@ -80,13 +94,13 @@ jobs:
       TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Install cargo-auditable
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2
         with:
           tool: cargo-auditable
       - name: Install dependencies
@@ -126,15 +140,21 @@ jobs:
 
           ls -l dist
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/*.tar.gz
       - name: Upload binaries
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: binaries-${{ matrix.target }}
           path: dist/*.tar.gz
           if-no-files-found: error
+
+  packages:
+    name: Debian packages
+    needs: prepare
+    if: needs.prepare.outputs.packages == 'true'
+    uses: ./.github/workflows/debian_packages.yml
 
   publish:
     name: Publish GitHub release
@@ -144,11 +164,11 @@ jobs:
       contents: write
     steps:
       - name: Download release notes
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-notes
       - name: Download binaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: binaries-*
           path: dist
@@ -193,3 +213,109 @@ jobs:
             args+=(--prerelease --latest=false)
           fi
           gh release create "${GITHUB_REF_NAME}" "${args[@]}" dist/*.tar.gz dist/SHA256SUMS
+
+  # Not a part of "publish", so that a package that does not build can't stop a release.
+  attach-packages:
+    name: Add the Debian packages to the release
+    needs: [publish, packages]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: debian-packages-*
+          path: dist
+          merge-multiple: true
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: dist/*.deb
+      - name: Add them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" dist/*.deb --repo "${GITHUB_REPOSITORY}" --clobber
+
+  apt:
+    name: Sign the apt repository
+    needs: attach-packages
+    runs-on: ubuntu-latest
+    # Holds the signing key. The rules are in book/src/packaging/debian_ubuntu_packaging.md: only
+    # release tags, which only auto-tag.yml can create. No approval: the owner accepted that risk.
+    environment: apt-signing
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev
+      - name: Download the packages of the releases to keep
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" | scripts/select-apt-releases.py)"
+          echo "${tags}"
+          grep -qxF "${GITHUB_REF_NAME}" <<< "${tags}" ||
+            echo "::warning::${GITHUB_REF_NAME} is older than the releases in the repository"
+          # Files of a release can be replaced later. Only sign what this workflow built from that tag.
+          mkdir debs
+          for tag in ${tags}; do
+            gh release download "${tag}" --repo "${GITHUB_REPOSITORY}" --pattern '*.deb' --dir "downloads/${tag}"
+            for deb in "downloads/${tag}"/*.deb; do
+              gh attestation verify "${deb}" --repo "${GITHUB_REPOSITORY}" --source-ref "refs/tags/${tag}" \
+                --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+              mv "${deb}" debs/
+            done
+          done
+      - name: Make and sign the repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          scripts/make-apt-repository.sh debs apt
+          tar -czf kubidm-apt.tar.gz -C apt .
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: kubidm-apt.tar.gz
+      - name: Add the repository to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${GITHUB_REF_NAME}" kubidm-apt.tar.gz --repo "${GITHUB_REPOSITORY}" --clobber
+
+  book:
+    name: Publish the stable book
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # On master and not on the tag, because only master deploys to GitHub Pages.
+      - name: Start the book workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run kubidm_book.yml --repo "${GITHUB_REPOSITORY}" --ref master
+
+  publish-apt:
+    name: Publish the apt repository
+    needs: apt
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      # The book workflow puts the newest signed repository on the site.
+      - name: Start the book workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run kubidm_book.yml --repo "${GITHUB_REPOSITORY}" --ref master

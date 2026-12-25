@@ -6,6 +6,9 @@ name: GitHub Pages
     branches:
       - "master"
   pull_request:
+  # The Release workflow starts this on master after a stable release, and after it signed new
+  # packages. A maintainer can too.
+  workflow_dispatch:
 
 # yamllint disable-line rule:line-length
 # permissions list: https://docs.github.com/en/actions/security-guides/automatic-token-authentication#modifying-the-permissions-for-the-github_token
@@ -25,22 +28,19 @@ jobs:
   pre_deploy:
     runs-on: ubuntu-latest
     outputs:
-      latest: ${{ steps.branchname.outputs.latest }}
+      latest: ${{ steps.stable.outputs.latest }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - name: Latest branch
+      - name: Latest stable release
         run: |
-          # Release branches are named like "1.13.x"; the newest one is
-          # published as "stable". When none exists only "master" is built.
-          echo "latest=$(git branch -a  \
-            | awk '{print $1}' \
-            | awk -F'/' '{print $NF}' \
-            | grep -E '^[[:digit:]]+\.[[:digit:]]+\.[[:alnum:]]+$' \
-            | sort -u -t. -k1,1n -k2,2n \
-            | tail -n1)" >> $GITHUB_OUTPUT
-        id: branchname
+          # The newest stable release tag is published as "stable", see
+          # book/src/developers/release_checklist.md. Before the first one only "master" is built.
+          python3 scripts/test-latest-stable-version.py
+          latest="$(python3 scripts/latest-stable-version.py)"
+          echo "latest=${latest}" >> "$GITHUB_OUTPUT"
+        id: stable
       - name: Move redirector page
         run: |
           mkdir docs
@@ -48,7 +48,7 @@ jobs:
           find ./docs > docs/manifest.txt
       - name: Upload redirector artifact
         # https://github.com/actions/upload-artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: base
           path: docs/index.html
@@ -56,16 +56,13 @@ jobs:
   fanout:
     uses: './.github/workflows/kubidm_individual_book.yml'
     needs: pre_deploy
-    if: needs.pre_deploy.outputs.latest != ''
-    # yamllint disable-line rule:line-length
-    strategy:
-      fail-fast: false
-      matrix:
-        tag:
-          - ${{ needs.pre_deploy.outputs.latest}}
+    # A pull request can't change the book of a release.
+    if: needs.pre_deploy.outputs.latest != '' && github.event_name != 'pull_request'
     with:
-      tag: ${{ matrix.tag }}
+      tag: ${{ needs.pre_deploy.outputs.latest }}
       parent_id: ${{ github.ref }}
+      ref: refs/tags/v${{ needs.pre_deploy.outputs.latest }}
+      allow_failure: false
   docs_master:
     uses: './.github/workflows/kubidm_individual_book.yml'
     with:
@@ -79,8 +76,9 @@ jobs:
     permissions:
       id-token: write
       actions: read
+      attestations: read
       checks: read
-      contents: write
+      contents: read
       deployments: write
       issues: read
       pull-requests: read
@@ -94,24 +92,24 @@ jobs:
       - fanout
       - docs_master
     runs-on: ubuntu-latest
-    # "fanout" is skipped when there is no release branch yet; deploy master
+    # "fanout" is skipped when there is no stable release yet; deploy master
     # anyway. Published at https://pando85.github.io/kubidm/ (needs Pages
     # enabled with the "GitHub Actions" source in the repository settings).
     # yamllint disable-line rule:line-length
     if: ${{ !cancelled() && needs.pre_deploy.result == 'success' && needs.docs_master.result == 'success' && needs.fanout.result != 'failure' && github.ref == 'refs/heads/master' && github.repository == 'pando85/kubidm' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Download base artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: base
           path: ./docs/
         env:
           ACTIONS_RUNNER_DEBUG: true
       - name: Download master artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: individualmaster
           path: ./docs/
@@ -119,7 +117,7 @@ jobs:
           ACTIONS_RUNNER_DEBUG: true
       - name: Download stable artifact
         if: needs.pre_deploy.outputs.latest != ''
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: "individual${{ needs.pre_deploy.outputs.latest }}"
           path: ./docs/
@@ -143,14 +141,19 @@ jobs:
         env:
           ACTIONS_RUNNER_DEBUG: true
           LATEST: ${{ needs.pre_deploy.outputs.latest }}
+      # Each deployment replaces the whole site, so it has to bring the packages too.
+      - name: Add the apt repository
+        run: scripts/fetch-apt-repository.sh docs/apt
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Setup Pages
-        uses: actions/configure-pages@v6
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - name: Upload pages artifacts
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           # Upload entire repository
           path: 'docs/'
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
