@@ -1,7 +1,7 @@
 //! Kubidm: how long memberships last, in words, and adding someone to a group. The pages of a group
 //! and of a person share it. The rules are in the library, see `kubidmd_lib::server::time_bounded`.
 
-use super::shared::{is_unknown_name, Refusal, Visit};
+use super::shared::{is_rule_error, is_unknown_name, Refusal, Visit};
 use crate::https::views::{
     requests::{at, Label},
     reviews::day,
@@ -268,8 +268,8 @@ fn jit_command(group: &DirectoryRecord) -> String {
 /// Why someone who was found can't be added.
 fn not_added(err: OperationError, group: &DirectoryRecord) -> Refusal {
     match err {
-        // A rule that this page does not know, such as one about dynamic groups as members. The
-        // library has the words for it.
+        err if is_rule_error(&err) => Refusal::from_error(&err),
+        // A rule that this page does not know. The library has the words for it.
         OperationError::InvalidAttribute(reason) => Refusal::new(
             StatusCode::BAD_REQUEST,
             "The server refused this membership.",

@@ -42,9 +42,8 @@ The lists can go on at the same time. Within a list, the order counts.
   4. The rebuild of all indexes on each pull that brings changes: measure it, then fix it.
   5. The purge that can fail with `ReplInvalidRUVState`.
 - **Web interface** ([U2](#u2-end-user-essentials), [U3](#u3-admin-console-ga),
-  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): dynamic group rules, the operations dashboard,
-  delegations, SCIM targets, access rule conditions, sign-in policies, federation providers, and last the "Sign in with"
-  buttons.
+  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): the operations dashboard, delegations, SCIM
+  targets, access rule conditions, sign-in policies, federation providers, and last the "Sign in with" buttons.
 - **Server:** administrators can end the sessions of another person, except for high privilege accounts, the
   [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2 client
   credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
@@ -283,7 +282,7 @@ line tool.
 | OAuth2 client page: view, secret on request, delete   | ✅ upstream OAuth2 API                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | Create an OAuth2 client                               | ✅ upstream OAuth2 API                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
-| Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ⏳     |                                                    |
+| Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ✅     |                                                    |
 | Delegation management                                 | ✅                                              | ⏳     |                                                    |
 | SCIM target management: status, dry-run and reconcile | ✅                                              | ⏳     |                                                    |
 | Federation provider management and account linking    | ⚠️ federation CLI/SDK and account-linking first | ⏳     |                                                    |

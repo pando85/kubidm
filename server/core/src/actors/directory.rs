@@ -6,8 +6,8 @@ use kubidmd_lib::{
     idm::server::IdmServerTransaction,
     prelude::*,
     server::directory::{
-        oauth2::OAuth2ClientDetail, DirectoryKind, DirectoryPage, DirectoryPosition,
-        DirectoryRecord, DirectoryRef, DirectoryRow,
+        oauth2::OAuth2ClientDetail, rules::DirectoryRule, DirectoryKind, DirectoryPage,
+        DirectoryPosition, DirectoryRecord, DirectoryRef, DirectoryRow,
     },
 };
 use time::OffsetDateTime;
@@ -20,6 +20,8 @@ pub(crate) struct DirectoryDetail {
     pub(crate) members: Option<DirectoryPage<DirectoryRef>>,
     /// On the page of a person: there is a group that the reader may add someone to.
     pub(crate) may_add_to_groups: bool,
+    /// Of a dynamic group.
+    pub(crate) rule: Option<DirectoryRule>,
     pub(crate) now: OffsetDateTime,
 }
 
@@ -95,11 +97,17 @@ impl QueryServerReadV1 {
             .transpose()?;
         let may_add_to_groups =
             kind == DirectoryKind::People && qs.directory_may_add_to_groups(&ident)?;
+        let rule = if kind == DirectoryKind::Groups && record.dynamic {
+            qs.directory_rule(&ident, uuid)?
+        } else {
+            None
+        };
         Ok(DirectoryDetail {
             record,
             position,
             members,
             may_add_to_groups,
+            rule,
             now: OffsetDateTime::UNIX_EPOCH + ct,
         })
     }
@@ -142,6 +150,37 @@ impl QueryServerReadV1 {
             .validate_client_auth_info_to_ident(client_auth_info, ct)
             .inspect_err(|err| error!(?err, "Invalid identity"))?;
         idms_prox_read.qs_read.directory_client_group(&ident, name)
+    }
+
+    /// Whether this account may make some group with a rule.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_may_create_rule(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+    ) -> Result<bool, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        Ok(idms_prox_read.qs_read.directory_may_create_rule(&ident))
+    }
+
+    /// The group with this name, SPN or UUID, for the rule of a dynamic group.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_rule_group(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        name: &str,
+    ) -> Result<Uuid, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        idms_prox_read.qs_read.directory_rule_group(&ident, name)
     }
 
     /// The secret of an OAuth2 client, if this account may read it. Don't log the answer.

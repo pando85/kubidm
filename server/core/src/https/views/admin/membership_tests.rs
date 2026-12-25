@@ -176,7 +176,7 @@ fn groups_that_refuse_a_member() {
 /// name that nobody has.
 #[test]
 fn reasons_of_the_library() {
-    let reason = "the rule of a dynamic group can't depend on its own membership";
+    let reason = "some new rule about members";
     let words = format!(
         "{:?}",
         not_added(
@@ -186,6 +186,17 @@ fn reasons_of_the_library() {
     );
     assert!(words.contains("The server refused this membership."));
     assert!(words.contains(reason));
+
+    // The page has better words for this one.
+    let reason = "the rule of a dynamic group can't depend on its own membership";
+    let words = format!(
+        "{:?}",
+        not_added(
+            OperationError::InvalidAttribute(reason.to_string()),
+            &group()
+        )
+    );
+    assert!(words.contains("A rule would then ask for the members that it decides itself."));
 
     let words = format!(
         "{:?}",

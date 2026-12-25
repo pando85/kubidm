@@ -3,6 +3,7 @@
 
 use super::{
     membership::{self, end_label, EndDate, NewMember},
+    rule::{Fault, Part, Words},
     shared::{
         count, go_to, link_of, path_of, Done, ListQuery, ListView, Neighbours, Pager, Refusal,
         Results, ResultsView, Visit, PAGE_SIZE, RESULTS,
@@ -37,7 +38,9 @@ use kubidmd_lib::{
     constants::EntryClass,
     filter::{f_eq, Filter},
     prelude::Uuid,
-    server::directory::{DirectoryKind, DirectoryRecord, DirectoryRef, DirectoryTerm},
+    server::directory::{
+        rules::DirectoryRule, DirectoryKind, DirectoryRecord, DirectoryRef, DirectoryTerm,
+    },
 };
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -90,6 +93,8 @@ struct GroupPage {
     group: DirectoryRecord,
     /// `None` if the reader can't see them.
     members: Option<Members>,
+    /// Of a dynamic group.
+    rule: Option<DirectoryRule>,
     privileged: bool,
     now: OffsetDateTime,
 }
@@ -100,6 +105,7 @@ impl GroupPage {
             record,
             position,
             members,
+            rule,
             now,
             ..
         } = visit
@@ -122,6 +128,7 @@ impl GroupPage {
                     rows: list.rows,
                 }),
                 group: record,
+                rule,
                 privileged: visit.privileged,
                 now,
             },
@@ -147,6 +154,23 @@ impl GroupPage {
     fn can_edit(&self) -> bool {
         let rights = &self.group.rights;
         rights.name || rights.description
+    }
+
+    /// What the rule asks for. `None` if the reader can't see it.
+    fn rule_words(&self) -> Option<Words> {
+        self.rule.as_ref().and_then(Words::of)
+    }
+
+    /// Why the rule decides nothing, and how to correct it.
+    fn rule_fault(&self) -> Option<Fault> {
+        let is_empty = self.group.row.members == Some(0);
+        self.rule
+            .as_ref()
+            .and_then(|rule| Fault::of(rule, is_empty))
+    }
+
+    fn can_change_rule(&self) -> bool {
+        self.privileged && self.group.rights.rule
     }
 
     /// The members can be changed, by someone with the rights for it.
@@ -188,7 +212,11 @@ impl GroupPage {
     fn is_locked(&self) -> bool {
         let rights = &self.group.rights;
         !self.privileged
-            && (self.can_edit() || rights.add_members || rights.remove_members || rights.delete)
+            && (self.can_edit()
+                || rights.add_members
+                || rights.remove_members
+                || rights.delete
+                || rights.rule)
     }
 
     /// Why the members can't be changed here, whoever is asking.
@@ -299,6 +327,8 @@ pub(crate) async fn edit(
 struct NewGroupView {
     navbar_ctx: NavbarCtx,
     may_create: bool,
+    /// Also one whose members a rule decides.
+    may_create_rule: bool,
     privileged: bool,
     name: String,
     problem: Option<String>,
@@ -318,7 +348,7 @@ pub(crate) struct NewGroupForm {
 }
 
 /// What is wrong with the name of a group, if that is the error.
-fn name_problem(err: &OperationError, name: &str) -> Option<String> {
+pub(super) fn name_problem(err: &OperationError, name: &str) -> Option<String> {
     match err {
         OperationError::AttributeUniqueness(attributes)
             if attributes.contains(&Attribute::Name) =>
@@ -346,6 +376,7 @@ pub(crate) async fn new(visit: Visit) -> Result<Response, Response> {
     Ok(NewGroupView {
         navbar_ctx,
         may_create: visit.may_create(KIND).await?,
+        may_create_rule: visit.may_create_rule().await?,
         privileged: visit.privileged,
         name: String::new(),
         problem: None,

@@ -158,6 +158,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   People who may create clients can add one, with its redirect addresses and the group that can use it. Changing a
   client still needs the command line tool. See
   [In the Web Interface](https://pando85.github.io/kubidm/master/integrations/oauth2.html#in-the-web-interface)
+- Web interface: **Admin > Groups** makes groups with a rule (dynamic groups) from a list of conditions or as JSON, and
+  changes the rule. The page of such a group shows its rule in words, and says what to correct if it is in a built-in
+  group or its rule depends on itself. See
+  [Rule-Based Groups](https://pando85.github.io/kubidm/master/accounts/groups.html#rule-based-dynamic-groups)
 - Web interface: "Admin" no longer needs the group `idm_ui_enable_experimental_features`. It appears for everyone who
   can manage people, groups or OAuth2 clients, also for the entry manager of a single group, and has only the pages that
   are of use to them. **Members of that group without such rights no longer see it.** No access rights change: the pages
