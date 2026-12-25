@@ -1,0 +1,29 @@
+/* The problem is for one field, which gets the focus. */
+<form hx-post="/ui/api/admin/delegation/create" hx-swap="outerHTML" hx-sync="this:drop">
+	(% for field in draft.receiver() %)(% include "admin/text_field.html" %)(% endfor %)
+	(% let template_error = draft.template_error() %)
+	<fieldset class="k-field"(% if template_error.is_some() %) aria-describedby="template-err"(% endif %)>
+		<legend class="form-label">What they can do</legend>
+		(% for (template, rights, is_chosen) in draft.templates() %)
+		(% let name = template.name() %)
+		<div class="form-check(% if !loop.first %) mt-3(% endif %)">
+			<input class="form-check-input(% if template_error.is_some() %) is-invalid(% endif %)" type="radio" name="template" id="template-(( name ))" value="(( name ))" required aria-describedby="template-(( name ))-help"(% if is_chosen %) checked(% endif %)(% if template_error.is_some() && loop.first %) autofocus(% endif %)>
+			<label class="form-check-label" for="template-(( name ))">(( rights.title() ))</label>
+			<div class="k-help mt-0" id="template-(( name ))-help">
+				<ul class="k-does">(% for right in rights.can %)<li>(% include "kit/icons/check.html" %)<span>(( right ))</span></li>(% endfor %)</ul>
+				<p class="mb-0">(( rights.not ))</p>
+				(% if let Some(warning) = rights.warning %)<p class="k-warn mt-1 mb-0">(% include "kit/icons/alert.html" %)<span>(( warning ))</span></p>(% endif %)
+			</div>
+		</div>
+		(% endfor %)
+		(% if let Some(error) = template_error %)<p class="k-err" id="template-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
+	</fieldset>
+	(% for field in draft.scope() %)(% include "admin/text_field.html" %)(% endfor %)
+	<div class="k-note mt-4">
+		(% include "kit/icons/clock.html" %)
+		<div class="k-min0"><p>The rights hold at once, and until someone ends the delegation on its page. It is never about administrators.</p></div>
+	</div>
+	/* It gets the focus, so that a screen reader says it: the whole form is new. */
+	<div id="form-refusal" class="k-refusal" role="alert"(% if draft.refusal.is_some() %) tabindex="-1" autofocus(% endif %)>(% if let Some((refusal, operation_id)) = &draft.refusal %)(% include "admin/refusal.html" %)(% endif %)</div>
+	<div class="k-actions mt-4"><button type="submit" class="btn btn-primary">Add delegation</button><a class="btn btn-secondary" href="(( LIST ))">Cancel</a></div>
+</form>

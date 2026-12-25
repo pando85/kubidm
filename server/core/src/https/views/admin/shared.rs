@@ -207,19 +207,32 @@ pub(crate) enum Done {
     Unknown,
 }
 
+/// A field of a form that takes one line of text, for `admin/text_field.html`.
+pub(super) struct TextField<'a> {
+    pub(super) id: &'static str,
+    pub(super) label: &'static str,
+    pub(super) help: &'static str,
+    pub(super) value: &'a str,
+    pub(super) required: bool,
+    /// Not words, so nothing should correct or capitalize it.
+    pub(super) literal: bool,
+    pub(super) error: Option<&'a str>,
+    pub(super) focus: bool,
+}
+
 /// A change that was not made.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Refusal {
     status: StatusCode,
-    what: String,
+    pub(super) what: String,
     /// What to do instead.
-    next: Option<String>,
+    pub(super) next: Option<String>,
     /// Commands that do it.
-    commands: Vec<String>,
+    pub(super) commands: Vec<String>,
     /// Offer to unlock in a new tab, so that what was entered here stays.
-    unlock: bool,
+    pub(super) unlock: bool,
     /// The reason is ours. The person needs the id to ask about it.
-    show_id: bool,
+    pub(super) show_id: bool,
 }
 
 impl Refusal {

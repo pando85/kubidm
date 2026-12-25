@@ -335,6 +335,12 @@ fn delegation_check_admin(ident: &Identity, write: bool) -> Result<(), Operation
     }
 }
 
+/// Whether this account may see, grant and revoke delegations, the latter two after confirming
+/// that it is them. This decides what the web interface offers. Every operation checks it again.
+pub fn may_administer_delegations(ident: &Identity) -> bool {
+    !ident.is_internal() && ident.is_memberof(UUID_IDM_ACCESS_CONTROL_ADMINS)
+}
+
 /// Is `entry` high privilege: `idm_high_privilege` itself, or a (nested) member of it?
 /// `memberof` is transitive, so a nested member has it in its `memberof` too.
 fn delegation_is_high_privilege(entry: &EntrySealedCommitted) -> bool {
@@ -875,9 +881,31 @@ fn delegation_list<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
 ) -> Result<Vec<DelegationGrant>, OperationError> {
+    delegation_search(qs, ident, Vec::new())
+}
+
+/// The delegations to, or over, the group `uuid`, by name.
+pub(crate) fn delegation_list_of_group<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    uuid: Uuid,
+) -> Result<Vec<DelegationGrant>, OperationError> {
+    let group = PartialValue::Refer(uuid);
+    let names_group = f_or(vec![
+        f_eq(Attribute::AcpReceiverGroup, group.clone()),
+        f_eq(Attribute::DelegatedScopeGroup, group),
+    ]);
+    delegation_search(qs, ident, vec![names_group])
+}
+
+fn delegation_search<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    extra: Vec<FC>,
+) -> Result<Vec<DelegationGrant>, OperationError> {
     delegation_check_admin(ident, false)?;
 
-    let entries = qs.internal_search(delegation_filter(Vec::new()))?;
+    let entries = qs.internal_search(delegation_filter(extra))?;
     let mut grants = entries
         .iter()
         .map(|entry| delegation_from_entry(qs, entry))

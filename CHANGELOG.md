@@ -175,6 +175,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   `/v1/server_status/replication`: the last and next backup, lost audit events, and how far behind each replication
   partner is. `/readyz` and `/metrics` did not change. See
   [State of a server for its operators](https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html#state-of-a-server-for-its-operators)
+- Web interface: **Admin > Delegations** shows the members of `idm_access_control_admins` which groups have rights over
+  the members of others, and what these rights are in plain words. Delegations can be added and ended there. The page of
+  a group lists those about it. See
+  [Delegated Administration](https://pando85.github.io/kubidm/master/access_control/delegation.html#in-the-web-interface)
 - Web interface: **Admin > OAuth2** has a page for each client, and a search. The page shows who can use the client,
   with which scopes and claims, its addresses and its settings, as far as the rights of the person allow. People who may
   read the client secret can show it after they confirm that it is them, and people who may delete the client can do so.
@@ -290,6 +294,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - Removing only `kubidm-unixd` and installing it again left its PAM profile out, so passwords were refused
 - openSUSE units: the LDAP sync unit started the IPA sync, and the mail sender unit did not pass its configuration. Both
   now use their own. The example `server.toml` has the paths of the Debian package
+- Web interface: a group that a delegation or an access profile needs can't be deleted. The page now says so, and no
+  longer that something went wrong
 
 ### Removed
 

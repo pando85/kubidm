@@ -103,17 +103,10 @@ impl QueryServerReadTransaction<'_> {
         let filter = entry
             .get_ava_single_protofilter(Attribute::DynGroupFilter)
             .cloned();
-        let mut values = BTreeSet::new();
-        if let Some(rule) = &filter {
-            collect_names(rule, &mut values);
-        }
-        let names = values
-            .into_iter()
-            .map(|value| {
-                let target = self.directory_rule_target(ident, &value)?;
-                Ok((value, target))
-            })
-            .collect::<Result<_, OperationError>>()?;
+        let names = match &filter {
+            Some(rule) => self.directory_rule_names(ident, rule)?,
+            None => BTreeMap::new(),
+        };
 
         let is_admin = entry
             .get_ava_as_iutf8(Attribute::Class)
@@ -128,6 +121,23 @@ impl QueryServerReadTransaction<'_> {
             names,
             fault,
         }))
+    }
+
+    /// See [`DirectoryRule::names`]. The reader can read `rule`.
+    pub(super) fn directory_rule_names(
+        &mut self,
+        ident: &Identity,
+        rule: &ProtoFilter,
+    ) -> Result<BTreeMap<String, Option<DirectoryRef>>, OperationError> {
+        let mut values = BTreeSet::new();
+        collect_names(rule, &mut values);
+        values
+            .into_iter()
+            .map(|value| {
+                let target = self.directory_rule_target(ident, &value)?;
+                Ok((value, target))
+            })
+            .collect()
     }
 
     /// The entry that a rule refers to. Its name is part of the rule, which the reader can read, or
@@ -158,7 +168,7 @@ impl QueryServerReadTransaction<'_> {
         Ok(target)
     }
 
-    fn directory_is_group(&mut self, uuid: Uuid) -> Result<bool, OperationError> {
+    pub(super) fn directory_is_group(&mut self, uuid: Uuid) -> Result<bool, OperationError> {
         self.internal_exists(&filter!(f_and(vec![
             f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)),
             f_eq(Attribute::Class, EntryClass::Group.into())

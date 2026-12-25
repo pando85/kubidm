@@ -37,6 +37,7 @@ only the pages that are of use to them:
 | People      | add people, or see and change others                            | `idm_people_admins`, `idm_people_on_boarding`, `idm_service_desk`   |
 | Groups      | add groups, or see and change some, also as their entry manager | `idm_group_admins`, `idm_access_control_admins`, and entry managers |
 | OAuth2      | add OAuth2 clients, or see and change some                      | `idm_oauth2_admins`                                                 |
+| Delegations | see, add and end delegations                                    | `idm_access_control_admins`                                         |
 | This server | see the state of the server                                     | `domain_admins`                                                     |
 
 Your own access control profiles count too. The right to only read others is not enough, except for the state of the

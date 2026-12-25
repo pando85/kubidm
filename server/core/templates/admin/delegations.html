@@ -1,0 +1,27 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)Delegations(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	(% if done == Some(Done::Deleted) %)
+	(% let done_words = "The delegation was ended. Nobody has rights through it any more." %)
+	(% include "admin/done.html" %)
+	(% endif %)
+	<div class="k-bar">
+		<p class="k-muted mb-0">With a delegation, one group takes care of another one, without being administrators. Open one to see what it gives, or to end it.</p>
+		<div class="k-end"><a class="btn btn-primary btn-sm" href="/ui/admin/delegation/new">(% include "kit/icons/plus.html" %)Add delegation</a></div>
+	</div>
+	<div class="k-card">
+		(% if delegations.is_empty() %)
+		<div class="k-empty">
+			(% include "kit/icons/delegation.html" %)
+			<h2>There are no delegations</h2>
+			<p>For example, a help desk could reset the passwords of one office, and of nobody else.</p>
+		</div>
+		(% else %)
+		(% include "admin/delegations_table.html" %)
+		(% endif %)
+	</div>
+</main>
+(% endblock %)

@@ -1,0 +1,16 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)Add a delegation(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/delegations">Delegations</a></li><li class="breadcrumb-item active" aria-current="page">Add</li></ol></nav>
+	(% if !privileged %)
+	(% include "admin/locked.html" %)
+	(% else %)
+	<div class="k-card k-pad k-narrow">
+		(% include "admin/delegation_new_form.html" %)
+	</div>
+	(% endif %)
+</main>
+(% endblock %)

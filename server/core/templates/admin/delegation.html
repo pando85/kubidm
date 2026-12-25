@@ -1,0 +1,113 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)Delegation to (( delegation.who() ))(% endblock %)
+
+(% block head %)
+<script
+	src="/pkg/admin.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% endblock %)
+
+(% block main %)
+(% let inner = &delegation.inner %)
+<main id="main" class="k-stack" hx-history="false">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/delegations">Delegations</a></li><li class="breadcrumb-item active" aria-current="page">(( delegation.who() ))</li></ol></nav>
+	(% if done == Some(Done::Added) %)
+	(% let done_words = "The delegation was added. These rights hold from now on." %)
+	(% include "admin/done.html" %)
+	(% endif %)
+	(% if let Some(why) = delegation.idle() %)
+	<div class="k-note bad">
+		(% include "kit/icons/alert.html" %)
+		<div class="k-min0"><p><b>(( why ))</b></p><p>End it, and add a new one if someone still needs it.</p></div>
+	</div>
+	(% endif %)
+	(% if !inner.drift.is_empty() %)
+	<div class="k-note wait" id="delegation-drift">
+		(% include "kit/icons/alert.html" %)
+		<div class="k-min0">
+			<p><b>Something about this delegation is not as it should be</b></p>
+			<p>It never gives more rights than this page says, but it can give fewer. Someone who manages one of the groups, or a rule, could decide who gets the rights and over whom.</p>
+			<ul class="k-names">(% for line in &inner.drift %)<li>(( line ))</li>(% endfor %)</ul>
+			<p>Take the manager or the group with a rule away. For anything else, end the delegation and add it again.</p>
+		</div>
+	</div>
+	(% endif %)
+	(% if !privileged %)
+	<div class="k-note">
+		(% include "kit/icons/lock.html" %)
+		<div class="k-min0"><p>To end this delegation, first confirm that it's you.</p></div>
+		/* See admin/locked.html for the referrer policy. */
+		<a class="btn btn-secondary btn-sm" href="/ui/unlock" referrerpolicy="same-origin">Unlock</a>
+	</div>
+	(% endif %)
+	<div class="(% if privileged %)k-with-aside(% else %)k-stack(% endif %)">
+		<div class="k-stack">
+			(% if let Some(rights) = &delegation.rights %)
+			<section id="delegation-rights">
+				<div class="k-head"><div><h2>What they can do</h2></div></div>
+				<div class="k-card k-pad">
+					<ul class="k-does">(% for right in rights.can %)<li>(% include "kit/icons/check.html" %)<span>(( right ))</span></li>(% endfor %)</ul>
+					<p class="k-muted mt-3 mb-0">(( rights.not ))</p>
+					(% if let Some(warning) = rights.warning %)<p class="k-warn mt-3 mb-0">(% include "kit/icons/alert.html" %)<span>(( warning ))</span></p>(% endif %)
+				</div>
+			</section>
+			(% endif %)
+			<section>
+				<div class="k-head"><div><h2>Who, and until when</h2></div></div>
+				<div class="k-card"><dl class="k-facts">
+					<div><dt>Who has the rights</dt><dd id="delegation-receivers">
+						(%- for group in &inner.receivers -%)<div>(% include "admin/delegation_group.html" %)</div>(%- else -%)<span class="k-muted">Nobody</span>(%- endfor -%)
+						<small>Everyone in this group, also through other groups. Whoever leaves it loses the rights at once.</small>
+					</dd></div>
+					<div><dt>Over whom</dt><dd id="delegation-scope">
+						(%- if let Some(group) = &inner.scope -%)<div>(% include "admin/delegation_group.html" %)</div>(%- else -%)<span class="k-muted">A group that is gone</span>(%- endif -%)
+						(% if delegation.is_about_people() %)<small>The people in this group, also through other groups.</small>(% else %)<small>The groups in this group, also through other groups. It is not about the group itself.</small>(% endif %)
+					</dd></div>
+					(% if let Some(words) = delegation.narrowed() %)
+					<div><dt>Only if</dt><dd id="delegation-narrowed">(% include "admin/rule_words.html" %)</dd></div>
+					(% endif %)
+					<div><dt>Never over</dt><dd>Administrators
+						<small>That is everyone with high privilege, who has rights through any delegation, who manages an entry or decides on requests, or who is in a built-in group with special rights.</small>
+					</dd></div>
+					<div><dt>Until</dt><dd>Someone ends it
+						<small>A delegation has no end date. To give someone the rights only for some days, add them to the group that has the rights with an end date.</small>
+					</dd></div>
+					<div><dt>Added by</dt><dd>(% if let Some(group) = &inner.granted_by %)(% include "admin/delegation_group.html" %)(% else %)<span class="k-muted">Not known</span>(% endif %)</dd></div>
+					<div><dt>Name</dt><dd><span class="k-mono k-id">(( inner.name ))</span></dd></div>
+				</dl></div>
+			</section>
+		</div>
+		(% if privileged %)
+		<aside class="k-stack" aria-label="Actions">
+			<section class="k-card k-pad">
+				<h2>End this delegation</h2>
+				<p class="k-small k-muted mt-1">Everyone who has these rights through it loses them at once.</p>
+				<button type="button" class="btn btn-secondary text-danger btn-sm" data-bs-toggle="modal" data-bs-target="#endModal">End delegation</button>
+			</section>
+		</aside>
+		(% endif %)
+	</div>
+	(% if privileged %)
+	<div class="modal fade" id="endModal" tabindex="-1" role="alertdialog" aria-labelledby="end-title" aria-describedby="end-text" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/delegation/(( inner.uuid ))/end" hx-target="#end-refusal" hx-sync="this:drop">
+				<div class="modal-header"><h2 id="end-title">End this delegation?</h2></div>
+				<div class="modal-body">
+					<div id="end-text">
+						<p>The people in (( delegation.who() )) can no longer (( delegation.short() ))(% if let Some(scope) = &inner.scope %) in (( scope.name ))(% endif %), unless something else gives them the right. If you have more than one server, the others follow as soon as they get the change.</p>
+						(% if delegation.ends_links() %)<p>Links for new credentials that they already made stop working too.</p>(% endif %)
+						<p class="mb-0">It can't be restored, but you can add it again.</p>
+					</div>
+					<div id="end-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Keep</button>
+					<button type="submit" class="btn btn-danger">End delegation</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% endif %)
+</main>
+(% endblock %)

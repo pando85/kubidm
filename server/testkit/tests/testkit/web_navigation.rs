@@ -296,10 +296,11 @@ async fn test_web_navigation_counts_decisions(rsclient: &KubidmClient) {
     }
 }
 
-const ADMIN_LISTS: [&str; 4] = [
+const ADMIN_LISTS: [&str; 5] = [
     "/ui/admin/persons",
     "/ui/admin/groups",
     "/ui/admin/oauth2",
+    "/ui/admin/delegations",
     "/ui/admin/server",
 ];
 
@@ -318,7 +319,7 @@ fn admin_lists(html: &str) -> Vec<&'static str> {
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_administration_follows_the_rights(rsclient: &KubidmClient) {
     let sessions = setup(rsclient).await;
-    let [people, groups, oauth2, server] = ADMIN_LISTS;
+    let [people, groups, oauth2, delegations, server] = ADMIN_LISTS;
 
     // The same session, which knows nothing of the change.
     let plain = &sessions[PLAIN];
@@ -328,11 +329,13 @@ async fn test_web_administration_follows_the_rights(rsclient: &KubidmClient) {
         ("idm_oauth2_admins", &[oauth2]),
         ("idm_service_desk", &[people]),
         ("domain_admins", &[server]),
+        // They also set who manages a group.
+        ("idm_access_control_admins", &[groups, delegations]),
         // Membership alone was enough once.
         ("idm_ui_enable_experimental_features", &[]),
     ] {
         // Not for the administrators of people and groups to give.
-        let giver = if role == "domain_admins" {
+        let giver = if ["domain_admins", "idm_access_control_admins"].contains(&role) {
             &admin
         } else {
             rsclient
@@ -435,9 +438,16 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
         );
     }
     // It is about no entry, so it doesn't hide that it exists.
-    let (status, html) = answer(plain, "/ui/admin/server").await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(!html.contains("server-uuid"));
+    for path in [
+        "/ui/admin/server",
+        "/ui/admin/delegations",
+        "/ui/admin/delegation/new",
+        "/ui/admin/delegation/11111111-1111-4111-8111-111111111111/view",
+    ] {
+        let (status, html) = answer(plain, path).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+        assert!(!html.contains("server-uuid") && !html.contains("/api/admin/"));
+    }
     for path in [
         "/ui/admin/persons",
         "/ui/admin/persons?q=nav_reviewer",

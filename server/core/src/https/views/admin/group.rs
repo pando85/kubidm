@@ -2,6 +2,7 @@
 //! Kubidm: the list of groups, the page of one group with its members, and changing them.
 
 use super::{
+    delegation::Delegation,
     membership::{self, end_label, EndDate, NewMember},
     rule::{Fault, Part, Words},
     shared::{
@@ -265,6 +266,8 @@ struct GroupView {
     navbar_ctx: NavbarCtx,
     page: GroupPage,
     neighbours: Option<Neighbours>,
+    /// Those to its members and over them. `None` if the reader may not see delegations.
+    delegations: Option<Vec<Delegation>>,
     /// The details are fields.
     editing: bool,
     done: Option<Done>,
@@ -298,6 +301,13 @@ async fn show(
         Err(OperationError::NoMatchingEntries) => return Ok(visit.missing(KIND).await),
         loaded => loaded.map_err(|err| visit.error(err))?,
     };
+    let delegations = visit
+        .state
+        .qe_r_ref
+        .handle_directory_delegations_of_group(visit.auth.clone(), visit.kopid.eventid, uuid)
+        .await
+        .map_err(|err| visit.error(err))?
+        .map(|delegations| delegations.into_iter().map(Delegation::from).collect());
     let navbar_ctx = visit
         .navbar(Page::Group(page.group.row.name.clone()))
         .await
@@ -307,6 +317,7 @@ async fn show(
         editing: editing && page.privileged && page.can_edit(),
         page,
         neighbours,
+        delegations,
         done: query.done,
     }
     .into_response())
@@ -509,6 +520,15 @@ pub(crate) async fn delete(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Respo
                 "Your account doesn't have the right to delete this group.",
             )
             .unlock_or_ask(),
+        ),
+        // The access profile of a delegation would refer to nothing.
+        Err(OperationError::InvalidAcpState(_)) => visit.refuse(
+            PLACE,
+            Refusal::new(
+                StatusCode::CONFLICT,
+                "An access profile or a delegation still needs this group.",
+            )
+            .next("Someone who can manage delegations sees them on this page, and can end them. After that, the group can be deleted."),
         ),
         Err(err) => visit.refuse(PLACE, Refusal::from_error(&err)),
     })

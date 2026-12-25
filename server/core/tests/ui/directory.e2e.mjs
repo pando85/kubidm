@@ -329,6 +329,98 @@ test("This server", async ({ page, request }) => {
     });
 });
 
+test("Delegations", async ({ page, request }) => {
+    test.setTimeout(300_000);
+    const { idmAdmin, admin } = await administrators(request);
+    for (const [name, displayname] of [
+        ["dana.kovac", "Dana Kovač"],
+        ["hugo.lindt", "Hugo Lindt"],
+        ["petra.sand", "Petra Sand"],
+    ]) {
+        await createPerson(idmAdmin, name, displayname);
+    }
+    const secret = await setCredentials(idmAdmin, "dana.kovac");
+    const longName = "a_group_whose_name_is_much_longer_than_a_phone_is_wide";
+    for (const [name, members] of [
+        ["helpdesk_lisbon", ["hugo.lindt"]],
+        ["staff_lisbon", ["petra.sand"]],
+        ["contractors_lisbon", []],
+        [longName, []],
+    ]) {
+        await createGroup(idmAdmin, name);
+        if (members.length) await idmAdmin.addMembers(name, members);
+    }
+    await idmAdmin.addMembers("idm_group_admins", ["dana.kovac"]);
+    await admin.addMembers("idm_access_control_admins", ["dana.kovac"]);
+    await signIn(page, "dana.kovac", PASSWORD, secret);
+
+    await test.step("None yet", async () => {
+        await page.goto("/ui/admin/groups");
+        await page.getByRole("navigation", { name: "Section" }).getByRole("link", { name: "Delegations" }).click();
+        await expect(heading(page)).toContainText("There are no delegations");
+        await picture(page, "delegations-none");
+        await page.getByRole("link", { name: "Add delegation" }).click();
+        await expect(page.getByText("first confirm that it's you")).toBeVisible();
+    });
+
+    await test.step("Add one", async () => {
+        await unlock(page, PASSWORD, secret);
+        await page.goto("/ui/admin/delegation/new");
+        await expect(page.locator("#receiver")).toBeFocused();
+        await picture(page, "delegation-new");
+        await page.locator("#receiver").fill("helpdesk_lisbon");
+        await page.getByLabel("Reset credentials").check();
+        await page.locator("#scope").fill("staff_lisbonn");
+        await button(page, "Add delegation").click();
+        await expect(page.getByText("No group has this name.")).toBeVisible();
+        await expect(page.locator("#scope")).toBeFocused();
+        await expect(page.getByLabel("Reset credentials")).toBeChecked();
+        await picture(page, "delegation-new-error");
+        await ready(page.locator("#scope"));
+        await page.locator("#scope").fill("idm_admins");
+        await button(page, "Add delegation").click();
+        await expect(page.locator("#form-refusal")).toContainText("has high privilege");
+        await expect(page.locator("#form-refusal")).toBeFocused();
+        await expect(page.getByText("No group has this name.")).toHaveCount(0);
+        await picture(page, "delegation-new-refused");
+        await page.locator("#scope").fill("staff_lisbon");
+        await button(page, "Add delegation").click();
+        await expect(page.getByText("The delegation was added.")).toBeVisible();
+        await expect(heading(page)).toContainText("helpdesk_lisbon can reset credentials in staff_lisbon");
+        await picture(page, "delegation");
+    });
+
+    await test.step("Several", async () => {
+        const grant = (template, receiver, scope, filter) =>
+            admin.post("/v1/delegation", { template, receiver, scope, filter });
+        await grant("group_admin", "helpdesk_lisbon", "contractors_lisbon", null);
+        const narrow = { and: [{ pres: "mail" }, { andnot: { eq: ["memberof", "contractors_lisbon"] } }] };
+        const { uuid } = await grant("user_admin", longName, "staff_lisbon", narrow);
+        await page.goto("/ui/admin/delegations");
+        await expect(heading(page)).toContainText("3 delegations");
+        await picture(page, "delegations");
+        await page.goto(`/ui/admin/delegation/${uuid}/view`);
+        await expect(page.locator("#delegation-narrowed")).toContainText("Is not in contractors_lisbon");
+        await picture(page, "delegation-narrowed");
+        await page.goto(`/ui/admin/group/${await idmAdmin.uuid("group", "staff_lisbon")}/view`);
+        await expect(page.locator("#group-delegations tbody tr")).toHaveCount(2);
+        await picture(page, "delegations-of-group");
+    });
+
+    await test.step("End one", async () => {
+        await page.locator("#group-delegations").getByRole("link", { name: "helpdesk_lisbon" }).click();
+        await lookAtDialog(page, button(page, "End delegation"), "#endModal", "delegation-end");
+        await button(page, "End delegation").click();
+        await button(page.locator("#endModal"), "End delegation").click();
+        await expect(page.getByText("The delegation was ended.")).toBeVisible();
+        await expect(heading(page)).toContainText("2 delegations");
+        await page.goBack();
+        await page.reload();
+        await expect(heading(page)).toHaveText("This delegation is not there");
+        await picture(page, "delegation-missing");
+    });
+});
+
 test("Groups with a rule", async ({ page, request }) => {
     test.setTimeout(300_000);
     const { idmAdmin } = await administrators(request);

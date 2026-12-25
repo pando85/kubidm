@@ -1,0 +1,14 @@
+/* All `delegations`, each with a link to its page. */
+<table class="table k-table-stack">
+	<caption class="visually-hidden">Delegations</caption>
+	<thead><tr><th scope="col">Who</th><th scope="col">Can</th><th scope="col">In</th></tr></thead>
+	<tbody id="delegations">
+		(% for delegation in delegations %)
+		<tr>
+			<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/group.html" %)</span><div class="k-min0"><a class="k-cover" href="(( delegation.path() ))">(( delegation.who() ))</a></div></div></td>
+			<td><span class="k-only-stacked">can </span>(( delegation.short() ))(% if let Some(words) = delegation.attention() %)<small class="k-warn">(% include "kit/icons/alert.html" %)<span>(( words ))</span></small>(% endif %)</td>
+			<td>(% if let Some(scope) = &delegation.inner.scope %)<span class="k-only-stacked">in </span>(( scope.name ))(% else %)<span class="k-muted">A group that is gone</span>(% endif %)</td>
+		</tr>
+		(% endfor %)
+	</tbody>
+</table>

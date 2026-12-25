@@ -22,11 +22,11 @@ Members of `idm_access_control_admins` can also read the templates, which are th
 
 Every template applies only to the targets in its scope (see below), and only grants the rights listed here.
 
-| template      | targets | read                                                                                                                                                                                | modify                                                                                                                   | delete |
-| ------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------ |
-| `helpdesk`    | persons | `class`, `name`, `spn`, `uuid`, `displayname`, `memberof`, `account_expire`, `account_valid_from`, `primary_credential`, `passkeys`, `attested_passkeys`, `account_softlock_expire` | `primary_credential`, `passkeys`, `attested_passkeys`, `account_expire`, `account_valid_from`, `account_softlock_expire` | no     |
-| `user_admin`  | persons | `class`, `name`, `spn`, `uuid`, `displayname`, `legalname`, `mail`, `memberof`, `account_expire`, `account_valid_from`                                                              | `displayname`, `legalname`, `account_expire`, `account_valid_from`                                                       | yes    |
-| `group_admin` | groups  | `class`, `name`, `uuid`, `spn`, `description`, `mail`, `member`, `memberof`, `dynmember`, `entry_managed_by`                                                                        | nothing (read only)                                                                                                      | no     |
+| template      | targets | read                                                                                                                                                                                                  | modify                                                                                                                   | delete |
+| ------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------ |
+| `helpdesk`    | persons | `class`, `name`, `spn`, `uuid`, `displayname`, `memberof`, `account_expire`, `account_valid_from`, `primary_credential`, `passkeys`, `attested_passkeys`, `account_softlock_expire`, `oauth2_session` | `primary_credential`, `passkeys`, `attested_passkeys`, `account_expire`, `account_valid_from`, `account_softlock_expire` | no     |
+| `user_admin`  | persons | `class`, `name`, `spn`, `uuid`, `displayname`, `legalname`, `mail`, `memberof`, `account_expire`, `account_valid_from`, `oauth2_session`                                                              | `displayname`, `legalname`, `account_expire`, `account_valid_from`                                                       | yes    |
+| `group_admin` | groups  | `class`, `name`, `uuid`, `spn`, `description`, `mail`, `member`, `memberof`, `dynmember`, `entry_managed_by`                                                                                          | nothing (read only)                                                                                                      | no     |
 
 - `helpdesk` grants what `idm_service_desk` has over persons: the receivers can find the persons in scope and reset
   their credentials (`kubidm person credential create-reset-token`), and lock or unlock their accounts.
@@ -147,6 +147,31 @@ never targets of a delegation, nor are their members. Taking over such a person 
 approve, outside of the scope: for example, the entry managers of a high privilege service account can create API tokens
 for it. The server collects these whenever the access controls are reloaded, which happens whenever an entry with an
 entry manager or approvers changes.
+
+## In the Web Interface
+
+**Admin > Delegations** lists all delegations, for the members of `idm_access_control_admins`. The page of each says in
+plain words who can do what, over whom, and until when, and has a button to end it. The page of a group lists the
+delegations to its members and over them. Adding and ending a delegation needs a confirmation that it is you.
+
+The web interface uses these words:
+
+| In the web interface  | Template      |
+| --------------------- | ------------- |
+| **Reset credentials** | `helpdesk`    |
+| **Manage people**     | `user_admin`  |
+| **See groups**        | `group_admin` |
+
+A scope filter can only be set with the command line tool. The page shows it in words.
+
+## How Long It Lasts
+
+A delegation has no end date: it lasts until someone revokes it. To give somebody the rights only for a time, make them
+a [temporary member](../accounts/time_bounded_membership.md) of the receiver group.
+
+When a delegation is revoked, or someone leaves the receiver group, the rights end at once. Other servers follow when
+they replicate the change. Credential reset links that a receiver made stop working too, unless they still have the
+right to reset that person in another way.
 
 ## Granting, Listing and Revoking
 

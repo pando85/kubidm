@@ -36,18 +36,35 @@ pub(super) struct Words {
     pub(super) parts: Vec<Part>,
 }
 
+/// What it means that an entry that a filter refers to is not there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Missing {
+    /// The rule of a dynamic group then matches nobody, see `plugins::dyngroup`.
+    EndsRule,
+    /// Only the part with it does.
+    EndsPart,
+}
+
 impl Words {
     pub(super) fn of(rule: &DirectoryRule) -> Option<Self> {
         let filter = rule.filter.as_ref()?;
         let mut words = Words::default();
-        words.add(rule, filter, false);
+        words.add(rule, filter, false, Missing::EndsRule);
         Some(words)
     }
 
-    fn add(&mut self, rule: &DirectoryRule, filter: &Rule, not: bool) {
+    /// For a filter that is not the rule of a dynamic group, but narrows a delegation.
+    pub(super) fn of_scope(rule: &DirectoryRule) -> Option<Self> {
+        let filter = rule.filter.as_ref()?;
+        let mut words = Words::default();
+        words.add(rule, filter, false, Missing::EndsPart);
+        Some(words)
+    }
+
+    fn add(&mut self, rule: &DirectoryRule, filter: &Rule, not: bool, missing: Missing) {
         let (title, inner) = match (filter, not) {
             (Rule::AndNot(inner), false) if !matches!(**inner, Rule::AndNot(_)) => {
-                return self.add(rule, inner, true)
+                return self.add(rule, inner, true, missing)
             }
             (Rule::AndNot(inner), _) => (
                 if not { "Not this:" } else { "None of these:" },
@@ -60,12 +77,12 @@ impl Words {
             _ => {
                 return self
                     .parts
-                    .push(Part::Term(Box::new(term(rule, filter, not))))
+                    .push(Part::Term(Box::new(term(rule, filter, not, missing))))
             }
         };
         self.parts.push(Part::Open(title));
         for filter in inner {
-            self.add(rule, filter, false);
+            self.add(rule, filter, false, missing);
         }
         self.parts.push(Part::Close);
     }
@@ -79,7 +96,7 @@ fn is_or_not(not: bool) -> &'static str {
     }
 }
 
-fn term(rule: &DirectoryRule, filter: &Rule, not: bool) -> Term {
+fn term(rule: &DirectoryRule, filter: &Rule, not: bool, missing: Missing) -> Term {
     let is = is_or_not(not);
     match filter {
         Rule::Eq(attr, value) => {
@@ -116,7 +133,8 @@ fn term(rule: &DirectoryRule, filter: &Rule, not: bool) -> Term {
             };
             // The server compares a UUID with those of entries, also if nothing has it. Any other
             // reference to nothing ends the whole rule, see `plugins::dyngroup`.
-            let is_plain_value = attr == Attribute::Uuid && Uuid::parse_str(value).is_ok();
+            let is_plain_value = missing == Missing::EndsPart
+                || (attr == Attribute::Uuid && Uuid::parse_str(value).is_ok());
             let target = rule.names.get(value.as_str());
             Term {
                 before,
