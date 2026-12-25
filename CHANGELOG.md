@@ -42,11 +42,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - **A new or changed rule can only name groups that exist.** Create the group before the rule: this also applies to
     tools. To refer to anything else, such as a person in `entry_managed_by`, use the UUID, because people can rename
     themselves. Rules that are already stored keep working, but replace the name of a person in them with the UUID
-- Approvals with more than one server: a group that was added to a high privilege group with an approval keeps the
-  members it was approved with, also if servers change it before they hear of each other. A server that takes a member
-  out logs an error and writes the audit event `approval.action` with the action `member_rejected`. Members from before
-  the upgrade are only logged. **Before the upgrade, check that all servers are in sync.** See
+- Approvals with more than one server: if a high privilege group has a member that a server knows no approval for after
+  replication, the server now reports it when it arrives and, if a request put the group there, at every start. The
+  server logs an error and writes the audit event `approval.action` with the action `member_unapproved`. It says which
+  member, group and server it is about, and what to do. **The member is not removed**: check each report. A report can
+  also be about a member that is meant to be there, such as one that a migration file added. See
   [Approvals](https://pando85.github.io/kubidm/master/access_control/approvals.html#more-than-one-server)
+- An approval request that was executed stays `consumed`, also if a server that had not heard of it ended it later
+- Enabling an approval policy that is enabled already no longer counts as a change of the policy
 - Reviving a person or a group from the recycle bin no longer adds it as a static member of the dynamic groups it was
   in. It stayed there when it no longer matched the rule. Now only the rule decides. Static members that an earlier
   revive left in the `member` attribute of a dynamic group are not removed: remove them by hand

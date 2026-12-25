@@ -185,7 +185,7 @@ sink's data accordingly.
 | `radius.auth`                 | The RADIUS module read the RADIUS credential of an account, or was refused it                                                             |
 | `access.denied`               | Access control refused a create, modify or delete. `details.action`                                                                       |
 | `policy.decision`             | A sign-in policy denied a sign-in or a token request. `details.policy`, `reason` = the unmet requirements                                 |
-| `approval.action`             | An approval policy or request changed, or a member without an approval was taken out. `details.action`, `details.policy`                  |
+| `approval.action`             | An approval policy or request changed, or a member without an approval was found. `details.action`, `details.policy`                      |
 | `access_review.action`        | An [access review](access_control/access_reviews.md) was defined, decided on or closed. `details.action`, `policy` (its name)             |
 | `delegation.granted`          | A delegated administration grant was created                                                                                              |
 | `delegation.revoked`          | A delegated administration grant was removed                                                                                              |

@@ -1648,11 +1648,20 @@ impl QueryServerWriteTransaction<'_> {
             f_eq(Attribute::Class, EntryClass::ApprovalPolicy.into()),
             f_eq(Attribute::ApprovalPolicyName, PartialValue::new_iname(name))
         ]));
-        let modlist = ModifyList::new_list(vec![
-            Modify::Purged(Attribute::ApprovalPolicyEnabled),
-            Modify::Present(Attribute::ApprovalPolicyEnabled, Value::Bool(enable)),
-        ]);
-        self.internal_modify(&filter, &modlist)?;
+        // Only write a change. The time of it tells which requests the policy has gated all along,
+        // see `replicated`.
+        let policies = self.internal_search(filter.clone())?;
+        if policies.is_empty()
+            || policies
+                .iter()
+                .any(|policy| approval_policy_entry_enabled(policy) != enable)
+        {
+            let modlist = ModifyList::new_list(vec![
+                Modify::Purged(Attribute::ApprovalPolicyEnabled),
+                Modify::Present(Attribute::ApprovalPolicyEnabled, Value::Bool(enable)),
+            ]);
+            self.internal_modify(&filter, &modlist)?;
+        }
         info!(ident = %ident, policy = %name, enable, "approval policy enabled state changed");
         let action = match enable {
             true => ApprovalAuditAction::PolicyEnabled,

@@ -463,7 +463,7 @@ impl Plugins {
     ) -> Result<(), OperationError> {
         refint::ReferentialIntegrity::post_repl_refresh(qs, cand)?;
         memberof::MemberOf::post_repl_refresh(qs, cand)?;
-        // Kubidm: a refresh takes what the supplier has.
+        // Kubidm: a refresh brings members without an approval too.
         qs.approval_gate_report_unapproved()
     }
 
@@ -511,8 +511,8 @@ impl Plugins {
         refint::ReferentialIntegrity::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
         // Memberof MUST BE LAST.
         memberof::MemberOf::post_repl_incremental(qs, pre_cand, cand, conflict_uuids)?;
-        // Kubidm: except for this, which has to know who is high privilege now. It changes groups
-        // in an operation of its own, that updates memberof again.
+        // Kubidm: except for this, which has to know who is high privilege now. It changes no
+        // memberships.
         qs.approval_gate_replicated(pre_cand, cand)
     }
 

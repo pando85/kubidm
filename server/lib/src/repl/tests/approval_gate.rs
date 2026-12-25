@@ -5,7 +5,7 @@
 use super::{repl_incremental, repl_initialise};
 use crate::audit::AuditReceiver;
 use crate::credential::Credential;
-use crate::event::{CreateEvent, ModifyEvent};
+use crate::event::ModifyEvent;
 use crate::prelude::*;
 use crate::server::assert::{AssertEvent, AssertOnce, EntryAssertion};
 use crate::testkit::{setup_test, TestConfiguration};
@@ -30,14 +30,11 @@ const LEAD: Uuid = uuid!("a11ce000-0000-4000-8000-000000000004");
 const MALLORY: Uuid = uuid!("a11ce000-0000-4000-8000-000000000005");
 const VICTIM: Uuid = uuid!("a11ce000-0000-4000-8000-000000000006");
 const NESTED: Uuid = uuid!("a11ce000-0000-4000-8000-000000000007");
-/// Writes the rules of dynamic groups.
-const RITA: Uuid = uuid!("a11ce000-0000-4000-8000-000000000008");
 
 /// Holds INNER, which holds NESTED.
 const TEAM: Uuid = uuid!("a11ce000-0000-4000-8000-000000000011");
 const INNER: Uuid = uuid!("a11ce000-0000-4000-8000-000000000012");
 const STAFF: Uuid = uuid!("a11ce000-0000-4000-8000-000000000013");
-const DYN_1: Uuid = uuid!("a11ce000-0000-4000-8000-000000000021");
 const MIGRATION: Uuid = uuid!("a11ce000-0000-4000-8000-000000000031");
 
 const GATE: ApprovalOperationType = ApprovalOperationType::GroupMembershipHighPrivilege;
@@ -152,28 +149,26 @@ async fn execute_as(
     txn.commit()
 }
 
-/// The `member_rejected` events, as group and member.
-fn rejections(rx: &mut AuditReceiver) -> Vec<(String, String)> {
+/// The `member_unapproved` events, as group and member.
+fn reports(rx: &mut AuditReceiver) -> Vec<(Uuid, Uuid)> {
     rx.drain()
         .into_iter()
         .map(|event| serde_json::to_value(&event).expect("json"))
-        .filter(|event| event["details"]["action"] == "member_rejected")
+        .filter(|event| event["details"]["action"] == "member_unapproved")
         .map(|event| {
             let detail = |name: &str| {
                 event["details"]["extra"][name]
                     .as_str()
-                    .or_else(|| event["details"][name].as_str())
                     .unwrap_or_else(|| panic!("{name} missing in {event}"))
-                    .to_string()
             };
             assert!(detail("remedy").contains("approval request create"));
-            (detail("group"), detail("member"))
+            assert!(detail("group_name").ends_with("@example.com"));
+            assert!(!detail("member_name").is_empty());
+            assert!(Uuid::parse_str(detail("members_changed_on")).is_ok());
+            let uuid = |name: &str| Uuid::parse_str(detail(name)).expect("uuid");
+            (uuid("group"), uuid("member"))
         })
         .collect()
-}
-
-fn rejection(group: Uuid, member: Uuid) -> (String, String) {
-    (group.to_string(), member.to_string())
 }
 
 async fn members(server: &QueryServer, group: Uuid) -> BTreeSet<Uuid> {
@@ -219,8 +214,8 @@ async fn set_password(server: &QueryServer, ct: Duration, account: Uuid) {
     txn.commit().expect("commit");
 }
 
-/// The people and groups above on every server, with the gate on, but no credentials.
-async fn setup_without_credentials(servers: &[&QueryServer]) -> Duration {
+/// The people and groups above on every server, with the gate on.
+async fn setup(servers: &[&QueryServer]) -> Duration {
     let ct = duration_from_epoch_now();
     let (first, others) = servers.split_first().expect("servers");
     for other in others {
@@ -231,7 +226,16 @@ async fn setup_without_credentials(servers: &[&QueryServer]) -> Duration {
             .expect("initialise");
     }
 
-    let mut txn = first.write(ct).await.unwrap();
+    setup_on(first, ct).await;
+    converge(servers, ct).await;
+    set_password(first, ct, CAROL).await;
+    converge(servers, ct).await;
+    ct
+}
+
+/// The same on one server, without a credential for CAROL.
+async fn setup_on(server: &QueryServer, ct: Duration) {
+    let mut txn = server.write(ct).await.unwrap();
     txn.internal_create(vec![
         person("alice", ALICE),
         person("gary", GARY),
@@ -240,7 +244,6 @@ async fn setup_without_credentials(servers: &[&QueryServer]) -> Duration {
         person("mallory", MALLORY),
         person("victim", VICTIM),
         person("nested", NESTED),
-        person("rita", RITA),
     ])
     .expect("people");
     let mut team = group("team", TEAM, &[INNER]);
@@ -249,7 +252,6 @@ async fn setup_without_credentials(servers: &[&QueryServer]) -> Duration {
     for entry in [&mut inner, &mut team, &mut staff] {
         entry.add_ava(Attribute::EntryManagedBy, Value::Refer(LEAD));
     }
-    // Not INNER: a migration file can't change a group with this class.
     for entry in [&mut team, &mut staff] {
         entry.add_ava(Attribute::Class, EntryClass::TimeBoundedGrant.to_value());
         entry.add_ava(Attribute::MaxGrantDuration, Value::Uint32(3600));
@@ -260,9 +262,6 @@ async fn setup_without_credentials(servers: &[&QueryServer]) -> Duration {
         (UUID_IDM_ADMINS, ALICE),
         (UUID_IDM_GROUP_ADMINS, GARY),
         (UUID_IDM_APPROVAL_ADMINS, CAROL),
-        (UUID_IDM_DYNGROUP_ADMINS, RITA),
-        (UUID_IDM_SERVICE_DESK, RITA),
-        (UUID_IDM_PEOPLE_PII_READ, RITA),
     ] {
         txn.internal_modify_uuid(role, &add(who)).expect("role");
     }
@@ -288,16 +287,6 @@ async fn setup_without_credentials(servers: &[&QueryServer]) -> Duration {
         .expect("policy");
     }
     txn.commit().expect("commit");
-    converge(servers, ct).await;
-    ct
-}
-
-/// The same, and CAROL can sign in.
-async fn setup(servers: &[&QueryServer]) -> Duration {
-    let ct = setup_without_credentials(servers).await;
-    set_password(servers[0], ct, CAROL).await;
-    converge(servers, ct).await;
-    ct
 }
 
 async fn decide(server: &QueryServer, ct: Duration, request: Uuid) {
@@ -351,16 +340,15 @@ async fn approved(server: &QueryServer, ct: Duration, member: Uuid) -> Uuid {
     approved_for(server, ct, ALICE, UUID_IDM_PEOPLE_ADMINS, member).await
 }
 
-/// The approved nesting is there and complete, and `who` is not in it.
-async fn assert_only_approved(server: &QueryServer, who: Uuid) {
-    assert_eq!(members(server, TEAM).await, BTreeSet::from([INNER]));
-    assert_eq!(members(server, INNER).await, BTreeSet::from([NESTED]));
+/// MALLORY is high privilege through `group`, next to who was approved.
+async fn assert_kept(server: &QueryServer, group: Uuid) {
     assert!(members(server, UUID_IDM_PEOPLE_ADMINS)
         .await
         .contains(&TEAM));
-    assert!(is_in(server, NESTED, UUID_IDM_PEOPLE_ADMINS).await);
-    assert!(!is_in(server, who, UUID_IDM_PEOPLE_ADMINS).await);
-    assert!(!is_in(server, who, UUID_IDM_HIGH_PRIVILEGE).await);
+    assert!(members(server, group).await.contains(&MALLORY));
+    for who in [NESTED, MALLORY] {
+        assert!(is_in(server, who, UUID_IDM_PEOPLE_ADMINS).await);
+    }
 }
 
 /// An approved nesting is executed on A, while `who` adds MALLORY to `into` on B.
@@ -379,38 +367,38 @@ async fn nesting(a: &QueryServer, b: &QueryServer, who: Uuid, into: Uuid, b_firs
     converge(&[a, b], ct + SEC(30)).await;
 
     for server in [a, b] {
-        assert_only_approved(server, MALLORY).await;
-        // As if the nesting had come first.
+        assert_kept(server, into).await;
+        // The gate is on for the group now.
         assert_eq!(
-            modify(server, ct + SEC(31), LEAD, TEAM, add(MALLORY)).await,
+            modify(server, ct + SEC(31), LEAD, TEAM, add(VICTIM)).await,
             Err(OperationError::AP0002ApprovalRequired)
         );
+        // At a start of the server.
+        let mut txn = server.write(ct + SEC(32)).await.unwrap();
+        txn.approval_gate_report_unapproved().expect("report");
+        txn.commit().expect("commit");
     }
-    // The server where they met said so, once.
-    assert_eq!(rejections(&mut audit_b), vec![rejection(into, MALLORY)]);
-    assert_eq!(rejections(&mut audit_a), vec![]);
-    // And it is over.
-    let settled = member_state(a, into).await;
-    assert_eq!(member_state(b, into).await, settled);
+    // Each server said so when the changes met there, and at the start.
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![(into, MALLORY); 2]);
+    }
     converge(&[a, b], ct + SEC(40)).await;
-    for server in [a, b] {
-        assert_eq!(member_state(server, into).await, settled);
-    }
-    assert_eq!(rejections(&mut audit_a), vec![]);
-    assert_eq!(rejections(&mut audit_b), vec![]);
 
-    // What the log says to do works, and stays.
+    // What the report says to do ends it.
     let request = approved_for(b, ct + SEC(50), LEAD, into, MALLORY).await;
     execute_as(b, ct + SEC(51), LEAD, request)
         .await
         .expect("execute");
     converge(&[a, b], ct + SEC(52)).await;
     for server in [a, b] {
-        assert!(members(server, into).await.contains(&MALLORY));
-        assert!(is_in(server, MALLORY, UUID_IDM_PEOPLE_ADMINS).await);
+        assert_kept(server, into).await;
+        let mut txn = server.write(ct + SEC(53)).await.unwrap();
+        txn.approval_gate_report_unapproved().expect("report");
+        txn.commit().expect("commit");
     }
-    assert_eq!(rejections(&mut audit_a), vec![]);
-    assert_eq!(rejections(&mut audit_b), vec![]);
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![]);
+    }
 }
 
 #[qs_pair_test]
@@ -443,6 +431,8 @@ async fn test_repl_gate_nested_group(a: &QueryServer, b: &QueryServer) {
 /// doesn't matter.
 #[qs_pair_test]
 async fn test_repl_gate_approved_again(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let first = approved(a, ct, TEAM).await;
     execute(a, ct + SEC(1), first).await.expect("execute");
@@ -457,13 +447,18 @@ async fn test_repl_gate_approved_again(a: &QueryServer, b: &QueryServer) {
         .expect("add");
     converge(&[a, b], ct + SEC(7)).await;
     for server in [a, b] {
-        assert_only_approved(server, MALLORY).await;
+        assert_kept(server, TEAM).await;
+    }
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![(TEAM, MALLORY)]);
     }
 }
 
 /// The nesting ended on A, and a newer list of members from B brings it back.
 #[qs_pair_test]
 async fn test_repl_gate_nesting_returns(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let request = approved(a, ct, TEAM).await;
     let other = approved(a, ct, VICTIM).await;
@@ -478,14 +473,19 @@ async fn test_repl_gate_nesting_returns(a: &QueryServer, b: &QueryServer) {
     execute(b, ct + SEC(5), other).await.expect("execute");
     converge(&[a, b], ct + SEC(6)).await;
     for server in [a, b] {
-        assert_only_approved(server, MALLORY).await;
+        assert_kept(server, TEAM).await;
         assert!(is_in(server, VICTIM, UUID_IDM_PEOPLE_ADMINS).await);
+    }
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![(TEAM, MALLORY)]);
     }
 }
 
 /// B does not hear of the approval or the execution before the time for the request is up there,
 /// or before the requester cancels it there. The later state doesn't undo that it was executed.
 async fn ended_elsewhere(a: &QueryServer, b: &QueryServer, cancel: bool, b_first: bool) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let request = filed(a, ct, ALICE, UUID_IDM_PEOPLE_ADMINS, TEAM).await;
     converge(&[a, b], ct).await;
@@ -508,7 +508,7 @@ async fn ended_elsewhere(a: &QueryServer, b: &QueryServer, cancel: bool, b_first
     let order = if b_first { [b, a] } else { [a, b] };
     converge(&order, later + SEC(2)).await;
     for server in [a, b] {
-        assert_only_approved(server, MALLORY).await;
+        assert_kept(server, TEAM).await;
         let mut txn = server.read().await.unwrap();
         assert!(txn
             .internal_search_uuid(request)
@@ -518,6 +518,13 @@ async fn ended_elsewhere(a: &QueryServer, b: &QueryServer, cancel: bool, b_first
                 &PartialValue::new_iutf8("consumed")
             ));
     }
+    assert_eq!(reports(&mut audit_a), vec![(TEAM, MALLORY)]);
+    // Until B hears that the request was executed, it doesn't know the approval of TEAM either.
+    let mut expected = vec![(TEAM, MALLORY)];
+    if !b_first {
+        expected.insert(0, (UUID_IDM_PEOPLE_ADMINS, TEAM));
+    }
+    assert_eq!(reports(&mut audit_b), expected);
 }
 
 #[qs_pair_test]
@@ -533,78 +540,6 @@ async fn test_repl_gate_expired_elsewhere_first(a: &QueryServer, b: &QueryServer
 #[qs_pair_test]
 async fn test_repl_gate_cancelled_elsewhere(a: &QueryServer, b: &QueryServer) {
     ended_elsewhere(a, b, true, false).await;
-}
-
-/// Both servers pull at the same moment, so both take the member out.
-#[qs_pair_test]
-async fn test_repl_gate_both_correct(a: &QueryServer, b: &QueryServer) {
-    let mut audit_a = a.take_audit_receiver().expect("audit");
-    let mut audit_b = b.take_audit_receiver().expect("audit");
-    let ct = setup(&[a, b]).await;
-    let request = approved(a, ct, TEAM).await;
-    converge(&[a, b], ct).await;
-    execute(a, ct + SEC(1), request).await.expect("execute");
-    modify(b, ct + SEC(2), LEAD, TEAM, add(MALLORY))
-        .await
-        .expect("add");
-
-    let mut changes = Vec::new();
-    for (from, to) in [(b, a), (a, b)] {
-        let mut txn = to.write(ct + SEC(3)).await.unwrap();
-        let state = txn.consumer_get_state().expect("state");
-        drop(txn);
-        let mut txn = from.read().await.unwrap();
-        changes.push((to, txn.supplier_provide_changes(state).expect("changes")));
-    }
-    for (to, changes) in changes {
-        let mut txn = to.write(ct + SEC(3)).await.unwrap();
-        txn.consumer_apply_changes(changes).expect("apply");
-        txn.commit().expect("commit");
-    }
-    for audit in [&mut audit_a, &mut audit_b] {
-        assert_eq!(rejections(audit), vec![rejection(TEAM, MALLORY)]);
-    }
-
-    converge(&[a, b], ct + SEC(4)).await;
-    let settled = member_state(a, TEAM).await;
-    converge(&[a, b], ct + SEC(5)).await;
-    for server in [a, b] {
-        assert_only_approved(server, MALLORY).await;
-        assert_eq!(member_state(server, TEAM).await, settled);
-    }
-    for audit in [&mut audit_a, &mut audit_b] {
-        assert_eq!(rejections(audit), vec![]);
-    }
-}
-
-/// A dynamic group can't be approved, because its rule decides who is in it.
-#[qs_pair_test]
-async fn test_repl_gate_dynamic_group(a: &QueryServer, b: &QueryServer) {
-    let ct = setup(&[a, b]).await;
-    let mut dynamic = group("dyn_1", DYN_1, &[]);
-    dynamic.add_ava(Attribute::Class, EntryClass::DynGroup.to_value());
-    dynamic.add_ava(
-        Attribute::DynGroupFilter,
-        Value::new_json_filter_s(r#"{"eq":["displayname","mallory"]}"#).expect("rule"),
-    );
-    let mut txn = a.write(ct).await.unwrap();
-    let rita = ident(&mut txn, RITA);
-    txn.create(&CreateEvent::new_impersonate_identity(rita, vec![dynamic]))
-        .expect("dynamic group");
-    txn.commit().expect("commit");
-    let request = approved(a, ct, TEAM).await;
-    converge(&[a, b], ct).await;
-    assert!(is_in(b, MALLORY, DYN_1).await);
-
-    execute(a, ct + SEC(1), request).await.expect("execute");
-    modify(b, ct + SEC(2), GARY, TEAM, add(DYN_1))
-        .await
-        .expect("nest");
-    converge(&[a, b], ct + SEC(3)).await;
-    for server in [a, b] {
-        assert_only_approved(server, MALLORY).await;
-        assert!(is_in(server, MALLORY, DYN_1).await);
-    }
 }
 
 /// Approvals on both servers for the same group are both kept.
@@ -638,51 +573,40 @@ async fn test_repl_gate_keeps_approved(a: &QueryServer, b: &QueryServer) {
             assert!(is_in(server, who, UUID_IDM_PEOPLE_ADMINS).await);
         }
     }
-    assert_eq!(rejections(&mut audit_a), vec![]);
-    assert_eq!(rejections(&mut audit_b), vec![]);
+    assert_eq!(reports(&mut audit_a), vec![]);
+    assert_eq!(reports(&mut audit_b), vec![]);
 }
 
-/// A member from before servers took members out is reported, and kept.
+/// A refresh brings both changes at once, and reports the member. A pull does too.
 #[qs_pair_test]
-async fn test_repl_gate_keeps_older(a: &QueryServer, b: &QueryServer) {
+async fn test_repl_gate_both_at_once(a: &QueryServer, b: &QueryServer) {
     let mut audit_a = a.take_audit_receiver().expect("audit");
     let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let request = approved(a, ct, TEAM).await;
     execute(a, ct + SEC(1), request).await.expect("execute");
-    // Both halves are on A already.
     let mut txn = a.write(ct + SEC(2)).await.unwrap();
     txn.internal_modify_uuid(TEAM, &add(MALLORY)).expect("add");
     txn.commit().expect("commit");
-    // B gets both of them at once.
     converge(&[a, b], ct + SEC(3)).await;
-    // Later changes to the group, and a refresh, don't take it out either.
-    let mut txn = b.write(ct + SEC(4)).await.unwrap();
-    txn.internal_modify_uuid(TEAM, &remove(INNER))
-        .expect("remove");
-    txn.commit().expect("commit");
-    converge(&[a, b], ct + SEC(5)).await;
+    assert_eq!(reports(&mut audit_a), vec![]);
+    assert_eq!(reports(&mut audit_b), vec![(TEAM, MALLORY)]);
     let mut from = a.read().await.unwrap();
-    let mut to = b.write(ct + SEC(6)).await.unwrap();
+    let mut to = b.write(ct + SEC(4)).await.unwrap();
     repl_initialise(&mut from, &mut to)
         .and_then(|_| to.commit())
         .expect("refresh");
     drop(from);
-    for server in [a, b] {
-        assert_eq!(members(server, TEAM).await, BTreeSet::from([MALLORY]));
-        let mut txn = server.write(ct + SEC(7)).await.unwrap();
-        txn.approval_gate_report_unapproved().expect("report");
-        txn.commit().expect("commit");
-        assert_eq!(members(server, TEAM).await, BTreeSet::from([MALLORY]));
-        assert!(is_in(server, MALLORY, UUID_IDM_PEOPLE_ADMINS).await);
-    }
-    assert_eq!(rejections(&mut audit_a), vec![]);
-    assert_eq!(rejections(&mut audit_b), vec![]);
+    assert_kept(b, TEAM).await;
+    assert_eq!(reports(&mut audit_b), vec![(TEAM, MALLORY)]);
 }
 
-/// A member that a migration file adds on B has no approval, and needs none.
+/// A member that a migration file adds on B needs no approval. The servers can't tell, so they
+/// report it, and it stays.
 #[qs_pair_test]
 async fn test_repl_gate_keeps_migration(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let request = approved(a, ct, TEAM).await;
     converge(&[a, b], ct).await;
@@ -712,11 +636,16 @@ async fn test_repl_gate_keeps_migration(a: &QueryServer, b: &QueryServer) {
         );
         assert!(is_in(server, MALLORY, UUID_IDM_PEOPLE_ADMINS).await);
     }
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![(INNER, MALLORY)]);
+    }
 }
 
 /// The server's own migrations add built-in entries, which need no approval.
 #[qs_pair_test]
 async fn test_repl_gate_keeps_builtin(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let request = approved(a, ct, TEAM).await;
     converge(&[a, b], ct).await;
@@ -729,11 +658,16 @@ async fn test_repl_gate_keeps_builtin(a: &QueryServer, b: &QueryServer) {
     for server in [a, b] {
         assert!(members(server, TEAM).await.contains(&UUID_IDM_ADMIN));
     }
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![]);
+    }
 }
 
 /// While the policy is off on B, by an administrator or with the recovery command, members need
 /// no approval there. They stay when it is on again.
 async fn policy_off(a: &QueryServer, b: &QueryServer, break_glass: bool, on_again: bool) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let request = approved(a, ct, TEAM).await;
     converge(&[a, b], ct).await;
@@ -769,6 +703,9 @@ async fn policy_off(a: &QueryServer, b: &QueryServer, break_glass: bool, on_agai
             .await
             .contains(&VICTIM));
     }
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![]);
+    }
 }
 
 #[qs_pair_test]
@@ -786,10 +723,12 @@ async fn test_repl_gate_keeps_break_glass(a: &QueryServer, b: &QueryServer) {
     policy_off(a, b, true, false).await;
 }
 
-/// A just-in-time membership has an approval of its own kind. It stays, while a member without
-/// any is taken out. A time-bounded grant grants nothing in a high privilege group.
+/// A just-in-time membership has an approval of its own kind. Only the member
+/// without any is reported. A time-bounded grant grants nothing in a high privilege group.
 #[qs_pair_test]
 async fn test_repl_gate_keeps_just_in_time(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
     let mut txn = a.write(ct).await.unwrap();
     txn.internal_modify_uuid(
@@ -838,55 +777,82 @@ async fn test_repl_gate_keeps_just_in_time(a: &QueryServer, b: &QueryServer) {
     converge(&[a, b], ct + SEC(8)).await;
     for server in [a, b] {
         assert!(is_in(server, VICTIM, UUID_IDM_PEOPLE_ADMINS).await);
-        assert_eq!(members(server, STAFF).await, BTreeSet::new());
-        assert!(!is_in(server, MALLORY, UUID_IDM_PEOPLE_ADMINS).await);
+        assert_eq!(members(server, STAFF).await, BTreeSet::from([MALLORY]));
         assert!(!is_in(server, GARY, UUID_IDM_PEOPLE_ADMINS).await);
     }
-}
-
-/// Without anyone else that could sign in, the member stays.
-#[qs_pair_test]
-async fn test_repl_gate_keeps_last_administrator(a: &QueryServer, b: &QueryServer) {
-    let ct = setup_without_credentials(&[a, b]).await;
-    set_password(a, ct, MALLORY).await;
-    let request = approved(a, ct, TEAM).await;
-    converge(&[a, b], ct).await;
-    execute(a, ct + SEC(1), request).await.expect("execute");
-    modify(b, ct + SEC(2), LEAD, TEAM, add(MALLORY))
-        .await
-        .expect("add");
-    converge(&[a, b], ct + SEC(3)).await;
-    for server in [a, b] {
-        assert!(members(server, TEAM).await.contains(&MALLORY));
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![(STAFF, MALLORY)]);
     }
 }
 
-/// A built-in group is never emptied. It is with another member.
+/// Enabling a policy that is on already doesn't count as a break in the gate.
 #[qs_pair_test]
-async fn test_repl_gate_keeps_last_of_builtin(a: &QueryServer, b: &QueryServer) {
+async fn test_repl_gate_enabled_again(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
     let ct = setup(&[a, b]).await;
-    assert_eq!(
-        members(a, UUID_IDM_PEOPLE_SELF_MAIL_WRITE).await,
-        BTreeSet::new()
-    );
-    let request = approved(a, ct, UUID_IDM_PEOPLE_SELF_MAIL_WRITE).await;
+    let request = approved(a, ct, TEAM).await;
     converge(&[a, b], ct).await;
-    execute(a, ct + SEC(1), request).await.expect("execute");
-    modify(
-        b,
-        ct + SEC(2),
-        ALICE,
-        UUID_IDM_PEOPLE_SELF_MAIL_WRITE,
-        add(MALLORY),
-    )
-    .await
-    .expect("add");
-    converge(&[a, b], ct + SEC(3)).await;
-    for server in [a, b] {
-        assert_eq!(
-            members(server, UUID_IDM_PEOPLE_SELF_MAIL_WRITE).await,
-            BTreeSet::from([MALLORY])
-        );
+    let mut txn = a.write(ct + SEC(1)).await.unwrap();
+    let carol = ident(&mut txn, CAROL);
+    txn.approval_policy_enable(&carol, "gate", true)
+        .expect("enable");
+    txn.commit().expect("commit");
+    execute(a, ct + SEC(2), request).await.expect("execute");
+    modify(b, ct + SEC(3), LEAD, TEAM, add(MALLORY))
+        .await
+        .expect("add");
+    converge(&[a, b], ct + SEC(4)).await;
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![(TEAM, MALLORY)]);
+    }
+}
+
+/// An approval for one high privilege group is none for another.
+#[qs_pair_test]
+async fn test_repl_gate_other_target(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
+    let ct = setup(&[a, b]).await;
+    modify(a, ct, LEAD, TEAM, add(MALLORY)).await.expect("add");
+    let first = approved(a, ct + SEC(1), TEAM).await;
+    execute(a, ct + SEC(2), first).await.expect("execute");
+    modify(a, ct + SEC(3), ALICE, UUID_IDM_PEOPLE_ADMINS, remove(TEAM))
+        .await
+        .expect("remove");
+    modify(a, ct + SEC(4), LEAD, TEAM, remove(MALLORY))
+        .await
+        .expect("remove");
+    let other = approved_for(a, ct + SEC(5), ALICE, UUID_IDM_GROUP_ADMINS, TEAM).await;
+    converge(&[a, b], ct + SEC(6)).await;
+    execute(a, ct + SEC(7), other).await.expect("execute");
+    modify(b, ct + SEC(8), LEAD, TEAM, add(MALLORY))
+        .await
+        .expect("add");
+    converge(&[a, b], ct + SEC(9)).await;
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![(TEAM, MALLORY)]);
+    }
+}
+
+/// A server that hears of the gate and of older members at once reports none of them.
+#[qs_pair_test]
+async fn test_repl_gate_older_than_policy(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
+    let ct = duration_from_epoch_now();
+    let mut from = a.read().await.unwrap();
+    let mut to = b.write(ct).await.unwrap();
+    repl_initialise(&mut from, &mut to)
+        .and_then(|_| to.commit())
+        .expect("initialise");
+    drop(from);
+    // The people get their roles before the policy, and B hears of both in one pull.
+    setup_on(a, ct).await;
+    converge(&[a, b], ct + SEC(1)).await;
+    assert!(is_in(b, ALICE, UUID_IDM_ADMINS).await);
+    for audit in [&mut audit_a, &mut audit_b] {
+        assert_eq!(reports(audit), vec![]);
     }
 }
 
@@ -903,7 +869,7 @@ impl Order {
 }
 
 /// Three servers change the groups and pull from each other in a random order. They end up the
-/// same, with only who was approved, and stop correcting.
+/// same, and each has reported every member without an approval that is left.
 #[qs_pair_test]
 async fn test_repl_gate_three_servers(a: &QueryServer, b: &QueryServer) {
     let c = setup_test(TestConfiguration::default()).await;
@@ -913,7 +879,7 @@ async fn test_repl_gate_three_servers(a: &QueryServer, b: &QueryServer) {
         .map(|server| server.take_audit_receiver().expect("audit"))
         .collect();
     let mut ct = setup(&servers).await;
-    let mut corrected = 0;
+    let mut reported = 0;
 
     for seed in 1..=16u64 {
         // Back to the start, with new approvals.
@@ -986,37 +952,27 @@ async fn test_repl_gate_three_servers(a: &QueryServer, b: &QueryServer) {
         }
         ct += SEC(1);
         converge(&servers, ct).await;
-        for rx in &mut audit {
-            corrected += rejections(rx).len();
-        }
-        ct += SEC(1);
         let mut settled = Vec::new();
         for group in [TEAM, STAFF, UUID_IDM_PEOPLE_ADMINS] {
             settled.push(member_state(a, group).await);
         }
-        converge(&servers, ct).await;
         for (server, rx) in servers.iter().zip(&mut audit) {
             for (group, state) in [TEAM, STAFF, UUID_IDM_PEOPLE_ADMINS].iter().zip(&settled) {
                 assert_eq!(&member_state(server, *group).await, state, "seed {seed}");
             }
-            assert_eq!(rejections(rx), vec![], "seed {seed}");
-            for (group, approved) in [(TEAM, vec![INNER]), (STAFF, vec![])] {
-                if members(server, UUID_IDM_PEOPLE_ADMINS)
-                    .await
-                    .contains(&group)
-                {
+            let reports = reports(rx);
+            for group in [TEAM, STAFF] {
+                if !settled[2].0.contains(&group) {
+                    continue;
+                }
+                for member in members(server, group).await {
                     assert_eq!(
-                        members(server, group).await,
-                        approved.into_iter().collect(),
+                        reports.contains(&(group, member)),
+                        member != INNER,
                         "seed {seed}"
                     );
+                    reported += usize::from(member != INNER);
                 }
-            }
-            for who in [MALLORY, VICTIM] {
-                assert!(
-                    !is_in(server, who, UUID_IDM_PEOPLE_ADMINS).await,
-                    "seed {seed}"
-                );
             }
         }
         // The next round starts from the approved members.
@@ -1031,5 +987,5 @@ async fn test_repl_gate_three_servers(a: &QueryServer, b: &QueryServer) {
         converge(&servers, ct).await;
     }
     // The orders did reach the case under test.
-    assert!(corrected >= 5, "{corrected}");
+    assert!(reported >= 5, "{reported}");
 }

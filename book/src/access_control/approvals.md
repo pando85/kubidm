@@ -270,7 +270,7 @@ Not gated:
 - removing members;
 - writes made internally by the server (migrations, referential integrity, `memberof`);
 - changes arriving by replication; the gate applies on the server where the change is made. See
-  [more than one server](#more-than-one-server) for changes that two servers make before they hear of each other;
+  [more than one server](#more-than-one-server);
 - members that a dynamic group gains because entries come to match its filter. A dynamic group that is already nested in
   a high privilege group (from before the gate was enabled) is therefore outside the gate: remove such nesting before
   relying on it. Creating or enabling a policy that covers `group_membership_high_privilege` logs a warning on the
@@ -358,15 +358,26 @@ server, and `kubidm system approval policy create` and `enable` print it.
 
 #### More than one server
 
-An approval to add a group is for the members that the group had when the request was created. While servers can't reach
-each other, someone can add a member to that group on one server, where it is still an ordinary group, and the request
-can be executed on another one. When the two changes meet, the server that receives the second one keeps the approved
-group and takes the member without an approval out of it again. All servers end up with the same members, in whatever
-order the changes arrive, and no approval is lost.
+Each server applies the gate to what it knows. Changes that servers make before they have heard of each other can
+together leave a member in a high privilege group that nobody approved. **The servers report this, and don't remove the
+member**, because they can't tell for certain whether it was meant to be there.
 
-The server logs an error that begins with `took a member out of a high privilege group`, with the group, the member and
-the request, and writes the [audit event](../audit_events.md) `approval.action` with the action `member_rejected`. To
-add the member after all, someone who may manage the group files a request for it, and executes it once it is approved:
+Send the [audit events](../audit_events.md) of every server to a place where someone sees them, and look for
+`approval.action` with the action `member_unapproved`. The log has the same as an error that begins with
+`this server knows of no approval for a member of a high privilege group`. Both have the group, the member, the server
+that last changed the members of the group (which is not always the one where this member was added), the request that
+put the group in a high privilege group, if any, and what to do. Every server reports a member when it first has both
+changes. A member of a group that a request put in a high privilege group is reported again at each start and each
+refresh, until it is removed or approved.
+
+For each report, check whether the member should be in the group. If not, remove it:
+
+```bash
+kubidm group remove-members <group> <member>
+```
+
+If it should, someone who may manage the group files a request for it, and executes it once it is approved. The member
+stays in the group meanwhile:
 
 ```bash
 kubidm system approval request create --policy high_priv_members \
@@ -374,27 +385,22 @@ kubidm system approval request create --policy high_priv_members \
   --details '{"member": "<member uuid>"}'
 ```
 
-A server only does this if neither change was made with knowledge of the other. It never takes out:
+A report can be about a member that is meant to be there:
 
-- members that were already there together with the approved group, such as from before an upgrade to a version that
-  does this. Each start and each refresh logs them, with
-  `a member of a high privilege group has no approval, and is kept`: check whether they should be there;
-- members added while the policy was disabled, by an approval admin or with the [break-glass](#break-glass), also after
-  it is enabled again;
-- members that a [migration file](../entry_management.md) may have added: one was applied after the request was created,
-  on the server that changed the members of the group last. The log says so;
-- built-in entries, and the last member of a built-in group;
-- anyone, if no other account in a high privilege group could sign in. The log has an error instead.
+- a [migration file](../entry_management.md) added it, which needs no approval;
+- it was in the group before the upgrade to a version that reports;
+- an older member came back because two servers changed the members of the same group at once: the newest list of
+  members wins as a whole;
+- this server does not have the approval yet, because the request ran out or was cancelled here before it heard that it
+  was executed elsewhere. This is not repeated once the servers are in sync.
 
-Before the upgrade to the first version that does this, check that all servers are in sync. A server that is behind can
-take a member that was added before the upgrade for a new one.
+And some members without an approval are not reported:
 
-The log also has an error in these cases, which can be legitimate, and nobody is taken out:
-
-- another server added a member to a high privilege group without a request. It may not have known yet that the gate was
-  on, or an older member may have come back because two servers changed the members of the same group at once: the
-  newest list of members wins as a whole;
-- more than one server recorded that a request was executed.
+- those added to a group whose request was filed before the policy was last enabled. While a policy is disabled, by an
+  approval admin or with the [break-glass](#break-glass), members need no approval, and nothing tells later who was
+  added then. Enabling a policy that is enabled already changes nothing;
+- those that were in a high privilege group before the gate was on;
+- built-in entries.
 
 A request that was executed stays `consumed`, even if a server that had not heard of it ended it later in another way.
 

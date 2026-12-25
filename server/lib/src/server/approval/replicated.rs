@@ -1,58 +1,43 @@
 //! Kubidm: the approval gate on changes that meet by replication.
 //!
-//! An approved request puts a group in a high privilege group while the group holds exactly
-//! the members that were approved. On another server, which has not heard of that yet, the
-//! group is an ordinary one, and members can be added to it. The approval is not for those
-//! members. So the server where the two changes meet takes them out again, in the same
-//! transaction, as if the nesting had come first and the gate had refused them.
+//! The gate applies on the server where a change is made, to what this server knows. After
+//! replication, a high privilege group can have a member that no approval is for.
 //!
-//! # Who is not approved
+//! # What a server does
 //!
-//! See [`unapproved_members`]. It only depends on replicated content: the requests that were
-//! executed (they are never deleted), their policies and the groups.
+//! It reports such a member in the log and in the audit log, and changes nothing. An
+//! administrator decides. Each server reports a member when it first has both changes, and
+//! again at every start and refresh while the member is there without an approval.
 //!
-//! For this, a request that was executed stays executed: a server that had not heard of it can end
-//! it later in another way, and the newest state would win.
+//! It does not take the member out, because it can't tell that the two changes were made without
+//! knowledge of each other. The change ranges that a supplier sends don't say so: they leave out
+//! what both sides have, and what is missing in them can be known or unknown to the supplier.
 //!
-//! # Where the changes meet
+//! For the same reason a report is not a proof. A migration file or the recovery command may
+//! have added the member, an older list of members may have come back, or this server may not
+//! have the approval yet.
 //!
-//! Members are also added in ways that rightly skip the gate, by the server itself, and are
-//! then replicated. So a member is only taken out by a server that had one of the two changes,
-//! received the other one now, and whose supplier did not know the first. Then neither was made
-//! with knowledge of the other. Whichever way the changes travel, the first server that has
-//! both of them is such a server, because its supplier had only one. In every other case, as in
-//! a refresh, a server only reports.
+//! # A request that was executed stays executed
 //!
-//! The nesting is as new as the newer one of its request and the member list that has it: a list
-//! wins as a whole, so a nesting that was ended can come back.
-//!
-//! That the supplier knows a change follows from the change ranges that it sends. A change that
-//! is too old to be in them counts as known.
-//!
-//! # What is never taken out
-//!
-//! - what a migration file of the operator may have added, see [`migration_may_have_added`];
-//! - built-in entries, and the last member of a built-in group;
-//! - anyone, if nobody else that is high privilege could sign in.
+//! A server that had not heard of the execution can end the request later in another way, and the
+//! newest state would win. The membership exists, so that state would be wrong, and the
+//! report depends on it.
 
 use super::{
-    approval_group_membership_stored, approval_policy_covers, approval_policy_entry_enabled,
-    approval_request_operation_details, approval_request_operation_type, approval_request_state,
+    approval_enabled_policies, approval_group_membership_stored, approval_policy_covers,
+    approval_policy_entry_enabled, approval_request_operation_details,
+    approval_request_operation_type, approval_request_state,
 };
-use crate::idm::account::Account;
-use crate::plugins::approval_gate::{approval_gate_enabled, is_high_privilege_group};
+use crate::audit::MemberWithoutApproval;
+use crate::plugins::approval_gate::is_high_privilege_group;
 use crate::prelude::*;
 use crate::repl::cid::Cid;
 use kubidm_proto::v1::{ApprovalOperationType, ApprovalRequestState};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
 
-/// How to add the member properly, for the log and the audit event.
-const HOW_TO_ADD: &str = "To add the member, file an approval request for this group: kubidm system approval request create --operation group_membership_high_privilege";
-
-/// The newest change of each server that the supplier of a pull has.
-pub(crate) type SupplierRanges = BTreeMap<Uuid, Duration>;
+/// What to do about a reported member, for the log and the audit event.
+const REMEDY: &str = "Check whether the member should be in the group. If not, remove it. If it should, file an approval request for this group and member, and execute it: kubidm system approval request create --operation group_membership_high_privilege";
 
 /// An executed request to add `member` to the high privilege group `target`.
 struct ExecutedRequest {
@@ -65,12 +50,15 @@ struct ExecutedRequest {
 }
 
 impl ExecutedRequest {
-    /// Whether this request approved `member` as a direct member of `group`.
-    fn approves(&self, group: Uuid, member: Uuid) -> bool {
+    /// Whether this request approved `member` as a direct member of `group`, which is or is in the
+    /// high privilege group `target`.
+    fn approves(&self, target: Uuid, group: Uuid, member: Uuid) -> bool {
         (self.target == group && self.member == member)
-            || self.contents.as_ref().is_some_and(|contents| {
-                (self.member == group || contents.contains(&group)) && contents.contains(&member)
-            })
+            || (self.target == target
+                && self.contents.as_ref().is_some_and(|contents| {
+                    (self.member == group || contents.contains(&group))
+                        && contents.contains(&member)
+                }))
     }
 }
 
@@ -148,6 +136,12 @@ fn executed_requests(
         .collect())
 }
 
+/// The change that enabled `policy`, or disabled it.
+fn policy_enabled_at(policy: &EntrySealedCommitted) -> Option<Cid> {
+    changed_at(policy, &Attribute::ApprovalPolicyEnabled)
+        .or_else(|| changed_at(policy, &Attribute::Class))
+}
+
 /// Whether the policy of `request` has gated high privilege memberships ever since the request
 /// was filed. If it was disabled in between, members could be added without an approval, and
 /// nothing tells who was.
@@ -161,14 +155,12 @@ fn gated_since_filed(
     let Some(policy) = find_live(qs, policy)? else {
         return Ok(false);
     };
-    let enabled_at = changed_at(&policy, &Attribute::ApprovalPolicyEnabled)
-        .or_else(|| changed_at(&policy, &Attribute::Class));
     Ok(approval_policy_entry_enabled(&policy)
         && approval_policy_covers(
             &policy,
             &ApprovalOperationType::GroupMembershipHighPrivilege,
         )
-        && enabled_at
+        && policy_enabled_at(&policy)
             .zip(changed_at(request, &Attribute::Class))
             .is_some_and(|(enabled, filed)| enabled <= filed))
 }
@@ -178,10 +170,10 @@ fn gated_since_filed(
 /// are high privilege for another reason: nothing tells who was in them before the gate.
 fn unapproved_members(
     qs: &mut QueryServerWriteTransaction,
+    requests: &[ExecutedRequest],
 ) -> Result<Vec<UnapprovedMember>, OperationError> {
-    let requests = executed_requests(qs)?;
     let mut found = BTreeSet::new();
-    for request in &requests {
+    for request in requests {
         if request.contents.is_none() || !gated_since_filed(qs, &request.entry)? {
             continue;
         }
@@ -203,7 +195,10 @@ fn unapproved_members(
                 continue;
             };
             for member in members(&group) {
-                if requests.iter().any(|other| other.approves(uuid, member)) {
+                if requests
+                    .iter()
+                    .any(|other| other.approves(request.target, uuid, member))
+                {
                     todo.push(member);
                 } else if member != uuid && member >= DYNAMIC_RANGE_MINIMUM_UUID {
                     found.insert(UnapprovedMember {
@@ -220,82 +215,19 @@ fn unapproved_members(
     Ok(found.into_iter().collect())
 }
 
-/// Whether a migration file of the operator may have written the members of `group`: one was
-/// applied after `request` was filed, on the server that wrote them last. Migration files rightly
-/// skip the gate, and leave the time and server of their last run.
-fn migration_may_have_added(
-    qs: &mut QueryServerWriteTransaction,
-    group: &EntrySealedCommitted,
-    request: &EntrySealedCommitted,
-) -> Result<bool, OperationError> {
-    let Some((written, filed)) =
-        changed_at(group, &Attribute::Member).zip(changed_at(request, &Attribute::Class))
-    else {
-        return Ok(true);
-    };
-    Ok(qs
-        .internal_search(filter!(f_eq(
-            Attribute::Class,
-            EntryClass::AssertionNonce.into()
-        )))?
+/// The time since when the gate is on without a break, as far as the enabled policies tell.
+fn gate_on_since(qs: &mut QueryServerWriteTransaction) -> Result<Option<Cid>, OperationError> {
+    let policies =
+        approval_enabled_policies(qs, &ApprovalOperationType::GroupMembershipHighPrivilege)?;
+    Ok(policies
         .iter()
-        .filter_map(|run| changed_at(run, &Attribute::S256))
-        .any(|run| run.s_uuid == written.s_uuid && run.ts >= filed.ts && run.ts <= written.ts))
-}
-
-/// Whether someone who is high privilege could still sign in without the entries `removed`,
-/// and without the members of those that are groups.
-fn others_can_administrate(
-    qs: &mut QueryServerWriteTransaction,
-    removed: &BTreeSet<Uuid>,
-) -> Result<bool, OperationError> {
-    let ct = qs.get_curtime();
-    let accounts = qs.internal_search(filter!(f_and!([
-        f_eq(Attribute::Class, EntryClass::Account.into()),
-        f_eq(
-            Attribute::MemberOf,
-            PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE)
-        )
-    ])))?;
-    Ok(accounts.iter().any(|account| {
-        !removed.contains(&account.get_uuid())
-            && account
-                .get_ava_refer(Attribute::MemberOf)
-                .is_none_or(|groups| groups.is_disjoint(removed))
-            && [
-                Attribute::PrimaryCredential,
-                Attribute::PassKeys,
-                Attribute::AttestedPasskeys,
-            ]
-            .into_iter()
-            .any(|attr| account.attribute_pres(attr))
-            && Account::check_within_valid_time(
-                ct,
-                account
-                    .get_ava_single_datetime(Attribute::AccountValidFrom)
-                    .as_ref(),
-                account
-                    .get_ava_single_datetime(Attribute::AccountExpire)
-                    .as_ref(),
-            )
-    }))
-}
-
-/// Whether `change` is known to a supplier with `ranges`. One that is too old to be in the ranges
-/// counts as known.
-fn supplier_knows(ranges: &SupplierRanges, trim: &Cid, change: Option<Cid>) -> bool {
-    change.is_none_or(|change| {
-        change.ts <= trim.ts
-            || ranges
-                .get(&change.s_uuid)
-                .is_some_and(|newest| *newest >= change.ts)
-    })
+        .filter_map(|policy| policy_enabled_at(policy))
+        .min())
 }
 
 impl QueryServerWriteTransaction<'_> {
-    /// Kubidm: after a pull and the update of `memberof`, take out the members that became high
-    /// privilege without an approval because two changes met here, and report the others. See
-    /// the module documentation.
+    /// Kubidm: after a pull and the update of `memberof`, report the members of high privilege
+    /// groups that are new here and have no approval. See the module documentation.
     #[instrument(level = "debug", skip_all)]
     pub(crate) fn approval_gate_replicated(
         &mut self,
@@ -303,14 +235,12 @@ impl QueryServerWriteTransaction<'_> {
         cand: &[EntrySealedCommitted],
     ) -> Result<(), OperationError> {
         self.approval_gate_keep_executed(pre_cand, cand)?;
-        // How the entries that this pull changed were before.
+        // How the groups and requests that matter were before this pull.
         let before: BTreeMap<Uuid, &Arc<EntrySealedCommitted>> = pre_cand
             .iter()
             .zip(cand)
             .filter(|(pre, post)| {
-                ((is_executed(pre) || is_executed(post))
-                    && changed_at(pre, &Attribute::ApprovalState)
-                        != changed_at(post, &Attribute::ApprovalState))
+                (is_executed(post) && !is_executed(pre))
                     || (is_class(post, EntryClass::Group) && members(pre) != members(post))
             })
             .map(|(pre, post)| (post.get_uuid(), pre))
@@ -318,14 +248,11 @@ impl QueryServerWriteTransaction<'_> {
         if before.is_empty() {
             return Ok(());
         }
-        let ranges = self.replication_supplier.clone();
-        let trim = *self.trim_cid();
 
-        let unapproved = unapproved_members(self)?;
-        let mut remove: BTreeMap<Uuid, BTreeMap<Uuid, Uuid>> = BTreeMap::new();
-        let mut kept: BTreeMap<(Uuid, Uuid), (Uuid, &str)> = BTreeMap::new();
-        let mut migrated: BTreeSet<(Uuid, Uuid)> = BTreeSet::new();
-        for found in &unapproved {
+        let requests = executed_requests(self)?;
+        // The group and member, with the request that put the group in a high privilege group.
+        let mut report: BTreeMap<(Uuid, Uuid), Option<Uuid>> = BTreeMap::new();
+        for found in unapproved_members(self, &requests)? {
             let (Some(group), Some(request), Some(target)) = (
                 find_live(self, found.group)?,
                 find_live(self, found.request)?,
@@ -336,64 +263,49 @@ impl QueryServerWriteTransaction<'_> {
             let group_before = before.get(&found.group).copied().unwrap_or(&group);
             let request_before = before.get(&found.request).copied().unwrap_or(&request);
             let target_before = before.get(&found.target).copied().unwrap_or(&target);
-            let had_member = members(group_before).contains(&found.member);
-            // The nesting can also have ended, and be back with a newer list of members.
-            let had_nesting =
-                is_executed(request_before) && members(target_before).contains(&found.nested);
-            let knows = |change: Option<Cid>| supplier_knows(&ranges, &trim, change);
-            let known = match (had_member, had_nesting) {
-                // They met before.
-                (true, true) => continue,
-                (true, false) => knows(changed_at(group_before, &Attribute::Member)),
-                (false, true) => {
-                    knows(changed_at(request_before, &Attribute::ApprovalState))
-                        && knows(changed_at(target_before, &Attribute::Member))
-                }
-                (false, false) => true,
-            };
-            let edge = (found.group, found.member);
-            if known {
-                kept.entry(edge).or_insert((
-                    found.request,
-                    "the server that sent the changes had both of them, or they are too old to tell",
-                ));
-            } else if migration_may_have_added(self, &group, &request)? {
-                migrated.insert(edge);
-                kept.insert(edge, (found.request, "a migration file may have added it"));
-            } else {
-                remove
-                    .entry(found.group)
-                    .or_default()
-                    .insert(found.member, found.request);
+            // Not if they met here before.
+            if !(members(group_before).contains(&found.member)
+                && is_executed(request_before)
+                && members(target_before).contains(&found.nested))
+            {
+                report.insert((found.group, found.member), Some(found.request));
             }
         }
-        // A group can be under more than one request, as when it was approved again. The older
-        // ones, that every server knows, don't make up for the one that met the member now.
-        for (group, member) in &migrated {
-            if let Some(removed) = remove.get_mut(group) {
-                removed.remove(member);
-            }
-        }
-        remove.retain(|_, removed| !removed.is_empty());
-        kept.retain(|(group, member), _| {
-            !remove
-                .get(group)
-                .is_some_and(|removed| removed.contains_key(member))
-        });
 
-        for ((group, member), (request, reason)) in &kept {
-            security_error!(
-                %group, %member, %request, reason,
-                "a member of a high privilege group has no approval, and is kept. Check whether it should be there. {HOW_TO_ADD}"
-            );
+        // Members added to groups that were high privilege here already. This includes those that
+        // no request put there.
+        if let Some(since) = gate_on_since(self)? {
+            for (uuid, pre) in &before {
+                let Some(group) = find_live(self, *uuid)?.filter(|group| {
+                    is_class(group, EntryClass::Group)
+                        && is_high_privilege_group(group.as_ref())
+                        && is_high_privilege_group(pre.as_ref())
+                        // An older change needed no approval.
+                        && changed_at(group, &Attribute::Member)
+                            .is_some_and(|changed| changed > since)
+                }) else {
+                    continue;
+                };
+                for member in members(&group).difference(&members(pre)) {
+                    if *member >= DYNAMIC_RANGE_MINIMUM_UUID
+                        && !requests
+                            .iter()
+                            .any(|request| request.approves(request.target, *uuid, *member))
+                    {
+                        report.entry((*uuid, *member)).or_insert(None);
+                    }
+                }
+            }
         }
-        self.approval_gate_warn_replicated(&before, &unapproved)?;
-        self.approval_gate_take_out(remove)
+
+        for ((group, member), request) in report {
+            self.approval_gate_report(group, member, request)?;
+        }
+        Ok(())
     }
 
-    /// A request that was executed stays executed. A server that had not heard of it can end it
-    /// later in another way, such as when its time is up or its policy is disabled, and the newest
-    /// state wins. Every server that knows better writes it again.
+    /// A request that was executed stays executed, see the module documentation. Every server
+    /// that knows better writes it again.
     fn approval_gate_keep_executed(
         &mut self,
         pre_cand: &[Arc<EntrySealedCommitted>],
@@ -415,123 +327,48 @@ impl QueryServerWriteTransaction<'_> {
         Ok(())
     }
 
-    /// Take the members out of their groups: for each group, the members with the request that
-    /// put the group in a high privilege group.
-    fn approval_gate_take_out(
+    /// Report `member` of `group`, which `request` put in a high privilege group, if it was one.
+    fn approval_gate_report(
         &mut self,
-        mut remove: BTreeMap<Uuid, BTreeMap<Uuid, Uuid>>,
+        group: Uuid,
+        member: Uuid,
+        request: Option<Uuid>,
     ) -> Result<(), OperationError> {
-        // Never empty a built-in group.
-        let mut emptied = Vec::new();
-        for (group, removed) in &remove {
-            if *group < DYNAMIC_RANGE_MINIMUM_UUID
-                && find_live(self, *group)?
-                    .is_none_or(|entry| members(&entry).iter().all(|m| removed.contains_key(m)))
-            {
-                emptied.push(*group);
-            }
-        }
-        for group in emptied {
-            security_error!(
-                %group, members = ?remove.remove(&group),
-                "members of a built-in high privilege group have no approval, and are kept because the group would be empty without them. Check whether they should be there. {HOW_TO_ADD}"
-            );
-        }
-        if remove.is_empty() {
+        let Some(group_entry) = find_live(self, group)? else {
             return Ok(());
-        }
-
-        let removed: BTreeSet<Uuid> = remove.values().flat_map(BTreeMap::keys).copied().collect();
-        if !others_can_administrate(self, &removed)? {
-            security_error!(
-                members = ?remove,
-                "members of high privilege groups have no approval, and are kept because no other high privilege account could sign in. Check whether they should be there. {HOW_TO_ADD}"
-            );
-            return Ok(());
-        }
-
-        for (group, removed) in &remove {
-            self.internal_modify_uuid(
-                *group,
-                &ModifyList::new_list(
-                    removed
-                        .keys()
-                        .map(|member| {
-                            Modify::Removed(Attribute::Member, PartialValue::Refer(*member))
-                        })
-                        .collect(),
-                ),
-            )?;
-            for (member, request) in removed {
-                security_error!(
-                    %group, %member, %request,
-                    "took a member out of a high privilege group: it was added on one server while an approved request made the group high privilege on another, and has no approval. {HOW_TO_ADD}"
-                );
-                self.audit_approval_member_rejected(*request, *group, *member, HOW_TO_ADD);
-            }
-        }
-        Ok(())
-    }
-
-    /// Warn of what looks like a way around the gate, where the content doesn't tell it from a
-    /// permitted change.
-    fn approval_gate_warn_replicated(
-        &mut self,
-        before: &BTreeMap<Uuid, &Arc<EntrySealedCommitted>>,
-        unapproved: &[UnapprovedMember],
-    ) -> Result<(), OperationError> {
-        if !approval_gate_enabled(self)? {
-            return Ok(());
-        }
-        let requests = executed_requests(self)?;
-        for (uuid, pre) in before {
-            if is_executed(pre) {
-                // Or restored on more than one, see approval_gate_keep_executed.
-                security_error!(
-                    request = %uuid,
-                    "more than one server recorded that an approval request was executed. Check that its member should be in the group"
-                );
-                continue;
-            }
-            let Some(group) = find_live(self, *uuid)?.filter(|group| {
-                is_class(group, EntryClass::Group)
-                    && is_high_privilege_group(group.as_ref())
-                    && is_high_privilege_group(pre.as_ref())
-            }) else {
-                continue;
-            };
-            for member in members(&group).difference(&members(pre)) {
-                if !requests
-                    .iter()
-                    .any(|request| request.approves(*uuid, *member))
-                    && !unapproved
-                        .iter()
-                        .any(|found| found.group == *uuid && found.member == *member)
-                {
-                    security_error!(
-                        group = %uuid, %member,
-                        "another server added a member to a high privilege group without an approval request. It may have come back because two servers changed the group at once, or have been added while the approval policy was off there. Check whether it should be there"
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Kubidm: report the members of high privilege groups without an approval that are already
-    /// here, such as from before servers took them out. They are kept. For a start or a refresh.
-    pub(crate) fn approval_gate_report_unapproved(&mut self) -> Result<(), OperationError> {
-        for UnapprovedMember {
-            group,
-            member,
+        };
+        let group_name = group_entry.get_display_id();
+        let member_name = find_live(self, member)?
+            .map(|entry| entry.get_display_id())
+            .unwrap_or_else(|| member.to_string());
+        // Who wrote the list last, which need not be who added the member.
+        let changed_on = changed_at(&group_entry, &Attribute::Member).map(|cid| cid.s_uuid);
+        security_error!(
+            %group, group_name, %member, member_name, ?request, members_changed_on = ?changed_on,
+            "this server knows of no approval for a member of a high privilege group. It may have been added on another server that did not have all changes yet, by a migration file, or while the approval policy was off, or be an older member that came back. {REMEDY}"
+        );
+        self.audit_approval_member_unapproved(MemberWithoutApproval {
             request,
-            ..
-        } in unapproved_members(self)?
-        {
-            security_error!(
-                %group, %member, %request,
-                "a member of a high privilege group has no approval, and is kept. Check whether it should be there. {HOW_TO_ADD}"
-            );
+            group,
+            group_name,
+            member,
+            member_name,
+            changed_on,
+            remedy: REMEDY,
+        });
+        Ok(())
+    }
+
+    /// Kubidm: report the members without an approval that are already here. For a start or a
+    /// refresh.
+    pub(crate) fn approval_gate_report_unapproved(&mut self) -> Result<(), OperationError> {
+        let requests = executed_requests(self)?;
+        let report: BTreeMap<(Uuid, Uuid), Uuid> = unapproved_members(self, &requests)?
+            .into_iter()
+            .map(|found| ((found.group, found.member), found.request))
+            .collect();
+        for ((group, member), request) in report {
+            self.approval_gate_report(group, member, Some(request))?;
         }
         Ok(())
     }

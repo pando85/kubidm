@@ -228,7 +228,7 @@ pub enum ApprovalAuditAction {
     PolicyDeleted,
     PolicyEnabled,
     PolicyDisabled,
-    MemberRejected,
+    MemberUnapproved,
 }
 
 impl ApprovalAuditAction {
@@ -246,7 +246,7 @@ impl ApprovalAuditAction {
             Self::PolicyDeleted => "policy_deleted",
             Self::PolicyEnabled => "policy_enabled",
             Self::PolicyDisabled => "policy_disabled",
-            Self::MemberRejected => "member_rejected",
+            Self::MemberUnapproved => "member_unapproved",
         }
     }
 }

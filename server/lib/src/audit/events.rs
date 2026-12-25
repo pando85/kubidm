@@ -19,6 +19,20 @@ fn rfc3339(time: OffsetDateTime) -> Option<String> {
     time.format(&Rfc3339).ok()
 }
 
+/// Kubidm: a member of a high privilege group that this server knows no approval for.
+pub(crate) struct MemberWithoutApproval {
+    /// The executed request that put `group` in a high privilege group, if one did.
+    pub(crate) request: Option<Uuid>,
+    pub(crate) group: Uuid,
+    pub(crate) group_name: String,
+    pub(crate) member: Uuid,
+    pub(crate) member_name: String,
+    /// The server that last changed the members of `group`.
+    pub(crate) changed_on: Option<Uuid>,
+    /// What to do about it.
+    pub(crate) remedy: &'static str,
+}
+
 fn entry_target(uuid: Uuid) -> AuditTarget {
     AuditTarget {
         kind: TargetKind::Entry,
@@ -64,27 +78,28 @@ impl QueryServerWriteTransaction<'_> {
         self.audit_on_commit(event);
     }
 
-    /// Kubidm: report that the server took `member` out of the high privilege group `group`,
-    /// where the approval request `request` had put this group, because the member has no
-    /// approval. `remedy` says how to add it.
-    pub(crate) fn audit_approval_member_rejected(
-        &mut self,
-        request: Uuid,
-        group: Uuid,
-        member: Uuid,
-        remedy: &str,
-    ) {
+    /// Kubidm: report that this server knows of no approval for a member of a high privilege group.
+    pub(crate) fn audit_approval_member_unapproved(&mut self, found: MemberWithoutApproval) {
         let actor = self.audit_actor_of(None);
+        let mut extra = BTreeMap::from([
+            ("group".to_string(), found.group.to_string()),
+            ("group_name".to_string(), found.group_name),
+            ("member".to_string(), found.member.to_string()),
+            ("member_name".to_string(), found.member_name),
+            ("remedy".to_string(), found.remedy.to_string()),
+        ]);
+        if let Some(server) = found.changed_on {
+            extra.insert("members_changed_on".to_string(), server.to_string());
+        }
+        if let Some(request) = found.request {
+            extra.insert("request".to_string(), request.to_string());
+        }
         let event = self
             .audit_event(AuditEventType::ApprovalAction, actor)
-            .with_target(entry_target(request))
+            .with_target(entry_target(found.group))
             .with_details(AuditDetails {
-                action: Some(ApprovalAuditAction::MemberRejected.as_str().to_string()),
-                extra: BTreeMap::from([
-                    ("group".to_string(), group.to_string()),
-                    ("member".to_string(), member.to_string()),
-                    ("remedy".to_string(), remedy.to_string()),
-                ]),
+                action: Some(ApprovalAuditAction::MemberUnapproved.as_str().to_string()),
+                extra,
                 ..Default::default()
             });
         self.audit_on_commit(event);

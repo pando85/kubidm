@@ -194,11 +194,12 @@ written, not from the computed `memberof`.
 
 `approval.action` actions: `policy_created`, `policy_deleted`, `policy_enabled`, `policy_disabled`, `request_created`,
 `decision_submitted` (with `details.extra.state`), `request_consumed`, `request_cancelled`, `request_expired`,
-`request_escalated`, `request_state_changed` and `member_rejected` (the server took `details.extra.member` out of
-`details.extra.group`, see [Approvals](../../access_control/approvals.md#more-than-one-server); `details.extra.remedy`
-says how to add it). `admin.maintenance` actions: `renew_replication_certificate`, `refresh_replication_consumer`,
-`domain_raise`, `domain_remigrate`, `maintenance_drain`, `maintenance_run`, `maintenance_resume`,
-`replication_sync_until`, `reload` and `approval_policy_disable`.
+`request_escalated`, `request_state_changed` and `member_unapproved` (the server knows of no approval for
+`details.extra.member` in `details.extra.group`, the target, see
+[Approvals](../../access_control/approvals.md#more-than-one-server); `member_name`, `group_name`, `members_changed_on`
+(a server uuid), `request` and `remedy` say more). `admin.maintenance` actions: `renew_replication_certificate`,
+`refresh_replication_consumer`, `domain_raise`, `domain_remigrate`, `maintenance_drain`, `maintenance_run`,
+`maintenance_resume`, `replication_sync_until`, `reload` and `approval_policy_disable`.
 
 `access_review.action` actions: `created` and `deleted` (the target is the review), and `run_started`, `decided` (with
 `details.extra.keep` and `remove`, the member uuids), `applied` (with `details.extra.members`, the uuids removed),
