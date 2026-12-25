@@ -1,12 +1,16 @@
 //! Kubidm: the pages for people and groups: who sees and changes what, and what a refusal says.
 
-use kubidm_client::{http::header, KubidmClient, StatusCode};
-use kubidm_proto::v1::{ApprovalOperationType, ApprovalPattern, ApprovalPolicyCreateRequest};
+use kubidm_client::{http::header, ClientError, KubidmClient, StatusCode};
+use kubidm_proto::v1::{
+    ApprovalOperationType, ApprovalPattern, ApprovalPolicyCreateRequest,
+    ApprovalRequestCreateRequest,
+};
 use kubidmd_core::config::ServerRole;
 use kubidmd_testkit::{
     ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
     NOT_ADMIN_TEST_PASSWORD,
 };
+use std::collections::BTreeMap;
 use time::{Duration, OffsetDateTime};
 
 const PLAIN: &str = "dir_plain";
@@ -21,15 +25,15 @@ const ENDLESS_GROUP: &str = "dir_endless_group";
 
 const EVIL: &str = r#""><script>alert(1)</script>"#;
 
-struct Answer {
-    status: StatusCode,
-    retarget: String,
-    redirect: String,
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) retarget: String,
+    pub(crate) redirect: String,
     caching: String,
-    html: String,
+    pub(crate) html: String,
 }
 
-struct Visitor {
+pub(crate) struct Visitor {
     session: KubidmClient,
     browser: reqwest::Client,
 }
@@ -59,32 +63,32 @@ impl Visitor {
         }
     }
 
-    async fn open(&self, path: &str) -> Answer {
+    pub(crate) async fn open(&self, path: &str) -> Answer {
         let url = self.session.make_url(path);
         let request = self.browser.get(url).header(header::ACCEPT, "text/html");
         self.send(request).await
     }
 
-    async fn page(&self, path: &str) -> String {
+    pub(crate) async fn page(&self, path: &str) -> String {
         let answer = self.open(path).await;
         assert_eq!(answer.status, StatusCode::OK, "{path}");
         answer.html
     }
 
     /// The way another site can send a form: without the header that only our own scripts can set.
-    async fn forge(&self, path: &str, form: &[(&str, &str)]) -> Answer {
+    pub(crate) async fn forge(&self, path: &str, form: &[(&str, &str)]) -> Answer {
         let url = self.session.make_url(&format!("/ui/api/admin{path}"));
         self.send(self.browser.post(url).form(form)).await
     }
 
-    async fn post(&self, path: &str, form: &[(&str, &str)]) -> Answer {
+    pub(crate) async fn post(&self, path: &str, form: &[(&str, &str)]) -> Answer {
         let url = self.session.make_url(&format!("/ui/api/admin{path}"));
         let request = self.browser.post(url).header("HX-Request", "true");
         self.send(request.form(form)).await
     }
 
     /// Confirm that it is them. Until then, a session can only read.
-    async fn unlock(&self) {
+    pub(crate) async fn unlock(&self) {
         self.session
             .reauth_simple_password(NOT_ADMIN_TEST_PASSWORD)
             .await
@@ -107,7 +111,7 @@ async fn login(rsclient: &KubidmClient, id: &str, password: &str) -> Visitor {
 }
 
 /// Create a person who is in these groups, and sign in as them.
-async fn visitor(rsclient: &KubidmClient, id: &str, groups: &[&str]) -> Visitor {
+pub(crate) async fn visitor(rsclient: &KubidmClient, id: &str, groups: &[&str]) -> Visitor {
     rsclient
         .idm_person_account_create(id, id)
         .await
@@ -125,7 +129,7 @@ async fn visitor(rsclient: &KubidmClient, id: &str, groups: &[&str]) -> Visitor 
     login(rsclient, id, NOT_ADMIN_TEST_PASSWORD).await
 }
 
-async fn person_uuid(rsclient: &KubidmClient, id: &str) -> String {
+pub(crate) async fn person_uuid(rsclient: &KubidmClient, id: &str) -> String {
     rsclient
         .idm_person_account_get(id)
         .await
@@ -135,7 +139,7 @@ async fn person_uuid(rsclient: &KubidmClient, id: &str) -> String {
         .clone()
 }
 
-async fn group_uuid(rsclient: &KubidmClient, id: &str) -> String {
+pub(crate) async fn group_uuid(rsclient: &KubidmClient, id: &str) -> String {
     rsclient
         .idm_group_get(id)
         .await
@@ -145,7 +149,7 @@ async fn group_uuid(rsclient: &KubidmClient, id: &str) -> String {
         .clone()
 }
 
-async fn login_idm_admin(rsclient: &KubidmClient) {
+pub(crate) async fn login_idm_admin(rsclient: &KubidmClient) {
     rsclient
         .auth_simple_password(IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD)
         .await
@@ -690,6 +694,58 @@ async fn test_web_directory_high_privilege(rsclient: &KubidmClient) {
         .contains("This group needs an approved request."));
     assert!(answer.html.contains("kubidm jit request"));
     assert!(!is_member(rsclient, HP_GROUP, PLAIN).await);
+
+    // While a request to add a group is open, nobody joins it.
+    let team = "dir_held_team";
+    rsclient
+        .idm_group_create(team, Some(MANAGER))
+        .await
+        .expect("Failed to create the group");
+    let team_uuid = group_uuid(rsclient, team).await;
+    let request = rsclient
+        .approval_request_create(&ApprovalRequestCreateRequest {
+            policy_name: "dir_policy".to_string(),
+            operation_type: ApprovalOperationType::GroupMembershipHighPrivilege,
+            target: "idm_people_admins".to_string(),
+            operation_details: BTreeMap::from([("member".to_string(), team_uuid.clone())]),
+        })
+        .await
+        .expect("Failed to create the request")
+        .to_string();
+    let answer = manager
+        .post(
+            &format!("/group/{team_uuid}/add_member"),
+            &[("member", PLAIN)],
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::CONFLICT);
+    for words in [
+        "Nobody can be added to this group for now.",
+        "kubidm system approval request cancel",
+        &request,
+    ] {
+        assert!(answer.html.contains(words), "{words}");
+    }
+    let err = rsclient
+        .idm_group_add_members(team, &[PLAIN])
+        .await
+        .expect_err("The members are held");
+    let ClientError::Http(StatusCode::CONFLICT, Some(err), _) = err else {
+        panic!("{err:?}");
+    };
+    assert!(err.message().is_some_and(|text| text.contains(&request)));
+    rsclient
+        .approval_request_cancel(&request)
+        .await
+        .expect("Failed to cancel");
+    let answer = manager
+        .post(
+            &format!("/group/{team_uuid}/add_member"),
+            &[("member", PLAIN)],
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert!(is_member(rsclient, team, PLAIN).await);
 }
 
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]

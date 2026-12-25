@@ -50,6 +50,7 @@ mod web_account;
 mod web_branding;
 mod web_consent;
 mod web_directory;
+mod web_directory_rules;
 mod web_failure;
 mod web_navigation;
 mod web_requests;

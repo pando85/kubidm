@@ -16,6 +16,9 @@
 	<div class="k-card k-pad k-narrow">
 		(% include "admin/group_new_form.html" %)
 	</div>
+	(% if may_create_rule %)
+	<p class="k-help">Should the members follow from what is known about people, such as their other groups? <a href="/ui/admin/group/new/rule">Add a group with a rule</a></p>
+	(% endif %)
 	(% endif %)
 </main>
 (% endblock %)

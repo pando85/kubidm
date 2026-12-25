@@ -28,8 +28,9 @@
 //!
 //! The rules on built-in groups and on self-dependence are about how groups relate, so they
 //! are checked on the change that relates them: a change is refused when it adds such a relation. A relation that is already
-//! stored (written by an earlier version, or received by replication) is only logged, so
-//! that it never blocks changes that have nothing to do with it.
+//! stored (written by an earlier version, or received by replication) never blocks changes that
+//! have nothing to do with it. Such a group has no members until the relation ends, see
+//! `plugins::dyngroup_blocked`.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -74,7 +75,10 @@ const RULE_ATTRIBUTES: &[Attribute] = &[
 
 pub struct DynGroupAdmin {}
 
-fn entry_is_admin_dyngroup<VALID, STATE>(entry: &Entry<VALID, STATE>, uuid: Option<Uuid>) -> bool {
+pub(super) fn entry_is_admin_dyngroup<VALID, STATE>(
+    entry: &Entry<VALID, STATE>,
+    uuid: Option<Uuid>,
+) -> bool {
     entry
         .get_ava_as_iutf8(Attribute::Class)
         .is_some_and(|classes| is_admin_dyngroup(classes, uuid))
@@ -284,7 +288,8 @@ fn count_admin_dyngroups(qs: &mut QueryServerWriteTransaction) -> Result<usize, 
 }
 
 /// An administrator-managed dynamic group, as far as its relations to other groups matter.
-pub(super) struct AdminDynGroup {
+#[derive(Clone)]
+pub(crate) struct AdminDynGroup {
     pub(super) uuid: Uuid,
     pub(super) display_id: String,
     /// The groups it is in, directly or through nesting.
@@ -313,8 +318,8 @@ impl AdminDynGroup {
 }
 
 /// Collect the groups that a rule refers to by membership.
-fn collect_references(
-    qs: &mut QueryServerWriteTransaction,
+fn collect_references<'a>(
+    qs: &mut impl QueryServerTransaction<'a>,
     rule: &ProtoFilter,
     group: &mut AdminDynGroup,
 ) -> Result<(), OperationError> {
@@ -340,8 +345,8 @@ fn collect_references(
     }
 }
 
-fn load_admin_dyngroups(
-    qs: &mut QueryServerWriteTransaction,
+pub(crate) fn load_admin_dyngroups<'a>(
+    qs: &mut impl QueryServerTransaction<'a>,
 ) -> Result<Vec<AdminDynGroup>, OperationError> {
     let filter = filter!(f_eq(Attribute::Class, EntryClass::DynGroup.into()));
     let mut groups = Vec::new();
@@ -386,7 +391,7 @@ fn is_self_dependent(groups: &[AdminDynGroup], start: &AdminDynGroup) -> bool {
 }
 
 /// The groups for which [is_self_dependent] holds.
-pub(super) fn self_dependent(groups: &[AdminDynGroup]) -> BTreeSet<Uuid> {
+pub(crate) fn self_dependent(groups: &[AdminDynGroup]) -> BTreeSet<Uuid> {
     groups
         .iter()
         .filter(|group| is_self_dependent(groups, group))
@@ -1419,7 +1424,7 @@ mod tests {
         )
         .expect("a person was refused");
 
-        // A stored rule of this kind keeps working, and blocks no other change.
+        // A stored rule of this kind has no members, and blocks no other change.
         server_txn
             .internal_modify_uuid(
                 DYNGROUP_UUID,
@@ -1437,8 +1442,21 @@ mod tests {
             )
             .expect("an unrelated change was refused");
         }
-        let group = server_txn.internal_search_uuid(DYNGROUP_UUID).unwrap();
-        assert!(group.attribute_equality(Attribute::DynMember, &PartialValue::Refer(PERSON_UUID)));
+        let has_person = |txn: &mut QueryServerWriteTransaction<'_>| {
+            txn.internal_search_uuid(DYNGROUP_UUID)
+                .unwrap()
+                .attribute_equality(Attribute::DynMember, &PartialValue::Refer(PERSON_UUID))
+        };
+        assert!(!has_person(&mut server_txn));
+        // It has them again once the rule is corrected.
+        modify(
+            &mut server_txn,
+            &ident,
+            DYNGROUP_UUID,
+            set_rule(r#"{"eq":["name","dyn_person"]}"#),
+        )
+        .expect("the correction was refused");
+        assert!(has_person(&mut server_txn));
     }
 
     /// Kubidm: a rule that a user writes can only name groups that exist. Anyone can take a

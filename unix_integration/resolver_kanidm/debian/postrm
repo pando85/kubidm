@@ -1,0 +1,39 @@
+#!/bin/sh
+# postrm script for kubidm-unixd
+#
+# see: dh_installdeb(1)
+
+set -e
+
+case "$1" in
+    remove|abort-install|disappear)
+        # Added by preinst.
+        for file in /etc/kanidm/unixd /etc/kanidm/config /etc/ssh/sshd_config.d/10-kanidm.conf; do
+            [ "$(dpkg-divert --listpackage "${file}")" = kubidm-unixd ] || continue
+            dpkg-divert --package kubidm-unixd --no-rename \
+                --divert "${file}.kanidm-unixd" --remove "${file}" >/dev/null
+        done
+    ;;
+esac
+
+if [ "$1" = remove ]; then
+    # Upstream Kanidm's kanidm-unixd can't start while its unit names and its
+    # runtime directory are links to ours, so they can't wait for a purge.
+    # `purge` forgets that the units were enabled. That is only done when they
+    # are: a unit that the administrator disabled has no links, and stays disabled
+    # when this package is installed again.
+    if [ -x /usr/bin/deb-systemd-helper ]; then
+        for unit in kubidm-unixd.service kubidm-unixd-tasks.service; do
+            if deb-systemd-helper --quiet was-enabled "${unit}"; then
+                deb-systemd-helper purge "${unit}" >/dev/null || true
+            fi
+        done
+    fi
+    if [ "$(readlink /run/kanidm-unixd)" = /run/kubidm-unixd ]; then
+        rm -f /run/kanidm-unixd
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

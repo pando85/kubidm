@@ -807,16 +807,19 @@ To set up an ownCloud instance to authenticate with Kubidm:
    kubidm group add-members owncloud_users your_username
    ```
 
-4. Create a new OAuth2 application configuration in Kubidm (`owncloud`), allow use of legacy crypto
+4. Create a new OAuth2 application configuration in Kubidm (`owncloud`), select the `RS256` signature algorithm
    ([ownCloud does not support `ES256`](https://github.com/owncloud/openidconnect/issues/313)), configure the redirect
    URLs, and scope access to the `owncloud_users` group:
 
    ```sh
    kubidm system oauth2 create owncloud ownCloud https://owncloud.example.com
-   kubidm system oauth2 warning-enable-legacy-crypto owncloud
+   kubidm system oauth2 set-asymmetric-algorithm owncloud RS256
    kubidm system oauth2 add-redirect-url owncloud https://owncloud.example.com/apps/openidconnect/redirect
    kubidm system oauth2 update-scope-map owncloud owncloud_users email openid profile groups
    ```
+
+   If you migrated from Kanidm 1.12 or earlier and had enabled legacy crypto for this client, you don't need to select
+   the algorithm. The migration selects `RS256` and keeps the key of the client.
 
 5. **(optional)** By default, Kubidm presents the account's full SPN (eg: `your_username@idm.example.com`) as its
    "preferred username". You can set `owncloud` to use a short username (eg: `your_username`) with:

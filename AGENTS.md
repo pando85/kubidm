@@ -251,7 +251,8 @@ it), and `scripts/check-builtin-acp-list.py` compares them with the stable relea
 - **Helm**: `helm-lint` job in `.github/workflows/helm.yml` (lint, template, kubeconform, helm-unittest and
   `kubidmd configtest` on every rendered `server.toml`); non-required `helm-kind` job in
   `.github/workflows/helm-kind.yml`
-- **Docs**: mdBook deployed to GitHub Pages at https://pando85.github.io/kubidm/ (book under `/master/`)
+- **Docs**: mdBook deployed to GitHub Pages at https://pando85.github.io/kubidm/: `master` under `/master/`, the newest
+  stable release tag under `/stable/` (see the [release checklist](book/src/developers/release_checklist.md))
 - **Triggers**: `push` starts checks only for `master` and release tags. Other branches are checked through their pull
   request, so a branch without one gets no checks
 - **Docs-only pull requests** skip clippy, the Rust tests, image builds, compatibility and drop-in tests, Windows and
@@ -300,6 +301,8 @@ release) have to refuse each other instead, and converge once both nodes are upg
   The post-merge CI runs on master are the safety net; any failure there is a release blocker and must be fixed forward
   immediately in a new PR.
 - Never force-push master, and never create release tags without the owner's say-so.
+- Never create or move a `v*` tag by hand, with `git push` or with the API. A `v*` tag publishes images and signed
+  packages, and no approval comes after it. `auto-tag.yml` creates the tag when the release pull request is merged.
 - Merge locally verified PRs one at a time; before each merge, re-check that the head still merges cleanly with current
   master.
 - After a merge, delete the PR branch and any local worktree or build directory it used.
@@ -327,6 +330,16 @@ release) have to refuse each other instead, and converge once both nodes are upg
   loses logouts and key revocations (#708). An upstream sync can revert this in `entry.rs`, `repl/consumer.rs` or
   `valueset/session.rs` without a conflict. See
   [Merged Attributes and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#merged-attributes-and-change-identifiers)
+- Accepting a session without `session_credential_exists`: replication can merge the removal of a credential with a live
+  session of it, and nothing revokes that session until the account changes. An upstream sync can revert this in
+  `idm/account.rs`, `idm/server.rs` or `idm/oauth2.rs` without a conflict. See
+  [Sessions Without a Credential](book/src/developers/designs/replication_design_and_notes.md#sessions-without-a-credential)
+- Dropping `end_sessions_of_old_client_secret` from `merge_state`: a session that a client started with its old secret
+  on another server stays valid after the reset. An upstream sync can revert this in `entry.rs` without a conflict. See
+  [Client Secrets and Sessions](book/src/developers/designs/replication_design_and_notes.md#client-secrets-and-sessions)
+- Dropping `merge_newer_api_tokens` from `merge_state`: API tokens keep no state when they are deleted, so the merge
+  must compare times. An upstream sync can revert this in `entry.rs` without a conflict. See
+  [API Tokens](book/src/developers/designs/replication_design_and_notes.md#api-tokens)
 - Using `internal_modify` in a migration that runs again on every start or server: use `kubidm_migrate_modify`. An
   unchanged value that gets a new change ID undoes what was changed on another replica, such as a member that was
   removed from a built-in group. An upstream sync can revert this in `server/migrations.rs` without a conflict.

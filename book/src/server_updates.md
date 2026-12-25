@@ -21,6 +21,11 @@ Upgrade all nodes of a topology in one go.
   without a message. A group of yours that is missing there has lost the protection of privileged groups. A node that
   has failed to apply changes for 20 replication intervals (5 minutes by default) answers `/readyz` with 503 until
   replication works again.
+- **From a release candidate to the first stable release:** nodes also don't exchange changes until all are upgraded.
+  Once one node runs the stable release, **don't start another one on the release candidate again**, move it straight to
+  the stable release. Each start of a release candidate adds the members that Kubidm ships to the built-in groups again.
+  When the nodes then replicate, that undoes what you changed on the stable node: a group that you added to
+  `idm_high_privilege` can be gone, and one that you removed can be back.
 
 Replication between pre-release or devel builds of different versions is unsupported, and so is replication with Kanidm
 servers.

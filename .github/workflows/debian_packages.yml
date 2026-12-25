@@ -1,0 +1,92 @@
+---
+name: Debian packages
+
+# Builds the Debian packages for amd64 and arm64 and installs them once. The Release workflow calls
+# this and publishes the result. Pull requests that change the packages run it too, so that a
+# release is not the first build. It has no secret and can't write anything.
+"on":
+  workflow_call:
+  pull_request:
+    paths:
+      - ".github/workflows/debian_packages.yml"
+      - "scripts/build-debian-packages.sh"
+      - "tools/cli/Cargo.toml"
+      - "tools/cli/debian/**"
+      - "unix_integration/*/Cargo.toml"
+      - "unix_integration/*/debian/**"
+      - "libs/profiles/release_debian.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  # A called workflow has the name of its caller, so this must not be the group of the caller.
+  group: debian-packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }} Debian packages
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    # The oldest supported version, because the packages need the glibc they are built with.
+    container: rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    env:
+      KUBIDM_BUILD_PROFILE: release_debian
+      CARGO_TERM_COLOR: always
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y \
+            clang \
+            lld \
+            libpam0g-dev \
+            libssl-dev \
+            libsystemd-dev \
+            libudev-dev \
+            pkg-config
+          # The checkout belongs to another user than the one of the container.
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          cargo install --locked cargo-auditable@0.7.8 cargo-deb@3.8.0
+      - name: Build the programs
+        run: |
+          cargo auditable build --locked --release \
+            -p nss_kubidm -p pam_kubidm -p kubidm_unix_int -p kubidm_tools
+      - name: Make the packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/build-debian-packages.sh --no-build -o built
+          # A GitHub release changes "~" in the names of its files.
+          mkdir -p dist
+          for deb in built/*.deb; do
+            name="$(basename "${deb}")"
+            mv "${deb}" "dist/${name//\~/-}"
+          done
+          [ "$(find dist -name "*_${ARCH}.deb" | wc -l)" = 4 ]
+          ls -l dist
+      - name: Install the packages
+        run: |
+          apt-get install -y ./dist/*.deb
+          kubidm --help > /dev/null
+          kubidm_unixd --help > /dev/null
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: debian-packages-${{ matrix.arch }}
+          path: dist/*.deb
+          if-no-files-found: error

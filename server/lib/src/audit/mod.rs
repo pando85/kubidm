@@ -22,6 +22,7 @@
 mod context;
 mod diff;
 mod events;
+pub(crate) use events::MemberWithoutApproval;
 mod sender;
 
 pub use context::{current_context, with_context, AuditRequestContext};

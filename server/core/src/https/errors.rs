@@ -111,7 +111,8 @@ impl IntoResponse for WebError {
                     // Kubidm: the request is understood, but the approval request it names
                     // can not be used in its current state.
                     OperationError::AP0003ApprovalNotUsable
-                    | OperationError::AP0004ApprovalRequestOutdated => (StatusCode::CONFLICT, None),
+                    | OperationError::AP0004ApprovalRequestOutdated
+                    | OperationError::AP0005GroupMembersHeld(_) => (StatusCode::CONFLICT, None),
                     // Kubidm: access reviews.
                     OperationError::AR0001AccessReviewNotOpen => (StatusCode::CONFLICT, None),
                     OperationError::AR0002AccessReviewOwnMembership => {
@@ -259,6 +260,7 @@ mod tests {
         for err in [
             OperationError::AP0003ApprovalNotUsable,
             OperationError::AP0004ApprovalRequestOutdated,
+            OperationError::AP0005GroupMembersHeld(uuid::Uuid::nil()),
         ] {
             let response = WebError::OperationError(err).into_response();
             assert_eq!(response.status(), StatusCode::CONFLICT);

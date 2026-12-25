@@ -12,10 +12,6 @@ cargo install  --force \
 
 ## Pre Release Check List
 
-### Start a release
-
-- [ ] `git checkout -b "$(date +%Y%m%d)-pre-release"`
-
 ### Cargo Tasks
 
 - [ ] Update MSRV if applicable
@@ -38,55 +34,48 @@ cargo install  --force \
 - [ ] patch release: a changed built-in access rule is
       [on the list](designs/builtin_access_rule_repair.md#put-a-rule-on-the-list) and in the release notes.
 
-### Administration
+### Release pull request
 
-- [ ] Update `RELEASE_NOTES.md`
-- [ ] Update `README.md`
-- [ ] `cargo test`
-- [ ] `git commit -a -m 'chore: Release Notes'`
-- [ ] `git push origin "$(date +%Y%m%d)-pre-release"`
-- [ ] Merge PR
+A release is a pull request to `master`. Merging it creates the signed tag (`auto-tag.yml`), and the tag publishes the
+release. Don't create tags or release branches by hand.
 
-### Git Management
+- [ ] the owner agreed to this release
+- [ ] `git checkout -b release/X.Y.Z origin/master` (`X.Y.Z-rc.N` for a release candidate)
+- [ ] set the version in `Cargo.toml`, for the workspace and its pinned crates, in `Cargo.lock` and as `appVersion` in
+      `charts/kubidm/Chart.yaml`
+- [ ] `CHANGELOG.md`: move the entries of `[Unreleased]` to a section `[vX.Y.Z] - YYYY-MM-DD`
+- [ ] update `RELEASE_NOTES.md`, `README.md`, `ROADMAP.md` and the versions that the book names
+- [ ] stable release: follow the links of the book that name a version. The book is published as it is in the tag, and a
+      later correction needs a patch release
+- [ ] CI is green, then merge
 
-- [ ] `git checkout master`
-- [ ] `git pull`
-- [ ] git checkout -b 1.x.0 (Note no v to prevent ref conflict)
-- [ ] update version to set pre tag in ./Cargo.toml
-- [ ] update Makefile to set docker image to rc
-- [ ] `git commit -m "Release $(cargo metadata --format-version 1 | jq '.packages[] | select(.name=="kubidm_proto") | .version')-pre"`
-- [ ] `git tag v$(cargo metadata --format-version 1 | jq '.packages[] | select(.name=="kubidm_proto") | .version')-pre`
+### After the merge
 
-- [ ] Final inspect of the branch
+- [ ] the "Auto tag" workflow created the tag `vX.Y.Z`
+- [ ] the "Release" workflow published the GitHub release with its archives
+- [ ] the job "Sign the apt repository" of the "Release" workflow
+      [passed](../packaging/debian_ubuntu_packaging.md#publishing-packages). The release has eight `.deb` files and
+      `kubidm-apt.tar.gz`, and the version is in
+      <https://pando85.github.io/kubidm/apt/dists/testing/main/binary-amd64/Packages>
+- [ ] the "Container" workflows published the images. A stable release also moves the tags `X.Y` and `latest`
+- [ ] stable release: [the book is published](#the-stable-book)
 
-- [ ] `git push origin "$(cargo metadata --format-version 1 | jq '.packages[] | select(.name=="kubidm_proto") | .version')" --tags`
+### The stable book
 
-- [ ] github -> Ensure release branch is protected
+The "GitHub Pages" workflow publishes the book of `master` under `/master/`, and that of the newest stable release tag
+under `/stable/` and `/X.Y.Z/`. A release candidate changes neither of the last two. After a stable release, the
+"Release" workflow starts "GitHub Pages" with its job "Publish the stable book".
+
+- [ ] <https://pando85.github.io/kubidm/stable/> shows the new release
+- [ ] if it doesn't, start "GitHub Pages" by hand: `gh workflow run kubidm_book.yml --ref master`. When the book of the
+      release can't be built, nothing is deployed, and the site stays as it was
 
 ### Follow up
 
-- [ ] git checkout master
-- [ ] git pull
-- [ ] git checkout -b YYYYMMDD-dev-version
-- [ ] update version to +1 and add dev tag in ./Cargo.toml
-- [ ] update `DOMAIN_*_LEVEL` in server/lib/src/constants/mod.rs
-- [ ] update and add new migrations
-
-## Final Release Check List
-
-### Git Management Part Deux
-
-- [ ] git checkout 1.x.0
-- [ ] git pull origin 1.x.0
-
-- [ ] update version to remove pre tag in ./Cargo.toml
-- [ ] update Makefile to set docker image to latest
-- [ ] git commit -a -m 'Release 1.x.0'
-- [ ] git tag v1.x.0
-- [ ] git push origin 1.x.0 --tags
-
-- [ ] github -> create new release based on tag (not branch) - use tag because then tools will get the tag + patches we
-      apply.
+- [ ] in a new pull request, set the version to the next one with `-dev` in the same files
+- [ ] set `OLD_VERSION` and `OLD_LEVEL` in `scripts/test-upgrade-from-release.sh` to the new release
+- [ ] after a stable release that starts a new `MAJOR.MINOR` series on `master`: update `DOMAIN_*_LEVEL` in
+      `server/lib/src/constants/mod.rs`, and add the new migrations
 
 ### Community
 
@@ -95,12 +84,6 @@ cargo install  --force \
 ### Cargo publish
 
 - [ ] make publish
-
-### Docker
-
-- [ ] docker buildx use cluster
-- [ ] `make buildx`
-- [ ] Update the readme on docker <https://github.com/users/pando85/packages/container/package/kubidmd>
 
 ### Distro
 

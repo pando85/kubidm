@@ -36,6 +36,24 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   **Upgrade every server, and look for `An entry is in the recycle bin of this server` in the log of the first start.**
   See
   [Changes that don't fit together](https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together)
+- **A dynamic group that is in a built-in group, directly or through other groups, or whose rule depends on its own
+  membership, now has no members until this is corrected. People who have access through it lose it at the upgrade**,
+  also that of its other groups and their account policy. Kubidm refuses to create this, but earlier versions accepted
+  it, and so could two servers that each accepted one half of it. Then whoever came to match the rule got the privileges
+  of the built-in group. A dynamic group whose rule excludes the members of such a group has no members either, so that
+  it doesn't let them in. The server logs each such group as an error, with the reason, who lost their membership and
+  the command to correct it. The members are back at once after the correction. Built-in dynamic groups are not
+  affected, and neither are dynamic groups in groups that you created. **Before the upgrade, look for such groups**,
+  give people who need the access a membership of their own, and make sure that you can sign in as `idm_admin`. If you
+  come from Kanidm, see
+  [Check your dynamic groups](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#check-your-dynamic-groups).
+  See also
+  [Dynamic Groups Without Members](https://pando85.github.io/kubidm/master/accounts/groups.html#dynamic-groups-without-members).
+  Upgrade every server: one that is not upgraded still gives the members access
+- A dynamic group that matches the rule of another dynamic group is now a member of it as soon as it matches, and no
+  longer when it stops. Until now this was only decided when the other group was created or its rule changed, so servers
+  could differ. **Members of such a group can gain or lose access when it is changed after the upgrade.** Kanidm has the
+  same code
 - **The migration from Kanidm corrects wrong memberships once. People can lose access that they should not have had, and
   gain access that they should have had**, for example if they match the rule of a dynamic group but were missing from
   it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with
@@ -48,6 +66,22 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   `idm_people_self_name_write` removed that group. Affects v1.13.0-rc.1 to rc.4, and Kanidm 1.12 has the same code. What
   was undone is not repaired: if you run more than one server, compare the members of `idm_high_privilege`. See
   [Replicated deployments](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#replicated-deployments)
+- Replication: a session now ends on every server when its credential is removed or replaced. If someone signed in on
+  another server before that server had the change, the session was still accepted there and on all other servers, until
+  it expired or the account was changed again. OAuth2 sessions that were started from it were accepted too. Affects
+  v1.13.0-rc.1 to rc.4, and Kanidm has the same code. **Upgrade every server.** Sessions that should already have ended
+  are refused after the upgrade, without further steps
+- OAuth2: token introspection of an encrypted access token now also checks the session it was started from, as userinfo
+  and refresh already did
+- OAuth2: a code is no longer exchanged for tokens, the ID token included, once the session it was issued for has ended.
+  A session that is known to have ended is also refused at once if the server does not know the OAuth2 session yet
+- OAuth2: a sign-in with a TLS client certificate or an API token now ends when the certificate or the token expires or
+  is deleted, also if the client refreshes its tokens often
+- OAuth2: the session of a service account that exchanged its API token now also ends when that API token is deleted or
+  expires. **After the upgrade, a refresh token from an exchange before it is refused once with `invalid_grant`.** The
+  service has to exchange its API token again. Until every server is upgraded, this can happen more than once
+- OAuth2: a reset of a client's basic secret now ends the sessions that the client started for itself with client
+  credentials, on every server. People who signed in to the client stay signed in
 
 **Behaviour changes operators must know:**
 
@@ -61,6 +95,70 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and 60 seconds, because the first start after an upgrade can take several minutes with a very large database, and
   began again if it was stopped. For other setups, see
   [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#2-change-the-image)
+- Approvals with more than one server: if a high privilege group has a member that a server knows no approval for after
+  replication, the server now reports it when it arrives and, if a request put the group there, at every start. The
+  server logs an error and writes the audit event `approval.action` with the action `member_unapproved`. It says which
+  member, group and server it is about, and what to do. **The member is not removed**: check each report. A report can
+  also be about a member that is meant to be there, such as one that a migration file added. See
+  [Approvals](https://pando85.github.io/kubidm/master/access_control/approvals.html#more-than-one-server)
+- **While an approval request to add a group to a high privilege group is open, nobody new can be added to that group or
+  the groups nested in it.** The answer is `AP0005GroupMembersHeld` with the request. Removing members still works, and
+  who was in them when the request was filed can come back. The hold ends when the request is executed, rejected,
+  cancelled or past its time, and whoever filed it or an approval admin can now also cancel it when it is approved
+  already. Filing a request only holds groups that the requester manages; other ones are held once it is approved. See
+  [Held groups](https://pando85.github.io/kubidm/master/access_control/approvals.html#held-groups)
+- An approval request to add a group to a high privilege group no longer lists temporary members of the group. They
+  don't count there, and can't be made permanent members while the request is open. Such a request can now be executed
+  when a temporary membership started or ended meanwhile. **Cancel open requests from before the upgrade that list
+  temporary members, and file new ones.** They can't be executed while these members are temporary, but they can again
+  if someone makes them permanent
+- Replication: a server now also tells the others which changes it has. Older servers ignore this, and nothing is
+  stored. The reports of members without an approval use it to say if the approval and the change of the members were
+  made on servers that had not heard of each other
+- An approval request that was executed stays `consumed`, also if a server that had not heard of it ended it later
+- Enabling an approval policy that is enabled already no longer counts as a break in what it covers, and still wins over
+  an older change that disabled it on another server
+- Unix clients: a Kubidm account can no longer sign in to a host where its UID belongs to an account in `/etc/passwd`.
+  It gets no SSH keys there and `getent passwd` does not show it. The two shared their files and rights, whatever name
+  was used. The UIDs that Kubidm chooses by itself are not affected, only those that were set by hand
+  - **If you use the same UID on both sides on purpose, for example while you move local users to Kubidm, act before the
+    upgrade**, or these people can't sign in with Kubidm. Remove the local account, or list the pair under
+    `[[kubidm.allow_shared_uid]]` in `/etc/kubidm/unixd`. In a configuration with `version = '2'`, older versions ignore
+    that section, so you can add it first. **Without `version = '2'` the section stops `kubidm-unixd` from starting**
+  - **If you sign in to a local account with an SSH key that is only stored in Kubidm, that stops too.** This works
+    today with `%U` in `AuthorizedKeysCommand`, if a Kubidm account has the same UID. Put the key in
+    `~/.ssh/authorized_keys` of the local account before the upgrade, or you can be locked out. With `allow_shared_uid`
+    the key keeps working, but only if the Kubidm account is in one of the `pam_allowed_login_groups`
+  - To find these accounts, compare the UIDs in `/etc/passwd` with those that you have set in Kubidm. On a host,
+    `getent passwd | awk -F: '!name[$1]++ && uid[$3]++'` helps before the upgrade, but it only finds Kubidm accounts
+    that were already looked up there: no output does not prove that there are none. After the upgrade, the log of
+    `kubidm-unixd` has `Refusing the account`. See
+    [Accounts with the UID of a local account](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-with-the-uid-of-a-local-account)
+- Unix clients: the same goes for GIDs. A Kubidm group whose GID belongs to a group in `/etc/group` is no longer a group
+  on that host, and an account whose own GID does can't sign in there. GIDs that Kubidm chooses by itself are not
+  affected
+  - **If members of such a group need the rights of the local one, list the pair under `[[kubidm.map_group]]` before the
+    upgrade.** To find these groups, run `getent group | awk -F: '!name[$1]++ && gid[$3]++'` on the host. It only finds
+    Kubidm groups that were already looked up there. After the upgrade, the log has `Refusing the group`. See
+    [Groups with the GID of a local group](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#groups-with-the-gid-of-a-local-group)
+- Unix clients: **if `uid_attr_map` or `gid_attr_map` is `name` in `/etc/kubidm/unixd`, the names are compared too.**
+  The default `spn` is not affected. An account that the host would show with the name of a local account or group can't
+  sign in there, and a group with the name of a local group is no longer a group on that host. Upper and lower case are
+  the same
+  - **If you use the same names on both sides on purpose, act before the upgrade**, or these people can't sign in, or
+    lose the rights of the group. List the accounts under `[[kubidm.allow_shared_uid]]`, which also allows the same
+    name, and the groups under `[[kubidm.map_group]]`, or change the option to `spn` and adapt your sudo rules
+  - To find them, run these two commands on a host before the upgrade. They only find what was already looked up there.
+    After the upgrade, the log has `Refusing the account` or `Refusing the group`
+
+    ```bash
+    getent passwd | awk -F: '{n=tolower($1)} n in u && u[n]!=$3 {print $1} !(n in u){u[n]=$3}'
+    getent group  | awk -F: '{n=tolower($1)} n in g && g[n]!=$3 {print $1} !(n in g){g[n]=$3}'
+    ```
+
+  - We recommend `spn`. With `name`, a rule for a name that the host does not have, for example in `/etc/sudoers`,
+    applies to whoever has that name in Kubidm, and people can change their own name by default. See
+    [Accounts and groups with the name of a local one](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-and-groups-with-the-name-of-a-local-one)
 
 ### Added
 
@@ -70,6 +168,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   People who may create clients can add one, with its redirect addresses and the group that can use it. Changing a
   client still needs the command line tool. See
   [In the Web Interface](https://pando85.github.io/kubidm/master/integrations/oauth2.html#in-the-web-interface)
+- Web interface: **Admin > Groups** makes groups with a rule (dynamic groups) from a list of conditions or as JSON, and
+  changes the rule. The page of such a group shows its rule in words, and says what to correct if it is in a built-in
+  group or its rule depends on itself. See
+  [Rule-Based Groups](https://pando85.github.io/kubidm/master/accounts/groups.html#rule-based-dynamic-groups)
 - Web interface: "Admin" no longer needs the group `idm_ui_enable_experimental_features`. It appears for everyone who
   can manage people, groups or OAuth2 clients, also for the entry manager of a single group, and has only the pages that
   are of use to them. **Members of that group without such rights no longer see it.** No access rights change: the pages
@@ -89,12 +191,25 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- OAuth2: the public key of a client that uses `RS256` had zero bytes in front of its exponent, which the standard for
+  such keys forbids. Applications with a strict check refused it: for example, the cryptography interface of Chromium
+  reports `The JWK "e" member contained a leading zero`. Existing keys, also from Kanidm, are now published correctly.
+  The keys, their ids and the tokens that they signed stay valid. Kanidm 1.12 has the same fault
+- Documentation: the ownCloud guide used a command that no longer exists. It now selects `RS256` with
+  `kubidm system oauth2 set-asymmetric-algorithm`
 - Replication no longer stops when two servers give the same name or gid number to two groups and one of them is the
   only receiver of an access rule. It failed with `MissingMustAttribute([AcpReceiverGroup])` in both directions, until
   someone changed the name or number. Now both groups go to the recycle bin, as other entries with the same name do, and
   the rule grants nothing until the group is revived. The log names both groups and the rule. A server with an older
   version works again once it pulls from an upgraded one. See
   [Two Entries With the Same Name or Number](https://pando85.github.io/kubidm/master/repl/administration.html#troubleshooting-two-entries-with-the-same-name-or-number)
+- The first stable release now updates the built-in entries of a database that a release candidate used, once at its
+  first start. Without this, changes to them after that release candidate, for example to an access rule, would not
+  arrive. Members of built-in groups and the password badlist stay as you set them. The log says that the database was
+  used by a pre-release. If you run more than one server, don't start one on the release candidate again once another
+  runs the stable release. See
+  [Replicated Servers](https://pando85.github.io/kubidm/master/server_updates.html#replicated-servers). A migration
+  straight from Kanidm is not affected. Kanidm has the same code
 - Migration files: a change to a group that allows temporary memberships was skipped without a message, and the file
   counted as applied. Such groups can now be changed and deleted, and a file can allow temporary memberships. A file
   that turns them off, because it sets `class` without `time_bounded_grant`, logs a warning. A file that was skipped
@@ -104,6 +219,63 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - The help links in errors of the server, in its API documentation and in the packages now open the published book
 - Migration guide: compare the memberships before and after the migration, and stop all Kanidm nodes first. The
   migration from Kanidm 1.12.4 and 1.11 is now tested with a build that has a stable version
+- `kubidm-unixd` knows the local accounts and groups from its start, and sees changes at once, also when
+  `kubidm-unixd-tasks` is not running. A line in `/etc/passwd`, `/etc/shadow` or `/etc/group` that can't be read, such
+  as `+::::::` for NIS, no longer hides all other local accounts and groups
+- Unix clients: a password sign-in works with the cached credentials when the server is lost during the sign-in. Until
+  now it was denied, and so were the next ones until the cache of the account expired. An answer of the server is still
+  final: a wrong password, an expired account or an error is denied, whatever is cached
+- Unix clients: when the server refuses the password that is cached, for example because it was changed, `kubidm-unixd`
+  forgets it. Before, it still worked as soon as the server could not be reached. The person can sign in offline again
+  after the next successful sign-in with the server. A wrong password does not delete the cached one, but a right one is
+  also forgotten if it is typed while a server with an older version has locked the account after too many wrong ones.
+  That lock can last until midnight UTC. An upgraded server tells the host that it did not check the password, and the
+  host keeps what it has. This means that a password that was changed can still be used offline on a host where nobody
+  has tried it with the server outside of a lock. **Upgrade the servers and the hosts** for this. Kanidm's own packages
+  keep working. An account that the server reports as expired or deleted can't sign in offline afterwards
+- Unix clients: after a restart of `kubidm-unixd`, a sign-in asks the server first. Until now it used the cache for a
+  few minutes, so that a password that was changed still worked. The cache is used if the server can't be reached. The
+  first sign-in can then wait for it, up to `request_timeout` (4 seconds by default). Sign-ins try again 30 seconds
+  after the server was lost, or 5 seconds in the first 3 minutes, because the network of a host can come up later than
+  its first lookups. Until then, a password that was changed meanwhile still works on hosts that have it cached
+- Unix clients: while the server did not answer, others could make everybody wait for it, and offline sign-ins could
+  fail: with sign-ins for names that are not in the cache, with many sign-ins that were waiting for a password when the
+  server was lost, or with `kubidm-unix status` as a local user. Now these ask the server again at the earliest 30
+  seconds after it was lost, or 5 seconds in the first 3 minutes. Somebody who signs in to a host for the first time may
+  have to try again when the server is back, for up to about 40 seconds. `kubidm-unix status` can show the server as
+  offline for as long. As root, it always asks the server
+- Unix clients: while the server can't be reached, wrong passwords are limited. After three wrong ones for an account,
+  the same source has to wait 3 seconds before the next one, and 10 seconds after ten. Others can still sign in to that
+  account
+- Unix clients: the PAM and NSS modules wait 2 seconds longer for `kubidm-unixd` than it waits for the server, and
+  respect a longer `request_timeout`. They could give up just before the answer from the cache
+- Unix clients: the example for `sshd` in the packages passes `%U` to `AuthorizedKeysCommand`, as the documentation
+  says. It passed `%u`. If you copied it, change it on your hosts: with the name, an account from another source, such
+  as LDAP, can get the SSH keys of the Kubidm account with the same name
+- OAuth2: a sign-in to a client that was started with a TLS client certificate now lasts as long as any other, while the
+  certificate exists and is valid. Until now userinfo and refresh refused it after 5 minutes. A sign-in that a service
+  account started with an API token no longer ends when the account is changed
+- OAuth2: the session of a service account that exchanged its API token, and of a client that signed in with client
+  credentials, no longer ends early when the account or the client is changed
+- Replication: when the API tokens of one service account or sync account change on two servers at the same time, the
+  servers now merge the changes more strictly, and more often remove a new token. The log then has a line with
+  `Removing an API token`. Change the tokens of an account on one server at a time, and **upgrade every server**. See
+  [With more than one server](https://pando85.github.io/kubidm/master/accounts/service_accounts.html#with-more-than-one-server)
+  - **Check your tokens after every server is upgraded.** Until now a token that was destroyed could come back when the
+    tokens of the same account changed on two servers at the same time, also in Kanidm. The upgrade does not remove such
+    a token. List the service accounts with `kubidm service-account list` and the tokens of each with
+    `kubidm service-account api-token status ACCOUNT_ID`. Destroy those that should be gone with
+    `kubidm service-account api-token destroy ACCOUNT_ID TOKEN_ID`. If you destroyed or replaced the token of a sync
+    account, do it again with `kubidm system sync destroy-token` and `kubidm system sync generate-token`, and give the
+    new token to the sync tool
+- Debian packages, on a host that moved from upstream Kanidm's packages:
+  - Purging the old `kanidm-unixd` package deleted `/etc/kanidm/unixd`, `/etc/kanidm/config` and the `sshd`
+    configuration that `kubidm-unixd` still used, and nobody could sign in. The files now stay
+  - Going back to upstream Kanidm's packages left `kanidm-unixd` stopped, because its unit names and runtime directory
+    were still links to those of Kubidm
+  - Removing only `kubidm-unixd` and installing it again left its PAM profile out, so passwords were refused
+- openSUSE units: the LDAP sync unit started the IPA sync, and the mail sender unit did not pass its configuration. Both
+  now use their own. The example `server.toml` has the paths of the Debian package
 
 ### Removed
 

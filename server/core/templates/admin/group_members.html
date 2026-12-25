@@ -35,7 +35,7 @@
 	<div class="k-empty">
 		(% include "kit/icons/group.html" %)
 		<h3>Nobody is in this group</h3>
-		<p>(% if page.can_add() %)Add a person or another group above. (% endif %)Nobody can use what this group gives until then.</p>
+		<p>(% if page.rule_fault().is_some() %)The note about the rule says why. Nobody can use what this group gives until that is corrected.(% else if page.has_unseen_rule() %)A rule decides who is in it. Your account has no right to read the rule, so this page can't say why nobody is in it. Ask someone who can read it.(% else if page.group.dynamic %)Nobody matches the rule now. Whoever matches it later joins at once.(% else %)(% if page.can_add() %)Add a person or another group above. (% endif %)Nobody can use what this group gives until then.(% endif %)</p>
 	</div>
 	(% else %)
 	<table class="table k-table-stack k-table-pair">

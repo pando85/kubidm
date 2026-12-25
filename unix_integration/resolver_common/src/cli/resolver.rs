@@ -23,12 +23,14 @@ use sketching::{
     tracing_forest::{self, traits::*, util::*},
 };
 use sparkle_unix_common::{
-    constants::DEFAULT_CONFIG_PATH,
+    constants::{DEFAULT_CONFIG_PATH, SYSTEM_GROUP_PATH, SYSTEM_PASSWD_PATH},
     json_codec::JsonCodec,
     legacy,
     unix_config::{HsmType, UnixdConfig},
     unix_passwd::EtcDb,
-    unix_proto::{ClientRequest, ClientResponse, TaskRequest, TaskRequestFrame, TaskResponse},
+    unix_proto::{
+        ClientRequest, ClientResponse, PamServiceInfo, TaskRequest, TaskRequestFrame, TaskResponse,
+    },
 };
 use std::{
     collections::BTreeMap,
@@ -264,6 +266,16 @@ async fn handle_client(
 
                     let current_time = OffsetDateTime::now_utc();
 
+                    // Only believe root about where the person signs in.
+                    let info = match ucred.uid() {
+                        0 => info,
+                        uid => PamServiceInfo {
+                            service: format!("uid {uid}"),
+                            tty: None,
+                            rhost: None,
+                        },
+                    };
+
                     match cachelayer
                         .pam_account_authenticate_init(
                             account_id.as_str(),
@@ -410,7 +422,7 @@ async fn handle_client(
                     }
                 }
                 ClientRequest::Status => {
-                    let status = cachelayer.provider_status().await;
+                    let status = cachelayer.provider_status(ucred.uid() == 0).await;
                     ClientResponse::ProviderStatus(status)
                 }
             };
@@ -834,6 +846,12 @@ async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) 
         error!("Failed to configure System Provider");
         return ExitCode::FAILURE;
     };
+
+    // The tasks daemon sends the local accounts with their passwords, but it may start later than us or
+    // not at all. We must never take a Kubidm account for a local one, so read what we can ourselves,
+    // before anybody can connect.
+    let system_provider =
+        system_provider.with_files(Path::new(SYSTEM_PASSWD_PATH), Path::new(SYSTEM_GROUP_PATH));
 
     info!("Started system provider");
 

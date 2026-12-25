@@ -27,7 +27,7 @@ cc = "^1.2.63"
 ## Debian packaging
 [package.metadata.deb]
 name = "libnss-sparkle"
-maintainer = "James Hodgkinson <james@terminaloutcomes.com>"
+maintainer = "Alexander Gil Casas <pando855@gmail.com>"
 depends = ""
 section = "network"
 priority = "optional"
