@@ -7,6 +7,73 @@ that item's row (status and PR link) in the same PR. Change only the rows you ow
 
 Status legend: ✅ done · 🔄 in progress · ⏳ next · 🧊 deferred · ❌ won't do
 
+## Path to stable 1.13.0
+
+Stable 1.13.0 comes when everything on this page that is not deferred is done, and the frozen Phase 4 rows as well,
+which need an upstream release first. This section gives the order. The rows in the sections below have the detail and
+the status.
+
+**Upgrade tests:** until stable is out, only the migration from the latest Kanidm release to the latest Kubidm counts.
+That is Kanidm 1.12.4 today, and each newer Kanidm release once it is out. Upgrades between release candidates are not a
+goal.
+
+### Stages
+
+1. **v1.13.0-rc.4:** [#782](https://github.com/pando85/kubidm/pull/782), then the release
+   [#776](https://github.com/pando85/kubidm/pull/776).
+2. **Right after rc.4:**
+   - The administration for everyone who can manage something ([#778](https://github.com/pando85/kubidm/pull/778)), then
+     the page of an OAuth2 client.
+   - The restore of protecting groups ([#783](https://github.com/pando85/kubidm/pull/783)), then the row about two
+     groups with the same name or gid number, once its pull request adds it.
+   - Conditions of access rules in the command line tool ([#784](https://github.com/pando85/kubidm/pull/784)), and the
+     cleanup of the mascot code ([#785](https://github.com/pando85/kubidm/pull/785)).
+3. **In progress:** a migration test with two replicating Kanidm servers
+   ([#781](https://github.com/pando85/kubidm/pull/781)), group changes that are made during that migration, and group
+   memberships after replication.
+4. **The rest of the backlog**, in the order below, with more release candidates along the way.
+5. **The upstream release with the token rework**, 1.13.0 or 1.14.0, which unblocks the last items, listed below.
+6. **Stable 1.13.0**, which publishes `1.13` and `latest`.
+
+### Order of the backlog
+
+The lists can go on at the same time. Within a list, the order counts.
+
+- **Migration from Kanidm**
+  1. Migrate a Kanidm 1.12.4 database with a build that has a stable version. Today that test uses a `-dev` build.
+  2. Test with richer Kanidm data: nested groups, own access rules, changed built-in groups, deleted entries.
+  3. Correct the [migration guide](book/src/migrating-from-kanidm.md) and the help links in the errors of the server.
+- **Replication**
+  1. Replication checks.
+  2. Status per peer, and a server that gets "unwilling to supply".
+  3. `kubidmd database verify` also checks indirect memberships.
+  4. The rebuild of all indexes on each pull that brings changes: measure it, then fix it.
+  5. The purge that can fail with `ReplInvalidRUVState`.
+- **Web interface** ([U2](#u2-end-user-essentials), [U3](#u3-admin-console-ga),
+  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): create an OAuth2 client, dynamic group rules, the
+  operations dashboard, delegations, SCIM targets, access rule conditions, sign-in policies, federation providers, and
+  last the "Sign in with" buttons.
+- **Server:** administrators can end the sessions of another person, except for high privilege accounts, the
+  [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2 client
+  credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
+- **Packages and release:** Debian packages, a "stable" version of the book, and the login storm test on a quiet
+  machine.
+
+### Blocked by upstream releases
+
+Stable waits for upstream's token rework. We expect it in Kanidm 1.13.0 or 1.14.0, but upstream has not named a version
+or a date. A stable Kubidm runs the migration of its level only once, and upstream can change that migration until its
+release, so stable can't come before the upstream release either. The final sync and the migration tests cover the
+Kanidm release that is the latest at that point.
+
+| Item                                                                                                                                          | Can be prepared before                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| The three rows that are [still frozen](#phase-4-upstream-token-rework): sign-in details on access tokens, DPoP, and workload token federation | Nothing that touches the token formats                    |
+| Final upstream sync, with the UUID and storage guards                                                                                         | Regular syncs, and one when upstream cuts its branch      |
+| Migration tests from the latest Kanidm release, with one and with two servers                                                                 | The source version as a setting, a run against the branch |
+| Migration guide and [compatibility contract](book/src/kanidm-compatibility.md) for the source versions                                        | The text                                                  |
+| Release pull request, with the compatibility matrix and the image swap on the stable version                                                  | The first item under "Migration from Kanidm"              |
+
 ## Next up
 
 State of `master` on 2026-12-25, after v1.13.0-rc.4. The last upstream sync is from 2026-12-21
@@ -124,7 +191,7 @@ Queued after access reviews (no longer frozen):
 | `acr` and `amr` on ID tokens only                                                              | ✅     | [#760](https://github.com/pando85/kubidm/pull/760) |
 | Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |                                                    |
 
-Still frozen:
+Still frozen, until the upstream release that brings the rework. Stable waits for them:
 
 | Item                                                                                      | Status | PR |
 | ----------------------------------------------------------------------------------------- | ------ | -- |
