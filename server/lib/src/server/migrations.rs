@@ -322,9 +322,6 @@ impl QueryServer {
         let (skipped_builtin, skipped_acps) =
             super::acp_skipped_report(&write_txn.get_accesscontrols().get_skipped_profiles());
 
-        // Kubidm: at every start up, as the server runs with less protection until they are back.
-        write_txn.kubidm_report_missing_protections()?;
-
         // We are ready to run
         write_txn.set_phase(ServerPhase::Running);
 

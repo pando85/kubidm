@@ -18,9 +18,19 @@ use kubidmd_lib::{
     },
     idm::delayed::DelayedAction,
     prelude::*,
+    server::builtin_missing::{MissingProtection, ProtectionRestore, ProtectionWatch},
     server::scim::ScimAssertEvent,
 };
 use tracing::{Instrument, Level};
+
+/// Kubidm: what a check of the built-in groups that protect others did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProtectingGroupsCheck {
+    /// How many groups are missing now.
+    pub missing: usize,
+    /// How many groups it restored.
+    pub restored: usize,
+}
 
 impl QueryServerReadV1 {
     #[instrument(
@@ -189,6 +199,85 @@ impl QueryServerWriteV1 {
                 Err(err)
             }
         }
+    }
+
+    /// Kubidm: check that the built-in groups that protect others are there. Restore those in
+    /// the recycle bin if `restore` allows it, and log the ones that are still missing.
+    /// `watch` limits how often a group is restored and logged.
+    ///
+    /// This runs every minute, so it only opens a write transaction to restore a group.
+    pub(crate) async fn handle_protecting_groups_check(
+        &self,
+        watch: &mut ProtectionWatch,
+        restore: ProtectionRestore,
+        ct: Duration,
+    ) -> Result<ProtectingGroupsCheck, OperationError> {
+        let mut missing = self.missing_protections().await?;
+        let mut restored = Vec::with_capacity(0);
+        let due = if restore == ProtectionRestore::Allowed {
+            watch.restores_due(&missing, ct)
+        } else {
+            Vec::with_capacity(0)
+        };
+        if !due.is_empty() {
+            for uuid in due {
+                // One transaction each, so that a failure doesn't undo the others.
+                let mut idms_prox_write = match self.idms.proxy_write(ct).await {
+                    Ok(txn) => txn,
+                    Err(err) => {
+                        // Such as in maintenance. Nothing was tried, so the next check does.
+                        debug!(?err, "Unable to restore a protecting group now");
+                        break;
+                    }
+                };
+                watch.record_attempt(uuid, ct);
+                let result = idms_prox_write
+                    .qs_write
+                    .kubidm_restore_protection(uuid)
+                    .and_then(|is_restored| {
+                        if is_restored {
+                            idms_prox_write.commit().map(|()| true)
+                        } else {
+                            Ok(false)
+                        }
+                    });
+                match result {
+                    Ok(true) => {
+                        watch.record_restored(uuid, ct);
+                        restored.push(uuid);
+                    }
+                    // Replication was faster.
+                    Ok(false) => {}
+                    Err(err) => error!(
+                        ?err,
+                        %uuid,
+                        "Unable to restore a built-in group that protects others, will retry in an hour"
+                    ),
+                }
+            }
+            // What was restored counts, also if this read fails.
+            match self.missing_protections().await {
+                Ok(still_missing) => missing = still_missing,
+                Err(err) if restored.is_empty() => return Err(err),
+                Err(err) => {
+                    warn!(
+                        ?err,
+                        "Unable to check the restored groups, will check again"
+                    );
+                    missing.retain(|group| !restored.contains(&group.uuid));
+                }
+            }
+        }
+        watch.report(&missing, restore, ct);
+        Ok(ProtectingGroupsCheck {
+            missing: missing.len(),
+            restored: restored.len(),
+        })
+    }
+
+    async fn missing_protections(&self) -> Result<Vec<MissingProtection>, OperationError> {
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        idms_prox_read.qs_read.kubidm_missing_protections()
     }
 
     #[instrument(
