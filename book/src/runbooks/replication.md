@@ -243,15 +243,11 @@ the entry, and the log says what it did:
 kubidm recycle-bin revive --name admin <uuid>
 ```
 
-Keep the clocks of all nodes in sync. If they are more than 10 minutes apart, nodes can keep a different version of such
-an entry until somebody changes it again. The log then has
-`Incoming changes from ... are further than 600 seconds in the
-future`.
-
 **During a rolling upgrade**, nodes that are not upgraded yet still move such entries to their own recycle bin. An
-upgraded node brings the entry back on all nodes when it pulls from them, and logs that it was repaired. One of the two
-changes can be lost, see `attributes_removed`. Upgrade all nodes within a week, and don't enable POSIX, temporary
-members or account policies for a group until that is done.
+upgraded node brings the entry back on all nodes if it gets that change from them, and logs that it was repaired. One of
+the two changes can be lost, see `attributes_removed`. In other cases the entry stays in the recycle bin of the old node
+only, and the first start after its upgrade logs `An entry is in the recycle bin of this server`, see below. Upgrade all
+nodes within a week, and don't enable POSIX, temporary members or account policies for a group until that is done.
 
 Before 1.13.0, and in upstream, each node decided this for itself. An entry could be in the recycle bin of one node and
 live on the others, and **after a week that node deleted it on all of them**. Each start of a node logs such entries:
@@ -265,10 +261,38 @@ live on the others, and **after a week that node deleted it on all of them**. Ea
    kubidm recycle-bin revive --name admin <uuid> --url https://idm1.example.com
    ```
 
-   The revive removes attributes that don't fit, such as temporary members, and the log names them. Set them again.
+   The revive removes attributes that don't fit, such as temporary members or the gid number. The log has them, and
+   their values if they are not secret. Set them again. A POSIX group could otherwise get another gid number.
 3. If the revive fails because an attribute is missing, the entry is broken on this node. Note what it has on a node
    where it is live, and create it again.
 4. If it should be gone, delete it on a node where it is live.
+
+## Clocks that are far apart
+
+Keep the clocks of all nodes in sync. If they are more than 10 minutes apart, and two nodes change the same entry in a
+way that [doesn't fit together](#changes-that-dont-fit-together), the nodes can keep different values. **Access that was
+removed on one node can then remain on another one**, for example of a temporary member or a POSIX group. Further
+replication doesn't correct that, and `kubidmd database verify` doesn't report it. Deletions are not affected.
+
+A node logs this warning each time it gets changes that are too far ahead of its own clock:
+
+```text
+Incoming changes from <server uuid> are further than 600 seconds in the future.
+```
+
+If you see it:
+
+1. Compare the time of all nodes, for example with `chronyc tracking` or `date -u`, and correct the wrong one.
+2. Search the logs of all nodes for `Changes from two servers didn't fit together` since the clock was wrong. Compare
+   these entries on every node, and also the groups where you removed access in that time. Look at temporary members and
+   POSIX attributes:
+
+   ```bash
+   kubidm group get <group> --name idm_admin --url https://idm1.example.com
+   ```
+
+3. If they differ, set **the same attribute** again, or remove it again, on the node that still has it. Another change
+   of the entry, such as its description, doesn't help.
 
 ## A removed member is back in a built-in group
 

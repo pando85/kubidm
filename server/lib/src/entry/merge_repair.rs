@@ -131,11 +131,26 @@ fn conflict_kind(classes: &Classes, changes: &EntryChangeState) -> Option<Confli
     )
 }
 
-/// What to say about removed attributes. Temporary members come with their values, as this is who
-/// loses access. Other attributes can hold secrets, so their values stay out.
+/// Removed attributes that are logged with their values, so that they can be set again. Others can
+/// hold secrets or personal data, so only their names are logged.
+const LOGGED_VALUES: [Attribute; 11] = [
+    Attribute::TimeBoundedMemberAttr,
+    Attribute::GidNumber,
+    Attribute::LoginShell,
+    Attribute::AcpSearchAttr,
+    Attribute::AcpCreateAttr,
+    Attribute::AcpCreateClass,
+    Attribute::AcpModifyPresentAttr,
+    Attribute::AcpModifyRemovedAttr,
+    Attribute::AcpModifyClass,
+    Attribute::AcpModifyPresentClass,
+    Attribute::AcpModifyRemoveClass,
+];
+
+/// What to say about removed attributes.
 fn describe_removed(attrs: &Eattrs, attr: &Attribute) -> String {
     match attrs.get(attr) {
-        Some(values) if *attr == Attribute::TimeBoundedMemberAttr => {
+        Some(values) if LOGGED_VALUES.contains(attr) => {
             let values: Vec<String> = values.to_proto_string_clone_iter().collect();
             format!("{attr} {values:?}")
         }
@@ -192,8 +207,8 @@ impl Entry<EntryIncremental, EntryCommitted> {
             }
         }
         // An older change id would hide this change from others for good. It can only be older if a
-        // clock is far off, see `consumer_apply_changes_v1`. Then the server with that clock sees
-        // the same problem, and what it does counts.
+        // clock is far off, see `consumer_apply_changes_v1`. Servers can then keep different values
+        // with the same change id, until this attribute is changed again.
         if self
             .valid
             .ecstate
@@ -598,5 +613,25 @@ impl EntrySealedCommitted {
         self.get_ava_as_iutf8(Attribute::Class)
             .and_then(|classes| conflict_kind(classes, self.get_changestate()))
             == Some(ConflictKind::LocalMark)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::valueset::{ValueSetUint32, ValueSetUtf8};
+
+    #[test]
+    fn test_describe_removed() {
+        let mut attrs = Eattrs::default();
+        attrs.insert(Attribute::GidNumber, ValueSetUint32::new(70_000));
+        attrs.insert(
+            Attribute::Description,
+            ValueSetUtf8::new("private".to_string()),
+        );
+        let gid = describe_removed(&attrs, &Attribute::GidNumber);
+        assert_eq!(gid, "gidnumber [\"70000\"]");
+        let other = describe_removed(&attrs, &Attribute::Description);
+        assert_eq!(other, "description");
     }
 }

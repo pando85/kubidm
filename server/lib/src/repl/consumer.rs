@@ -475,11 +475,12 @@ impl QueryServerWriteTransaction<'_> {
 
         // Preflight checks of the incoming RUV to ensure it's in a good state.
         let txn_cid = *self.get_cid();
+        let curtime = self.get_curtime();
         let ruv = self.be_txn.get_ruv_write();
 
         let change_count = ctx_schema_entries.len() + ctx_meta_entries.len() + ctx_entries.len();
 
-        ruv.incremental_preflight_validate_ruv(ctx_ranges, &txn_cid)
+        ruv.incremental_preflight_validate_ruv(ctx_ranges, &txn_cid, curtime)
             .inspect_err(|err| {
                 error!(
                     ?err,

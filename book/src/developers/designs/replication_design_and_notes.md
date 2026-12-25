@@ -760,8 +760,13 @@ A repair must have a newer change id than what it repairs. The clock of the othe
 `consumer_apply_changes_v1` first makes the change id of the transaction newer than all that arrives (`advance_cid`). It
 ignores change ids that are more than 10 minutes ahead of the clock of this server (`REPL_MAX_CID_ADVANCE`), because a
 clock that is far off must not spread. The limit must not count from the last change id: a clock that drifts away slowly
-would then take all servers along. If clocks are further apart, servers can stay different until the entry is changed
-again. A deletion still counts on all of them.
+would then take all servers along. A deletion still counts if clocks are further apart.
+
+Any other repair can then leave servers different. `repair_set` changes the value, but keeps the newer change id of the
+other server. So two servers can have different values with the same change id, and no further pull corrects that. For
+example, a server with the right time ends all temporary members, and one that is far ahead changes a member later. If
+the first one pulls first, it has no temporary member, and the other one keeps the member **with its access**. Only a
+newer change of the same attribute makes them equal, not another change of the entry.
 
 During a rolling upgrade, an older server moves such an entry to its own recycle bin, and sends that along with the
 change id that the class already had. `conflict_kind` tells this from a deletion and from a real conflict by the change
