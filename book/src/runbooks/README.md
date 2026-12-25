@@ -2,8 +2,9 @@
 
 Step-by-step procedures for the incidents and routine operations of a Kubidm deployment. Each runbook lists the
 symptoms, what to check (endpoints, metrics, logs), the commands that fix it, and how to verify the recovery. Commands
-use `/etc/kubidm/server.toml` and `https://idm.example.com:8443`; replace them with your paths and origin, and run
-`kubidmd` commands as the server user (in a container, through `docker exec` or `kubectl exec`).
+use the paths of the Debian package, such as `/etc/kubidmd/server.toml`, and `https://idm.example.com:8443`; replace
+them with [your paths](../server_configuration.md#where-the-files-are) and origin, and run `kubidmd` commands as the
+server user (in a container, through `docker exec` or `kubectl exec`).
 
 Start with [Health endpoints and metrics](health_and_metrics.md): it lists what to monitor and which alert leads to
 which runbook.

@@ -179,7 +179,7 @@ fails to start, don't just start it again: follow [Roll back](runbooks/upgrade_k
    ```bash
    systemctl stop kubidmd
    # install the new package
-   kubidmd configtest -c /etc/kubidm/server.toml
+   kubidmd configtest -c /etc/kubidmd/server.toml
    systemctl start kubidmd
    ```
 
@@ -187,7 +187,7 @@ fails to start, don't just start it again: follow [Roll back](runbooks/upgrade_k
 4. Take a new backup right after the upgrade ([step 6 of the upgrade runbook](runbooks/upgrade_kubidm.md#fix)):
 
    ```bash
-   kubidmd database backup -c /etc/kubidm/server.toml /var/lib/kubidm/post-upgrade.json.gz
+   kubidmd database backup -c /etc/kubidmd/server.toml /var/lib/private/kubidmd/post-upgrade.json.gz
    ```
 
 ## Helm Chart Update Procedure

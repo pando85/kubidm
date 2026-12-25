@@ -7,18 +7,34 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
-## [Unreleased]
+## [v1.13.0-rc.4] - 2026-12-25
 
-Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+Fourth Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.4` (and `kubidm-tools`, `radius`). Stable 1.13.0 follows once the rc has soaked and
+upstream Kanidm finalises its 1.13 storage series.
 
-### Security
+**Upgrading from 1.13.0-rc.3:** back up first, and **upgrade every server**: the replication fixes protect only servers
+that have them. Upgrade a server before you refresh it. Servers that already differ are not repaired by the upgrade and
+need a refresh by hand. After the upgrade, stop each server that ran a release candidate once and run
+`kubidmd database reindex`. The Kubidm extension level stays at 8. To go back, move the database file aside and restore
+the backup into a new one with 1.13.0-rc.3, see
+[Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back). The
+[release notes](https://github.com/pando85/kubidm/blob/master/RELEASE_NOTES.md) list what to check before. If you come
+from an older release candidate, read the sections below too. To migrate from Kanidm 1.12, see
+[Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
 
+**Security:**
+
+- 1.13.0-rc.1 to 1.13.0-rc.3: access through a dynamic group whose rule names another group, with `memberof` or
+  `directmemberof`, outlived the membership in that group. This includes temporary memberships and just-in-time access
+  that had ended. The first start after the upgrade takes this access away. See the first item below
+- In a replicated deployment, a server that was away for more than 7 days could keep deleted accounts and revoked
+  sessions, and bring them back on other servers. See the replication item below
 - Outbound SCIM: a target that repeated its bearer token in an error could get it stored as the target's last error, and
   from there logged and audited. The detail of a `401` is now dropped, another detail that holds the token, or a piece
   of it, is withheld, and transport and parse errors no longer name the URL or quote the response. Affects v1.13.0-rc.1
   to rc.3. Nothing already written is rewritten: if a target may have repeated its token, set a new one. See
   [SCIM target failing](https://pando85.github.io/kubidm/master/runbooks/scim_target_failing.html#a-token-in-an-old-error)
-
 - Replication: a server that starts no longer undoes changes to built-in groups that were made on another server while
   it was down. Until now **a member removed from `idm_admins` or another built-in group could come back on all
   servers**, and an added member or a change of the password badlist could be lost. Affects v1.13.0-rc.1 to rc.3 at
@@ -28,6 +44,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - **If you run more than one server, check the members of the built-in groups once all are upgraded.** What was undone
     is not repaired. See
     [A Removed Member Is Back](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-removed-member-is-back-in-a-built-in-group)
+  - The upgrade from Kanidm 1.12 adds a member to `idm_high_privilege`, so there it can still undo a change that was
+    made on another server in the meantime. Check the members of this group once all servers are upgraded
 
 **Behaviour changes operators must know:**
 
@@ -79,11 +97,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   times or the policy. OAuth2 clients and the JSON authorise API get the same answers as before. See
   [What the person sees](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#what-the-person-sees)
 - `kubidmd database restore`, `restore-s3` and `recover` can replace a database that this version can't load, such as
-  one a newer version wrote. So going back to 1.13.0 or later needs no file moved by hand. The backup is restored into a
-  new file that takes the place of the database once it is complete, with its owner and mode. The old database is kept
-  as `<database>.replaced-<time>`, and the command prints that name. It needs free space for a second database and a
-  file system with hard links. A failed restore changes nothing, and a database that is locked, in use, not readable or
-  damaged as a file is never replaced. See
+  one a newer version wrote. So going back to 1.13.0-rc.4 or later needs no file moved by hand. The backup is restored
+  into a new file that takes the place of the database once it is complete, with its owner and mode. The old database is
+  kept as `<database>.replaced-<time>`, and the command prints that name. It needs free space for a second database and
+  a file system with hard links. A failed restore changes nothing, and a database that is locked, in use, not readable
+  or damaged as a file is never replaced. See
   [Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back)
 - OAuth2: ID tokens say how the person signed in, with the `acr` and `amr` claims, and discovery lists
   `acr_values_supported`. The consent page tells the person. Access tokens and userinfo don't change, and a custom claim
@@ -94,6 +112,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Web interface: "My access", under "My account", shows people which groups they are in, which of these memberships end
   and when, which come through another group, and which of their access requests wait. It shows nothing about others.
   See [My Access](https://pando85.github.io/kubidm/master/accounts/my_access.html)
+- `kubidm system federation` manages external sign-in providers, and `kubidm person federation` links people to them.
+  The client secret is read from a hidden prompt or a file, and never printed
+- `kubidmd database list-backups` shows the key identifier of encrypted local backups. The plan of a recovery says how
+  many records are replayed and skipped, and how many entries they change
 
 ### Fixed
 
@@ -113,6 +135,7 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   [The Node Refuses Changes](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-node-refuses-changes)
 - If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
   and says what to do. Before, a deleted domain info was taken for a new database
+- `kubidmd --help` no longer shows the server settings as positional arguments. It lists their environment variables
 - A deleted entry no longer keeps its name in the index, and a synchronised entry no longer keeps an external ID that it
   gave up. If the old value was looked up in the transaction that removed it, it was stored again, until the next
   reindex. An upgrade from 1.12 reindexes. If the server already ran a 1.13.0 release candidate, stop it and run

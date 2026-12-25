@@ -19,7 +19,7 @@ serves the `kubidm_scim_target_*` metrics. Run the checks against it. Managing t
 ```bash
 kubidm system scim-target list --name admin
 kubidm system scim-target status my_app --name admin   # enabled, dry run, last success, last error, pending
-curl -sk -H "Authorization: Bearer $(cat /etc/kubidm/metrics-token)" https://idm.example.com:8443/metrics \
+curl -sk -H "Authorization: Bearer $(cat /etc/kubidmd/metrics-token)" https://idm.example.com:8443/metrics \
     | grep '^kubidm_scim_target_'
 journalctl -u kubidmd | grep 'Outbound SCIM provisioning'
 ```
