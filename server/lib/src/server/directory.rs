@@ -23,6 +23,7 @@ use std::sync::Arc;
 use time::OffsetDateTime;
 
 pub mod oauth2;
+pub mod rules;
 
 /// How many entries are asked for in one filter.
 const LOOKUP_CHUNK: usize = 32;
@@ -174,6 +175,8 @@ pub struct DirectoryRights {
     /// lets those make one who may only change the UNIX password or SSH keys. That does not help
     /// anyone to sign in here, so it does not count.
     pub reset_credentials: bool,
+    /// Change the rule of a dynamic group. It is checked when it is written.
+    pub rule: bool,
 }
 
 /// One person, group or OAuth2 client.
@@ -514,6 +517,7 @@ impl QueryServerReadTransaction<'_> {
                     ]
                     .into_iter()
                     .any(resets),
+                rule: is(EntryClass::DynGroup) && changes(Attribute::DynGroupFilter),
             },
             synced: is(EntryClass::SyncObject),
             builtin: is(EntryClass::Builtin) || uuid <= UUID_ANONYMOUS,
@@ -980,7 +984,8 @@ mod tests {
                 add_members: true,
                 remove_members: true,
                 delete: true,
-                reset_credentials: false
+                reset_credentials: false,
+                rule: false
             }
         );
         assert!(!record.builtin && !record.synced && !record.dynamic && !record.high_privilege);

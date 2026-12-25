@@ -284,7 +284,7 @@ fn count_admin_dyngroups(qs: &mut QueryServerWriteTransaction) -> Result<usize, 
 }
 
 /// An administrator-managed dynamic group, as far as its relations to other groups matter.
-pub(super) struct AdminDynGroup {
+pub(crate) struct AdminDynGroup {
     pub(super) uuid: Uuid,
     pub(super) display_id: String,
     /// The groups it is in, directly or through nesting.
@@ -313,8 +313,8 @@ impl AdminDynGroup {
 }
 
 /// Collect the groups that a rule refers to by membership.
-fn collect_references(
-    qs: &mut QueryServerWriteTransaction,
+fn collect_references<'a>(
+    qs: &mut impl QueryServerTransaction<'a>,
     rule: &ProtoFilter,
     group: &mut AdminDynGroup,
 ) -> Result<(), OperationError> {
@@ -340,8 +340,8 @@ fn collect_references(
     }
 }
 
-fn load_admin_dyngroups(
-    qs: &mut QueryServerWriteTransaction,
+pub(crate) fn load_admin_dyngroups<'a>(
+    qs: &mut impl QueryServerTransaction<'a>,
 ) -> Result<Vec<AdminDynGroup>, OperationError> {
     let filter = filter!(f_eq(Attribute::Class, EntryClass::DynGroup.into()));
     let mut groups = Vec::new();
@@ -386,7 +386,7 @@ fn is_self_dependent(groups: &[AdminDynGroup], start: &AdminDynGroup) -> bool {
 }
 
 /// The groups for which [is_self_dependent] holds.
-pub(super) fn self_dependent(groups: &[AdminDynGroup]) -> BTreeSet<Uuid> {
+pub(crate) fn self_dependent(groups: &[AdminDynGroup]) -> BTreeSet<Uuid> {
     groups
         .iter()
         .filter(|group| is_self_dependent(groups, group))

@@ -21,15 +21,15 @@ const ENDLESS_GROUP: &str = "dir_endless_group";
 
 const EVIL: &str = r#""><script>alert(1)</script>"#;
 
-struct Answer {
-    status: StatusCode,
-    retarget: String,
-    redirect: String,
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) retarget: String,
+    pub(crate) redirect: String,
     caching: String,
-    html: String,
+    pub(crate) html: String,
 }
 
-struct Visitor {
+pub(crate) struct Visitor {
     session: KubidmClient,
     browser: reqwest::Client,
 }
@@ -59,32 +59,32 @@ impl Visitor {
         }
     }
 
-    async fn open(&self, path: &str) -> Answer {
+    pub(crate) async fn open(&self, path: &str) -> Answer {
         let url = self.session.make_url(path);
         let request = self.browser.get(url).header(header::ACCEPT, "text/html");
         self.send(request).await
     }
 
-    async fn page(&self, path: &str) -> String {
+    pub(crate) async fn page(&self, path: &str) -> String {
         let answer = self.open(path).await;
         assert_eq!(answer.status, StatusCode::OK, "{path}");
         answer.html
     }
 
     /// The way another site can send a form: without the header that only our own scripts can set.
-    async fn forge(&self, path: &str, form: &[(&str, &str)]) -> Answer {
+    pub(crate) async fn forge(&self, path: &str, form: &[(&str, &str)]) -> Answer {
         let url = self.session.make_url(&format!("/ui/api/admin{path}"));
         self.send(self.browser.post(url).form(form)).await
     }
 
-    async fn post(&self, path: &str, form: &[(&str, &str)]) -> Answer {
+    pub(crate) async fn post(&self, path: &str, form: &[(&str, &str)]) -> Answer {
         let url = self.session.make_url(&format!("/ui/api/admin{path}"));
         let request = self.browser.post(url).header("HX-Request", "true");
         self.send(request.form(form)).await
     }
 
     /// Confirm that it is them. Until then, a session can only read.
-    async fn unlock(&self) {
+    pub(crate) async fn unlock(&self) {
         self.session
             .reauth_simple_password(NOT_ADMIN_TEST_PASSWORD)
             .await
@@ -107,7 +107,7 @@ async fn login(rsclient: &KubidmClient, id: &str, password: &str) -> Visitor {
 }
 
 /// Create a person who is in these groups, and sign in as them.
-async fn visitor(rsclient: &KubidmClient, id: &str, groups: &[&str]) -> Visitor {
+pub(crate) async fn visitor(rsclient: &KubidmClient, id: &str, groups: &[&str]) -> Visitor {
     rsclient
         .idm_person_account_create(id, id)
         .await
@@ -135,7 +135,7 @@ async fn person_uuid(rsclient: &KubidmClient, id: &str) -> String {
         .clone()
 }
 
-async fn group_uuid(rsclient: &KubidmClient, id: &str) -> String {
+pub(crate) async fn group_uuid(rsclient: &KubidmClient, id: &str) -> String {
     rsclient
         .idm_group_get(id)
         .await
@@ -145,7 +145,7 @@ async fn group_uuid(rsclient: &KubidmClient, id: &str) -> String {
         .clone()
 }
 
-async fn login_idm_admin(rsclient: &KubidmClient) {
+pub(crate) async fn login_idm_admin(rsclient: &KubidmClient) {
     rsclient
         .auth_simple_password(IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD)
         .await

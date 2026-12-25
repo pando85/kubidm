@@ -43,6 +43,7 @@ fn page(group: DirectoryRecord, privileged: bool) -> GroupPage {
             pager: None,
             page: 1,
         }),
+        rule: None,
         privileged,
         now: now(),
     }
@@ -101,4 +102,42 @@ fn change_is_escaped() {
     .expect("render");
     assert!(!html.contains("<script>alert"), "{html}");
     assert!(html.contains("2 memberships have an end date."), "{html}");
+}
+
+#[test]
+fn a_group_without_members_says_why() {
+    use kubidmd_lib::server::directory::rules::DirectoryRuleFault;
+
+    let shown = |fault, privileged| {
+        let mut group = DirectoryRecord {
+            dynamic: true,
+            ..record(1, "by_rule")
+        };
+        group.row.members = Some(0);
+        group.rights.rule = true;
+        let mut page = page(group, privileged);
+        page.members.as_mut().expect("members").rows.clear();
+        page.rule = Some(DirectoryRule {
+            fault,
+            ..DirectoryRule::default()
+        });
+        html(page)
+    };
+    let nobody = "Nobody matches the rule now.";
+    let html = shown(None, true);
+    assert!(html.contains(nobody) && html.contains("no right to read the rule"));
+    assert!(html.contains("/rule\""));
+
+    let html = shown(
+        Some(DirectoryRuleFault::BuiltinParent {
+            builtin: vec![reference(KIND, 5, EVIL)],
+            through: vec![reference(KIND, 6, EVIL)],
+        }),
+        false,
+    );
+    assert!(html.contains("This group has no members while it is in a built-in group."));
+    assert!(html.contains("The note about the rule says why."));
+    assert!(!html.contains(nobody) && !html.contains("<script>alert"));
+    // Not before confirming that it is them.
+    assert!(!html.contains("/rule\"") && html.contains("first confirm that it's you"));
 }

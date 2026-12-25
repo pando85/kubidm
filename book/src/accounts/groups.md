@@ -94,6 +94,15 @@ kubidm group delete engineering --name idm_admin
 
 The members are listed in the `dynmember` attribute of the group.
 
+In the web interface, **Admin > Groups > Add group > Add a group with a rule** makes a dynamic group from a list of
+conditions: who is in a group or not, and what an email address or a name contains. The conditions refer to groups by
+UUID, so these can be renamed later. Write any other rule as JSON there. The page of a dynamic group shows its rule in
+words to everyone who may read it, and **Change** next to it changes the rule. If the server refuses a rule, the page
+says why.
+
+An older version may have accepted a dynamic group in a built-in group, or a rule that depends on itself. The page of
+such a group says so, and what to change.
+
 A rule on `memberof` or `directmemberof` follows the membership it names, whatever changes it: someone is added or
 removed, a nested group moves, a [temporary membership](time_bounded_membership.md) or
 [just-in-time access](../access_control/just_in_time_access.md) starts, ends or is revoked, or the change arrives from

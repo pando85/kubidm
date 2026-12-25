@@ -294,3 +294,113 @@ test("OAuth2 clients", async ({ page, request }) => {
         }
     });
 });
+
+test("Groups with a rule", async ({ page, request }) => {
+    test.setTimeout(300_000);
+    const { idmAdmin } = await administrators(request);
+    for (const [name, displayname] of [
+        ["rita.rules", "Rita Rules"],
+        ["omar.stein", "Omar Stein"],
+        ["lena.park", "Lena Park"],
+    ]) {
+        await createPerson(idmAdmin, name, displayname);
+    }
+    const secret = await setCredentials(idmAdmin, "rita.rules");
+    for (const group of ["idm_dyngroup_admins", "idm_group_admins", "idm_people_admins"]) {
+        await idmAdmin.addMembers(group, ["rita.rules"]);
+    }
+    for (const [name, members] of [
+        ["engineering", ["omar.stein", "lena.park"]],
+        ["contractors", ["lena.park"]],
+    ]) {
+        await createGroup(idmAdmin, name);
+        await idmAdmin.addMembers(name, members);
+    }
+    await signIn(page, "rita.rules", PASSWORD, secret);
+    await unlock(page, PASSWORD, secret);
+    const tests = page.locator('select[name="test"]');
+    const values = page.locator('input[name="value"]');
+
+    await test.step("Add a group with a rule", async () => {
+        await page.goto("/ui/admin/group/new");
+        await picture(page, "group-new-with-link");
+        await page.getByRole("link", { name: "Add a group with a rule" }).click();
+        await expect(page.locator("#name")).toBeFocused();
+        await picture(page, "rule-new");
+        await page.locator("#name").fill("vpn_engineers");
+        await page.locator("#description").fill("Can use the VPN of the engineers.");
+        await values.fill("engineering");
+        await button(page, "Add a condition").click();
+        await expect(values).toHaveCount(2);
+        await expect(values.nth(1)).toBeFocused();
+        await expect(values.nth(0)).toHaveValue("engineering");
+        await ready(button(page, "Add group"));
+        await tests.nth(1).selectOption("not_in_group");
+        await values.nth(1).fill("contractor");
+
+        // The Enter key sends the form and does not press a button of a condition.
+        await values.nth(1).press("Enter");
+        await expect(page.getByText("No group has this name.")).toBeVisible();
+        await expect(values.nth(1)).toBeFocused();
+        await picture(page, "rule-new-error");
+        await ready(button(page, "Add group"));
+        await values.nth(1).fill("contractors");
+        await button(page, "Add group").click();
+        await expect(page.getByText("The group was added. Its rule decides who is in it.")).toBeVisible();
+        await expect(heading(page)).toContainText("vpn_engineers has 1 member");
+        await expect(page.locator("#members")).toContainText("Omar Stein");
+        await picture(page, "rule-group");
+    });
+
+    await test.step("Change the rule", async () => {
+        await page.getByRole("link", { name: "Change the rule" }).click();
+        await expect(values.nth(1)).toHaveValue("contractors");
+        await picture(page, "rule-change");
+        await page.getByRole("button", { name: "Remove condition 2" }).click();
+        await expect(values).toHaveCount(1);
+        await ready(values);
+        await values.fill("vpn_engineers");
+        await button(page, "Save rule").click();
+        await expect(page.getByText("A rule would then ask for the members that it decides itself.")).toBeVisible();
+        await picture(page, "rule-refused");
+        await values.fill("engineering");
+        await button(page, "Write it as JSON").click();
+        await expect(page.locator("#json")).toBeFocused();
+        await picture(page, "rule-json");
+        await ready(button(page, "Save rule"));
+        await page
+            .locator("#json")
+            .fill(
+                '{"or":[{"eq":["memberof","engineering"]},{"and":[{"eq":["class","person"]},{"cnt":["name","rita"]}]}]}',
+            );
+        await button(page, "Save rule").click();
+        await expect(page.getByText("Your changes were saved.")).toBeVisible();
+        await expect(heading(page)).toContainText("vpn_engineers has 3 members");
+        await picture(page, "rule-group-nested");
+    });
+
+    await test.step("Relations that a rule must not have", async () => {
+        await page.goto(`/ui/admin/group/${await idmAdmin.uuid("group", "engineering")}/view`);
+        await page.locator("#add-member-input").fill("vpn_engineers");
+        await button(page, "Add member").click();
+        await expect(page.locator("#add-member-refusal")).toContainText("the members that it decides itself");
+        await picture(page, "rule-member-refused");
+        await button(page, "Delete group").click();
+        const dialog = page.locator("#deleteModal");
+        await button(dialog, "Delete group").click();
+        await expect(dialog).toContainText("First change the rule of vpn_engineers");
+        await picture(page, "rule-delete-refused", { wholePage: false });
+    });
+
+    await test.step("Narrow screens", async () => {
+        const group = await idmAdmin.uuid("group", "vpn_engineers");
+        for (const path of ["/ui/admin/group/new/rule", `/ui/admin/group/${group}/view`]) {
+            await page.goto(path);
+            for (const width of [320, 390]) {
+                await page.setViewportSize({ width, height: 800 });
+                const tooWide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+                expect(tooWide, `${path} at ${width}`).toBeLessThanOrEqual(0);
+            }
+        }
+    });
+});
