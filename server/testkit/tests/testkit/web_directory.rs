@@ -797,6 +797,18 @@ async fn test_web_directory_oauth2_client(rsclient: &KubidmClient) {
             assert!(!refused.html.contains(&secret));
         }
     }
+    // Neither does an action tell a client that is hidden from one that does not exist.
+    let words = |html: &str| html.split("Operation").next().map(str::to_string);
+    for what in ["secret", "remove"] {
+        let hidden = plain.post(&format!("/oauth2/{uuid}/{what}"), &[]).await;
+        let missing = format!("/oauth2/11111111-1111-4111-8111-111111111111/{what}");
+        let missing = plain.post(&missing, &[]).await;
+        assert_eq!(hidden.status, missing.status, "{what}");
+        assert_eq!(words(&hidden.html), words(&missing.html), "{what}");
+        let refused = member.post(&format!("/oauth2/{uuid}/{what}"), &[]).await;
+        assert!(refused.html.contains("have the right to"), "{what}");
+        assert!(refused.html.contains("ask an administrator"), "{what}");
+    }
 
     // The administrator, before and after confirming that it is them.
     let html = admin.page("/ui/admin/oauth2").await;
@@ -810,18 +822,23 @@ async fn test_web_directory_oauth2_client(rsclient: &KubidmClient) {
         let refused = admin.post(path, &[]).await;
         assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
         assert!(!refused.html.contains(&secret));
+        // They have the right, so it doesn't say that they don't.
+        assert!(refused.html.contains("First confirm that it"));
+        assert!(!refused.html.contains("the right"), "{path}");
     }
 
     admin.unlock().await;
     let page = admin.open(&view).await;
     assert!(page.html.contains("Show secret") && page.html.contains("deleteModal"));
     assert!(!page.html.contains(&secret));
-    // Another site can't ask for it, and opening the address does not show it.
-    let forged = admin.forge(&show, &[]).await;
-    assert_ne!(forged.status, StatusCode::OK);
-    assert!(!forged.html.contains(&secret));
-    let opened = admin.open(&format!("/ui/api/admin{show}")).await;
-    assert_ne!(opened.status, StatusCode::OK);
+    // Another site can't ask for it or delete the client, and opening the addresses does neither.
+    for path in [&show, &remove] {
+        let forged = admin.forge(path, &[]).await;
+        assert_ne!(forged.status, StatusCode::OK, "{path}");
+        assert!(!forged.html.contains(&secret));
+        let opened = admin.open(&format!("/ui/api/admin{path}")).await;
+        assert_ne!(opened.status, StatusCode::OK, "{path}");
+    }
     let shown = admin.post(&show, &[]).await;
     assert_eq!(shown.status, StatusCode::OK);
     assert!(shown.html.contains(&secret));
@@ -854,4 +871,7 @@ async fn test_web_directory_oauth2_client(rsclient: &KubidmClient) {
         .await
         .contains("The OAuth2 client was deleted."));
     assert_eq!(admin.open(&view).await.status, StatusCode::NOT_FOUND);
+    let gone = admin.post(&show, &[]).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert!(!gone.html.contains(&secret));
 }

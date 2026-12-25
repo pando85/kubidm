@@ -237,13 +237,25 @@ impl ClientPage {
                 "This is for old apps. Use ES256 if the app supports it.",
             )
         });
+        let access = settings.readable_access_tokens.map(|readable| {
+            Setting::new(
+                "Access tokens without OpenID Connect",
+                if readable {
+                    "The app can read them (RFC 9068)"
+                } else {
+                    "Only this server can read them"
+                },
+            )
+        });
         let refresh = settings
             .refresh_token_expiry
             .map(|seconds| Setting::new("Refresh tokens last", duration_words(seconds)));
-        [pkce, consent, localhost, username, signature, refresh]
-            .into_iter()
-            .flatten()
-            .collect()
+        [
+            pkce, consent, localhost, username, signature, access, refresh,
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// The command line tool can do more for them than this page.
@@ -252,7 +264,7 @@ impl ClientPage {
     }
 
     fn can_show_secret(&self) -> bool {
-        self.privileged && self.client.read_secret
+        self.privileged && self.client.read_secret_now
     }
 
     fn may_delete(&self) -> bool {
@@ -260,23 +272,25 @@ impl ClientPage {
     }
 
     fn can_delete(&self) -> bool {
-        self.privileged && self.may_delete()
+        self.privileged && self.may_delete() && self.client.delete_now
     }
 
     fn has_aside(&self) -> bool {
         self.can_show_secret() || self.can_delete()
     }
 
-    /// Something could be done, but not before confirming that it is them.
-    fn is_locked(&self) -> bool {
-        !self.privileged && (self.may_delete() || self.client.read_secret)
-    }
-
-    fn locked_words(&self) -> &'static str {
-        match (self.client.read_secret, self.may_delete()) {
-            (true, true) => "To see the secret or delete this client, first confirm that it's you.",
-            (true, false) => "To see the secret, first confirm that it's you.",
-            (false, _) => "To delete this client, first confirm that it's you.",
+    /// What could be done, but not before confirming that it is them. An access profile can ask for
+    /// a confirmation that is more recent than the one that unlocked the session.
+    fn locked_words(&self) -> Option<&'static str> {
+        let secret = self.client.read_secret && !self.can_show_secret();
+        let delete = self.may_delete() && !self.can_delete();
+        match (secret, delete) {
+            (true, true) => {
+                Some("To see the secret or delete this client, first confirm that it's you.")
+            }
+            (true, false) => Some("To see the secret, first confirm that it's you."),
+            (false, true) => Some("To delete this client, first confirm that it's you."),
+            (false, false) => None,
         }
     }
 }
@@ -329,9 +343,7 @@ pub(crate) async fn secret(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Respo
     // The right to read is enough for the API. Here someone could sit down at a browser that was
     // left open, so the person confirms that it is them, as for a change.
     if !visit.privileged {
-        let refusal = Refusal::new(StatusCode::FORBIDDEN, "First confirm that it's you.")
-            .next("Open this page again and unlock it.");
-        return Ok(visit.refuse(PLACE, refusal));
+        return Ok(visit.refuse_locked(PLACE));
     }
     let secret = visit
         .state
@@ -345,7 +357,8 @@ pub(crate) async fn secret(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Respo
             Refusal::new(
                 StatusCode::FORBIDDEN,
                 "Your account doesn't have the right to read the secret of this client.",
-            ),
+            )
+            .unlock_or_ask(),
         ),
         Err(err) => visit.refuse(PLACE, Refusal::from_error(&err)),
     })
@@ -353,6 +366,10 @@ pub(crate) async fn secret(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Respo
 
 pub(crate) async fn delete(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Response, Response> {
     const PLACE: &str = "delete-refusal";
+    // The server refuses it too, but can't say that only the confirmation is missing.
+    if !visit.privileged {
+        return Ok(visit.refuse_locked(PLACE));
+    }
     let deleted = visit
         .state
         .qe_w_ref
@@ -370,7 +387,8 @@ pub(crate) async fn delete(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Respo
             Refusal::new(
                 StatusCode::FORBIDDEN,
                 "Your account doesn't have the right to delete this client.",
-            ),
+            )
+            .unlock_or_ask(),
         ),
         Err(err) => visit.refuse(PLACE, Refusal::from_error(&err)),
     })

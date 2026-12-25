@@ -34,9 +34,13 @@ fn managed() -> (DirectoryRecord, OAuth2ClientDetail) {
             allows_localhost: None,
             short_username: Some(false),
             signature: Some(AsymmetricAlg::ES256),
+            readable_access_tokens: Some(true),
             refresh_token_expiry: Some(57_600),
         },
+        is_partial: false,
         read_secret: true,
+        read_secret_now: true,
+        delete_now: true,
     };
     (record, client)
 }
@@ -62,7 +66,12 @@ fn what_a_manager_sees() {
     assert!(page.contains("email, openid") && page.contains("16 hours"));
     assert!(page.contains("/secret\"") && page.contains("deleteModal"));
     assert!(!page.contains("href=\"/ui/unlock\"") && !page.contains("k-warn"));
-    for absent in ["Extra scopes", "Custom claims", "id=\"client-secret\""] {
+    for absent in [
+        "Extra scopes",
+        "Custom claims",
+        "id=\"client-secret\"",
+        "can't see everything",
+    ] {
         assert!(!page.contains(absent), "{absent}");
     }
 }
@@ -85,10 +94,32 @@ fn locked_and_partly_allowed() {
     let (record, client) = managed();
     let no_secret = OAuth2ClientDetail {
         read_secret: false,
+        read_secret_now: false,
         ..client
     };
     let page = html((record, no_secret), true);
     assert!(!page.contains("/secret\"") && page.contains("deleteModal"));
+}
+
+/// An access profile can ask for a confirmation that is more recent than the unlocked time.
+#[test]
+fn confirmed_too_long_ago() {
+    let old = |read_secret_now, delete_now| {
+        let (record, client) = managed();
+        let client = OAuth2ClientDetail {
+            read_secret_now,
+            delete_now,
+            ..client
+        };
+        html((record, client), true)
+    };
+    let page = old(false, true);
+    assert!(page.contains("To see the secret, first") && page.contains("href=\"/ui/unlock\""));
+    assert!(!page.contains("/secret\"") && page.contains("deleteModal"));
+
+    let page = old(true, false);
+    assert!(page.contains("To delete this client, first"));
+    assert!(page.contains("/secret\"") && !page.contains("deleteModal"));
 }
 
 #[test]
@@ -101,11 +132,16 @@ fn only_what_the_reader_can_read() {
         extra_scopes: None,
         claims: None,
         settings: OAuth2ClientSettings::default(),
+        is_partial: true,
         read_secret: false,
+        read_secret_now: false,
+        delete_now: false,
         ..client
     };
     let page = html((record(7, "wiki"), client), true);
     assert!(page.contains("You can't see who can use it"));
+    // Or a missing part would look like one that is empty.
+    assert!(page.contains("can't see everything about this client"));
     for absent in [
         "Other redirect",
         "Sign-in settings",

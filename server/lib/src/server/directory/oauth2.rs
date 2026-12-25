@@ -48,6 +48,8 @@ pub struct OAuth2ClientSettings {
     pub allows_localhost: Option<bool>,
     pub short_username: Option<bool>,
     pub signature: Option<AsymmetricAlg>,
+    /// In sign-ins without OpenID Connect, access tokens are signed tokens that the app can read.
+    pub readable_access_tokens: Option<bool>,
     /// In seconds.
     pub refresh_token_expiry: Option<u32>,
 }
@@ -67,8 +69,16 @@ pub struct OAuth2ClientDetail {
     pub extra_scopes: Option<Vec<OAuth2GroupScopes>>,
     pub claims: Option<Vec<OAuth2GroupClaim>>,
     pub settings: OAuth2ClientSettings,
+    /// The reader can't read something of the above that this type of client has.
+    pub is_partial: bool,
     /// There is a secret, and the reader may read it, now or after confirming that it is them.
     pub read_secret: bool,
+    /// The same, without confirming first. An access profile can ask for a recent confirmation, so
+    /// this can be `false` in an unlocked session too.
+    pub read_secret_now: bool,
+    /// The reader may delete it without confirming first. See `DirectoryRights::delete` for whether
+    /// they may at all.
+    pub delete_now: bool,
 }
 
 impl QueryServerReadTransaction<'_> {
@@ -84,11 +94,10 @@ impl QueryServerReadTransaction<'_> {
         let found = self.directory_all(ident, DirectoryKind::Clients, Some(uuid_is))?;
         let access = self.get_accesscontrols();
         let unlocked = ident.project_reauthenticated(access.get_curtime());
-        let may_read = access
+        let now = access
             .effective_permission_check(ident, None, &found)?
             .pop()
-            .ok_or(OperationError::NoMatchingEntries)?
-            .search;
+            .ok_or(OperationError::NoMatchingEntries)?;
         let may_read_unlocked = access
             .effective_permission_check(&unlocked, None, &found)?
             .pop()
@@ -110,6 +119,7 @@ impl QueryServerReadTransaction<'_> {
             Attribute::OAuth2PreferShortUsername,
             Attribute::OAuth2IdTokenAlgorithm,
             Attribute::OAuth2JwtLegacyCryptoEnable,
+            Attribute::OAuth2RFC9068Tokens,
             Attribute::OAuth2RefreshTokenExpiry,
         ];
         let entry = self
@@ -117,7 +127,7 @@ impl QueryServerReadTransaction<'_> {
             .pop()
             .ok_or(OperationError::NoMatchingEntries)?;
 
-        let readable = |attr: Attribute| allows(&may_read, &attr);
+        let readable = |attr: Attribute| allows(&now.search, &attr);
         let is = |class: EntryClass| entry.attribute_equality(Attribute::Class, &class.into());
         let client_type = if is(EntryClass::OAuth2ResourceServerBasic) {
             Some(OAuth2ClientType::Confidential)
@@ -133,7 +143,32 @@ impl QueryServerReadTransaction<'_> {
             readable(attr.clone()).then(|| entry.get_ava_single_bool(attr).unwrap_or(default))
         };
 
-        let signature = if self.get_domain_version() >= DOMAIN_LEVEL_1_13 {
+        let domain_level = self.get_domain_version();
+        let signature_attr = if domain_level >= DOMAIN_LEVEL_1_13 {
+            Attribute::OAuth2IdTokenAlgorithm
+        } else {
+            Attribute::OAuth2JwtLegacyCryptoEnable
+        };
+        // What every client has, and then what depends on its type or on the domain level.
+        let is_partial = [
+            Attribute::Class,
+            Attribute::OAuth2RsOriginLanding,
+            Attribute::OAuth2RsOrigin,
+            Attribute::OAuth2RsScopeMap,
+            Attribute::OAuth2RsSupScopeMap,
+            Attribute::OAuth2RsClaimMap,
+            Attribute::OAuth2PreferShortUsername,
+            Attribute::OAuth2RefreshTokenExpiry,
+            signature_attr.clone(),
+        ]
+        .into_iter()
+        .chain(is_confidential.then_some(Attribute::OAuth2AllowInsecureClientDisablePkce))
+        .chain(is_confidential.then_some(Attribute::OAuth2ConsentPromptEnable))
+        .chain(is_public.then_some(Attribute::OAuth2AllowLocalhostRedirect))
+        .chain((domain_level >= DOMAIN_LEVEL_1_13).then_some(Attribute::OAuth2RFC9068Tokens))
+        .any(|attr| !readable(attr));
+
+        let signature = if signature_attr == Attribute::OAuth2IdTokenAlgorithm {
             readable(Attribute::OAuth2IdTokenAlgorithm).then(|| {
                 entry
                     .get_ava_single_asymmetric_alg(Attribute::OAuth2IdTokenAlgorithm)
@@ -164,6 +199,11 @@ impl QueryServerReadTransaction<'_> {
                 .filter(|_| is_public),
             short_username: switch(Attribute::OAuth2PreferShortUsername, false),
             signature,
+            readable_access_tokens: switch(
+                Attribute::OAuth2RFC9068Tokens,
+                domain_level <= DOMAIN_LEVEL_1_13,
+            )
+            .filter(|_| domain_level >= DOMAIN_LEVEL_1_13),
             refresh_token_expiry: readable(Attribute::OAuth2RefreshTokenExpiry).then(|| {
                 entry
                     .get_ava_single_uint32(Attribute::OAuth2RefreshTokenExpiry)
@@ -218,8 +258,12 @@ impl QueryServerReadTransaction<'_> {
             extra_scopes: scopes_of(Attribute::OAuth2RsSupScopeMap)?,
             claims: readable(Attribute::OAuth2RsClaimMap).then_some(group_claims),
             settings,
+            is_partial,
             read_secret: is_confidential
                 && allows(&may_read_unlocked, &Attribute::OAuth2RsBasicSecret),
+            read_secret_now: is_confidential
+                && allows(&now.search, &Attribute::OAuth2RsBasicSecret),
+            delete_now: now.delete,
         })
     }
 
@@ -425,10 +469,13 @@ mod tests {
                 allows_localhost: None,
                 short_username: Some(false),
                 signature: Some(AsymmetricAlg::ES256),
+                readable_access_tokens: Some(true),
                 refresh_token_expiry: Some(600),
             }
         );
-        assert!(wiki.read_secret);
+        assert!(!wiki.is_partial);
+        // Deleting takes an unlocked session. For the secret, the page asks for one.
+        assert!(wiki.read_secret && wiki.read_secret_now && !wiki.delete_now);
 
         // The defaults, and what only a public client has.
         let phone = txn.directory_oauth2_client(&admin, PHONE).expect("client");
@@ -442,10 +489,11 @@ mod tests {
                 allows_localhost: Some(false),
                 short_username: Some(false),
                 signature: Some(AsymmetricAlg::ES256),
+                readable_access_tokens: Some(true),
                 refresh_token_expiry: Some(OAUTH_REFRESH_TOKEN_EXPIRY),
             }
         );
-        assert!(!phone.read_secret);
+        assert!(!phone.is_partial && !phone.read_secret && !phone.read_secret_now);
 
         let stored = txn
             .internal_search_uuid(WIKI)
@@ -518,7 +566,10 @@ mod tests {
                 extra_scopes: None,
                 claims: None,
                 settings: OAuth2ClientSettings::default(),
+                is_partial: true,
                 read_secret: false,
+                read_secret_now: false,
+                delete_now: false,
             }
         );
         assert_eq!(
@@ -546,3 +597,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "oauth2_rights_tests.rs"]
+mod rights_tests;

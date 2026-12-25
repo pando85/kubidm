@@ -226,6 +226,9 @@ test("OAuth2 clients", async ({ page, request }) => {
         expect(page.url()).not.toContain(stored);
         const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
         expect(kept).not.toContain(stored);
+        // A browser that keeps the page for Back gets it without the secret.
+        await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+        expect(await page.content()).not.toContain(stored);
         // It is gone after leaving the page.
         await page.goto("/ui/admin/oauth2");
         await page.goBack();
@@ -243,5 +246,16 @@ test("OAuth2 clients", async ({ page, request }) => {
         await expect(page.getByText("The OAuth2 client was deleted.")).toBeVisible();
         await expect(page.getByRole("link", { name: "Phone App" })).toHaveCount(0);
         await picture(page, "oauth2-client-deleted");
+    });
+
+    await test.step("A long name without spaces", async () => {
+        await client("_basic", "long_name", "W".repeat(120));
+        await page.goto(`/ui/admin/oauth2/${await idmAdmin.uuid("oauth2", "long_name")}/view`);
+        await expect(button(page, "Show secret")).toBeVisible();
+        for (const width of [320, 390, 1280]) {
+            await page.setViewportSize({ width, height: 800 });
+            const tooWide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+            expect(tooWide, `at ${width}`).toBeLessThanOrEqual(0);
+        }
     });
 });

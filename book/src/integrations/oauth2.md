@@ -281,7 +281,7 @@ kubidm system oauth2 show-basic-secret nextcloud
 
 **Admin > OAuth2** lists the clients that you may see. The page of a client shows the groups that can use it with their
 scopes and claims, its redirect URLs and its settings, and marks settings that weaken it. It also has the client ID and
-the discovery URL to copy into the application. What your account may not read is left out.
+the discovery URL to copy into the application. What your account may not read is left out, and the page says so.
 
 Members of `idm_oauth2_admins` can also do this there, after they confirm that it is them:
 

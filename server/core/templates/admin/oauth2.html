@@ -20,10 +20,10 @@
 		<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/oauth2">OAuth2</a></li><li class="breadcrumb-item active" aria-current="page">(( name ))</li></ol></nav>
 		(% include "admin/neighbours.html" %)
 	</div>
-	(% if page.is_locked() %)
+	(% if let Some(words) = page.locked_words() %)
 	<div class="k-note">
 		(% include "kit/icons/lock.html" %)
-		<div class="k-min0"><p>(( page.locked_words() ))</p></div>
+		<div class="k-min0"><p>(( words ))</p></div>
 		/* See admin/locked.html for the referrer policy. */
 		<a class="btn btn-secondary btn-sm" href="/ui/unlock" referrerpolicy="same-origin">Unlock</a>
 	</div>
@@ -118,6 +118,12 @@
 					(% endfor %)
 				</dl></div>
 			</section>
+			(% endif %)
+			(% if client.is_partial %)
+			<div class="k-note">
+				(% include "kit/icons/lock.html" %)
+				<div class="k-min0"><p>Your account can't see everything about this client. More can be set than this page shows.</p></div>
+			</div>
 			(% endif %)
 			(% if page.may_change() %)
 			<div class="k-note">

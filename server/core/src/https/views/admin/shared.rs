@@ -137,6 +137,13 @@ impl Visit {
         (StatusCode::NOT_FOUND, Extension(Explained), view).into_response()
     }
 
+    /// The page was open for longer than the session was unlocked, or was never unlocked.
+    pub(super) fn refuse_locked(&self, place: &str) -> Response {
+        let refusal = Refusal::new(StatusCode::FORBIDDEN, "First confirm that it's you.")
+            .next("Open this page again and unlock it.");
+        self.refuse(place, refusal)
+    }
+
     /// Why a change was refused, for the place with this id on the page.
     pub(super) fn refuse(&self, place: &str, refusal: Refusal) -> Response {
         (
@@ -213,6 +220,13 @@ impl Refusal {
         self
     }
 
+    /// The right may only be missing because the last confirmation is too old.
+    pub(super) fn unlock_or_ask(self) -> Self {
+        self.next(
+            "If you confirmed that it was you a while ago, open this page again and unlock it. Otherwise ask an administrator.",
+        )
+    }
+
     pub(super) fn command(mut self, command: impl Into<String>) -> Self {
         self.commands.push(command.into());
         self
@@ -227,7 +241,7 @@ impl Refusal {
                 StatusCode::FORBIDDEN,
                 "Your account doesn't have the right to do this.",
             )
-            .next("If you confirmed that it was you a while ago, open this page again and unlock it. Otherwise ask an administrator."),
+            .unlock_or_ask(),
             OperationError::NoMatchingEntries => {
                 Refusal::new(StatusCode::NOT_FOUND, "This is not there any more.")
                     .next("Open the list again.")
