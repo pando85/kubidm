@@ -96,7 +96,7 @@ are those of that moment, so a stricter policy takes effect at the next renewal.
 - **End of the session.** With any enforced policy, whatever it requires, renewals end when the session used to sign in
   expires or is revoked. The same goes for a service account that signed in to the client with an API token: once that
   token expires or is deleted, the client gets `invalid_grant`, and the service account has to sign in again with a new
-  API token. Without a policy, a client can go on renewing after the API token has expired.
+  API token. For an API token, this is the same without a policy.
 - **`acr_values`** that the client asked for are checked at the sign-in only.
 
 When a policy denies a renewal, the client receives the OAuth2 error `invalid_grant`, without the reason. The person is

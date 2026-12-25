@@ -17,6 +17,8 @@ use time::OffsetDateTime;
 const SECOND: Duration = Duration::from_secs(1);
 
 const PARENT: Uuid = uuid::uuid!("3c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a01");
+/// Not a built-in group: a dynamic group in one has no members.
+const TOP: Uuid = uuid::uuid!("3c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a07");
 const NESTED: Uuid = uuid::uuid!("3c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a02");
 const INNER: Uuid = uuid::uuid!("3c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a03");
 const OTHER: Uuid = uuid::uuid!("3c0b7a1e-93d4-4b7e-8a35-6f0d1c9e4a04");
@@ -246,7 +248,7 @@ async fn assert_memberships(servers: &[&QueryServer], now: Duration) {
 }
 
 /// [`MEMBER`] is in [`INNER`], which is in [`NESTED`], which is in [`PARENT`], which is in
-/// `idm_people_admins`. [`TEMPORARY`] is a temporary member of [`INNER`], and [`MATCHING`] is in
+/// [`TOP`]. [`TEMPORARY`] is a temporary member of [`INNER`], and [`MATCHING`] is in
 /// [`DYNAMIC`], which is in [`NESTED`]. All servers have this. Returns the time to go on from.
 async fn setup(servers: &[&QueryServer]) -> Duration {
     let ct = duration_from_epoch_now();
@@ -283,24 +285,21 @@ async fn setup(servers: &[&QueryServer]) -> Duration {
                 ProtoFilter::Eq(Attribute::MemberOf.to_string(), PARENT.to_string()),
             )])?;
             txn.internal_modify_uuid(INNER, &ModifyList::new_list(add_temporary(TEMPORARY, ct)))?;
-            txn.internal_modify_uuid(
-                UUID_IDM_PEOPLE_ADMINS,
-                &ModifyList::new_list(add_member(PARENT)),
-            )
+            txn.internal_create(vec![group(TOP, "top", &[PARENT])])
         })
         .await
     );
     repl_settle(servers, ct + SECOND * 2).await;
     for server in servers {
         for uuid in [MEMBER, MATCHING] {
-            assert!(is_in(server, uuid, UUID_IDM_PEOPLE_ADMINS).await);
+            assert!(is_in(server, uuid, TOP).await);
         }
     }
     assert_memberships(servers, ct).await;
     ct + SECOND * 3
 }
 
-/// The ones that are only in `idm_people_admins` through [`NESTED`] have left it everywhere.
+/// The ones that are only in [`TOP`] through [`NESTED`] have left it everywhere.
 async fn assert_left(servers: &[&QueryServer], ct: Duration) {
     assert_memberships(servers, ct).await;
     for server in servers {
@@ -309,13 +308,47 @@ async fn assert_left(servers: &[&QueryServer], ct: Duration) {
             if !is_live(server, uuid).await {
                 continue;
             }
-            for group in [PARENT, FOLLOWER, UUID_IDM_PEOPLE_ADMINS] {
+            for group in [PARENT, FOLLOWER, TOP] {
                 assert!(
                     !is_in(server, uuid, group).await,
                     "{uuid} is still in {group}"
                 );
             }
         }
+    }
+}
+
+/// The same in a high privilege group, where temporary members don't count. The dynamic group is
+/// not in it, because it would have no members.
+#[qs_pair_test]
+async fn test_repl_memberof_high_privilege(a: &QueryServer, b: &QueryServer) {
+    let mut ct = setup(&[a, b]).await;
+    repl_modify(a, ct, NESTED, remove_member(DYNAMIC)).await;
+    repl_modify(a, ct, UUID_IDM_PEOPLE_ADMINS, add_member(TOP)).await;
+    repl_settle(&[a, b], ct + SECOND).await;
+    for in_parent in [true, false, true] {
+        assert_memberships(&[a, b], ct).await;
+        for server in [a, b] {
+            for (who, group, expected) in [
+                (MEMBER, UUID_IDM_PEOPLE_ADMINS, in_parent),
+                (MEMBER, UUID_IDM_HIGH_PRIVILEGE, in_parent),
+                (TEMPORARY, UUID_IDM_HIGH_PRIVILEGE, false),
+                // The grant counts while its group isn't high privilege.
+                (TEMPORARY, INNER, !in_parent),
+                (MATCHING, DYNAMIC, true),
+            ] {
+                assert_eq!(is_in(server, who, group).await, expected, "{who} {group}");
+            }
+        }
+        ct += SECOND * 2;
+        let change = if in_parent {
+            remove_member(NESTED)
+        } else {
+            add_member(NESTED)
+        };
+        repl_modify(a, ct, PARENT, change).await;
+        repl_modify(b, ct, NESTED, describe("changed")).await;
+        repl_settle(&[a, b], ct + SECOND).await;
     }
 }
 
@@ -359,7 +392,7 @@ async fn test_repl_memberof_dynamic_removed_and_changed(a: &QueryServer, b: &Que
     assert_memberships(&[a, b], ct + SECOND * 2).await;
     for server in [a, b] {
         assert!(is_in(server, MATCHING, DYNAMIC).await);
-        assert!(!is_in(server, MATCHING, UUID_IDM_PEOPLE_ADMINS).await);
+        assert!(!is_in(server, MATCHING, TOP).await);
     }
 }
 
@@ -397,7 +430,7 @@ async fn test_repl_memberof_nested_deleted_and_revived(a: &QueryServer, b: &Quer
     repl_modify(a, ct + SECOND * 5, PARENT, add_member(NESTED)).await;
     repl_settle(&[a, b], ct + SECOND * 6).await;
     for server in [a, b] {
-        assert!(is_in(server, MEMBER, UUID_IDM_PEOPLE_ADMINS).await);
+        assert!(is_in(server, MEMBER, TOP).await);
     }
     delete(a, ct + SECOND * 7, NESTED).await;
     revive(a, ct + SECOND * 8, NESTED).await;
@@ -445,9 +478,9 @@ async fn test_repl_memberof_inner_name_conflict(a: &QueryServer, b: &QueryServer
     name_conflict(&[a, b], INNER, ct).await;
     for server in [a, b] {
         for uuid in [MEMBER, TEMPORARY] {
-            assert!(!is_in(server, uuid, UUID_IDM_PEOPLE_ADMINS).await);
+            assert!(!is_in(server, uuid, TOP).await);
         }
-        assert!(is_in(server, MATCHING, UUID_IDM_PEOPLE_ADMINS).await);
+        assert!(is_in(server, MATCHING, TOP).await);
     }
 }
 
@@ -456,8 +489,8 @@ async fn test_repl_memberof_dynamic_name_conflict(a: &QueryServer, b: &QueryServ
     let ct = setup(&[a, b]).await;
     name_conflict(&[a, b], DYNAMIC, ct).await;
     for server in [a, b] {
-        assert!(is_in(server, MEMBER, UUID_IDM_PEOPLE_ADMINS).await);
-        assert!(!is_in(server, MATCHING, UUID_IDM_PEOPLE_ADMINS).await);
+        assert!(is_in(server, MEMBER, TOP).await);
+        assert!(!is_in(server, MATCHING, TOP).await);
     }
 }
 
@@ -482,7 +515,7 @@ async fn test_repl_memberof_dynamic_member_name_conflict(a: &QueryServer, b: &Qu
     for server in [a, b] {
         assert!(is_live(server, MATCHING).await);
         assert!(!is_in(server, MATCHING, DYNAMIC).await);
-        assert!(!is_in(server, MATCHING, UUID_IDM_PEOPLE_ADMINS).await);
+        assert!(!is_in(server, MATCHING, TOP).await);
     }
 }
 
@@ -510,10 +543,10 @@ async fn test_repl_memberof_uuid_conflict(a: &QueryServer, b: &QueryServer) {
         })
         .await
     );
-    assert!(is_in(b, holder, UUID_IDM_PEOPLE_ADMINS).await);
+    assert!(is_in(b, holder, TOP).await);
     assert!(repl_pull(a, b, ct + SECOND * 2).await);
     assert_memberships(&[b], ct + SECOND * 2).await;
-    assert!(!is_in(b, holder, UUID_IDM_PEOPLE_ADMINS).await);
+    assert!(!is_in(b, holder, TOP).await);
     repl_settle(&[a, b], ct + SECOND * 3).await;
     assert_memberships(&[a, b], ct + SECOND * 3).await;
 }
@@ -546,7 +579,7 @@ async fn test_memberof_loop_leaves_parent(a: &QueryServer, b: &QueryServer) {
     let ct = setup(&[a, b]).await;
     repl_modify(a, ct, OTHER, add_member(NESTED)).await;
     repl_modify(a, ct + SECOND, NESTED, add_member(OTHER)).await;
-    assert!(is_in(a, OTHER, UUID_IDM_PEOPLE_ADMINS).await);
+    assert!(is_in(a, OTHER, TOP).await);
     repl_settle(&[a, b], ct + SECOND * 2).await;
     assert_memberships(&[a, b], ct + SECOND * 2).await;
 
@@ -571,16 +604,10 @@ async fn test_memberof_loop_parent_changes(a: &QueryServer, b: &QueryServer) {
     delete(a, ct, FOLLOWER).await;
     repl_modify(a, ct, OTHER, add_member(NESTED)).await;
     repl_modify(a, ct + SECOND, NESTED, add_member(OTHER)).await;
-    repl_modify(
-        a,
-        ct + SECOND * 2,
-        UUID_IDM_PEOPLE_ADMINS,
-        remove_member(PARENT),
-    )
-    .await;
+    repl_modify(a, ct + SECOND * 2, TOP, remove_member(PARENT)).await;
     assert_memberships(&[a], ct + SECOND * 2).await;
-    assert!(!is_in(a, MEMBER, UUID_IDM_PEOPLE_ADMINS).await);
-    // The grant counts, now that its group is not high privilege any more.
+    assert!(!is_in(a, MEMBER, TOP).await);
+    // The grant still counts: nothing here is high privilege.
     assert!(is_in(a, TEMPORARY, INNER).await);
     delete(a, ct + SECOND * 3, PARENT).await;
     assert_left(&[a], ct + SECOND * 3).await;
@@ -643,7 +670,7 @@ async fn test_correct_memberships_names_everyone() {
         .iter()
         .filter(|change| {
             change.lost.is_empty()
-                && change.gained.contains(&UUID_IDM_PEOPLE_ADMINS)
+                && change.gained.contains(&TOP)
                 && change.gained.contains(&FOLLOWER)
         })
         .map(|change| change.uuid)

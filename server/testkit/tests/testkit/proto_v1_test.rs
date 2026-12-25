@@ -4,7 +4,7 @@ use compact_jwt::{
     JwsEs256Verifier, JwsVerifier,
 };
 use hyper::header::CONTENT_TYPE;
-use kubidm_client::{ClientError, KubidmClient};
+use kubidm_client::{ClientError, KubidmClient, UnixCredCheck};
 use kubidm_proto::{
     constants::{ATTR_GIDNUMBER, KSESSIONID},
     internal::{
@@ -149,6 +149,61 @@ async fn test_server_rest_group_read(rsclient: &KubidmClient) {
     let g = rsclient.idm_group_get(NAME_IDM_ADMINS).await.unwrap();
     assert!(g.is_some());
     println!("{g:?}");
+}
+
+/// The command that the log gives for a dynamic group in a built-in group works for an ordinary
+/// administrator, with the UUIDs of the groups. The other way round it doesn't.
+#[kubidmd_testkit::test]
+async fn test_server_group_out_of_builtin(rsclient: &KubidmClient) {
+    kubidmd_testkit::login_put_admin_idm_admins(rsclient).await;
+    rsclient.idm_group_create("team", None).await.unwrap();
+    rsclient.idm_group_create("inner", None).await.unwrap();
+    rsclient
+        .idm_group_add_members("team", &["inner"])
+        .await
+        .unwrap();
+    rsclient
+        .idm_person_account_create("operator", "Operator")
+        .await
+        .unwrap();
+    rsclient
+        .idm_person_account_primary_credential_set_password("operator", ADMIN_TEST_PASSWORD)
+        .await
+        .unwrap();
+    rsclient
+        .idm_group_add_members(NAME_IDM_ADMINS, &["operator"])
+        .await
+        .unwrap();
+    rsclient
+        .idm_group_add_members("idm_people_admins", &["team"])
+        .await
+        .unwrap();
+    let uuid = async |name: &str| -> String {
+        let group = rsclient.idm_group_get(name).await.unwrap().unwrap();
+        group.attrs["uuid"][0].clone()
+    };
+    let (builtin, team) = (uuid("idm_people_admins").await, uuid("team").await);
+
+    rsclient
+        .auth_simple_password("operator", ADMIN_TEST_PASSWORD)
+        .await
+        .unwrap();
+    rsclient
+        .reauth_simple_password(ADMIN_TEST_PASSWORD)
+        .await
+        .unwrap();
+    assert!(rsclient
+        .idm_group_remove_members("team", &["inner"])
+        .await
+        .is_err());
+    rsclient
+        .idm_group_remove_members(&builtin, &[team.as_str()])
+        .await
+        .unwrap();
+    rsclient
+        .idm_group_remove_members("team", &["inner"])
+        .await
+        .unwrap();
 }
 
 #[kubidmd_testkit::test]
@@ -714,9 +769,42 @@ async fn test_server_rest_posix_auth_lifecycle(rsclient: &KubidmClient) {
         _ => panic!("Oh no"),
     };
 
-    // lock? (admin-conn)
-    // attempt to verify (good pw, should fail, anon-conn)
-    // status? (self-conn)
+    // The server does not check the good password for a second. The client can tell this from a wrong
+    // one, and an older client sees the same answer as for a wrong one.
+    for cred in [UNIX_TEST_PASSWORD, "ntaotnhuohtsuoehtsu"] {
+        assert!(matches!(
+            anon_rsclient
+                .idm_account_unix_cred_check("posix_account", cred)
+                .await,
+            Ok(UnixCredCheck::Locked)
+        ));
+        let body = anon_rsclient
+            .perform_post_request::<_, serde_json::Value>(
+                "/v1/account/posix_account/_unix/_auth",
+                serde_json::json!({ "value": cred }),
+            )
+            .await;
+        assert!(matches!(body, Ok(serde_json::Value::Null)));
+    }
+
+    // After the lock, it checks again.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    assert!(matches!(
+        anon_rsclient
+            .idm_account_unix_cred_check("posix_account", UNIX_TEST_PASSWORD)
+            .await,
+        Ok(UnixCredCheck::Success(_))
+    ));
+
+    // An account that does not exist is an error, before and after wrong passwords.
+    for _ in 0..3 {
+        assert!(matches!(
+            anon_rsclient
+                .idm_account_unix_cred_check("no_such_account", UNIX_TEST_PASSWORD)
+                .await,
+            Err(ClientError::Http(_, _, _))
+        ));
+    }
 
     // clear password? (unix self)
     rsclient

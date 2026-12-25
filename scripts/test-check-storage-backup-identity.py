@@ -122,15 +122,46 @@ class BackupIdentityTests(unittest.TestCase):
         self.assertRejected("changed in the conversion: displayname", fork=dropped)
 
     def test_development_taint(self):
-        tainted = copy.deepcopy(FORK)
+        tainted, untainted = copy.deepcopy(FORK), copy.deepcopy(FORK)
         attrs(tainted, DOMAIN)["domain_development_taint"] = {"BO": [True]}
-        self.assertEqual(self.check(build="stable"), [])
+        attrs(untainted, DOMAIN)["domain_development_taint"] = {"BO": [False]}
+        self.assertEqual(self.check(fork=untainted, build="stable"), [])
+        self.assertEqual(self.check(fork=tainted, build="pre-release"), [])
+        # Without a stored value, a release repeats the migration at its next start.
         for fork in (FORK, tainted):
-            self.assertEqual(self.check(fork=fork, build="pre-release"), [])
-        self.assertRejected("development taint", fork=tainted, build="stable")
+            self.assertRejected("development taint", fork=fork, build="stable")
+        for fork in (FORK, untainted):
+            self.assertRejected("development taint", fork=fork, build="pre-release")
 
     def test_signup_required(self):
         self.assertRejected("account signup", fork=without(FORK, SIGNUP))
+
+    def test_backup_code_order(self):
+        def with_codes(source, *codes):
+            changed = copy.deepcopy(source)
+            attrs(changed, PERSON)["primary_credential"] = {"CR": [{"d": {"code_set": [*codes]}}]}
+            return changed
+
+        source = with_codes(UPSTREAM, "a", "b")
+        self.assertEqual(self.check(upstream=source, fork=with_codes(FORK, "b", "a")), [])
+        self.assertRejected(
+            "primary_credential", upstream=source, fork=with_codes(FORK, "a")
+        )
+
+    def test_legacy_crypto(self):
+        legacy = copy.deepcopy(UPSTREAM)
+        attrs(legacy, STAFF)["oauth2_jwt_legacy_crypto_enable"] = {"BO": [True]}
+        for algorithm, accepted in ((-257, True), (-7, False), (None, False)):
+            with self.subTest(algorithm=algorithm):
+                fork = copy.deepcopy(FORK)
+                if algorithm is not None:
+                    attrs(fork, STAFF)["oauth2_id_token_algorithm"] = {"AA": algorithm}
+                if accepted:
+                    self.assertEqual(self.check(upstream=legacy, fork=fork), [])
+                else:
+                    self.assertRejected(
+                        "oauth2_id_token_algorithm", upstream=legacy, fork=fork
+                    )
 
     def test_domain_levels(self):
         for attr in ("version", "patch_level"):

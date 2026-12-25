@@ -58,6 +58,43 @@ the examples below pin `1.13.0-rc.4`.
 Like the upstream images, every Kubidm image is published for `linux/amd64` and `linux/arm64` under the same tag, so the
 swap is the same on arm64 (aarch64) hosts: the container runtime pulls the image for its architecture.
 
+### Check your dynamic groups
+
+Skip this if you never created a dynamic group (class `dyngroup`) yourself. Kubidm keeps your dynamic groups and their
+rules, but some of them **have no members after the migration, and the people in them lose the access that the group
+gave them**:
+
+- a dynamic group that is in a built-in group, such as `idm_people_admins`, directly or through other groups,
+- one whose rule depends on its own membership,
+- one whose rule excludes the members of such a group.
+
+Otherwise whoever comes to match the rule would get the privileges of the built-in group. List your dynamic groups with
+the built-in groups that they are in, while Kanidm still runs. This needs the `kanidm` command line tool and
+[jq](https://jqlang.org/):
+
+```bash
+kanidm login -D idm_admin
+kanidm group list -D idm_admin -o json | jq -r '
+    def builtin: .uuid[0] | startswith("00000000-0000-0000-0000-");
+    [.[] | select(builtin) | .spn[0]] as $builtin
+    | .[] | select((.class | index("dyngroup")) and (builtin | not))
+    | "\(.spn[0]): \([(.memberof // [])[] | select(IN($builtin[]))] | join(", "))"'
+```
+
+No output means that you have none. For each group that is listed:
+
+- **If it is in a built-in group**, give the people who need that access a membership of their own, in a group with a
+  list of members. Then take the group that leads there out of the built-in group.
+- **Check its rule**, in the file or command that you created it with, because `idm_admin` can't see rules in Kanidm. A
+  rule may not name, with `memberof` or `directmemberof`, its own group, a group that its group is in, or a dynamic
+  group whose rule leads back to it.
+
+Also make sure that you can sign in as `idm_admin`. If you miss a group, the log of the first start has an error that
+begins with `A dynamic group has no members until this is corrected`, with the command to correct it. The members are
+back as soon as you do. See [Dynamic Groups Without Members](accounts/groups.md#dynamic-groups-without-members).
+
+Other dynamic groups can gain and lose members too, because Kubidm corrects those that did not follow their rule.
+
 ## The image swap
 
 ### 1. Back up
@@ -240,6 +277,14 @@ Kept as they are:
 - `AuthorizedKeysCommand /usr/sbin/kanidm_ssh_authorizedkeys ...` in `sshd_config`,
 - the `kanidm-unixd` and `kanidm-unixd-tasks` systemd units (aliases of the Kubidm units),
 - the existing offline cache, so cached users can still log in while the server is unreachable.
+
+One thing is different: an account can't sign in to a host where its UID belongs to an account in `/etc/passwd`. If you
+use the same UID on both sides on purpose, read
+[Accounts with the UID of a local account](integrations/pam_and_nsswitch.md#accounts-with-the-uid-of-a-local-account)
+before the swap. The same goes for groups with the GID of a group in `/etc/group`. **An account is also refused if its
+UID is the GID of a group in `/etc/group`**, for example one that was left behind when the local account was removed.
+Remove that group, or map it to the account with `map_group`. If `uid_attr_map` or `gid_attr_map` is `name`, the names
+are compared as well, and a leftover group with the name of the account counts too.
 
 After the swap:
 

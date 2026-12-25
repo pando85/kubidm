@@ -1,0 +1,31 @@
+/* What the rule of a dynamic group asks for, and why it decides nothing. */
+(% if let Some(fault) = page.rule_fault() %)
+<div class="k-note bad mb-3">
+	(% include "kit/icons/alert.html" %)
+	<div class="k-min0">
+		<p><b>(( fault.what ))</b></p>
+		<p>(( fault.why ))</p>
+		<p>(( fault.next ))(% for group in &fault.groups %)(% if !loop.first %),(% endif %) (% if let Some(link) = self::link_of(group) %)<a href="(( link ))">(( group.name ))</a>(% else %)<b>(( group.name ))</b>(% endif %)(% endfor %)(% if !fault.groups.is_empty() %).(% endif %)</p>
+	</div>
+</div>
+(% endif %)
+<div class="k-card k-pad">
+	(% match page.rule_words() %)
+	(% when None %)
+	<p class="k-muted mb-0">Your account has no right to read the rule of this group.</p>
+	(% when Some with (words) %)
+	<p class="mb-0">A member is whoever matches this:</p>
+	<ul class="k-rule">
+		(% for part in &words.parts %)
+		(% match part %)
+		(% when Part::Open with (title) %)
+		<li><span>(( title ))</span><ul>
+		(% when Part::Close %)
+		</ul></li>
+		(% when Part::Term with (term) %)
+		<li>(( term.before ))(% if let Some(target) = &term.target %) (% if let Some(link) = self::link_of(target) %)<a href="(( link ))">(( target.name ))</a>(% else %)<b>(( target.name ))</b>(% endif %)(% else if let Some(value) = &term.value %) <b>(( value ))</b>(% endif %)(( term.after ))(% if let Some(missing) = term.missing %)<small class="k-warn">(% include "kit/icons/alert.html" %)<span>(( missing ))</span></small>(% endif %)</li>
+		(% endmatch %)
+		(% endfor %)
+	</ul>
+	(% endmatch %)
+</div>

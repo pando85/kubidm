@@ -7,6 +7,10 @@
 //! one change id, which replication does not repair. A later start with the newer version does
 //! (see `kubidm_complete_member_lists`), but only for the members that upstream does not ship, and
 //! only if nobody changed the list since the first start of Kubidm.
+//!
+//! Until the level is released they can change, but a new member does not reach a database that a
+//! pre-release of the level has used: the first release leaves the members of existing groups
+//! alone (see `ADMIN_CHANGES`). That needs a new extension level.
 
 use crate::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
