@@ -9,10 +9,20 @@ out="${1:?usage: $0 OUTPUT_DIR}"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 keyring="${APT_KEYRING:-${repo_root}/platform/debian/kubidm-archive-keyring.asc}"
 asset=kubidm-apt.tar.gz
+site="${APT_SITE:-https://pando85.github.io/kubidm/apt}"
+
+# Leaving the packages out is only right before the first ones. After that, hosts depend on them.
+without_packages() {
+    local status
+    status="$(curl -sSL -o /dev/null -w '%{http_code}' --retry 3 "${site}/dists/stable/InRelease")"
+    [ "${status}" = 404 ] ||
+        { echo "error: $1, but the site has an apt repository (HTTP ${status})" >&2; exit 1; }
+    echo "$1, so the site gets no apt repository."
+    exit 0
+}
 
 if [ ! -f "${keyring}" ]; then
-    echo "There is no signing key yet, so there is no apt repository."
-    exit 0
+    without_packages "There is no signing key"
 fi
 
 # Each archive has all the releases that the repository keeps, so the last one published counts.
@@ -20,8 +30,7 @@ tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq "
     [.[] | select(.draft | not) | select(any(.assets[]; .name == \"${asset}\"))]
     | max_by(.published_at) | .tag_name // empty")"
 if [ -z "${tag}" ]; then
-    echo "No release has an apt repository yet."
-    exit 0
+    without_packages "None of the last 100 releases has an apt repository"
 fi
 
 work="$(mktemp -d)"

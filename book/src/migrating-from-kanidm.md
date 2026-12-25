@@ -44,9 +44,9 @@ own and is independent of upstream patch numbers.
 Release images are tagged `X.Y.Z`, `X.Y` and `latest`; `devel` follows the `master` branch. Pin `X.Y.Z` (or at least
 `X.Y`) in production, the same way you would pin a Kanidm version.
 
-Pre-releases are tagged only with their full version, such as `1.13.0-rc.3`, and do not move `X.Y` or `latest`. The
-current Kubidm release is the release candidate `1.13.0-rc.3`: `1.13` and `latest` are published with stable 1.13.0, so
-the examples below pin `1.13.0-rc.3`.
+Pre-releases are tagged only with their full version, such as `1.13.0-rc.4`, and do not move `X.Y` or `latest`. The
+current Kubidm release is the release candidate `1.13.0-rc.4`: `1.13` and `latest` are published with stable 1.13.0, so
+the examples below pin `1.13.0-rc.4`.
 
 Like the upstream images, every Kubidm image is published for `linux/amd64` and `linux/arm64` under the same tag, so the
 swap is the same on arm64 (aarch64) hosts: the container runtime pulls the image for its architecture.
@@ -81,7 +81,7 @@ Docker:
 ```bash
 docker rm kanidmd
 docker run [your existing arguments] -v kanidmd:/data \
-    ghcr.io/pando85/kubidmd:1.13.0-rc.3
+    ghcr.io/pando85/kubidmd:1.13.0-rc.4
 ```
 
 Docker Compose:
@@ -90,7 +90,7 @@ Docker Compose:
  services:
    kanidmd:
 -    image: docker.io/kanidm/server:1.12.2
-+    image: ghcr.io/pando85/kubidmd:1.13.0-rc.3
++    image: ghcr.io/pando85/kubidmd:1.13.0-rc.4
      volumes:
        - kanidmd:/data
 ```
@@ -101,7 +101,7 @@ Kubernetes (Deployment or StatefulSet):
        containers:
          - name: kanidmd
 -          image: docker.io/kanidm/server:1.12.2
-+          image: ghcr.io/pando85/kubidmd:1.13.0-rc.3
++          image: ghcr.io/pando85/kubidmd:1.13.0-rc.4
 ```
 
 Everything else stays as it is: the volume and its mount at `/data`, `/data/server.toml` (including `db_path`, for

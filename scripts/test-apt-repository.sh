@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test the apt repository: make one from the given packages with a throwaway key, then install and
-# upgrade with apt in a clean container, and check that apt refuses a changed repository.
+# upgrade with apt in a clean container, and check that apt refuses a changed repository. Then
+# change the key as the packaging page of the book describes.
 #
 # Usage: scripts/test-apt-repository.sh PACKAGES_DIR [image]
 #   PACKAGES_DIR  the kubidm-unixd, libpam-kubidm and libnss-kubidm packages of a version with "~",
@@ -47,12 +48,22 @@ if APT_KEYRING="${work}/other.asc" scripts/make-apt-repository.sh "${work}/debs"
     exit 1
 fi
 
+# The change of the key: first the hosts get the new one, then it signs.
+cat "${work}/key.asc" "${work}/other.asc" > "${work}/announce.asc"
+sleep 1 # The version of the keyring package is the time in seconds.
+APT_KEYRING="${work}/announce.asc" scripts/make-apt-repository.sh "${work}/debs" "${work}/apt-announce"
+cat "${work}/other.asc" "${work}/key.asc" > "${work}/change.asc"
+APT_KEYRING="${work}/change.asc" APT_SIGNING_KEY="$(gpg --armor --export-secret-keys "${other}")" \
+    scripts/make-apt-repository.sh "${work}/debs" "${work}/apt-change"
+
 "${engine}" run --rm -i -e VERSION="${version}" -e OLD="${old}" \
-    -v "${work}/apt:/apt:ro" -v "${work}/other.asc:/other.asc:ro" "${image}" bash -s <<'EOF'
+    -v "${work}/apt:/apt:ro" -v "${work}/apt-announce:/apt-announce:ro" -v "${work}/apt-change:/apt-change:ro" \
+    -v "${work}/other.asc:/other.asc:ro" "${image}" bash -s <<'EOF'
 set -euo pipefail
 fail() { echo "FAIL: $*" >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 versions() { dpkg-query -W -f '${Version}\n' kubidm-unixd libpam-kubidm libnss-kubidm | sort -u; }
+offered() { grep -qF "$1" <<<"$(apt-cache policy kubidm-unixd)"; }
 use() { sed 's,^URIs: .*,URIs: file:/apt,' "/apt/$1" > /etc/apt/sources.list.d/kubidm.sources; }
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
 chmod +x /usr/sbin/policy-rc.d
@@ -62,11 +73,11 @@ apt-get update -qq
 apt-get install -y -qq libpam-runtime tpm-udev > /dev/null
 rm -f /etc/apt/sources.list /etc/apt/sources.list.d/*
 
-mkdir -p /etc/apt/keyrings
-cp /apt/kubidm.asc /etc/apt/keyrings/
+key=/usr/share/keyrings/kubidm-archive-keyring.asc
+cp /apt/kubidm-archive-keyring.asc "${key}"
 use kubidm.sources
 apt-get update -qq
-apt-get install -y -qq kubidm-unixd > /dev/null
+apt-get install -y -qq kubidm-archive-keyring kubidm-unixd > /dev/null
 [ "$(versions)" = "${OLD}" ] || fail "stable installed $(versions)"
 
 use kubidm-testing.sources
@@ -77,18 +88,31 @@ apt-get install -y -qq --only-upgrade kubidm-unixd > /dev/null
 # None of these may be accepted. apt-get update only warns when the old lists are still there.
 refused() {
     rm -rf /var/lib/apt/lists/*
-    if apt-get update -qq > /tmp/log 2>&1 && ! grep -qE '^(E|W):' /tmp/log; then fail "$1"; fi
-    apt-cache policy kubidm-unixd | grep -q '/apt' && fail "$1: still offers the packages"
+    if apt-get update -qq > /tmp/log 2>&1 && ! grep -qE '^(E|W|Err|Error|Warning):' /tmp/log; then fail "$1"; fi
+    if offered /apt; then fail "$1: still offers the packages"; fi
     echo "refused: $1"
 }
-cp /other.asc /etc/apt/keyrings/kubidm.asc
+cp "${key}" /tmp/key.asc
+cp /other.asc "${key}"
 refused "another key"
-cp /apt/kubidm.asc /etc/apt/keyrings/
+cp /tmp/key.asc "${key}"
 mkdir /changed
 cp -r /apt /changed/apt
 sed -i 's,file:/apt,file:/changed/apt,' /etc/apt/sources.list.d/kubidm.sources
 find /changed/apt/dists/testing/main -type f -name 'Packages*' -delete
 find /changed/apt/dists/testing/main -type f -path '*by-hash*' -exec sh -c 'echo changed > "$1"' _ {} \;
 refused "a changed list of packages"
+
+# A new key reaches a host with an upgrade, before the repository is signed with it.
+sed -i 's,file:/changed/apt,file:/apt-change,' /etc/apt/sources.list.d/kubidm.sources
+refused "a new key that this host did not get"
+sed -i 's,file:/apt-change,file:/apt-announce,' /etc/apt/sources.list.d/kubidm.sources
+apt-get update -qq
+apt-get upgrade -y -qq > /dev/null
+sed -i 's,file:/apt-announce,file:/apt-change,' /etc/apt/sources.list.d/kubidm.sources
+rm -rf /var/lib/apt/lists/*
+apt-get update -qq > /tmp/log 2>&1 || fail "the new key is refused: $(cat /tmp/log)"
+grep -qE '^(E|W|Err|Error|Warning):' /tmp/log && fail "the new key is refused: $(cat /tmp/log)"
+offered /apt-change || fail "no packages with the new key"
 echo "OK: apt repository checks passed on $(. /etc/os-release; echo "$PRETTY_NAME")"
 EOF

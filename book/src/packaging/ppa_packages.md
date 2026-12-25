@@ -21,31 +21,42 @@ from [container images](../installing_the_server.md).
 
 ## Install
 
+There is no stable release yet. Until 1.13.0, use `kubidm-testing.sources` in the second address below, which gives you
+the release candidates. Keep the name of the local file. With `kubidm.sources`, apt finds no packages before 1.13.0.
+
 1. Add the signing key and the package list:
 
    ```bash
-   sudo mkdir -p /etc/apt/keyrings
-   sudo curl -fsSL -o /etc/apt/keyrings/kubidm.asc https://pando85.github.io/kubidm/apt/kubidm.asc
-   sudo curl -fsSL -o /etc/apt/sources.list.d/kubidm.sources https://pando85.github.io/kubidm/apt/kubidm.sources
+   sudo curl -fsSL -o /usr/share/keyrings/kubidm-archive-keyring.asc \
+     https://pando85.github.io/kubidm/apt/kubidm-archive-keyring.asc
+   sudo curl -fsSL -o /etc/apt/sources.list.d/kubidm.sources \
+     https://pando85.github.io/kubidm/apt/kubidm.sources
    ```
 
-   For release candidates, use `kubidm-testing.sources` in the last address, and keep the name of the local file.
-
-2. Check the key. The fingerprint must be `E3EB 114F 6588 2DE8 5E6B B223 3293 8220 CE94 1C30`:
+2. Check the key. The fingerprint must be `E3EB 114F 6588 2DE8 5E6B B223 3293 8220 CE94 1C30`, the one of
+   [the key in the source repository](https://github.com/pando85/kubidm/blob/master/platform/debian/kubidm-archive-keyring.asc):
 
    ```bash
-   gpg --show-keys --with-fingerprint /etc/apt/keyrings/kubidm.asc
+   gpg --show-keys --with-fingerprint /usr/share/keyrings/kubidm-archive-keyring.asc
    ```
 
-3. Install what you need:
+3. Install what you need. `kubidm-archive-keyring` keeps the key up to date:
 
    ```bash
    sudo apt update
-   sudo apt install kubidm kubidm-unixd
+   sudo apt install kubidm-archive-keyring kubidm kubidm-unixd
    ```
 
-New versions come with `sudo apt upgrade`. The repository also keeps the version before, for example for
-`sudo apt install kubidm=<version>`.
+New versions come with `sudo apt upgrade`. A host that changes from `kubidm-testing.sources` to `kubidm.sources` keeps
+its release candidate until there is a newer stable release.
+
+The repository also keeps the version before. `apt list -a kubidm` shows the versions. To go back, name the version for
+each package:
+
+```bash
+VERSION=1.13.0-1
+sudo apt install --allow-downgrades kubidm-unixd=$VERSION libpam-kubidm=$VERSION libnss-kubidm=$VERSION
+```
 
 ## Move from the packages of upstream Kanidm
 

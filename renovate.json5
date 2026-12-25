@@ -260,6 +260,18 @@
       ],
       automerge: false,
     },
+    {
+      description: 'Review by hand what runs in the workflows that can push a tag or lead to the package signing key',
+      matchFileNames: [
+        '.github/workflows/auto-tag.yml',
+        '.github/workflows/debian_packages.yml',
+        '.github/workflows/kubidm_book.yml',
+        '.github/workflows/release.yml',
+      ],
+      groupName: 'release workflows',
+      groupSlug: 'release-workflows',
+      automerge: false,
+    },
     // After the Docker automerge rule above, which this has to override.
     {
       description: 'Upstream Kanidm test images: only the 1.12 series that Kubidm replaces, reviewed by hand',

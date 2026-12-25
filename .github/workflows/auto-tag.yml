@@ -29,16 +29,18 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/master'
     steps:
+      # The PAT can push a tag, and a tag can reach the signing key of the packages. So it is only
+      # given to the step that pushes, and no action of a third party runs here.
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          token: ${{ secrets.PAT }}
+          persist-credentials: false
 
       - name: Get last changelog version
         id: changelog_reader
-        uses: mindsers/changelog-reader-action@v2
-        with:
-          path: ./CHANGELOG.md
+        run: |
+          version="$(sed -nE 's/^## \[v?([0-9][^]]*)\].*/\1/p' CHANGELOG.md | head -n 1)"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
       - name: Decide whether to tag
         env:
@@ -68,9 +70,12 @@ jobs:
         if: env.CREATE_TAG == 'true'
         env:
           OWNER: ${{ github.repository_owner }}
+          PAT: ${{ secrets.PAT }}
         run: |
           git config --global user.name "${OWNER}"
           git config --global user.email "${OWNER}@users.noreply.github.com"
           key="$(gpg --list-keys --with-colons | grep '^pub' | cut -d':' -f5)"
           git tag -s "${TAG}" -m "${TAG}" --local-user "${key}"
-          git push origin "${TAG}"
+          # shellcheck disable=SC2016 # git runs the helper, and that shell reads the PAT.
+          git -c credential.helper='!f() { echo username=x-access-token; echo "password=${PAT}"; }; f' \
+            push origin "${TAG}"

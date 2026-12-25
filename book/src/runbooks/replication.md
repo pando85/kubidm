@@ -182,6 +182,34 @@ Upgrade a node before you refresh it. An older node that was just refreshed can 
 A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
 first. Otherwise repeat the changes afterwards.
 
+## A removed member is back in a built-in group
+
+Up to and including 1.13.0-rc.3, a server could undo changes to built-in groups that were made on another server. It
+happened if the change was made while the server was stopped, or in the last seconds before (`task_poll_interval`), and
+the server then started. For a pre-release every start counts, for other versions only one that upgraded to a new
+`MAJOR.MINOR`. `kubidmd domain remigrate` did the same. Kanidm 1.12 has the same code.
+
+If you run more than one server, check this once **all** of them run a later version. An older one can still do it.
+
+1. Compare the members with the people who should be there. Start with the groups that give the most access:
+
+   ```bash
+   for group in idm_admins system_admins domain_admins idm_high_privilege idm_people_admins idm_group_admins \
+       idm_unix_admins idm_oauth2_admins idm_service_account_admins idm_access_control_admins; do
+       echo "== ${group}"
+       kubidm group list-members "${group}" --name idm_admin
+   done
+   ```
+
+   Then look at the other built-in groups that you ever changed. Your own groups were not affected.
+2. Think of people who left or changed roles around a restart or an upgrade. The change itself succeeded, and no message
+   says that it was undone. If you keep the logs or the audit log, look for changes to these groups shortly before a
+   server started.
+3. Remove who should not be there, and add who is missing. If a person should have had no access at all, also look at
+   what the account did since.
+4. Check what else you changed on built-in entries at such a time: a group that you deleted or revived, its entry
+   manager, and the password badlist. A group that you made a POSIX group can be in the recycle bin, as a conflict.
+
 ## Verify recovery
 
 - `/readyz` on the refreshed node: `"serving_ready":"ready"`, `"replication_state":"healthy"`, `peers.healthy` equal to

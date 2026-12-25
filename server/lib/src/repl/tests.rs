@@ -23,6 +23,7 @@ mod builtin_acp_repair;
 mod builtin_missing;
 mod extension_level_8;
 mod jit_access;
+mod migration_change_ids;
 mod tombstone_uuid_reuse;
 mod trimmed_change_ids;
 

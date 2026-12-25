@@ -65,37 +65,69 @@ The packages go to `https://pando85.github.io/kubidm/apt/`, on the site of the b
 `platform/debian/kubidm-archive-keyring.asc`, the public signing key, is in the release tag:
 
 1. The "Release" workflow builds the packages on Debian 12, for amd64 and arm64, and adds them to the GitHub release.
-2. Its job "Sign the apt repository" makes the repository and adds it to the GitHub release as `kubidm-apt.tar.gz`. The
-   suite `testing` has the two newest releases and the two newest stable ones. The suite `stable` has only the stable
-   ones. The job signs a package only when its build attestation shows that this workflow built it from the tag of its
-   release.
-3. The "GitHub Pages" workflow checks the attestation and the signature, and adds the repository to the site. Each
-   deployment does this again, because it replaces the whole site.
+   The GitHub release doesn't wait for them, so a failure here never stops it. Pull requests that change the packages
+   run the same build.
+2. Its job "Sign the apt repository" waits until the project owner approves it. **Before you approve, check that the tag
+   is a release that you want, and that its commit is on `master`:** the job gets the signing key, and hosts trust as
+   root what it signs.
+3. The job makes the repository and adds it to the GitHub release as `kubidm-apt.tar.gz`. The suite `testing` has the
+   two newest releases and the two newest stable ones. The suite `stable` has only the stable ones. The job signs a
+   package only when its build attestation shows that this workflow built it from the tag of its release.
+4. The "GitHub Pages" workflow checks the attestation and the signature, and adds the repository to the site. Each
+   deployment does this again, because it replaces the whole site. When the site has a repository and the workflow finds
+   none to publish, it fails, and the site stays as it is.
 
-### The signing key
+When a package did not build, correct it, or run the failed jobs of the workflow again. The later jobs follow.
 
-The private key is the secret `APT_SIGNING_KEY` of the environment `apt-signing`, and only tags that match `v*` can use
-this environment. Nobody else needs the key, and only the project owner has the offline copy.
+The package lists have no expiry date. apt refuses a list that is older than the one a host already has, but a new host
+can't tell that a signed list is old.
 
-The key was created on 2026-12-25. Its fingerprint is `E3EB 114F 6588 2DE8 5E6B B223 3293 8220 CE94 1C30`.
+### Protection of the signing key
 
-To create a new one, use a trusted computer with `gpg` and `gh`. Don't set a passphrase, because the workflow can't type
-it. The directory `kubidm-apt-key` is the offline copy: put it on an encrypted medium and delete it from the computer.
+The private key is the secret `APT_SIGNING_KEY` of the environment `apt-signing`. The fingerprint is
+`E3EB 114F 6588 2DE8 5E6B B223 3293 8220 CE94 1C30`, and only the project owner has the offline copy. These settings of
+the repository on GitHub protect it, and all of them are needed:
+
+- Only tags that match `v*` can use the environment, the project owner has to approve each job that does, and
+  administrators can't bypass that.
+- A ruleset lets only administrators create, move or delete tags that match `v*`.
+
+The workflows that can push a tag or lead to the key name their actions by commit. `auto-tag.yml` holds a token that can
+push tags, so it runs no action of a third party.
+
+### Create a key
+
+Use a trusted computer with `gpg` and `gh`. Don't set a passphrase, because the workflow can't type it. The directory
+`kubidm-apt-key` is the offline copy: put it on an encrypted medium and delete it from the computer.
 
 ```bash
 mkdir -m 700 kubidm-apt-key
 export GNUPGHOME="$PWD/kubidm-apt-key"
 gpg --batch --passphrase '' --quick-gen-key 'Kubidm Packages <pando855@gmail.com>' ed25519 sign never
-gpg --armor --export > kubidm-archive-keyring.asc
+gpg --armor --export > new-key.asc
+```
 
-repo=repos/pando85/kubidm/environments/apt-signing
-gh api -X PUT "$repo" -F 'deployment_branch_policy[protected_branches]=false' \
-  -F 'deployment_branch_policy[custom_branch_policies]=true'
-gh api -X POST "$repo/deployment-branch-policies" -f name='v*' -f type=tag
+Store the private key only when the steps below say so:
+
+```bash
 gpg --armor --export-secret-keys | gh secret set APT_SIGNING_KEY --repo pando85/kubidm --env apt-signing
 ```
 
-Then add `kubidm-archive-keyring.asc` to `platform/debian/` with a pull request. It is public.
+### Change the key
 
-If the private key leaks, delete the secret, create a new key and publish a release with it. Hosts trust the old key
-until somebody replaces `/etc/apt/keyrings/kubidm.asc` on them, so announce it as a security problem.
+Hosts get the public keys from the package `kubidm-archive-keyring`, which is made with each repository. So a host has
+to upgrade once before the new key signs anything. The first key in `platform/debian/kubidm-archive-keyring.asc` is the
+one that signs, and the others are only trusted.
+
+1. Add the new public key **after** the old one in the file, and publish a release. The old key still signs it.
+2. Wait until the hosts are upgraded, for example three months. Say in the release notes that the key will change.
+3. Move the new key **before** the old one in the file, store the new private key as the secret, and publish a release.
+4. Remove the old key from the file in a later release.
+
+`scripts/test-apt-repository.sh` runs these steps.
+
+A host that missed the first step gets an error from `apt update`. It has to download the file again, as on the
+[install page](ppa_packages.md).
+
+If the private key leaks, don't wait: delete the secret, publish a release that has only the new key, and announce it as
+a security problem, because every host has to replace the file by hand.
