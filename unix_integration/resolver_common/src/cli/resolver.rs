@@ -27,7 +27,7 @@ use sparkle_unix_common::{
     json_codec::JsonCodec,
     legacy,
     unix_config::{HsmType, UnixdConfig},
-    unix_passwd::{read_etc_group_file, read_etc_passwd_file, EtcDb},
+    unix_passwd::EtcDb,
     unix_proto::{ClientRequest, ClientResponse, TaskRequest, TaskRequestFrame, TaskResponse},
 };
 use std::{
@@ -835,6 +835,12 @@ async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) 
         return ExitCode::FAILURE;
     };
 
+    // The tasks daemon sends the local accounts with their passwords, but it may start later than us or
+    // not at all. We must never take a Kubidm account for a local one, so read what we can ourselves,
+    // before anybody can connect.
+    let system_provider =
+        system_provider.with_files(Path::new(SYSTEM_PASSWD_PATH), Path::new(SYSTEM_GROUP_PATH));
+
     info!("Started system provider");
 
     let mut clients: Vec<Arc<dyn IdProvider + Send + Sync>> = Vec::with_capacity(1);
@@ -916,26 +922,6 @@ async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) 
     };
 
     let cachelayer = Arc::new(cl_inner);
-
-    // The tasks daemon sends the local accounts with their passwords, and sends them again when they
-    // change. It may start later than us or not at all, so read what we can ourselves before
-    // anybody can connect: we must not take a Kubidm account for a local one.
-    match read_etc_passwd_file(SYSTEM_PASSWD_PATH) {
-        Ok(users) => {
-            let groups = read_etc_group_file(SYSTEM_GROUP_PATH).unwrap_or_else(|_| {
-                error!("Unable to read {SYSTEM_GROUP_PATH}. Until kubidm-unixd-tasks sends the local groups, only accounts and groups with an automatic gid can be used.");
-                Vec::with_capacity(0)
-            });
-            cachelayer
-                .reload_system_identities(users, Vec::with_capacity(0), groups)
-                .await;
-        }
-        Err(_) => {
-            error!("Unable to read {SYSTEM_PASSWD_PATH}. Until kubidm-unixd-tasks sends the local accounts, only accounts with an automatic uid can sign in.");
-            let diag = diagnose_path(SYSTEM_PASSWD_PATH.as_ref());
-            info!(%diag);
-        }
-    }
 
     // Setup the root-only tasks socket. Take away all other access bits.
     let before = unsafe { umask(0o0077) };

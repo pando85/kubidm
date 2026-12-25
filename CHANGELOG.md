@@ -79,8 +79,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   on that host, and an account whose own GID does can't sign in there. GIDs that Kubidm chooses by itself are not
   affected
   - **If members of such a group need the rights of the local one, list the pair under `[[kubidm.map_group]]` before the
-    upgrade.** To find these groups, run `getent group | awk -F: '!name[$1]++ && gid[$3]++'` on the host. After the
-    upgrade, the log has `Refusing the group`. See
+    upgrade.** To find these groups, run `getent group | awk -F: '!name[$1]++ && gid[$3]++'` on the host. It only finds
+    Kubidm groups that were already looked up there. After the upgrade, the log has `Refusing the group`. See
     [Groups with the GID of a local group](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#groups-with-the-gid-of-a-local-group)
 - Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
   deployment, and a revived group gives its members their memberships back at once
@@ -124,9 +124,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   keeps refusing that supplier with another log line. **Alert on the log line**
   `the supplier sent a change of an entry that this server does not have`, because `/readyz` can stay 200. See
   [The Node Refuses Changes](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-node-refuses-changes)
-- `kubidm-unixd` knows the local accounts from its start, also when `kubidm-unixd-tasks` is not running. A line in
-  `/etc/passwd`, `/etc/shadow` or `/etc/group` that can't be read, such as `+::::::` for NIS, no longer hides all other
-  local accounts and groups
+- `kubidm-unixd` knows the local accounts and groups from its start, and sees changes at once, also when
+  `kubidm-unixd-tasks` is not running. A line in `/etc/passwd`, `/etc/shadow` or `/etc/group` that can't be read, such
+  as `+::::::` for NIS, no longer hides all other local accounts and groups
 - If the domain info, the system config or the key provider was deleted, the server refuses to start, names the entry
   and says what to do. Before, a deleted domain info was taken for a new database
 - A deleted entry no longer keeps its name in the index, and a synchronised entry no longer keeps an external ID that it

@@ -111,7 +111,7 @@ Refusing the account william@idm.example.com on this host: its uid 1000 belongs 
 
 - **If they are different people**, give one of them another UID, and change the owner of its files.
 - **If you have moved a local user to Kubidm**, remove the local account and keep its files: `userdel william`, without
-  `-r`. The Kubidm account can sign in a few seconds later. Add it to the groups and sudo rules it needs first.
+  `-r`. The Kubidm account can sign in right after that. Add it to the groups and sudo rules it needs first.
 - **If both must exist for a while**, allow it for this pair of accounts in `/etc/kubidm/unixd`, and restart
   `kubidm-unixd`:
 
@@ -141,9 +141,9 @@ so no output does not prove that there are none. A version that refuses them onl
 getent passwd | awk -F: '!name[$1]++ && uid[$3]++'
 ```
 
-The daemon reads `/etc/passwd` when it starts, and `kubidm-unixd-tasks` tells it about later changes. Accounts from
-other sources, such as NIS, LDAP or `systemd-homed`, are not compared. If the daemon can't read `/etc/passwd`, only
-accounts with a UID that Kubidm chose can sign in until `kubidm-unixd-tasks` is running.
+The daemon reads `/etc/passwd` and `/etc/group` when it starts and whenever they change, also while `kubidm-unixd-tasks`
+is not running. Accounts from other sources, such as NIS, LDAP or `systemd-homed`, are not compared. If the daemon can't
+read the files, only accounts with a UID that Kubidm chose can sign in until `kubidm-unixd-tasks` has sent them.
 
 ### Groups with the GID of a local group
 

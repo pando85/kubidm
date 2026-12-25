@@ -1,14 +1,21 @@
 use super::interface::{
     unix_common::{
-        unix_passwd::{CryptPw, EtcGroup, EtcShadow, EtcUser},
+        unix_passwd::{
+            read_etc_group_file, read_etc_passwd_file, CryptPw, EtcGroup, EtcShadow, EtcUser,
+        },
         unix_proto::{NssGroup, NssUser, PamAuthRequest},
     },
     AuthCredHandler, AuthRequest, Id, IdpError,
 };
 use hashbrown::HashMap;
-use std::sync::Arc;
+use kubidm_lib_file_permissions::diagnose_path;
+use std::{
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use time::OffsetDateTime;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 // The minimum GID that Kubidm will consider for creating a UPG
 const SYSTEM_GID_BOUNDARY: u32 = 1000;
@@ -23,7 +30,12 @@ pub struct SystemProviderInternal {
     groups: HashMap<Id, Arc<EtcGroup>>,
     group_list: Vec<Arc<EtcGroup>>,
 
+    /// What the files were like when we last read them.
+    files_stamp: Option<[Option<FileStamp>; 2]>,
+
     shadow_enabled: bool,
+    /// The accounts are newer than the passwords, which only the tasks daemon can read.
+    shadow_outdated: bool,
     shadow: HashMap<String, Arc<Shadow>>,
 }
 
@@ -138,41 +150,11 @@ impl Shadow {
     }
 }
 
-pub struct SystemProvider {
-    inner: Mutex<SystemProviderInternal>,
-}
-
-impl SystemProvider {
-    pub fn new() -> Result<Self, IdpError> {
-        Ok(SystemProvider {
-            inner: Mutex::new(SystemProviderInternal {
-                loaded: false,
-                groups_loaded: false,
-                users: Default::default(),
-                user_list: Default::default(),
-                groups: Default::default(),
-                group_list: Default::default(),
-                shadow_enabled: Default::default(),
-                shadow: Default::default(),
-            }),
-        })
-    }
-
-    pub async fn reload(&self, users: Vec<EtcUser>, shadow: Vec<EtcShadow>, groups: Vec<EtcGroup>) {
-        if users.is_empty() {
-            // Every system has local accounts, so whoever sent this could not read them. Without
-            // them we could not keep Kubidm accounts apart from local ones.
-            error!("Received an empty list of local accounts, keeping the previous one.");
-            return;
-        }
-
-        let mut system_ids_txn = self.inner.lock().await;
-        system_ids_txn.loaded = true;
-        system_ids_txn.users.clear();
-        system_ids_txn.user_list.clear();
-        system_ids_txn.shadow.clear();
-
-        system_ids_txn.shadow_enabled = !shadow.is_empty();
+impl SystemProviderInternal {
+    fn load_shadow(&mut self, shadow: Vec<EtcShadow>) {
+        self.shadow.clear();
+        self.shadow_outdated = false;
+        self.shadow_enabled = !shadow.is_empty();
 
         let s_iter = shadow.into_iter().filter_map(|shadow_entry| {
             let EtcShadow {
@@ -215,15 +197,28 @@ impl SystemProvider {
             }
         });
 
-        system_ids_txn.shadow.extend(s_iter);
+        self.shadow.extend(s_iter);
+    }
 
-        // Every system has local groups too.
+    /// Replace the local accounts and groups. An empty list is one that could not be read, because
+    /// every system has local accounts and groups. Without them we could not keep the ones of Kubidm
+    /// apart, so the previous list stays.
+    fn load_accounts(&mut self, users: Vec<EtcUser>, groups: Vec<EtcGroup>) {
+        if users.is_empty() {
+            error!("Received an empty list of local accounts, keeping the previous one.");
+            return;
+        }
+
+        self.loaded = true;
+        self.users.clear();
+        self.user_list.clear();
+
         if groups.is_empty() {
             error!("Received an empty list of local groups, keeping the previous one.");
         } else {
-            system_ids_txn.groups.clear();
-            system_ids_txn.group_list.clear();
-            system_ids_txn.groups_loaded = true;
+            self.groups.clear();
+            self.group_list.clear();
+            self.groups_loaded = true;
         }
 
         for group in groups {
@@ -231,13 +226,13 @@ impl SystemProvider {
             let gid = Id::Gid(group.gid);
             let group = Arc::new(group);
 
-            if system_ids_txn.groups.insert(name, group.clone()).is_some() {
+            if self.groups.insert(name, group.clone()).is_some() {
                 error!(name = %group.name, gid = %group.gid, "group name conflict");
             };
-            if system_ids_txn.groups.insert(gid, group.clone()).is_some() {
+            if self.groups.insert(gid, group.clone()).is_some() {
                 error!(name = %group.name, gid = %group.gid, "group id conflict");
             }
-            system_ids_txn.group_list.push(group);
+            self.group_list.push(group);
         }
 
         for user in users {
@@ -248,7 +243,7 @@ impl SystemProvider {
             // Security checks.
             if user.uid != user.gid {
                 warn!(name = %user.name, uid = %user.uid, gid = %user.gid, "user uid and gid are not the same, this may be a security risk!");
-            } else if let Some(group) = system_ids_txn.groups.get(&gid) {
+            } else if let Some(group) = self.groups.get(&gid) {
                 if group.name != user.name {
                     warn!(name = %user.name, uid = %user.uid, gid = %user.gid, "user private group does not appear to have the same name as the user, this may be a security risk!");
                 }
@@ -268,20 +263,172 @@ impl SystemProvider {
                     members: vec![user.name.clone()],
                 });
 
-                system_ids_txn.groups.insert(name.clone(), group.clone());
-                system_ids_txn.groups.insert(gid.clone(), group.clone());
-                system_ids_txn.group_list.push(group);
+                self.groups.insert(name.clone(), group.clone());
+                self.groups.insert(gid.clone(), group.clone());
+                self.group_list.push(group);
             }
 
             let user = Arc::new(user);
-            if system_ids_txn.users.insert(name, user.clone()).is_some() {
+            if self.users.insert(name, user.clone()).is_some() {
                 error!(name = %user.name, uid = %user.uid, "user name conflict");
             }
-            if system_ids_txn.users.insert(uid, user.clone()).is_some() {
+            if self.users.insert(uid, user.clone()).is_some() {
                 error!(name = %user.name, uid = %user.uid, "user id conflict");
             }
-            system_ids_txn.user_list.push(user);
+            self.user_list.push(user);
         }
+    }
+
+    /// Read the local accounts and groups again if one of the files has changed.
+    fn refresh(&mut self, files: &LocalFiles) {
+        let stamp = Some(files.stamp());
+        if self.files_stamp == stamp {
+            return;
+        }
+
+        // The stamp is older than what we read now, so a change in between is found the next time.
+        self.files_stamp = stamp;
+        let (users, groups) = files.read();
+        if users.is_empty() {
+            error!("Until {} can be read or kubidm-unixd-tasks sends the local accounts, only accounts with an automatic uid can sign in, unless they were known before.", files.passwd.display());
+        }
+        self.load_accounts(users, groups);
+        self.shadow_outdated = true;
+    }
+}
+
+/// What shows that a file was changed or replaced.
+#[derive(PartialEq)]
+struct FileStamp {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+impl FileStamp {
+    fn new(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(FileStamp {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.size(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
+
+struct LocalFiles {
+    passwd: PathBuf,
+    group: PathBuf,
+}
+
+impl LocalFiles {
+    fn stamp(&self) -> [Option<FileStamp>; 2] {
+        [FileStamp::new(&self.passwd), FileStamp::new(&self.group)]
+    }
+
+    /// A file that can't be read gives an empty list.
+    fn read(&self) -> (Vec<EtcUser>, Vec<EtcGroup>) {
+        let users = read_etc_passwd_file(&self.passwd).unwrap_or_else(|_| {
+            error!("Unable to read {}", self.passwd.display());
+            info!(diag = %diagnose_path(&self.passwd));
+            Vec::with_capacity(0)
+        });
+        let groups = read_etc_group_file(&self.group).unwrap_or_else(|_| {
+            error!("Unable to read {}", self.group.display());
+            info!(diag = %diagnose_path(&self.group));
+            Vec::with_capacity(0)
+        });
+        (users, groups)
+    }
+}
+
+pub struct SystemProvider {
+    inner: Mutex<SystemProviderInternal>,
+    /// Without files, only `reload` changes the local accounts.
+    files: Option<LocalFiles>,
+}
+
+impl SystemProvider {
+    pub fn new() -> Result<Self, IdpError> {
+        Ok(SystemProvider {
+            inner: Mutex::new(SystemProviderInternal {
+                loaded: false,
+                groups_loaded: false,
+                files_stamp: None,
+                users: Default::default(),
+                user_list: Default::default(),
+                groups: Default::default(),
+                group_list: Default::default(),
+                shadow_enabled: Default::default(),
+                shadow_outdated: Default::default(),
+                shadow: Default::default(),
+            }),
+            files: None,
+        })
+    }
+
+    /// Read the local accounts and groups from these files, now and whenever they have changed. Only
+    /// the passwords have to come from the tasks daemon, which may not be running.
+    pub fn with_files(self, passwd: &Path, group: &Path) -> Self {
+        let files = LocalFiles {
+            passwd: passwd.to_path_buf(),
+            group: group.to_path_buf(),
+        };
+        let mut inner = self.inner.into_inner();
+        inner.refresh(&files);
+
+        SystemProvider {
+            inner: Mutex::new(inner),
+            files: Some(files),
+        }
+    }
+
+    /// The local accounts and groups as they are now. Every answer must come from here, so that it
+    /// never misses a local account that was just added.
+    async fn current(&self) -> MutexGuard<'_, SystemProviderInternal> {
+        let mut inner = self.inner.lock().await;
+        if let Some(files) = &self.files {
+            inner.refresh(files);
+        }
+        inner
+    }
+
+    /// Load what the tasks daemon has sent.
+    pub async fn reload(&self, users: Vec<EtcUser>, shadow: Vec<EtcShadow>, groups: Vec<EtcGroup>) {
+        if users.is_empty() {
+            error!("Received an empty list of local accounts, keeping the previous one.");
+            return;
+        }
+
+        let mut inner = self.inner.lock().await;
+
+        // It may have read the files before the last change, so what we can read ourselves wins.
+        let (users, groups) = match &self.files {
+            Some(files) => {
+                inner.files_stamp = Some(files.stamp());
+                let (own_users, own_groups) = files.read();
+                (
+                    if own_users.is_empty() {
+                        users
+                    } else {
+                        own_users
+                    },
+                    if own_groups.is_empty() {
+                        groups
+                    } else {
+                        own_groups
+                    },
+                )
+            }
+            None => (users, groups),
+        };
+
+        inner.load_accounts(users, groups);
+        inner.load_shadow(shadow);
     }
 
     pub async fn auth_init(
@@ -289,7 +436,7 @@ impl SystemProvider {
         account_id: &Id,
         current_time: OffsetDateTime,
     ) -> SystemProviderAuthInit {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
 
         let Some(user) = inner.users.get(account_id) else {
             // Not for us, not a system user.
@@ -304,6 +451,10 @@ impl SystemProvider {
 
         // Does the user have a related shadow entry?
         let Some(shadow) = inner.shadow.get(user.name.as_str()) else {
+            if inner.shadow_outdated {
+                // This may be a new account.
+                return SystemProviderAuthInit::ShadowMissing;
+            }
             return SystemProviderAuthInit::CredentialsUnavailable;
         };
 
@@ -328,7 +479,7 @@ impl SystemProvider {
     }
 
     pub async fn authorise(&self, account_id: &Id) -> Option<bool> {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
         if inner.users.contains_key(account_id) {
             Some(true)
         } else {
@@ -337,7 +488,7 @@ impl SystemProvider {
     }
 
     pub async fn begin_session(&self, account_id: &Id) -> SystemProviderSession {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
         if inner.users.contains_key(account_id) {
             SystemProviderSession::Start
         } else {
@@ -346,18 +497,18 @@ impl SystemProvider {
     }
 
     pub async fn contains_group(&self, account_id: &Id) -> bool {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
         inner.groups.contains_key(account_id)
     }
 
     pub async fn get_nssaccount(&self, account_id: &Id) -> Option<NssUser> {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
         inner.users.get(account_id).map(NssUser::from)
     }
 
     /// The names of the local accounts with this uid, or None if the local accounts are not known.
     pub async fn local_names_of_uid(&self, uid: u32) -> Option<Vec<String>> {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
         if !inner.loaded {
             return None;
         }
@@ -379,7 +530,7 @@ impl SystemProvider {
 
     /// The local groups and accounts with this gid, or None if the local groups are not known.
     pub async fn local_gid(&self, gid: u32) -> Option<LocalGid> {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
         if !inner.loaded || !inner.groups_loaded {
             return None;
         }
@@ -401,17 +552,145 @@ impl SystemProvider {
     }
 
     pub async fn get_nssaccounts(&self) -> Vec<NssUser> {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
         inner.user_list.iter().map(NssUser::from).collect()
     }
 
     pub async fn get_nssgroup(&self, grp_id: &Id) -> Option<NssGroup> {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
         inner.groups.get(grp_id).map(NssGroup::from)
     }
 
     pub async fn get_nssgroups(&self) -> Vec<NssGroup> {
-        let inner = self.inner.lock().await;
+        let inner = self.current().await;
         inner.group_list.iter().map(NssGroup::from).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const PASSWD: &str = "root:x:0:0:root:/root:/bin/sh\n";
+    const GROUP: &str = "root:x:0:\n";
+
+    fn user(name: &str, uid: u32) -> EtcUser {
+        EtcUser {
+            name: name.to_string(),
+            password: "x".to_string(),
+            uid,
+            gid: uid,
+            gecos: String::new(),
+            homedir: String::new(),
+            shell: String::new(),
+        }
+    }
+
+    async fn names(provider: &SystemProvider, uid: u32) -> Option<Vec<String>> {
+        provider.local_names_of_uid(uid).await
+    }
+
+    #[tokio::test]
+    async fn test_local_files_are_read_when_they_change() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let passwd = dir.path().join("passwd");
+        let group = dir.path().join("group");
+        fs::write(&passwd, PASSWD).expect("write");
+        fs::write(&group, GROUP).expect("write");
+
+        // No tasks daemon.
+        let provider = SystemProvider::new()
+            .expect("provider")
+            .with_files(&passwd, &group);
+        assert_eq!(names(&provider, 0).await, Some(vec!["root".to_string()]));
+        assert_eq!(names(&provider, 1500).await, Some(vec![]));
+
+        // A new account, by uid and by name. Tools replace the file.
+        let new = dir.path().join("passwd+");
+        fs::write(
+            &new,
+            format!("{PASSWD}bob:x:1500:1500::/home/bob:/bin/sh\n"),
+        )
+        .expect("write");
+        fs::rename(&new, &passwd).expect("rename");
+        assert_eq!(names(&provider, 1500).await, Some(vec!["bob".to_string()]));
+        assert_eq!(
+            provider.authorise(&Id::Name("bob".to_string())).await,
+            Some(true)
+        );
+
+        // A new group. This one is edited in place.
+        fs::write(&group, format!("{GROUP}ops:x:2000:\n")).expect("write");
+        assert!(provider.contains_group(&Id::Gid(2000)).await);
+
+        // The tasks daemon sends what it has read before the last change.
+        provider
+            .reload(vec![user("root", 0), user("old", 1501)], vec![], vec![])
+            .await;
+        assert_eq!(names(&provider, 1500).await, Some(vec!["bob".to_string()]));
+        assert_eq!(names(&provider, 1501).await, Some(vec![]));
+
+        // A file that is gone or empty does not make the accounts unknown.
+        fs::write(&passwd, "").expect("write");
+        assert_eq!(names(&provider, 1500).await, Some(vec!["bob".to_string()]));
+        fs::remove_file(&passwd).expect("remove");
+        assert_eq!(names(&provider, 1500).await, Some(vec!["bob".to_string()]));
+
+        // Then the tasks daemon is the only one who knows.
+        provider
+            .reload(vec![user("root", 0), user("erin", 1502)], vec![], vec![])
+            .await;
+        assert_eq!(names(&provider, 1500).await, Some(vec![]));
+        assert_eq!(names(&provider, 1502).await, Some(vec!["erin".to_string()]));
+
+        // An account that was removed.
+        fs::write(&passwd, PASSWD).expect("write");
+        assert_eq!(names(&provider, 1502).await, Some(vec![]));
+    }
+
+    #[tokio::test]
+    async fn test_new_account_without_password_yet() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let passwd = dir.path().join("passwd");
+        let group = dir.path().join("group");
+        fs::write(&passwd, PASSWD).expect("write");
+        fs::write(&group, GROUP).expect("write");
+        let provider = SystemProvider::new()
+            .expect("provider")
+            .with_files(&passwd, &group);
+
+        let shadow = |name: &str| EtcShadow {
+            name: name.to_string(),
+            password: CryptPw::Sha512("$6$".to_string()),
+            ..Default::default()
+        };
+        provider
+            .reload(vec![user("root", 0)], vec![shadow("root")], vec![])
+            .await;
+
+        fs::write(&passwd, format!("{PASSWD}bob:x:1500:1500:::\n")).expect("write");
+        let bob = Id::Name("bob".to_string());
+        let root = Id::Name("root".to_string());
+        let now = OffsetDateTime::UNIX_EPOCH;
+
+        // Not denied: pam_unix can still check the password. The other passwords stay known.
+        assert!(matches!(
+            provider.auth_init(&bob, now).await,
+            SystemProviderAuthInit::ShadowMissing
+        ));
+        assert!(matches!(
+            provider.auth_init(&root, now).await,
+            SystemProviderAuthInit::Begin { .. }
+        ));
+
+        // The tasks daemon has sent the passwords: this account has none.
+        provider
+            .reload(vec![user("root", 0)], vec![shadow("root")], vec![])
+            .await;
+        assert!(matches!(
+            provider.auth_init(&bob, now).await,
+            SystemProviderAuthInit::CredentialsUnavailable
+        ));
     }
 }
