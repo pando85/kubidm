@@ -766,6 +766,16 @@ async fn test_dyngroup_loop_by_grant(server: &QueryServer) {
         why.contains("team@example.com matches the rule of first@"),
         "{why}"
     );
+
+    // Someone who can't read these groups or rules hears nothing about them.
+    let ident = Identity::from_impersonate_entry_readwrite(
+        txn.internal_search_uuid(MATCHING).expect("person"),
+    );
+    let why = refusal(check(&mut txn, &ident, &staff, TEAM));
+    assert!(why.contains("Ask an administrator"), "{why}");
+    for hidden in ["@example.com", "matches", "names", "is a member"] {
+        assert!(!why.contains(hidden), "{why}");
+    }
     drop(txn);
 }
 

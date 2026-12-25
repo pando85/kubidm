@@ -338,6 +338,11 @@ fn rule_words(message: &str) -> Option<(String, String)> {
             "A rule would then ask for the members that it decides itself.".to_string(),
             format!("With this change, {way}. Change one of these first."),
         ))
+    } else if message.contains("would depend on its own membership. Ask an administrator") {
+        words(
+            "A rule would then ask for the members that it decides itself.",
+            "This is about groups or rules that you can't see. Ask an administrator.",
+        )
     } else if message.contains("can't depend on its own membership") {
         words(
             "A rule would then ask for the members that it decides itself.",

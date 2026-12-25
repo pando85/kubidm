@@ -10,7 +10,7 @@ use crate::{
     plugins::{
         dyngroup_admin::{self_dependent, AdminDynGroup},
         dyngroup_blocked::{self, Reason, Report},
-        memberof::apply_memberof,
+        memberof::{apply_memberof, live_entries},
     },
     prelude::*,
     server::ServerPhase,
@@ -40,7 +40,6 @@ pub struct DynGroupCache {
 /// references doesn't resolve.
 struct MembershipRule {
     group: Uuid,
-    filter: Filter<FilterInvalid>,
     resolved: Filter<FilterValidResolved>,
     /// The groups it refers to with `memberof`.
     refers: BTreeSet<Uuid>,
@@ -395,7 +394,7 @@ impl DynGroup {
             if !affected_uuids.is_empty() {
                 apply_memberof(qs, affected_uuids)?;
             }
-            Self::correct_membership_rules(qs)?;
+            Self::correct_rules_at_start(qs)?;
         }
 
         Ok(())
@@ -592,11 +591,14 @@ impl DynGroup {
     /// Kubidm: the cached rules that refer to membership, or that match nobody because of a
     /// reference.
     fn membership_rules(qs: &mut QueryServerWriteTransaction) -> Vec<MembershipRule> {
-        Self::cached_rules(qs, false)
+        Self::cached_rules(qs, |_| false)
     }
 
-    /// Kubidm: the cached rules, `all` of them or only those of [`Self::membership_rules`].
-    fn cached_rules(qs: &mut QueryServerWriteTransaction, all: bool) -> Vec<MembershipRule> {
+    /// Kubidm: the cached rules of [`Self::membership_rules`], and those that `also` picks.
+    fn cached_rules(
+        qs: &mut QueryServerWriteTransaction,
+        also: impl Fn(&Filter<FilterInvalid>) -> bool,
+    ) -> Vec<MembershipRule> {
         if qs.get_phase() < ServerPhase::SchemaReady {
             return Vec::with_capacity(0);
         }
@@ -607,7 +609,8 @@ impl DynGroup {
             .iter()
             .map(|(group, filter)| (group, filter, dyn_groups.references.get(group)))
             .filter(|(_, filter, references)| {
-                all || filter.refers_to_membership()
+                also(filter)
+                    || filter.refers_to_membership()
                     || references.is_some_and(|references| references.values().any(Option::is_none))
             })
             .map(|(group, filter, references)| {
@@ -631,7 +634,6 @@ impl DynGroup {
             match Self::resolve_rule(qs, &ident_internal, &filter) {
                 Ok(resolved) => membership_rules.push(MembershipRule {
                     group,
-                    filter,
                     resolved,
                     refers: refers_with(Attribute::MemberOf),
                     refers_direct: refers_with(Attribute::DirectMemberOf),
@@ -789,15 +791,19 @@ impl DynGroup {
     }
 
     /// Kubidm: older versions did not follow a change of membership in the rules that refer
-    /// to it, so their groups can hold entries that no longer match, or miss some that do.
-    /// Every start evaluates these rules again. `dynmember` and `memberof` are not
-    /// replicated: each server corrects its own.
-    #[instrument(level = "debug", name = "dyngroup::correct_membership_rules", skip_all)]
-    fn correct_membership_rules(
-        qs: &mut QueryServerWriteTransaction,
-    ) -> Result<(), OperationError> {
-        let rules = Self::membership_rules(qs);
-        Self::correct_members(qs, &rules, None).map(|_| ())
+    /// to it, and their searches could find the wrong entries for a rule with a "not". So the
+    /// groups of these rules can hold entries that don't match, or miss some that do. Every
+    /// start evaluates these rules again. `dynmember` and `memberof` are not replicated: each
+    /// server corrects its own.
+    #[instrument(level = "debug", name = "dyngroup::correct_rules_at_start", skip_all)]
+    fn correct_rules_at_start(qs: &mut QueryServerWriteTransaction) -> Result<(), OperationError> {
+        let rules = Self::cached_rules(qs, Filter::was_searched_wrong);
+        if rules.is_empty() {
+            return Ok(());
+        }
+        // Read once for all rules. A search for each rule takes much longer.
+        let live = live_entries(qs)?;
+        Self::correct_members(qs, &rules, &live).map(|_| ())
     }
 
     /// Kubidm: evaluate all rules again. Upstream can leave an entry in a dynamic group on one of
@@ -808,8 +814,8 @@ impl DynGroup {
         qs: &mut QueryServerWriteTransaction,
         live: &[Arc<EntrySealedCommitted>],
     ) -> Result<bool, OperationError> {
-        let rules = Self::cached_rules(qs, true);
-        Self::correct_members(qs, &rules, Some(live))
+        let rules = Self::cached_rules(qs, |_| true);
+        Self::correct_members(qs, &rules, live)
     }
 
     /// Kubidm: take entries that aren't live out of a dynamic group.
@@ -829,12 +835,12 @@ impl DynGroup {
             .inspect_err(|err| error!(?err, "Failed to commit dyngroup set"))
     }
 
-    /// Kubidm: evaluate `rules` again, for the entries `live`, or for those that a search finds.
-    /// Returns whether any members were wrong.
+    /// Kubidm: evaluate `rules` again. `live` are all live entries. Returns whether any members
+    /// were wrong.
     fn correct_members(
         qs: &mut QueryServerWriteTransaction,
         rules: &[MembershipRule],
-        live: Option<&[Arc<EntrySealedCommitted>]>,
+        live: &[Arc<EntrySealedCommitted>],
     ) -> Result<bool, OperationError> {
         let mut affected_uuids = BTreeSet::new();
         let groups = Self::rule_groups(qs, rules)?;
@@ -842,45 +848,31 @@ impl DynGroup {
             let Some(group) = groups.get(&rule.group) else {
                 continue;
             };
-            let mut candidates = group
+            let mut not_live = group
                 .get_ava_refer(Attribute::DynMember)
                 .cloned()
                 .unwrap_or_default();
-            let found;
-            let entries = match live {
-                Some(live) => live,
-                None => {
-                    candidates.extend(
-                        qs.internal_search(rule.filter.clone())?
-                            .iter()
-                            .map(|entry| entry.get_uuid()),
-                    );
-                    found = Self::live_entries(qs, &candidates)?;
-                    found.as_slice()
-                }
-            };
-            let mut moved = Self::assert_rule(qs, rule, group, entries, true)?;
+            let mut moved = Self::assert_rule(qs, rule, group, live, true)?;
             // An entry in the recycle bin that is still listed would be a member again if it is
             // revived, whether it matches the rule or not.
-            for entry in entries {
-                candidates.remove(&entry.get_uuid());
+            for entry in live {
+                not_live.remove(&entry.get_uuid());
             }
-            if !candidates.is_empty() {
-                Self::remove_members(qs, rule.group, &candidates)?;
+            if !not_live.is_empty() {
+                Self::remove_members(qs, rule.group, &not_live)?;
                 warn!(
                     dyngroup_id = %group.get_display_id(),
                     dg_uuid = %rule.group,
-                    uuids = ?candidates,
+                    uuids = ?not_live,
                     "A dynamic group listed entries that are not live. They had no access through it."
                 );
-                moved.left.append(&mut candidates);
+                moved.left.append(&mut not_live);
             }
             if moved.joined.is_empty() && moved.left.is_empty() {
                 continue;
             }
             let named = |uuids: &BTreeSet<Uuid>| -> Vec<String> {
-                entries
-                    .iter()
+                live.iter()
                     .filter(|entry| uuids.contains(&entry.get_uuid()))
                     .take(MAX_LOGGED_ENTRIES)
                     .map(|entry| format!("{} ({})", entry.get_display_id(), entry.get_uuid()))
@@ -2480,6 +2472,67 @@ mod tests {
         let mut server_txn = server.write(ct).await.unwrap();
         assert_follows(&mut server_txn, UUID_FOLLOW_PERSON, false);
         assert_follows(&mut server_txn, UUID_FOLLOW_OTHER, true);
+    }
+
+    /// Kubidm: older versions could search the wrong members for a rule with a "not". The first
+    /// start of a version that does not corrects them, also if no rule refers to membership.
+    #[qs_test]
+    async fn test_dyngroup_start_corrects_searched_members(server: &QueryServer) {
+        const NOT_NOT: Uuid = uuid::uuid!("7b0dca3f-0a4e-4a5c-9a43-6f2f6b0c51d1");
+        const NO_NOT: Uuid = uuid::uuid!("7b0dca3f-0a4e-4a5c-9a43-6f2f6b0c51d2");
+        let ct = duration_from_epoch_now();
+        let mut server_txn = server.write(ct).await.unwrap();
+        follow_setup(&mut server_txn);
+        let named = r#"{"eq":["name","follow_person"]}"#;
+        let not_not =
+            format!(r#"{{"and":[{{"eq":["class","person"]}},{{"andnot":{{"andnot":{named}}}}}]}}"#);
+        server_txn
+            .internal_create(vec![
+                follow_dyngroup("not_not", NOT_NOT, &not_not),
+                follow_dyngroup("no_not", NO_NOT, named),
+            ])
+            .expect("create");
+        for group in [NOT_NOT, NO_NOT] {
+            assert!(is_in(&mut server_txn, UUID_FOLLOW_PERSON, group));
+            assert!(!is_in(&mut server_txn, UUID_FOLLOW_OTHER, group));
+        }
+        server_txn.commit().expect("commit");
+
+        // What an older version could have searched: everybody but who matches.
+        let mut server_txn = server.write(ct).await.unwrap();
+        let mut groups = server_txn
+            .internal_search_writeable(&filter!(f_or!([
+                f_eq(Attribute::Uuid, PartialValue::Uuid(NOT_NOT)),
+                f_eq(Attribute::Uuid, PartialValue::Uuid(NO_NOT))
+            ])))
+            .expect("search");
+        for (_, group) in groups.iter_mut() {
+            group.purge_ava(Attribute::DynMember);
+            group.add_ava(Attribute::DynMember, Value::ReferN(UUID_FOLLOW_OTHER));
+        }
+        server_txn.internal_apply_writable(groups).expect("apply");
+        crate::plugins::memberof::apply_memberof(
+            &mut server_txn,
+            std::collections::BTreeSet::from([UUID_FOLLOW_PERSON, UUID_FOLLOW_OTHER]),
+        )
+        .expect("memberof");
+        for group in [NOT_NOT, NO_NOT] {
+            assert!(!is_in(&mut server_txn, UUID_FOLLOW_PERSON, group));
+            assert!(is_in(&mut server_txn, UUID_FOLLOW_OTHER, group));
+        }
+        // The next start begins here.
+        server_txn.set_phase_bootstrap();
+        server_txn.commit().expect("commit");
+
+        server
+            .initialise_helper(ct, DOMAIN_TGT_LEVEL)
+            .await
+            .expect("start");
+        let mut server_txn = server.write(ct).await.unwrap();
+        assert!(is_in(&mut server_txn, UUID_FOLLOW_PERSON, NOT_NOT));
+        assert!(!is_in(&mut server_txn, UUID_FOLLOW_OTHER, NOT_NOT));
+        // A rule without a "not" was always searched right, so a start doesn't spend time on it.
+        assert!(is_in(&mut server_txn, UUID_FOLLOW_OTHER, NO_NOT));
     }
 
     /// Kubidm: a stored rule that contradicts its own membership ends without a member, and
