@@ -86,13 +86,14 @@ The rule is a JSON filter. A filter is one of `{"eq":["attr","value"]}`, `{"cnt"
 `{"pres":"attr"}` (present), `{"and":[...]}`, `{"or":[...]}` or `{"andnot":{...}}`.
 
 ```bash
-kubidm group create-dynamic engineering '{"eq":["memberof","engineering_staff"]}' --name idm_admin
+kubidm group create-dynamic engineering '{"and":[{"eq":["class","person"]},{"cnt":["mail","@engineering.example.com"]}]}' --name idm_admin
 kubidm group set-rule engineering '{"and":[{"eq":["class","person"]},{"pres":"mail"}]}' --name idm_admin
 kubidm group get engineering --name idm_admin
 kubidm group delete engineering --name idm_admin
 ```
 
-The members are listed in the `dynmember` attribute of the group.
+The members are listed in the `dynmember` attribute of the group. Whoever can change an attribute that a rule uses, such
+as `mail`, also decides who is in the group.
 
 A rule on `memberof` or `directmemberof` follows the membership it names, whatever changes it: someone is added or
 removed, a nested group moves, a [temporary membership](time_bounded_membership.md) or
@@ -131,6 +132,9 @@ Safety rules:
   would show who has which value. For example a rule on `mail` needs `idm_people_pii_read`, and a rule on `name` needs
   read access to the persons it matches. Rules are checked only when they are written: a stored rule keeps working when
   its author later loses read access, and internal writes (migrations, replication) are not checked.
+- For this reason `idm_admin` can't write a rule on `memberof` or `directmemberof` with the default access controls:
+  `idm_admin` can't read these attributes of some built-in accounts, such as `admin`. The server answers that you can't
+  read `memberof`. A [migration file](../entry_management.md) can write such a rule.
 - Members come only from the rule: `member` can't be set on a dynamic group.
 - A dynamic group can't be a member of a built-in group, directly or through nested groups. A rule can never grant a
   built-in privilege such as `idm_admins`. Nest it into groups you created, and use those groups in your own access
@@ -198,16 +202,33 @@ correct it with that account:
 kubidmd recover-account idm_admin
 ```
 
-To find these groups before an upgrade, list the dynamic groups:
+If `idm_admin` can sign in but may not change the group, it was taken out of `idm_admins`. `admin` can't put it back.
+Run this on the server, sign in again as `idm_admin`, and then correct the group:
 
 ```bash
-kubidm raw search -D idm_admin 'class eq "dyngroup"'
+kubidmd domain remigrate
 ```
 
-Those without the class `builtin` are the ones that administrators created. Such a group is affected if its `memberof`
-has a built-in group: one with a UUID that begins with `00000000-0000-0000-0000`. You may not see the rule of such a
-group, because it is high privilege. Then read the `dyngroup_filter` of the others: a rule may not name, with `memberof`
-or `directmemberof`, its own group, a group that its group is in, or a dynamic group whose rule leads back to it.
+This also updates the other built-in groups and access controls: default members that you took out can come back, and
+changes to built-in access controls can be lost.
+
+To find these groups before an upgrade, list the dynamic groups that administrators created, with the groups that they
+are in and their rules. This needs [jq](https://jqlang.org/):
+
+```bash
+kubidm group list -D idm_admin -o json | jq -r '
+    def builtin: .uuid[0] | startswith("00000000-0000-0000-0000-");
+    [.[] | select(builtin) | .spn[0]] as $builtin
+    | .[] | select((.class | index("dyngroup")) and (builtin | not))
+    | "\(.spn[0])",
+      "  built-in groups: \([(.memberof // [])[] | select(IN($builtin[]))] | join(", "))",
+      "  other groups: \([(.memberof // [])[] | select(IN($builtin[]) | not)] | join(", "))",
+      "  rule: \((.dyngroup_filter // ["not visible"])[0])"'
+```
+
+A group with a name after `built-in groups` is affected. You may not see the rule of such a group, because it is high
+privilege. Check the rules of the others: a rule may not name, with `memberof` or `directmemberof`, its own group, a
+group that its group is in, or a dynamic group whose rule leads back to it.
 
 If the server finds a stored rule that it can't evaluate, for example because an upgrade removed an attribute that the
 rule refers to, it logs `The rule of a dynamic group can't be evaluated`. The group then keeps the members it has, and
