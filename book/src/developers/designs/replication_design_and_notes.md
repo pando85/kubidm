@@ -246,8 +246,18 @@ in `plugins/memberof.rs`:
 - If two servers created a group with the same UUID, `refint` takes that UUID out of the `memberof` of all entries, also
   of the members of the group that stays. The same rule gives it back to them.
 
-Upstream has the same code and none of the three. The tests in `repl/tests/stale_memberof.rs` compare the stored
+Groups that are members of each other are a fourth case, which needs no replication. The `memberof` of a group is what
+the groups above it have, plus those groups. In a loop, each group finds its own old value in the others, so a parent
+that one of them lost stays in all. A group in a loop finds itself above. For such a group the plugin ignores what is
+stored, and follows the members of the groups upwards. All other groups are computed as before.
+
+Upstream has the same code and handles none of the four. The tests in `repl/tests/stale_memberof.rs` compare the stored
 memberships with a full computation, also after random changes on three servers.
+
+An upstream database can already have such memberships, and nothing would correct them. So the first start of Kubidm on
+it looks at all entries once (`correct_memberships`), and computes the memberships of the wrong ones again. It runs if
+the domain level is raised, or if the database has no Kubidm extension level yet, which covers Kanidm 1.12 and 1.13. It
+needs no marker of its own.
 
 ### Database Verification
 
@@ -256,8 +266,9 @@ The `verify` operation checks database consistency and reports refint violations
 are rebuilt by plugin passes. Only authoritative references with missing targets are reported as `RefintNotUpheld`
 errors.
 
-For memberships, `verify` compares only `directmemberof` with the members of the groups. A wrong `memberof` with a right
-`directmemberof` is not reported.
+For memberships, `verify` compares `directmemberof` with the members of the groups, and `memberof` with what the
+`directmemberof` of the entry and of the groups above leads to. Upstream only does the first, so it does not report a
+membership that stayed as described above.
 
 Verification errors include structured diagnostics: the internal entry ID, the entry's UUID, the entry's name (if
 available), the attribute containing the dangling reference, and the missing target UUID. This enables operators to

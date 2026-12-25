@@ -184,35 +184,37 @@ first. Otherwise repeat the changes afterwards.
 
 ## Access stays on one node
 
-Before 1.13.0, a node could miss that people lost access. They still counted as members of a group on that node, and on
-the others not. This happened in two cases:
+Before 1.13.0, and in upstream, a node could miss that people lost access. They still counted as members of a group on that
+node, and on the others not. This happened in two cases:
 
 - A group was taken out of its parent group and also changed, for example renamed or given another description, before
   the node pulled.
 - Two groups got the same name on two nodes, so both went to the recycle bin. The node that saw this first was wrong.
 
-Members can also be missing on one node, after two nodes created a group with the same UUID.
-`kubidmd database verify` reports that as `MemberOfInvalid`, but not the two cases above.
+If groups are members of each other, such as `a` in `b` and `b` in `a`, they and their members could also keep access on
+all nodes, or on a single server, after one of the groups lost it. And members could be missing on one node, after two
+nodes created a group with the same UUID.
 
-A fixed version prevents new cases, but does not correct old ones. To check, ask each node for the groups of a person, and
-compare:
+A fixed version prevents new cases, and the migration from Kanidm corrects old ones on its first start. Only a server
+that ran a release candidate of 1.13.0 can still have some. To check, stop the server and run this on each node. It
+reports `MemberOfInvalid`, and its log names the entries:
 
 ```bash
-kubidm person get alice --url https://idm1.example.com
-kubidm person get alice --url https://idm2.example.com
+kubidmd database verify -c /etc/kubidm/server.toml
 ```
 
-To correct it, let the nodes compute the memberships again:
+To correct it, let the nodes compute the memberships again. Upgrade all nodes first, or the groups in a loop stay wrong.
+Then:
 
 1. Create a new group that is in no other group, for example `recompute`.
 2. Add the group that was taken out of its parent to it. If that group is in the recycle bin or gone, add its former
    members instead.
 3. Wait until all nodes have the change, then remove the group or the members from `recompute` again, and delete it.
-4. Compare the nodes again.
+4. Run the check again.
 
 A dynamic group can also keep an account on one node. That happens if the account was in a name conflict, and was then
-revived and changed so that it no longer matches the rule. The steps above don't correct that. Change the description of
-the dynamic group instead: each node then applies the rule again.
+revived and changed so that it no longer matches the rule. The check doesn't find that, and the steps above don't
+correct it. Change the description of the dynamic group instead: each node then applies the rule again.
 
 ## Verify recovery
 

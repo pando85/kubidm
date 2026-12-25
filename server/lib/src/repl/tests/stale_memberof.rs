@@ -2,7 +2,8 @@
 //!
 //! `memberof`, `directmemberof` and `dynmember` are not replicated: each server computes them from
 //! the members of the groups. These tests compare what a server has stored with what a full
-//! recompute of all live entries gives, see [`wrong_memberships`].
+//! recompute of all live entries gives, see [`wrong_memberships`]. That includes groups that are
+//! members of each other, where a single server could go wrong too.
 
 use super::{repl_entry, repl_group, repl_initialise, repl_modify, repl_pull, repl_settle};
 use crate::prelude::*;
@@ -171,8 +172,8 @@ pub(super) async fn wrong_memberships(server: &QueryServer, now: Duration) -> Ve
         found
     };
 
-    // A temporary member of a high privilege group doesn't count. No group is a temporary member
-    // here, so this doesn't depend on the order.
+    // A temporary member of a high privilege group doesn't count, so only permanent members make a
+    // group high privilege.
     let effective: Vec<(Uuid, BTreeSet<Uuid>)> = temporary
         .into_iter()
         .filter(|(group, _)| {
@@ -503,6 +504,54 @@ async fn test_repl_memberof_uuid_conflict_winner(a: &QueryServer, b: &QueryServe
     }
 }
 
+/// Two groups are members of each other, and one of them leaves the group that grants access.
+#[qs_pair_test]
+async fn test_memberof_loop_leaves_parent(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    repl_modify(a, ct, OTHER, add_member(NESTED)).await;
+    repl_modify(a, ct + SECOND, NESTED, add_member(OTHER)).await;
+    assert!(is_in(a, OTHER, UUID_IDM_PEOPLE_ADMINS).await);
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+    assert_memberships(&[a, b], ct + SECOND * 2).await;
+
+    repl_modify(a, ct + SECOND * 3, PARENT, remove_member(NESTED)).await;
+    assert_left(&[a], ct + SECOND * 3).await;
+    assert!(is_in(a, NESTED, NESTED).await);
+    repl_settle(&[a, b], ct + SECOND * 4).await;
+    assert_left(&[a, b], ct + SECOND * 4).await;
+
+    // The loop ends.
+    repl_modify(b, ct + SECOND * 5, OTHER, remove_member(NESTED)).await;
+    assert_memberships(&[b], ct + SECOND * 5).await;
+    assert!(!is_in(b, NESTED, NESTED).await);
+    repl_settle(&[a, b], ct + SECOND * 6).await;
+    assert_memberships(&[a, b], ct + SECOND * 6).await;
+}
+
+/// The parent is deleted, or its own access is taken away.
+#[qs_pair_test]
+async fn test_memberof_loop_parent_changes(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    delete(a, ct, FOLLOWER).await;
+    repl_modify(a, ct, OTHER, add_member(NESTED)).await;
+    repl_modify(a, ct + SECOND, NESTED, add_member(OTHER)).await;
+    repl_modify(
+        a,
+        ct + SECOND * 2,
+        UUID_IDM_PEOPLE_ADMINS,
+        remove_member(PARENT),
+    )
+    .await;
+    assert_memberships(&[a], ct + SECOND * 2).await;
+    assert!(!is_in(a, MEMBER, UUID_IDM_PEOPLE_ADMINS).await);
+    // The grant counts, now that its group is not high privilege any more.
+    assert!(is_in(a, TEMPORARY, INNER).await);
+    delete(a, ct + SECOND * 3, PARENT).await;
+    assert_left(&[a], ct + SECOND * 3).await;
+    repl_settle(&[a, b], ct + SECOND * 4).await;
+    assert_left(&[a, b], ct + SECOND * 4).await;
+}
+
 /// A fixed pseudo random sequence, so that a failure can be reproduced.
 struct Rng(u32);
 
@@ -518,9 +567,9 @@ impl Rng {
 }
 
 /// Random changes and pulls on three servers. After each step, the server that changed has what a
-/// full recompute gives. A group only gets members that are after it in the list, so that no group
-/// is in itself.
-async fn random_changes(servers: &[&QueryServer], seed: u32, steps: usize) {
+/// full recompute gives. Without `loops`, a group only gets members that are after it in the list, so
+/// that no group is in itself.
+async fn random_changes(servers: &[&QueryServer], seed: u32, steps: usize, loops: bool) {
     let mut rng = Rng(seed);
     let mut ct = setup(servers).await;
     let groups = [PARENT, OTHER, NESTED, INNER, DYNAMIC];
@@ -537,7 +586,7 @@ async fn random_changes(servers: &[&QueryServer], seed: u32, steps: usize) {
         let changed = groups[index];
         // A dynamic group gets no static members.
         let holder = rng.next(groups.len() - 1);
-        let mut candidates = groups[holder + 1..].to_vec();
+        let mut candidates = groups[if loops { 0 } else { holder + 1 }..].to_vec();
         candidates.extend(created.iter().rev().take(2));
         candidates.extend(accounts);
         let member = rng.pick(&candidates);
@@ -582,13 +631,10 @@ async fn random_changes(servers: &[&QueryServer], seed: u32, steps: usize) {
                     modify(changed, rename(name)).await,
                 )
             }
-            9 => {
-                let account = rng.pick(&accounts);
-                (
-                    format!("temporary {account} in {holder}"),
-                    modify(holder, add_temporary(account, ct)).await,
-                )
-            }
+            9 => (
+                format!("temporary {member} in {holder}"),
+                modify(holder, add_temporary(member, ct)).await,
+            ),
             10 => (
                 format!("delete {changed}"),
                 try_write(server, ct, |txn| txn.internal_delete_uuid(changed)).await,
@@ -660,6 +706,6 @@ async fn test_repl_memberof_random_changes() {
         let a = crate::testkit::setup_test(Default::default()).await;
         let b = crate::testkit::setup_test(Default::default()).await;
         let c = crate::testkit::setup_test(Default::default()).await;
-        random_changes(&[&a, &b, &c], seed, 60).await;
+        random_changes(&[&a, &b, &c], seed, 60, seed % 2 == 1).await;
     }
 }
