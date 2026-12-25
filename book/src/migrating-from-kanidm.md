@@ -44,9 +44,9 @@ own and is independent of upstream patch numbers.
 Release images are tagged `X.Y.Z`, `X.Y` and `latest`; `devel` follows the `master` branch. Pin `X.Y.Z` (or at least
 `X.Y`) in production, the same way you would pin a Kanidm version.
 
-Pre-releases are tagged only with their full version, such as `1.13.0-rc.3`, and do not move `X.Y` or `latest`. The
-current Kubidm release is the release candidate `1.13.0-rc.3`: `1.13` and `latest` are published with stable 1.13.0, so
-the examples below pin `1.13.0-rc.3`.
+Pre-releases are tagged only with their full version, such as `1.13.0-rc.4`, and do not move `X.Y` or `latest`. The
+current Kubidm release is the release candidate `1.13.0-rc.4`: `1.13` and `latest` are published with stable 1.13.0, so
+the examples below pin `1.13.0-rc.4`.
 
 Like the upstream images, every Kubidm image is published for `linux/amd64` and `linux/arm64` under the same tag, so the
 swap is the same on arm64 (aarch64) hosts: the container runtime pulls the image for its architecture.
@@ -81,7 +81,7 @@ Docker:
 ```bash
 docker rm kanidmd
 docker run [your existing arguments] -v kanidmd:/data \
-    ghcr.io/pando85/kubidmd:1.13.0-rc.3
+    ghcr.io/pando85/kubidmd:1.13.0-rc.4
 ```
 
 Docker Compose:
@@ -90,7 +90,7 @@ Docker Compose:
  services:
    kanidmd:
 -    image: docker.io/kanidm/server:1.12.2
-+    image: ghcr.io/pando85/kubidmd:1.13.0-rc.3
++    image: ghcr.io/pando85/kubidmd:1.13.0-rc.4
      volumes:
        - kanidmd:/data
 ```
@@ -101,7 +101,7 @@ Kubernetes (Deployment or StatefulSet):
        containers:
          - name: kanidmd
 -          image: docker.io/kanidm/server:1.12.2
-+          image: ghcr.io/pando85/kubidmd:1.13.0-rc.3
++          image: ghcr.io/pando85/kubidmd:1.13.0-rc.4
 ```
 
 Everything else stays as it is: the volume and its mount at `/data`, `/data/server.toml` (including `db_path`, for
@@ -111,7 +111,21 @@ repository, point it at your existing volume and configuration instead.
 
 On first start Kubidm performs a one-time conversion: it keeps the Kanidm domain and patch levels and serialised data,
 and adds the Kubidm-only built-in entries and access controls. Allow the same startup time you would allow for an
-upstream upgrade (the server may reindex).
+upstream upgrade (the server may reindex). It also corrects memberships that Kanidm left wrong. People can lose or gain
+access by that. The log has a line `Corrected the access of an entry` for each person and group affected, with the
+groups that they gained and lost.
+
+With a very large database, such as tens of thousands of people, the first start can take several minutes. Nothing may
+stop the server during that time, such as a Kubernetes probe or a service manager with a start timeout: it would begin
+again from the start. Nothing is lost if that happens. Allow 30 minutes:
+
+- **systemd**: the units in the Kubidm packages allow 30 minutes. If you use a unit of your own, set
+  `TimeoutStartSec=30min` in its `[Service]` section, because the default is 90 seconds.
+- **Kubernetes**: the Helm chart allows 30 minutes. For manifests of your own, see the
+  [startup probe](integrations/kubernetes_probes.md#startup-probe-healthz).
+- **Docker and Podman**: the health check of the Kubidm image allows 30 minutes. If you set your own start period, with
+  `--health-start-period` or `start_period` in a compose file, raise it. This matters if something restarts unhealthy
+  containers, such as Docker Swarm, `--health-on-failure` of Podman or an autoheal container.
 
 ### 3. Verify
 
@@ -217,6 +231,7 @@ kanidm-unix status
 | Versioning       | `MAJOR.MINOR` follows the upstream storage series, `PATCH` is Kubidm's own                |
 | Built-in entries | Kubidm adds its own built-in groups and access controls (for example, approval admins)    |
 | Memberships      | People join `idm_people_self_display_name_write` (upstream 1.13 migration)                |
+| Wrong access     | The first start corrects memberships that Kanidm left wrong, and logs who is affected     |
 | Web UI           | Kubidm branding                                                                           |
 
 The legacy names are supported permanently. You do not need to rename anything.
@@ -236,6 +251,9 @@ The legacy names are supported permanently. You do not need to rename anything.
 
 All nodes of a replicated topology migrate in the same maintenance window. Kanidm and Kubidm nodes must never replicate
 with each other.
+
+A Kanidm 1.13 node that got changes from a Kubidm node before its own first start of Kubidm looks migrated already. It
+would then keep memberships that Kanidm left wrong.
 
 1. Stop writes and stop **all** nodes.
 2. Back up every node (step [1](#1-back-up)).
@@ -264,8 +282,9 @@ that path as an alias. If a script hard-codes a different path from a custom Kan
 **A client reports an unknown server version.** Upstream clients compare versions loosely and keep working; upgrade the
 client to the Kubidm build when convenient to silence the warning.
 
-**The startup takes a long time.** The first start may reindex the database. Make sure probes allow for it (see
-[Kubernetes health probes](integrations/kubernetes_probes.md)) so the container is not restarted mid-migration.
+**The startup takes a long time.** The first start may reindex the database, and takes several minutes for a very large
+one. Make sure probes allow for it (see [Kubernetes health probes](integrations/kubernetes_probes.md)) so the container
+is not restarted mid-migration.
 
 If you are stuck, go back to Kanidm as the [FAQ](#faq) describes and
 [open an issue](https://github.com/pando85/kubidm/issues/new/choose) with the server logs.

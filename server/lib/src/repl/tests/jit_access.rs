@@ -1,5 +1,6 @@
 //! Kubidm: just-in-time privileged access (`server::approval::jit`) across replicas.
 
+use super::stale_memberof::wrong_memberships;
 use super::{repl_incremental, repl_initialise};
 use crate::audit::{AuditEventType, AuditReceiver};
 use crate::prelude::*;
@@ -224,6 +225,50 @@ async fn test_repl_jit_expiry_while_partitioned(server_a: &QueryServer, server_b
             JitAccessStatus::Ended
         );
     }
+}
+
+/// The group is deleted on A, or goes to the recycle bin on B, which finds that another group has
+/// the same name. The member also loses what the parents of the group grant.
+async fn group_goes_to_recycle_bin(a: &QueryServer, b: &QueryServer, conflict: bool) {
+    let f = setup(a, b, ApprovalPattern::AnyOne).await;
+    decide(a, &f, f.approver_a, ApprovalDecisionAction::Approve, f.ct).await;
+    replicate(a, b, f.ct).await;
+    assert!(is_member(b, &f).await);
+
+    let ct = f.ct + Duration::from_secs(1);
+    if conflict {
+        let mut txn = b.write(ct).await.unwrap();
+        txn.internal_create(vec![super::repl_group(Uuid::new_v4(), "same")])
+            .expect("group");
+        txn.commit().expect("commit");
+    }
+    let mut txn = a.write(ct).await.unwrap();
+    if conflict {
+        let rename = ModifyList::new_purge_and_set(Attribute::Name, Value::new_iname("same"));
+        txn.internal_modify_uuid(f.group, &rename).expect("rename");
+    } else {
+        txn.internal_delete_uuid(f.group).expect("delete");
+    }
+    txn.commit().expect("commit");
+
+    let ct = ct + Duration::from_secs(1);
+    replicate(a, b, ct).await;
+    // Nothing else has corrected it.
+    assert_eq!(wrong_memberships(b, ct).await, Vec::<String>::new());
+    assert!(!super::repl_entry(b, f.requester).await.attribute_equality(
+        Attribute::MemberOf,
+        &PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE)
+    ));
+}
+
+#[qs_pair_test]
+async fn test_repl_jit_group_deleted(server_a: &QueryServer, server_b: &QueryServer) {
+    group_goes_to_recycle_bin(server_a, server_b, false).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_jit_group_name_conflict(server_a: &QueryServer, server_b: &QueryServer) {
+    group_goes_to_recycle_bin(server_a, server_b, true).await;
 }
 
 /// A dynamic group whose rule refers to the group follows the membership on each replica: when

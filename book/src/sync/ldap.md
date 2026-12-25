@@ -176,7 +176,7 @@ As the sync tool is part of the tools container, you can run this with:
 docker create --name kubidm-ldap-sync \
   --user uid:gid \
   -p 12345:12345 \
-  -v /etc/kubidm/config:/etc/kubidm/config:ro \
+  -v /etc/kubidm/config:/data/config:ro \
   -v /path/to/ldap-sync:/etc/kubidm/ldap-sync:ro \
   kubidm-ldap-sync -l /etc/kubidm/ldap-sync --schedule
 ```

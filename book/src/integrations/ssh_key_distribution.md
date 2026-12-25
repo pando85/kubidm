@@ -68,6 +68,9 @@ AuthorizedKeysCommand /usr/sbin/kubidm_ssh_authorizedkeys %U
 AuthorizedKeysCommandUser nobody
 ```
 
+The `kubidm-unixd` Debian package installs `/etc/ssh/sshd_config.d/10-kubidm.conf` with these lines commented out. On
+FreeBSD the commands are in `/usr/local/bin/`.
+
 Restart sshd, and then attempt to authenticate with the keys.
 
 It's highly recommended you keep your client configuration and `sshd_config` in a configuration management tool such as
@@ -85,7 +88,7 @@ PermitEmptyPasswords no
 
 > [!WARNING]
 >
-> If you are using `ssh_config.d` drop in files, the `kubidm` configuration must be _before_ the systemd-userdbd
+> If you are using `sshd_config.d` drop in files, the `kubidm` configuration must be _before_ the systemd-userdbd
 > configuration. This is because `20-systemd-userdb.conf` contains `AuthorizedKeysCommand` and `sshd_config` respects
 > the _first_ directive found. We recommend you use the filename `10-kubidm.conf` to ensure your settings take
 > precedence over systemd-userdbd.
