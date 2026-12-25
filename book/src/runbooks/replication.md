@@ -191,8 +191,11 @@ the others not. This happened in two cases:
   the node pulled.
 - Two groups got the same name on two nodes, so both went to the recycle bin. The node that saw this first was wrong.
 
-A fixed version prevents new cases, but does not correct old ones. `kubidmd database verify` does not find them. To
-check, ask each node for the groups of a person, and compare:
+Members can also be missing on one node, after two nodes created a group with the same UUID.
+`kubidmd database verify` reports that as `MemberOfInvalid`, but not the two cases above.
+
+A fixed version prevents new cases, but does not correct old ones. To check, ask each node for the groups of a person, and
+compare:
 
 ```bash
 kubidm person get alice --url https://idm1.example.com
@@ -206,6 +209,10 @@ To correct it, let the nodes compute the memberships again:
    members instead.
 3. Wait until all nodes have the change, then remove the group or the members from `recompute` again, and delete it.
 4. Compare the nodes again.
+
+A dynamic group can also keep an account on one node. That happens if the account was in a name conflict, and was then
+revived and changed so that it no longer matches the rule. The steps above don't correct that. Change the description of
+the dynamic group instead: each node then applies the rule again.
 
 ## Verify recovery
 
