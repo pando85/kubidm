@@ -249,7 +249,6 @@ mod tests {
     use super::*;
     use crate::https::views::requests::tests::{summary, EVIL};
     use kubidm_proto::v1::ApprovalOperationType;
-    use std::collections::BTreeSet;
     use time::Duration;
 
     const NOW: OffsetDateTime = OffsetDateTime::UNIX_EPOCH;
@@ -281,7 +280,7 @@ mod tests {
     fn page(groups: &[MyGroup], requests: &OwnApprovalRequests) -> String {
         let navbar_ctx = NavbarCtx::from_parts(
             &kubidmd_lib::server::DomainInfo::new_test().read(),
-            &BTreeSet::new(),
+            Default::default(),
             "ines.varga@example.com",
             Page::Access,
             0,

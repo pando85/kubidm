@@ -81,10 +81,13 @@ EXPOSE 8443 3636
 
 ENV RUST_BACKTRACE=1
 
+# The start period is a limit, not a delay: the container is healthy at the first check that passes.
+# With a large database, the first start after an upgrade can take several minutes. A restart in
+# that time, for example by Docker Swarm, would begin the migration again.
 HEALTHCHECK \
     --interval=60s \
     --timeout=10s \
-    --start-period=60s \
+    --start-period=30m \
     --start-interval=5s \
     --retries=3 \
     CMD [ "/sbin/kubidmd", "scripting", "healthcheck"]

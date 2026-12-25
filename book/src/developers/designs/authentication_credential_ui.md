@@ -1027,7 +1027,7 @@ Implement static/high-fidelity versions of:
 - desktop/mobile;
 - light/dark.
 
-No Rive dependency is required to validate hierarchy.
+No animation is required to validate hierarchy.
 
 ### Phase UI-2: Method chooser and Crab Dialog
 
@@ -1117,9 +1117,8 @@ The following remain implementation/design follow-ups:
 - which resilience/recovery combinations are safe to recommend automatically;
 - whether the product zone remains visible on every desktop reauthentication flow;
 - how tenant custom branding interacts with dark/light task surfaces;
-- whether micro-stories render inline, in a sheet, or both depending on viewport;
-- final wording after UX/security review and localisation planning; and
-- final Rive rig integration details.
+- whether micro-stories render inline, in a sheet, or both depending on viewport; and
+- final wording after UX/security review and localisation planning.
 
 ## Next milestone
 
@@ -1127,5 +1126,5 @@ Build the first interactive prototype for the five canonical scenarios, beginnin
 passkey recommended**.
 
 The first prototype should prove the product interaction and information hierarchy with static mascot states before full
-animation is required. Once the static flow is correct, attach the Rive state machine and validate the same journey in
-full, reduced, and static modes.
+animation is required. Once the static flow is correct, attach the animation and validate the same journey in full,
+reduced, and static modes.

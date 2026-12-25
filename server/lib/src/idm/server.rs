@@ -222,7 +222,7 @@ impl IdmServer {
                 origin,
                 rp_id
             );
-            admin_error!("To change the origin or domain name see: https://kubidm.github.io/kubidm/master/server_configuration.html");
+            admin_error!("To change the origin or domain name see: https://pando85.github.io/kubidm/master/server_configuration.html");
             return Err(OperationError::InvalidState);
         };
 

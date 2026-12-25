@@ -186,8 +186,9 @@ impl ReferentialIntegrity {
                             source_entry = %pre.get_display_id(),
                             attribute = %attr,
                             missing_target_uuid = %target,
-                            "Keeping a dangling reference in a required attribute: its target is missing. \
-                             It grants nothing. Modify the entry to reference an existing entry, or delete it."
+                            "Keeping a dangling reference in a required attribute: its target is missing \
+                             or in the recycle bin. It grants nothing. Revive the target, modify the entry \
+                             to reference an existing entry, or delete it."
                         );
                     }
                     lost.retain(|vu| !keep_required.contains(vu));
@@ -551,6 +552,7 @@ impl Plugin for ReferentialIntegrity {
         pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         conflict_uuids: &BTreeSet<Uuid>,
+        uuid_conflicts: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
         // I think we need to check that all values in the ref type values here
         // exist, and if not, we *need to remove them*. We should probably rewrite
@@ -615,11 +617,15 @@ impl Plugin for ReferentialIntegrity {
         // Now, we need to find for each of the missing uuids, which values had them.
         // We could use a clever query to internal_search_writeable?
         // Kubidm: targets that are missing (or were just deleted) may stay as the last value
-        // of a required reference, as in a refresh. Conflicts are removed as before, so that
-        // a reference never resolves to the entry that won the uuid.
+        // of a required reference, as in a refresh. So may the entries that this server just
+        // moved to the recycle bin because they have the same name or other unique value: they
+        // keep their uuid, so the reference only ever resolves to the entry that it meant.
+        // Uuid conflicts are removed as before, so that a reference never resolves to the entry
+        // that won the uuid.
         let keep_required: BTreeSet<Uuid> = missing_uuids
             .iter()
             .chain(inactive_entries.iter())
+            .chain(conflict_uuids.difference(uuid_conflicts))
             .copied()
             .collect();
 

@@ -262,6 +262,9 @@ pub struct ReplicationStartup {
 struct PeerRecord {
     connected: bool,
     last_success: Option<u64>,
+    /// When this node last had all changes of the peer, see
+    /// `ReplicationStateTracker::notify_replication_caught_up`.
+    last_caught_up: Option<u64>,
     refresh_required: bool,
     /// The peer answered with a domain mismatch while this node was in sync with another
     /// supplier: the peer is the one that must be refreshed.
@@ -536,6 +539,37 @@ impl ReplicationStateTracker {
         self.with_replication(|tracking| tracking.record_sync_success(peer_url, now));
     }
 
+    /// This node has all the changes that a supplier peer had just before `now`. That is less
+    /// often than [`Self::notify_replication_incremental_success`], which also counts a peer
+    /// that is unwilling to supply its changes.
+    pub fn notify_replication_caught_up(&self, peer_url: &str, now: u64) {
+        self.with_peer(peer_url, |peer| peer.last_caught_up = Some(now));
+    }
+
+    /// Whether this node knows what happened on the other servers, so that a write based on
+    /// its own content does not overwrite a newer one of theirs: it has the recent changes of
+    /// every supplier peer. A peer that didn't deliver any for `wait` seconds, or until it is
+    /// stale if that is longer, is left out, but at least one must have. True without supplier peers, and false until startup completes.
+    pub fn has_recent_changes(&self, wait: u64, now: u64) -> bool {
+        let Ok(lock) = self.inner.replication.read() else {
+            return false;
+        };
+        let Some(tracking) = lock.as_ref() else {
+            return self.get_server_phase() == "running";
+        };
+        let stale_after = tracking.timings.stale_after;
+        let mut any_recent = tracking.peers.is_empty();
+        for peer in tracking.peers.values() {
+            let age = now.saturating_sub(peer.last_caught_up.unwrap_or(tracking.started_at));
+            if peer.last_caught_up.is_some() && age < stale_after {
+                any_recent = true;
+            } else if age < wait.max(stale_after) {
+                return false;
+            }
+        }
+        any_recent
+    }
+
     /// A supplier peer reported that this node's content must be refreshed.
     pub fn notify_replication_refresh_required(&self, peer_url: &str) {
         self.with_peer(peer_url, |peer| {
@@ -599,6 +633,7 @@ impl ReplicationStateTracker {
                 .for_each(|peer| peer.refresh_required = false);
             tracking.record_sync_success(peer_url, now);
         });
+        self.notify_replication_caught_up(peer_url, now);
         self.mark_database_healthy(DatabaseCheck::Verify);
     }
 
@@ -1000,6 +1035,44 @@ mod tests {
             ReplicationState::Healthy,
             ServingReadiness::Ready,
         );
+    }
+
+    #[test]
+    fn test_has_recent_changes() {
+        const WAIT: u64 = 100;
+        // Nothing is known before the start is complete.
+        let tracker = ReplicationStateTracker::new();
+        assert!(!tracker.has_recent_changes(WAIT, T0));
+        // No replication, or no supplier: there is nothing to wait for.
+        tracker.mark_startup_complete(None, T0);
+        assert!(tracker.has_recent_changes(WAIT, T0));
+        assert!(replicated(&[], false).has_recent_changes(WAIT, T0));
+
+        // Without any supplier that delivers, never. One that is unwilling to doesn't count.
+        let tracker = replicated(&[PEER_1, PEER_2], true);
+        tracker.notify_replication_incremental_success(PEER_1, T0 + 1);
+        for now in [T0 + 1, T0 + WAIT, T0 + 100 * WAIT] {
+            assert!(!tracker.has_recent_changes(WAIT, now));
+        }
+
+        // Both are needed, until one of them didn't deliver for too long.
+        let tracker = replicated(&[PEER_1, PEER_2], true);
+        tracker.notify_replication_caught_up(PEER_1, T0 + 1);
+        assert!(!tracker.has_recent_changes(WAIT, T0 + 1));
+        tracker.notify_replication_refresh_success(PEER_2, T0 + 2);
+        assert!(tracker.has_recent_changes(WAIT, T0 + 2));
+        tracker.notify_replication_caught_up(PEER_1, T0 + 90);
+        assert!(!tracker.has_recent_changes(WAIT, T0 + 90));
+        tracker.notify_replication_caught_up(PEER_1, T0 + 2 + WAIT);
+        assert!(tracker.has_recent_changes(WAIT, T0 + 2 + WAIT));
+        // At least until it is stale, also if it never delivered any.
+        let tracker = replicated(&[PEER_1, PEER_2], true);
+        tracker.notify_replication_caught_up(PEER_1, T0 + STALE - 1);
+        assert!(!tracker.has_recent_changes(1, T0 + STALE - 1));
+        assert!(tracker.has_recent_changes(1, T0 + STALE));
+        // Then the other one is gone too.
+        assert!(!tracker.has_recent_changes(WAIT, T0 + 2 + WAIT + STALE));
+        assert!(!tracker.has_recent_changes(WAIT, T0 + 100 * WAIT));
     }
 
     #[test]

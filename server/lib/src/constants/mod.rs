@@ -217,6 +217,14 @@ pub const PURGE_FREQUENCY: u64 = 600;
 /// a grant boundary actually passed.
 pub const TIME_BOUNDED_REFRESH_FREQUENCY: u64 = 1;
 
+/// Kubidm: how often, in seconds, the server checks that the built-in groups that protect
+/// others are there. The check is a read transaction; a write only happens to restore one.
+pub const PROTECTING_GROUPS_CHECK_FREQUENCY: u64 = 60;
+
+/// Kubidm: how long, in seconds, a missing group is not restored because one of several
+/// replication suppliers doesn't answer.
+pub const PROTECTING_GROUPS_SUPPLIER_WAIT: u64 = 600;
+
 /// The duration for which messages will be retained after their send_after time. Defaults to
 /// 7 days
 pub const DEFAULT_MESSAGE_RETENTION: Duration = Duration::from_secs(86400 * 7);

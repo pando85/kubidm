@@ -56,6 +56,7 @@ use webauthn_rs_proto::{
 };
 
 mod access_review;
+mod access_rule;
 mod application;
 mod approval;
 mod delegation;
@@ -74,6 +75,10 @@ mod sign_in_policy;
 mod sync_account;
 mod system;
 
+pub use access_rule::{
+    AccessRule, AccessRuleConditionError, AccessRuleConditions, AccessRuleCreateGrant,
+    AccessRuleEffect, AccessRuleError, AccessRuleGrants, AccessRuleModifyGrant, AccessRuleState,
+};
 pub use federation::Oauth2Federation;
 
 const EXPECT_VERSION: &str = env!("CARGO_PKG_VERSION");
