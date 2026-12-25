@@ -154,7 +154,8 @@ brings deleted accounts back.
   `Consumers RUV has desynchronised and diverged`, nothing repairs it by itself, also with `automatic_refresh`. Then
   `/readyz` shows `degraded` after 1 minute, with `N peer(s) refuse to send their changes` in `message`, and stays 200:
   the node can't tell which of the two was away. Up to 1.13.0-rc.4 it showed `healthy`. Refresh the node that was away
-  by hand, with steps 2 and 3 of [Fix](#fix).
+  by hand, with steps 2 and 3 of [Fix](#fix). Both nodes can have these lines, so
+  [find out which one is outdated](#which-node-is-outdated) first.
 - If the log of a node says `this server has missed changes of another server for too long`, the node refuses to pull
   from that supplier, and nothing repairs it by itself. Alert on this text. `/readyz` shows `degraded` if the node still
   gets changes from another supplier. If this is its only supplier, it shows `failed` after 5 minutes and the node is
@@ -170,6 +171,9 @@ For up to 10 minutes after a node comes back from almost exactly 7 days, a healt
 `automatic_refresh` off on the other nodes before you start a node that was away for about 7 days, or refresh that node
 first.
 
+For the same time, the node that was away can show `refresh_required` with 503 and then change to `degraded` with 200.
+It is still outdated.
+
 **Versions up to 1.13.0-rc.3 could accept such a node** and go on replicating. The upgrade does not repair that, and it
 does not find servers that an older version has already forgotten. If a node was ever away for more than 7 days and was
 not refreshed after that:
@@ -184,6 +188,23 @@ Upgrade a node before you refresh it. An older node that was just refreshed can 
 
 A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
 first. Otherwise repeat the changes afterwards.
+
+### Which node is outdated
+
+A refresh deletes everything on the node that is refreshed, and takes the content of the other. The wrong way round, it
+brings deleted accounts back and loses the newer changes. Before you refresh:
+
+1. Look when each node was off, cut off from the others, or restored from a backup. The outdated node is the one that
+   missed more than 7 days.
+2. Compare when the log of each node last had `Incremental Replication Success`, and when it was last in use.
+3. Look for a recent change, such as a person who was added or deleted in the last days. The outdated node doesn't have
+   it.
+4. With three or more nodes, a node that all of its suppliers refuse is probably the outdated one. Take it out of the
+   load balancer now: it still answers 200, and people who were deleted can sign in there. It is not certain, because
+   after a long split between two sites it can also be the only good one.
+
+If both nodes have changes that the other one doesn't, choose the one to keep, and see
+[Before you refresh](#before-you-refresh).
 
 ## Access stays on one node
 

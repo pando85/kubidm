@@ -489,9 +489,11 @@ impl ReplicationStateTracker {
         let tracking = replication.map(|startup| {
             let synced = startup.has_synced || !startup.automatic_refresh;
             if !synced {
-                info!(
-                    "This node has never synced from a replication supplier: it reports not \
-                     ready until its first successful refresh or incremental replication."
+                warn!(
+                    "This node has never synced from a replication supplier, and one is \
+                     configured with automatic_refresh: it reports not ready until its first \
+                     successful refresh or incremental replication. If this node created the \
+                     domain, remove automatic_refresh from its configuration."
                 );
             } else if !startup.has_synced && !startup.supplier_peers.is_empty() {
                 info!(
@@ -615,9 +617,13 @@ impl ReplicationStateTracker {
     /// doesn't make this node not ready, as it can't tell which of the two is out of date.
     ///
     /// Both are in the same domain, or the peer would have answered that. So this node holds
-    /// the content of the domain, and is never refreshed automatically from another one.
+    /// the content of the domain: it does not wait for a first sync to be ready, and is never
+    /// refreshed automatically from another domain. Otherwise the server that created the
+    /// domain could stay out of service, while the outdated peer that refuses it serves
+    /// people who were deleted meanwhile.
     pub fn notify_replication_refused(&self, peer_url: &str, now: u64) {
         self.with_replication(|tracking| {
+            tracking.synced = true;
             tracking.sync_evidence = true;
             tracking.last_failure = Some(now);
             if let Some(peer) = tracking.peers.get_mut(peer_url) {
@@ -2006,18 +2012,28 @@ mod tests {
         );
     }
 
-    /// The answer of a refusing peer does not make a node ready that never had the content.
-    /// But it shows that the node has content of this domain, which a peer in another domain
-    /// must not replace.
+    /// The answer of a refusing peer shows that the node has content of this domain. So the
+    /// server that created the domain is ready again, after it was restarted and has forgotten
+    /// its outdated peer, and a peer in another domain must not replace its content.
     #[test]
     fn test_a_refusal_protects_the_content() {
         let tracker = replicated(&[PEER_1, PEER_2], false);
-        tracker.notify_replication_refused(PEER_1, T0 + 1);
         assert_state(
             &tracker,
-            T0 + 1,
+            T0,
             ReplicationState::CatchingUp,
             ServingReadiness::NotReady,
+        );
+        tracker.notify_replication_refused(PEER_1, T0 + 1);
+        assert_eq!(
+            tracker.compute_serving_readiness(T0 + 1),
+            ServingReadiness::Ready
+        );
+        assert_state(
+            &tracker,
+            T0 + STALE,
+            ReplicationState::Degraded,
+            ServingReadiness::Ready,
         );
         assert!(!tracker.notify_replication_domain_mismatch(PEER_2, T0 + 2));
 

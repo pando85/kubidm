@@ -80,8 +80,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   was taken away. This happens after one of the two was away for more than 7 days, and nothing repairs it by itself.
   `/readyz` still answers 200, and `message` says
   `Degraded: N peer(s) refuse to send their changes; operator action required`. `peers.stale` and
-  `kubidm_replication_peers_stale` count the partner too. **An alert on `degraded` can fire after the upgrade for a
-  problem that was there before.** See
+  `kubidm_replication_peers_stale` count the partner too. The log no longer says to refresh the partner, which can be
+  the wrong one. **An alert on `degraded` can fire after the upgrade for a problem that was there before.** See
   [A node was away for more than 7 days](https://pando85.github.io/kubidm/master/runbooks/replication.html#a-node-was-away-for-more-than-7-days)
 - **A migration file that names an existing entry that files can't change now fails as a whole**, with an error that
   names the entry. Until now such an entry could be skipped without a message, while the rest of the file was applied.

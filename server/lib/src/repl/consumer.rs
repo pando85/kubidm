@@ -372,7 +372,8 @@ impl QueryServerWriteTransaction<'_> {
             }
             ReplIncrementalContext::UnwillingToSupply => {
                 warn!("Unable to proceed with consumer incremental - the supplier has indicated that our RUV is ahead, and replication would introduce data corruption.");
-                error!("This supplier's content must be refreshed to proceed. If you have configured automatic refresh, this will occur shortly.");
+                // Kubidm: upstream also says here to refresh the supplier. On an outdated server
+                // that is the wrong one. The caller logs what to do, with the address.
                 Ok(ConsumerState::Ok)
             }
             ReplIncrementalContext::V1 {

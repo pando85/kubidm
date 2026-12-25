@@ -300,6 +300,21 @@ pub(crate) async fn replication_startup(
 ) -> ReplicationStartup {
     let (supplier_peers, automatic_refresh) = supplier_peers(repl_config);
 
+    if automatic_refresh
+        && idms
+            .replication_created_domain()
+            .await
+            .is_ok_and(|created| created)
+    {
+        // Only a warning: a server that runs with this must still start.
+        warn!(
+            "This node created the domain, and a supplier is configured with \
+             automatic_refresh. The supplier can then replace the content of this node. Remove \
+             automatic_refresh from the configuration of this node, and set it only on the \
+             nodes that got their content from it."
+        );
+    }
+
     let (has_synced, sync_evidence) = if automatic_refresh {
         startup_sync_state(idms.replication_has_synced().await)
     } else {
@@ -835,8 +850,14 @@ async fn repl_run_consumer_inner(
             if is_unwilling {
                 error!(
                     "Supplier {peer_url} refuses to send its changes to this node, and nothing \
-                     repairs this by itself: one of the two missed changes for too long. Find \
-                     out which one, and refresh it from the other."
+                     repairs this by itself. One of the two is outdated: it was off or cut off \
+                     for more than 7 days, or restored from an old backup. A refresh deletes \
+                     everything on the node that is refreshed. So first find out which of the \
+                     two is outdated, from when each was off and when its log last had \
+                     'Incremental Replication Success'. A node that all of several suppliers \
+                     refuse is probably the outdated one. Then refresh the outdated node from \
+                     the other. The other way round brings deleted accounts back and loses the \
+                     newer changes."
                 );
                 tracker.notify_replication_refused(peer_url, now_secs());
             } else {
