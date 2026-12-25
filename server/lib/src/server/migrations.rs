@@ -378,6 +378,9 @@ pub(super) fn kubidm_extension_access_control_profiles(
     if level >= KUBIDM_EXTENSION_LEVEL_7 {
         profiles.extend(migration_data::dl14::kubidm_extension_level_7_access_control_profiles());
     }
+    if level >= KUBIDM_EXTENSION_LEVEL_9 {
+        profiles.extend(migration_data::dl14::kubidm_extension_level_9_access_control_profiles());
+    }
     profiles
 }
 
@@ -465,6 +468,7 @@ impl QueryServerWriteTransaction<'_> {
                 KUBIDM_EXTENSION_LEVEL_7 => self.kubidm_migrate_extension_level_7()?,
                 // Only schema, which is in memory, and a value that is read either way.
                 KUBIDM_EXTENSION_LEVEL_8 => {}
+                KUBIDM_EXTENSION_LEVEL_9 => self.kubidm_migrate_extension_level_9()?,
                 _ => {
                     error!(
                         level,
@@ -753,6 +757,16 @@ impl QueryServerWriteTransaction<'_> {
         self.kubidm_migrate_builtin_acp_batch(
             "kubidm extension level 7 - just-in-time privileged access controls",
             migration_data::dl14::kubidm_extension_level_7_access_control_profiles(),
+        )?;
+        self.reload()
+    }
+
+    /// Kubidm extension level 9: installs the access control profile that lets people
+    /// administrators and the service desk see and end the sessions of people. Idempotent.
+    fn kubidm_migrate_extension_level_9(&mut self) -> Result<(), OperationError> {
+        self.kubidm_migrate_builtin_acp_batch(
+            "kubidm extension level 9 - people session access controls",
+            migration_data::dl14::kubidm_extension_level_9_access_control_profiles(),
         )?;
         self.reload()
     }
@@ -3925,6 +3939,42 @@ mod tests {
                 &ModifyList::new_purge_and_set(Attribute::UiGuideHidden, Value::Bool(true)),
             )
             .expect("failed to store the choice");
+    }
+
+    /// Upgrade from extension level 8 (the last release candidates): level 9 installs the
+    /// access control profile for ending the sessions of people.
+    #[qs_test]
+    async fn test_kubidm_extension_level_9_from_level_8(server: &QueryServer) {
+        let ct = kubidm_purge_entries(
+            server,
+            duration_from_epoch_now(),
+            &[UUID_IDM_ACP_PEOPLE_SESSION_MANAGE],
+        )
+        .await;
+
+        let mut write_txn = server.write(ct).await.unwrap();
+        write_txn
+            .internal_modify_uuid(
+                UUID_KUBIDM_EXTENSION_INFO,
+                &ModifyList::new_purge_and_set(
+                    Attribute::KubidmExtensionLevel,
+                    Value::new_uint32(KUBIDM_EXTENSION_LEVEL_8),
+                ),
+            )
+            .expect("failed to lower the marker");
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("migration failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        kubidm_assert_extensions_complete(&mut write_txn);
+        assert!(write_txn
+            .get_accesscontrols()
+            .get_modify()
+            .iter()
+            .any(|acs| acs.acp.uuid() == UUID_IDM_ACP_PEOPLE_SESSION_MANAGE));
     }
 
     /// A database at the target levels, whose index tables predate an indexed attribute of

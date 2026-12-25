@@ -15,6 +15,7 @@ use crate::{
     modify::{ModifyInvalid, ModifyList},
     prelude::*,
     schema::SchemaTransaction,
+    server::access::Access,
     value::{IntentTokenState, PartialValue, SessionState, Value},
 };
 use kubidm_lib_crypto::CryptoPolicy;
@@ -989,6 +990,17 @@ impl IdmServerProxyWriteTransaction<'_> {
         &mut self,
         dte: &DestroySessionTokenEvent,
     ) -> Result<(), OperationError> {
+        // Provide the event to impersonate. Notice how we project this with readwrite
+        // capability? This is because without this we'd force re-auths to end
+        // a session and we don't want that! you should always be able to logout!
+        // Kubidm: only for one's own sessions. Ending those of others is an administrative
+        // change, which needs a privileged session like any other.
+        let ident = if dte.ident.get_uuid() == dte.target {
+            dte.ident.project_with_scope(AccessScope::ReadWrite)
+        } else {
+            dte.ident.clone()
+        };
+
         // Delete the attribute with uuid.
         let modlist = ModifyList::new_list(vec![Modify::Removed(
             Attribute::UserAuthTokenSession,
@@ -1014,10 +1026,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                     )
                 ])),
                 &modlist,
-                // Provide the event to impersonate. Notice how we project this with readwrite
-                // capability? This is because without this we'd force re-auths to end
-                // a session and we don't want that! you should always be able to logout!
-                &dte.ident.project_with_scope(AccessScope::ReadWrite),
+                &ident,
             )
             .map_err(|e| {
                 admin_error!("Failed to destroy user auth token {:?}", e);
@@ -1116,6 +1125,28 @@ impl IdmServerProxyReadTransaction<'_> {
         &mut self,
         lte: &ListUserAuthTokenEvent,
     ) -> Result<Vec<UatStatus>, OperationError> {
+        // Kubidm: the search below leaves out what may not be read, which would look as if the
+        // account had no sessions. Say so instead.
+        let entry = self.qs_read.internal_search_uuid(lte.target)?;
+        let sessions_readable = self
+            .qs_read
+            .get_accesscontrols()
+            .effective_permission_check(
+                &lte.ident,
+                Some(BTreeSet::from([Attribute::UserAuthTokenSession])),
+                std::slice::from_ref(&entry),
+            )?
+            .iter()
+            .any(|permission| match &permission.search {
+                Access::Grant => true,
+                Access::Allow(attrs) => attrs.contains(&Attribute::UserAuthTokenSession),
+                Access::Deny => false,
+            });
+        if !sessions_readable {
+            security_access!("denied ❌ - the sessions of the account may not be read");
+            return Err(OperationError::AccessDenied);
+        }
+
         // Make an event from the request
         let srch = match SearchEvent::from_target_uuid_request(
             lte.ident.clone(),

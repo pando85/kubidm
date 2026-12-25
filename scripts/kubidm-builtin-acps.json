@@ -1646,6 +1646,34 @@
       ]
     }
   },
+  "UUID_IDM_ACP_PEOPLE_SESSION_MANAGE": {
+    "name": "idm_acp_people_session_manage",
+    "grants": {
+      "acp_modify_removedattr": [
+        "user_auth_token_session"
+      ],
+      "acp_receiver_group": [
+        "UUID_IDM_PEOPLE_ADMINS",
+        "UUID_IDM_SERVICE_DESK"
+      ],
+      "acp_search_attr": [
+        "class",
+        "name",
+        "spn",
+        "user_auth_token_session",
+        "uuid"
+      ],
+      "acp_targetscope": [
+        "{\"and\":[{\"eq\":[\"class\",\"person\"]},{\"eq\":[\"class\",\"account\"]},{\"andnot\":{\"or\":[{\"eq\":[\"memberof\",\"UUID_IDM_HIGH_PRIVILEGE\"]},{\"eq\":[\"class\",\"recycled\"]},{\"eq\":[\"class\",\"tombstone\"]}]}}]}"
+      ],
+      "class": [
+        "access_control_modify",
+        "access_control_receiver_group",
+        "access_control_search",
+        "access_control_target_scope"
+      ]
+    }
+  },
   "UUID_IDM_ACP_RADIUS_SECRET_MANAGE_V1": {
     "name": "idm_acp_radius_secret_manage",
     "grants": {

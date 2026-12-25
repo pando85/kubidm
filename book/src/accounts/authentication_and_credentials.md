@@ -173,6 +173,50 @@ link sent to their email. Users must prove knowledge of one of their account ema
 When a person deletes a credential, all sessions that were created by that credential are immediately logged out and
 invalidated.
 
+## Ending the Sessions of a Person
+
+Everyone can see and end their own sessions. Members of `idm_people_admins` and `idm_service_desk` can do it for other
+people, for example after a laptop was stolen. The person has to sign in again there. Other sessions, and the
+credentials, stay as they are:
+
+```bash
+kubidm person session status demo_user --name idm_admin
+kubidm person session destroy demo_user <session-id> --name idm_admin
+```
+
+- The first command lists the ID of each session, when it was issued and until when it is valid. It does not say which
+  device it belongs to. A session that was ended stays on the list as `revoked` for some time.
+- These administrators also see the sessions when they read the person, for example with `kubidm person get`: when each
+  was issued and expires, who issued it and the ID of the credential.
+- To end a session of somebody else, you confirm that it is you first, as for other administrative changes. To end your
+  own, you don't.
+- An OAuth2 client that the person signed in to from this session can't renew its tokens any more. A client that keeps a
+  session of its own may still hold on to that one.
+- Ending a session does not keep out somebody who knows the password. In that case
+  [reset the credentials](#resetting-person-account-credentials) too, which ends the sessions made with the old ones.
+- With replicas, the others learn about it with the next replication.
+
+To end all sessions of a person at once, for example if the account was stolen, use the API with the token of a
+privileged session. The same groups may do it, and not for members of `idm_high_privilege`:
+
+```bash
+curl -X DELETE https://idm.example.com/v1/person/demo_user/_attr/user_auth_token_session \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+> [!NOTE]
+>
+> The sessions of members of `idm_high_privilege` can't be seen or ended by others: the first command fails with
+> `403 Forbidden`, the second one with `Item not found`. This keeps the service desk from locking out higher privileged
+> accounts. If such an account is compromised, a member of `idm_people_admins` can stop all its sessions at once by
+> [expiring the account](people_accounts.md#account-validity). They work again if the expiry is removed, so reset the
+> credentials before that.
+
+The built-in rule `idm_acp_people_session_manage` grants this. A built-in rule can't be disabled, but a
+[condition](../access_control/intro.md#step-up-and-time-restrictions-on-access-control-profiles) can narrow it: with an
+`acp_time_restriction_end` in the past it grants nothing. For service accounts, `kubidm service-account session` has the
+same commands, for members of `idm_service_account_admins` and those who manage the account.
+
 ## Reauthentication / Privilege Access Mode
 
 To allow for longer lived sessions in Kubidm, by default sessions are issued in a "privilege capable" but read-only

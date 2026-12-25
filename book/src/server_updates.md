@@ -20,6 +20,10 @@ Upgrade all nodes of a topology in one go.
   apply changes for 20 replication intervals (5 minutes by default) answers `/readyz` with 503 until replication works
   again.
 
+The Kubidm extension level replicates too. If an upgrade raises it, which the [changelog] says, and nodes keep
+replicating meanwhile, a node that is not upgraded yet keeps running, but **it can't start again with the old version**:
+the log says `The database was migrated by a newer Kubidm release`. Upgrade that node, and don't restart it before.
+
 Replication between pre-release or devel builds of different versions is unsupported, and so is replication with Kanidm
 servers.
 
@@ -215,3 +219,5 @@ fails to start, don't just start it again: follow [Roll back](runbooks/upgrade_k
 
 To go back, follow [Roll back](runbooks/upgrade_kubidm.md#roll-back): `helm rollback` alone doesn't restore the
 database.
+
+[changelog]: https://github.com/pando85/kubidm/blob/master/CHANGELOG.md

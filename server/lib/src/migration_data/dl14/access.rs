@@ -2303,6 +2303,37 @@ pub static IDM_ACP_HP_GROUP_MAX_GRANT_MANAGE: LazyLock<BuiltinAcp> = LazyLock::n
 }
 });
 
+/// Kubidm: let those who may reset the credentials of a person also see and end the sessions
+/// of that person. As for the reset, members of `idm_high_privilege` are out of reach.
+/// `idm_people_on_boarding` is left out, as it only sets up new people. The sessions have to be
+/// readable, since one is ended by its id. Installed by Kubidm extension level 9.
+pub static IDM_ACP_PEOPLE_SESSION_MANAGE: LazyLock<BuiltinAcp> = LazyLock::new(|| BuiltinAcp {
+    classes: vec![
+        EntryClass::Object,
+        EntryClass::AccessControlProfile,
+        EntryClass::AccessControlModify,
+        EntryClass::AccessControlSearch,
+    ],
+    name: "idm_acp_people_session_manage",
+    uuid: UUID_IDM_ACP_PEOPLE_SESSION_MANAGE,
+    description: "Builtin IDM Control for viewing and ending the sessions of people",
+    receiver: BuiltinAcpReceiver::Group(vec![UUID_IDM_PEOPLE_ADMINS, UUID_IDM_SERVICE_DESK]),
+    target: BuiltinAcpTarget::Filter(ProtoFilter::And(vec![
+        match_class_filter!(EntryClass::Person),
+        match_class_filter!(EntryClass::Account),
+        FILTER_ANDNOT_HP_OR_RECYCLED_OR_TOMBSTONE.clone(),
+    ])),
+    search_attrs: vec![
+        Attribute::Class,
+        Attribute::Name,
+        Attribute::Uuid,
+        Attribute::Spn,
+        Attribute::UserAuthTokenSession,
+    ],
+    modify_removed_attrs: vec![Attribute::UserAuthTokenSession],
+    ..Default::default()
+});
+
 /// Kubidm: let the OAuth2 administrators manage the per-client sign-in policies
 /// (`idm::signin_policy`). Installed by Kubidm extension level 4.
 pub static IDM_ACP_SIGN_IN_POLICY_MANAGE: LazyLock<BuiltinAcp> = LazyLock::new(|| BuiltinAcp {

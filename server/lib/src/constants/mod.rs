@@ -196,8 +196,13 @@ pub const KUBIDM_EXTENSION_LEVEL_7: KubidmExtensionLevel = 7;
 /// keeps a build that doesn't know these from opening a database that may hold them.
 pub const KUBIDM_EXTENSION_LEVEL_8: KubidmExtensionLevel = 8;
 
+/// Ending the sessions of other people: installs the access control profile that lets
+/// `idm_people_admins` and `idm_service_desk` see and end the sessions of people who are not
+/// members of `idm_high_privilege`. No new stored data.
+pub const KUBIDM_EXTENSION_LEVEL_9: KubidmExtensionLevel = 9;
+
 /// The extension level this build migrates databases to.
-pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_8;
+pub const KUBIDM_EXTENSION_TGT_LEVEL: KubidmExtensionLevel = KUBIDM_EXTENSION_LEVEL_9;
 
 // The minimum supported domain functional level (for replication)
 pub const DOMAIN_MINIMUM_REPLICATION_LEVEL: DomainVersion = DOMAIN_TGT_LEVEL;

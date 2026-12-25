@@ -7,6 +7,36 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
+## [Unreleased]
+
+Target: Kubidm 1.13.0.
+
+**Behaviour changes operators must know:**
+
+- **The first start raises the Kubidm extension level from 8 to 9**, after which 1.13.0-rc.4 refuses the database. Back
+  up first, and upgrade all replicas together. The level replicates, so this also concerns the servers that are not
+  upgraded yet:
+  - A server that still runs 1.13.0-rc.4 keeps running next to an upgraded one, but **it can't start again** until it is
+    upgraded too. Its log then says `The database was migrated by a newer Kubidm release`
+  - Until it is upgraded, `idm_people_admins` and `idm_service_desk` can end the sessions of others on it without
+    confirming that it is them. Members of `idm_high_privilege` are protected there too
+- `idm_people_admins` and `idm_service_desk` can now see and end the sessions of other people, except those of members
+  of `idm_high_privilege`. To keep this from them, set `acp_time_restriction_end` of the built-in rule
+  `idm_acp_people_session_manage` to a time in the past
+- Ending the session of another account, also of a service account, now needs a privileged session: a person has to
+  re-authenticate first, and a read-only API token is refused. Until now a read-only session was enough for those who
+  had the right. Ending your own session still needs nothing
+- `/v1/account/{id}/_user_auth_token` answers 403 (`accessdenied`) if you may not see the sessions of the account. It
+  used to answer with an empty list, as if there were none, and `kubidm person session status` said "No sessions exist"
+- `GET /v1/person/{id}` and `/scim/v1/Person/{id}` now also return the sessions of the person to `idm_people_admins` and
+  `idm_service_desk`: when each was issued and expires, who issued it and the ID of the credential. They hold no secret
+
+### Added
+
+- Administrators can end the session of another person, with `kubidm person session status` and `destroy`. Before, the
+  server answered 404, because no built-in rule allowed it. See
+  [Ending the Sessions of a Person](https://pando85.github.io/kubidm/master/accounts/authentication_and_credentials.html#ending-the-sessions-of-a-person)
+
 ## [v1.13.0-rc.4] - 2026-12-25
 
 Fourth Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

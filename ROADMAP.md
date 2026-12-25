@@ -46,7 +46,7 @@ Next, in order:
 3. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
    2027-02-01.
 
-The next free fork extension level is 9 (`KUBIDM_EXTENSION_TGT_LEVEL` is 8). Stable patch releases never add one, see
+The next free fork extension level is 10 (`KUBIDM_EXTENSION_TGT_LEVEL` is 9). Stable patch releases never add one, see
 [AGENTS.md](AGENTS.md#release-workflow).
 
 ## Decisions
