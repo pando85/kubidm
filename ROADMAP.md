@@ -306,7 +306,7 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Item                                                          | Backend                                    | Status | PR |
 | ------------------------------------------------------------- | ------------------------------------------ | ------ | -- |
 | Sign-in policy editor                                         | ✅ through `/v1/raw`, like the CLI and SDK | ⏳     |    |
-| ACP condition editor: reauth, reauth max age and time windows | ⚠️ CLI and SDK for ACP conditions          | ⏳     |    |
+| ACP condition editor: reauth, reauth max age and time windows | ✅ CLI and SDK for ACP conditions          | ⏳     |    |
 
 ### Backend prerequisites for the UI
 
@@ -315,7 +315,7 @@ pages. Its OAuth2 page is a list: clients are created, changed and deleted with 
 | Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                 | U2, U3   | ✅     | [#764](https://github.com/pando85/kubidm/pull/764) |
 | Public list of enabled federation providers for the login page                                                                                      | U2       | ⏳     |                                                    |
 | Sign-in denial reasons carried in the authorise response, for the web UI only                                                                       | U2       | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
-| CLI and SDK for ACP conditions (today raw API only)                                                                                                 | U5       | ⏳     |                                                    |
+| CLI and SDK for ACP conditions (raw API only before)                                                                                                | U5       | ✅     | [#784](https://github.com/pando85/kubidm/pull/784) |
 | Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand) | U4       | ⏳     |                                                    |
 | Audit sink status API (today metrics only)                                                                                                          | U4       | ⏳     |                                                    |
 | Structured replication-health endpoint (today only in the `/readyz` body)                                                                           | U4       | ⏳     |                                                    |
