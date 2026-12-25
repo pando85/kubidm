@@ -376,18 +376,22 @@ impl QueryServerWriteTransaction<'_> {
                 domain_patch_level,
                 domain_uuid,
                 ranges,
+                known,
                 schema_entries,
                 meta_entries,
                 entries,
-            } => self.consumer_apply_changes_v1(
-                domain_version,
-                domain_patch_level,
-                domain_uuid,
-                &ranges,
-                schema_entries,
-                meta_entries,
-                entries,
-            ),
+            } => {
+                self.replication_supplier_known = known;
+                self.consumer_apply_changes_v1(
+                    domain_version,
+                    domain_patch_level,
+                    domain_uuid,
+                    &ranges,
+                    schema_entries,
+                    meta_entries,
+                    entries,
+                )
+            }
         }
     }
 

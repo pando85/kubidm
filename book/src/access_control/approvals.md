@@ -400,6 +400,16 @@ put the group in a high privilege group, if any, and what to do. Every server re
 changes. A member of a group that a request put in a high privilege group is reported again at each start and each
 refresh, until it is removed or approved.
 
+A report also says what the server can tell about how it happened, as `knowledge` in the audit event:
+
+- `unaware_of_each_other`: the approval of the group and the last change of its members were made on servers that had
+  not heard of each other. Look at these first. A migration file can still have made that change, or an earlier change
+  can have added the member. Only the first server that has both changes can tell this, so look at the reports of all
+  servers;
+- `unknown`: the server can't tell. This is always so at a start or a refresh, when another server had both changes
+  before, when a change is older than about 6 days, and when the other server runs a version that does not tell what it
+  has (1.13.0-rc.4 and older).
+
 For each report, check whether the member should be in the group. If not, remove it:
 
 ```bash

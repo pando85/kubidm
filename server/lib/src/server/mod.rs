@@ -299,6 +299,9 @@ pub struct QueryServerWriteTransaction<'a> {
     pub(super) changed_uuid: HashSet<Uuid>,
     // Kubidm: this transaction applies replicated changes (incremental or refresh).
     pub(crate) replication_apply: bool,
+    // Kubidm: the newest change of each server that the supplier of these changes has. None if it
+    // didn't say, and in every other transaction.
+    pub(crate) replication_supplier_known: Option<BTreeMap<Uuid, Duration>>,
     // Kubidm: set while a domain level change runs on a running server.
     live_migration: LiveMigration,
     // Kubidm: while the access controls are reloaded, the entries excluded from every
@@ -2516,6 +2519,7 @@ impl QueryServer {
             changed_flags: ChangeFlag::empty(),
             changed_uuid: HashSet::new(),
             replication_apply: false,
+            replication_supplier_known: None,
             live_migration: LiveMigration::No,
             delegation_excluded: None,
             _db_ticket: db_ticket,
@@ -3683,6 +3687,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             changed_flags,
             changed_uuid: _,
             replication_apply: _,
+            replication_supplier_known: _,
             live_migration: _,
             delegation_excluded: _,
             resolve_filter_cache: _,
