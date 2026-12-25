@@ -3248,7 +3248,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             let valid_levels: Vec<_> =
                 (DOMAIN_MIN_REMIGRATION_LEVEL..DOMAIN_PREVIOUS_TGT_LEVEL).collect();
             error!("UNABLE TO PROCEED. You have requested an initial migration level which is lower than supported.");
-            error!("For more see: https://kubidm.github.io/kubidm/stable/support.html#upgrade-policy and https://kubidm.github.io/kubidm/stable/server_updates.html");
+            error!("For more see: https://pando85.github.io/kubidm/master/support.html#upgrade-policy and https://pando85.github.io/kubidm/master/server_updates.html");
             error!(domain_previous_version = ?previous_version, domain_target_version = ?domain_info_version);
             error!(domain_previous_patch_level = ?previous_patch_level, domain_target_patch_level = ?domain_info_patch_level);
             error!(?valid_levels);
@@ -3370,7 +3370,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
                 mut_d_info.d_name,
             );
             admin_warn!(
-                    "If you think this is an error, see https://kubidm.github.io/kubidm/master/domain_rename.html"
+                    "If you think this is an error, see https://pando85.github.io/kubidm/master/domain_rename.html"
                 );
             mut_d_info.d_name = domain_name;
         }
