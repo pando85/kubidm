@@ -27,6 +27,13 @@ Target: Kubidm 1.13.0.
   The log of the first start has `Corrected memberships that were wrong in the database` with the entries. An upgrade
   from a release candidate does not correct them, but `kubidmd database verify` now reports them
 
+### Changed
+
+- The systemd units of the server and the health check of the server image allow 30 minutes for the start, instead of 90
+  and 60 seconds, because the first start after an upgrade can take several minutes with a very large database, and
+  began again if it was stopped. For other setups, see
+  [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#2-change-the-image)
+
 ## [v1.13.0-rc.4] - 2026-12-25
 
 Fourth Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
