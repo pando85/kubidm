@@ -136,6 +136,12 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- OAuth2: the public key of a client that uses `RS256` had zero bytes in front of its exponent, which the standard for
+  such keys forbids. Applications with a strict check refused it: for example, the cryptography interface of Chromium
+  reports `The JWK "e" member contained a leading zero`. Existing keys, also from Kanidm, are now published correctly.
+  The keys, their ids and the tokens that they signed stay valid. Kanidm 1.12 has the same fault
+- Documentation: the ownCloud guide used a command that no longer exists. It now selects `RS256` with
+  `kubidm system oauth2 set-asymmetric-algorithm`
 - Replication no longer stops when two servers give the same name or gid number to two groups and one of them is the
   only receiver of an access rule. It failed with `MissingMustAttribute([AcpReceiverGroup])` in both directions, until
   someone changed the name or number. Now both groups go to the recycle bin, as other entries with the same name do, and

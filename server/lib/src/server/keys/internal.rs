@@ -586,6 +586,19 @@ impl KeyObjectInternalJwtEs256 {
     }
 }
 
+/// Remove the leading zero bytes of the integers of a public RSA key. The JWK standard (RFC
+/// 7518, section 2) forbids them and some applications refuse such a key, but the signer
+/// pads the integers to whole machine words. The key and its id stay the same.
+fn rsa_jwk_without_padding(mut jwk: Jwk) -> Jwk {
+    if let Jwk::RSA { n, e, .. } = &mut jwk {
+        for integer in [n, e] {
+            let padding = integer.iter().take_while(|byte| **byte == 0).count();
+            integer.drain(..padding);
+        }
+    }
+    jwk
+}
+
 #[derive(Clone)]
 enum InternalJwtRs256Status {
     Valid {
@@ -933,6 +946,7 @@ impl KeyObjectInternalJwtRs256 {
                 InternalJwtRs256Status::Valid { verifier, .. }
                 | InternalJwtRs256Status::Retained { verifier, .. } => verifier
                     .public_key_as_jwk()
+                    .map(rsa_jwk_without_padding)
                     .map_err(|err| {
                         error!(?err);
                     })
@@ -949,10 +963,11 @@ impl KeyObjectInternalJwtRs256 {
             match &key_to_check.status {
                 InternalJwtRs256Status::Valid { verifier, .. }
                 | InternalJwtRs256Status::Retained { verifier, .. } => {
-                    verifier.public_key_as_jwk().map(Some).map_err(|err| {
+                    let jwk = verifier.public_key_as_jwk().map_err(|err| {
                         error!(?err, "Unable to construct public JWK.");
                         OperationError::KP0060KeyObjectJwsPublicJwk
-                    })
+                    })?;
+                    Ok(Some(rsa_jwk_without_padding(jwk)))
                 }
                 InternalJwtRs256Status::Revoked { .. } => Ok(None),
             }
@@ -2230,6 +2245,78 @@ mod tests {
             .expect("Unable to validate rs256 jws");
 
         assert_eq!(released.payload(), &[10, 11, 12, 13]);
+    }
+
+    #[test]
+    fn test_key_object_internal_rs256_public_jwk() {
+        let ct = duration_from_epoch_now();
+        let provider = Arc::new(KeyProviderInternal::create_test_provider());
+
+        let mut key_object = provider
+            .create_new_key_object(Uuid::new_v4(), provider.clone())
+            .expect("Unable to create new key object");
+
+        key_object
+            .jws_rs256_assert(ct, &Cid::new_count(ct.as_secs()))
+            .expect("Unable to assert rs256 key");
+
+        let jws = JwsBuilder::from(vec![10, 11, 12, 13]).build();
+        let sig_retained = key_object
+            .jws_rs256_sign(&jws, ct)
+            .expect("Unable to sign jws with rs256");
+
+        let ct = ct + Duration::from_secs(300);
+        key_object
+            .rotate_keys(ct, &Cid::new_count(ct.as_secs()))
+            .expect("Unable to rotate keys");
+        let sig_active = key_object
+            .jws_rs256_sign(&jws, ct)
+            .expect("Unable to sign jws with rs256");
+        assert_ne!(sig_retained.kid(), sig_active.kid());
+
+        let jwks = key_object.jws_rs256_jwks().expect("No public keys").keys;
+        assert_eq!(jwks.len(), 2);
+
+        // The newest key is the first in the set.
+        for (jwk, sig) in jwks.iter().zip([sig_active, sig_retained]) {
+            let sig_kid = sig.kid().expect("The signature names no key");
+
+            let Jwk::RSA { n, e, kid, .. } = jwk else {
+                panic!("Not an RSA key");
+            };
+            assert_eq!(e, &[1, 0, 1]);
+            assert_eq!(n.len(), 256);
+            assert_ne!(n[0], 0);
+            assert_eq!(kid.as_deref(), Some(sig_kid));
+
+            // The same key is published on its own.
+            let single = key_object
+                .jws_public_jwk(sig_kid)
+                .expect("Unable to read the public key");
+            assert_eq!(single.as_ref(), Some(jwk));
+
+            JwsRs256Verifier::try_from(jwk)
+                .expect("Unable to use the published key")
+                .verify(&sig)
+                .expect("The published key does not verify the signature");
+        }
+    }
+
+    #[test]
+    fn test_rsa_jwk_without_padding() {
+        let jwk = |n: &[u8], e: &[u8]| Jwk::RSA {
+            n: n.to_vec(),
+            e: e.to_vec(),
+            alg: Some(JwaAlg::RS256),
+            use_: None,
+            kid: Some("key".to_string()),
+        };
+
+        // Only the bytes in front are padding.
+        let clean = jwk(&[200, 0, 7, 0], &[1, 0, 1]);
+        let padded = jwk(&[0, 0, 200, 0, 7, 0], &[0, 0, 0, 0, 0, 1, 0, 1]);
+        assert_eq!(rsa_jwk_without_padding(padded), clean);
+        assert_eq!(rsa_jwk_without_padding(clean.clone()), clean);
     }
 
     #[test]
