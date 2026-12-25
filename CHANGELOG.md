@@ -111,6 +111,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Added
 
+- Web interface: **Admin > This server** shows `domain_admins` what is wrong with a server and what to do about it, with
+  the state of its maintenance, replication, backups, audit events and SCIM targets. It says what the server can't know.
+  It changes nothing, and is about the one server that answers. See
+  [State of a server for its operators](https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html#state-of-a-server-for-its-operators)
 - API: `domain_admins` can read how a server is doing, at `/v1/server_status/backup`, `/v1/server_status/audit` and
   `/v1/server_status/replication`: the last and next backup, lost audit events, and how far behind each replication
   partner is. `/readyz` and `/metrics` did not change. See

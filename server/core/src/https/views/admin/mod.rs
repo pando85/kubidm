@@ -16,6 +16,7 @@ pub(crate) mod oauth2;
 pub(crate) mod oauth2_new;
 pub(crate) mod people;
 pub(crate) mod persons;
+pub(crate) mod server;
 mod shared;
 pub(super) use shared::Pager;
 
@@ -30,7 +31,8 @@ pub fn admin_router() -> Router<ServerState> {
         .route("/group/{group_uuid}/edit", get(group::edit))
         .route("/oauth2", get(oauth2::list))
         .route("/oauth2/new", get(oauth2_new::new))
-        .route("/oauth2/{client_uuid}/view", get(oauth2::view));
+        .route("/oauth2/{client_uuid}/view", get(oauth2::view))
+        .route("/server", get(server::view));
     let guarded_router = Router::new().layer(HxRequestGuardLayer::new("/ui"));
 
     Router::new()

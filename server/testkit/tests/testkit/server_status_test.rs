@@ -5,20 +5,28 @@ use kubidm_proto::v1::{
     AuditSinkKind, AuditSinkState, BackupDestinationKind, BackupState, ReplicationPartnerState,
     ServerReplicationState,
 };
-use kubidmd_core::config::{Configuration, OnlineBackup};
+use kubidmd_core::config::{Configuration, OnlineBackup, ServerRole};
 use kubidmd_testkit::{
     login_put_admin_idm_admins, setup_async_test, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER,
-    IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
+    IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER, NOT_ADMIN_TEST_PASSWORD,
 };
 use std::path::PathBuf;
 
-use super::health_endpoints::pull_replication;
+use super::{health_endpoints::pull_replication, web_navigation::answer};
 
+const PAGE: &str = "/ui/admin/server";
 const PATHS: [&str; 3] = ["backup", "audit", "replication"];
 
 async fn login(rsclient: &KubidmClient, user: &str, password: &str) {
     let res = rsclient.auth_simple_password(user, password).await;
     assert!(res.is_ok(), "{user}: {res:?}");
+}
+
+/// The page "This server".
+async fn page(rsclient: &KubidmClient) -> String {
+    let (status, html) = answer(rsclient, PAGE).await;
+    assert_eq!(status, StatusCode::OK);
+    html
 }
 
 fn is_denied<T>(result: &Result<T, ClientError>) -> bool {
@@ -98,7 +106,7 @@ async fn test_server_status_with_a_read_only_token(rsclient: &KubidmClient) {
     assert_denied(&reader).await;
 }
 
-#[kubidmd_testkit::test(repl_config = serde_json::from_value(pull_replication()).ok())]
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica, repl_config = serde_json::from_value(pull_replication()).ok())]
 async fn test_server_status_of_a_replica(rsclient: &KubidmClient) {
     login(rsclient, ADMIN_TEST_USER, ADMIN_TEST_PASSWORD).await;
     let status = rsclient
@@ -111,6 +119,59 @@ async fn test_server_status_of_a_replica(rsclient: &KubidmClient) {
     assert_eq!(partners[0].number, 1);
     assert_eq!(partners[0].last_in_sync, None);
     assert_eq!(partners[0].state, ReplicationPartnerState::Waiting);
+
+    let html = page(rsclient).await;
+    assert!(html.contains("waits for its first copy") && html.contains("Partner 1"));
+    assert!(!html.contains("supplier.example.com"));
+    assert!(!html.contains("repl://"));
+}
+
+/// Two rights: to operate the server, and to read the targets.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_server_page_and_its_scim_targets(rsclient: &KubidmClient) {
+    const TOKEN: &str = "status-page-token";
+    const URL: &str = "https://wiki.example.com/scim/v2";
+    login_put_admin_idm_admins(rsclient).await;
+    rsclient
+        .idm_scim_target_create("status_wiki", &URL.parse().expect("a URL"), None)
+        .await
+        .expect("a target");
+    rsclient
+        .idm_scim_target_set_bearer_token("status_wiki", TOKEN)
+        .await
+        .expect("a secret");
+    rsclient
+        .idm_scim_target_set_attr("status_wiki", "scim_target_enabled", &["true"])
+        .await
+        .expect("switched on");
+    let html = page(rsclient).await;
+    assert!(html.contains("status_wiki") && html.contains("No run is known"));
+    assert!(!html.contains(TOKEN) && !html.contains(URL));
+
+    rsclient
+        .idm_person_account_create("status_operator", "Status operator")
+        .await
+        .expect("a person");
+    rsclient
+        .idm_person_account_primary_credential_set_password(
+            "status_operator",
+            NOT_ADMIN_TEST_PASSWORD,
+        )
+        .await
+        .expect("a password");
+    let operator = rsclient.new_session().expect("a client");
+    login(&operator, "status_operator", NOT_ADMIN_TEST_PASSWORD).await;
+    let (status, html) = answer(&operator, PAGE).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!html.contains("status_wiki"));
+
+    rsclient
+        .idm_group_add_members("domain_admins", &["status_operator"])
+        .await
+        .expect("a member");
+    let html = page(&operator).await;
+    assert!(html.contains("None that you can see") && !html.contains("status_wiki"));
+    assert!(html.contains("This server makes no backups on its own"));
 }
 
 #[tokio::test]
@@ -123,6 +184,7 @@ async fn test_server_status_of_scheduled_backups_names_no_path() {
             path: Some(path),
             ..OnlineBackup::default()
         }),
+        role: ServerRole::WriteReplica,
         ..Configuration::new_for_test()
     })
     .await;
@@ -147,5 +209,7 @@ async fn test_server_status_of_scheduled_backups_names_no_path() {
     let text = serde_json::to_string(&after).expect("JSON");
     let dir = workdir.path().to_str().expect("a path");
     assert!(!text.contains(dir), "{text}");
+    let html = page(rsclient).await;
+    assert!(html.contains("The last backup worked") && !html.contains(dir));
     env.core_handle.shutdown().await;
 }

@@ -294,12 +294,12 @@ this.
 
 ### U4: operations dashboard (read-only)
 
-| Item                              | Backend                                                                           | Status | PR |
-| --------------------------------- | --------------------------------------------------------------------------------- | ------ | -- |
-| Replication and maintenance state | ⚠️ maintenance is ready (`/maintenance`); replication needs a structured endpoint | ⏳     |    |
-| Backup recency                    | ⚠️ backup status API                                                              | ⏳     |    |
-| Outbound SCIM health              | ✅                                                                                | ⏳     |    |
-| Audit sink health                 | ⚠️ audit sink status API                                                          | ⏳     |    |
+| Item                              | Backend | Status | PR |
+| --------------------------------- | ------- | ------ | -- |
+| Replication and maintenance state | ✅      | 🔄     |    |
+| Backup recency                    | ✅      | 🔄     |    |
+| Outbound SCIM health              | ✅      | 🔄     |    |
+| Audit sink health                 | ✅      | 🔄     |    |
 
 ### U5: policy editors
 

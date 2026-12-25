@@ -2,7 +2,7 @@ import { expect, test } from "../guide/playwright.mjs";
 import { administrators, createGroup, createPerson, PASSWORD, setCredentials } from "./seed.mjs";
 import { confirm, picture, ready, signIn, unlock } from "./steps.mjs";
 
-// The pages for people, groups and OAuth2 clients as pictures, and the dialogs, which need a browser.
+// The pages for people, groups, OAuth2 clients and the server as pictures, and the dialogs, which need a browser.
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const heading = (page) => page.locator("h1");
 
@@ -292,5 +292,39 @@ test("OAuth2 clients", async ({ page, request }) => {
             const tooWide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
             expect(tooWide, `at ${width}`).toBeLessThanOrEqual(0);
         }
+    });
+});
+
+test("This server", async ({ page, request }) => {
+    const { idmAdmin, admin } = await administrators(request);
+    await createPerson(idmAdmin, "otis.brandt", "Otis Brandt");
+    const secret = await setCredentials(idmAdmin, "otis.brandt");
+    await signIn(page, "otis.brandt", PASSWORD, secret);
+
+    await test.step("Without the right", async () => {
+        await expect(page.getByRole("link", { name: "Admin", exact: true })).toHaveCount(0);
+        await page.goto("/ui/admin/server");
+        await expect(heading(page)).toHaveText("You can't open this page");
+    });
+
+    await test.step("With the right", async () => {
+        for (const group of ["domain_admins", "idm_scim_provisioning_admins"]) {
+            await admin.addMembers(group, ["otis.brandt"]);
+        }
+        const target = (name) =>
+            admin.post("/v1/scim_target", {
+                attrs: { name: [name], scim_target_url: [`https://${name}.example.com/scim/v2`] },
+            });
+        await target("team_chat");
+        await target("a_target_whose_name_is_much_longer_than_a_phone_is_wide");
+        await admin.post("/v1/scim_target/team_chat/_attr/scim_target_enabled", ["true"]);
+
+        await page.goto("/ui/apps");
+        await page.getByRole("link", { name: "Admin", exact: true }).first().click();
+        await expect(page).toHaveURL(/\/ui\/admin\/server$/);
+        await expect(heading(page)).toContainText(/this server/i);
+        await expect(page.locator("#server-todos")).toContainText("team_chat");
+        await expect(page.locator("#server-uuid")).toHaveText(/^[0-9a-f-]{36}$/);
+        await picture(page, "server");
     });
 });

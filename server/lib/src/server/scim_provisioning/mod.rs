@@ -10,12 +10,14 @@
 //! may set it.
 
 mod desired;
+mod health;
 mod plan;
 
 pub use desired::{
     ScimBearerToken, ScimChangeCursor, ScimDesiredState, ScimGroupState, ScimTargetConfig,
     ScimUserState,
 };
+pub use health::ScimTargetHealth;
 pub use plan::{
     plan, ScimOperation, ScimProvisionedGroup, ScimProvisionedUser, ScimTargetSnapshot,
 };

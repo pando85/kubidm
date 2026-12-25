@@ -101,8 +101,19 @@ names a peer.
 
 ### State of a server for its operators
 
-Three endpoints tell more about one server than the public ones, to members of `domain_admins` only. `system_admins` are
-members of it by default, `idm_admins` are not. Everyone else gets 403.
+**Admin > This server** in the web interface shows what is wrong with a server, what to do about it, and the state of
+its maintenance, database, replication, backups, audit events and SCIM targets. It changes nothing.
+
+- It is what the server that answers knows about itself, and its UUID is on the page. With more than one server, open
+  the page on each. Behind a load balancer, the next page can come from another one.
+- What the server can't tell is shown as not known, and the top of the page counts it. This never means that all is
+  well.
+- It needs a member of `domain_admins`, as below. The SCIM targets also need the right to read them, which
+  `idm_scim_provisioning_admins` have. Without it, the page says that you can't see any.
+- Whoever may do that also sees the last error of a target, which can have its address.
+
+For programs, three endpoints tell more about one server than the public ones, to members of `domain_admins` only.
+`system_admins` are members of it by default, `idm_admins` are not. Everyone else gets 403.
 
 | Endpoint                            | Answers                                                                                        |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------- |
