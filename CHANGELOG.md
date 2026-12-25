@@ -34,7 +34,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   it doesn't let them in. The server logs each such group as an error, with the reason, who lost their membership and
   the command to correct it. The members are back at once after the correction. Built-in dynamic groups are not
   affected, and neither are dynamic groups in groups that you created. **Before the upgrade, look for such groups**,
-  give people who need the access a membership of their own, and make sure that you can sign in as `idm_admin`. See
+  give people who need the access a membership of their own, and make sure that you can sign in as `idm_admin`. If you
+  come from Kanidm, see
+  [Check your dynamic groups](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#check-your-dynamic-groups).
+  See also
   [Dynamic Groups Without Members](https://pando85.github.io/kubidm/master/accounts/groups.html#dynamic-groups-without-members).
   Upgrade every server: one that is not upgraded still gives the members access
 - A dynamic group that matches the rule of another dynamic group is now a member of it as soon as it matches, and no
@@ -96,8 +99,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   [Held groups](https://pando85.github.io/kubidm/master/access_control/approvals.html#held-groups)
 - An approval request to add a group to a high privilege group no longer lists temporary members of the group. They
   don't count there, and can't be made permanent members while the request is open. Such a request can now be executed
-  when a temporary membership started or ended meanwhile. **If a request from before the upgrade lists temporary
-  members, it can no longer be executed: file a new one**
+  when a temporary membership started or ended meanwhile. **Cancel open requests from before the upgrade that list
+  temporary members, and file new ones.** They can't be executed while these members are temporary, but they can again
+  if someone makes them permanent
 - Replication: a server now also tells the others which changes it has. Older servers ignore this, and nothing is
   stored. The reports of members without an approval use it to say if the approval and the change of the members were
   made on servers that had not heard of each other
