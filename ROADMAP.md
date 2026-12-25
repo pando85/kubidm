@@ -437,8 +437,8 @@ server version. Upstream also supports its Unix clients only up to one minor rel
 **Stage 2: our own packages.** The packages are `kubidm`, `kubidm-unixd`, `libpam-kubidm` and `libnss-kubidm`, for
 Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64 and arm64.
 
-- **Where:** `https://pando85.github.io/kubidm/apt/`, on the site of the book. This is the proposal, and the project
-  owner still has to confirm it.
+- **Where:** `https://pando85.github.io/kubidm/apt/`, on the site of the book. The project owner chose this on
+  2026-12-25.
 - **Build:** the release workflow builds once per architecture, on Debian 12, the oldest version. One such build for
   amd64 installs and works on all five versions. The packages must be stripped of debug information, which takes them
   from about 50 MB to 14 MB per architecture.
@@ -452,7 +452,7 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 | Moving between the packages: a purge of Kanidm's package keeps the configuration, and going back starts the service  | 🔄     |    |
 | `kubidm-unixd` needs the PAM and NSS packages of its own version                                                     | ⏳     |    |
 | Build script in this repository with cargo-deb 3 or later, and removal of the submodule with Kanidm's scripts        | ⏳     |    |
-| Project owner: confirm the address, and choose the name and email of the maintainer, today an upstream developer     | ⏳     |    |
+| Project owner: choose the name and email of the maintainer, today an upstream developer                              | ⏳     |    |
 | Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ⏳     |    |
 | Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ⏳     |    |
 | The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |    |
