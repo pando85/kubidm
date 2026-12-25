@@ -28,7 +28,7 @@ cc = "^1.2.63"
 [package.metadata.deb]
 name = "libnss-kubidm"
 maintainer = "Alexander Gil Casas <pando855@gmail.com>"
-depends = ""
+depends = ["libc6 (>= 2.36)"]
 # Drop-in replacement for upstream Kanidm's NSS module.
 conflicts = "libnss-kanidm"
 replaces = "libnss-kanidm"

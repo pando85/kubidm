@@ -30,7 +30,7 @@ jobs:
     outputs:
       latest: ${{ steps.stable.outputs.latest }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Latest stable release
@@ -48,7 +48,7 @@ jobs:
           find ./docs > docs/manifest.txt
       - name: Upload redirector artifact
         # https://github.com/actions/upload-artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: base
           path: docs/index.html
@@ -78,7 +78,7 @@ jobs:
       actions: read
       attestations: read
       checks: read
-      contents: write
+      contents: read
       deployments: write
       issues: read
       pull-requests: read
@@ -98,18 +98,18 @@ jobs:
     # yamllint disable-line rule:line-length
     if: ${{ !cancelled() && needs.pre_deploy.result == 'success' && needs.docs_master.result == 'success' && needs.fanout.result != 'failure' && github.ref == 'refs/heads/master' && github.repository == 'pando85/kubidm' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Download base artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: base
           path: ./docs/
         env:
           ACTIONS_RUNNER_DEBUG: true
       - name: Download master artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: individualmaster
           path: ./docs/
@@ -117,7 +117,7 @@ jobs:
           ACTIONS_RUNNER_DEBUG: true
       - name: Download stable artifact
         if: needs.pre_deploy.outputs.latest != ''
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: "individual${{ needs.pre_deploy.outputs.latest }}"
           path: ./docs/
@@ -147,13 +147,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Setup Pages
-        uses: actions/configure-pages@v6
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - name: Upload pages artifacts
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           # Upload entire repository
           path: 'docs/'
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

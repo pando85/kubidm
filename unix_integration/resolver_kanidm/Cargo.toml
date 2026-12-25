@@ -77,7 +77,7 @@ sparkle_resolver_common = { workspace = true }
 name = "kubidm-unixd"
 maintainer = "Alexander Gil Casas <pando855@gmail.com>"
 depends = [
-	"libc6",
+	"libc6 (>= 2.36)",
 	"tpm-udev",
 	"libpam-kubidm",
 	"libnss-kubidm"

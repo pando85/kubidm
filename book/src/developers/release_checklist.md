@@ -53,8 +53,9 @@ release. Don't create tags or release branches by hand.
 
 - [ ] the "Auto tag" workflow created the tag `vX.Y.Z`
 - [ ] the "Release" workflow published the GitHub release with its archives
-- [ ] once there is a [signing key](../packaging/debian_ubuntu_packaging.md#publishing-packages): the release has eight
-      `.deb` files and `kubidm-apt.tar.gz`, and the version is in
+- [ ] the job "Sign the apt repository" of the "Release" workflow is
+      [approved](../packaging/debian_ubuntu_packaging.md#publishing-packages). After that, the release has eight `.deb`
+      files and `kubidm-apt.tar.gz`, and the version is in
       <https://pando85.github.io/kubidm/apt/dists/testing/main/binary-amd64/Packages>
 - [ ] the "Container" workflows published the images. A stable release also moves the tags `X.Y` and `latest`
 - [ ] stable release: [the book is published](#the-stable-book)
@@ -63,7 +64,7 @@ release. Don't create tags or release branches by hand.
 
 The "GitHub Pages" workflow publishes the book of `master` under `/master/`, and that of the newest stable release tag
 under `/stable/` and `/X.Y.Z/`. A release candidate changes neither of the last two. After a stable release, the
-"Release" workflow starts "GitHub Pages" with its job "Publish the stable book and the packages".
+"Release" workflow starts "GitHub Pages" with its job "Publish the stable book".
 
 - [ ] <https://pando85.github.io/kubidm/stable/> shows the new release
 - [ ] if it doesn't, start "GitHub Pages" by hand: `gh workflow run kubidm_book.yml --ref master`. When the book of the
