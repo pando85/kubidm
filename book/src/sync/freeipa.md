@@ -87,7 +87,7 @@ As the sync tool is part of the tools container, you can run this with:
 docker run --rm -i -t \
   --user uid:gid \
   -p 12345:12345 \
-  -v /etc/kubidm/config:/etc/kubidm/config:ro \
+  -v /etc/kubidm/config:/data/config:ro \
   -v /path/to/kubidm.ca.pem:/path/to/kubidm.ca.pem:ro
   -v /path/to/ipa-ca.pem:/etc/kubidm/ipa-ca.pem:ro \
   -v /path/to/ipa-sync:/etc/kubidm/ipa-sync:ro \
@@ -111,7 +111,7 @@ As the sync tool is part of the tools container, you can run this with:
 docker run --name kubidm-ipa-sync \
   --user uid:gid \
   -p 12345:12345 \
-  -v /etc/kubidm/config:/etc/kubidm/config:ro \
+  -v /etc/kubidm/config:/data/config:ro \
   -v /path/to/kubidm.ca.pem:/path/to/kubidm.ca.pem:ro
   -v /path/to/ipa-ca.pem:/etc/kubidm/ipa-ca.pem:ro \
   -v /path/to/ipa-sync:/etc/kubidm/ipa-sync:ro \

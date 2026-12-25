@@ -16,7 +16,7 @@
 2. Pull in the separate deb packaging submodule:
 
 ```shell
-git submodule update platform/debian/kubidm_ppa_automation
+git submodule update --init platform/debian/kanidm_ppa_automation
 ```
 
 3. Create a sacrificial deb builder container to avoid changing your own system:
@@ -31,20 +31,20 @@ docker run --rm -it -e VERBOSE=true -e CI=true \
 4. In the container install dependencies with:
 
 ```shell
-platform/debian/kubidm_ppa_automation/scripts/install_ci_build_dependencies.sh
+platform/debian/kanidm_ppa_automation/scripts/install_ci_build_dependencies.sh
 ```
 
 5. Launch your desired target build:
 
 ```shell
-platform/debian/kubidm_ppa_automation/scripts/build_native.sh aarch64-unknown-linux-gnu
+platform/debian/kanidm_ppa_automation/scripts/build_native.sh aarch64-unknown-linux-gnu
 ```
 
 6. Go get a drink of your choice while the build completes.
 7. Launch the deb build:
 
 ```shell
-platform/debian/kubidm_ppa_automation/scripts/build_debs.sh aarch64-unknown-linux-gnu
+platform/debian/kanidm_ppa_automation/scripts/build_debs.sh aarch64-unknown-linux-gnu
 ```
 
 8. You can now exit the container, the package paths displayed at the end under `target` will persist.
@@ -64,8 +64,9 @@ In theory steps 1 & 3 could be done in one PR, but this way is simpler.
 
 - The repo is: [pando85/kubidm](https://github.com/pando85/kubidm)
 - Packages are primarily based on their package specific `Cargo.toml` definition read by `cargo-deb`. For an example,
-  see `unix_integration/resolver/Cargo.toml`
-- A package specific `debian` folder is used for static assets. See: `unix_integration/resolver/debian` for an example.
+  see `unix_integration/resolver_kanidm/Cargo.toml`
+- A package specific `debian` folder is used for static assets. See: `unix_integration/resolver_kanidm/debian` for an
+  example.
 - The debian folder may house needed `postinst`, `prerm` etc hook definitions. They must include the `#DEBHELPER#`
   comment after any custom actions.
 - The package debian folder is also used for any systemd unit files. The file naming pattern is very specific, refer to
@@ -84,9 +85,9 @@ In theory steps 1 & 3 could be done in one PR, but this way is simpler.
   themselves:
 
   ```shell
-  cd platform/debian/kubidm_ppa_automation
+  cd platform/debian/kanidm_ppa_automation
   git pull
   cd -
-  git add platform/debian/kubidm_ppa_automation
+  git add platform/debian/kanidm_ppa_automation
   git commit -m "Update kubidm_ppa_automation reference to latest"
   ```

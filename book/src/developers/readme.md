@@ -291,9 +291,9 @@ Build profiles allow us to change the operation of Kubidm during it's compilatio
 platforms. By default the "developer" profile is used that assumes the correct relative paths within the monorepo.
 
 Setting different developer profiles while building is done by setting the environment variable `KUBIDM_BUILD_PROFILE`
-to one of the bare filename of the TOML files in `/profiles`.
+to one of the bare filename of the TOML files in `libs/profiles`.
 
-For example, this will set the CPU flags to "none" and the location for the Web UI files to `/usr/share/kubidm/ui/pkg`:
+For example, this will set the CPU flags to "none" and the location for the Web UI files to `/usr/share/kubidm/ui/hpkg`:
 
 ```bash
 KUBIDM_BUILD_PROFILE=release_linux cargo build --release --bin kubidmd
