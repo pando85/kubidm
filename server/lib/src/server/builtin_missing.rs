@@ -72,36 +72,55 @@ pub(super) fn report_recycled_builtins(stored: &[Arc<EntrySealedCommitted>]) {
     }
 }
 
-/// One of `PROTECTING_BUILTINS` that is not live.
+/// What is wrong with one of `PROTECTING_BUILTINS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingState {
+    Recycled,
+    /// It is a tombstone or gone, so it can't be restored.
+    Gone,
+    /// `idm_high_privilege` is live, but no longer its own member. An older server does that if it
+    /// moves the group to its recycle bin, and others get it.
+    NotItsOwnMember,
+}
+
+/// One of `PROTECTING_BUILTINS` that is not live, or doesn't protect itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissingProtection {
     pub uuid: Uuid,
     name: &'static str,
     consequence: &'static str,
-    /// It is in the recycle bin. If not, it is a tombstone or gone.
-    pub is_recycled: bool,
+    pub state: MissingState,
 }
 
 fn is_in_recycle_bin(stored: &EntrySealedCommitted) -> bool {
     stored.mask_recycled_ts().is_none() && stored.mask_tombstone().is_some()
 }
 
+/// Whether this is `idm_high_privilege`, live, but not its own member.
+fn is_not_its_own_member(stored: &EntrySealedCommitted) -> bool {
+    let uuid = stored.get_uuid();
+    uuid == UUID_IDM_HIGH_PRIVILEGE
+        && stored.mask_recycled_ts().is_some()
+        && !stored.attribute_equality(Attribute::Member, &PartialValue::Refer(uuid))
+}
+
 impl QueryServerReadTransaction<'_> {
-    /// Those of `PROTECTING_BUILTINS` that are not live.
+    /// Those of `PROTECTING_BUILTINS` that are not live, or don't protect themselves.
     pub fn kubidm_missing_protections(&mut self) -> Result<Vec<MissingProtection>, OperationError> {
         let mut missing = Vec::new();
         for (uuid, name, consequence) in PROTECTING_BUILTINS {
-            let is_recycled = match self.internal_search_all_uuid(uuid) {
+            let state = match self.internal_search_all_uuid(uuid) {
+                Ok(stored) if is_not_its_own_member(&stored) => MissingState::NotItsOwnMember,
                 Ok(stored) if stored.mask_recycled_ts().is_some() => continue,
-                Ok(stored) => is_in_recycle_bin(&stored),
-                Err(OperationError::NoMatchingEntries) => false,
+                Ok(stored) if is_in_recycle_bin(&stored) => MissingState::Recycled,
+                Ok(_) | Err(OperationError::NoMatchingEntries) => MissingState::Gone,
                 Err(err) => return Err(err),
             };
             missing.push(MissingProtection {
                 uuid,
                 name,
                 consequence,
-                is_recycled,
+                state,
             });
         }
         Ok(missing)
@@ -141,7 +160,7 @@ impl ProtectionWatch {
     pub fn restores_due(&self, missing: &[MissingProtection], ct: Duration) -> Vec<Uuid> {
         missing
             .iter()
-            .filter(|missing| missing.is_recycled)
+            .filter(|missing| missing.state != MissingState::Gone)
             .map(|missing| missing.uuid)
             .filter(|uuid| {
                 self.attempts
@@ -187,7 +206,18 @@ impl ProtectionWatch {
             {
                 continue;
             }
-            let restore = match (group.is_recycled, restore) {
+            if group.state == MissingState::NotItsOwnMember {
+                error!(
+                    uuid = %group.uuid,
+                    name = %group.name,
+                    "SECURITY: this built-in group is no longer its own member, so it doesn't protect itself: lower administrators, such as idm_group_admins, can change its members. A server that may write, and that has replicated from its suppliers, adds it again."
+                );
+                self.reports.insert(group.uuid, (*group, ct));
+                logged.push(group.uuid);
+                continue;
+            }
+            let is_recycled = group.state == MissingState::Recycled;
+            let restore = match (is_recycled, restore) {
                 (true, ProtectionRestore::Allowed) => format!(
                     "The server keeps trying to restore it, an hour after each failure, or once it is no longer in maintenance. The log has the reason of a failure. {REVIVE}"
                 ),
@@ -249,8 +279,8 @@ impl QueryServerWriteTransaction<'_> {
         Err(OperationError::InvalidDbState)
     }
 
-    /// Restore one of `PROTECTING_BUILTINS` from the recycle bin. Returns false, without a
-    /// change, if it is not there. After an error, this transaction must not be committed.
+    /// Restore one of `PROTECTING_BUILTINS` from the recycle bin, or make `idm_high_privilege` its
+    /// own member again. Returns false, without a change, if there is nothing to do. After an error, this transaction must not be committed.
     pub fn kubidm_restore_protection(&mut self, uuid: Uuid) -> Result<bool, OperationError> {
         let Some((_, name, _)) = PROTECTING_BUILTINS
             .iter()
@@ -259,12 +289,21 @@ impl QueryServerWriteTransaction<'_> {
             error!(%uuid, "Refusing to restore an entry that is not a protecting group");
             return Err(OperationError::InvalidRequestState);
         };
-        let Some(stored) = self
-            .kubidm_stored_builtin(uuid)?
-            .filter(|stored| is_in_recycle_bin(stored))
-        else {
+        let Some(stored) = self.kubidm_stored_builtin(uuid)? else {
             return Ok(false);
         };
+        if is_not_its_own_member(&stored) {
+            self.kubidm_add_to_itself(uuid)?;
+            warn!(
+                %uuid,
+                %name,
+                "SECURITY: this built-in group was no longer its own member, so lower administrators could change its members. The server added it again. Check its members, and the changes since then."
+            );
+            return Ok(true);
+        }
+        if !is_in_recycle_bin(&stored) {
+            return Ok(false);
+        }
         let is_conflict = stored.attribute_equality(Attribute::Class, &EntryClass::Conflict.into());
 
         self.kubidm_complete_group_classes(uuid)?;
@@ -277,10 +316,7 @@ impl QueryServerWriteTransaction<'_> {
         // The group protects itself by being its own member. Referential integrity removed
         // that when the group was deleted.
         if uuid == UUID_IDM_HIGH_PRIVILEGE {
-            self.internal_modify_uuid(
-                uuid,
-                &ModifyList::new_append(Attribute::Member, Value::ReferN(uuid)),
-            )?;
+            self.kubidm_add_to_itself(uuid)?;
         }
 
         if !self.internal_exists_uuid(uuid)? {
@@ -299,6 +335,13 @@ impl QueryServerWriteTransaction<'_> {
             "SECURITY: a built-in group that protects others was deleted. The server restored it with its members and settings. {not_restored} Other references to it, such as OAuth2 scope maps, are not restored: check them, and run `kubidmd domain remigrate` for those that Kubidm ships. While it was missing, people could do more than they should: check the changes since then."
         );
         Ok(true)
+    }
+
+    fn kubidm_add_to_itself(&mut self, uuid: Uuid) -> Result<(), OperationError> {
+        self.internal_modify_uuid(
+            uuid,
+            &ModifyList::new_append(Attribute::Member, Value::ReferN(uuid)),
+        )
     }
 
     /// A merge takes the classes of one server, and can keep an attribute that needs a class
@@ -811,7 +854,11 @@ pub(crate) mod tests {
             uuid,
             name,
             consequence,
-            is_recycled,
+            state: if is_recycled {
+                MissingState::Recycled
+            } else {
+                MissingState::Gone
+            },
         }
     }
 

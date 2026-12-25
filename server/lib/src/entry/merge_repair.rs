@@ -241,8 +241,10 @@ impl Entry<EntryIncremental, EntryCommitted> {
     /// moved back to the recycle bin.
     ///
     /// A revive always changes `RecycledDirectMemberOf`, so the later side knew of the deletion if
-    /// the change id of that is newer than the deletion. Built-in entries are left out, because the
-    /// server needs them.
+    /// the change id of that is newer than the deletion. This also goes for built-in groups: while
+    /// one is in the recycle bin, others lose their references to it, so it must not come back as a
+    /// group that nothing protects. Other built-in entries stay live, such as `admin` and
+    /// `idm_admin`, so that someone can still sign in to repair the rest.
     fn repair_deletion(&mut self, loser: &Loser, cid: &Cid) -> bool {
         let changes = &self.valid.ecstate;
         let in_bin = |classes: &Classes, changes: &EntryChangeState| {
@@ -256,7 +258,8 @@ impl Entry<EntryIncremental, EntryCommitted> {
         let Some(classes) = self.get_ava_as_iutf8(Attribute::Class) else {
             return false;
         };
-        if self.valid.uuid < DYNAMIC_RANGE_MINIMUM_UUID
+        if (self.valid.uuid < DYNAMIC_RANGE_MINIMUM_UUID
+            && !classes.contains(EntryClass::Group.as_str()))
             || !in_bin(loser.classes, loser.changes)
             || revived
             || in_bin(classes, changes)
@@ -327,6 +330,7 @@ impl Entry<EntryIncremental, EntryCommitted> {
             warn!(
                 entry = %self.get_display_id(),
                 %uuid,
+                member_of = ?stored.get_ava_refer(Attribute::DirectMemberOf),
                 "An entry was deleted on one server, and changed later on another one that didn't know. The deletion counts. To keep the entry, revive it within a week."
             );
         }
@@ -393,11 +397,13 @@ impl Entry<EntryIncremental, EntryCommitted> {
                 .iter()
                 .any(|class| allows(schema, class.as_ref(), attr))
         };
-        // An older server can have undone a deletion. Only a built-in entry stays live then.
+        // An older server can have undone a deletion.
         let was_deleted = not_allowed.iter().any(|attr| BIN_ATTRIBUTES.contains(attr));
-        let protected = uuid < DYNAMIC_RANGE_MINIMUM_UUID
+        let is_builtin = uuid < DYNAMIC_RANGE_MINIMUM_UUID;
+        let protected = (is_builtin && !has(&classes, EntryClass::Group))
             || (!was_deleted
-                && (has(&classes, EntryClass::AccountPolicy)
+                && (is_builtin
+                    || has(&classes, EntryClass::AccountPolicy)
                     || not_allowed.iter().any(restricts)
                     || stored.attribute_equality(
                         Attribute::MemberOf,
@@ -507,6 +513,10 @@ impl Entry<EntryIncremental, EntryCommitted> {
                 classes.map(|classes| classes as ValueSet),
                 cid,
             );
+            if !recycled {
+                // Only a trace that all servers get, see `repaired_at`.
+                entry.repair_set(&Attribute::CascadeDeleted, None, cid);
+            }
         }
 
         if let Err(err) = entry.clone().repair_check(schema) {
@@ -606,7 +616,28 @@ impl Entry<EntryInvalid, EntryCommitted> {
     }
 }
 
+impl EntryIncrementalNew {
+    /// Whether an older server moved the entry to its own recycle bin, see
+    /// [`EntrySealedCommitted::is_local_schema_conflict`]. `None` if it sent no class.
+    pub(crate) fn is_marked_by_older(&self) -> Option<bool> {
+        let classes = self.get_ava_as_iutf8(Attribute::Class)?;
+        let changes = &self.valid.ecstate;
+        changes.get_attr_cid(&Attribute::Class)?;
+        Some(conflict_kind(classes, changes) == Some(ConflictKind::LocalMark))
+    }
+}
+
 impl EntrySealedCommitted {
+    /// Kubidm: when a server repaired the entry and kept it live. A repair changes `CascadeDeleted`
+    /// without a value. A revive does that too, but together with `RecycledDirectMemberOf`.
+    pub(crate) fn repaired_at(&self) -> Option<&Cid> {
+        let changes = self.get_changestate();
+        let repaired = changes.get_attr_cid(&Attribute::CascadeDeleted)?;
+        (!self.attribute_pres(Attribute::CascadeDeleted)
+            && changes.get_attr_cid(&Attribute::RecycledDirectMemberOf) != Some(repaired))
+        .then_some(repaired)
+    }
+
     /// Kubidm: whether only this server moved the entry to the recycle bin, because its schema didn't
     /// accept a merge. That has no change id, so no other server gets it.
     pub(crate) fn is_local_schema_conflict(&self) -> bool {

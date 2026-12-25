@@ -7,7 +7,9 @@ use super::{
 };
 use crate::entry::merge_repair::OLDER_VERSION;
 use crate::prelude::*;
+use crate::server::builtin_missing::tests::restore;
 use crate::value::TimeBoundedMember;
+use crate::valueset::ValueSetUtf8;
 use std::sync::Arc;
 use time::OffsetDateTime;
 
@@ -544,15 +546,250 @@ async fn test_repl_schema_conflict_revived_and_changed(a: &QueryServer, b: &Quer
     }
 }
 
-/// The server needs a built-in group, so that is never deleted by a merge.
+/// Two servers delete the group, and a third one changes its class later without knowing. The one
+/// that deleted it last pulls that first, and only the other deletion has left a membership behind.
 #[qs_pair_test]
-async fn test_repl_schema_conflict_deleted_builtin(a: &QueryServer, b: &QueryServer) {
-    let uuid = UUID_IDM_HIGH_PRIVILEGE;
-    let ct = setup(&[a, b]).await;
-    delete(a, ct, uuid).await;
-    repl_modify(b, ct + SECOND, uuid, posix()).await;
-    let entry = settled(&[a, b], ct + SECOND * 2, uuid).await;
-    assert!(entry.mask_recycled_ts().is_some());
+async fn test_repl_schema_conflict_deleted_twice(a: &QueryServer, b: &QueryServer) {
+    let c = &crate::testkit::setup_test(Default::default()).await;
+    let ct = setup(&[a, b, c]).await;
+    let out = Modify::Removed(Attribute::Member, PartialValue::Refer(GROUP));
+    delete(a, ct, GROUP).await;
+    repl_modify(c, ct + SECOND, PARENT, vec![out]).await;
+    delete(c, ct + SECOND * 2, GROUP).await;
+    repl_modify(b, ct + SECOND * 3, GROUP, posix()).await;
+
+    assert!(repl_pull(b, c, ct + SECOND * 4).await);
+    assert!(!is_live(c, GROUP).await);
+    assert!(repl_pull(a, c, ct + SECOND * 5).await);
+    assert!(repl_pull(a, b, ct + SECOND * 5).await);
+    let entry = settled(&[a, b, c], ct + SECOND * 6, GROUP).await;
+    assert!(entry.mask_recycled_ts().is_none());
+}
+
+/// Whether nobody but the full administrators can change this group, if it is live.
+async fn is_protected(server: &QueryServer, uuid: Uuid) -> bool {
+    repl_entry(server, uuid).await.attribute_equality(
+        Attribute::MemberOf,
+        &PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE),
+    )
+}
+
+/// A privileged group is never live without its protection, on any of these servers.
+async fn assert_protected(servers: &[&QueryServer], uuid: Uuid) {
+    for (i, server) in servers.iter().enumerate() {
+        assert!(
+            !is_live(server, uuid).await || is_protected(server, uuid).await,
+            "{uuid} on {i}"
+        );
+    }
+}
+
+/// As [`setup`], and [`GROUP`] is privileged.
+async fn setup_privileged(servers: &[&QueryServer]) -> Duration {
+    let ct = setup(servers).await;
+    let add = Modify::Present(Attribute::Member, Value::ReferN(GROUP));
+    repl_modify(servers[0], ct, UUID_IDM_HIGH_PRIVILEGE, vec![add]).await;
+    repl_settle(servers, ct + SECOND).await;
+    ct + SECOND * 10
+}
+
+const PRIVILEGED: [Uuid; 3] = [UUID_IDM_HIGH_PRIVILEGE, UUID_IDM_PEOPLE_ADMINS, GROUP];
+
+/// A conflict also counts for a built-in group. The one that protects others is then restored.
+#[tokio::test]
+async fn test_repl_schema_conflict_unique_privileged() {
+    for uuid in PRIVILEGED {
+        for a_first in [false, true] {
+            let a = &crate::testkit::setup_test(Default::default()).await;
+            let b = &crate::testkit::setup_test(Default::default()).await;
+            let c = &crate::testkit::setup_test(Default::default()).await;
+            let servers = if a_first { [a, b, c] } else { [c, b, a] };
+            let ct = setup_privileged(&[a, b, c]).await;
+            let mut gid = posix();
+            gid.extend(change_gid(70001));
+            repl_modify(a, ct, uuid, gid.clone()).await;
+            repl_modify(b, ct, PARENT, gid).await;
+            assert!(repl_pull(b, a, ct + SECOND).await);
+            assert!(!is_live(a, uuid).await);
+            repl_modify(b, ct + SECOND * 2, uuid, policy(900)).await;
+            for (from, to) in [(0, 1), (1, 2), (2, 0), (1, 0), (2, 1), (0, 2)] {
+                repl_pull(servers[from], servers[to], ct + SECOND * 3).await;
+                assert_protected(&servers, uuid).await;
+            }
+            // Not `settled`: access rules keep their reference to a built-in group in the bin.
+            repl_settle(&servers, ct + SECOND * 4).await;
+            for server in servers {
+                assert!(!is_live(server, uuid).await);
+                assert_repl_entry_equal(&[a, server], uuid).await;
+            }
+
+            if uuid == UUID_IDM_HIGH_PRIVILEGE {
+                let restored = restore(b, ct + SECOND * 5, uuid).await;
+                assert_eq!(restored, Ok(true));
+                settled(&servers, ct + SECOND * 6, uuid).await;
+                for server in servers {
+                    for member in [uuid, UUID_IDM_ADMINS, UUID_SYSTEM_ADMINS] {
+                        assert!(
+                            is_live(server, member).await && is_protected(server, member).await
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An older server takes the group out of all groups. The others get that before or after they
+/// repaired it.
+#[tokio::test]
+async fn test_repl_schema_conflict_older_and_privileged() {
+    // From and to. The last server is the older one.
+    let orders: [&[(usize, usize)]; 6] = [
+        &[(0, 2), (2, 0), (0, 1)],
+        &[(0, 2), (2, 1), (1, 0)],
+        &[(2, 1), (0, 1), (0, 2), (2, 1), (1, 0)],
+        &[(2, 1), (0, 1), (1, 0), (0, 2), (2, 0), (0, 1)],
+        &[(2, 1), (0, 1), (0, 2), (1, 2), (2, 1), (2, 0)],
+        &[(2, 0), (0, 1), (0, 2), (2, 1)],
+    ];
+    for uuid in PRIVILEGED {
+        for older_is_later in [false, true] {
+            for order in orders {
+                println!("{uuid}, older is later: {older_is_later}, {order:?}");
+                let a = &crate::testkit::setup_test(Default::default()).await;
+                let b = &crate::testkit::setup_test(Default::default()).await;
+                let older = &crate::testkit::setup_test(Default::default()).await;
+                let servers = [a, b, older];
+                let ct = setup_privileged(&servers).await;
+                repl_modify(a, ct + SECOND, uuid, grant(ct)).await;
+                let later = ct + SECOND * if older_is_later { 2 } else { 0 };
+                repl_modify(older, later, uuid, posix()).await;
+                let mut now = ct + SECOND * 3;
+                for (from, to) in order.iter().chain(&[
+                    (0, 1),
+                    (1, 0),
+                    (1, 2),
+                    (2, 0),
+                    (2, 1),
+                    (0, 2),
+                    (0, 1),
+                    (1, 0),
+                    (1, 2),
+                ]) {
+                    now += SECOND;
+                    if *to == 2 {
+                        older_pull(servers[*from], older, now).await;
+                    } else {
+                        repl_pull(servers[*from], servers[*to], now).await;
+                        assert_protected(&[servers[*to]], uuid).await;
+                    }
+                }
+                for server in servers {
+                    assert!(is_live(server, uuid).await && is_protected(server, uuid).await);
+                }
+            }
+        }
+    }
+}
+
+/// The older servers are upgraded after they moved the group to their recycle bins. A change of
+/// another server then makes one of them repair it.
+#[tokio::test]
+async fn test_repl_schema_conflict_upgraded_and_privileged() {
+    for uuid in PRIVILEGED {
+        let a = &crate::testkit::setup_test(Default::default()).await;
+        let b = &crate::testkit::setup_test(Default::default()).await;
+        let c = &crate::testkit::setup_test(Default::default()).await;
+        let servers = [a, b, c];
+        let ct = setup_privileged(&servers).await;
+        repl_modify(a, ct, uuid, grant(ct)).await;
+        repl_modify(b, ct + SECOND, uuid, posix()).await;
+        older_pull(a, b, ct + SECOND * 2).await;
+        older_pull(b, a, ct + SECOND * 2).await;
+        assert!(!is_live(a, uuid).await && !is_live(b, uuid).await);
+        let text = Modify::Set(Attribute::Description, ValueSetUtf8::new("new".to_string()));
+        repl_modify(c, ct + SECOND * 3, uuid, vec![text]).await;
+        for (from, to) in [(c, b), (b, a), (a, c), (c, b), (b, a), (a, c)] {
+            repl_pull(from, to, ct + SECOND * 4).await;
+            assert_protected(&servers, uuid).await;
+        }
+        assert!(is_live(b, uuid).await);
+        settled(&servers, ct + SECOND * 5, uuid).await;
+        assert_protected(&servers, uuid).await;
+    }
+}
+
+/// Someone takes the group out of `idm_high_privilege` on purpose. A repair doesn't undo that.
+#[tokio::test]
+async fn test_repl_schema_conflict_privilege_removed() {
+    for a_first in [false, true] {
+        for on_a in [false, true] {
+            let a = &crate::testkit::setup_test(Default::default()).await;
+            let b = &crate::testkit::setup_test(Default::default()).await;
+            let ct = setup_privileged(&[a, b]).await;
+            repl_modify(a, ct, GROUP, grant(ct)).await;
+            repl_modify(b, ct + SECOND, GROUP, posix()).await;
+            let out = Modify::Removed(Attribute::Member, PartialValue::Refer(GROUP));
+            let on = if on_a { a } else { b };
+            repl_modify(on, ct + SECOND * 2, UUID_IDM_HIGH_PRIVILEGE, vec![out]).await;
+            let servers = if a_first { [a, b] } else { [b, a] };
+            settled(&servers, ct + SECOND * 3, GROUP).await;
+            for server in servers {
+                assert!(is_live(server, GROUP).await);
+                assert!(!is_protected(server, GROUP).await);
+            }
+        }
+    }
+}
+
+/// `admin` and `idm_admin` stay live and keep their rights, in every order, also with an older server.
+#[tokio::test]
+async fn test_repl_schema_conflict_keeps_admins() {
+    for (uuid, group) in [
+        (UUID_ADMIN, UUID_SYSTEM_ADMINS),
+        (UUID_IDM_ADMIN, UUID_IDM_ADMINS),
+    ] {
+        for with_older in [false, true] {
+            for older_is_later in [false, true] {
+                for order in [[(0, 1), (1, 0)], [(1, 0), (0, 1)]] {
+                    println!("{uuid}, {with_older}, {older_is_later}, {order:?}");
+                    let a = &crate::testkit::setup_test(Default::default()).await;
+                    let b = &crate::testkit::setup_test(Default::default()).await;
+                    let servers = [a, b];
+                    let ct = setup(&servers).await;
+                    let account = vec![
+                        add_class(EntryClass::PosixAccount),
+                        Modify::Present(Attribute::GidNumber, Value::Uint32(70002)),
+                    ];
+                    let other = vec![
+                        remove_class(EntryClass::ServiceAccount),
+                        add_class(EntryClass::Person),
+                    ];
+                    repl_modify(a, ct + SECOND, uuid, other).await;
+                    let later = ct + SECOND * if older_is_later { 2 } else { 0 };
+                    repl_modify(b, later, uuid, account).await;
+                    for round in 0..3 {
+                        for (from, to) in order {
+                            let now = ct + SECOND * (3 + round);
+                            if with_older && to == 1 {
+                                older_pull(servers[from], servers[to], now).await;
+                            } else {
+                                repl_pull(servers[from], servers[to], now).await;
+                            }
+                        }
+                    }
+                    for server in servers {
+                        let entry = repl_entry(server, uuid).await;
+                        assert!(entry.mask_recycled_ts().is_some());
+                        assert!(entry.attribute_equality(
+                            Attribute::DirectMemberOf,
+                            &PartialValue::Refer(group)
+                        ));
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// During a rolling upgrade, the older server makes one of the changes and pulls first. It moves the
@@ -839,6 +1076,7 @@ async fn random_changes(seed: u32, with_older: bool, skew: Duration) {
         );
     }
     println!("seed {seed}, {rounds} rounds: {log:#?}");
+    assert_protected(&[a, b], UUID_IDM_HIGH_PRIVILEGE).await;
     for uuid in [GROUP, PARENT, UUID_IDM_HIGH_PRIVILEGE] {
         assert_repl_entry_equal(&[a, b], uuid).await;
         if !with_older {
