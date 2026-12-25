@@ -27,7 +27,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and refresh already did
 - OAuth2: a code is no longer exchanged for tokens, the ID token included, once the session it was issued for has ended.
   A session that is known to have ended is also refused at once if the server does not know the OAuth2 session yet
-- OAuth2: a sign-in with a TLS client certificate or an API token now ends when the certificate or the token expires
+- OAuth2: a sign-in with a TLS client certificate or an API token now ends when the certificate or the token expires or
+  is deleted, also if the client refreshes its tokens often
 
 **Behaviour changes operators must know:**
 

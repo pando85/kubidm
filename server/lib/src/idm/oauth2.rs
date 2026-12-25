@@ -1718,13 +1718,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             .qs_write
             .internal_search_uuid(code_xchg.account_uuid)
             .map_err(Oauth2Error::ServerError)?;
-        if self
-            .oauth2_parent_session(&account, code_xchg.session_id, ct)
-            .map_err(Oauth2Error::ServerError)?
-            == ParentSession::Ended
-        {
-            return Err(Oauth2Error::InvalidGrant);
-        }
+        self.check_parent_of_new_tokens(&account, code_xchg.session_id, code_xchg.auth_time, ct)?;
 
         // ==== We are now GOOD TO GO! ====
         // Grant the access token response.
@@ -1747,6 +1741,40 @@ impl IdmServerProxyWriteTransaction<'_> {
             session_id,
             session_ctx,
         )
+    }
+
+    /// Kubidm: refuse new tokens if the session that the person or service account signed in with has
+    /// ended.
+    ///
+    /// A session that is not known here may not have replicated yet, so it is accepted, but only in
+    /// the grace window of the sign-in itself. The iat of a token can't be used for that: each refresh
+    /// has a new one, so the window would never end. An API token has no auth_time. It leaves no trace
+    /// when it is deleted, so one that is not known here is refused. If it only has not replicated yet,
+    /// the client has to try again.
+    fn check_parent_of_new_tokens(
+        &mut self,
+        account: &EntrySealedCommitted,
+        parent_session_id: Uuid,
+        auth_time: Option<OffsetDateTime>,
+        ct: Duration,
+    ) -> Result<(), Oauth2Error> {
+        let accepted = match self
+            .oauth2_parent_session(account, parent_session_id, ct)
+            .map_err(Oauth2Error::ServerError)?
+        {
+            ParentSession::Valid => true,
+            ParentSession::Ended => false,
+            ParentSession::Unknown => auth_time.is_some_and(|auth_time| {
+                OffsetDateTime::UNIX_EPOCH + ct < auth_time + AUTH_TOKEN_GRACE_WINDOW
+            }),
+        };
+
+        if accepted {
+            Ok(())
+        } else {
+            security_info!(%parent_session_id, "The parent session has ended, no tokens are issued");
+            Err(Oauth2Error::InvalidGrant)
+        }
     }
 
     #[instrument(level = "debug", skip_all)]
@@ -1812,6 +1840,10 @@ impl IdmServerProxyWriteTransaction<'_> {
                     );
                     return Err(Oauth2Error::InvalidGrant);
                 };
+
+                if let Some(parent_session_id) = parent_session_id {
+                    self.check_parent_of_new_tokens(&entry, parent_session_id, auth_time, ct)?;
+                }
 
                 // Check the not issued before of the session relative to this refresh iat
                 let oauth2_session = entry

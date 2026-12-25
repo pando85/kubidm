@@ -468,9 +468,19 @@ An OAuth2 session names its parent, and lasts only as long as that parent. `oaut
 | TLS client certificate | An entry of its own that refers to the account | It is deleted, expires, or no longer refers to the same account |
 
 The session consistency plugin uses the same rules, so it does not revoke an OAuth2 session whose parent is an API token
-or a certificate. A parent that is not found may not have replicated yet, so it is accepted in the 5 minutes of the
-grace window. For that reason a deleted API token or certificate can take up to 5 minutes from the issue of the access
-token to take effect. The tests are in `server/lib/src/idm/oauth2_parent_tests.rs`.
+or a certificate.
+
+A parent that is not found may not have replicated yet, so it is accepted in the grace window of 5 minutes:
+
+- For an access token the window starts when the token was issued. So after an API token is deleted, an access token
+  that the client already has can work for up to 5 minutes from its issue. A deleted certificate is found in the recycle
+  bin, or as a tombstone, so it takes effect at once.
+- For new tokens, from a code or a refresh token, the window starts at the sign-in. Each refresh has a new issue time,
+  so with that one a client that refreshes often would never leave the window. An API token has no window here: a
+  deleted one leaves no trace. If a new API token is used on a server that it has not replicated to, the client can be
+  refused and has to try again.
+
+The tests are in `server/lib/src/idm/oauth2_parent_tests.rs`.
 
 ### An Entry Is Created Again
 

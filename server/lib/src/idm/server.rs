@@ -75,7 +75,8 @@ use crate::idm::event::PasswordChangeEvent;
 pub enum ParentSession {
     Valid,
     Ended,
-    /// It was deleted without a trace, or did not replicate to this server yet.
+    /// It did not replicate to this server yet, or it is an API token that was deleted, which leaves
+    /// no trace.
     Unknown,
 }
 
@@ -802,7 +803,19 @@ pub trait IdmServerTransaction<'a> {
                 security_info!("The client certificate of the parent session is not valid.");
                 Ok(ParentSession::Ended)
             }
-            Err(OperationError::NoMatchingEntries) => Ok(ParentSession::Unknown),
+            Err(OperationError::NoMatchingEntries) => {
+                // A deleted certificate stays in the recycle bin, and then as a tombstone.
+                let deleted = self.get_qs_txn().internal_exists(&filter_all!(f_eq(
+                    Attribute::Uuid,
+                    PartialValue::Uuid(parent_session_id)
+                )))?;
+                if deleted {
+                    security_info!("The client certificate of the parent session is deleted.");
+                    Ok(ParentSession::Ended)
+                } else {
+                    Ok(ParentSession::Unknown)
+                }
+            }
             Err(err) => Err(err),
         }
     }
