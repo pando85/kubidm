@@ -51,9 +51,6 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and 60 seconds, because the first start after an upgrade can take several minutes with a very large database, and
   began again if it was stopped. For other setups, see
   [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#2-change-the-image)
-
-### Changed
-
 - Approvals with more than one server: if a high privilege group has a member that a server knows no approval for after
   replication, the server now reports it when it arrives and, if a request put the group there, at every start. The
   server logs an error and writes the audit event `approval.action` with the action `member_unapproved`. It says which

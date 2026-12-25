@@ -28,7 +28,8 @@
 //! - writes by the server itself, such as migration files;
 //! - a SCIM sync. It only writes the members of groups that it owns, and a request can't name a
 //!   group that is, or contains, an entry of a sync agreement. So it never meets a hold;
-//! - temporary memberships. They don't count in a group that is high privilege;
+//! - temporary memberships. They don't count in a group that is high privilege, and the request
+//!   doesn't record them: so such a member can't be made a permanent one meanwhile;
 //! - groups that are high privilege already. The gate refuses new members there anyway, and the
 //!   execution of another approved request goes on.
 //!
