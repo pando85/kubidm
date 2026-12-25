@@ -7,6 +7,18 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
+## [Unreleased]
+
+### Added
+
+- The server restores `idm_high_privilege`, `idm_all_persons` and `idm_all_accounts` by itself if one of them is in the
+  recycle bin. Nobody can delete these groups, but two servers that change one at the same time can still end up without
+  it, and then people can do more than before. The server checks at the start and every minute. A server that replicates
+  from others gets their changes first, so that it doesn't replace a newer member list. If a group can't be restored,
+  the log repeats the `SECURITY` error every hour. The new metrics `kubidm_protecting_groups_missing` and
+  `kubidm_protecting_groups_last_restore_timestamp_seconds` show both. See
+  [Groups That Protect Others](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html#groups-that-protect-others)
+
 ## [v1.13.0-rc.4] - 2026-12-25
 
 Fourth Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

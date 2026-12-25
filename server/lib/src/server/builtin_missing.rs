@@ -4,11 +4,16 @@
 //! them, or an entry it refers to, is a tombstone, in the recycle bin or gone. The rules, and
 //! what an operator can do, are described in
 //! `book/src/developers/designs/missing_builtin_entries.md`.
+//!
+//! The groups that protect others are also restored from the recycle bin, by a running server.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use super::valueset_reference_uuids;
+use crate::event::ReviveRecycledEvent;
 use crate::prelude::*;
+use crate::schema::SchemaTransaction;
 
 /// The built-in entries that no start up works without. A migration can't create them either,
 /// as the server needs them before that: for its keys, for the password policy, and to know
@@ -39,6 +44,13 @@ const PROTECTING_BUILTINS: [(Uuid, &str, &str); 3] = [
     ),
 ];
 
+/// The least time after a failed attempt to restore a group, and between two reports that it is
+/// missing.
+const PROTECTION_RETRY: Duration = Duration::from_secs(3600);
+
+/// The least time after a restore that worked, if the group is deleted again.
+const PROTECTION_RESTORED_RETRY: Duration = Duration::from_secs(300);
+
 /// How to get an entry back from the recycle bin.
 const REVIVE: &str = "It is still in the recycle bin, for a week from its deletion, and only from there it can be restored with its content. As a member of idm_recycle_bin_admins, run `kubidm recycle-bin revive --name admin <uuid>`, and then `kubidmd domain remigrate` on this server.";
 
@@ -57,6 +69,144 @@ pub(super) fn report_recycled_builtins(stored: &[Arc<EntrySealedCommitted>]) {
             name = %entry.get_display_id(),
             "A built-in entry was deleted. The server runs without it. {REVIVE}"
         );
+    }
+}
+
+/// One of `PROTECTING_BUILTINS` that is not live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingProtection {
+    pub uuid: Uuid,
+    name: &'static str,
+    consequence: &'static str,
+    /// It is in the recycle bin. If not, it is a tombstone or gone.
+    pub is_recycled: bool,
+}
+
+fn is_in_recycle_bin(stored: &EntrySealedCommitted) -> bool {
+    stored.mask_recycled_ts().is_none() && stored.mask_tombstone().is_some()
+}
+
+impl QueryServerReadTransaction<'_> {
+    /// Those of `PROTECTING_BUILTINS` that are not live.
+    pub fn kubidm_missing_protections(&mut self) -> Result<Vec<MissingProtection>, OperationError> {
+        let mut missing = Vec::new();
+        for (uuid, name, consequence) in PROTECTING_BUILTINS {
+            let is_recycled = match self.internal_search_all_uuid(uuid) {
+                Ok(stored) if stored.mask_recycled_ts().is_some() => continue,
+                Ok(stored) => is_in_recycle_bin(&stored),
+                Err(OperationError::NoMatchingEntries) => false,
+                Err(err) => return Err(err),
+            };
+            missing.push(MissingProtection {
+                uuid,
+                name,
+                consequence,
+                is_recycled,
+            });
+        }
+        Ok(missing)
+    }
+}
+
+/// Whether this server may restore `PROTECTING_BUILTINS` now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtectionRestore {
+    Allowed,
+    /// What a read-only replica writes stays there.
+    ReadOnlyReplica,
+    /// A restore gives the member list of this server a new change id, so it wins over that of
+    /// all others. If another server restored the group already, and members were added there,
+    /// they would silently lose their protection. So the changes of the others come first.
+    NotReplicated,
+}
+
+/// When this server last tried to restore each of `PROTECTING_BUILTINS`, and last reported it.
+/// This is only kept in memory: a start tries and reports again.
+#[derive(Debug, Default)]
+pub struct ProtectionWatch {
+    /// The time of the last attempt, and how long to wait after it.
+    attempts: BTreeMap<Uuid, (Duration, Duration)>,
+    reports: BTreeMap<Uuid, (MissingProtection, Duration)>,
+}
+
+impl ProtectionWatch {
+    fn is_due(last: Duration, wait: Duration, ct: Duration) -> bool {
+        // If the clock was set back, don't wait until it is there again.
+        ct < last || ct - last >= wait
+    }
+
+    /// The groups to restore now. After an attempt that failed, a group is not tried again
+    /// before `PROTECTION_RETRY`, and after one that worked, before
+    /// `PROTECTION_RESTORED_RETRY`.
+    pub fn restores_due(&self, missing: &[MissingProtection], ct: Duration) -> Vec<Uuid> {
+        missing
+            .iter()
+            .filter(|missing| missing.is_recycled)
+            .map(|missing| missing.uuid)
+            .filter(|uuid| {
+                self.attempts
+                    .get(uuid)
+                    .is_none_or(|(last, wait)| Self::is_due(*last, *wait, ct))
+            })
+            .collect()
+    }
+
+    /// Record an attempt to restore this group. It counts as failed until
+    /// [`Self::record_restored`].
+    pub fn record_attempt(&mut self, uuid: Uuid, ct: Duration) {
+        self.attempts.insert(uuid, (ct, PROTECTION_RETRY));
+    }
+
+    pub fn record_restored(&mut self, uuid: Uuid, ct: Duration) {
+        self.attempts.insert(uuid, (ct, PROTECTION_RESTORED_RETRY));
+    }
+
+    /// Log an error for each missing group: when that is new, when it left the recycle bin,
+    /// and then every `PROTECTION_RETRY`. Returns the groups it logged.
+    pub fn report(
+        &mut self,
+        missing: &[MissingProtection],
+        restore: ProtectionRestore,
+        ct: Duration,
+    ) -> Vec<Uuid> {
+        self.reports.retain(|uuid, (reported, _)| {
+            let is_missing = missing.iter().any(|missing| missing.uuid == *uuid);
+            if !is_missing {
+                info!(%uuid, name = %reported.name, "A built-in group that protects others is back");
+            }
+            is_missing
+        });
+        let mut logged = Vec::new();
+        for group in missing {
+            if self
+                .reports
+                .get(&group.uuid)
+                .is_some_and(|(reported, last)| {
+                    reported == group && !Self::is_due(*last, PROTECTION_RETRY, ct)
+                })
+            {
+                continue;
+            }
+            let restore = match (group.is_recycled, restore) {
+                (true, ProtectionRestore::Allowed) => format!(
+                    "The server keeps trying to restore it, an hour after each failure, or once it is no longer in maintenance. The log has the reason of a failure. {REVIVE}"
+                ),
+                (true, ProtectionRestore::NotReplicated) => format!(
+                    "The server restores it once it has replicated from its suppliers, as another server may have a newer member list. If that does not happen soon, check the replication. If no other server exists any more, remove them from the configuration. {REVIVE}"
+                ),
+                (true, ProtectionRestore::ReadOnlyReplica) => "It is in the recycle bin. A read-only replica does not restore it: check the server that it replicates from.".to_string(),
+                (false, _) => CREATE_AGAIN.to_string(),
+            };
+            error!(
+                uuid = %group.uuid,
+                name = %group.name,
+                "SECURITY: a built-in group that protects others was deleted. {} {restore}",
+                group.consequence
+            );
+            self.reports.insert(group.uuid, (*group, ct));
+            logged.push(group.uuid);
+        }
+        logged
     }
 }
 
@@ -99,27 +249,107 @@ impl QueryServerWriteTransaction<'_> {
         Err(OperationError::InvalidDbState)
     }
 
-    /// Log an error for each of [PROTECTING_BUILTINS] that is not live, and return them. Every
-    /// start up does this, as the server runs without them.
-    pub(super) fn kubidm_report_missing_protections(
-        &mut self,
-    ) -> Result<Vec<Uuid>, OperationError> {
-        let mut missing = Vec::new();
-        for (uuid, name, consequence) in PROTECTING_BUILTINS {
-            let stored = self.kubidm_stored_builtin(uuid)?;
-            let restore = match &stored {
-                Some(stored) if stored.mask_recycled_ts().is_some() => continue,
-                Some(stored) if stored.mask_tombstone().is_some() => REVIVE,
-                _ => CREATE_AGAIN,
-            };
-            error!(
-                %uuid,
-                %name,
-                "SECURITY: a built-in group that protects others was deleted. {consequence} {restore}"
-            );
-            missing.push(uuid);
+    /// Restore one of `PROTECTING_BUILTINS` from the recycle bin. Returns false, without a
+    /// change, if it is not there. After an error, this transaction must not be committed.
+    pub fn kubidm_restore_protection(&mut self, uuid: Uuid) -> Result<bool, OperationError> {
+        let Some((_, name, _)) = PROTECTING_BUILTINS
+            .iter()
+            .find(|(protecting, _, _)| *protecting == uuid)
+        else {
+            error!(%uuid, "Refusing to restore an entry that is not a protecting group");
+            return Err(OperationError::InvalidRequestState);
+        };
+        let Some(stored) = self
+            .kubidm_stored_builtin(uuid)?
+            .filter(|stored| is_in_recycle_bin(stored))
+        else {
+            return Ok(false);
+        };
+        let is_conflict = stored.attribute_equality(Attribute::Class, &EntryClass::Conflict.into());
+
+        self.kubidm_complete_group_classes(uuid)?;
+
+        let filter = filter_rec!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)))
+            .validate(self.get_schema())
+            .map_err(OperationError::SchemaViolation)?;
+        self.revive_recycled(&ReviveRecycledEvent::new_internal(filter))?;
+
+        // The group protects itself by being its own member. Referential integrity removed
+        // that when the group was deleted.
+        if uuid == UUID_IDM_HIGH_PRIVILEGE {
+            self.internal_modify_uuid(
+                uuid,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(uuid)),
+            )?;
         }
-        Ok(missing)
+
+        if !self.internal_exists_uuid(uuid)? {
+            error!(%uuid, %name, "The group is still missing after it was restored");
+            return Err(OperationError::InvalidEntryState);
+        }
+
+        let not_restored = if is_conflict {
+            "Servers had changed it at the same time, and the result was not valid. Check its settings, and add it again to the groups that it was a member of."
+        } else {
+            "It is a member of the same groups as before."
+        };
+        warn!(
+            %uuid,
+            %name,
+            "SECURITY: a built-in group that protects others was deleted. The server restored it with its members and settings. {not_restored} Other references to it, such as OAuth2 scope maps, are not restored: check them, and run `kubidmd domain remigrate` for those that Kubidm ships. While it was missing, people could do more than they should: check the changes since then."
+        );
+        Ok(true)
+    }
+
+    /// A merge takes the classes of one server, and can keep an attribute that needs a class
+    /// which only the other one set, such as the gid number of a posix group. Add the classes
+    /// of a group that such attributes need. Nothing is removed: if an attribute still has no
+    /// class, the restore fails.
+    fn kubidm_complete_group_classes(&mut self, uuid: Uuid) -> Result<(), OperationError> {
+        let filter = filter_all!(f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)));
+        let mut work_set = self.internal_search_writeable(&filter)?;
+        let schema_classes = self.get_schema().get_classes();
+        let allows = |class: &str, attr: &Attribute| {
+            schema_classes.get(class).is_some_and(|class| {
+                [&class.systemmust, &class.must, &class.systemmay, &class.may]
+                    .iter()
+                    .any(|attrs| attrs.contains(attr))
+            })
+        };
+        // Sorted, so that all servers choose the same ones.
+        let group_classes: BTreeSet<&str> = schema_classes
+            .values()
+            .filter(|class| {
+                class
+                    .systemsupplements
+                    .iter()
+                    .chain(class.supplements.iter())
+                    .any(|name| name.as_str() == EntryClass::Group.as_ref())
+            })
+            .map(|class| class.name.as_str())
+            .collect();
+
+        work_set.retain_mut(|(pre, post)| {
+            let mut classes: BTreeSet<&str> = pre
+                .get_ava_as_iutf8(Attribute::Class)
+                .into_iter()
+                .flatten()
+                .map(|class| class.as_str())
+                .collect();
+            let before = classes.len();
+            for (attr, _) in pre.get_ava_iter() {
+                if classes.iter().any(|class| allows(class, attr)) {
+                    continue;
+                }
+                if let Some(class) = group_classes.iter().find(|class| allows(class, attr)) {
+                    warn!(%uuid, %attr, %class, "Adding a class that a deleted built-in group lacks");
+                    post.add_ava(Attribute::Class, Value::Iutf8N(class.to_string()));
+                    classes.insert(class);
+                }
+            }
+            classes.len() != before
+        });
+        self.internal_apply_writable(work_set)
     }
 
     /// Prepare the definition of a built-in entry, so that writing it can't fail because this
@@ -548,31 +778,250 @@ pub(crate) mod tests {
         }
     }
 
-    /// A group that restricts others is reported for as long as it is missing: in the recycle
-    /// bin, as a tombstone, and once that is gone.
+    fn missing(uuid: Uuid, is_recycled: bool) -> MissingProtection {
+        let (_, name, consequence) = PROTECTING_BUILTINS
+            .into_iter()
+            .find(|(protecting, _, _)| *protecting == uuid)
+            .unwrap();
+        MissingProtection {
+            uuid,
+            name,
+            consequence,
+            is_recycled,
+        }
+    }
+
+    pub(crate) async fn restore(
+        server: &QueryServer,
+        ct: Duration,
+        uuid: Uuid,
+    ) -> Result<bool, OperationError> {
+        let mut txn = server.write(ct).await.unwrap();
+        let restored = txn.kubidm_restore_protection(uuid)?;
+        txn.commit()?;
+        Ok(restored)
+    }
+
+    /// The missing groups are found for as long as they are: in the recycle bin, as a
+    /// tombstone, and once that is gone. Only from the recycle bin they are restored.
     #[qs_test]
-    async fn test_kubidm_missing_protections_are_reported(server: &QueryServer) {
+    async fn test_kubidm_missing_protections_are_found(server: &QueryServer) {
         const GROUP: Uuid = UUID_IDM_HIGH_PRIVILEGE;
-        async fn check(server: &QueryServer, ct: Duration, missing: Vec<Uuid>) {
-            let mut txn = server.write(ct).await.unwrap();
-            assert_eq!(txn.kubidm_report_missing_protections(), Ok(missing));
+        async fn check(server: &QueryServer, expected: &[MissingProtection]) {
+            let mut txn = server.read().await.unwrap();
+            assert_eq!(txn.kubidm_missing_protections().unwrap(), expected);
         }
         let ct = duration_from_epoch_now();
-        check(server, ct, Vec::new()).await;
+        check(server, &[]).await;
+        // It is live.
+        assert_eq!(restore(server, ct, GROUP).await, Ok(false));
 
         let ct = delete(server, ct, &[GROUP], Deleted::Recycled).await;
-        check(server, ct, vec![GROUP]).await;
+        check(server, &[missing(GROUP, true)]).await;
 
         let ct = ct + Duration::from_secs(RECYCLEBIN_MAX_AGE + 1);
         let mut txn = server.write(ct).await.unwrap();
         txn.purge_recycled().expect("purge");
         txn.commit().expect("commit");
         let ct = ct + Duration::from_secs(1);
-        assert!(stored(server, &[GROUP]).await[0].mask_tombstone().is_none());
-        check(server, ct, vec![GROUP]).await;
+        let before = stored(server, &[GROUP]).await;
+        assert!(before[0].mask_tombstone().is_none());
+        check(server, &[missing(GROUP, false)]).await;
+        assert_eq!(restore(server, ct, GROUP).await, Ok(false));
+        assert_still_deleted(server, &before, Deleted::Tombstone).await;
 
         let ct = reap(server, ct).await;
-        check(server, ct, vec![GROUP]).await;
+        check(server, &[missing(GROUP, false)]).await;
+        assert_eq!(restore(server, ct, GROUP).await, Ok(false));
+        assert!(live(server, GROUP).await.is_none());
+    }
+
+    /// Nothing else is restored by itself.
+    #[qs_test]
+    async fn test_kubidm_only_protections_are_restored(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let ct = delete(server, ct, &DELETED, Deleted::Recycled).await;
+        assert_eq!(
+            restore(server, ct, UUID_IDM_RADIUS_SERVERS).await,
+            Err(OperationError::InvalidRequestState)
+        );
+    }
+
+    /// `idm_high_privilege` comes back as it was: its members count as privileged again, it
+    /// protects itself, and it is in the same groups.
+    #[qs_test]
+    async fn test_kubidm_restore_high_privilege(server: &QueryServer) {
+        const GROUP: Uuid = UUID_IDM_HIGH_PRIVILEGE;
+        let own = Uuid::new_v4();
+        let outer = Uuid::new_v4();
+        let ct = duration_from_epoch_now();
+        let mut txn = server.write(ct).await.unwrap();
+        txn.internal_create(vec![
+            entry_init!(
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Name, Value::new_iname("own_privileged")),
+                (Attribute::Uuid, Value::Uuid(own))
+            ),
+            entry_init!(
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Name, Value::new_iname("outer")),
+                (Attribute::Uuid, Value::Uuid(outer)),
+                (Attribute::Member, Value::ReferN(GROUP))
+            ),
+        ])
+        .expect("create");
+        txn.internal_modify_uuid(
+            GROUP,
+            &ModifyList::new_append(Attribute::Member, Value::ReferN(own)),
+        )
+        .expect("modify");
+        txn.commit().expect("commit");
+        let before = live(server, GROUP).await.expect("group");
+        assert!(has_member(&before, GROUP));
+
+        let ct = delete(
+            server,
+            ct + Duration::from_secs(1),
+            &[GROUP],
+            Deleted::Recycled,
+        )
+        .await;
+        let in_group = |entry: &Arc<EntrySealedCommitted>| {
+            entry.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(GROUP))
+        };
+        assert!(!in_group(&live(server, own).await.expect("group")));
+
+        assert_eq!(restore(server, ct, GROUP).await, Ok(true));
+
+        let after = live(server, GROUP).await.expect("group");
+        for attr in [
+            Attribute::Class,
+            Attribute::Name,
+            Attribute::Spn,
+            Attribute::Description,
+            Attribute::Member,
+            Attribute::MemberOf,
+            Attribute::DirectMemberOf,
+            Attribute::EntryManagedBy,
+        ] {
+            assert_eq!(
+                before.get_ava_set(&attr),
+                after.get_ava_set(&attr),
+                "{attr}"
+            );
+        }
+        for uuid in [GROUP, own, UUID_IDM_ADMINS] {
+            assert!(
+                in_group(&live(server, uuid).await.expect("group")),
+                "{uuid}"
+            );
+        }
+        assert!(has_member(
+            &live(server, outer).await.expect("group"),
+            GROUP
+        ));
+    }
+
+    /// The dynamic groups have their policy again, and the members that match now.
+    #[qs_test]
+    async fn test_kubidm_restore_dynamic_protections(server: &QueryServer) {
+        let groups = [UUID_IDM_ALL_PERSONS, UUID_IDM_ALL_ACCOUNTS];
+        let person = Uuid::new_v4();
+        let mut ct = duration_from_epoch_now();
+        let mut before = Vec::new();
+        for group in groups {
+            before.push(live(server, group).await.expect("group"));
+            // As replication does it: an access rule that needs the group stays.
+            set_recycled(server, ct, group, true).await;
+            ct += Duration::from_secs(1);
+        }
+        let mut txn = server.write(ct).await.unwrap();
+        txn.internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Account.to_value()),
+            (Attribute::Class, EntryClass::Person.to_value()),
+            (Attribute::Name, Value::new_iname("newcomer")),
+            (Attribute::DisplayName, Value::new_utf8s("newcomer")),
+            (Attribute::Uuid, Value::Uuid(person))
+        )])
+        .expect("create");
+        txn.commit().expect("commit");
+
+        for (group, before) in groups.into_iter().zip(before) {
+            ct += Duration::from_secs(1);
+            assert_eq!(restore(server, ct, group).await, Ok(true));
+            let after = live(server, group).await.expect("group");
+            for attr in [
+                Attribute::Class,
+                Attribute::DynGroupFilter,
+                Attribute::CredentialTypeMinimum,
+            ] {
+                assert_eq!(
+                    before.get_ava_set(&attr),
+                    after.get_ava_set(&attr),
+                    "{attr}"
+                );
+            }
+            assert!(after.attribute_equality(Attribute::DynMember, &PartialValue::Refer(person)));
+            let person = live(server, person).await.expect("person");
+            assert!(person.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(group)));
+        }
+    }
+
+    /// Restores and reports are limited per group, and a change is reported at once.
+    #[test]
+    fn test_kubidm_protection_watch() {
+        const GROUP: Uuid = UUID_IDM_HIGH_PRIVILEGE;
+        const OTHER: Uuid = UUID_IDM_ALL_PERSONS;
+        let recycled = [missing(GROUP, true)];
+        let both = [missing(GROUP, true), missing(OTHER, true)];
+        let gone = [missing(GROUP, false)];
+        let ct = Duration::from_secs(1_000_000);
+        let minute = Duration::from_secs(60);
+        let mut watch = ProtectionWatch::default();
+
+        assert_eq!(watch.restores_due(&recycled, ct), [GROUP]);
+        watch.record_attempt(GROUP, ct);
+        assert_eq!(watch.restores_due(&both, ct + minute), [OTHER]);
+        assert_eq!(
+            watch.restores_due(&recycled, ct + PROTECTION_RETRY),
+            [GROUP]
+        );
+        assert_eq!(watch.restores_due(&recycled, ct - minute), [GROUP]);
+        assert!(watch.restores_due(&gone, ct + PROTECTION_RETRY).is_empty());
+        // Sooner, if it worked.
+        watch.record_restored(GROUP, ct);
+        assert!(watch.restores_due(&recycled, ct + minute).is_empty());
+        let soon = ct + PROTECTION_RESTORED_RETRY;
+        assert_eq!(watch.restores_due(&recycled, soon), [GROUP]);
+
+        assert_eq!(
+            watch.report(&recycled, ProtectionRestore::Allowed, ct),
+            [GROUP]
+        );
+        assert_eq!(
+            watch.report(&both, ProtectionRestore::Allowed, ct + minute),
+            [OTHER]
+        );
+        assert_eq!(
+            watch.report(&gone, ProtectionRestore::Allowed, ct + minute * 2),
+            [GROUP]
+        );
+        assert!(watch
+            .report(&gone, ProtectionRestore::Allowed, ct + minute * 3)
+            .is_empty());
+        let later = ct + minute * 2 + PROTECTION_RETRY;
+        assert_eq!(
+            watch.report(&gone, ProtectionRestore::Allowed, later),
+            [GROUP]
+        );
+        // It was back in between.
+        assert!(watch
+            .report(&[], ProtectionRestore::Allowed, later + minute)
+            .is_empty());
+        assert_eq!(
+            watch.report(&recycled, ProtectionRestore::Allowed, later + minute * 2),
+            [GROUP]
+        );
     }
 
     /// The running server has applied all extension levels, so a re-migration restores what
