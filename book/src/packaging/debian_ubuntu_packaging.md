@@ -2,11 +2,8 @@
 
 ## Building packages
 
-- Debian packaging is complex enough that it lives in a separate repository:
-  [kubidm/kubidm_ppa_automation](https://github.com/pando85/kubidm_ppa_automation).
-- While community-maintained packages are available at <https://kubidm.github.io/kubidm_ppa/> these instructions will
-  guide you through replicating the same process locally, using Docker to isolate the build process from your normal
-  computer.
+- Kubidm does not publish packages yet, see [Debian and Ubuntu Packages](ppa_packages.md). These instructions build them
+  locally, using Docker to isolate the build process from your normal computer.
 - Due to the complexity of crosscompilation, we no longer support it and recommend building natively, i.e. on the
   platform you're targeting.
 - While the examples below will use `aarch64-unknown-linux-gnu` aka `arm64`, the same process works for
