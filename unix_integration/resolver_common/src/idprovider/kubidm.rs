@@ -629,7 +629,8 @@ impl IdProvider for KubidmProvider {
                     }
                     Ok(None) => {
                         // This can be a wrong password, no password, an expired account, or a
-                        // short lock after wrong passwords. The server does not say which.
+                        // lock after wrong passwords, which lasts until midnight UTC after 100 of
+                        // them. The server does not say which.
                         match current_token {
                             Some(token) => {
                                 inner

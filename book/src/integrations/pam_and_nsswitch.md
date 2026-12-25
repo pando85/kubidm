@@ -184,6 +184,17 @@ the UNIX daemon also compares the names, without regard to upper and lower case,
 The log says `Refusing the account` or `Refusing the group` with the name. If the two belong together, allow it as
 above: `allow_shared_uid` for an account, `map_group` for a group. This also works when only the names are the same.
 
+To find accounts and groups that have the same name on both sides, run this on the host **before** the upgrade. A
+version that refuses them no longer shows them, and has them in the log instead:
+
+```bash
+getent passwd | awk -F: '{n=tolower($1)} n in u && u[n]!=$3 {print $1} !(n in u){u[n]=$3}'
+getent group  | awk -F: '{n=tolower($1)} n in g && g[n]!=$3 {print $1} !(n in g){g[n]=$3}'
+```
+
+They only find what was already looked up on that host: no output does not prove that there are none. An account with
+the name of a local group is found by the second command, and only if `gid_attr_map` is `name`.
+
 > [!WARNING]
 >
 > We recommend `spn` for both options. People can change their own name in Kubidm by default, and the daemon only knows
