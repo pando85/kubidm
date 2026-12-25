@@ -55,3 +55,8 @@ sign-in.
 
 You can then purge the old packages and remove the package list of upstream Kanidm. To go back, install the packages of
 upstream Kanidm again: they replace those of Kubidm.
+
+> [!WARNING]
+>
+> Purge the old packages only while `kubidm-unixd` is installed and working. Without it, a purge of the old daemon
+> package deletes the configuration in `/etc/kanidm`, and nobody can sign in with a Kubidm account.
