@@ -7,6 +7,10 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
+## [Unreleased]
+
+Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+
 ## [v1.13.0-rc.4] - 2026-12-25
 
 Fourth Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
