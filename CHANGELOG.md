@@ -55,7 +55,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   ones are held once it is approved. See
   [Held groups](https://pando85.github.io/kubidm/master/access_control/approvals.html#held-groups)
 - An approval request that was executed stays `consumed`, also if a server that had not heard of it ended it later
-- Enabling an approval policy that is enabled already no longer counts as a change of the policy
+- Enabling an approval policy that is enabled already no longer counts as a break in what it covers, and still wins over
+  an older change that disabled it on another server
 - Reviving a person or a group from the recycle bin no longer adds it as a static member of the dynamic groups it was
   in. It stayed there when it no longer matched the rule. Now only the rule decides. Static members that an earlier
   revive left in the `member` attribute of a dynamic group are not removed: remove them by hand

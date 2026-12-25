@@ -422,15 +422,27 @@ A report can be about a member that is meant to be there:
 - an older member came back because two servers changed the members of the same group at once: the newest list of
   members wins as a whole;
 - this server does not have the approval yet, because the request ran out or was cancelled here before it heard that it
-  was executed elsewhere. This is not repeated once the servers are in sync.
+  was executed elsewhere. This is not repeated once the servers are in sync, except for a request that ran out in this
+  way before all servers ran a version that reports: file a new request for it;
+- it was in the group before the policy was enabled, and this server heard of the policy and of a later change of the
+  group at once. This is not repeated.
 
 And some members without an approval are not reported:
 
 - those added to a group whose request was filed before the policy was last enabled. While a policy is disabled, by an
   approval admin or with the [break-glass](#break-glass), members need no approval, and nothing tells later who was
-  added then. Enabling a policy that is enabled already changes nothing;
+  added then. Enabling a policy that is enabled already doesn't count as this;
+- a member that was approved once, was removed, and came back with an older list of members from another server;
 - those that were in a high privilege group before the gate was on;
 - built-in entries.
+
+If a policy is enabled on one server and disabled on another before they have heard of each other, the newest change
+wins on both. This is also so if the policy was enabled already where it was enabled. So to make sure that a policy is
+on, enable it, and check it again once the servers are in sync:
+
+```bash
+kubidm system approval policy enable high_priv_members
+```
 
 A request that was executed stays `consumed`, even if a server that had not heard of it ended it later in another way.
 
