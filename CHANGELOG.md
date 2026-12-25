@@ -25,6 +25,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - Going back to upstream Kanidm's packages left `kanidm-unixd` stopped, because its unit names and runtime directory
     were still links to those of Kubidm
   - Removing only `kubidm-unixd` and installing it again left its PAM profile out, so passwords were refused
+- openSUSE units: the LDAP sync unit started the IPA sync, and the mail sender unit did not pass its configuration. Both
+  now use their own. The example `server.toml` has the paths of the Debian package
 
 ## [v1.13.0-rc.4] - 2026-12-25
 
