@@ -771,17 +771,17 @@ impl Resolver {
     // Get ssh keys for an account id
     #[instrument(level = "debug", skip(self))]
     pub async fn get_sshkeys(&self, account_id: &str) -> Result<Vec<String>, Error> {
+        // sshd sends the uid (`%U`) or the name (`%u`). System accounts are only found by a
+        // uid when it is looked up as one.
+        let system_uid = account_id.parse().ok().map(Id::Gid);
         let account_id = Id::Name(account_id.to_string());
 
         // Don't allow a user account to map to a system one.
-        if self
-            .system_provider
-            .get_nssaccount(&account_id)
-            .await
-            .is_some()
-        {
-            debug!("system provider satisfied request");
-            return Ok(Vec::default());
+        for id in std::iter::once(&account_id).chain(&system_uid) {
+            if self.system_provider.get_nssaccount(id).await.is_some() {
+                debug!("system provider satisfied request");
+                return Ok(Vec::default());
+            }
         }
 
         let current_time = SystemTime::now();

@@ -325,6 +325,44 @@ async fn test_cache_sshkey() {
 }
 
 #[tokio::test]
+async fn test_cache_sshkey_by_uid() {
+    let (cachelayer, _async_refresh_rx, _adminclient) = setup_test(fixture(test_fixture)).await;
+
+    cachelayer.mark_next_check_now(SystemTime::now()).await;
+    assert!(cachelayer.test_connection().await);
+
+    // sshd sends the uid when AuthorizedKeysCommand has %U.
+    let sk = cachelayer
+        .get_sshkeys("20000")
+        .await
+        .expect("Failed to get from cache.");
+    assert_eq!(sk.len(), 1);
+
+    // A local account with the same uid must not get the keys, whatever its name is.
+    cachelayer
+        .reload_system_identities(
+            vec![EtcUser {
+                name: "localaccount".to_string(),
+                uid: 20000,
+                gid: 20000,
+                password: Default::default(),
+                gecos: Default::default(),
+                homedir: Default::default(),
+                shell: Default::default(),
+            }],
+            vec![],
+            vec![],
+        )
+        .await;
+
+    let sk = cachelayer
+        .get_sshkeys("20000")
+        .await
+        .expect("Failed to get from cache.");
+    assert!(sk.is_empty());
+}
+
+#[tokio::test]
 async fn test_cache_account() {
     let (cachelayer, async_refresh_rx, _adminclient) = setup_test(fixture(test_fixture)).await;
 
