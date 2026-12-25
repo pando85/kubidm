@@ -221,7 +221,7 @@ fn description_of(group: &DirectoryRef) -> Option<&str> {
 
 #[derive(Deserialize)]
 pub(crate) struct RecordQuery {
-    done: Option<Done>,
+    pub(super) done: Option<Done>,
 }
 
 pub(crate) async fn view(
@@ -525,6 +525,11 @@ pub(crate) async fn create(
 }
 
 pub(crate) async fn delete(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Response, Response> {
+    const PLACE: &str = "delete-refusal";
+    // The server refuses it too, but can't say that only the confirmation is missing.
+    if !visit.privileged {
+        return Ok(visit.refuse_locked(PLACE));
+    }
     let deleted = visit
         .state
         .qe_w_ref
@@ -538,13 +543,14 @@ pub(crate) async fn delete(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Respo
     Ok(match deleted {
         Ok(()) => go_to(format!("{}?done=deleted", Urls::Admin)),
         Err(OperationError::AccessDenied | OperationError::SystemProtectedObject) => visit.refuse(
-            "delete-refusal",
+            PLACE,
             Refusal::new(
                 StatusCode::FORBIDDEN,
                 "Your account doesn't have the right to delete this person.",
-            ),
+            )
+            .unlock_or_ask(),
         ),
-        Err(err) => visit.refuse("delete-refusal", Refusal::from_error(&err)),
+        Err(err) => visit.refuse(PLACE, Refusal::from_error(&err)),
     })
 }
 

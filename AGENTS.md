@@ -214,6 +214,10 @@ conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP
 
 ### Release Workflow
 
+**Rolling releases.** There is no release schedule. Only the newest release gets fixes, including security fixes: no
+backports, no release branches, no maintained old series. The policy for users is in
+[the book](book/src/support.md#releases): don't write dates or support periods for Kubidm releases anywhere.
+
 1. Update version in Cargo.toml
 2. Run `make prep` to check outdated/audit
 3. Update RELEASE_NOTES.md and CHANGELOG.md (Kubidm changes only; upstream history stays upstream)
@@ -325,13 +329,19 @@ release) have to refuse each other instead, and converge once both nodes are upg
   [Merged Attributes and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#merged-attributes-and-change-identifiers)
 - Using `internal_modify` in a migration that runs again on every start or server: use `kubidm_migrate_modify`. An
   unchanged value that gets a new change ID undoes what was changed on another replica, such as a member that was
-  removed from a built-in group. An upstream sync can revert this in `server/migrations.rs` without a conflict. See
+  removed from a built-in group. An upstream sync can revert this in `server/migrations.rs` without a conflict.
+  Extending `upgrade_keeps` to a migration that can run on one replica alone is as bad: the change never replicates. The
+  members and classes that built-in groups ship with are frozen per domain level (`shipped_groups_guard.rs`). See
   [Migrations and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#migrations-and-change-identifiers)
 - Letting a tombstone or a live entry win by another rule than `is_purged_at` in `merge_state`, dropping the check for
   missing entries in `consumer_apply_changes_v1`, or letting it start an automatic refresh (#766): deleted accounts come
   back, revocations are lost, or a server can't start again. An upstream sync can revert this in `entry.rs` or
   `repl/consumer.rs` without a conflict. See
   [An Entry Is Created Again](book/src/developers/designs/replication_design_and_notes.md#an-entry-is-created-again)
+- Computing `memberof` after a pull from the stored entries alone: they arrive without it, and a group in a conflict
+  looks live, so people keep access that was taken away. An upstream sync can revert this in `plugins/memberof.rs`
+  without a conflict. See
+  [Memberships After a Pull](book/src/developers/designs/replication_design_and_notes.md#memberships-after-a-pull)
 
 ## Environment Variables
 

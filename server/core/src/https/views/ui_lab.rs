@@ -8,8 +8,10 @@ use crate::https::extractors::DomainInfo;
 use askama::Template;
 use askama_web::WebTemplate;
 use axum::{extract::Path, http::StatusCode};
-use kubidm_proto::internal::UiHint;
-use kubidmd_lib::{idm::signin_policy::SignInCause, prelude::Uuid, value::CredentialType};
+use kubidmd_lib::{
+    idm::signin_policy::SignInCause, prelude::Uuid, server::admin_pages::AdminPages,
+    value::CredentialType,
+};
 
 #[derive(Template, WebTemplate)]
 #[template(path = "ui_lab.html")]
@@ -40,10 +42,14 @@ pub(super) struct ExampleSlimView {
 
 /// The slim band and the navigation, with every entry.
 pub(super) async fn view_band_slim_get(DomainInfo(domain_info): DomainInfo) -> ExampleSlimView {
-    let hints = std::collections::BTreeSet::from([UiHint::ExperimentalFeatures]);
+    let admin = AdminPages {
+        people: true,
+        groups: true,
+        oauth2: true,
+    };
     let spn = "ines.varga@idm.example.com";
     ExampleSlimView {
-        navbar_ctx: NavbarCtx::from_parts(&domain_info, &hints, spn, Page::People, 3)
+        navbar_ctx: NavbarCtx::from_parts(&domain_info, admin, spn, Page::People, 3)
             .say(|_| example_band(&domain_info)),
     }
 }

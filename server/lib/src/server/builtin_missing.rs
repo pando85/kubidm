@@ -505,7 +505,7 @@ pub(crate) mod tests {
     }
 
     /// Remove all tombstones. Returns a later time.
-    async fn reap(server: &QueryServer, ct: Duration) -> Duration {
+    pub(crate) async fn reap(server: &QueryServer, ct: Duration) -> Duration {
         let ct = ct + Duration::from_secs(CHANGELOG_MAX_AGE + 1);
         let mut txn = server.write(ct).await.unwrap();
         txn.purge_tombstones().expect("purge");

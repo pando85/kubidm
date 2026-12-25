@@ -200,8 +200,6 @@ async fn test_repl_restore_protection_after_invalid_merge_on_both(
 #[qs_pair_test]
 async fn test_repl_restore_protection_after_unique_conflict(a: &QueryServer, b: &QueryServer) {
     let ct = initialise(a, b).await;
-    // Not a built-in group with an access rule of its own: that rule would not be valid
-    // without it, and the replication would fail.
     let other = Uuid::new_v4();
     let mut txn = b.write(ct).await.unwrap();
     txn.internal_create(vec![entry_init!(

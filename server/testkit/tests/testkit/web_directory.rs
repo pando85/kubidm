@@ -729,3 +729,277 @@ async fn test_web_directory_search_and_pages(rsclient: &KubidmClient) {
     assert!(found.html.contains("dir_many_07") && !found.html.contains("<main"));
     assert!(found.html.contains("1 person found</div>"));
 }
+
+/// The page of an OAuth2 client: who sees what, and the secret only for those who ask, may read it
+/// and confirmed that it is them.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_directory_oauth2_client(rsclient: &KubidmClient) {
+    const CLIENT: &str = "dir_client";
+    login_idm_admin(rsclient).await;
+    rsclient
+        .idm_oauth2_rs_basic_create(CLIENT, "Team Wiki", "https://wiki.example.com")
+        .await
+        .expect("Failed to create the client");
+    rsclient
+        .idm_group_create(GROUP, None)
+        .await
+        .expect("Failed to create the group");
+    rsclient
+        .idm_oauth2_rs_update_scope_map(CLIENT, GROUP, vec!["openid", "email"])
+        .await
+        .expect("Failed to set the scopes");
+    let secret = rsclient
+        .idm_oauth2_rs_get_basic_secret(CLIENT)
+        .await
+        .expect("Failed to get the secret")
+        .expect("No secret");
+    let uuid = rsclient
+        .idm_oauth2_rs_get(CLIENT)
+        .await
+        .expect("Failed to get the client")
+        .expect("No such client")
+        .attrs["uuid"][0]
+        .clone();
+    let view = format!("/ui/admin/oauth2/{uuid}/view");
+    let show = format!("/oauth2/{uuid}/secret");
+    let remove = format!("/oauth2/{uuid}/remove");
+
+    let plain = visitor(rsclient, PLAIN, &[]).await;
+    let member = visitor(rsclient, MANAGER, &[GROUP]).await;
+    let admin = visitor(rsclient, "dir_oauth2_admin", &["idm_oauth2_admins"]).await;
+
+    // Someone without rights gets the same answer as for a client that does not exist.
+    let hidden = plain.open(&view).await;
+    let missing = plain
+        .open("/ui/admin/oauth2/11111111-1111-4111-8111-111111111111/view")
+        .await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.status, hidden.status);
+    let words = |html: &str| html.split_once("<main").map(|(_, main)| main.to_string());
+    assert_eq!(words(&missing.html), words(&hidden.html));
+    assert!(!hidden.html.contains("Team Wiki"));
+
+    // Someone who can use the app sees what the apps page tells them, and no secret.
+    member.unlock().await;
+    let html = member.page(&view).await;
+    assert!(html.contains("Team Wiki") && html.contains("You can't see who can use it"));
+    for hidden in [GROUP, "hx-post", "Sign-in settings", secret.as_str()] {
+        assert!(!html.contains(hidden), "{hidden}");
+    }
+    for visitor in [&plain, &member] {
+        visitor.unlock().await;
+        for path in [&show, &remove] {
+            let refused = visitor.post(path, &[]).await;
+            assert!(
+                [StatusCode::FORBIDDEN, StatusCode::NOT_FOUND].contains(&refused.status),
+                "{path}"
+            );
+            assert!(!refused.html.contains(&secret));
+        }
+    }
+    // Neither does an action tell a client that is hidden from one that does not exist.
+    let words = |html: &str| html.split("Operation").next().map(str::to_string);
+    for what in ["secret", "remove"] {
+        let hidden = plain.post(&format!("/oauth2/{uuid}/{what}"), &[]).await;
+        let missing = format!("/oauth2/11111111-1111-4111-8111-111111111111/{what}");
+        let missing = plain.post(&missing, &[]).await;
+        assert_eq!(hidden.status, missing.status, "{what}");
+        assert_eq!(words(&hidden.html), words(&missing.html), "{what}");
+        let refused = member.post(&format!("/oauth2/{uuid}/{what}"), &[]).await;
+        assert!(refused.html.contains("have the right to"), "{what}");
+        assert!(refused.html.contains("ask an administrator"), "{what}");
+    }
+
+    // The administrator, before and after confirming that it is them.
+    let html = admin.page("/ui/admin/oauth2").await;
+    assert!(html.contains(&view) && html.contains("<b>1 OAuth2 client</b> signs people in here"));
+    let html = admin.page(&view).await;
+    assert!(html.contains("is open to <b>1 group</b>") && html.contains(GROUP));
+    assert!(html.contains("email, openid"));
+    assert!(html.contains("href=\"/ui/unlock\"") && !html.contains("hx-post"));
+    assert!(!html.contains(&secret));
+    for path in [&show, &remove] {
+        let refused = admin.post(path, &[]).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{path}");
+        assert!(!refused.html.contains(&secret));
+        // They have the right, so it doesn't say that they don't.
+        assert!(refused.html.contains("First confirm that it"));
+        assert!(!refused.html.contains("the right"), "{path}");
+    }
+
+    admin.unlock().await;
+    let page = admin.open(&view).await;
+    assert!(page.html.contains("Show secret") && page.html.contains("deleteModal"));
+    assert!(!page.html.contains(&secret));
+    // Another site can't ask for it or delete the client, and opening the addresses does neither.
+    for path in [&show, &remove] {
+        let forged = admin.forge(path, &[]).await;
+        assert_ne!(forged.status, StatusCode::OK, "{path}");
+        assert!(!forged.html.contains(&secret));
+        let opened = admin.open(&format!("/ui/api/admin{path}")).await;
+        assert_ne!(opened.status, StatusCode::OK, "{path}");
+    }
+    let shown = admin.post(&show, &[]).await;
+    assert_eq!(shown.status, StatusCode::OK);
+    assert!(shown.html.contains(&secret));
+    assert!(shown.caching.contains("no-store"), "{}", shown.caching);
+
+    // A public client has no secret to show.
+    rsclient
+        .idm_oauth2_rs_public_create("dir_public", "Phone App", "https://phone.example.com")
+        .await
+        .expect("Failed to create the client");
+    let public = rsclient
+        .idm_oauth2_rs_get("dir_public")
+        .await
+        .expect("Failed to get the client")
+        .expect("No such client")
+        .attrs["uuid"][0]
+        .clone();
+    let html = admin.page(&format!("/ui/admin/oauth2/{public}/view")).await;
+    assert!(html.contains("is open to <b>nobody yet</b>") && !html.contains("Show secret"));
+
+    // Deleting takes only a client, whatever the address says.
+    let group = group_uuid(rsclient, GROUP).await;
+    let refused = admin.post(&format!("/oauth2/{group}/remove"), &[]).await;
+    assert_ne!(refused.status, StatusCode::OK);
+    group_uuid(rsclient, GROUP).await;
+    let deleted = admin.post(&remove, &[]).await;
+    assert_eq!(deleted.redirect, "/ui/admin/oauth2?done=deleted");
+    assert!(admin
+        .page(&deleted.redirect)
+        .await
+        .contains("The OAuth2 client was deleted."));
+    assert_eq!(admin.open(&view).await.status, StatusCode::NOT_FOUND);
+    let gone = admin.post(&show, &[]).await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    assert!(!gone.html.contains(&secret));
+}
+
+/// Adding an OAuth2 client: who can, what is wrong with a form, and that the client works.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_directory_oauth2_client_new(rsclient: &KubidmClient) {
+    const CREATE: &str = "/oauth2/create";
+    const WIKI: [(&str, &str); 7] = [
+        ("display_name", "Team Wiki"),
+        ("name", "dir_wiki"),
+        ("type", "confidential"),
+        ("landing", "https://wiki.example.com"),
+        (
+            "redirects",
+            "https://wiki.example.com/callback\r\napp://wiki",
+        ),
+        ("group", GROUP),
+        ("scopes", "openid email"),
+    ];
+    let with = |changes: &[(&'static str, &'static str)]| {
+        WIKI.map(|(name, value)| {
+            let change = changes.iter().find(|(changed, _)| *changed == name);
+            (name, change.map_or(value, |(_, value)| *value))
+        })
+    };
+    let get = async |name: &str| {
+        rsclient
+            .idm_oauth2_rs_get(name)
+            .await
+            .expect("Failed to get the client")
+    };
+    login_idm_admin(rsclient).await;
+    rsclient
+        .idm_group_create(GROUP, None)
+        .await
+        .expect("Failed to create the group");
+    let plain = visitor(rsclient, PLAIN, &[]).await;
+    let admin = visitor(rsclient, "dir_oauth2_admin", &["idm_oauth2_admins"]).await;
+
+    // Without the right there is no form, and the answers tell nothing about groups.
+    plain.unlock().await;
+    let html = plain.page("/ui/admin/oauth2/new").await;
+    assert!(html.contains("no right to add OAuth2 clients") && !html.contains("hx-post"));
+    assert!(!plain
+        .page("/ui/admin/oauth2")
+        .await
+        .contains("/ui/admin/oauth2/new"));
+    let mut answers = Vec::new();
+    let usual = ("scopes", "openid profile email");
+    for group in [GROUP, "dir_no_such_group", PLAIN, ""] {
+        let refused = plain.post(CREATE, &with(&[("group", group), usual])).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
+        let words = refused.html.split("Operation").next().map(str::to_string);
+        answers.push(words);
+    }
+    assert!(answers.iter().all(|words| *words == answers[0]));
+
+    // With the right, but before confirming that it is them.
+    let html = admin.page("/ui/admin/oauth2/new").await;
+    assert!(html.contains("href=\"/ui/unlock\"") && !html.contains("hx-post"));
+    let refused = admin.post(CREATE, &WIKI).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(refused.html.contains("First confirm that it"));
+    assert!(refused.html.contains("Unlock in a new tab"));
+    assert!(get("dir_wiki").await.is_none());
+
+    admin.unlock().await;
+    assert!(admin
+        .page("/ui/admin/oauth2")
+        .await
+        .contains("/ui/admin/oauth2/new"));
+    assert_eq!(
+        admin.forge(CREATE, &WIKI).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // Something that has the name, but is not a group, gets the same answer.
+    for (changes, words) in [
+        ([("name", "dir wiki!")], "This can&#39;t be a client ID."),
+        ([("name", GROUP)], "Another entry already uses dir_group."),
+        ([("landing", "wiki")], "Enter a full address"),
+        ([("redirects", "/callback")], "is not a full address"),
+        ([("group", "dir_no_such_group")], "No group has this name."),
+        ([("group", PLAIN)], "No group has this name."),
+        ([("scopes", "openid e/mail")], "Separate the scopes"),
+        (
+            [("redirects", "localhost:3000/cb")],
+            "is not a full address",
+        ),
+        ([("group", "")], "Enter the group that gets the scopes"),
+    ] {
+        let again = admin.post(CREATE, &with(&changes)).await;
+        assert_eq!(again.status, StatusCode::OK, "{changes:?}");
+        assert!(again.redirect.is_empty(), "{changes:?}");
+        assert!(again.html.contains(words), "{changes:?} {}", again.html);
+        assert!(again.html.contains("Team Wiki"), "{changes:?}");
+        assert!(get("dir_wiki").await.is_none(), "{changes:?}");
+    }
+
+    let created = admin.post(CREATE, &WIKI).await;
+    assert!(
+        created.redirect.ends_with("/view?done=added"),
+        "{}",
+        created.html
+    );
+    let html = admin.page(&created.redirect).await;
+    assert!(html.contains("The client was added.") && html.contains("Show secret"));
+    assert!(html.contains("is open to <b>1 group</b>") && html.contains("email, openid"));
+    assert!(html.contains("https://wiki.example.com/callback") && html.contains("app://wiki"));
+    let client = get("dir_wiki").await.expect("No client");
+    assert_eq!(client.attrs["oauth2_strict_redirect_uri"], ["true"]);
+    // The server made the secret, and the answer does not have it.
+    let secret = rsclient
+        .idm_oauth2_rs_get_basic_secret("dir_wiki")
+        .await
+        .expect("Failed to get the secret")
+        .expect("No secret");
+    assert!(!created.html.contains(&secret) && !html.contains(&secret));
+
+    // The least that a client needs.
+    let phone = [
+        ("display_name", "Phone App"),
+        ("name", "dir_phone"),
+        ("type", "public"),
+        ("landing", "https://phone.example.com"),
+    ];
+    let created = admin.post(CREATE, &phone).await;
+    let html = admin.page(&created.redirect).await;
+    assert!(html.contains("is open to <b>nobody yet</b>") && !html.contains("Show secret"));
+    assert!(html.contains("Can&#39;t receive the sign-in") && html.contains("Required"));
+}

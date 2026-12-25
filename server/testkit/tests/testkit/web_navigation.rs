@@ -100,10 +100,6 @@ async fn setup(rsclient: &KubidmClient) -> BTreeMap<&'static str, KubidmClient> 
         .await
         .expect("Failed to let the people admin open groups");
     rsclient
-        .idm_group_add_members("idm_ui_enable_experimental_features", &[PEOPLE_ADMIN])
-        .await
-        .expect("Failed to show the administration");
-    rsclient
         .idm_group_create(GROUP, Some(MANAGER))
         .await
         .expect("Failed to create the group");
@@ -129,7 +125,8 @@ async fn test_web_navigation_by_role(rsclient: &KubidmClient) {
     let sessions = setup(rsclient).await;
     for (id, session) in &sessions {
         let expected: &[&str] = match *id {
-            PEOPLE_ADMIN => &["Apps", "My account", "Admin"],
+            // The manager of one group has something to do there too.
+            PEOPLE_ADMIN | MANAGER => &["Apps", "My account", "Admin"],
             _ => &["Apps", "My account"],
         };
         assert_eq!(entries(session).await, expected, "{id}");
@@ -139,8 +136,8 @@ async fn test_web_navigation_by_role(rsclient: &KubidmClient) {
         assert!(html.contains("<b>Nothing</b> needs your decision"), "{id}");
     }
 
-    // The entry for idm_admin follows the same rule: the group decides, not the rights.
-    assert_eq!(entries(rsclient).await, ["Apps", "My account"]);
+    // The rights decide, also for the built-in accounts.
+    assert_eq!(entries(rsclient).await, ["Apps", "My account", "Admin"]);
 
     // All addresses still work, each with one navigation, one section menu and one main part.
     let people_admin = &sessions[PEOPLE_ADMIN];
@@ -296,5 +293,271 @@ async fn test_web_navigation_counts_decisions(rsclient: &KubidmClient) {
         .expect("Failed to decide");
     for id in [APPROVER, REVIEWER] {
         assert_eq!(entries(&sessions[id]).await, ["Apps", "My account"], "{id}");
+    }
+}
+
+const ADMIN_LISTS: [&str; 3] = ["/ui/admin/persons", "/ui/admin/groups", "/ui/admin/oauth2"];
+
+/// The addresses of the lists that the navigation of this page has.
+fn admin_lists(html: &str) -> Vec<&'static str> {
+    let (_, menu) = html
+        .split_once("aria-label=\"Section\"")
+        .expect("No section menu");
+    let (menu, _) = menu.split_once("</nav>").expect("No end");
+    ADMIN_LISTS
+        .into_iter()
+        .filter(|path| menu.contains(&format!("href=\"{path}\"")))
+        .collect()
+}
+
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_administration_follows_the_rights(rsclient: &KubidmClient) {
+    let sessions = setup(rsclient).await;
+    let [people, groups, oauth2] = ADMIN_LISTS;
+
+    // The same session, which knows nothing of the change.
+    let plain = &sessions[PLAIN];
+    for (role, lists) in [
+        ("idm_group_admins", &[groups][..]),
+        ("idm_oauth2_admins", &[oauth2]),
+        ("idm_service_desk", &[people]),
+        // Membership alone was enough once.
+        ("idm_ui_enable_experimental_features", &[]),
+    ] {
+        rsclient
+            .idm_group_add_members(role, &[PLAIN])
+            .await
+            .expect("Failed to add the member");
+        let apps = page(plain, "/ui/apps").await;
+        match lists.first() {
+            // It leads to a page that is of use.
+            Some(start) => {
+                assert!(
+                    apps.contains(&format!("<a href=\"{start}\">Admin</a>")),
+                    "{role}"
+                );
+                assert_eq!(admin_lists(&page(plain, start).await), lists, "{role}");
+            }
+            None => assert!(!apps.contains(">Admin<"), "{role}"),
+        }
+        rsclient
+            .idm_group_remove_members(role, &[PLAIN])
+            .await
+            .expect("Failed to remove the member");
+        assert_eq!(entries(plain).await, ["Apps", "My account"], "{role}");
+    }
+
+    // The manager of a group finds this group, and no other.
+    let html = page(&sessions[MANAGER], groups).await;
+    assert_eq!(admin_lists(&html), [groups]);
+    assert!(html.contains(GROUP) && !html.contains("idm_all_persons"));
+}
+
+/// Nothing behind "Admin" relies on the navigation: someone without rights who knows every address
+/// learns nothing and changes nothing. The same requests work with the rights, so it is not the form
+/// that is refused.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
+    let sessions = setup(rsclient).await;
+    let uuid_of = |entry: Option<kubidm_proto::v1::Entry>| {
+        entry.expect("No such entry").attrs["uuid"][0].clone()
+    };
+    let person = uuid_of(
+        rsclient
+            .idm_person_account_get(REVIEWER)
+            .await
+            .expect("Failed to get the person"),
+    );
+    let group = uuid_of(
+        rsclient
+            .idm_group_get("idm_all_persons")
+            .await
+            .expect("Failed to get the group"),
+    );
+    rsclient
+        .idm_group_create("nav_secret", None)
+        .await
+        .expect("Failed to create the group");
+    // Without them, so that they can be added.
+    rsclient
+        .idm_group_create("nav_other", None)
+        .await
+        .expect("Failed to create the group");
+    rsclient
+        .idm_group_add_members("nav_secret", &[REVIEWER])
+        .await
+        .expect("Failed to add the member");
+    let secret = uuid_of(
+        rsclient
+            .idm_group_get("nav_secret")
+            .await
+            .expect("Failed to get the group"),
+    );
+    rsclient
+        .idm_oauth2_rs_basic_create("nav_client", "Nav Client", "https://nav.example.com")
+        .await
+        .expect("Failed to create the client");
+    let client = uuid_of(
+        rsclient
+            .idm_oauth2_rs_get("nav_client")
+            .await
+            .expect("Failed to get the client"),
+    );
+
+    // Unlocked, so only the rights are missing.
+    let plain = &sessions[PLAIN];
+    let missing = [
+        format!("/ui/admin/person/{person}/view"),
+        format!("/ui/admin/group/{group}/view"),
+        format!("/ui/admin/group/{secret}/view"),
+        format!("/ui/admin/group/{secret}/edit"),
+        format!("/ui/admin/oauth2/{client}/view"),
+    ];
+    for path in &missing {
+        let (status, html) = answer(plain, path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(
+            !html.contains(REVIEWER) && !html.contains("nav_secret"),
+            "{path}"
+        );
+    }
+    for path in [
+        "/ui/admin/persons",
+        "/ui/admin/persons?q=nav_reviewer",
+        "/ui/admin/groups",
+        "/ui/admin/groups?q=nav_secre",
+        "/ui/admin/oauth2",
+        "/ui/admin/oauth2?q=nav_clien",
+        "/ui/admin/person/new",
+        "/ui/admin/group/new",
+        "/ui/admin/oauth2/new",
+    ] {
+        let html = page(plain, path).await;
+        for hidden in [
+            person.as_str(),
+            secret.as_str(),
+            "nav_secret",
+            "nav_client",
+            "/api/admin/",
+        ] {
+            assert!(!html.contains(hidden), "{path} {hidden}");
+        }
+    }
+
+    let before = |entry: Option<kubidm_proto::v1::Entry>| {
+        let mut attrs = entry.expect("It is gone").attrs;
+        attrs.remove("last_modified_cid");
+        attrs
+    };
+    let person_before = before(
+        rsclient
+            .idm_person_account_get(REVIEWER)
+            .await
+            .expect("person"),
+    );
+    let group_before = before(rsclient.idm_group_get("nav_secret").await.expect("group"));
+    let browser = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .expect("Failed to create client.");
+    let send = async |session: &KubidmClient, path: &str, form: &str| {
+        let url = session
+            .get_origin()
+            .join(&format!("/ui/api/admin/{path}"))
+            .expect("Invalid url");
+        let response = browser
+            .post(url)
+            .bearer_auth(session.get_token().await.expect("No session"))
+            .header("hx-request", "true")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(form.to_string())
+            .send()
+            .await
+            .expect("Failed to send the request");
+        let status = response.status();
+        (status, response.text().await.expect("Failed to read"))
+    };
+    let actions = [
+        (
+            "person/create".to_string(),
+            "name=nav_made&display_name=Made",
+        ),
+        (
+            format!("person/{person}/add_group"),
+            "group=nav_other&until=",
+        ),
+        (format!("person/{person}/reset_link"), ""),
+        ("group/create".to_string(), "name=nav_made_group"),
+        (
+            format!("group/{secret}"),
+            "name=nav_secret&description=taken",
+        ),
+        (
+            format!("group/{secret}/add_member"),
+            "member=nav_plain&until=",
+        ),
+        (format!("group/{secret}/remove_member"), "member=nav_plain"),
+        (format!("person/{person}/remove"), ""),
+        (format!("group/{secret}/remove"), ""),
+    ];
+    // The right account, but it did not confirm that it is them.
+    let locked = session(rsclient, PEOPLE_ADMIN, NOT_ADMIN_TEST_PASSWORD).await;
+    for (who, session) in [
+        ("no rights", plain),
+        ("manager of another group", &sessions[MANAGER]),
+        ("locked", &locked),
+    ] {
+        for (path, form) in &actions {
+            let (status, html) = send(session, path, form).await;
+            assert!(
+                [StatusCode::FORBIDDEN, StatusCode::NOT_FOUND].contains(&status),
+                "{who} {path} {status}"
+            );
+            assert!(!html.contains("token="), "{who} {path}");
+            // Not that they lack the right, because they have it.
+            if who == "locked" && path.ends_with("/remove") {
+                assert!(html.contains("First confirm that it"), "{path} {html}");
+            }
+            assert!(
+                who == "locked" || !html.contains("nav_secret"),
+                "{who} {path}"
+            );
+        }
+    }
+    assert!(rsclient
+        .idm_oauth2_rs_get("nav_client")
+        .await
+        .expect("client")
+        .is_some());
+    for made in [
+        rsclient
+            .idm_person_account_get("nav_made")
+            .await
+            .expect("person"),
+        rsclient
+            .idm_group_get("nav_made_group")
+            .await
+            .expect("group"),
+    ] {
+        assert!(made.is_none());
+    }
+    assert_eq!(
+        before(
+            rsclient
+                .idm_person_account_get(REVIEWER)
+                .await
+                .expect("person")
+        ),
+        person_before
+    );
+    assert_eq!(
+        before(rsclient.idm_group_get("nav_secret").await.expect("group")),
+        group_before
+    );
+
+    for (path, form) in &actions {
+        let (status, html) = send(&sessions[PEOPLE_ADMIN], path, form).await;
+        assert!(status.is_success(), "{path} {status} {html}");
     }
 }

@@ -1,11 +1,9 @@
 # Mascot animation
 
 - **Status:** Built. It is on by default, together with the [guide](../../guided_web_ui.md)
-- **Decision:** the approved picture of the crab, cut into parts, moved by a small script. Rive is the fallback, and its
-  code stays
-- **Fallback:**
-  [Rive execution plan](https://github.com/pando85/kubidm/blob/master/book/src/developers/designs/rive_production_execution_plan.md)
-  and [#388](https://github.com/pando85/kubidm/issues/388)
+- **Decision:** the approved picture of the crab, cut into parts, moved by a small script. An animation made with
+  [Rive](https://rive.app) was the other plan ([#388](https://github.com/pando85/kubidm/issues/388)). It was never made,
+  and its player was removed
 
 The crab says the messages of the guide in a bubble, at the thing that each one is about. When it has nothing to say, a
 small crab rests beside the content. A click on it opens the message again.
@@ -14,7 +12,7 @@ small crab rests beside the content. A click on it opens the message again.
 
 - It is exactly the approved crab. The 22 parts are cut out of the shipped picture, and nothing is redrawn. The plan was
   to draw it again in SVG if the cut parts did not look good enough. They did.
-- There is no player to download. The one for Rive is 1.3 MB. All of this adds less than 60 KB compressed to a page.
+- There is no player to download. The one for Rive was 1.3 MB. All of this adds less than 60 KB compressed to a page.
 - It needs no editor, account or licence, and the source is text in Git, so a change can be reviewed like any other.
 - The movements depend on where things are on the page, and on what happened before. That is easier to write in a script
   than in a file for an animation player, or in CSS keyframes.
@@ -88,8 +86,7 @@ somebody else. The server stores nothing new: the choice to turn the tips off is
 ## Settings
 
 `KUBIDM_GUIDED_UI=full` with `KUBIDM_GUIDED_MOTION=auto`, which is what an installation without settings has, shows this
-crab. `KUBIDM_GUIDED_MOTION=full` still loads the Rive player, for its development. The two never run together.
-Everything else shows the still pictures in the page.
+crab. `KUBIDM_GUIDED_MOTION=full` means the same as `auto`. Everything else shows the still pictures in the page.
 
 ## Tests
 

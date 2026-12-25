@@ -16,7 +16,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # CONFIG: everything can be overridden through the environment
 # ----------------------------------------------------------------------------
 # Change these two lines after every release.
-OLD_VERSION="${OLD_VERSION:-1.13.0-rc.3}"
+OLD_VERSION="${OLD_VERSION:-1.13.0-rc.4}"
 OLD_LEVEL="${OLD_LEVEL:-8}"
 OLD_SERVER_IMAGE="${OLD_SERVER_IMAGE:-ghcr.io/pando85/kubidmd:${OLD_VERSION}}"
 OLD_TOOLS_IMAGE="${OLD_TOOLS_IMAGE:-ghcr.io/pando85/kubidm-tools:${OLD_VERSION}}"

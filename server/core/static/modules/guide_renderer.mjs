@@ -1,5 +1,4 @@
 import { MascotState, MotionLevel, assertGuideValue } from "./guide_contract.mjs";
-import { RiveGuideRenderer } from "./guide_rive_renderer.mjs";
 
 const STATIC_ASSET_ROOT = "/pkg/img/guide";
 
@@ -10,8 +9,7 @@ export const GuideFallback = Object.freeze({
 
 function assetState(mascotState) {
     if (mascotState !== MascotState.TRAVEL) return mascotState;
-    // Static/reduced/failure rendering uses the same canonical idle artwork.
-    // A real travel gait exists only inside the production Rive rig.
+    // There is no picture of the crab on its way.
     return MascotState.IDLE;
 }
 
@@ -120,76 +118,4 @@ export class StaticGuideRenderer {
     destroy() {
         this.suppressed = true;
     }
-}
-
-export class GuideRendererController {
-    constructor(slot, { renderer = "auto", ...rendererOptions } = {}) {
-        if (!new Set(["auto", "static"]).has(renderer)) {
-            throw new Error(`Unsupported Kubidm guide renderer: ${renderer}`);
-        }
-        this.slot = slot;
-        this.rendererName = renderer;
-        this.rendererOptions = rendererOptions;
-        this.staticRenderer = new StaticGuideRenderer(slot, rendererOptions);
-        this.riveRenderer = null;
-        this.riveReady = false;
-        this.lastState = null;
-    }
-
-    ensureRiveRenderer() {
-        if (this.rendererName === "static") return null;
-        if (!this.riveRenderer) {
-            this.riveRenderer = new RiveGuideRenderer(this.slot, {
-                onReady: () => {
-                    this.riveReady = true;
-                    if (this.lastState) {
-                        // Startup intentionally renders a still static fallback while
-                        // Rive loads. Restore the requested motion marker before hiding
-                        // that fallback or guide_motion.css will keep the canvas hidden.
-                        this.slot.dataset.mascotState = this.lastState.mascotState;
-                        this.slot.dataset.motion = this.lastState.motionLevel;
-                    }
-                    this.staticRenderer.hideImage();
-                },
-                onFailure: () => {
-                    this.riveReady = false;
-                    if (this.lastState) {
-                        this.staticRenderer.setState({
-                            ...this.lastState,
-                            motionLevel: MotionLevel.STATIC,
-                        });
-                    }
-                },
-            });
-        }
-        return this.riveRenderer;
-    }
-
-    setState(state) {
-        this.lastState = state;
-        if (state.motionLevel === MotionLevel.FULL && this.rendererName !== "static") {
-            // A still fallback is allowed during startup/failure, but once Rive is
-            // ready it remains the only visible full-motion character renderer.
-            if (this.riveReady) this.staticRenderer.hideImage();
-            else this.staticRenderer.setState({ ...state, motionLevel: MotionLevel.STATIC });
-            this.ensureRiveRenderer()?.setState(state);
-            return;
-        }
-
-        this.riveRenderer?.destroy();
-        this.riveRenderer = null;
-        this.riveReady = false;
-        this.staticRenderer.setState(state);
-    }
-
-    destroy() {
-        this.riveRenderer?.destroy();
-        this.riveRenderer = null;
-        this.riveReady = false;
-        this.staticRenderer.destroy();
-    }
-}
-
-export function createGuideRenderer(slot, options) {
-    return new GuideRendererController(slot, options);
 }

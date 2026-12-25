@@ -1,5 +1,5 @@
-//! Kubidm: people and groups as the pages of the web interface show them: lists one page at a
-//! time, one record with what the reader may do to it, and the members of a group.
+//! Kubidm: people, groups and OAuth2 clients as the pages of the web interface show them: lists one
+//! page at a time, one record with what the reader may do to it, and the members of a group.
 //!
 //! Everything is read with the access of the reader. An entry only counts, and only has a place
 //! in a list, if the reader may read its class and its name. A search looks at one attribute at a
@@ -22,6 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use time::OffsetDateTime;
 
+pub mod oauth2;
+
 /// How many entries are asked for in one filter.
 const LOOKUP_CHUNK: usize = 32;
 
@@ -29,6 +31,8 @@ const LOOKUP_CHUNK: usize = 32;
 pub enum DirectoryKind {
     People,
     Groups,
+    /// OAuth2 clients. See [`oauth2`] for what only they have.
+    Clients,
 }
 
 impl DirectoryKind {
@@ -36,13 +40,16 @@ impl DirectoryKind {
         match self {
             DirectoryKind::People => EntryClass::Person,
             DirectoryKind::Groups => EntryClass::Group,
+            DirectoryKind::Clients => EntryClass::OAuth2ResourceServer,
         }
     }
 
     /// What an entry must have, and the reader be able to read, to be in the list.
     fn required(self) -> &'static [Attribute] {
         match self {
-            DirectoryKind::People => &[Attribute::Name, Attribute::DisplayName],
+            DirectoryKind::People | DirectoryKind::Clients => {
+                &[Attribute::Name, Attribute::DisplayName]
+            }
             DirectoryKind::Groups => &[Attribute::Name],
         }
     }
@@ -64,6 +71,7 @@ impl DirectoryKind {
                 text(Attribute::DisplayName),
             ],
             DirectoryKind::Groups => vec![(true, name), text(Attribute::Description)],
+            DirectoryKind::Clients => vec![(true, name), text(Attribute::DisplayName)],
         }
     }
 }
@@ -168,7 +176,7 @@ pub struct DirectoryRights {
     pub reset_credentials: bool,
 }
 
-/// One person or group.
+/// One person, group or OAuth2 client.
 #[derive(Debug, Clone)]
 pub struct DirectoryRecord {
     pub row: DirectoryRow,
@@ -268,8 +276,8 @@ impl QueryServerReadTransaction<'_> {
             .search_filter_entry_attributes(&se, entries)
     }
 
-    /// One page of the people or groups that the reader can see, by name. With a `query`, those
-    /// that have it in their name, display name or mail address, or in their name or description.
+    /// One page of the entries of a kind that the reader can see, by name. With a `query`, those
+    /// that have it in one of the attributes of `DirectoryKind::matches`.
     #[instrument(level = "debug", skip_all)]
     pub fn directory_list(
         &mut self,
@@ -305,10 +313,11 @@ impl QueryServerReadTransaction<'_> {
         let attrs: &[Attribute] = match kind {
             DirectoryKind::People => &[Attribute::Name, Attribute::DisplayName, Attribute::Mail],
             DirectoryKind::Groups => &[Attribute::Name, Attribute::Description],
+            DirectoryKind::Clients => &[Attribute::Name, Attribute::DisplayName],
         };
         // To tell a group without members from one whose members the reader can't see.
         let counts: BTreeMap<Uuid, usize> = match kind {
-            DirectoryKind::People => BTreeMap::new(),
+            DirectoryKind::People | DirectoryKind::Clients => BTreeMap::new(),
             DirectoryKind::Groups => {
                 let now = self.get_accesscontrols().get_curtime();
                 let countable = self.directory_readable(ident, &Attribute::Member, &cut)?;
@@ -362,7 +371,9 @@ impl QueryServerReadTransaction<'_> {
         entries.sort_by(|a, b| name_of(a).cmp(name_of(b)));
         let label = |entry: &Arc<EntrySealedCommitted>| {
             let name = match kind {
-                DirectoryKind::People => entry.get_ava_single_utf8(Attribute::DisplayName),
+                DirectoryKind::People | DirectoryKind::Clients => {
+                    entry.get_ava_single_utf8(Attribute::DisplayName)
+                }
                 DirectoryKind::Groups => None,
             };
             (
@@ -384,7 +395,7 @@ impl QueryServerReadTransaction<'_> {
             }))
     }
 
-    /// One person or group. One that the reader can't see is reported like one that does not
+    /// One person, group or OAuth2 client. One that the reader can't see is reported like one that does not
     /// exist, with [`OperationError::NoMatchingEntries`].
     #[instrument(level = "debug", skip_all)]
     pub fn directory_record(
