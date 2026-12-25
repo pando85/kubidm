@@ -1,6 +1,7 @@
 use crate::prelude::*;
 
 use crate::migration_data;
+use crate::plugins::memberof;
 use kubidm_proto::internal::{
     // DomainUpgradeCheckItem as ProtoDomainUpgradeCheckItem,
     DomainUpgradeCheckReport as ProtoDomainUpgradeCheckReport,
@@ -147,6 +148,18 @@ impl QueryServer {
         // are created in the next phase of migrations.
         write_txn.set_phase(ServerPhase::SchemaReady);
 
+        // Kubidm: the first start on an upstream database corrects its memberships. One of a later
+        // 1.13 is at the target domain level already, but has no extension level. The reload below
+        // corrects some dynamic groups, so keep what was stored before it, to log who is affected.
+        let memberships_before = if db_domain_version != DOMAIN_LEVEL_0
+            && (db_domain_version < domain_target_level
+                || db_extension_level == KUBIDM_EXTENSION_LEVEL_0)
+        {
+            Some(memberof::live_entries(&mut write_txn)?)
+        } else {
+            None
+        };
+
         // #2756 - if we *aren't* creating the base IDM entries, then we
         // need to force dyn groups to reload since we're now at schema
         // ready. This is done indirectly by ... reloading the schema again.
@@ -180,6 +193,12 @@ impl QueryServer {
         );
 
         let mut reload_required = false;
+
+        // Kubidm: this is before the migrations, because they compute some memberships again, and
+        // the log would not name those.
+        if let Some(before) = memberships_before {
+            memberof::correct_memberships(&mut write_txn, &before)?;
+        }
 
         // If the database domain info is a lower version than our target level, we reload.
         if domain_info_version < domain_target_level {
@@ -1949,6 +1968,7 @@ impl QueryServerReadTransaction<'_> {
 #[cfg(test)]
 mod tests {
     // use super::{ProtoDomainUpgradeCheckItem, ProtoDomainUpgradeCheckStatus};
+    use kubidm_proto::internal::Filter as ProtoFilter;
     use std::collections::BTreeSet;
 
     use crate::{
@@ -3433,6 +3453,142 @@ mod tests {
             write_txn.kubidm_extension_level(),
             Ok(KUBIDM_EXTENSION_TGT_LEVEL)
         );
+    }
+
+    /// Kubidm: write what upstream can leave behind: a person who still counts as a member of
+    /// `idm_people_admins`, two groups that keep it for each other, and a person who misses the
+    /// membership of a group that lists them. The members of a dynamic group are wrong too: it lists
+    /// a person who doesn't match its rule, and one in the recycle bin, but not the one who matches.
+    async fn kubidm_break_memberships(server: &QueryServer, ct: Duration) -> [Uuid; 6] {
+        let [left, missing, first, second, dynamic, deleted] = [(); 6].map(|()| Uuid::new_v4());
+        let mut txn = server.write(ct).await.unwrap();
+        let person = |uuid: Uuid, name: &str| {
+            entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Account.to_value()),
+                (Attribute::Class, EntryClass::Person.to_value()),
+                (Attribute::Name, Value::new_iname(name)),
+                (Attribute::Uuid, Value::Uuid(uuid)),
+                (Attribute::DisplayName, Value::new_utf8s(name))
+            )
+        };
+        let group = |uuid: Uuid, name: &str, members: [Uuid; 2]| {
+            entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Name, Value::new_iname(name)),
+                (Attribute::Uuid, Value::Uuid(uuid)),
+                (Attribute::Member, Value::ReferN(members[0])),
+                (Attribute::Member, Value::ReferN(members[1]))
+            )
+        };
+        txn.internal_create(vec![
+            person(left, "left"),
+            person(missing, "missing"),
+            person(deleted, "deleted"),
+            entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Class, EntryClass::DynGroup.to_value()),
+                (Attribute::Name, Value::new_iname("dynamic")),
+                (Attribute::Uuid, Value::Uuid(dynamic)),
+                (
+                    Attribute::DynGroupFilter,
+                    Value::JsonFilt(ProtoFilter::Eq(
+                        Attribute::Name.to_string(),
+                        "missing".to_string()
+                    ))
+                )
+            ),
+            group(first, "first", [second, left]),
+            group(second, "second", [first, missing]),
+        ])
+        .expect("failed to create the entries");
+        txn.internal_delete_uuid(deleted)
+            .expect("failed to delete the person");
+        let filt = filter!(f_or!([
+            f_eq(Attribute::Uuid, PartialValue::Uuid(dynamic)),
+            f_eq(Attribute::Uuid, PartialValue::Uuid(left)),
+            f_eq(Attribute::Uuid, PartialValue::Uuid(missing)),
+            f_eq(Attribute::Uuid, PartialValue::Uuid(first)),
+            f_eq(Attribute::Uuid, PartialValue::Uuid(second))
+        ]));
+        let mut work_set = txn.internal_search_writeable(&filt).unwrap();
+        for (_, entry) in work_set.iter_mut() {
+            if entry.get_uuid() == Some(missing) {
+                entry.purge_ava(Attribute::MemberOf);
+                entry.purge_ava(Attribute::DirectMemberOf);
+            } else if entry.get_uuid() == Some(dynamic) {
+                entry.purge_ava(Attribute::DynMember);
+                entry.add_ava(Attribute::DynMember, Value::ReferN(left));
+                entry.add_ava(Attribute::DynMember, Value::ReferN(deleted));
+            } else {
+                entry.add_ava(Attribute::MemberOf, Value::ReferN(UUID_IDM_PEOPLE_ADMINS));
+            }
+        }
+        txn.internal_apply_writable(work_set).unwrap();
+        txn.commit().expect("Unable to commit");
+
+        let wrong = server.verify().await;
+        assert_eq!(
+            wrong
+                .iter()
+                .filter(|r| matches!(r, Err(ConsistencyError::MemberOfInvalid(_))))
+                .count(),
+            // Two for the first person: directmemberof is wrong too.
+            5
+        );
+        [left, missing, first, second, dynamic, deleted]
+    }
+
+    async fn kubidm_assert_memberships(server: &QueryServer, uuids: [Uuid; 6]) {
+        let mut txn = server.read().await.unwrap();
+        let [left, missing, first, second, dynamic, _] = uuids;
+        let group = txn.internal_search_uuid(dynamic).unwrap();
+        assert_eq!(
+            group.get_ava_refer(Attribute::DynMember),
+            Some(&BTreeSet::from([missing]))
+        );
+        for (uuid, is_in) in [(left, false), (missing, true)] {
+            let entry = txn.internal_search_uuid(uuid).unwrap();
+            assert_eq!(
+                entry.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(dynamic)),
+                is_in
+            );
+        }
+        for uuid in [left, missing, first, second] {
+            let entry = txn.internal_search_uuid(uuid).unwrap();
+            for group in [first, second] {
+                assert!(entry.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(group)));
+            }
+            assert!(!entry.attribute_equality(
+                Attribute::MemberOf,
+                &PartialValue::Refer(UUID_IDM_PEOPLE_ADMINS)
+            ));
+        }
+    }
+
+    /// A database of Kanidm 1.13 is at the target domain level already.
+    #[qs_test]
+    async fn test_kubidm_corrects_memberships_upstream_database(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let ct = kubidm_purge_entries(server, ct, &[UUID_KUBIDM_EXTENSION_INFO]).await;
+        let uuids = kubidm_break_memberships(server, ct).await;
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("conversion failed");
+        kubidm_assert_memberships(server, uuids).await;
+    }
+
+    /// A database of Kanidm 1.12 also gets the domain migration.
+    #[qs_test(domain_level=DOMAIN_PREVIOUS_TGT_LEVEL)]
+    async fn test_kubidm_corrects_memberships_domain_migration(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let uuids = kubidm_break_memberships(server, ct).await;
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("conversion failed");
+        kubidm_assert_memberships(server, uuids).await;
     }
 
     /// A database converted before the marker existed has the fork built-ins but no

@@ -236,12 +236,48 @@ References are classified into categories that determine how they are handled du
     identity-critical references (e.g., access control target groups).
 - Derived references are skipped during validation since they are rebuilt by subsequent plugin passes.
 
+### Memberships After a Pull
+
+`memberof`, `directmemberof` and `dynmember` are not replicated. An entry that arrives is stored without them, and the
+`memberof` plugin computes them again. It starts with the entries that arrived, and goes on to the members of a group
+only if the `memberof` of the group changed. Four cases need more than the stored entries show, see `post_modify_inner`
+in `plugins/memberof.rs`:
+
+- A group that arrives has lost its `memberof` already. If it is now in no other group, the result is empty too, which
+  looks like no change. So the plugin compares with the entry as it was before the pull. Without this, its members keep
+  what the former parents grant.
+- A group that `attrunique` or `refint` moves to the recycle bin because of a conflict still looks live in the list of
+  changed entries, or is not in that list. So the plugin always computes the members of all groups in a conflict.
+- If two servers created a group with the same UUID, `refint` takes that UUID out of the `memberof` of all entries, also
+  of the members of the group that stays. The same rule gives it back to them.
+- Any other entry in a conflict also still looks live, so the dynamic groups would list it again after `refint` took it
+  out, and keep it when it is revived without matching the rule. So the plugin gives them the stored entry instead.
+
+Groups that are members of each other are a fifth case, which needs no replication. The `memberof` of a group is what
+the groups above it have, plus those groups. In a loop, each group finds its own old value in the others, so a parent
+that one of them lost stays in all. A group in a loop finds itself above. For such a group the plugin ignores what is
+stored, and follows the members of the groups upwards. All other groups are computed as before.
+
+Upstream has the same code and handles none of the five. The tests in `repl/tests/stale_memberof.rs` compare the stored
+memberships with a full computation, also after random changes on three servers.
+
+An upstream database can already have such memberships, and nothing would correct them. So the first start of Kubidm on
+it looks at all entries once (`correct_memberships`), and computes the memberships of the wrong ones again. Then it
+applies the rules of all dynamic groups again, and takes entries that are not live out of them. The log has a line for
+each entry whose `memberof` is not what it was before the start, without a limit, because nothing else says who gained
+or lost access. It runs if the domain level is raised, or if the database has no Kubidm extension level yet, which
+covers Kanidm 1.12 and 1.13. It needs no marker of its own.
+
 ### Database Verification
 
 The `verify` operation checks database consistency and reports refint violations. It skips derived references
 (`MemberOf` always; `DynMember` only for `DynGroup` entries) since these are expected to be temporarily inconsistent and
 are rebuilt by plugin passes. Only authoritative references with missing targets are reported as `RefintNotUpheld`
 errors.
+
+For memberships, `verify` compares `directmemberof` with the members of the groups, and `memberof` with what the
+`directmemberof` of the entry and of the groups above leads to. Upstream only does the first, so it does not report a
+membership that stayed as described above. Neither compares the members of a dynamic group with its rule.
 
 Verification errors include structured diagnostics: the internal entry ID, the entry's UUID, the entry's name (if
 available), the attribute containing the dangling reference, and the missing target UUID. This enables operators to
