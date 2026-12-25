@@ -1,5 +1,5 @@
 [workspace.package]
-version = "1.13.0-dev"
+version = "1.13.0-rc.4"
 authors = [
     "William Brown <william@blackhats.net.au>",
     "James Hodgkinson <james@terminaloutcomes.com>",
@@ -139,26 +139,26 @@ codegen-units = 256
 
 
 [workspace.dependencies]
-kubidmd_core = { path = "./server/core", version = "=1.13.0-dev" }
-kubidmd_lib = { path = "./server/lib", version = "=1.13.0-dev" }
-kubidmd_lib_bindings = { path = "./server/bindings", version = "=1.13.0-dev" }
-kubidmd_lib_macros = { path = "./server/lib-macros", version = "=1.13.0-dev" }
-kubidmd_testkit = { path = "./server/testkit", version = "=1.13.0-dev" }
-kubidm_build_profiles = { path = "./libs/profiles", version = "=1.13.0-dev" }
-kubidm_client = { path = "./libs/client", version = "=1.13.0-dev" }
-kubidm_lib_crypto = { path = "./libs/crypto", version = "=1.13.0-dev" }
-kubidm_lib_file_permissions = { path = "./libs/file_permissions", version = "=1.13.0-dev" }
-kubidm_legacy_env = { path = "./libs/legacy_env", version = "=1.13.0-dev" }
-kubidm_proto = { path = "./proto", version = "=1.13.0-dev" }
-kubidm_utils_users = { path = "./libs/users", version = "=1.13.0-dev" }
-kubidm_utils = { path = "./libs/utils", version = "=1.13.0-dev" }
-nss_sparkle_common = { path = "./unix_integration/nss_sparkle_common", version = "=1.13.0-dev" }
-pam_sparkle_common = { path = "./unix_integration/pam_sparkle_common", version = "=1.13.0-dev" }
-rlm_kanidm_shared = { path = "./rlm_kanidm/shared", version = "=1.13.0-dev" }
-sparkle_unix_common = { path = "./unix_integration/common", version = "=1.13.0-dev" }
-sparkle_resolver_common = { path = "./unix_integration/resolver_common", version = "=1.13.0-dev" }
-scim_proto = { path = "./libs/scim_proto", version = "=1.13.0-dev" }
-sketching = { path = "./libs/sketching", version = "=1.13.0-dev" }
+kubidmd_core = { path = "./server/core", version = "=1.13.0-rc.4" }
+kubidmd_lib = { path = "./server/lib", version = "=1.13.0-rc.4" }
+kubidmd_lib_bindings = { path = "./server/bindings", version = "=1.13.0-rc.4" }
+kubidmd_lib_macros = { path = "./server/lib-macros", version = "=1.13.0-rc.4" }
+kubidmd_testkit = { path = "./server/testkit", version = "=1.13.0-rc.4" }
+kubidm_build_profiles = { path = "./libs/profiles", version = "=1.13.0-rc.4" }
+kubidm_client = { path = "./libs/client", version = "=1.13.0-rc.4" }
+kubidm_lib_crypto = { path = "./libs/crypto", version = "=1.13.0-rc.4" }
+kubidm_lib_file_permissions = { path = "./libs/file_permissions", version = "=1.13.0-rc.4" }
+kubidm_legacy_env = { path = "./libs/legacy_env", version = "=1.13.0-rc.4" }
+kubidm_proto = { path = "./proto", version = "=1.13.0-rc.4" }
+kubidm_utils_users = { path = "./libs/users", version = "=1.13.0-rc.4" }
+kubidm_utils = { path = "./libs/utils", version = "=1.13.0-rc.4" }
+nss_sparkle_common = { path = "./unix_integration/nss_sparkle_common", version = "=1.13.0-rc.4" }
+pam_sparkle_common = { path = "./unix_integration/pam_sparkle_common", version = "=1.13.0-rc.4" }
+rlm_kanidm_shared = { path = "./rlm_kanidm/shared", version = "=1.13.0-rc.4" }
+sparkle_unix_common = { path = "./unix_integration/common", version = "=1.13.0-rc.4" }
+sparkle_resolver_common = { path = "./unix_integration/resolver_common", version = "=1.13.0-rc.4" }
+scim_proto = { path = "./libs/scim_proto", version = "=1.13.0-rc.4" }
+sketching = { path = "./libs/sketching", version = "=1.13.0-rc.4" }
 
 kanidm-hsm-crypto = { version = "^0.4.0" }
 
