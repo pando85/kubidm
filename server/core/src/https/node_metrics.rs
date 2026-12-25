@@ -30,6 +30,7 @@ const TIME_BOUNDED_CHECK_LAST_SUCCESS: &str =
 const PROTECTING_GROUPS_MISSING: &str = "kubidm_protecting_groups_missing";
 const PROTECTING_GROUPS_LAST_RESTORE: &str =
     "kubidm_protecting_groups_last_restore_timestamp_seconds";
+const BUILTIN_GROUPS_IN_CONFLICT: &str = "kubidm_builtin_groups_in_conflict";
 
 /// The value of [`NodeMetrics::protecting_groups_missing`] before the first check.
 const NOT_CHECKED: u64 = u64::MAX;
@@ -77,6 +78,9 @@ pub struct NodeMetrics {
     /// When this process last restored one of them, in milliseconds since the epoch, 0 before
     /// the first time.
     protecting_groups_last_restore_ms: AtomicU64,
+    /// How many built-in groups are in the recycle bin because of a conflict. Only known if
+    /// `protecting_groups_missing` is.
+    builtin_groups_in_conflict: AtomicU64,
 }
 
 impl NodeMetrics {
@@ -86,6 +90,7 @@ impl NodeMetrics {
             time_bounded_check_last_success_ms: AtomicU64::new(0),
             protecting_groups_missing: AtomicU64::new(NOT_CHECKED),
             protecting_groups_last_restore_ms: AtomicU64::new(0),
+            builtin_groups_in_conflict: AtomicU64::new(0),
         }
     }
 
@@ -108,6 +113,8 @@ impl NodeMetrics {
         if let Ok(check) = outcome {
             self.protecting_groups_missing
                 .store(check.missing as u64, Ordering::Relaxed);
+            self.builtin_groups_in_conflict
+                .store(check.in_conflict as u64, Ordering::Relaxed);
             if check.restored > 0 {
                 let millis = u64::try_from(ct.as_millis()).unwrap_or(u64::MAX);
                 self.protecting_groups_last_restore_ms
@@ -195,6 +202,12 @@ impl NodeMetrics {
                 PROTECTING_GROUPS_LAST_RESTORE,
                 "Unix time when this process last restored a built-in group that protects others, 0 if it never did.",
                 &timestamp_value((last_restore != 0).then(|| Duration::from_millis(last_restore))),
+            );
+            write_value(
+                &mut out,
+                BUILTIN_GROUPS_IN_CONFLICT,
+                "Built-in groups that are in the recycle bin because of a conflict between servers.",
+                &self.builtin_groups_in_conflict.load(Ordering::Relaxed),
             );
         }
         out
@@ -430,23 +443,33 @@ kubidm_time_bounded_check_last_success_timestamp_seconds 0
         let metrics = unreplicated();
         let values = || {
             let text = metrics.render_at(T0, MaintenanceState::Serving);
-            [PROTECTING_GROUPS_MISSING, PROTECTING_GROUPS_LAST_RESTORE]
-                .map(|name| sample(&text, name).map(str::to_string))
+            [
+                PROTECTING_GROUPS_MISSING,
+                PROTECTING_GROUPS_LAST_RESTORE,
+                BUILTIN_GROUPS_IN_CONFLICT,
+            ]
+            .map(|name| sample(&text, name).map(str::to_string))
         };
-        let expect = |values: [&str; 2]| values.map(|value| Some(value.to_string()));
-        let check = |missing, restored| Ok(ProtectingGroupsCheck { missing, restored });
+        let expect = |values: [&str; 3]| values.map(|value| Some(value.to_string()));
+        let check = |missing, restored| {
+            Ok(ProtectingGroupsCheck {
+                missing,
+                restored,
+                in_conflict: 1,
+            })
+        };
         let failed = Err(OperationError::DatabaseLockAcquisitionTimeout);
 
         let time = Duration::from_secs;
 
         metrics.record_protecting_groups(&failed, time(50));
-        assert_eq!(values(), [None, None]);
+        assert_eq!(values(), [None, None, None]);
         metrics.record_protecting_groups(&check(2, 0), time(60));
-        assert_eq!(values(), expect(["2", "0"]));
+        assert_eq!(values(), expect(["2", "0", "1"]));
         metrics.record_protecting_groups(&failed, time(70));
-        assert_eq!(values(), expect(["2", "0"]));
+        assert_eq!(values(), expect(["2", "0", "1"]));
         metrics.record_protecting_groups(&check(0, 2), time(80));
         metrics.record_protecting_groups(&check(0, 0), time(90));
-        assert_eq!(values(), expect(["0", "80.000"]));
+        assert_eq!(values(), expect(["0", "80.000", "1"]));
     }
 }

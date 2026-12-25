@@ -2,6 +2,7 @@
 //! versions. See `server::builtin_acp_repair`.
 
 use super::{assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_settle};
+use crate::entry::merge_repair::OLDER_VERSION;
 use crate::event::ReviveRecycledEvent;
 use crate::prelude::*;
 use crate::server::builtin_acp_repair::tests::{
@@ -105,11 +106,9 @@ async fn test_repl_builtin_acp_repair_does_not_mix(a: &QueryServer, b: &QuerySer
     assert_repaired(&repl_entry(a, LISTED).await);
 }
 
-/// If the classes of the rule change on one node and its attributes on another one, the
-/// merged rule can be invalid, and replication recycles it. The next start makes it valid but
-/// leaves it there, and an administrator can then revive it.
-#[qs_pair_test]
-async fn test_repl_builtin_acp_repair_of_a_recycled_rule(a: &QueryServer, b: &QueryServer) {
+/// The classes of the rule change on one node and its attributes on another one, so the merged
+/// rule is invalid. Returns the time to go on from.
+async fn change_class_and_attribute(a: &QueryServer, b: &QueryServer) -> Duration {
     let ct = duration_from_epoch_now();
     setup(a, b, ct).await;
     repl_modify(a, ct, LISTED, older_definition()).await;
@@ -123,7 +122,29 @@ async fn test_repl_builtin_acp_repair_of_a_recycled_rule(a: &QueryServer, b: &Qu
         Value::new_iutf8n(Attribute::DisplayName.as_str()),
     );
     repl_modify(b, ct, LISTED, vec![create_attr]).await;
+    ct
+}
+
+/// The rule stays live, and keeps only what its classes allow.
+#[qs_pair_test]
+async fn test_repl_builtin_acp_repair_and_change(a: &QueryServer, b: &QueryServer) {
+    let ct = change_class_and_attribute(a, b).await;
     repl_settle(&[a, b], ct).await;
+    assert_repl_entry_equal(&[a, b], LISTED).await;
+    let rule = repl_entry(a, LISTED).await;
+    assert!(rule.mask_recycled().is_some());
+    assert!(!rule.attribute_pres(Attribute::AcpCreateAttr));
+    assert_repaired(&rule);
+}
+
+/// An older version recycles the rule instead. The next start makes it valid but leaves it there,
+/// and an administrator can then revive it.
+#[qs_pair_test]
+async fn test_repl_builtin_acp_repair_of_a_recycled_rule(a: &QueryServer, b: &QueryServer) {
+    let ct = change_class_and_attribute(a, b).await;
+    OLDER_VERSION.set(true);
+    repl_settle(&[a, b], ct).await;
+    OLDER_VERSION.set(false);
     for server in [a, b] {
         assert!(repl_entry(server, LISTED).await.mask_recycled().is_none());
     }
@@ -136,13 +157,13 @@ async fn test_repl_builtin_acp_repair_of_a_recycled_rule(a: &QueryServer, b: &Qu
         ))
     };
 
-    // It can't be revived as it is.
+    // It can be revived as it is, without the attribute that its classes don't allow. This is not
+    // committed.
     let ct = ct + Duration::from_secs(1);
     let mut txn = a.write(ct).await.unwrap();
-    assert!(matches!(
-        revive(&mut txn),
-        Err(OperationError::SchemaViolation(_))
-    ));
+    assert_eq!(revive(&mut txn), Ok(()));
+    let revived = txn.internal_search_uuid(LISTED).unwrap();
+    assert!(!revived.attribute_pres(Attribute::AcpCreateAttr));
     drop(txn);
 
     // The repair does not revive it, but then an administrator can.

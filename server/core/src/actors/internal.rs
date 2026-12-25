@@ -30,6 +30,8 @@ pub struct ProtectingGroupsCheck {
     pub missing: usize,
     /// How many groups it restored.
     pub restored: usize,
+    /// How many built-in groups are in the recycle bin because of a conflict.
+    pub in_conflict: usize,
 }
 
 impl QueryServerReadV1 {
@@ -272,6 +274,12 @@ impl QueryServerWriteV1 {
         Ok(ProtectingGroupsCheck {
             missing: missing.len(),
             restored: restored.len(),
+            in_conflict: self
+                .idms
+                .proxy_read()
+                .await?
+                .qs_read
+                .kubidm_builtin_groups_in_conflict()?,
         })
     }
 

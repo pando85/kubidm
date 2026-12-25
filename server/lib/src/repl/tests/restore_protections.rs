@@ -4,6 +4,7 @@
 use super::{
     assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_pull, repl_settle,
 };
+use crate::entry::merge_repair::OLDER_VERSION;
 use crate::prelude::*;
 use crate::server::builtin_missing::tests::{delete, restore, Deleted};
 
@@ -139,7 +140,8 @@ async fn test_repl_restore_protection_loses_to_tombstone(a: &QueryServer, b: &Qu
 }
 
 /// One server makes the group a posix group, the other one gives it an account policy. The
-/// merge has the classes of one of them and the attributes of both, so it is not valid.
+/// merge has the classes of one of them and the attributes of both, so it is not valid. An older
+/// version moves it to the recycle bin.
 async fn check_invalid_merge(a: &QueryServer, b: &QueryServer, restore_on: &[&QueryServer]) {
     let ct = initialise(a, b).await;
     repl_modify(a, ct, GROUP, posix(70_000)).await;
@@ -149,15 +151,16 @@ async fn check_invalid_merge(a: &QueryServer, b: &QueryServer, restore_on: &[&Qu
         EntryClass::AccountPolicy.into(),
     ));
     repl_modify(b, ct + SECOND, GROUP, policy).await;
+    OLDER_VERSION.set(true);
     repl_settle(&[a, b], ct + SECOND * 2).await;
+    OLDER_VERSION.set(false);
     assert_recycled(&[a, b], GROUP).await;
 
-    // A plain revive is refused.
+    // A plain revive removes what the classes don't allow. This is not committed.
     let mut txn = a.write(ct + SECOND * 3).await.unwrap();
-    assert!(matches!(
-        txn.internal_revive_uuid(GROUP),
-        Err(OperationError::SchemaViolation(_))
-    ));
+    assert_eq!(txn.internal_revive_uuid(GROUP), Ok(()));
+    let revived = txn.internal_search_uuid(GROUP).unwrap();
+    assert!(!revived.attribute_pres(Attribute::GidNumber));
     drop(txn);
 
     let mut ct = ct + SECOND * 4;

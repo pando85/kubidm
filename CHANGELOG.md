@@ -26,6 +26,19 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: a dynamic group could keep an account on one server that no longer matched its rule. This happened if the
   account was in a name conflict, and was then revived and changed. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the
   same code
+- Replication: a live group could be deleted on all servers. If two servers changed the same group before they
+  replicated, and both changes needed a new class, the group went to the recycle bin. Examples are a first temporary
+  member, POSIX attributes or an account policy. A revive failed, and sometimes only one server had it in the recycle
+  bin, and deleted it everywhere after a week. Now both changes stay. If one server switched something off that the
+  other one changed, the group stays live with less access, and the log names what was removed. Once all servers have
+  this version, a deletion counts more than a change that another server made without knowing. Until now, a group could
+  be live again if it was in no other group, for example. This includes built-in groups, and the server then restores
+  those that protect others. A privileged group now stays in `idm_high_privilege` unless someone takes it out: it could
+  get lost if two servers changed the members at the same time, after a conflict and a revive, and during the upgrade,
+  as an older server can take groups out by itself. **After the upgrade, check that your own privileged groups are in
+  `idm_high_privilege`.** Affects v1.13.0-rc.1 to rc.4, and Kanidm has the same code. **Upgrade every server, and look
+  for `An entry is in the recycle bin of this server` in the log of the first start.** See
+  [Changes that don't fit together](https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together)
 - **A dynamic group that is in a built-in group, directly or through other groups, or whose rule depends on its own
   membership, now has no members until this is corrected. People who have access through it lose it at the upgrade**,
   also that of its other groups and their account policy. Kubidm refuses to create this, but earlier versions accepted
@@ -49,7 +62,7 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   longer when it stops. Until now this was only decided when the other group was created or its rule changed, so servers
   could differ. **Members of such a group can gain or lose access when it is changed after the upgrade.** Kanidm has the
   same code
-- **The migration from Kanidm corrects such memberships once. People can lose access that they should not have had, and
+- **The migration from Kanidm corrects wrong memberships once. People can lose access that they should not have had, and
   gain access that they should have had**, for example if they match the rule of a dynamic group but were missing from
   it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with
   the groups that they gained and lost. An upgrade from a release candidate does not correct them, but
@@ -189,7 +202,7 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   [State of a server for its operators](https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html#state-of-a-server-for-its-operators)
 - API: `domain_admins` can read how a server is doing, at `/v1/server_status/backup`, `/v1/server_status/audit` and
   `/v1/server_status/replication`: the last and next backup, lost audit events, and how far behind each replication
-  partner is. `/readyz` and `/metrics` did not change. See
+  partner is. See
   [State of a server for its operators](https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html#state-of-a-server-for-its-operators)
 - Web interface: **Admin > OAuth2** has a page for each client, and a search. The page shows who can use the client,
   with which scopes and claims, its addresses and its settings, as far as the rights of the person allow. People who may

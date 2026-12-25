@@ -649,6 +649,7 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
         &self,
         ctx_ranges: &BTreeMap<Uuid, ReplAnchoredCidRange>,
         txn_cid: &Cid,
+        curtime: Duration,
     ) -> Result<(), OperationError> {
         // Check that the incoming ranges, for our servers id, do not exceed
         // our servers max state. This can occur if we restore from a backup
@@ -669,12 +670,14 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
             }
         }
 
-        let warn_time = txn_cid.ts + REPL_SUPPLIER_ADVANCE_WINDOW;
+        // Kubidm: this counts from our clock. Our change id can be ahead of it, see
+        // `consumer_apply_changes_v1`, and would hide this for longer.
+        let warn_time = curtime + REPL_SUPPLIER_ADVANCE_WINDOW;
         for (s_uuid, incoming_cid_range) in ctx_ranges.iter() {
             if incoming_cid_range.ts_max > warn_time {
                 // TODO: This would be a great place for fault management to pick up this warning
                 warn!(
-                    "Incoming changes from {:?} are further than {} seconds in the future.",
+                    "Incoming changes from {:?} are further than {} seconds in the future. The clock of that server or of this one is wrong, and access that was removed can remain on one of them. Correct the clock, and compare them: https://pando85.github.io/kubidm/master/runbooks/replication.html#clocks-that-are-far-apart",
                     s_uuid,
                     REPL_SUPPLIER_ADVANCE_WINDOW.as_secs()
                 );

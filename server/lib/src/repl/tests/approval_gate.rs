@@ -1158,8 +1158,12 @@ async fn test_repl_gate_three_servers(a: &QueryServer, b: &QueryServer) {
         ct += SEC(10);
         let mut txn = a.write(ct).await.unwrap();
         for nested in [TEAM, STAFF] {
-            txn.internal_modify_uuid(UUID_IDM_PEOPLE_ADMINS, &remove(nested))
-                .expect("remove");
+            // If two servers change the list at the same time, the group stays privileged, and is
+            // then in `idm_high_privilege` itself.
+            for group in [UUID_IDM_PEOPLE_ADMINS, UUID_IDM_HIGH_PRIVILEGE] {
+                txn.internal_modify_uuid(group, &remove(nested))
+                    .expect("remove");
+            }
         }
         txn.commit().expect("commit");
         converge(&servers, ct).await;

@@ -286,6 +286,14 @@ pub const OAUTH2_OIDC_MAX_AGE_CLAMP: i64 = 86400;
 /// we warn about possible clock synchronisation issues.
 pub const REPL_SUPPLIER_ADVANCE_WINDOW: Duration = Duration::from_secs(600);
 
+/// Kubidm: how far a pull can move our change ids ahead of our clock, if the clock of another
+/// server is ahead. See `QueryServerWriteTransaction::advance_cid`.
+#[cfg(not(test))]
+pub const REPL_MAX_CID_ADVANCE: Duration = REPL_SUPPLIER_ADVANCE_WINDOW;
+/// In test, this is less than the short changelog age, so that a clock can be further ahead.
+#[cfg(test)]
+pub const REPL_MAX_CID_ADVANCE: Duration = Duration::from_secs(300);
+
 /// The number of days that the default replication MTLS cert lasts for when
 /// configured manually. Defaults to 4 years (including 1 day for the leap year).
 pub const REPL_MTLS_CERTIFICATE_EXPIRY: u64 = 1461 * 86400;
