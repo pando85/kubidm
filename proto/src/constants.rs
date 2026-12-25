@@ -396,15 +396,15 @@ pub const KSESSIONID: &str = "X-KUBIDM-AUTH-SESSION-ID";
 pub const KOPID: &str = "X-KUBIDM-OPID";
 /// HTTP Header containing the Kubidm server version
 pub const KVERSION: &str = "X-KUBIDM-VERSION";
-
-/// Legacy (upstream Kanidm) name of [`KSESSIONID`]. The server accepts it on
-/// requests and emits it on responses so that upstream Kanidm clients keep
-/// working (drop-in compatibility). Never remove.
 /// On the answer to a UNIX password check. The value is [`UNIX_AUTH_LOCKED`] if the server did not check
 /// the password, because there were too many wrong ones. The body is the same as for a wrong password,
 /// so that clients that don't know this header see a refusal.
 pub const UNIX_AUTH: &str = "X-KUBIDM-UNIX-AUTH";
 pub const UNIX_AUTH_LOCKED: &str = "locked";
+
+/// Legacy (upstream Kanidm) name of [`KSESSIONID`]. The server accepts it on
+/// requests and emits it on responses so that upstream Kanidm clients keep
+/// working (drop-in compatibility). Never remove.
 pub const KSESSIONID_LEGACY: &str = "X-KANIDM-AUTH-SESSION-ID";
 /// Legacy (upstream Kanidm) name of [`KOPID`]. Emitted alongside [`KOPID`].
 pub const KOPID_LEGACY: &str = "X-KANIDM-OPID";

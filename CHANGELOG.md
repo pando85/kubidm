@@ -146,8 +146,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   after the next successful sign-in with the server. A wrong password does not delete the cached one, but a right one is
   also forgotten if it is typed while a server with an older version has locked the account after too many wrong ones.
   That lock can last until midnight UTC. An upgraded server tells the host that it did not check the password, and the
-  host keeps what it has. **Upgrade the servers and the hosts** for this. Kanidm's own packages keep working. An account
-  that the server reports as expired or deleted can't sign in offline afterwards
+  host keeps what it has. This means that a password that was changed can still be used offline on a host where nobody
+  has tried it with the server outside of a lock. **Upgrade the servers and the hosts** for this. Kanidm's own packages
+  keep working. An account that the server reports as expired or deleted can't sign in offline afterwards
 - Unix clients: while the server can't be reached, wrong passwords are limited. After three wrong ones for an account,
   the same source has to wait 3 seconds before the next one, and 10 seconds after ten. Others can still sign in to that
   account
