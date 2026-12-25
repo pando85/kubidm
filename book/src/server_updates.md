@@ -16,9 +16,9 @@ Upgrade all nodes of a topology in one go.
 - **Minor upgrades** (such as 1.13 to 1.14): nodes on different versions don't exchange changes until all are upgraded.
   Logouts, disabled accounts and revoked keys don't reach the other nodes in that time, so make urgent ones on every
   node. If you changed the members of `idm_high_privilege` or of another built-in group in that time, check them once
-  all nodes are upgraded: an upgrade that adds a member to a group can undo such a change. A node that has failed to
-  apply changes for 20 replication intervals (5 minutes by default) answers `/readyz` with 503 until replication works
-  again.
+  all nodes are upgraded: an upgrade that adds a member to a group can undo such a change. The same goes for a built-in
+  access control profile that you changed. A node that has failed to apply changes for 20 replication intervals (5
+  minutes by default) answers `/readyz` with 503 until replication works again.
 
 Replication between pre-release or devel builds of different versions is unsupported, and so is replication with Kanidm
 servers.

@@ -42,7 +42,7 @@ const GRANT_CLASSES: [EntryClass; 9] = [
 /// The attributes of [GRANT_CLASSES]. The other attributes of a profile are never touched:
 /// an administrator may have disabled it, or restricted it to a recent authentication or a
 /// time, and that can only narrow it.
-const GRANT_ATTRS: [Attribute; 16] = [
+pub(super) const GRANT_ATTRS: [Attribute; 16] = [
     Attribute::AcpSearchAttr,
     Attribute::AcpCreateAttr,
     Attribute::AcpCreateClass,

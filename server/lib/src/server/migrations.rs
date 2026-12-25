@@ -7,7 +7,7 @@ use kubidm_proto::internal::{
     // DomainUpgradeCheckStatus as ProtoDomainUpgradeCheckStatus,
 };
 
-use super::builtin_acp_repair::KUBIDM_CHANGED_BUILTIN_ACPS;
+use super::builtin_acp_repair::{GRANT_ATTRS, KUBIDM_CHANGED_BUILTIN_ACPS};
 use super::ServerPhase;
 
 impl QueryServer {
@@ -990,6 +990,9 @@ impl QueryServerWriteTransaction<'_> {
     /// the members of a built-in group. Keep this on an upstream sync, see "Migrations and
     /// Change Identifiers" in replication_design_and_notes.md.
     ///
+    /// An access control profile that it really changes is written as a whole: see
+    /// [Self::kubidm_keep_acp_consistent].
+    ///
     /// The entries still pass all plugins, and are written and reloaded as before.
     fn kubidm_migrate_modify(
         &mut self,
@@ -1012,8 +1015,33 @@ impl QueryServerWriteTransaction<'_> {
             .zip(partial.norm_cand.iter_mut())
         {
             post.keep_change_ids_of_unchanged(pre);
+            self.kubidm_keep_acp_consistent(post);
         }
         self.modify_apply(partial)
+    }
+
+    /// Kubidm: if this transaction changed what an access control profile grants, record a
+    /// change of its classes and of everything that they allow. Replication merges attribute
+    /// by attribute. If another replica changed the classes in the meantime, the result could
+    /// have an attribute that they don't allow. It would go to the recycle bin on all
+    /// replicas as a conflict, and could not be revived.
+    ///
+    /// The classes of a profile in the recycle bin include `recycled`. Another replica may
+    /// have revived it already, which a newer write of the classes here would undo.
+    fn kubidm_keep_acp_consistent(&self, entry: &mut EntrySealedCommitted) {
+        if entry.mask_recycled_ts().is_none()
+            || !entry.attribute_equality(Attribute::Class, &EntryClass::AccessControlProfile.into())
+        {
+            return;
+        }
+        let mut attrs = GRANT_ATTRS.to_vec();
+        attrs.push(Attribute::Class);
+        let is_changed = attrs
+            .iter()
+            .any(|attr| entry.get_changestate().get_attr_cid(attr) == Some(&*self.cid));
+        if is_changed {
+            entry.renew_change_ids(&attrs, &self.cid, &self.schema);
+        }
     }
 
     /// This is the same as [QueryServerWriteTransaction::internal_migrate_or_create]
@@ -1947,6 +1975,26 @@ impl QueryServerReadTransaction<'_> {
         })
     }
     */
+}
+
+/// Write the built-in access control profiles as an earlier version shipped them, as if the
+/// server had not been upgraded yet.
+#[cfg(test)]
+pub(crate) fn write_builtin_acps_of_1_12(
+    txn: &mut QueryServerWriteTransaction<'_>,
+) -> Result<(), OperationError> {
+    txn.kubidm_migrate_builtin_acp_batch(
+        "access control profiles of 1.12",
+        migration_data::dl_1_12::phase_7_builtin_access_control_profiles(),
+    )?;
+    // The migration only adds to what a profile can search, so take away what 1.13 added.
+    for profile in migration_data::dl_1_12::phase_7_builtin_access_control_profiles() {
+        let attr = Attribute::AcpSearchAttr;
+        if let (Some(uuid), Some(values)) = (profile.get_uuid(), profile.get_ava_set(&attr)) {
+            txn.internal_modify_uuid(uuid, &ModifyList::new_set(attr, values.clone()))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

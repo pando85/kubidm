@@ -469,6 +469,12 @@ safe.
   same as before its old change ID back. This includes what plugins wrote.
 - A modification of a migration that runs more than once has to use it. `internal_modify` is right only if its filter
   finds nothing the second time.
+- An access control profile is the exception, see `kubidm_keep_acp_consistent`. If a migration really changes what a
+  profile grants, its classes and all attributes that they allow get the new change ID, also those that the profile does
+  not have. Otherwise the merge could combine the classes of one server with the attributes of another. Example: an
+  administrator takes the right to modify away on A, and the migration on B changes `acp_modify_removedattr`. The merged
+  profile has that attribute, but not the class that allows it. It is recycled as a conflict on both servers, and can't
+  be revived. `repair_modlist` in `builtin_acp_repair.rs` writes a profile as a whole for the same reason.
 - Other modifications still record a change if the value was there already. An administrator who adds a member again
   wants it to be there, also if it is removed elsewhere at the same time.
 
@@ -482,6 +488,9 @@ still replaces one that was changed elsewhere in the meantime:
 - An upgrade that ships a new member of a built-in group. The upgrade from Kanidm 1.12 changes `idm_high_privilege`, and
   no other group that existed before. An extension level that adds a privileged group does the same.
 - An administrator removed a member that Kubidm ships. Each migration adds it again, so at every start of a pre-release.
+- A migration that really changes an access control profile undoes what an administrator changed in its classes or
+  grants on another server in the meantime. The profile is then the one of the migrated server. The upgrade from 1.12
+  changes five profiles.
 - `kubidmd domain remigrate` runs the migrations of two levels. A value that differs between the two changes there and
   back, and counts as changed. In 1.13 these are values of four access control profiles.
 

@@ -201,7 +201,9 @@ If you run more than one server, check this once **all** of them run a later ver
    done
    ```
 
-   Then look at the other built-in groups that you ever changed. Your own groups were not affected.
+   Then do the same for every other group that `idm_high_privilege` lists, such as `idm_service_desk`,
+   `idm_account_policy_admins`, `idm_recycle_bin_admins`, `idm_schema_admins` and `idm_people_on_boarding`, and for the
+   other built-in groups that you ever changed. Your own groups were not affected.
 2. Think of people who left or changed roles around a restart or an upgrade. The change itself succeeded, and no message
    says that it was undone. If you keep the logs or the audit log, look for changes to these groups shortly before a
    server started.
@@ -209,6 +211,12 @@ If you run more than one server, check this once **all** of them run a later ver
    what the account did since.
 4. Check what else you changed on built-in entries at such a time: a group that you deleted or revived, its entry
    manager, and the password badlist. A group that you made a POSIX group can be in the recycle bin, as a conflict.
+5. If you ever changed a built-in access control profile, check that the change is still there. A right that you took
+   away can be back. A member of `idm_access_control_admins` can list the profiles:
+
+   ```bash
+   kubidm raw search 'class eq "access_control_profile"' --name <name>
+   ```
 
 ## Verify recovery
 

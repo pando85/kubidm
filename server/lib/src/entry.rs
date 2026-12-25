@@ -1517,6 +1517,9 @@ impl Entry<EntrySealed, EntryCommitted> {
     /// stored entry that a migration wrote its definition over. Only for migrations: they
     /// assert what is there already, which is not a change. As a change it would win over one
     /// that another replica made in the meantime, and that this one has not received yet.
+    ///
+    /// Values are compared as in replication, see `equal` of the value set. That of application
+    /// passwords ignores the password, so a migration must not write those with this.
     pub(crate) fn keep_change_ids_of_unchanged(&mut self, pre: &Self) {
         let attrs = &self.attrs;
         self.valid.ecstate.retain(|attr, cid| {
@@ -1534,7 +1537,25 @@ impl Entry<EntrySealed, EntryCommitted> {
                 None => value.is_some(),
             }
         });
-        // As in `seal`.
+        self.update_last_modified_cid();
+    }
+
+    /// Kubidm: record a change of all these attributes, also of those that the entry does not
+    /// have, so that they replicate together.
+    pub(crate) fn renew_change_ids(
+        &mut self,
+        attrs: &[Attribute],
+        cid: &Cid,
+        schema: &dyn SchemaTransaction,
+    ) {
+        for attr in attrs.iter().filter(|attr| schema.is_replicated(attr)) {
+            self.valid.ecstate.change_ava(cid, attr);
+        }
+        self.update_last_modified_cid();
+    }
+
+    /// As in `seal`.
+    fn update_last_modified_cid(&mut self) {
         let last_mod_cid = *self.valid.ecstate.get_max_cid();
         self.attrs
             .insert(Attribute::LastModifiedCid, vs_cid![last_mod_cid]);

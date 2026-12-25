@@ -11,6 +11,7 @@ use crate::prelude::*;
 use crate::repl::cid::Cid;
 use crate::repl::entry::State;
 use crate::server::builtin_missing::tests::{remigrate, start_up};
+use crate::server::migrations::write_builtin_acps_of_1_12;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -358,4 +359,165 @@ async fn test_repl_migration_that_adds_a_member_replaces_the_list(
         assert!(!has_member(server, GROUP, setup.account).await);
     }
     assert_repl_entry_equal(&[a, b], GROUP).await;
+}
+
+/// How an administrator changes a built-in access control profile.
+#[derive(Debug, Clone, Copy)]
+enum AcpChange {
+    /// Take away the right to modify, which it ships with.
+    RemoveModify,
+    /// Let it create entries, which it doesn't by default.
+    AddCreate,
+}
+
+impl AcpChange {
+    fn modlist(self) -> Vec<Modify> {
+        match self {
+            AcpChange::RemoveModify => [
+                Attribute::AcpModifyPresentAttr,
+                Attribute::AcpModifyRemovedAttr,
+                Attribute::AcpModifyClass,
+                Attribute::AcpModifyPresentClass,
+                Attribute::AcpModifyRemoveClass,
+            ]
+            .into_iter()
+            .map(Modify::Purged)
+            .chain([Modify::Removed(
+                Attribute::Class,
+                EntryClass::AccessControlModify.into(),
+            )])
+            .collect(),
+            AcpChange::AddCreate => vec![
+                Modify::Present(Attribute::Class, EntryClass::AccessControlCreate.to_value()),
+                Modify::Present(
+                    Attribute::AcpCreateAttr,
+                    Value::new_iutf8n(Attribute::Name.as_str()),
+                ),
+                Modify::Present(Attribute::AcpCreateClass, EntryClass::Person.to_value()),
+            ],
+        }
+    }
+
+    /// The profile has the change, and not only a part of it.
+    fn is_in(self, profile: &EntrySealedCommitted) -> bool {
+        let (class, attrs) = match self {
+            AcpChange::RemoveModify => (
+                EntryClass::AccessControlModify,
+                [
+                    Attribute::AcpModifyPresentAttr,
+                    Attribute::AcpModifyRemovedAttr,
+                ],
+            ),
+            AcpChange::AddCreate => (
+                EntryClass::AccessControlCreate,
+                [Attribute::AcpCreateAttr, Attribute::AcpCreateClass],
+            ),
+        };
+        let has_class = profile.attribute_equality(Attribute::Class, &class.into());
+        for attr in attrs {
+            assert_eq!(profile.attribute_pres(attr), has_class, "{self:?}");
+        }
+        has_class == matches!(self, AcpChange::AddCreate)
+    }
+}
+
+/// A profile whose definition differs between 1.12 and 1.13, with the right to modify.
+const CHANGED_ACP: Uuid = UUID_IDM_ACP_PEOPLE_MANAGE_V1;
+/// One that only grants search in both.
+const CHANGED_SEARCH_ACP: Uuid = UUID_IDM_ACP_PEOPLE_READ_V1;
+
+/// The profile is live and the same on both servers, with all of the change or none of it.
+async fn assert_acp_consistent(
+    a: &QueryServer,
+    b: &QueryServer,
+    acp: Uuid,
+    change: AcpChange,
+    survives: bool,
+) {
+    for server in [a, b] {
+        let profile = repl_entry(server, acp).await;
+        assert!(profile.mask_recycled_ts().is_some(), "{change:?}");
+        assert_eq!(change.is_in(&profile), survives, "{change:?}");
+    }
+    assert_repl_entry_equal(&[a, b], acp).await;
+}
+
+/// `domain remigrate` on B changes the profile there and back, while A has changed its classes.
+/// The profile must not end up as a conflict. The change is lost, see
+/// `kubidm_keep_acp_consistent`.
+async fn check_acp_remigrate(a: &QueryServer, b: &QueryServer, acp: Uuid, change: AcpChange) {
+    let ct = duration_from_epoch_now();
+    repl_session_setup(&[a, b], ct).await;
+    let ct = ct + SECOND;
+    repl_modify(a, ct, acp, change.modlist()).await;
+    Migration::Remigrate.run(b, ct).await;
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+    assert_acp_consistent(a, b, acp, change, false).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_acp_class_removed_vs_remigrate(a: &QueryServer, b: &QueryServer) {
+    check_acp_remigrate(a, b, CHANGED_ACP, AcpChange::RemoveModify).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_acp_class_added_vs_remigrate(a: &QueryServer, b: &QueryServer) {
+    check_acp_remigrate(a, b, CHANGED_ACP, AcpChange::AddCreate).await;
+}
+
+/// Both servers have the profiles of 1.12. A is upgraded, the administrator changes a profile
+/// on it, and B is upgraded. This version does not replicate at the level of 1.12, so only
+/// the profiles are those of 1.12. The migration is the one of the upgrade.
+async fn check_acp_upgrade(a: &QueryServer, b: &QueryServer, acp: Uuid, change: AcpChange) {
+    async fn upgrade(server: &QueryServer, ct: Duration) {
+        let mut txn = server.write(ct).await.unwrap();
+        txn.domain_remigrate(DOMAIN_LEVEL_1_12).expect("migrate");
+        txn.commit().expect("commit");
+    }
+
+    let ct = duration_from_epoch_now();
+    repl_session_setup(&[a, b], ct).await;
+    let ct = ct + SECOND;
+    let shipped = repl_entry(a, acp).await;
+    let mut txn = a.write(ct).await.unwrap();
+    write_builtin_acps_of_1_12(&mut txn).expect("write");
+    txn.commit().expect("commit");
+    repl_settle(&[a, b], ct + SECOND).await;
+    // Otherwise this tests nothing.
+    assert_ne!(repl_entry(b, acp).await, shipped);
+
+    let ct = ct + SECOND * 2;
+    upgrade(a, ct).await;
+    repl_modify(a, ct + SECOND, acp, change.modlist()).await;
+    upgrade(b, ct + SECOND * 2).await;
+    repl_settle(&[a, b], ct + SECOND * 3).await;
+    assert_acp_consistent(a, b, acp, change, false).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_acp_class_removed_vs_upgrade(a: &QueryServer, b: &QueryServer) {
+    check_acp_upgrade(a, b, CHANGED_ACP, AcpChange::RemoveModify).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_acp_class_added_vs_upgrade(a: &QueryServer, b: &QueryServer) {
+    check_acp_upgrade(a, b, CHANGED_ACP, AcpChange::AddCreate).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_acp_class_added_to_search_vs_upgrade(a: &QueryServer, b: &QueryServer) {
+    check_acp_upgrade(a, b, CHANGED_SEARCH_ACP, AcpChange::AddCreate).await;
+}
+
+/// A start of a pre-release does not change a profile, so the change survives.
+#[qs_pair_test]
+async fn test_repl_acp_class_removed_vs_pre_release_start(a: &QueryServer, b: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    repl_session_setup(&[a, b], ct).await;
+    let ct = ct + SECOND;
+    let change = AcpChange::RemoveModify;
+    repl_modify(a, ct, CHANGED_ACP, change.modlist()).await;
+    Migration::PreReleaseStart.run(b, ct).await;
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+    assert_acp_consistent(a, b, CHANGED_ACP, change, true).await;
 }

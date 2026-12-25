@@ -96,6 +96,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- Replication: a built-in access control profile that an administrator changed on one server no longer ends up in the
+  recycle bin on all servers, if another server runs `kubidmd domain remigrate` or the upgrade from 1.12 before it has
+  received the change. That affected v1.13.0-rc.4 only, and it could not be revived. Now the profile stays, but the
+  change is undone: make it again once all servers are upgraded
 - An upgrade to a new domain level and `kubidmd domain remigrate` no longer stop the server if a built-in entry was
   deleted. Before, a tombstone of one made the server panic, and a group in the recycle bin that other built-in entries
   refer to made the migration fail. Now the entry is skipped, and the log names it and says how to get it back. If
