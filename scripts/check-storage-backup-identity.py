@@ -5,14 +5,16 @@ Both inputs are uncompressed `database backup` JSON files. The converted backup 
 - keep every live upstream entry with the same UUID and name;
 - keep every group member and membership of those entries (more may be added);
 - leave every other attribute of the entries that upstream did not ship as it was. No client
-  may use the converted server before the backup: a sign-in alone changes its account;
+  may use the converted server before the backup: a sign-in alone changes its account. The
+  one intended change is that the upgrade to domain level 1.13 replaces the legacy crypto
+  flag of an OAuth2 client with the algorithm that it stands for;
 - contain the upstream account signup entry;
 - be at the compiled domain target and patch level;
 - contain every fork-owned, non-retired registry entry (schema is in memory only),
   none of which may already exist upstream;
 - record the compiled Kubidm extension level;
-- with --build, carry the development taint if a pre-release converted it, and not if a
-  stable release did.
+- with --build stable, not carry the development taint. A pre-release acts on the taint at
+  every start, but does not store it, so nothing is checked for one.
 
 With --restarted, a backup taken after a further restart must hold the same entries
 and values; only modification metadata may change. Values are never printed.
@@ -28,6 +30,8 @@ from pathlib import Path
 VOLATILE_ATTRS = {"last_modified_cid"}
 MEMBER_ATTRS = ("member", "directmemberof", "memberof")
 BUILTIN_PREFIX = "00000000-0000-0000-0000-"
+# The COSE number of the algorithm.
+RS256 = -257
 DEAD_CLASSES = {"tombstone", "recycled"}
 
 
@@ -51,7 +55,7 @@ def int_constant(source, name, seen=()):
 def entries(backup):
     result = {}
     for entry in backup["entries"]:
-        attrs = entry["ent"]["V3"]["attrs"]
+        attrs = unordered(entry["ent"]["V3"]["attrs"])
         result[attrs["uuid"]["US"]] = attrs
     return result
 
@@ -62,6 +66,26 @@ def classes(attrs):
 
 def live(attrs):
     return attrs is not None and not classes(attrs) & DEAD_CLASSES
+
+
+def unordered(value):
+    """Sort the backup codes, which are a set that the server writes in any order."""
+    if isinstance(value, dict):
+        return {
+            key: sorted(item) if key == "code_set" else unordered(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [unordered(item) for item in value]
+    return value
+
+
+def upgraded(attrs):
+    """The attributes as the upgrade to domain level 1.13 leaves them."""
+    attrs = dict(attrs)
+    if attrs.pop("oauth2_jwt_legacy_crypto_enable", None) == {"BO": [True]}:
+        attrs["oauth2_id_token_algorithm"] = {"AA": RS256}
+    return attrs
 
 
 def references(attrs, name):
@@ -84,10 +108,11 @@ def check(upstream, fork, registry, uuids, constants, restarted=None, build=None
                 for lost in sorted(references(attrs, attr) - references(conv[uuid], attr)):
                     errors.append(f"upstream entry {uuid} lost {lost} from {attr}")
             if not uuid.startswith(BUILTIN_PREFIX):
+                want, got = upgraded(attrs), conv[uuid]
                 changed = sorted(
                     attr
-                    for attr in (attrs.keys() | conv[uuid].keys()) - VOLATILE_ATTRS - set(MEMBER_ATTRS)
-                    if attrs.get(attr) != conv[uuid].get(attr)
+                    for attr in (want.keys() | got.keys()) - VOLATILE_ATTRS - set(MEMBER_ATTRS)
+                    if want.get(attr) != got.get(attr)
                 )
                 if changed:
                     errors.append(f"entry {uuid} changed in the conversion: {', '.join(changed)}")
@@ -105,10 +130,8 @@ def check(upstream, fork, registry, uuids, constants, restarted=None, build=None
         if domain.get(attr, {}).get(tag) != expected:
             errors.append(f"domain {attr} is {domain.get(attr)}, expected {expected}")
 
-    if build is not None:
-        tainted = domain.get("domain_development_taint", {}).get("BO", [False]) == [True]
-        if tainted != (build == "pre-release"):
-            errors.append(f"development taint is {tainted} after conversion by a {build} build")
+    if build == "stable" and domain.get("domain_development_taint", {}).get("BO") == [True]:
+        errors.append("a stable build left the development taint")
 
     for name, uuid in sorted(registry.items()):
         # Schema is in memory only; a retired entry ({"uuid", "retired"}) is no

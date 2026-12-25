@@ -131,7 +131,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                 expiry: None,
                 // Need the other inner bits?
                 // for the gracewindow.
-                issued_at,
+                issued_at: self.api_token_issued_at(ct),
                 // Who actually created this?
                 issued_by: gte.ident.get_event_origin_id(),
                 // What is the access scope of this session? This is

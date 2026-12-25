@@ -80,7 +80,7 @@ pub(crate) fn build_configured_client(opt: &SshAuthorizedOpt) -> Result<KubidmCl
 
 // For now we lift a few things from the main.rs to use.
 //
-// usage: AuthorizedKeysCommand /usr/sbin/kubidm_ssh_authorizedkeys %u -H URL -D anonymous -C /etc/kubidm/ca.pem
+// usage: AuthorizedKeysCommand /usr/sbin/kubidm_ssh_authorizedkeys_direct %U -H URL -D anonymous -C /etc/kubidm/ca.pem
 //
 fn main() -> Result<(), ()> {
     // SAFETY: first thing in main, before the runtime exists the process is single threaded.

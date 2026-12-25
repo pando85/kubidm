@@ -9,7 +9,7 @@ use crate::{
         account::Account,
         server::{
             IdmServerProxyReadTransaction, IdmServerProxyWriteTransaction, IdmServerTransaction,
-            Token,
+            ParentSession, Token,
         },
         signin_policy::{acr_values_supported, SignInClaims, TokenRequest},
     },
@@ -215,6 +215,10 @@ struct OAuth2SessionContext {
     pub(crate) account_uuid: Uuid,
     // Kubidm: the grant, for the audit event.
     pub(crate) grant_type: &'static str,
+    /// Kubidm: the API token that a service account exchanged. It is the parent of the OAuth2 session
+    /// on the account, but the issued tokens don't name it: that is how a refresh knows that this was
+    /// not a sign-in, which sign-in policies would apply to.
+    pub(crate) exchanged_api_token: Option<Uuid>,
 }
 
 // == internal state formats that we encrypt and send.
@@ -1712,6 +1716,14 @@ impl IdmServerProxyWriteTransaction<'_> {
             ct,
         )?;
 
+        // Kubidm: the session can have ended since the code was issued. The tokens would be refused
+        // later, but a client may only read the ID token.
+        let account = self
+            .qs_write
+            .internal_search_uuid(code_xchg.account_uuid)
+            .map_err(Oauth2Error::ServerError)?;
+        self.check_parent_of_new_tokens(&account, code_xchg.session_id, code_xchg.auth_time, ct)?;
+
         // ==== We are now GOOD TO GO! ====
         // Grant the access token response.
         let parent_session_id = Some(code_xchg.session_id);
@@ -1723,6 +1735,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             nonce: code_xchg.nonce,
             account_uuid: code_xchg.account_uuid,
             grant_type: audit::GRANT_AUTHORIZATION_CODE,
+            exchanged_api_token: None,
         };
 
         self.generate_access_token_response(
@@ -1733,6 +1746,40 @@ impl IdmServerProxyWriteTransaction<'_> {
             session_id,
             session_ctx,
         )
+    }
+
+    /// Kubidm: refuse new tokens if the session that the person or service account signed in with has
+    /// ended.
+    ///
+    /// A session that is not known here may not have replicated yet, so it is accepted, but only in
+    /// the grace window of the sign-in itself. The iat of a token can't be used for that: each refresh
+    /// has a new one, so the window would never end. An API token has no auth_time. It leaves no trace
+    /// when it is deleted, so one that is not known here is refused. If it only has not replicated yet,
+    /// the client has to try again.
+    fn check_parent_of_new_tokens(
+        &mut self,
+        account: &EntrySealedCommitted,
+        parent_session_id: Uuid,
+        auth_time: Option<OffsetDateTime>,
+        ct: Duration,
+    ) -> Result<(), Oauth2Error> {
+        let accepted = match self
+            .oauth2_parent_session(account, parent_session_id, ct)
+            .map_err(Oauth2Error::ServerError)?
+        {
+            ParentSession::Valid => true,
+            ParentSession::Ended => false,
+            ParentSession::Unknown => auth_time.is_some_and(|auth_time| {
+                OffsetDateTime::UNIX_EPOCH + ct < auth_time + AUTH_TOKEN_GRACE_WINDOW
+            }),
+        };
+
+        if accepted {
+            Ok(())
+        } else {
+            security_info!(%parent_session_id, "The parent session has ended, no tokens are issued");
+            Err(Oauth2Error::InvalidGrant)
+        }
     }
 
     #[instrument(level = "debug", skip_all)]
@@ -1840,6 +1887,19 @@ impl IdmServerProxyWriteTransaction<'_> {
                     return Err(Oauth2Error::InvalidGrant);
                 }
 
+                // Kubidm: without a parent in the token, a service account exchanged its API token.
+                let exchanged_api_token = match parent_session_id {
+                    Some(_) => None,
+                    None => oauth2_session.parent,
+                };
+                let Some(parent) = parent_session_id.or(exchanged_api_token) else {
+                    // From a version that did not record the API token. It may be deleted, so the
+                    // service account has to exchange it again.
+                    security_info!(?session_id, "The OAuth2 session has no parent session");
+                    return Err(Oauth2Error::InvalidGrant);
+                };
+                self.check_parent_of_new_tokens(&entry, parent, auth_time, ct)?;
+
                 // Check the scopes are equal or subset, OR none.
                 let update_scopes = if let Some(req_scopes) = req_scopes {
                     if req_scopes.is_subset(&scopes) {
@@ -1884,6 +1944,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                     nonce,
                     account_uuid,
                     grant_type: audit::GRANT_REFRESH_TOKEN,
+                    exchanged_api_token,
                 };
 
                 self.generate_access_token_response(
@@ -2006,6 +2067,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             account_uuid: apit.account_id,
             nonce: None,
             grant_type: audit::GRANT_TOKEN_EXCHANGE,
+            exchanged_api_token: Some(apit.token_id),
         };
 
         self.generate_access_token_response(
@@ -2364,7 +2426,7 @@ impl IdmServerProxyWriteTransaction<'_> {
         let session = Value::OAuth2Session(
             session_id,
             OAuth2Session {
-                parent: parent_session_id,
+                parent: parent_session_id.or(session_ctx.exchanged_api_token),
                 state: SessionState::ExpiresAt(odt_refresh_expiry),
                 issued_at: odt_ct,
                 rs_uuid: o2rs.uuid,
@@ -3142,6 +3204,15 @@ impl IdmServerProxyReadTransaction<'_> {
                 })
             })?;
 
+        // Kubidm: a session ends with the session that it was started from, as at the userinfo
+        // endpoint and for a refresh. A client has no such session.
+        let parent_session_id = match &token {
+            Oauth2TokenType::Access {
+                parent_session_id, ..
+            } => *parent_session_id,
+            _ => None,
+        };
+
         match token {
             Oauth2TokenType::Access {
                 scopes,
@@ -3172,7 +3243,7 @@ impl IdmServerProxyReadTransaction<'_> {
 
                 // We can't do the same validity check for the client as we do with an account
                 let valid = self
-                    .check_oauth2_account_uuid_valid(uuid, session_id, None, iat, ct)
+                    .check_oauth2_account_uuid_valid(uuid, session_id, parent_session_id, iat, ct)
                     .map_err(|_| admin_error!("Account is not valid"));
 
                 let Ok(Some(entry)) = valid else {

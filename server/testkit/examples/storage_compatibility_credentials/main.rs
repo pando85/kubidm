@@ -1,5 +1,7 @@
 //! Cross-distribution credential continuity probe. Run only on an isolated CI fixture.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+// The probe signs in with the real time, as a client does.
+#![allow(clippy::disallowed_methods)]
 
 use std::io::{self, BufRead, Write};
 
@@ -20,6 +22,10 @@ use kubidmd_lib::idm::oauth2::PkceS256Secret;
 use url::Url;
 use webauthn_authenticator_rs::{softpasskey::SoftPasskey, WebauthnAuthenticator};
 
+mod directory;
+
+use directory::{Directory, Passwords};
+
 const USER: &str = "compat-passkey";
 const CLIENT: &str = "compat-oauth";
 const REDIRECT: &str = "https://localhost:10443/callback";
@@ -35,9 +41,19 @@ fn client(ca: &str) -> KubidmClient {
         .expect("build client")
 }
 
-async fn passkey_login(client: &KubidmClient, authenticator: &mut SoftPasskey) {
+/// An OAuth2 client as the application sees it.
+struct OAuthClient {
+    id: String,
+    /// None for a public client.
+    secret: Option<String>,
+    redirect: String,
+    scope: String,
+    pkce: bool,
+}
+
+async fn passkey_login(client: &KubidmClient, id: &str, authenticator: &mut SoftPasskey) {
     let challenge = client
-        .auth_passkey_begin(USER)
+        .auth_passkey_begin(id)
         .await
         .expect("begin passkey login");
     let response = authenticator
@@ -50,42 +66,104 @@ async fn passkey_login(client: &KubidmClient, authenticator: &mut SoftPasskey) {
     client.auth_valid().await.expect("passkey session valid");
 }
 
-async fn issue(
+/// Ask for the right to write in a session, as the web UI does.
+async fn passkey_reauth(client: &KubidmClient, authenticator: &mut SoftPasskey) {
+    // The server stores a new session shortly after it answers the sign-in.
+    let mut attempts = 0;
+    let challenge = loop {
+        match client.reauth_passkey_begin().await {
+            Ok(challenge) => break challenge,
+            Err(error) if attempts == 20 => panic!("begin passkey reauthentication: {error:?}"),
+            Err(_) => attempts += 1,
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    let response = authenticator
+        .do_authentication(client.get_origin().clone(), challenge)
+        .expect("sign passkey challenge");
+    client
+        .reauth_passkey_complete(Box::new(response))
+        .await
+        .expect("reauthenticate with passkey");
+}
+
+async fn register_passkey(
+    admin: &KubidmClient,
+    user: &KubidmClient,
+    id: &str,
+    authenticator: &mut SoftPasskey,
+) {
+    let intent = admin
+        .idm_person_account_credential_update_intent(id, Some(0))
+        .await
+        .expect("credential update intent");
+    let (session, _) = user
+        .idm_account_credential_update_exchange(intent.token)
+        .await
+        .expect("exchange intent");
+    let status = user
+        .idm_account_credential_update_passkey_init(&session)
+        .await
+        .expect("passkey init");
+    let CURegState::Passkey(challenge) = status.mfaregstate else {
+        panic!("expected registration challenge");
+    };
+    let response = authenticator
+        .do_registration(user.get_origin().clone(), challenge)
+        .expect("register passkey");
+    user.idm_account_credential_update_passkey_finish(&session, "compat".to_string(), response)
+        .await
+        .expect("finish registration");
+    user.idm_account_credential_update_commit(&session)
+        .await
+        .expect("commit credential");
+}
+
+/// Sign in to an OAuth2 client. Returns whether the server asked for consent, and the
+/// tokens, or the status if the server refuses the person.
+async fn code_flow(
     http: &reqwest::Client,
     client: &KubidmClient,
     user_token: &str,
-    secret: &str,
-) -> AccessTokenResponse {
-    let pkce = PkceS256Secret::default();
-    let challenge = general_purpose::URL_SAFE_NO_PAD.encode(pkce.to_challenge());
-    let response = http
+    oauth: &OAuthClient,
+) -> Result<(bool, AccessTokenResponse), StatusCode> {
+    let pkce = oauth.pkce.then(PkceS256Secret::default);
+    let mut query = vec![
+        ("response_type", "code".to_string()),
+        ("client_id", oauth.id.clone()),
+        ("redirect_uri", oauth.redirect.clone()),
+        ("scope", oauth.scope.clone()),
+    ];
+    if let Some(pkce) = &pkce {
+        let challenge = general_purpose::URL_SAFE_NO_PAD.encode(pkce.to_challenge());
+        query.push(("code_challenge", challenge));
+        query.push(("code_challenge_method", "S256".to_string()));
+    }
+    let mut response = http
         .get(client.make_url(OAUTH2_AUTHORISE))
         .bearer_auth(user_token)
-        .query(&[
-            ("response_type", "code"),
-            ("client_id", CLIENT),
-            ("code_challenge", challenge.as_str()),
-            ("code_challenge_method", "S256"),
-            ("redirect_uri", REDIRECT),
-            ("scope", "openid"),
-        ])
+        .query(&query)
         .send()
         .await
         .expect("authorize");
-    assert_eq!(response.status(), StatusCode::OK);
-    let AuthorisationResponse::ConsentRequested { consent_token, .. } =
-        response.json().await.expect("decode consent")
-    else {
-        panic!("expected first-time consent");
-    };
-    let response = http
-        .get(client.make_url(OAUTH2_AUTHORISE_PERMIT))
-        .bearer_auth(user_token)
-        .query(&[("token", consent_token)])
-        .send()
-        .await
-        .expect("permit consent");
-    assert_eq!(response.status(), StatusCode::FOUND);
+    let asked = response.status() == StatusCode::OK;
+    if asked {
+        let AuthorisationResponse::ConsentRequested { consent_token, .. } =
+            response.json().await.expect("decode consent")
+        else {
+            panic!("expected a consent request");
+        };
+        response = http
+            .get(client.make_url(OAUTH2_AUTHORISE_PERMIT))
+            .bearer_auth(user_token)
+            .query(&[("token", consent_token)])
+            .send()
+            .await
+            .expect("permit consent");
+    }
+    if response.status() != StatusCode::FOUND {
+        return Err(response.status());
+    }
     let redirect = Url::parse(
         response
             .headers()
@@ -101,14 +179,19 @@ async fn issue(
         .expect("authorization code")
         .1
         .into_owned();
-    let request: AccessTokenRequest = GrantTypeReq::AuthorizationCode {
+    let mut request: AccessTokenRequest = GrantTypeReq::AuthorizationCode {
         code,
-        redirect_uri: Url::parse(REDIRECT).expect("redirect"),
-        code_verifier: Some(pkce.to_verifier()),
+        redirect_uri: Url::parse(&oauth.redirect).expect("redirect"),
+        code_verifier: pkce.map(|pkce| pkce.to_verifier()),
     }
     .into();
-    http.post(client.make_url(OAUTH2_TOKEN_ENDPOINT))
-        .basic_auth(CLIENT, Some(secret))
+    let mut exchange = http.post(client.make_url(OAUTH2_TOKEN_ENDPOINT));
+    if let Some(secret) = &oauth.secret {
+        exchange = exchange.basic_auth(&oauth.id, Some(secret));
+    } else {
+        request.client_post_auth.client_id = Some(oauth.id.clone());
+    }
+    let tokens = exchange
         .form(&request)
         .send()
         .await
@@ -117,7 +200,8 @@ async fn issue(
         .expect("token response")
         .json()
         .await
-        .expect("decode tokens")
+        .expect("decode tokens");
+    Ok((asked, tokens))
 }
 
 async fn introspect(http: &reqwest::Client, client: &KubidmClient, secret: &str, access: &str) {
@@ -200,35 +284,10 @@ async fn main() {
         .await
         .expect("get secret")
         .expect("configured secret");
-    let intent = admin
-        .idm_person_account_credential_update_intent(USER, Some(0))
-        .await
-        .expect("credential update intent");
     let source = client(&ca);
-    let (session, _) = source
-        .idm_account_credential_update_exchange(intent.token)
-        .await
-        .expect("exchange intent");
-    let status = source
-        .idm_account_credential_update_passkey_init(&session)
-        .await
-        .expect("passkey init");
-    let CURegState::Passkey(challenge) = status.mfaregstate else {
-        panic!("expected registration challenge");
-    };
     let mut authenticator = SoftPasskey::new(true);
-    let response = authenticator
-        .do_registration(source.get_origin().clone(), challenge)
-        .expect("register passkey");
-    source
-        .idm_account_credential_update_passkey_finish(&session, "compat".to_string(), response)
-        .await
-        .expect("finish registration");
-    source
-        .idm_account_credential_update_commit(&session)
-        .await
-        .expect("commit credential");
-    passkey_login(&source, &mut authenticator).await;
+    register_passkey(&admin, &source, USER, &mut authenticator).await;
+    passkey_login(&source, USER, &mut authenticator).await;
     let original_uat = source.get_token().await.expect("source session token");
     let http = reqwest::Client::builder()
         .add_root_certificate(
@@ -239,9 +298,24 @@ async fn main() {
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .expect("HTTP client");
-    let original = issue(&http, &source, &original_uat, &secret).await;
+    let oauth = OAuthClient {
+        id: CLIENT.to_string(),
+        secret: Some(secret.clone()),
+        redirect: REDIRECT.to_string(),
+        scope: "openid".to_string(),
+        pkce: true,
+    };
+    let (asked, original) = code_flow(&http, &source, &original_uat, &oauth)
+        .await
+        .expect("sign in to the client");
+    assert!(asked, "expected first-time consent");
     introspect(&http, &source, &secret, &original.access_token).await;
     assert!(original.refresh_token.is_some());
+    let passwords = Passwords {
+        idm_admin: admin_password,
+        admin: std::env::var("COMPAT_ADMIN_PASSWORD").expect("test password of admin"),
+    };
+    let mut directory = Directory::create(&ca, &http, passwords).await;
     let mut current: Option<AccessTokenResponse> = None;
     ready();
 
@@ -256,7 +330,7 @@ async fn main() {
             .auth_valid()
             .await
             .expect("upstream login session survives migration");
-        passkey_login(&target, &mut authenticator).await;
+        passkey_login(&target, USER, &mut authenticator).await;
         let prior = match command.as_str() {
             "copied" | "restored" | "untainted" => &original,
             "restarted" | "roundtrip" | "rejected" => current.as_ref().expect("prior tokens"),
@@ -272,6 +346,12 @@ async fn main() {
         .await;
         introspect(&http, &target, &secret, &next.access_token).await;
         current = Some(next);
+        match command.as_str() {
+            // A rejected restore must leave the database alone. The checks above see that.
+            "rejected" => {}
+            "roundtrip" => directory.check(false).await,
+            _ => directory.check(true).await,
+        }
         ready();
     }
 }
