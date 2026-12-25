@@ -213,7 +213,7 @@ impl QueryServerWriteV1 {
         ct: Duration,
     ) -> Result<ProtectingGroupsCheck, OperationError> {
         let mut missing = self.missing_protections().await?;
-        let mut restored = 0;
+        let mut restored = Vec::with_capacity(0);
         let due = if restore == ProtectionRestore::Allowed {
             watch.restores_due(&missing, ct)
         } else {
@@ -244,7 +244,7 @@ impl QueryServerWriteV1 {
                 match result {
                     Ok(true) => {
                         watch.record_restored(uuid, ct);
-                        restored += 1;
+                        restored.push(uuid);
                     }
                     // Replication was faster.
                     Ok(false) => {}
@@ -255,12 +255,23 @@ impl QueryServerWriteV1 {
                     ),
                 }
             }
-            missing = self.missing_protections().await?;
+            // What was restored counts, also if this read fails.
+            match self.missing_protections().await {
+                Ok(still_missing) => missing = still_missing,
+                Err(err) if restored.is_empty() => return Err(err),
+                Err(err) => {
+                    warn!(
+                        ?err,
+                        "Unable to check the restored groups, will check again"
+                    );
+                    missing.retain(|group| !restored.contains(&group.uuid));
+                }
+            }
         }
         watch.report(&missing, restore, ct);
         Ok(ProtectingGroupsCheck {
             missing: missing.len(),
-            restored,
+            restored: restored.len(),
         })
     }
 

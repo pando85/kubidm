@@ -401,8 +401,9 @@ async fn check_protecting_groups(
     watch: &mut ProtectionWatch,
     gate: &ProtectionGate,
 ) {
+    let ct = duration_from_epoch_now();
     let outcome = server
-        .handle_protecting_groups_check(watch, gate.current(), duration_from_epoch_now())
+        .handle_protecting_groups_check(watch, gate.current(), ct)
         .await
         .inspect_err(|err| {
             error!(
@@ -410,7 +411,7 @@ async fn check_protecting_groups(
                 "Unable to check the built-in groups that protect others, will retry"
             );
         });
-    metrics.record_protecting_groups(&outcome);
+    metrics.record_protecting_groups(&outcome, ct);
 }
 
 /// Start the task that runs `run` at every time of `schedule`, until the schedule has no

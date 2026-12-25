@@ -548,8 +548,8 @@ impl ReplicationStateTracker {
 
     /// Whether this node knows what happened on the other servers, so that a write based on
     /// its own content does not overwrite a newer one of theirs: it has the recent changes of
-    /// every supplier peer. A peer that didn't deliver any for `wait` seconds is left out, but
-    /// at least one must have. True without supplier peers, and false until startup completes.
+    /// every supplier peer. A peer that didn't deliver any for `wait` seconds, or until it is
+    /// stale if that is longer, is left out, but at least one must have. True without supplier peers, and false until startup completes.
     pub fn has_recent_changes(&self, wait: u64, now: u64) -> bool {
         let Ok(lock) = self.inner.replication.read() else {
             return false;
@@ -557,12 +557,13 @@ impl ReplicationStateTracker {
         let Some(tracking) = lock.as_ref() else {
             return self.get_server_phase() == "running";
         };
+        let stale_after = tracking.timings.stale_after;
         let mut any_recent = tracking.peers.is_empty();
         for peer in tracking.peers.values() {
             let age = now.saturating_sub(peer.last_caught_up.unwrap_or(tracking.started_at));
-            if peer.last_caught_up.is_some() && age < tracking.timings.stale_after {
+            if peer.last_caught_up.is_some() && age < stale_after {
                 any_recent = true;
-            } else if age < wait {
+            } else if age < wait.max(stale_after) {
                 return false;
             }
         }
@@ -1064,6 +1065,11 @@ mod tests {
         assert!(!tracker.has_recent_changes(WAIT, T0 + 90));
         tracker.notify_replication_caught_up(PEER_1, T0 + 2 + WAIT);
         assert!(tracker.has_recent_changes(WAIT, T0 + 2 + WAIT));
+        // At least until it is stale, also if it never delivered any.
+        let tracker = replicated(&[PEER_1, PEER_2], true);
+        tracker.notify_replication_caught_up(PEER_1, T0 + STALE - 1);
+        assert!(!tracker.has_recent_changes(1, T0 + STALE - 1));
+        assert!(tracker.has_recent_changes(1, T0 + STALE));
         // Then the other one is gone too.
         assert!(!tracker.has_recent_changes(WAIT, T0 + 2 + WAIT + STALE));
         assert!(!tracker.has_recent_changes(WAIT, T0 + 100 * WAIT));

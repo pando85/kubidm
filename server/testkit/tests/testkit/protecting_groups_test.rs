@@ -16,7 +16,7 @@ use super::replication_health_test::{
 };
 
 const MISSING: &str = "kubidm_protecting_groups_missing";
-const RESTORED: &str = "kubidm_protecting_groups_restored_total";
+const LAST_RESTORE: &str = "kubidm_protecting_groups_last_restore_timestamp_seconds";
 /// A group that `idm_high_privilege` does not have by default.
 const MEMBER: &str = "idm_people_self_name_write";
 
@@ -116,13 +116,15 @@ fn test_protecting_group_is_restored_at_start() {
 
         let mut env = setup_async_test(config()).await;
         assert_eq!(metric(&env, MISSING).await.as_deref(), Some("0"));
+        assert_eq!(metric(&env, LAST_RESTORE).await.as_deref(), Some("0"));
         delete_group(&env, false).await;
         env.core_handle.shutdown().await;
 
         let mut env = setup_async_test(config()).await;
         assert!(is_live(&env).await);
         assert_eq!(metric(&env, MISSING).await.as_deref(), Some("0"));
-        assert_eq!(metric(&env, RESTORED).await.as_deref(), Some("1"));
+        let last_restore = metric(&env, LAST_RESTORE).await;
+        assert!(last_restore.is_some_and(|time| time != "0"));
 
         // A tombstone is not restored, and the server starts without the group.
         delete_group(&env, true).await;

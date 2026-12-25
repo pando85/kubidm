@@ -58,7 +58,7 @@ not restored: those only take access away.
 **After a restore, check what changed while the group was missing.** People could do more than they should: a lower
 administrator could have joined a privileged group, and the restored group then protects them too. The log has a warning
 with the word `SECURITY`, and the [metric](../../runbooks/health_and_metrics.md#node-state-metrics)
-`kubidm_protecting_groups_restored_total` counts the restores.
+`kubidm_protecting_groups_last_restore_timestamp_seconds` has the time.
 
 - **A server that replicates from others gets their changes first.** A restore writes the member list of the group, so
   it replaces a newer one of another server, and a group that was added there would lose its protection without a
@@ -102,7 +102,8 @@ missing group.
 - **No node answers**: the server never restores the group by itself, as it can't know what happened on the others. If
   two servers replicate with each other and one of them is off, the other one waits for it. If the other nodes no longer
   exist, remove them from the configuration and restart the server. If they do exist and none of them has the group,
-  [revive it by hand](#get-the-entry-back).
+  [revive it by hand](#get-the-entry-back). **You have 7 days** from the day the group was deleted: then it becomes a
+  tombstone, and nothing can revive it.
 - **A server that only supplies** (`allow-pull`) gets no changes from anyone, so it doesn't wait. It may replace the
   member list of the servers that pull from it, as with any change on both. Change the members on the server that
   supplies.
