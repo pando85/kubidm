@@ -14,7 +14,7 @@ use super::interface::{
 use crate::db::KeyStoreTxn;
 use async_trait::async_trait;
 use hashbrown::HashMap;
-use kubidm_client::{ClientError, KubidmClient, StatusCode};
+use kubidm_client::{ClientError, KubidmClient, StatusCode, UnixCredCheck};
 use kubidm_lib_crypto::{CryptoPolicy, DbPasswordV1, Password};
 use kubidm_proto::{
     internal::OperationError,
@@ -602,13 +602,13 @@ impl IdProvider for KubidmProvider {
 
                 let auth_result = inner
                     .client
-                    .idm_account_unix_cred_verify(account_id, &cred)
+                    .idm_account_unix_cred_check(account_id, &cred)
                     .await;
 
                 trace!(?auth_result);
 
                 match auth_result {
-                    Ok(Some(n_tok)) => {
+                    Ok(UnixCredCheck::Success(n_tok)) => {
                         let mut new_token = UserToken::from(n_tok);
 
                         // Update any keys that may have been in the db in the current
@@ -627,9 +627,16 @@ impl IdProvider for KubidmProvider {
 
                         Ok(AuthResult::SuccessUpdate { new_token })
                     }
-                    Ok(None) => {
-                        // This can be a wrong password, no password, an expired account, or a
-                        // short lock after wrong passwords. The server does not say which.
+                    Ok(UnixCredCheck::Locked) => {
+                        // Anybody can cause this with wrong passwords, and it can last until the
+                        // end of the day. The password may be right, so keep what is cached.
+                        warn!(%account_id, "The server did not check the password, because there were too many wrong ones for this account");
+                        Ok(AuthResult::Denied)
+                    }
+                    Ok(UnixCredCheck::Refused) => {
+                        // This can be a wrong password, no password or an expired account. The
+                        // server does not say which. An older server also says this when it did not
+                        // check the password, because there were too many wrong ones.
                         match current_token {
                             Some(token) => {
                                 inner

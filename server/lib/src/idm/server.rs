@@ -97,6 +97,25 @@ pub struct IdmServer {
     oauth2_client_providers: HashMap<Uuid, OAuth2ClientProvider>,
 }
 
+/// What the check of a UNIX password says.
+#[derive(Debug)]
+pub enum UnixAuthResult<T> {
+    Success(T),
+    /// The password is wrong, or the account can't use one now.
+    Refused,
+    /// The password was not checked, because there were too many wrong ones for this account.
+    Locked,
+}
+
+impl<T> UnixAuthResult<T> {
+    pub fn success(self) -> Option<T> {
+        match self {
+            UnixAuthResult::Success(value) => Some(value),
+            UnixAuthResult::Refused | UnixAuthResult::Locked => None,
+        }
+    }
+}
+
 /// Contains methods that require writes, but in the context of writing to the idm in memory structures (maybe the query server too). This is things like authentication.
 pub struct IdmServerAuthTransaction<'a> {
     pub(crate) session_ticket: &'a Semaphore,
@@ -1713,7 +1732,7 @@ impl IdmServerAuthTransaction<'_> {
         id: Uuid,
         cleartext: &str,
         ct: Duration,
-    ) -> Result<Option<Account>, OperationError> {
+    ) -> Result<UnixAuthResult<Account>, OperationError> {
         let entry = match self.qs_read.internal_search_uuid(id) {
             Ok(entry) => entry,
             Err(e) => {
@@ -1727,7 +1746,7 @@ impl IdmServerAuthTransaction<'_> {
 
         if !account.is_within_valid_time(ct) {
             security_info!("Account is expired or not yet valid.");
-            return Ok(None);
+            return Ok(UnixAuthResult::Refused);
         }
 
         let softlock_expire_odt = account.softlock_expire();
@@ -1752,7 +1771,7 @@ impl IdmServerAuthTransaction<'_> {
                 } else {
                     security_info!("Account does not have a POSIX password configured.");
                 }
-                return Ok(None);
+                return Ok(UnixAuthResult::Refused);
             }
             Some(cred) => (cred, cred.uuid, cred.softlock_policy()),
         };
@@ -1783,7 +1802,7 @@ impl IdmServerAuthTransaction<'_> {
 
         if !slock.is_valid() {
             security_info!("Account is softlocked.");
-            return Ok(None);
+            return Ok(UnixAuthResult::Locked);
         }
 
         // Check the provided password against the stored hash
@@ -1796,7 +1815,7 @@ impl IdmServerAuthTransaction<'_> {
             // Update it.
             slock.record_failure(ct);
 
-            return Ok(None);
+            return Ok(UnixAuthResult::Refused);
         }
 
         security_info!("Successfully authenticated with unix (or primary) password");
@@ -1812,7 +1831,7 @@ impl IdmServerAuthTransaction<'_> {
                 })?;
         }
 
-        Ok(Some(account))
+        Ok(UnixAuthResult::Success(account))
     }
 
     pub async fn auth_unix(
@@ -1820,10 +1839,29 @@ impl IdmServerAuthTransaction<'_> {
         uae: &UnixUserAuthEvent,
         ct: Duration,
     ) -> Result<Option<UnixUserToken>, OperationError> {
-        Ok(self
+        self.auth_unix_or_locked(uae, ct)
+            .await
+            .map(UnixAuthResult::success)
+    }
+
+    /// Like `auth_unix`, but tells a password that was refused from one that was not checked.
+    pub async fn auth_unix_or_locked(
+        &mut self,
+        uae: &UnixUserAuthEvent,
+        ct: Duration,
+    ) -> Result<UnixAuthResult<UnixUserToken>, OperationError> {
+        let result = self
             .auth_with_unix_pass(uae.target, &uae.cleartext, ct)
-            .await?
-            .and_then(|acc| acc.to_unixusertoken(ct).ok()))
+            .await?;
+
+        Ok(match result {
+            UnixAuthResult::Success(account) => match account.to_unixusertoken(ct) {
+                Ok(token) => UnixAuthResult::Success(token),
+                Err(_) => UnixAuthResult::Refused,
+            },
+            UnixAuthResult::Refused => UnixAuthResult::Refused,
+            UnixAuthResult::Locked => UnixAuthResult::Locked,
+        })
     }
 
     pub async fn auth_ldap(
@@ -1867,7 +1905,8 @@ impl IdmServerAuthTransaction<'_> {
 
             let auth = self
                 .auth_with_unix_pass(lae.target, &lae.cleartext, ct)
-                .await?;
+                .await?
+                .success();
 
             match auth {
                 Some(account) => {
@@ -2710,7 +2749,7 @@ mod tests {
                 RegenerateRadiusSecretEvent, UnixGroupTokenEvent, UnixPasswordChangeEvent,
                 UnixUserAuthEvent, UnixUserTokenEvent,
             },
-            server::{IdmServer, IdmServerTransaction, Token},
+            server::{IdmServer, IdmServerTransaction, Token, UnixAuthResult},
         },
         modify::{Modify, ModifyList},
         prelude::*,
@@ -4106,9 +4145,27 @@ mod tests {
             _ => panic!("Oh no"),
         };
 
+        // The password was not checked, whether it is right or wrong.
+        for uuae in [&uuae_good, &uuae_bad] {
+            assert!(matches!(
+                idms_auth
+                    .auth_unix_or_locked(uuae, Duration::from_secs(TEST_CURRENT_TIME))
+                    .await,
+                Ok(UnixAuthResult::Locked)
+            ));
+        }
+
+        // A wrong password that is checked is refused.
+        assert!(matches!(
+            idms_auth
+                .auth_unix_or_locked(&uuae_bad, Duration::from_secs(TEST_CURRENT_TIME + 2))
+                .await,
+            Ok(UnixAuthResult::Refused)
+        ));
+
         // And then later, works because of SL lifting.
         let a1 = idms_auth
-            .auth_unix(&uuae_good, Duration::from_secs(TEST_CURRENT_TIME + 2))
+            .auth_unix(&uuae_good, Duration::from_secs(TEST_CURRENT_TIME + 4))
             .await;
         match a1 {
             Ok(Some(_tok)) => {}

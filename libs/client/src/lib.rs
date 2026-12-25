@@ -35,7 +35,7 @@ use kubidm_proto::{
         uri::V1_AUTH_VALID, ATTR_DOMAIN_DISPLAY_NAME, ATTR_DOMAIN_LDAP_BASEDN, ATTR_DOMAIN_SSID,
         ATTR_ENTRY_MANAGED_BY, ATTR_KEY_ACTION_REVOKE, ATTR_LDAP_ALLOW_UNIX_PW_BIND,
         ATTR_LDAP_MAX_QUERYABLE_ATTRS, ATTR_NAME, CLIENT_TOKEN_CACHE, KOPID, KOPID_LEGACY,
-        KSESSIONID, KSESSIONID_LEGACY, KVERSION, KVERSION_LEGACY,
+        KSESSIONID, KSESSIONID_LEGACY, KVERSION, KVERSION_LEGACY, UNIX_AUTH, UNIX_AUTH_LOCKED,
     },
     internal::*,
     v1::*,
@@ -77,6 +77,17 @@ mod system;
 pub use federation::Oauth2Federation;
 
 const EXPECT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// What the server says about a UNIX password.
+#[derive(Debug)]
+pub enum UnixCredCheck {
+    Success(UnixUserToken),
+    /// The password is wrong, or the account can't use one now.
+    Refused,
+    /// The server did not check the password, because there were too many wrong ones for this
+    /// account. It may be right.
+    Locked,
+}
 
 #[derive(Debug)]
 pub enum ClientError {
@@ -870,6 +881,20 @@ impl KubidmClient {
         dest: &str,
         request: R,
     ) -> Result<T, ClientError> {
+        let (opid, response) = self.send_post_request(dest, request).await?;
+
+        response
+            .json()
+            .await
+            .map_err(|e| ClientError::JsonDecode(e, opid))
+    }
+
+    /// Returns the operation id and the response, if it is a success.
+    async fn send_post_request<R: Serialize>(
+        &self,
+        dest: &str,
+        request: R,
+    ) -> Result<(String, Response), ClientError> {
         let response = self.client.post(self.make_url(dest)).json(&request);
 
         let response = {
@@ -890,11 +915,8 @@ impl KubidmClient {
 
         let opid = self.get_kopid_from_response(&response);
 
-        self.ok_or_clienterror(&opid, response)
-            .await?
-            .json()
-            .await
-            .map_err(|e| ClientError::JsonDecode(e, opid))
+        let response = self.ok_or_clienterror(&opid, response).await?;
+        Ok((opid, response))
     }
 
     async fn perform_put_request<R: Serialize, T: DeserializeOwned>(
@@ -1994,11 +2016,43 @@ impl KubidmClient {
         id: &str,
         cred: &str,
     ) -> Result<Option<UnixUserToken>, ClientError> {
+        self.idm_account_unix_cred_check(id, cred)
+            .await
+            .map(|result| match result {
+                UnixCredCheck::Success(token) => Some(token),
+                UnixCredCheck::Refused | UnixCredCheck::Locked => None,
+            })
+    }
+
+    /// Like [`Self::idm_account_unix_cred_verify`], but tells a password that was refused from one
+    /// that the server did not check. An older server always says that it was refused.
+    pub async fn idm_account_unix_cred_check(
+        &self,
+        id: &str,
+        cred: &str,
+    ) -> Result<UnixCredCheck, ClientError> {
         let req = SingleStringRequest {
             value: cred.to_string(),
         };
-        self.perform_post_request(&format!("/v1/account/{id}/_unix/_auth"), req)
+        let (opid, response) = self
+            .send_post_request(&format!("/v1/account/{id}/_unix/_auth"), req)
+            .await?;
+
+        let locked = response
+            .headers()
+            .get(UNIX_AUTH)
+            .is_some_and(|value| value.as_bytes() == UNIX_AUTH_LOCKED.as_bytes());
+
+        let token: Option<UnixUserToken> = response
+            .json()
             .await
+            .map_err(|e| ClientError::JsonDecode(e, opid))?;
+
+        Ok(match token {
+            Some(token) => UnixCredCheck::Success(token),
+            None if locked => UnixCredCheck::Locked,
+            None => UnixCredCheck::Refused,
+        })
     }
 
     // == generic ssh key handlers

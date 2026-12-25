@@ -2563,3 +2563,45 @@ async fn test_offline_guesses_are_limited() {
     tokio::time::sleep(Duration::from_millis(3100)).await;
     assert!(try_from("192.0.2.1", TESTACCOUNT1_PASSWORD_A).await);
 }
+
+/// Wrong passwords of somebody else lock the account on the server for a while. That says nothing
+/// about the password of the owner.
+#[tokio::test]
+async fn test_locked_account_keeps_the_cached_password() {
+    let (cachelayer, adminclient, network) = setup_cached_password().await;
+
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_INC).await,
+        Some(false)
+    );
+    // The server does not check any password now, and its answer is final.
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(false)
+    );
+
+    set_network(&network, Network::Closed).await;
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(true)
+    );
+
+    // A password that the server has checked and refused is still forgotten.
+    set_network(&network, Network::Up).await;
+    is_online(&cachelayer).await;
+    adminclient
+        .idm_person_account_unix_cred_put("testaccount1", TESTACCOUNT1_PASSWORD_B)
+        .await
+        .unwrap();
+    assert_eq!(
+        sign_in_with(&cachelayer, TESTACCOUNT1_PASSWORD_A).await,
+        Some(false)
+    );
+    set_network(&network, Network::Closed).await;
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
+    let result = cachelayer
+        .pam_account_authenticate("testaccount1", current_time, TESTACCOUNT1_PASSWORD_A)
+        .await;
+    assert!(!matches!(result, Ok(Some(true))));
+}
