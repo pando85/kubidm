@@ -26,8 +26,11 @@ if [ ! -f "${keyring}" ]; then
 fi
 
 # Each archive has all the releases that the repository keeps, so the last one published counts.
+# Only tags of releases: a rule lets nobody but administrators create those. Under another tag,
+# anyone with write access could attest an archive with other keys and package sources in it.
 tag="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --jq "
-    [.[] | select(.draft | not) | select(any(.assets[]; .name == \"${asset}\"))]
+    [.[] | select(.draft | not) | select(.tag_name | test(\"^v[0-9]+[.][0-9]+[.][0-9]+(-(alpha|beta|rc)[.][0-9]+)?$\"))
+    | select(any(.assets[]; .name == \"${asset}\"))]
     | max_by(.published_at) | .tag_name // empty")"
 if [ -z "${tag}" ]; then
     without_packages "None of the last 100 releases has an apt repository"
