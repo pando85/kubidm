@@ -934,6 +934,13 @@ then _reaped_ by each node individually once the replication delay window has pa
 This delay window is there to allow every node the chance to have the tombstone replicated to it, so that all nodes will
 delete the tombstone at a similar time.
 
+Kubidm: the difference says nothing about what it leaves out. The supplier leaves out a range if both servers have the
+same changes, and also if it has fewer than the consumer. So the supplier also sends `known`: the newest change of each
+server that it has, within the delay window. The consumer uses it to tell whether the supplier had a change, for example
+for the reports of members without an [approval](../../access_control/approvals.md#more-than-one-server). It must never
+go into the RUV of the consumer, which describes what the consumer has received. The field is optional: older servers
+don't send it and ignore it.
+
 Once the delay window passes, the RUV is _trimmed_. This moves the RUV minimum.
 
 We now need to consider the reason for this trimming process. Lets use these RUV's

@@ -105,8 +105,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use time::OffsetDateTime;
 
+pub(crate) mod hold;
 mod independence;
 pub(crate) mod jit;
+pub(crate) mod replicated;
 mod view;
 
 pub use view::{ApprovalRequestSummary, ApprovalRequestView, OwnApprovalRequests};
@@ -1647,10 +1649,23 @@ impl QueryServerWriteTransaction<'_> {
             f_eq(Attribute::Class, EntryClass::ApprovalPolicy.into()),
             f_eq(Attribute::ApprovalPolicyName, PartialValue::new_iname(name))
         ]));
-        let modlist = ModifyList::new_list(vec![
-            Modify::Purged(Attribute::ApprovalPolicyEnabled),
-            Modify::Present(Attribute::ApprovalPolicyEnabled, Value::Bool(enable)),
-        ]);
+        let mut modlist =
+            ModifyList::new_purge_and_set(Attribute::ApprovalPolicyEnabled, Value::Bool(enable));
+        // Kubidm: the state is written even if the policy has it already, so that it wins over an
+        // older change on another server that this one has not heard of. The class is written, with
+        // the value that it has, only when the policy is turned on. The time of that change tells
+        // which requests the policy has gated all along, see `replicated`.
+        if enable
+            && self
+                .internal_search(filter.clone())?
+                .iter()
+                .any(|policy| !approval_policy_entry_enabled(policy))
+        {
+            modlist.push_mod(Modify::Present(
+                Attribute::Class,
+                EntryClass::ApprovalPolicy.to_value(),
+            ));
+        }
         self.internal_modify(&filter, &modlist)?;
         info!(ident = %ident, policy = %name, enable, "approval policy enabled state changed");
         let action = match enable {
@@ -2588,12 +2603,29 @@ impl QueryServerWriteTransaction<'_> {
         // privilege without an approval.
         let member_entry = self.internal_search_uuid(member)?;
         let current_contents = approval_member_contents(self, &member_entry)?;
-        if current_contents.unwrap_or_default() != approved_contents.unwrap_or_default() {
+        if current_contents.unwrap_or_default() != approved_contents.clone().unwrap_or_default() {
             security_access!(
                 ident = %ident,
                 %request_uuid,
                 %member,
                 "denied - the member's nested members changed since the request was created"
+            );
+            return Err(not_usable);
+        }
+
+        // A just-in-time membership counts in a high privilege group, unlike other temporary ones,
+        // so it would take the member along. The request doesn't record it.
+        let now = self.get_curtime_odt();
+        let in_time = jit::jit_members_by_group(self, now)?;
+        let recorded = approved_contents.unwrap_or_default();
+        if in_time.iter().any(|(jit_group, members)| {
+            (*jit_group == member || recorded.contains(jit_group)) && !members.is_subset(&recorded)
+        }) {
+            security_access!(
+                ident = %ident,
+                %request_uuid,
+                %member,
+                "denied - someone has just-in-time access to the group to add, or to a group in it"
             );
             return Err(not_usable);
         }
@@ -2763,7 +2795,8 @@ impl QueryServerWriteTransaction<'_> {
         let entry = entry.ok_or(OperationError::NoMatchingEntries)?;
 
         // Only pending (or invalid) requests can be cancelled, decided ones are final, except
-        // for an approval that can not be used. A malformed request can still be cancelled
+        // for an approval that can not be used, and one to add a member to a high privilege
+        // group: if that member is a group, the request holds groups until it is used (see `hold`). A malformed request can still be cancelled
         // based on its stored state.
         let now = self.get_curtime_odt();
         let (state, lapsed) = match approval_request_resolve(self, &entry, now) {
@@ -2773,7 +2806,11 @@ impl QueryServerWriteTransaction<'_> {
                 (approval_request_state(&entry)?, false)
             }
         };
+        let holds = state == ApprovalRequestState::Approved
+            && approval_request_operation_type(&entry)
+                .is_ok_and(|op| op == ApprovalOperationType::GroupMembershipHighPrivilege);
         if !(lapsed
+            || holds
             || matches!(
                 state,
                 ApprovalRequestState::Pending | ApprovalRequestState::Invalid
@@ -3030,6 +3067,18 @@ fn approval_policy_entry_enabled(policy: &EntrySealedCommitted) -> bool {
         .unwrap_or(true)
 }
 
+/// Whether `policy` covers `operation_type`.
+fn approval_policy_covers(
+    policy: &EntrySealedCommitted,
+    operation_type: &ApprovalOperationType,
+) -> bool {
+    policy
+        .get_ava_iter_iutf8(Attribute::ApprovalOperationType)
+        .is_some_and(|mut types| {
+            types.any(|t| t.parse::<ApprovalOperationType>().ok().as_ref() == Some(operation_type))
+        })
+}
+
 /// Every policy that covers `operation_type`, enabled or not.
 fn approval_policies_covering<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
@@ -3041,15 +3090,7 @@ fn approval_policies_covering<'a, T: QueryServerTransactionPrivate<'a>>(
     )))?;
     Ok(entries
         .into_iter()
-        .filter(|entry| {
-            entry
-                .get_ava_iter_iutf8(Attribute::ApprovalOperationType)
-                .is_some_and(|mut types| {
-                    types.any(|t| {
-                        t.parse::<ApprovalOperationType>().ok().as_ref() == Some(operation_type)
-                    })
-                })
-        })
+        .filter(|entry| approval_policy_covers(entry, operation_type))
         .collect())
 }
 
@@ -3084,7 +3125,8 @@ fn approval_group_membership_member(
 
 /// Kubidm: the operation details key, set by the server, that records what a group member
 /// of a `group_membership_high_privilege` request contained when the request was created:
-/// the uuids of its nested members (direct and indirect), sorted and comma separated. The
+/// the uuids of its nested members (direct and indirect, but not temporary), sorted and comma
+/// separated. The
 /// request can only be executed while the group still contains exactly these, see
 /// [approval_group_membership_stored].
 const APPROVAL_DETAIL_MEMBER_CONTENTS: &str = "member_contents";
@@ -3147,7 +3189,9 @@ fn approval_group_membership_stored(
 }
 
 /// Kubidm: the nested members (direct and indirect) of `member` when it is a group, `None`
-/// otherwise.
+/// otherwise. Temporary members, and those of a group that is only there temporarily, are left
+/// out: once the group is high privilege they are no members. If they were recorded, someone could
+/// make them permanent members after the approval, although nothing said that they weren't.
 fn approval_member_contents<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     member: &EntrySealedCommitted,
@@ -3155,11 +3199,33 @@ fn approval_member_contents<'a, T: QueryServerTransactionPrivate<'a>>(
     if !member.attribute_equality(Attribute::Class, &EntryClass::Group.into()) {
         return Ok(None);
     }
-    let nested = qs.internal_search(filter!(f_eq(
-        Attribute::MemberOf,
-        PartialValue::Refer(member.get_uuid())
-    )))?;
-    Ok(Some(nested.iter().map(|entry| entry.get_uuid()).collect()))
+    let mut contents = BTreeSet::new();
+    let mut level = approval_permanent_members(member);
+    while !level.is_empty() {
+        let entries = qs.internal_search(filter!(f_or(
+            level
+                .iter()
+                .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(*uuid)))
+                .collect()
+        )))?;
+        level.clear();
+        for entry in &entries {
+            if contents.insert(entry.get_uuid()) {
+                level.extend(approval_permanent_members(entry));
+            }
+        }
+        level.retain(|uuid| !contents.contains(uuid));
+    }
+    Ok(Some(contents))
+}
+
+fn approval_permanent_members(group: &EntrySealedCommitted) -> BTreeSet<Uuid> {
+    [Attribute::Member, Attribute::DynMember]
+        .into_iter()
+        .filter_map(|attr| group.get_ava_refer(attr))
+        .flatten()
+        .copied()
+        .collect()
 }
 
 /// Kubidm: describe the member of a `group_membership_high_privilege` request for the
@@ -3457,6 +3523,7 @@ fn approval_request_from_entry(
 
 #[cfg(test)]
 mod tests {
+    mod hold;
     mod view;
 
     use super::StoredApprovalDecision;
@@ -7330,8 +7397,8 @@ mod tests {
         assert!(!is_member(&mut txn, fx.nested, fx.target));
     }
 
-    /// Kubidm: the requester can cancel an approved request whose approval no longer counts,
-    /// but not one that can still be used.
+    /// Kubidm: the requester can cancel an approved request to add a member, because it holds
+    /// the members of groups, whether or not its approval still counts.
     #[qs_test]
     async fn test_approval_party_cancel_lapsed_approval(server: &QueryServer) {
         let ct = duration_from_epoch_now();
@@ -7340,10 +7407,14 @@ mod tests {
         create_two_approver_policy(&mut txn, &fx);
         let request = approved_gate_request(&mut txn, &fx, GATE_POLICY, fx.nested, fx.target, ct);
         let requester = identity(&mut txn, fx.manager);
+        txn.approval_request_cancel(&requester, request)
+            .expect("failed to cancel");
+        // That is final.
         assert_eq!(
             txn.approval_request_cancel(&requester, request),
             Err(OperationError::AP0003ApprovalNotUsable)
         );
+        let request = approved_gate_request(&mut txn, &fx, GATE_POLICY, fx.nested, fx.target, ct);
 
         set_member(&mut txn, UUID_IDM_SERVICE_DESK, fx.approver, true);
         assert_eq!(

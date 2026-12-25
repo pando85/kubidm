@@ -243,8 +243,9 @@ Enabling it again does not bring them back: file new requests.
 Operations on a request or policy in the wrong state (creating a request under a disabled policy or one that does not
 cover the operation, deciding a request that is no longer pending or whose policy is disabled, filling a slot that has
 already decided, cancelling a request that is no longer pending) fail with HTTP 409 and `AP0003ApprovalNotUsable`. An
-approved request can only be cancelled if its approval no longer counts, for example because an approver has gained
-control of the account of a party, or if it is [from before an upgrade](#upgrading-from-1130-rc1).
+approved request can be cancelled if it adds a member to a high privilege group (it [holds groups](#held-groups) until
+then). Any other one only if its approval no longer counts, for example because an approver has gained control of the
+account of a party, or if it is [from before an upgrade](#upgrading-from-1130-rc1).
 
 ## Gated operations
 
@@ -269,11 +270,12 @@ Not gated:
 
 - removing members;
 - writes made internally by the server (migrations, referential integrity, `memberof`);
-- changes arriving by replication; the gate applies on the server where the change is made;
-- members that a dynamic group gains because entries come to match its filter. A dynamic group that is already nested in
-  a high privilege group (from before the gate was enabled) is therefore outside the gate: remove such nesting before
-  relying on it. Creating or enabling a policy that covers `group_membership_high_privilege` logs a warning on the
-  server for each dynamic group, or group owned by a sync agreement, that is nested in a high privilege group.
+- changes arriving by replication; the gate applies on the server where the change is made. See
+  [more than one server](#more-than-one-server);
+- members that a built-in dynamic group gains because entries come to match its filter. A dynamic group that you created
+  has [no members](../accounts/groups.md#dynamic-groups-without-members) while it is nested in a high privilege group.
+  Remove such nesting, and the nesting of groups owned by a sync agreement, before relying on the gate. Enabling the
+  policy logs a warning on the server for each such group that is nested in a high privilege group.
 
 Time-bounded grants are refused on high privilege groups whether or not the gate is enabled. Temporary membership of
 these groups goes through [`group_membership_just_in_time`](#group_membership_just_in_time).
@@ -318,8 +320,8 @@ The flow:
    When the member is a group, it can have at most 500 nested members (direct and indirect), or the request is refused
    with HTTP 400. The server records them on the request, in the operation details as `member_contents`, and shows them
    to the approvers. That is what is approved: the request can only be executed while the group still contains exactly
-   these entries. Adding anyone to the group (or to a group nested in it) after the request was created makes the
-   request unusable; file a new one.
+   these entries. Temporary members are not among them, because their membership doesn't count in a high privilege
+   group. Until the request ends, nobody new can be added to the group, see [Held groups](#held-groups).
 
 4. The approvers decide, as for any request (`kubidm system approval request approve <request uuid>`).
 
@@ -343,7 +345,9 @@ Execution rules:
   policy has since been disabled or deleted, or no longer covers the operation, can not be executed.
 - The request must not have expired, and the approval is recounted when it is executed (see [Decisions](#decisions)).
 - The target must still be a high privilege group, and the member must still exist and still meet the conditions above.
-  A group member must still have exactly the nested members recorded when the request was created.
+  A group member must still have exactly the nested members recorded when the request was created. While someone has
+  [just-in-time access](just_in_time_access.md) to it, or to a group in it, the request can't be executed, because that
+  access would count in the target too: wait until it ends, or end it.
 
 An execute that is refused because of the state of the request (not approved yet, already executed, expired, cancelled,
 its policy disabled, its target or member changed, or the nested members of a group member changed) fails with HTTP 409
@@ -354,6 +358,114 @@ state), the gate stays on, but requests filed under it can not be executed: disa
 
 Creating or enabling a policy that covers an operation type another enabled policy already covers logs a warning on the
 server, and `kubidm system approval policy create` and `enable` print it.
+
+#### Held groups
+
+While a request to add a group to a high privilege group is open, **nobody new can be added to that group, or to a group
+nested in it**. The approval is for the members that the group had when the request was filed. What you will notice:
+
+- Adding a member to such a group is refused with HTTP 409 and `AP0005GroupMembersHeld`, on the command line, in the web
+  interface and through SCIM. This also applies to whoever filed the request, and to reviving someone who was in the
+  group before that. The answer names the request.
+- Removing members still works. The request can then no longer be executed. Either put the same members back, which is
+  allowed because the approval is for them, or cancel the request and file a new one. The group stays held meanwhile.
+- The group can't be turned into a dynamic group either.
+- To go on, wait until the request is executed, rejected or past its time, or cancel it. Whoever filed it can do that,
+  and so can an approval admin, also when it is approved already:
+
+  ```bash
+  kubidm system approval request cancel <request uuid>
+  ```
+
+- If the group that the request is for, or whoever filed it, is deleted, the request holds nothing any more.
+- An approved request holds the group until it is executed or its time is up. Choose the `--timeout` of the policy with
+  that in mind.
+
+Filing a request only holds the groups to which the requester may add members themselves. If the request is about
+another group, or another one is nested in it, that group is held once the request is approved. So nobody can block a
+group that they don't manage without an approver.
+
+Migration files, and [temporary memberships](../accounts/time_bounded_membership.md) (which don't count in a high
+privilege group), are not held. A temporary member is not on the list of the request, so it doesn't matter when such a
+membership starts or ends, and they can't be made a permanent member while the group is held. If they should come along,
+make them a permanent member before you file the request. A SCIM sync is never stopped by this, because a request can't
+be about a group that a sync agreement owns, or that contains an entry of one.
+
+A server holds the group once the request has been replicated to it.
+
+#### More than one server
+
+Each server applies the gate to what it knows. Changes that servers make before they have heard of each other can
+together leave a member in a high privilege group that nobody approved. **The servers report this, and don't remove the
+member**, because they can't tell for certain whether it was meant to be there.
+
+Send the [audit events](../audit_events.md) of every server to a place where someone sees them, and look for
+`approval.action` with the action `member_unapproved`. The log has the same as an error that begins with
+`this server knows of no approval for a member of a high privilege group`. Both have the group, the member, the server
+that last changed the members of the group (which is not always the one where this member was added), the request that
+put the group in a high privilege group, if any, and what to do. Every server reports a member when it first has both
+changes. A member of a group that a request put in a high privilege group is reported again at each start and each
+refresh, until it is removed or approved.
+
+A report also says what the server can tell about how it happened, as `knowledge` in the audit event:
+
+- `unaware_of_each_other`: the approval of the group and the last change of its members were made on servers that had
+  not heard of each other. Look at these first. A migration file can still have made that change, or an earlier change
+  can have added the member. Only the first server that has both changes can tell this, so look at the reports of all
+  servers;
+- `unknown`: the server can't tell. This is always so at a start or a refresh, when another server had both changes
+  before, when one of the two was changed again since, when a change is older than about 6 days, and when the other
+  server runs a version that does not tell what it has (1.13.0-rc.4 and older).
+
+For each report, check whether the member should be in the group. If not, remove it:
+
+```bash
+kubidm group remove-members <group> <member>
+```
+
+If it should, someone who may manage the group files a request for it, and executes it once it is approved. The member
+stays in the group meanwhile:
+
+```bash
+kubidm system approval request create --policy high_priv_members \
+  --operation group_membership_high_privilege --target <group> \
+  --details '{"member": "<member uuid>"}'
+```
+
+A report can be about a member that is meant to be there:
+
+- a [migration file](../entry_management.md) added it, which needs no approval;
+- it was in the group before the upgrade to a version that reports;
+- it joined while the policy was off, and the policy was enabled again before the upgrade, or on a server that was not
+  upgraded yet: such a version doesn't record when the policy was off. This is reported at every start until you remove
+  the member, or approve it with a request as above. Don't disable and enable the policy to end the report: that cancels
+  the open requests, and members from before that are never reported again;
+- an older member came back because two servers changed the members of the same group at once: the newest list of
+  members wins as a whole;
+- this server does not have the approval yet, because the request ran out or was cancelled here before it heard that it
+  was executed elsewhere. This is not repeated once the servers are in sync, except for a request that ran out in this
+  way before all servers ran a version that reports: file a new request for it;
+- it was in the group before the policy was enabled, and this server heard of the policy and of a later change of the
+  group at once. This is not repeated.
+
+And some members without an approval are not reported:
+
+- those added to a group whose request was filed before the policy was last enabled. While a policy is disabled, by an
+  approval admin or with the [break-glass](#break-glass), members need no approval, and nothing tells later who was
+  added then. Enabling a policy that is enabled already doesn't count as this;
+- a member that was approved once, was removed, and came back with an older list of members from another server;
+- those that were in a high privilege group before the gate was on;
+- built-in entries.
+
+If a policy is enabled on one server and disabled on another before they have heard of each other, the newest change
+wins on both. This is also so if the policy was enabled already where it was enabled. So to make sure that a policy is
+on, enable it, and check it again once the servers are in sync:
+
+```bash
+kubidm system approval policy enable high_priv_members
+```
+
+A request that was executed stays `consumed`, even if a server that had not heard of it ended it later in another way.
 
 ### `group_membership_just_in_time`
 

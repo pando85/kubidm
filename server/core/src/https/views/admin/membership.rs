@@ -297,6 +297,15 @@ pub(super) fn refusal(err: &OperationError, group: &DirectoryRecord) -> Refusal 
         ))
         .command("kubidm system approval request execute <uuid of the request>")
         .command(jit_command(group)),
+        OperationError::AP0005GroupMembersHeld(request) => Refusal::new(
+            StatusCode::CONFLICT,
+            "Nobody can be added to this group for now.",
+        )
+        .next(format!(
+            "Someone asked for approval to add {}, or a group it is in, to a high privilege group. That is for the members it had then, so nobody new can join until the request {request} is carried out or ends. You can still remove members. Whoever filed the request, or an approval admin, can cancel it with the command line tool.",
+            group.row.name
+        ))
+        .command(format!("kubidm system approval request cancel {request}")),
         OperationError::AccessDenied | OperationError::SystemProtectedObject => Refusal::new(
             StatusCode::FORBIDDEN,
             "Your account doesn't have the right to change the members of this group.",

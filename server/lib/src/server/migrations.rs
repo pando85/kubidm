@@ -424,6 +424,8 @@ impl QueryServer {
         let (skipped_builtin, skipped_acps) =
             super::acp_skipped_report(&write_txn.get_accesscontrols().get_skipped_profiles());
 
+        write_txn.approval_gate_report_unapproved()?;
+
         // We are ready to run
         write_txn.set_phase(ServerPhase::Running);
 

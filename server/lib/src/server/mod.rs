@@ -303,6 +303,9 @@ pub struct QueryServerWriteTransaction<'a> {
     pub(super) changed_uuid: HashSet<Uuid>,
     // Kubidm: this transaction applies replicated changes (incremental or refresh).
     pub(crate) replication_apply: bool,
+    // Kubidm: the newest change of each server that the supplier of these changes has. None if it
+    // didn't say, and in every other transaction.
+    pub(crate) replication_supplier_known: Option<BTreeMap<Uuid, Duration>>,
     // Kubidm: set while a domain level change runs on a running server.
     live_migration: LiveMigration,
     // Kubidm: while start up runs migrations that every replica runs on its own, the attributes
@@ -2526,6 +2529,7 @@ impl QueryServer {
             changed_flags: ChangeFlag::empty(),
             changed_uuid: HashSet::new(),
             replication_apply: false,
+            replication_supplier_known: None,
             live_migration: LiveMigration::No,
             upgrade_keeps: &[],
             migration_leaves: &[],
@@ -3673,6 +3677,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
     #[instrument(level = "debug", name="qswt_commit" skip_all)]
     pub fn commit(mut self) -> Result<(), OperationError> {
         self.reload()?;
+        DynGroup::log_blocked(&mut self);
 
         // Now destructure the transaction ready to reset it.
         let QueryServerWriteTransaction {
@@ -3695,6 +3700,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             changed_flags,
             changed_uuid: _,
             replication_apply: _,
+            replication_supplier_known: _,
             live_migration: _,
             upgrade_keeps: _,
             migration_leaves: _,

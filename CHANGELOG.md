@@ -26,6 +26,24 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: a dynamic group could keep an account on one server that no longer matched its rule. This happened if the
   account was in a name conflict, and was then revived and changed. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the
   same code
+- **A dynamic group that is in a built-in group, directly or through other groups, or whose rule depends on its own
+  membership, now has no members until this is corrected. People who have access through it lose it at the upgrade**,
+  also that of its other groups and their account policy. Kubidm refuses to create this, but earlier versions accepted
+  it, and so could two servers that each accepted one half of it. Then whoever came to match the rule got the privileges
+  of the built-in group. A dynamic group whose rule excludes the members of such a group has no members either, so that
+  it doesn't let them in. The server logs each such group as an error, with the reason, who lost their membership and
+  the command to correct it. The members are back at once after the correction. Built-in dynamic groups are not
+  affected, and neither are dynamic groups in groups that you created. **Before the upgrade, look for such groups**,
+  give people who need the access a membership of their own, and make sure that you can sign in as `idm_admin`. If you
+  come from Kanidm, see
+  [Check your dynamic groups](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#check-your-dynamic-groups).
+  See also
+  [Dynamic Groups Without Members](https://pando85.github.io/kubidm/master/accounts/groups.html#dynamic-groups-without-members).
+  Upgrade every server: one that is not upgraded still gives the members access
+- A dynamic group that matches the rule of another dynamic group is now a member of it as soon as it matches, and no
+  longer when it stops. Until now this was only decided when the other group was created or its rule changed, so servers
+  could differ. **Members of such a group can gain or lose access when it is changed after the upgrade.** Kanidm has the
+  same code
 - **The migration from Kanidm corrects such memberships once. People can lose access that they should not have had, and
   gain access that they should have had**, for example if they match the rule of a dynamic group but were missing from
   it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with
@@ -67,6 +85,29 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   and 60 seconds, because the first start after an upgrade can take several minutes with a very large database, and
   began again if it was stopped. For other setups, see
   [Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#2-change-the-image)
+- Approvals with more than one server: if a high privilege group has a member that a server knows no approval for after
+  replication, the server now reports it when it arrives and, if a request put the group there, at every start. The
+  server logs an error and writes the audit event `approval.action` with the action `member_unapproved`. It says which
+  member, group and server it is about, and what to do. **The member is not removed**: check each report. A report can
+  also be about a member that is meant to be there, such as one that a migration file added. See
+  [Approvals](https://pando85.github.io/kubidm/master/access_control/approvals.html#more-than-one-server)
+- **While an approval request to add a group to a high privilege group is open, nobody new can be added to that group or
+  the groups nested in it.** The answer is `AP0005GroupMembersHeld` with the request. Removing members still works, and
+  who was in them when the request was filed can come back. The hold ends when the request is executed, rejected,
+  cancelled or past its time, and whoever filed it or an approval admin can now also cancel it when it is approved
+  already. Filing a request only holds groups that the requester manages; other ones are held once it is approved. See
+  [Held groups](https://pando85.github.io/kubidm/master/access_control/approvals.html#held-groups)
+- An approval request to add a group to a high privilege group no longer lists temporary members of the group. They
+  don't count there, and can't be made permanent members while the request is open. Such a request can now be executed
+  when a temporary membership started or ended meanwhile. **Cancel open requests from before the upgrade that list
+  temporary members, and file new ones.** They can't be executed while these members are temporary, but they can again
+  if someone makes them permanent
+- Replication: a server now also tells the others which changes it has. Older servers ignore this, and nothing is
+  stored. The reports of members without an approval use it to say if the approval and the change of the members were
+  made on servers that had not heard of each other
+- An approval request that was executed stays `consumed`, also if a server that had not heard of it ended it later
+- Enabling an approval policy that is enabled already no longer counts as a break in what it covers, and still wins over
+  an older change that disabled it on another server
 - Unix clients: a Kubidm account can no longer sign in to a host where its UID belongs to an account in `/etc/passwd`.
   It gets no SSH keys there and `getent passwd` does not show it. The two shared their files and rights, whatever name
   was used. The UIDs that Kubidm chooses by itself are not affected, only those that were set by hand
