@@ -224,12 +224,15 @@ impl QueryServerWriteTransaction<'_> {
                     restored_groups.entry(group).or_default().insert(uuid);
                 }
             }
-            if entry.attribute_equality(Attribute::Class, &EntryClass::Conflict.into()) {
+            if !entry.attribute_pres(Attribute::RecycledDirectMemberOf)
+                && (entry.attribute_equality(Attribute::Class, &EntryClass::Group.into())
+                    || entry.attribute_equality(Attribute::Class, &EntryClass::Conflict.into()))
+            {
                 warn!(
                     %uuid,
                     entry = %entry.get_display_id(),
                     protected_by = ?entry.conflict_protected_by(),
-                    "SECURITY: reviving an entry that was in a conflict between servers. It is in none of its groups any more, except in `protected_by`. Add it to the others again. If this is a group that lower administrators must not change, make sure that it is in idm_high_privilege."
+                    "SECURITY: the groups that this entry was in are not known, for example because of a conflict between servers. After the revive it is in none, except in `protected_by`. Add it to the others again. If this is a group that lower administrators must not change, make sure that it is in idm_high_privilege."
                 );
             }
         }

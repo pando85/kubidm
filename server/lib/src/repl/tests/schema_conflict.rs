@@ -851,6 +851,24 @@ async fn test_repl_schema_conflict_shipped_after_upgrade(server: &QueryServer) {
     assert_eq!(restored, Ok(false));
 }
 
+/// Someone revives the group on an older server, and that takes it out of all groups again before the
+/// new server pulls.
+#[tokio::test]
+async fn test_repl_schema_conflict_revived_on_older() {
+    let a = &crate::testkit::setup_test(Default::default()).await;
+    let older = &crate::testkit::setup_test(Default::default()).await;
+    let ct = setup_privileged(&[a, older]).await;
+    delete(a, ct, GROUP).await;
+    older_pull(a, older, ct + SECOND).await;
+    let out = Modify::Removed(Attribute::Member, PartialValue::Refer(GROUP));
+    OLDER_VERSION.set(true);
+    revive(older, ct + SECOND * 2, GROUP).await;
+    repl_modify(older, ct + SECOND * 3, UUID_IDM_HIGH_PRIVILEGE, vec![out]).await;
+    OLDER_VERSION.set(false);
+    repl_pull(older, a, ct + SECOND * 4).await;
+    assert!(is_live(a, GROUP).await && is_protected(a, GROUP).await);
+}
+
 /// Two servers change `idm_high_privilege` at the same time, and only the later list counts. Nobody
 /// took a group out, so both stay in.
 #[tokio::test]

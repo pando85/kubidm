@@ -927,9 +927,11 @@ So there is one rule for all of this: **a privileged group that is live stays pr
 When a group is put back, its class gets a new change id too, as in a repair. Otherwise the older server can keep the
 entry in its recycle bin, and take it out of the group again after each pull.
 
-Two limits remain. If someone takes a group out while another server changes the same list, the group can come back
-once, because the newer list still had it. And if only older servers were there when a group of an administrator lost
-its protection, nothing shows that afterwards.
+Three limits remain. If someone takes a group out while another server changes the same list, the group can come back
+once, because the newer list still had it. If only older servers were there when a group of an administrator lost its
+protection, nothing shows that afterwards. And if `idm_high_privilege` itself goes to the recycle bin on a server, a
+deleted group forgets that it was in it, so a revive doesn't restore that. The log of the revive says that the groups
+are not known.
 
 If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
 upstream does, on this server only. Every start logs entries that are in that state, see

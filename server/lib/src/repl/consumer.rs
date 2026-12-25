@@ -120,8 +120,6 @@ impl QueryServerWriteTransaction<'_> {
             .chain([UUID_IDM_HIGH_PRIVILEGE])
             .collect();
 
-        // If this server had moved an entry to its recycle bin before its upgrade, nobody knows the
-        // groups any more.
         let mut only_offered = Vec::new();
         for uuid in before.offered.keys() {
             if !before.entries.iter().any(|pre| pre.get_uuid() == *uuid) {
@@ -132,16 +130,25 @@ impl QueryServerWriteTransaction<'_> {
                 }
             }
         }
-        let was_marked_here = pre_cand
+        // An entry that comes back from the recycle bin, for example because someone revived it on an
+        // older server. This server still knows whether it was privileged. Only if this server had
+        // moved it there before its own upgrade, nobody knows, and it counts as privileged.
+        let was_in_bin = pre_cand
             .iter()
-            .filter(|pre| pre.is_local_schema_conflict())
+            .filter(|pre| {
+                pre.mask_recycled_ts().is_none()
+                    && (pre.conflict_protected_by().is_some()
+                        || pre
+                            .get_ava_refer(Attribute::RecycledDirectMemberOf)
+                            .is_some_and(|groups| !groups.is_disjoint(&privileged)))
+            })
             .map(|pre| (pre, true));
-        for (pre, is_unknown) in before
+        for (pre, was_in_bin) in before
             .entries
             .iter()
             .chain(&only_offered)
             .map(|pre| (pre, false))
-            .chain(was_marked_here)
+            .chain(was_in_bin)
         {
             let uuid = pre.get_uuid();
             let entry = match self.internal_search_all_uuid(uuid) {
@@ -150,7 +157,11 @@ impl QueryServerWriteTransaction<'_> {
                 Err(err) => return Err(err),
             };
             let before_in: BTreeSet<Uuid> = pre
-                .get_ava_refer(Attribute::DirectMemberOf)
+                .get_ava_refer(if was_in_bin {
+                    Attribute::RecycledDirectMemberOf
+                } else {
+                    Attribute::DirectMemberOf
+                })
                 .into_iter()
                 .flatten()
                 .copied()
@@ -171,10 +182,10 @@ impl QueryServerWriteTransaction<'_> {
             // The group that has to protect it, and those that did.
             let (target, protected_by) = if let Some(group) = own_group {
                 let has_lost = !is_direct_member_of(&entry, group)
-                    && (is_unknown || before_in.contains(&group) || !offered_by.is_empty());
+                    && (was_in_bin || before_in.contains(&group) || !offered_by.is_empty());
                 (has_lost.then_some(group), BTreeSet::from([group]))
             } else if is_group
-                && (is_unknown || privileged.contains(&uuid) || !offered_by.is_empty())
+                && (was_in_bin || privileged.contains(&uuid) || !offered_by.is_empty())
             {
                 let has_lost = !is_member_of(&entry, UUID_IDM_HIGH_PRIVILEGE);
                 (
@@ -186,7 +197,8 @@ impl QueryServerWriteTransaction<'_> {
             };
 
             let removed_at = privilege_mark::removed_at(&entry);
-            let mut in_doubt = is_unknown
+            let mut in_doubt = (was_in_bin
+                && removed_at <= pre.get_changestate().get_attr_cid(&Attribute::Class))
                 || uuid == UUID_IDM_HIGH_PRIVILEGE
                 || offered_by
                     .into_iter()
