@@ -166,6 +166,8 @@ with = "developers"
 getent group | awk -F: '!name[$1]++ && gid[$3]++'
 ```
 
+It only finds Kubidm groups that were already looked up on that host: no output does not prove that there are none.
+
 ## Using a service account
 
 By default kubidm-unixd relies on anonymous access to Kubidm for queries. In environments where the anonymous account is
