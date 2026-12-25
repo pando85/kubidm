@@ -4,7 +4,8 @@ name: Kanidm image swap
 # the upstream server/tools/radius images for the Kubidm images and changes
 # nothing else (volume, server.toml, KANIDM_* env, command, healthcheck,
 # `docker exec` admin commands, upstream clients). See
-# scripts/test-kanidm-image-swap.sh for the full list of checks.
+# scripts/test-kanidm-image-swap.sh for the full list of checks, and
+# scripts/test-kanidm-two-nodes.sh for two servers that replicate.
 #
 # For every event but a push (pull requests, the merge queue, manual runs) this workflow is also
 # where the container images are built (every architecture, once), so that the tests run on them
@@ -270,6 +271,7 @@ jobs:
           path: ${{ runner.temp }}/images
           merge-multiple: true
       - name: Load images
+        id: load
         env:
           IMAGES_DIR: ${{ runner.temp }}/images
         run: |
@@ -285,12 +287,22 @@ jobs:
           # Strict mode: no SERVER_FALLBACK_* diagnostics, every check must pass.
           ARTIFACT_DIR: ${{ runner.temp }}/kanidm-image-swap
         run: ./scripts/test-kanidm-image-swap.sh
+      # In this job, because it needs the same images and takes a few minutes. It says something
+      # else than the test above, so it also runs when that one failed.
+      - name: Run migration test with two replicating servers
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        env:
+          NEW_SERVER_IMAGE: kubidm/server:devel
+          ARTIFACT_DIR: ${{ runner.temp }}/kanidm-two-nodes
+        run: ./scripts/test-kanidm-two-nodes.sh
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: kanidm-image-swap-logs
-          path: ${{ runner.temp }}/kanidm-image-swap
+          path: |
+            ${{ runner.temp }}/kanidm-image-swap
+            ${{ runner.temp }}/kanidm-two-nodes
           if-no-files-found: warn
           retention-days: 14
 
@@ -298,8 +310,10 @@ jobs:
     # Not in the needs of kanidm-image-swap-required.
     name: Upgrade from the previous Kubidm release
     needs: [changes, build, kubidmd]
+    # Only on manual runs until 1.13.0 is out: nobody has to upgrade from a release candidate.
+    # Then set OLD_VERSION in scripts/upgrade-test-lib.sh to 1.13.0 and remove the first condition.
     if: >-
-      !cancelled() &&
+      github.event_name == 'workflow_dispatch' && !cancelled() &&
       (needs.build.result == 'success' || needs.kubidmd.result != 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -314,6 +328,7 @@ jobs:
           name: kanidm-image-swap-image-server
           path: ${{ runner.temp }}/images
       - name: Load the server image
+        id: load
         env:
           IMAGES_DIR: ${{ runner.temp }}/images
         run: |
@@ -324,12 +339,22 @@ jobs:
           NEW_SERVER_IMAGE: kubidm/server:devel
           ARTIFACT_DIR: ${{ runner.temp }}/upgrade-from-release
         run: ./scripts/test-upgrade-from-release.sh
+      # In this job, because it needs the same images and takes about a minute. It says
+      # something else than the test above, so it also runs when that one failed.
+      - name: Run rolling upgrade test with two replicating nodes
+        if: ${{ !cancelled() && steps.load.outcome == 'success' }}
+        env:
+          NEW_SERVER_IMAGE: kubidm/server:devel
+          ARTIFACT_DIR: ${{ runner.temp }}/upgrade-two-nodes
+        run: ./scripts/test-upgrade-two-nodes.sh
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: upgrade-from-release-logs
-          path: ${{ runner.temp }}/upgrade-from-release
+          path: |
+            ${{ runner.temp }}/upgrade-from-release
+            ${{ runner.temp }}/upgrade-two-nodes
           if-no-files-found: warn
           retention-days: 14
 
