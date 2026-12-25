@@ -59,7 +59,7 @@ runs:
         done
         exit 1
     - name: Attest build provenance
-      uses: actions/attest-build-provenance@v4
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
       with:
         subject-name: ${{ inputs.image }}
         subject-digest: ${{ steps.push.outputs.digest }}

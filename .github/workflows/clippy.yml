@@ -19,13 +19,16 @@ env:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+permissions:
+  contents: read
+
 jobs:
   clippy:
     runs-on: ubuntu-latest
     # clippy is a required check: never give this job `needs` or `if`, or it could be
     # skipped, which counts as passed. The steps are skipped for a docs-only pull request.
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 2
       - name: Look for a docs-only change
@@ -76,7 +79,7 @@ jobs:
   fmt:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Setup sccache
         uses: mozilla-actions/sccache-action@v0.0.11
         continue-on-error: true
