@@ -457,10 +457,12 @@ that to 102 of the 110 entries of a new server. Example: B is stopped for an upg
 removed from `idm_admins` on A. B starts, runs the migration on its old list, and that list gets a later change ID than
 the removal. When the servers replicate, the list of B wins, and the removed member is back on both.
 
-Lost in this way were added and removed members, but also changes of the class: a built-in group that was deleted,
-revived or made a POSIX group. The last one lost its new class but kept the GID number, so it failed the schema check
-and was recycled as a conflict. Changes that the server had already pulled, and those made after the migration, were
-safe.
+Lost in this way were added and removed members, changes of the password badlist, and the class `time_bounded_grant` of
+a built-in group that got a limit for temporary access. That group lost the class but kept `max_grant_duration`, so it
+failed the schema check and was recycled as a conflict on all servers. Reviving it fails the same check. The access
+rules refuse other changes that the migration could undo, such as deleting a built-in group or making it a POSIX group.
+The tests do these internally, as they show the same loss of a class. Changes that the server had already pulled, and
+those made after the migration, were safe.
 
 #### The rule for migrations
 
