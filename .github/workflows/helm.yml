@@ -37,8 +37,9 @@ jobs:
 
       - name: Install kubeconform
         run: |
-          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
-            | tar -xz -C "$RUNNER_TEMP" kubeconform
+          curl -fsSL --retry 5 --retry-all-errors "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            -o "$RUNNER_TEMP/kubeconform.tar.gz"
+          tar -xzf "$RUNNER_TEMP/kubeconform.tar.gz" -C "$RUNNER_TEMP" kubeconform
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
       - name: Install helm-unittest
@@ -48,13 +49,15 @@ jobs:
         run: docker pull "${KUBIDM_SERVER_IMAGE}"
 
       - name: Lint and validate every value set
+        env:
+          KUBECONFORM_CACHE: ${{ runner.temp }}/kubeconform-schemas
         run: |
           set -euo pipefail
           for values in "$CHART"/ci/*-values.yaml; do
             echo "::group::$values"
             helm lint --strict "$CHART" -f "$values"
             helm template ci "$CHART" -f "$values" \
-              | kubeconform -strict -summary -kubernetes-version 1.30.0 \
+              | ./scripts/kubeconform-with-retry.sh -strict -summary -kubernetes-version 1.30.0 \
                   -schema-location default \
                   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
             echo "::endgroup::"
