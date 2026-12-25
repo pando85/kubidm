@@ -1508,7 +1508,7 @@ pub(crate) fn correct_memberships(
     wrong.extend(wrong_directmemberof(&entries));
     if wrong.is_empty() {
         debug!("all memberships are right");
-        return Ok(());
+        return DynGroup::correct_rules(qs, &entries);
     }
 
     let named: Vec<String> = entries
@@ -1523,7 +1523,13 @@ pub(crate) fn correct_memberships(
         "Corrected memberships that were wrong in the database, so these entries can lose or gain access. At most {MAX_LOGGED_ENTRIES} entries are listed."
     );
     drop(entries);
-    apply_memberof(qs, wrong)
+    apply_memberof(qs, wrong)?;
+
+    // The rules can refer to these memberships.
+    let entries = qs
+        .internal_search(filter!(f_pres(Attribute::Class)))
+        .inspect_err(|err| error!(?err, "internal search failure"))?;
+    DynGroup::correct_rules(qs, &entries)
 }
 
 impl MemberOf {
@@ -1576,6 +1582,36 @@ impl MemberOf {
         conflict_uuids: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
         let force_dyngroup_cand_update = !conflict_uuids.is_empty();
+
+        // Kubidm: an entry that a plugin moved to the recycle bin because of a conflict is still
+        // live in cand, or not in cand at all. Take what is stored, or the dynamic groups would
+        // list it again after referential integrity took it out.
+        let conflicts = if conflict_uuids.is_empty() {
+            Vec::new()
+        } else {
+            qs.internal_search(filter_all!(f_or(
+                conflict_uuids
+                    .iter()
+                    .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(*uuid)))
+                    .collect()
+            )))?
+        };
+        let recycled: BTreeMap<Uuid, &EntrySealedCommitted> = conflicts
+            .iter()
+            .filter(|entry| entry.mask_recycled_ts().is_none())
+            .map(|entry| (entry.get_uuid(), entry.as_ref()))
+            .collect();
+        let stored: Vec<EntrySealedCommitted>;
+        let cand = if recycled.is_empty() {
+            cand
+        } else {
+            stored = cand
+                .iter()
+                .map(|post| (*recycled.get(&post.get_uuid()).unwrap_or(&post)).clone())
+                .collect();
+            stored.as_slice()
+        };
+
         let dyngroup_change = super::dyngroup::DynGroup::post_modify(
             qs,
             pre_cand,
@@ -1657,24 +1693,15 @@ impl MemberOf {
             );
         }
 
-        // Kubidm: the members of all groups in a conflict are affected. A group that a plugin moved
-        // to the recycle bin is still live in cand, or not in cand at all. And if two groups have
-        // the same uuid, referential integrity also takes that uuid out of the memberof of the
-        // members of the group that wins.
-        if !conflict_uuids.is_empty() {
-            let conflicts = qs.internal_search(filter_all!(f_or(
-                conflict_uuids
-                    .iter()
-                    .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(*uuid)))
-                    .collect()
-            )))?;
-            for group in conflicts
-                .iter()
-                .filter(|e| e.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
-            {
-                recheck_jit = true;
-                affected_uuids.extend(listed_members(group));
-            }
+        // Kubidm: the members of all groups in a conflict are affected. Not all of these groups are
+        // in cand. And if two groups have the same uuid, referential integrity also takes that uuid
+        // out of the memberof of the members of the group that wins.
+        for group in conflicts
+            .iter()
+            .filter(|e| e.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
+        {
+            recheck_jit = true;
+            affected_uuids.extend(listed_members(group));
         }
 
         // Kubidm: the requests don't say who was a just-in-time member of these groups, because

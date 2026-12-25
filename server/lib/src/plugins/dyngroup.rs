@@ -436,6 +436,11 @@ impl DynGroup {
     /// Kubidm: the cached rules that refer to membership, or that match nobody because of a
     /// reference.
     fn membership_rules(qs: &mut QueryServerWriteTransaction) -> Vec<MembershipRule> {
+        Self::cached_rules(qs, false)
+    }
+
+    /// Kubidm: the cached rules, `all` of them or only those of [`Self::membership_rules`].
+    fn cached_rules(qs: &mut QueryServerWriteTransaction, all: bool) -> Vec<MembershipRule> {
         if qs.get_phase() < ServerPhase::SchemaReady {
             return Vec::with_capacity(0);
         }
@@ -446,7 +451,7 @@ impl DynGroup {
             .iter()
             .map(|(group, filter)| (group, filter, dyn_groups.references.get(group)))
             .filter(|(_, filter, references)| {
-                filter.refers_to_membership()
+                all || filter.refers_to_membership()
                     || references.is_some_and(|references| references.values().any(Option::is_none))
             })
             .map(|(group, filter, references)| {
@@ -635,10 +640,47 @@ impl DynGroup {
     fn correct_membership_rules(
         qs: &mut QueryServerWriteTransaction,
     ) -> Result<(), OperationError> {
-        let mut affected_uuids = BTreeSet::new();
         let rules = Self::membership_rules(qs);
-        let groups = Self::rule_groups(qs, &rules)?;
-        for rule in &rules {
+        Self::correct_members(qs, &rules, None)
+    }
+
+    /// Kubidm: evaluate all rules again. Upstream can leave an entry in a dynamic group on one of
+    /// several servers, so the migration does this once. `live` are all live entries.
+    #[instrument(level = "debug", name = "dyngroup::correct_rules", skip_all)]
+    pub(super) fn correct_rules(
+        qs: &mut QueryServerWriteTransaction,
+        live: &[Arc<EntrySealedCommitted>],
+    ) -> Result<(), OperationError> {
+        let rules = Self::cached_rules(qs, true);
+        Self::correct_members(qs, &rules, Some(live))
+    }
+
+    /// Kubidm: take entries that aren't live out of a dynamic group.
+    fn remove_members(
+        qs: &mut QueryServerWriteTransaction,
+        group: Uuid,
+        members: &BTreeSet<Uuid>,
+    ) -> Result<(), OperationError> {
+        let filt = filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(group)));
+        let mut work_set = qs.internal_search_writeable(&filt)?;
+        for (_, d_group) in work_set.iter_mut() {
+            for uuid in members {
+                d_group.remove_ava(Attribute::DynMember, &PartialValue::Refer(*uuid));
+            }
+        }
+        qs.internal_apply_writable(work_set)
+            .inspect_err(|err| error!(?err, "Failed to commit dyngroup set"))
+    }
+
+    /// Kubidm: evaluate `rules` again, for the entries `live`, or for those that a search finds.
+    fn correct_members(
+        qs: &mut QueryServerWriteTransaction,
+        rules: &[MembershipRule],
+        live: Option<&[Arc<EntrySealedCommitted>]>,
+    ) -> Result<(), OperationError> {
+        let mut affected_uuids = BTreeSet::new();
+        let groups = Self::rule_groups(qs, rules)?;
+        for rule in rules {
             let Some(group) = groups.get(&rule.group) else {
                 continue;
             };
@@ -646,13 +688,29 @@ impl DynGroup {
                 .get_ava_refer(Attribute::DynMember)
                 .cloned()
                 .unwrap_or_default();
-            candidates.extend(
-                qs.internal_search(rule.filter.clone())?
-                    .iter()
-                    .map(|entry| entry.get_uuid()),
-            );
-            let entries = Self::live_entries(qs, &candidates)?;
-            let moved = Self::assert_rule(qs, rule, group, &entries, true)?;
+            let found;
+            let entries = match live {
+                Some(live) => live,
+                None => {
+                    candidates.extend(
+                        qs.internal_search(rule.filter.clone())?
+                            .iter()
+                            .map(|entry| entry.get_uuid()),
+                    );
+                    found = Self::live_entries(qs, &candidates)?;
+                    found.as_slice()
+                }
+            };
+            let mut moved = Self::assert_rule(qs, rule, group, entries, true)?;
+            // An entry in the recycle bin that is still listed would be a member again if it is
+            // revived, whether it matches the rule or not.
+            for entry in entries {
+                candidates.remove(&entry.get_uuid());
+            }
+            if !candidates.is_empty() {
+                Self::remove_members(qs, rule.group, &candidates)?;
+                moved.left.append(&mut candidates);
+            }
             if moved.joined.is_empty() && moved.left.is_empty() {
                 continue;
             }

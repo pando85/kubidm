@@ -1930,6 +1930,7 @@ impl QueryServerReadTransaction<'_> {
 #[cfg(test)]
 mod tests {
     // use super::{ProtoDomainUpgradeCheckItem, ProtoDomainUpgradeCheckStatus};
+    use kubidm_proto::internal::Filter as ProtoFilter;
     use std::collections::BTreeSet;
 
     use crate::{
@@ -3418,9 +3419,10 @@ mod tests {
 
     /// Kubidm: write what upstream can leave behind: a person who still counts as a member of
     /// `idm_people_admins`, two groups that keep it for each other, and a person who misses the
-    /// membership of a group that lists them.
-    async fn kubidm_break_memberships(server: &QueryServer, ct: Duration) -> [Uuid; 4] {
-        let [left, missing, first, second] = [(); 4].map(|()| Uuid::new_v4());
+    /// membership of a group that lists them. The members of a dynamic group are wrong too: it lists
+    /// a person who doesn't match its rule, and one in the recycle bin, but not the one who matches.
+    async fn kubidm_break_memberships(server: &QueryServer, ct: Duration) -> [Uuid; 6] {
+        let [left, missing, first, second, dynamic, deleted] = [(); 6].map(|()| Uuid::new_v4());
         let mut txn = server.write(ct).await.unwrap();
         let person = |uuid: Uuid, name: &str| {
             entry_init!(
@@ -3445,11 +3447,29 @@ mod tests {
         txn.internal_create(vec![
             person(left, "left"),
             person(missing, "missing"),
+            person(deleted, "deleted"),
+            entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Group.to_value()),
+                (Attribute::Class, EntryClass::DynGroup.to_value()),
+                (Attribute::Name, Value::new_iname("dynamic")),
+                (Attribute::Uuid, Value::Uuid(dynamic)),
+                (
+                    Attribute::DynGroupFilter,
+                    Value::JsonFilt(ProtoFilter::Eq(
+                        Attribute::Name.to_string(),
+                        "missing".to_string()
+                    ))
+                )
+            ),
             group(first, "first", [second, left]),
             group(second, "second", [first, missing]),
         ])
         .expect("failed to create the entries");
+        txn.internal_delete_uuid(deleted)
+            .expect("failed to delete the person");
         let filt = filter!(f_or!([
+            f_eq(Attribute::Uuid, PartialValue::Uuid(dynamic)),
             f_eq(Attribute::Uuid, PartialValue::Uuid(left)),
             f_eq(Attribute::Uuid, PartialValue::Uuid(missing)),
             f_eq(Attribute::Uuid, PartialValue::Uuid(first)),
@@ -3460,6 +3480,10 @@ mod tests {
             if entry.get_uuid() == Some(missing) {
                 entry.purge_ava(Attribute::MemberOf);
                 entry.purge_ava(Attribute::DirectMemberOf);
+            } else if entry.get_uuid() == Some(dynamic) {
+                entry.purge_ava(Attribute::DynMember);
+                entry.add_ava(Attribute::DynMember, Value::ReferN(left));
+                entry.add_ava(Attribute::DynMember, Value::ReferN(deleted));
             } else {
                 entry.add_ava(Attribute::MemberOf, Value::ReferN(UUID_IDM_PEOPLE_ADMINS));
             }
@@ -3473,15 +3497,28 @@ mod tests {
                 .iter()
                 .filter(|r| matches!(r, Err(ConsistencyError::MemberOfInvalid(_))))
                 .count(),
-            4
+            // Two for the first person: directmemberof is wrong too.
+            5
         );
-        [left, missing, first, second]
+        [left, missing, first, second, dynamic, deleted]
     }
 
-    async fn kubidm_assert_memberships(server: &QueryServer, uuids: [Uuid; 4]) {
+    async fn kubidm_assert_memberships(server: &QueryServer, uuids: [Uuid; 6]) {
         let mut txn = server.read().await.unwrap();
-        let [_, _, first, second] = uuids;
-        for uuid in uuids {
+        let [left, missing, first, second, dynamic, _] = uuids;
+        let group = txn.internal_search_uuid(dynamic).unwrap();
+        assert_eq!(
+            group.get_ava_refer(Attribute::DynMember),
+            Some(&BTreeSet::from([missing]))
+        );
+        for (uuid, is_in) in [(left, false), (missing, true)] {
+            let entry = txn.internal_search_uuid(uuid).unwrap();
+            assert_eq!(
+                entry.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(dynamic)),
+                is_in
+            );
+        }
+        for uuid in [left, missing, first, second] {
             let entry = txn.internal_search_uuid(uuid).unwrap();
             for group in [first, second] {
                 assert!(entry.attribute_equality(Attribute::MemberOf, &PartialValue::Refer(group)));

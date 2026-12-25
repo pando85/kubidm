@@ -224,6 +224,16 @@ pub(super) async fn wrong_memberships(server: &QueryServer, now: Duration) -> Ve
             }
         }
     }
+    // One in the recycle bin would be a member again if it is revived.
+    let live: BTreeSet<Uuid> = entries.iter().map(|entry| entry.get_uuid()).collect();
+    for group in &entries {
+        for member in refers(group, Attribute::DynMember).difference(&live) {
+            wrong.push(format!(
+                "{} lists {member}, which is not live",
+                group.get_display_id()
+            ));
+        }
+    }
     wrong
 }
 
@@ -450,6 +460,31 @@ async fn test_repl_memberof_dynamic_name_conflict(a: &QueryServer, b: &QueryServ
     }
 }
 
+/// Two accounts get the same name on two servers. One of them is in a dynamic group.
+#[qs_pair_test]
+async fn test_repl_memberof_dynamic_member_name_conflict(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    repl_modify(a, ct, MEMBER, rename("same")).await;
+    repl_modify(b, ct, MATCHING, rename("same")).await;
+    // The first server that sees the conflict puts both in the recycle bin.
+    assert!(repl_pull(b, a, ct + SECOND).await);
+    assert!(!is_live(a, MATCHING).await);
+    assert_memberships(&[a], ct + SECOND).await;
+    repl_settle(&[a, b], ct + SECOND * 2).await;
+    assert_memberships(&[a, b], ct + SECOND * 2).await;
+
+    // It comes back, but doesn't match the rule any more when the first server sees that.
+    revive(b, ct + SECOND * 3, MATCHING).await;
+    repl_modify(b, ct + SECOND * 4, MATCHING, describe("no match")).await;
+    repl_settle(&[a, b], ct + SECOND * 5).await;
+    assert_memberships(&[a, b], ct + SECOND * 5).await;
+    for server in [a, b] {
+        assert!(is_live(server, MATCHING).await);
+        assert!(!is_in(server, MATCHING, DYNAMIC).await);
+        assert!(!is_in(server, MATCHING, UUID_IDM_PEOPLE_ADMINS).await);
+    }
+}
+
 /// Two servers create a group with the same uuid, and each puts it into a group of its own.
 #[qs_pair_test]
 async fn test_repl_memberof_uuid_conflict(a: &QueryServer, b: &QueryServer) {
@@ -621,6 +656,12 @@ async fn random_changes(servers: &[&QueryServer], seed: u32, steps: usize, loops
                 )
             }
             8 => {
+                // Accounts can be in a name conflict too.
+                let changed = if rng.next(3) == 0 {
+                    rng.pick(&accounts)
+                } else {
+                    changed
+                };
                 let name = if rng.next(2) == 0 {
                     "same"
                 } else {
@@ -641,7 +682,7 @@ async fn random_changes(servers: &[&QueryServer], seed: u32, steps: usize, loops
             ),
             11 => {
                 let mut bin = None;
-                for uuid in groups {
+                for uuid in groups.into_iter().chain(accounts) {
                     if !is_live(server, uuid).await {
                         bin = Some(uuid);
                         break;

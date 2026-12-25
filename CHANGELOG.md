@@ -23,9 +23,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Groups that are members of each other: when one of them was taken out of another group, or that group lost access or
   was deleted, all of them and their members kept the access, also on a single server. Such a loop is unusual, but it
   can be built. Affects v1.13.0-rc.1 to rc.3, and Kanidm has the same code
+- Replication: a dynamic group could keep an account on one server that no longer matched its rule. This happened if the
+  account was in a name conflict, and was then revived and changed. Affects v1.13.0-rc.1 to rc.3, and Kanidm has the
+  same code
 - **The migration from Kanidm corrects such memberships once, so people can lose access that they should not have had.**
-  The log of the first start has `Corrected memberships that were wrong in the database` with the entries. An upgrade
-  from a release candidate does not correct them, but `kubidmd database verify` now reports them
+  The log of the first start has `Corrected memberships that were wrong in the database` with the entries,
+  and `Corrected the members of a dynamic group that did not follow its rule` for each such group. An upgrade from a
+  release candidate does not correct them, but `kubidmd database verify` now reports them, except for dynamic groups
 - Outbound SCIM: a target that repeated its bearer token in an error could get it stored as the target's last error, and
   from there logged and audited. The detail of a `401` is now dropped, another detail that holds the token, or a piece
   of it, is withheld, and transport and parse errors no longer name the URL or quote the response. Affects v1.13.0-rc.1
