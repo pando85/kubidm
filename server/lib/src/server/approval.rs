@@ -1648,20 +1648,24 @@ impl QueryServerWriteTransaction<'_> {
             f_eq(Attribute::Class, EntryClass::ApprovalPolicy.into()),
             f_eq(Attribute::ApprovalPolicyName, PartialValue::new_iname(name))
         ]));
-        // Only write a change. The time of it tells which requests the policy has gated all along,
-        // see `replicated`.
-        let policies = self.internal_search(filter.clone())?;
-        if policies.is_empty()
-            || policies
+        let mut modlist =
+            ModifyList::new_purge_and_set(Attribute::ApprovalPolicyEnabled, Value::Bool(enable));
+        // Kubidm: the state is written even if the policy has it already, so that it wins over an
+        // older change on another server that this one has not heard of. The class is written, with
+        // the value that it has, only when the policy is turned on. The time of that change tells
+        // which requests the policy has gated all along, see `replicated`.
+        if enable
+            && self
+                .internal_search(filter.clone())?
                 .iter()
-                .any(|policy| approval_policy_entry_enabled(policy) != enable)
+                .any(|policy| !approval_policy_entry_enabled(policy))
         {
-            let modlist = ModifyList::new_list(vec![
-                Modify::Purged(Attribute::ApprovalPolicyEnabled),
-                Modify::Present(Attribute::ApprovalPolicyEnabled, Value::Bool(enable)),
-            ]);
-            self.internal_modify(&filter, &modlist)?;
+            modlist.push_mod(Modify::Present(
+                Attribute::Class,
+                EntryClass::ApprovalPolicy.to_value(),
+            ));
         }
+        self.internal_modify(&filter, &modlist)?;
         info!(ident = %ident, policy = %name, enable, "approval policy enabled state changed");
         let action = match enable {
             true => ApprovalAuditAction::PolicyEnabled,
