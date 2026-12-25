@@ -853,8 +853,8 @@ async fn repl_run_consumer_inner(
                      repairs this by itself. One of the two is outdated: it was off or cut off \
                      for more than 7 days, or restored from an old backup. A refresh deletes \
                      everything on the node that is refreshed. So first find out which of the \
-                     two is outdated, from when each was off and when its log last had \
-                     'Incremental Replication Success'. A node that all of several suppliers \
+                     two is outdated: look when each was off or cut off, and which one lacks a \
+                     recent change, such as a person who was added or deleted. A node that all of several suppliers \
                      refuse is probably the outdated one. Then refresh the outdated node from \
                      the other. The other way round brings deleted accounts back and loses the \
                      newer changes."

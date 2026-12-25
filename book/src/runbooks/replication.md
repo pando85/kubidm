@@ -196,12 +196,15 @@ brings deleted accounts back and loses the newer changes. Before you refresh:
 
 1. Look when each node was off, cut off from the others, or restored from a backup. The outdated node is the one that
    missed more than 7 days.
-2. Compare when the log of each node last had `Incremental Replication Success`, and when it was last in use.
-3. Look for a recent change, such as a person who was added or deleted in the last days. The outdated node doesn't have
+2. Look for a recent change, such as a person who was added or deleted in the last days. The outdated node doesn't have
    it.
-4. With three or more nodes, a node that all of its suppliers refuse is probably the outdated one. Take it out of the
+3. With three or more nodes, a node that all of its suppliers refuse is probably the outdated one. Take it out of the
    load balancer now: it still answers 200, and people who were deleted can sign in there. It is not certain, because
    after a long split between two sites it can also be the only good one.
+
+Don't go by `Incremental Replication Success` in the logs. Versions up to 1.13.0-rc.4 also write it when a supplier
+refuses, so an outdated node can seem to be the one that works. With two nodes, both had their last success at the same
+time anyway.
 
 If both nodes have changes that the other one doesn't, choose the one to keep, and see
 [Before you refresh](#before-you-refresh).

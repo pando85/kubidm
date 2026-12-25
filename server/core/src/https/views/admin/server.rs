@@ -350,7 +350,7 @@ fn partner_line(partner: &ReplicationPartnerStatus, now: OffsetDateTime) -> Line
             "Doesn't hand over its changes",
             bad(
                 "doesn't hand over its changes",
-                "One of the two servers is outdated: it was off or cut off for more than 7 days, or was restored from an old backup. First find out which one: look when each of them was off, and when its log last had “Incremental Replication Success”. Then refresh the outdated one from the other. This deletes everything on the server that is refreshed, and the wrong way round it brings deleted accounts back.",
+                "One of the two servers is outdated: it was off or cut off for more than 7 days, or was restored from an old backup. First find out which one: look when each of them was off or cut off, and which one lacks a recent change, such as a person who was added or deleted. Then refresh the outdated one from the other. This deletes everything on the server that is refreshed, and the wrong way round it brings deleted accounts back.",
             ),
         ),
         ReplicationPartnerState::RefreshRequired => Line::todo(
