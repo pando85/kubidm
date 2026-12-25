@@ -244,7 +244,7 @@ jobs:
     needs: attach-packages
     runs-on: ubuntu-latest
     # Holds the signing key. The rules are in book/src/packaging/debian_ubuntu_packaging.md: only
-    # release tags, which only administrators can create. No approval: the owner accepted that risk.
+    # release tags, which only auto-tag.yml can create. No approval: the owner accepted that risk.
     environment: apt-signing
     permissions:
       contents: write
