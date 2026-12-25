@@ -257,8 +257,9 @@ nodes within a week, and don't enable POSIX, temporary members or account polici
 
 An old node also takes the entry out of all its groups, and that goes to all nodes. An upgraded node puts a privileged
 group back into `idm_high_privilege`, so that lower administrators can't change it, and logs the other groups. If it
-can't tell whether the group was privileged, it also puts it there. If the group should not be in `idm_high_privilege`,
-take it out again a day after the repair. Before that, a node can put it back once more.
+can't tell whether the group was privileged, it also puts it there. An old node itself can have the group without that
+protection until its next pull, so upgrade it soon. If the group should not be in `idm_high_privilege`, take it out
+again a day after the repair. Before that, a node can put it back once more.
 
 Before 1.13.0, and in upstream, each node decided this for itself. An entry could be in the recycle bin of one node and
 live on the others, and **after a week that node deleted it on all of them**. Each start of a node logs such entries:
