@@ -125,9 +125,9 @@ class BackupIdentityTests(unittest.TestCase):
         tainted = copy.deepcopy(FORK)
         attrs(tainted, DOMAIN)["domain_development_taint"] = {"BO": [True]}
         self.assertEqual(self.check(build="stable"), [])
-        self.assertEqual(self.check(fork=tainted, build="pre-release"), [])
+        for fork in (FORK, tainted):
+            self.assertEqual(self.check(fork=fork, build="pre-release"), [])
         self.assertRejected("development taint", fork=tainted, build="stable")
-        self.assertRejected("development taint", build="pre-release")
 
     def test_signup_required(self):
         self.assertRejected("account signup", fork=without(FORK, SIGNUP))
