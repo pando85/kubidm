@@ -57,12 +57,16 @@ fn missed_a_run(schedule: &Schedule, last: Duration, now: Duration) -> bool {
     next_run(schedule, last + SCHEDULE_TOLERANCE).is_some_and(|due| due + SCHEDULE_GRACE < now)
 }
 
+/// `is_overdue` tells whether another one should have ended if the last one was at this time. If
+/// none is known, the start of the server counts.
 fn backup_state(
     last_success: Option<Duration>,
     last_failure: Option<Duration>,
-    is_overdue: impl FnOnce(Duration) -> bool,
+    started: Duration,
+    is_overdue: impl Fn(Duration) -> bool,
 ) -> BackupState {
     match (last_success, last_failure) {
+        (None, None) if is_overdue(started) => BackupState::Overdue,
         (None, None) => BackupState::NoneKnown,
         (None, Some(_)) => BackupState::Failed,
         (Some(success), Some(failure)) if failure >= success => BackupState::Failed,
@@ -74,8 +78,10 @@ fn backup_state(
 fn verification_status(
     seen: VerificationSnapshot,
     schedule: Option<&Schedule>,
+    started: Duration,
     now: Duration,
 ) -> BackupVerificationStatus {
+    let is_overdue = |last| schedule.is_some_and(|schedule| missed_a_run(schedule, last, now));
     // Of two at the same time, the worse one counts.
     let last = [
         (seen.last_success, BackupVerificationState::Passed),
@@ -86,10 +92,9 @@ fn verification_status(
     .filter_map(|(time, state)| Some((time?, state)))
     .max_by_key(|(time, _)| *time);
     let state = match last {
+        None if is_overdue(started) => BackupVerificationState::Overdue,
         None => BackupVerificationState::NoneKnown,
-        Some((time, BackupVerificationState::Passed))
-            if schedule.is_some_and(|schedule| missed_a_run(schedule, time, now)) =>
-        {
+        Some((time, BackupVerificationState::Passed)) if is_overdue(time) => {
             BackupVerificationState::Overdue
         }
         Some((_, state)) => state,
@@ -128,7 +133,12 @@ impl BackupPlan {
         })
     }
 
-    fn destination(&self, seen: DestinationSnapshot, now: Duration) -> BackupDestinationStatus {
+    fn destination(
+        &self,
+        seen: DestinationSnapshot,
+        started: Duration,
+        now: Duration,
+    ) -> BackupDestinationStatus {
         let (kind, region) = match seen.destination {
             BackupDestination::Local => (BackupDestinationKind::Local, None),
             BackupDestination::S3 => (BackupDestinationKind::S3, None),
@@ -137,14 +147,14 @@ impl BackupPlan {
         BackupDestinationStatus {
             kind,
             region,
-            state: backup_state(seen.last_success, seen.last_failure, |last| {
+            state: backup_state(seen.last_success, seen.last_failure, started, |last| {
                 missed_a_run(&self.schedule, last, now)
             }),
             last_success: seen.last_success.map(to_time),
             last_failure: seen.last_failure.map(to_time),
             verification: seen
                 .verification
-                .map(|seen| verification_status(seen, self.verify_schedule.as_ref(), now)),
+                .map(|seen| verification_status(seen, self.verify_schedule.as_ref(), started, now)),
         }
     }
 }
@@ -203,10 +213,10 @@ impl ServerStatus {
             destinations: seen
                 .destinations
                 .into_iter()
-                .map(|seen| plan.destination(seen, now))
+                .map(|seen| plan.destination(seen, self.started, now))
                 .collect(),
             wal_archive: seen.wal_archive.map(|seen| WalArchiveStatus {
-                state: backup_state(seen.last_success, seen.last_failure, |last| {
+                state: backup_state(seen.last_success, seen.last_failure, self.started, |last| {
                     let allowed = plan.wal_interval.unwrap_or_default() * WAL_OVERDUE_INTERVALS;
                     last + allowed.max(WAL_GRACE) < now
                 }),

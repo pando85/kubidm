@@ -42,7 +42,7 @@ pub enum BackupState {
     Ok,
     /// The last one failed.
     Failed,
-    /// The last one succeeded, but a later one should have been there by now.
+    /// The last one succeeded, or none is known, but another one should have been there by now.
     Overdue,
     /// The server knows of none, neither successful nor failed.
     NoneKnown,
@@ -61,7 +61,7 @@ pub enum BackupVerificationState {
     Failed,
     /// The last verification could not run. It says nothing about the backup.
     CouldNotRun,
-    /// The last verification passed, but a later one should have run by now.
+    /// The last verification passed, or none is known, but another one should have run by now.
     Overdue,
     /// The server knows of no verification.
     NoneKnown,

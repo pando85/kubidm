@@ -115,8 +115,8 @@ members of it by default, `idm_admins` are not. Everyone else gets 403.
 - They read what the server has in memory. They don't ask S3, an audit sink or a partner.
 - A `state` says when something is not known: `none_known` for a backup, `no_events_yet` for an audit sink. An audit
   sink of the kind `log` or `otlp` is at best `handed_over`, as nothing tells the server whether the events arrived.
-- A backup is `overdue` if the next one should have ended an hour ago, and the WAL archive after three missed intervals,
-  at least 10 minutes.
+- A backup is `overdue` if the next one should have ended an hour ago, also if there never was one, and the WAL archive
+  after three missed intervals, at least 10 minutes.
 - A replication partner can be `behind`: it answers, but doesn't hand over its changes. `/readyz` and `/metrics` count
   such a partner as healthy.
 - They don't have addresses or paths. The partners have numbers instead, and the log of the server says when it starts

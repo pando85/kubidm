@@ -86,6 +86,10 @@ fn the_next_runs_follow_the_schedules() {
 fn a_backup_is_overdue_once_the_next_one_should_have_ended() {
     let status = status(Some(daily()));
     assert_eq!(local(&status, MIDNIGHT).state, BackupState::NoneKnown);
+    // The server runs since midnight, and the first backup never ended.
+    let ended = MIDNIGHT + 23 * HOUR;
+    assert_eq!(local(&status, ended).state, BackupState::NoneKnown);
+    assert_eq!(local(&status, ended + 1).state, BackupState::Overdue);
 
     // The timer fired a second early.
     let first = MIDNIGHT + 22 * HOUR - 1;
@@ -120,6 +124,7 @@ fn a_verification_tells_a_bad_backup_from_one_that_was_not_checked() {
     };
     let start = MIDNIGHT + 3 * HOUR;
     assert_eq!(state(start), BackupVerificationState::NoneKnown);
+    assert_eq!(state(start + DAY), BackupVerificationState::Overdue);
     let place = BackupDestination::Local;
     status.backups.verification_succeeded(&place, at(start));
     assert_eq!(state(start), BackupVerificationState::Passed);
