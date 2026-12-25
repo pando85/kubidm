@@ -20,7 +20,7 @@ openssl s_client -connect idm.example.com:8443 -servername idm.example.com </dev
 openssl s_client -connect idm.example.com:636 </dev/null 2>/dev/null | openssl x509 -noout -enddate
 
 # Replication certificate of this node: look at not_after and expired.
-kubidmd show-replication-certificate-metadata -c /etc/kubidm/server.toml
+kubidmd show-replication-certificate-metadata -c /etc/kubidmd/server.toml
 ```
 
 ## Fix
@@ -38,7 +38,7 @@ changing them in `server.toml` needs a restart.
    ```bash
    systemctl reload kubidmd          # the unit's ExecReload runs "kubidmd scripting reload"
    kill -HUP "$(pidof kubidmd)"      # equivalent
-   kubidmd scripting reload -c /etc/kubidm/server.toml
+   kubidmd scripting reload -c /etc/kubidmd/server.toml
    ```
 
 3. Check the log of the reload (`journalctl -u kubidmd`). Success logs `TLS acceptor reload notification sent`, then
@@ -58,7 +58,7 @@ it by the copy in their `[replication."repl://..."]` section (`partner_cert`, `s
    listener:
 
    ```bash
-   kubidmd renew-replication-certificate -c /etc/kubidm/server.toml
+   kubidmd renew-replication-certificate -c /etc/kubidmd/server.toml
    ```
 
 2. On every peer that lists this node, replace the old certificate in `server.toml` with the printed value, then
