@@ -280,15 +280,15 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 ### U3: admin console GA
 
 The admin console (`/ui/admin`) shows for everyone who can manage people, groups or OAuth2 clients, and has only the
-pages that are of use to them. OAuth2 clients can be viewed and deleted there, and are created and changed with the
-command line tool.
+pages that are of use to them. OAuth2 clients can be viewed, created and deleted there, and are changed with the command
+line tool.
 
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
 | Remove the experimental-features gate                 | ✅                                              | ✅     | [#778](https://github.com/pando85/kubidm/pull/778) |
 | Offer to unlock when reading a list needs it          | ✅                                              | ⏳     |                                                    |
 | OAuth2 client page: view, secret on request, delete   | ✅ upstream OAuth2 API                          | ✅     |                                                    |
-| Create an OAuth2 client                               | ✅ upstream OAuth2 API                          | ⏳     |                                                    |
+| Create an OAuth2 client                               | ✅ upstream OAuth2 API                          | ✅     |                                                    |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ⏳     |                                                    |
 | Delegation management                                 | ✅                                              | ⏳     |                                                    |

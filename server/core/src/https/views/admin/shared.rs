@@ -144,6 +144,14 @@ impl Visit {
         self.refuse(place, refusal)
     }
 
+    /// The same for a form with a lot in it, which opening the page again would lose.
+    pub(super) fn refuse_locked_form(&self, place: &str) -> Response {
+        let mut refusal = Refusal::new(StatusCode::FORBIDDEN, "First confirm that it's you.")
+            .next("Unlock in a new tab, then come back to this one. What you entered stays here.");
+        refusal.unlock = true;
+        self.refuse(place, refusal)
+    }
+
     /// Why a change was refused, for the place with this id on the page.
     pub(super) fn refuse(&self, place: &str, refusal: Refusal) -> Response {
         (
@@ -200,6 +208,8 @@ pub(super) struct Refusal {
     next: Option<String>,
     /// Commands that do it.
     commands: Vec<String>,
+    /// Offer to unlock in a new tab, so that what was entered here stays.
+    unlock: bool,
     /// The reason is ours. The person needs the id to ask about it.
     show_id: bool,
 }
@@ -211,6 +221,7 @@ impl Refusal {
             what: what.into(),
             next: None,
             commands: Vec::new(),
+            unlock: false,
             show_id: false,
         }
     }

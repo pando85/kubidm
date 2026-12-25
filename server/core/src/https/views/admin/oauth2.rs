@@ -2,9 +2,10 @@
 //! Kubidm: the list of OAuth2 clients, and the page of one client: who can use it, its settings, its
 //! secret for those who ask and may read it, and deleting it.
 
+use super::people::RecordQuery;
 use super::shared::{
-    count, go_to, link_of, ListQuery, ListView, Neighbours, Refusal, Results, ResultsView, Visit,
-    RESULTS,
+    count, go_to, link_of, Done, ListQuery, ListView, Neighbours, Refusal, Results, ResultsView,
+    Visit, RESULTS,
 };
 use crate::{
     actors::directory::DirectoryClient,
@@ -171,6 +172,14 @@ impl ClientPage {
         })
     }
 
+    fn added_words(&self) -> &'static str {
+        if self.can_show_secret() {
+            "The client was added. Set up the app with its client ID and secret."
+        } else {
+            "The client was added. Set up the app with its client ID."
+        }
+    }
+
     fn has_groups(&self) -> bool {
         self.client
             .scopes
@@ -301,9 +310,14 @@ struct ClientView {
     navbar_ctx: NavbarCtx,
     page: ClientPage,
     neighbours: Option<Neighbours>,
+    done: Option<Done>,
 }
 
-pub(crate) async fn view(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Response, Response> {
+pub(crate) async fn view(
+    visit: Visit,
+    Path(uuid): Path<Uuid>,
+    Query(query): Query<RecordQuery>,
+) -> Result<Response, Response> {
     let loaded = visit
         .state
         .qe_r_ref
@@ -326,6 +340,7 @@ pub(crate) async fn view(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Respons
         navbar_ctx,
         page,
         neighbours: position.map(|at| Neighbours::new(KIND, at)),
+        done: query.done,
     }
     .into_response())
 }

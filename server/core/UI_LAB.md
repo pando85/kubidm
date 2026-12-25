@@ -353,6 +353,9 @@ keeps what the profile page uses of upstream's file.
   reader can't read it, and the page leaves it out. The settings show the value in effect, so their defaults have to be
   those of `reload` in `idm/oauth2.rs`: compare them after an upstream sync. Addresses are text and never links, because
   they can have any scheme.
+- **Adding a client.** `oauth2_new.rs` sends one request with everything, so that there is never half a client. What it
+  checks before is only for better words: the server decides. The rule for `http` addresses is the one of
+  `idm/oauth2.rs` at sign-in: compare them after an upstream sync.
 - **Client secret.** Handled like the reset link, in `#secret-card`. `OAuth2ClientDetail` never has it, only whether the
   reader may ask for it. The handler wants an unlocked session, although the API gives it to one that can only read.
 - The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.

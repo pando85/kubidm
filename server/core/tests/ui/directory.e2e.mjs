@@ -1,6 +1,6 @@
 import { expect, test } from "../guide/playwright.mjs";
 import { administrators, createGroup, createPerson, PASSWORD, setCredentials } from "./seed.mjs";
-import { picture, ready, signIn, unlock } from "./steps.mjs";
+import { confirm, picture, ready, signIn, unlock } from "./steps.mjs";
 
 // The pages for people, groups and OAuth2 clients as pictures, and the dialogs, which need a browser.
 const button = (page, name) => page.getByRole("button", { name, exact: true });
@@ -191,6 +191,7 @@ test("OAuth2 clients", async ({ page, request }) => {
     const uuid = await idmAdmin.uuid("oauth2", "team_wiki");
     const view = `/ui/admin/oauth2/${uuid}/view`;
     const secretCard = page.locator("#secret-card");
+    let locked;
 
     await signIn(page, "lena.oduya", PASSWORD, secret);
 
@@ -209,6 +210,7 @@ test("OAuth2 clients", async ({ page, request }) => {
         await expect(heading(page)).toContainText("Team Wiki is open to 2 groups");
         await expect(button(page, "Show secret")).toHaveCount(0);
         await picture(page, "oauth2-client-locked");
+        locked = await page.context().cookies();
         await unlock(page, PASSWORD, secret);
         await page.goto(view);
         expect(await page.content()).not.toContain(stored);
@@ -246,6 +248,39 @@ test("OAuth2 clients", async ({ page, request }) => {
         await expect(page.getByText("The OAuth2 client was deleted.")).toBeVisible();
         await expect(page.getByRole("link", { name: "Phone App" })).toHaveCount(0);
         await picture(page, "oauth2-client-deleted");
+    });
+
+    await test.step("Add a client", async () => {
+        await page.goto("/ui/admin/oauth2");
+        await page.getByRole("link", { name: "Add OAuth2 client" }).click();
+        await expect(page.locator("#display_name")).toBeFocused();
+        await picture(page, "oauth2-client-new");
+        await page.locator("#display_name").fill("Photo Library");
+        await page.locator("#name").fill("photo_library");
+        await page.locator("#landing").fill("https://photos.example.com");
+        await page.locator("#redirects").fill("https://photos.example.com/callback\nphotos.example.com/mobile");
+        await page.locator("#group").fill("wiki_readers");
+        await button(page, "Add OAuth2 client").click();
+        await expect(page.getByText("photos.example.com/mobile is not a full address.")).toBeVisible();
+        await expect(page.locator("#redirects")).toBeFocused();
+        await picture(page, "oauth2-client-new-error");
+        await page.locator("#redirects").fill("https://photos.example.com/callback\napp://com.example.photos");
+
+        // As if the unlocked time had ended. Unlocking in a new tab keeps what was entered.
+        await ready(button(page, "Add OAuth2 client"));
+        await page.context().addCookies(locked);
+        await button(page, "Add OAuth2 client").click();
+        const unlockHere = page.getByRole("link", { name: "Unlock in a new tab" });
+        await expect(unlockHere).toBeVisible();
+        await picture(page, "oauth2-client-new-locked");
+        const [tab] = await Promise.all([page.waitForEvent("popup"), unlockHere.click()]);
+        await confirm(tab, PASSWORD, secret);
+        await tab.close();
+        await expect(page.locator("#name")).toHaveValue("photo_library");
+        await button(page, "Add OAuth2 client").click();
+        await expect(page.getByText("The client was added.")).toBeVisible();
+        await expect(heading(page)).toContainText("Photo Library is open to 1 group");
+        await picture(page, "oauth2-client-added");
     });
 
     await test.step("A long name without spaces", async () => {
