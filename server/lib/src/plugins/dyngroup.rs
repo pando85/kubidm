@@ -10,7 +10,7 @@ use crate::{
     plugins::{
         dyngroup_admin::{self_dependent, AdminDynGroup},
         dyngroup_blocked::{self, Reason, Report},
-        memberof::apply_memberof,
+        memberof::{apply_memberof, live_entries},
     },
     prelude::*,
     server::ServerPhase,
@@ -40,7 +40,6 @@ pub struct DynGroupCache {
 /// references doesn't resolve.
 struct MembershipRule {
     group: Uuid,
-    filter: Filter<FilterInvalid>,
     resolved: Filter<FilterValidResolved>,
     /// The groups it refers to with `memberof`.
     refers: BTreeSet<Uuid>,
@@ -635,7 +634,6 @@ impl DynGroup {
             match Self::resolve_rule(qs, &ident_internal, &filter) {
                 Ok(resolved) => membership_rules.push(MembershipRule {
                     group,
-                    filter,
                     resolved,
                     refers: refers_with(Attribute::MemberOf),
                     refers_direct: refers_with(Attribute::DirectMemberOf),
@@ -800,7 +798,12 @@ impl DynGroup {
     #[instrument(level = "debug", name = "dyngroup::correct_rules_at_start", skip_all)]
     fn correct_rules_at_start(qs: &mut QueryServerWriteTransaction) -> Result<(), OperationError> {
         let rules = Self::cached_rules(qs, Filter::was_searched_wrong);
-        Self::correct_members(qs, &rules, None).map(|_| ())
+        if rules.is_empty() {
+            return Ok(());
+        }
+        // Read once for all rules. A search for each rule takes much longer.
+        let live = live_entries(qs)?;
+        Self::correct_members(qs, &rules, &live).map(|_| ())
     }
 
     /// Kubidm: evaluate all rules again. Upstream can leave an entry in a dynamic group on one of
@@ -812,7 +815,7 @@ impl DynGroup {
         live: &[Arc<EntrySealedCommitted>],
     ) -> Result<bool, OperationError> {
         let rules = Self::cached_rules(qs, |_| true);
-        Self::correct_members(qs, &rules, Some(live))
+        Self::correct_members(qs, &rules, live)
     }
 
     /// Kubidm: take entries that aren't live out of a dynamic group.
@@ -832,12 +835,12 @@ impl DynGroup {
             .inspect_err(|err| error!(?err, "Failed to commit dyngroup set"))
     }
 
-    /// Kubidm: evaluate `rules` again, for the entries `live`, or for those that a search finds.
-    /// Returns whether any members were wrong.
+    /// Kubidm: evaluate `rules` again. `live` are all live entries. Returns whether any members
+    /// were wrong.
     fn correct_members(
         qs: &mut QueryServerWriteTransaction,
         rules: &[MembershipRule],
-        live: Option<&[Arc<EntrySealedCommitted>]>,
+        live: &[Arc<EntrySealedCommitted>],
     ) -> Result<bool, OperationError> {
         let mut affected_uuids = BTreeSet::new();
         let groups = Self::rule_groups(qs, rules)?;
@@ -845,45 +848,31 @@ impl DynGroup {
             let Some(group) = groups.get(&rule.group) else {
                 continue;
             };
-            let mut candidates = group
+            let mut not_live = group
                 .get_ava_refer(Attribute::DynMember)
                 .cloned()
                 .unwrap_or_default();
-            let found;
-            let entries = match live {
-                Some(live) => live,
-                None => {
-                    candidates.extend(
-                        qs.internal_search(rule.filter.clone())?
-                            .iter()
-                            .map(|entry| entry.get_uuid()),
-                    );
-                    found = Self::live_entries(qs, &candidates)?;
-                    found.as_slice()
-                }
-            };
-            let mut moved = Self::assert_rule(qs, rule, group, entries, true)?;
+            let mut moved = Self::assert_rule(qs, rule, group, live, true)?;
             // An entry in the recycle bin that is still listed would be a member again if it is
             // revived, whether it matches the rule or not.
-            for entry in entries {
-                candidates.remove(&entry.get_uuid());
+            for entry in live {
+                not_live.remove(&entry.get_uuid());
             }
-            if !candidates.is_empty() {
-                Self::remove_members(qs, rule.group, &candidates)?;
+            if !not_live.is_empty() {
+                Self::remove_members(qs, rule.group, &not_live)?;
                 warn!(
                     dyngroup_id = %group.get_display_id(),
                     dg_uuid = %rule.group,
-                    uuids = ?candidates,
+                    uuids = ?not_live,
                     "A dynamic group listed entries that are not live. They had no access through it."
                 );
-                moved.left.append(&mut candidates);
+                moved.left.append(&mut not_live);
             }
             if moved.joined.is_empty() && moved.left.is_empty() {
                 continue;
             }
             let named = |uuids: &BTreeSet<Uuid>| -> Vec<String> {
-                entries
-                    .iter()
+                live.iter()
                     .filter(|entry| uuids.contains(&entry.get_uuid()))
                     .take(MAX_LOGGED_ENTRIES)
                     .map(|entry| format!("{} ({})", entry.get_display_id(), entry.get_uuid()))

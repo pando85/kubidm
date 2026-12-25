@@ -165,6 +165,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   the search, is now refused with a resource limit, because the server would have to look at every entry. Until now the
   answer was empty or had only a part of the entries. Add what you search for, for example
   `(&(class=person)(!(name=alice)))`
+- A search with a "not" around a condition that no index can answer exactly, such as a part of a name, now tests every
+  entry that the rest of the filter finds. On a large server it can reach the limit for tested entries (2048 by
+  default), and is then refused. To raise it for some people, use
+  `kubidm group account-policy limit-search-max-filter-test`. See
+  [People Accounts](https://pando85.github.io/kubidm/master/accounts/people_accounts.html)
 
 ### Added
 
