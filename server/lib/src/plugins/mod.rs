@@ -35,6 +35,7 @@ pub(crate) mod max_grant_duration;
 pub(crate) mod memberof;
 mod namehistory;
 mod oauth2;
+pub(crate) mod privilege_mark;
 mod refint;
 pub(crate) mod session;
 mod signin_policy;
@@ -368,6 +369,7 @@ impl Plugins {
         memberof::MemberOf::post_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::post_modify(qs, pre_cand, cand, me)?;
         delegation_guard::DelegationGuard::post_modify(qs, pre_cand, cand, me)?;
+        privilege_mark::post_modify(qs, pre_cand, cand)?;
         access_review::AccessReviewProtect::post_modify(qs, pre_cand, cand, me)
     }
 
@@ -416,6 +418,7 @@ impl Plugins {
         memberof::MemberOf::post_batch_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::post_batch_modify(qs, pre_cand, cand, me)?;
         delegation_guard::DelegationGuard::post_batch_modify(qs, pre_cand, cand, me)?;
+        privilege_mark::post_modify(qs, pre_cand, cand)?;
         access_review::AccessReviewProtect::post_batch_modify(qs, pre_cand, cand, me)
     }
 

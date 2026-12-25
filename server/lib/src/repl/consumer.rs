@@ -1,6 +1,9 @@
 use super::proto::*;
 use crate::{
-    plugins::Plugins,
+    plugins::{
+        privilege_mark::{self, ADMINS},
+        Plugins,
+    },
     prelude::*,
     server::{is_oauth2_client_provider, ChangeFlag, ServerPhase},
 };
@@ -9,12 +12,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-
-/// Kubidm: `admin` and `idm_admin` have their rights from these groups.
-const ADMINS: [(Uuid, Uuid); 2] = [
-    (UUID_ADMIN, UUID_SYSTEM_ADMINS),
-    (UUID_IDM_ADMIN, UUID_IDM_ADMINS),
-];
 
 /// Kubidm: what must keep its protection, see `consumer_keep_protected`.
 struct Protected {
@@ -66,26 +63,24 @@ impl QueryServerWriteTransaction<'_> {
     /// unless somebody took it out of `idm_high_privilege`. `admin` and `idm_admin` stay in their
     /// groups in the same way.
     ///
-    /// If a merge breaks the schema, an older server moves the entry to its own recycle bin and takes
-    /// it out of all groups, and others get that. A conflict of a group in between does the same.
+    /// It can get lost in other ways. If a merge breaks the schema, an older server moves the entry to
+    /// its own recycle bin and takes it out of all groups, and others get that. A conflict of a group in
+    /// between does the same. And if two servers change the same member list, the later change wins.
     /// The group would then be live with all its rights, but lower administrators could change its
-    /// members. A server with this check marks its own changes of a member list, see
-    /// `MEMBER_TRACE`, so a removal by such a server is one that somebody wanted. Of an older server
-    /// it isn't known, and then the protection stays.
+    /// members. If someone takes a group out, that leaves a mark on the group, see
+    /// `plugins::privilege_mark`. Without a new mark, the protection stays. An older server doesn't
+    /// make marks.
     ///
     /// Other memberships only give access, so they are logged and not restored.
     fn consumer_keep_protected(
         &mut self,
         before: Protected,
         pre_cand: &[Arc<EntrySealedCommitted>],
-        cand: &[EntrySealedCommitted],
     ) -> Result<(), OperationError> {
         #[cfg(test)]
         if crate::entry::merge_repair::OLDER_VERSION.get() {
             return Ok(());
         }
-        let merged: BTreeMap<Uuid, &EntrySealedCommitted> =
-            cand.iter().map(|entry| (entry.get_uuid(), entry)).collect();
         let privileged: BTreeSet<Uuid> = before
             .entries
             .iter()
@@ -141,7 +136,7 @@ impl QueryServerWriteTransaction<'_> {
             let mut in_doubt = is_unknown || uuid == UUID_IDM_HIGH_PRIVILEGE;
             if target.is_some() {
                 for group in protected_by {
-                    in_doubt |= self.consumer_removal_in_doubt(uuid, group, &merged)?;
+                    in_doubt |= self.consumer_removal_in_doubt(&entry, group, pre_cand)?;
                 }
             }
             let mut restored = None;
@@ -188,19 +183,19 @@ impl QueryServerWriteTransaction<'_> {
                 entry = %entry.get_display_id(),
                 ?restored,
                 ?not_restored,
-                "SECURITY: this entry was taken out of groups by an older server, or because changes from two servers didn't fit together. If it should not be in the restored group, take it out again on a server with this version. Add it to the other groups if it should be in them."
+                "SECURITY: this entry was taken out of groups by an older server, or by changes of two servers at the same time. If it should not be in the restored group, take it out again on a server with this version. Add it to the other groups if it should be in them."
             );
         }
         Ok(())
     }
 
-    /// Kubidm: whether `uuid` is no longer in `group`, and nobody is known to have wanted that.
-    /// `merged` are the entries as the pull merged them, before this server changed them further.
+    /// Kubidm: whether the pull took `entry` out of `group`, and nobody is known to have wanted that.
+    /// `pre_cand` are the entries as they were before the pull.
     fn consumer_removal_in_doubt(
         &mut self,
-        uuid: Uuid,
+        entry: &EntrySealedCommitted,
         group: Uuid,
-        merged: &BTreeMap<Uuid, &EntrySealedCommitted>,
+        pre_cand: &[Arc<EntrySealedCommitted>],
     ) -> Result<bool, OperationError> {
         let stored = match self.internal_search_all_uuid(group) {
             Ok(stored) => stored,
@@ -212,13 +207,19 @@ impl QueryServerWriteTransaction<'_> {
             return Ok(group != UUID_IDM_HIGH_PRIVILEGE
                 && stored.attribute_equality(Attribute::Class, &EntryClass::Conflict.into()));
         }
-        // If it is still a member, the group itself lost the protection, and gets it back or not.
-        Ok(
-            !stored.attribute_equality(Attribute::Member, &PartialValue::Refer(uuid))
-                && merged
-                    .get(&group)
-                    .is_some_and(|merged| !merged.get_changestate().is_member_traced()),
-        )
+        let member = PartialValue::Refer(entry.get_uuid());
+        if stored.attribute_equality(Attribute::Member, &member) {
+            // Then the group itself lost the protection, and gets it back or not.
+            return Ok(false);
+        }
+        let Some(pre) = pre_cand.iter().find(|pre| {
+            pre.get_uuid() == group && pre.attribute_equality(Attribute::Member, &member)
+        }) else {
+            return Ok(false);
+        };
+        // An older mark is from before it was added to the member list that this server had.
+        Ok(privilege_mark::removed_at(entry)
+            <= pre.get_changestate().get_attr_cid(&Attribute::Member))
     }
 
     /// Kubidm: let older servers take the entry out of their recycle bins, see `renew_repair`.
@@ -497,7 +498,7 @@ impl QueryServerWriteTransaction<'_> {
             e
         })?;
 
-        self.consumer_keep_protected(protected, &pre_cand, &cand)?;
+        self.consumer_keep_protected(protected, &pre_cand)?;
 
         self.changed_uuid.extend(cand.iter().map(|e| e.get_uuid()));
 

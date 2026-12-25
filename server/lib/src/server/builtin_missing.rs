@@ -14,6 +14,7 @@ use super::migrations::kubidm_extension_entries;
 use super::valueset_reference_uuids;
 use crate::event::ReviveRecycledEvent;
 use crate::migration_data::{dl14, dl_1_13};
+use crate::plugins::privilege_mark::removed_at;
 use crate::prelude::*;
 use crate::schema::SchemaTransaction;
 
@@ -130,9 +131,9 @@ pub(crate) fn is_shipped_privileged(uuid: Uuid) -> bool {
     SHIPPED_PRIVILEGED.contains(&uuid)
 }
 
-/// The live groups that `idm_high_privilege` lacks: itself, and if an older server wrote its members
-/// last, also those that Kubidm ships. That server can have taken them out by itself, see
-/// `MEMBER_TRACE`. Once this server wrote the members, a removal counts as wanted.
+/// The live groups that `idm_high_privilege` lacks: itself, and those that Kubidm ships, unless someone
+/// took them out. An older server can take them out by itself. It also makes no mark if someone does it,
+/// see `plugins::privilege_mark`, so such a group comes back once.
 fn lost_privileged<'a, T: QueryServerTransaction<'a>>(
     txn: &mut T,
     stored: &EntrySealedCommitted,
@@ -147,11 +148,18 @@ fn lost_privileged<'a, T: QueryServerTransaction<'a>>(
     if !is_member(&uuid) {
         lost.push(uuid);
     }
-    if !stored.get_changestate().is_member_traced() {
-        for member in SHIPPED_PRIVILEGED.iter() {
-            if *member != uuid && !is_member(member) && txn.internal_exists_uuid(*member)? {
-                lost.push(*member);
+    for member in SHIPPED_PRIVILEGED.iter() {
+        if *member == uuid || is_member(member) {
+            continue;
+        }
+        match txn.internal_search_all_uuid(*member) {
+            Ok(entry) => {
+                if entry.mask_recycled_ts().is_some() && removed_at(&entry).is_none() {
+                    lost.push(*member);
+                }
             }
+            Err(OperationError::NoMatchingEntries) => {}
+            Err(err) => return Err(err),
         }
     }
     Ok(lost)

@@ -9,6 +9,7 @@ use super::{
     Eattrs, Entry, EntryCommitted, EntryIncremental, EntryIncrementalNew, EntryInvalid,
     EntrySealedCommitted,
 };
+use crate::plugins::privilege_mark::removed_at;
 use crate::prelude::*;
 use crate::repl::cid::Cid;
 use crate::repl::entry::{EntryChangeState, State};
@@ -701,7 +702,7 @@ impl EntrySealedCommitted {
                 Attribute::SourceUuid,
                 &PartialValue::Uuid(UUID_IDM_HIGH_PRIVILEGE),
             ) || self.attribute_equality(Attribute::MemberOf, &high_privilege)
-                || is_shipped_privileged(uuid)
+                || (is_shipped_privileged(uuid) && removed_at(self).is_none())
                 // An older server moved it there, and nobody knows its groups any more.
                 || self.is_local_schema_conflict());
         is_privileged.then_some(UUID_IDM_HIGH_PRIVILEGE)

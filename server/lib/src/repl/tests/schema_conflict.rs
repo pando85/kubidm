@@ -851,6 +851,31 @@ async fn test_repl_schema_conflict_shipped_after_upgrade(server: &QueryServer) {
     assert_eq!(restored, Ok(false));
 }
 
+/// Two servers change `idm_high_privilege` at the same time, and only the later list counts. Nobody
+/// took a group out, so both stay in.
+#[tokio::test]
+async fn test_repl_schema_conflict_two_added() {
+    for a_first in [false, true] {
+        let a = &crate::testkit::setup_test(Default::default()).await;
+        let b = &crate::testkit::setup_test(Default::default()).await;
+        let ct = setup(&[a, b]).await;
+        // Otherwise it is protected through the other one.
+        let out = Modify::Removed(Attribute::Member, PartialValue::Refer(GROUP));
+        repl_modify(a, ct, PARENT, vec![out]).await;
+        repl_settle(&[a, b], ct + SECOND).await;
+        let ct = ct + SECOND * 10;
+        for (server, group, at) in [(a, GROUP, ct), (b, PARENT, ct + SECOND)] {
+            let add = Modify::Present(Attribute::Member, Value::ReferN(group));
+            repl_modify(server, at, UUID_IDM_HIGH_PRIVILEGE, vec![add]).await;
+        }
+        let servers = if a_first { [a, b] } else { [b, a] };
+        settled(&servers, ct + SECOND * 3, GROUP).await;
+        for server in servers {
+            assert!(is_protected(server, GROUP).await && is_protected(server, PARENT).await);
+        }
+    }
+}
+
 /// A removal on purpose after a repair stays, on whichever server it is made.
 #[tokio::test]
 async fn test_repl_schema_conflict_privilege_removed_later() {
