@@ -15,8 +15,8 @@ kubidmd domain show -c /etc/kubidm/server.toml            # note domain_uuid and
 kubidmd domain upgrade-check -c /etc/kubidm/server.toml   # every item must be PASS
 ```
 
-- Upgrade one `MAJOR.MINOR` series at a time (1.13 to 1.14, then 1.14 to 1.15), never skipping one. Read the release
-  notes of every version you cross.
+- Upgrade to the newest release: it is the only one that gets fixes. You can skip releases, but not a `MAJOR.MINOR`
+  series (1.13 to 1.14, then 1.14 to 1.15). Read the release notes of every version you cross.
 - A `FAIL` of `upgrade-check` lists the entries to fix first. A future upgrade with an open `FAIL` will fail.
 - Downgrades are not possible: going back is restoring a backup with the old version, see [Roll back](#roll-back).
 
