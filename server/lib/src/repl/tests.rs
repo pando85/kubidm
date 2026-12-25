@@ -24,6 +24,7 @@ mod builtin_missing;
 mod extension_level_8;
 mod jit_access;
 mod migration_change_ids;
+mod schema_conflict;
 mod stale_memberof;
 mod tombstone_uuid_reuse;
 mod trimmed_change_ids;
