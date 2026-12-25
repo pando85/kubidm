@@ -86,6 +86,9 @@ read permissions. The most effective method to secure resources for Kubidm is to
 -r--r-----   1 root           kubidm      212 28 Jul 16:53 server.toml
 ```
 
+The Debian package keeps this file at `/etc/kubidmd/server.toml`, owned by `root:kubidmd` with mode `0640`, and keeps
+the data in `/var/lib/private/kubidmd`, which systemd manages. The example below is for an install of your own.
+
 The Kubidm server should be run as "kubidm:kubidm" with the appropriate user and user private group created on your
 system. This applies to unixd configuration as well.
 

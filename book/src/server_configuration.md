@@ -2,6 +2,29 @@
 
 In this section we will configure your server and create its container instance.
 
+## Where the files are
+
+The server's files are in other places in a container than on a host:
+
+| What                 | Container image           | Debian package                       | Release archive and `platform/linux` unit   |
+| -------------------- | ------------------------- | ------------------------------------ | ------------------------------------------- |
+| Configuration file   | `/data/server.toml`       | `/etc/kubidmd/server.toml`           | `/etc/kubidm/server.toml`                   |
+| Database (`db_path`) | usually `/data/kubidm.db` | `/var/lib/private/kubidmd/kubidm.db` | usually `/var/lib/private/kubidm/kubidm.db` |
+| TLS chain and key    | usually in `/data/`       | `/etc/kubidmd/chain.pem`, `key.pem`  | as set in `server.toml`                     |
+| Local backups        | as set in `server.toml`   | `/var/lib/private/kubidmd/backups/`  | as set in `server.toml`                     |
+| Migrations directory | `/data/migrations.d`      | `/etc/kubidm/migrations.d`           | `/etc/kubidm/migrations.d`                  |
+| Admin socket         | `/data/kanidmd.sock`      | `/var/run/kubidmd/sock`              | `/var/run/kubidmd/sock`                     |
+| Web UI files         | `/hpkg`                   | `/usr/share/kubidmd/static`          | `/usr/share/kubidm/ui/hpkg`                 |
+| Server binary        | `/sbin/kubidmd`           | `/usr/bin/kubidmd`                   | `/usr/sbin/kubidmd` (what the unit runs)    |
+| systemd unit         | none                      | `kubidmd.service`                    | `kanidmd.service`                           |
+
+A database migrated from Kanidm is usually `kanidm.db`. The release archive holds only the binary and the web UI files
+(`hpkg`): copy them to the paths above. `/var/lib/kubidmd` and `/var/lib/kubidm` are symbolic links that systemd makes
+to the directories in `/var/lib/private/`.
+
+Commands in this book that use `/data/` are for containers. The runbooks and examples that use `/etc/kubidmd/` and
+`/var/lib/private/kubidmd/` use the paths of the Debian package: replace them with yours.
+
 ## Configuring server.toml
 
 There are two methods for configuration:
