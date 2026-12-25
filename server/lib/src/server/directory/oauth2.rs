@@ -267,6 +267,34 @@ impl QueryServerReadTransaction<'_> {
         })
     }
 
+    /// The group with this name, SPN or UUID, for someone who may create clients. They may name every
+    /// group in the scopes of a client, also one that they can't see, and learn only that it is
+    /// there.
+    ///
+    /// [`OperationError::NoMatchingEntries`] if nothing has this name, or something else has.
+    #[instrument(level = "debug", skip_all)]
+    pub fn directory_client_group(
+        &mut self,
+        ident: &Identity,
+        name: &str,
+    ) -> Result<Uuid, OperationError> {
+        if !self.directory_may_create(ident, DirectoryKind::Clients) {
+            return Err(OperationError::AccessDenied);
+        }
+        let uuid = self.name_to_uuid(name).map_err(|err| match err {
+            // Something that can't be a name.
+            OperationError::InvalidValueState => OperationError::NoMatchingEntries,
+            err => err,
+        })?;
+        let is_group = self.internal_exists(&filter!(f_and!([
+            f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)),
+            f_eq(Attribute::Class, EntryClass::Group.into())
+        ])))?;
+        is_group
+            .then_some(uuid)
+            .ok_or(OperationError::NoMatchingEntries)
+    }
+
     /// The groups of a map, by name, each with its values.
     fn directory_by_group(
         &mut self,
@@ -509,6 +537,18 @@ mod tests {
             txn.directory_oauth2_client_secret(&admin, PHONE),
             Err(OperationError::AccessDenied)
         );
+        // The scopes of a new client can name a group that they can't see, and nothing else.
+        assert!(txn.directory_may_create(&admin, KIND));
+        for name in ["editors", EDITORS.to_string().as_str()] {
+            assert_eq!(txn.directory_client_group(&admin, name), Ok(EDITORS));
+        }
+        for name in ["editor", "wiki", "nothing", "", "no name"] {
+            assert_eq!(
+                txn.directory_client_group(&admin, name),
+                Err(OperationError::NoMatchingEntries),
+                "{name}"
+            );
+        }
         // Another kind of entry is not a client.
         assert_eq!(
             txn.directory_oauth2_client(&admin, ADMIN).err(),
@@ -576,6 +616,15 @@ mod tests {
             txn.directory_oauth2_client_secret(&editor, WIKI),
             Err(OperationError::AccessDenied)
         );
+
+        // They can't ask which groups there are.
+        assert!(!txn.directory_may_create(&editor, KIND));
+        for name in ["editors", "nothing"] {
+            assert_eq!(
+                txn.directory_client_group(&editor, name),
+                Err(OperationError::AccessDenied)
+            );
+        }
 
         // For anyone else there is no such client, as if it did not exist.
         let nobody = reader(&mut txn, NOBODY);

@@ -430,6 +430,7 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
         "/ui/admin/oauth2?q=nav_clien",
         "/ui/admin/person/new",
         "/ui/admin/group/new",
+        "/ui/admin/oauth2/new",
     ] {
         let html = page(plain, path).await;
         for hidden in [
@@ -514,6 +515,10 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
                 "{who} {path} {status}"
             );
             assert!(!html.contains("token="), "{who} {path}");
+            // Not that they lack the right, because they have it.
+            if who == "locked" && path.ends_with("/remove") {
+                assert!(html.contains("First confirm that it"), "{path} {html}");
+            }
             assert!(
                 who == "locked" || !html.contains("nav_secret"),
                 "{who} {path}"

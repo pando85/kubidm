@@ -875,3 +875,124 @@ async fn test_web_directory_oauth2_client(rsclient: &KubidmClient) {
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
     assert!(!gone.html.contains(&secret));
 }
+
+/// Adding an OAuth2 client: who can, what is wrong with a form, and that the client works.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_directory_oauth2_client_new(rsclient: &KubidmClient) {
+    const CREATE: &str = "/oauth2/create";
+    const WIKI: [(&str, &str); 7] = [
+        ("display_name", "Team Wiki"),
+        ("name", "dir_wiki"),
+        ("type", "confidential"),
+        ("landing", "https://wiki.example.com"),
+        (
+            "redirects",
+            "https://wiki.example.com/callback\r\napp://wiki",
+        ),
+        ("group", GROUP),
+        ("scopes", "openid email"),
+    ];
+    let with = |changes: &[(&'static str, &'static str)]| {
+        WIKI.map(|(name, value)| {
+            let change = changes.iter().find(|(changed, _)| *changed == name);
+            (name, change.map_or(value, |(_, value)| *value))
+        })
+    };
+    let get = async |name: &str| {
+        rsclient
+            .idm_oauth2_rs_get(name)
+            .await
+            .expect("Failed to get the client")
+    };
+    login_idm_admin(rsclient).await;
+    rsclient
+        .idm_group_create(GROUP, None)
+        .await
+        .expect("Failed to create the group");
+    let plain = visitor(rsclient, PLAIN, &[]).await;
+    let admin = visitor(rsclient, "dir_oauth2_admin", &["idm_oauth2_admins"]).await;
+
+    // Without the right there is no form, and the answers tell nothing about groups.
+    plain.unlock().await;
+    let html = plain.page("/ui/admin/oauth2/new").await;
+    assert!(html.contains("no right to add OAuth2 clients") && !html.contains("hx-post"));
+    assert!(!plain
+        .page("/ui/admin/oauth2")
+        .await
+        .contains("/ui/admin/oauth2/new"));
+    let mut answers = Vec::new();
+    for group in [GROUP, "dir_no_such_group", ""] {
+        let refused = plain.post(CREATE, &with(&[("group", group)])).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN);
+        let words = refused.html.split("Operation").next().map(str::to_string);
+        answers.push(words);
+    }
+    assert!(answers.iter().all(|words| *words == answers[0]));
+
+    // With the right, but before confirming that it is them.
+    let html = admin.page("/ui/admin/oauth2/new").await;
+    assert!(html.contains("href=\"/ui/unlock\"") && !html.contains("hx-post"));
+    let refused = admin.post(CREATE, &WIKI).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(refused.html.contains("First confirm that it"));
+    assert!(get("dir_wiki").await.is_none());
+
+    admin.unlock().await;
+    assert!(admin
+        .page("/ui/admin/oauth2")
+        .await
+        .contains("/ui/admin/oauth2/new"));
+    assert_eq!(
+        admin.forge(CREATE, &WIKI).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // Something that has the name, but is not a group, gets the same answer.
+    for (changes, words) in [
+        ([("name", "dir wiki!")], "This can&#39;t be a client ID."),
+        ([("name", GROUP)], "Another entry already uses dir_group."),
+        ([("landing", "wiki")], "Enter a full address"),
+        ([("redirects", "/callback")], "is not a full address"),
+        ([("group", "dir_no_such_group")], "No group has this name."),
+        ([("group", PLAIN)], "No group has this name."),
+        ([("scopes", "openid e/mail")], "separate the scopes"),
+    ] {
+        let again = admin.post(CREATE, &with(&changes)).await;
+        assert_eq!(again.status, StatusCode::OK, "{changes:?}");
+        assert!(again.redirect.is_empty(), "{changes:?}");
+        assert!(again.html.contains(words), "{changes:?} {}", again.html);
+        assert!(again.html.contains("Team Wiki"), "{changes:?}");
+        assert!(get("dir_wiki").await.is_none(), "{changes:?}");
+    }
+
+    let created = admin.post(CREATE, &WIKI).await;
+    assert!(
+        created.redirect.ends_with("/view?done=added"),
+        "{}",
+        created.html
+    );
+    let html = admin.page(&created.redirect).await;
+    assert!(html.contains("The client was added.") && html.contains("Show secret"));
+    assert!(html.contains("is open to <b>1 group</b>") && html.contains("email, openid"));
+    assert!(html.contains("https://wiki.example.com/callback") && html.contains("app://wiki"));
+    let client = get("dir_wiki").await.expect("No client");
+    assert_eq!(client.attrs["oauth2_strict_redirect_uri"], ["true"]);
+    // The server made the secret, and the answer does not have it.
+    let secret = rsclient
+        .idm_oauth2_rs_get_basic_secret("dir_wiki")
+        .await
+        .expect("Failed to get the secret")
+        .expect("No secret");
+    assert!(!created.html.contains(&secret) && !html.contains(&secret));
+
+    // The least that a client needs.
+    let phone = [
+        ("display_name", "Phone App"),
+        ("name", "dir_phone"),
+        ("type", "public"),
+        ("landing", "https://phone.example.com"),
+    ];
+    let created = admin.post(CREATE, &phone).await;
+    let html = admin.page(&created.redirect).await;
+    assert!(html.contains("is open to <b>nobody yet</b>") && !html.contains("Show secret"));
+    assert!(html.contains("Can&#39;t receive the sign-in") && html.contains("Required"));
+}

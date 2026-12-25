@@ -248,6 +248,27 @@ test("OAuth2 clients", async ({ page, request }) => {
         await picture(page, "oauth2-client-deleted");
     });
 
+    await test.step("Add a client", async () => {
+        await page.goto("/ui/admin/oauth2");
+        await page.getByRole("link", { name: "Add OAuth2 client" }).click();
+        await expect(page.locator("#display_name")).toBeFocused();
+        await picture(page, "oauth2-client-new");
+        await page.locator("#display_name").fill("Photo Library");
+        await page.locator("#name").fill("photo_library");
+        await page.locator("#landing").fill("https://photos.example.com");
+        await page.locator("#redirects").fill("https://photos.example.com/callback\nphotos.example.com/mobile");
+        await page.locator("#group").fill("wiki_readers");
+        await button(page, "Add OAuth2 client").click();
+        await expect(page.getByText("photos.example.com/mobile is not a full address.")).toBeVisible();
+        await expect(page.locator("#redirects")).toBeFocused();
+        await picture(page, "oauth2-client-new-error");
+        await page.locator("#redirects").fill("https://photos.example.com/callback\napp://com.example.photos");
+        await button(page, "Add OAuth2 client").click();
+        await expect(page.getByText("The client was added.")).toBeVisible();
+        await expect(heading(page)).toContainText("Photo Library is open to 1 group");
+        await picture(page, "oauth2-client-added");
+    });
+
     await test.step("A long name without spaces", async () => {
         await client("_basic", "long_name", "W".repeat(120));
         await page.goto(`/ui/admin/oauth2/${await idmAdmin.uuid("oauth2", "long_name")}/view`);

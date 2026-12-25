@@ -20,6 +20,10 @@
 		<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/oauth2">OAuth2</a></li><li class="breadcrumb-item active" aria-current="page">(( name ))</li></ol></nav>
 		(% include "admin/neighbours.html" %)
 	</div>
+	(% if done == Some(Done::Added) %)
+	(% let done_words = page.added_words() %)
+	(% include "admin/done.html" %)
+	(% endif %)
 	(% if let Some(words) = page.locked_words() %)
 	<div class="k-note">
 		(% include "kit/icons/lock.html" %)

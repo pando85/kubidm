@@ -285,13 +285,16 @@ the discovery URL to copy into the application. What your account may not read i
 
 Members of `idm_oauth2_admins` can also do this there, after they confirm that it is them:
 
+- **Add OAuth2 client** creates a confidential or public client. You can enter its redirect URLs and one group that can
+  use it, with the scopes of that group, or do that later with the command line tool. Until a group has scopes, nobody
+  can sign in to the application.
 - **Show secret** shows the secret of a confidential client. It is not part of the page before, and goes away when you
   leave the page. The server logs who asked for it.
 - **Delete client** moves the client to the [recycle bin](../recycle_bin.md). Nobody can sign in to the application
   until the client is restored. Deleting it also takes it out of its [sign-in policies](oauth2/sign_in_policies.md), and
   restoring does not put it back: **set them again right after restoring the client**.
 
-To create or change a client, use the command line tool.
+To change a client, use the command line tool.
 
 ### Configure the Client/Resource Server
 

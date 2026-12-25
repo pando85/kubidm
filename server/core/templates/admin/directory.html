@@ -20,19 +20,13 @@
 				autocomplete="off" value="(( results.query ))">
 			<span class="k-searching" aria-hidden="true">Searching…</span>
 		</form>
-		(% if may_create && !results.is_clients() %)
-		<div class="k-end"><a class="btn btn-primary btn-sm" href="(% if results.is_groups() %)/ui/admin/group/new(% else %)/ui/admin/person/new(% endif %)">(% include "kit/icons/plus.html" %)(% if results.is_groups() %)Add group(% else %)Add person(% endif %)</a></div>
+		(% if may_create %)
+		<div class="k-end"><a class="btn btn-primary btn-sm" href="(% if results.is_groups() %)/ui/admin/group/new(% else if results.is_clients() %)/ui/admin/oauth2/new(% else %)/ui/admin/person/new(% endif %)">(% include "kit/icons/plus.html" %)(% if results.is_groups() %)Add group(% else if results.is_clients() %)Add OAuth2 client(% else %)Add person(% endif %)</a></div>
 		(% endif %)
 	</div>
 	<div id="directory-status" class="visually-hidden" role="status"></div>
 	<div id="directory-results" class="k-card">
 		(% include "admin/directory_results.html" %)
 	</div>
-	(% if may_create && results.is_clients() %)
-	<div class="k-note">
-		(% include "kit/icons/terminal.html" %)
-		<div class="k-min0"><p>Add and change OAuth2 clients with the command line tool: <span class="k-mono">kubidm system oauth2</span></p></div>
-	</div>
-	(% endif %)
 </main>
 (% endblock %)

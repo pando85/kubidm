@@ -67,7 +67,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Web interface: **Admin > OAuth2** has a page for each client, and a search. The page shows who can use the client,
   with which scopes and claims, its addresses and its settings, as far as the rights of the person allow. People who may
   read the client secret can show it after they confirm that it is them, and people who may delete the client can do so.
-  Creating and changing clients still needs the command line tool. See
+  People who may create clients can add one, with its redirect addresses and the group that can use it. Changing a
+  client still needs the command line tool. See
   [In the Web Interface](https://pando85.github.io/kubidm/master/integrations/oauth2.html#in-the-web-interface)
 - Web interface: "Admin" no longer needs the group `idm_ui_enable_experimental_features`. It appears for everyone who
   can manage people, groups or OAuth2 clients, also for the entry manager of a single group, and has only the pages that

@@ -52,6 +52,7 @@ fn html((record, client): (DirectoryRecord, OAuth2ClientDetail), privileged: boo
         navbar_ctx: navbar(Page::Client(page.name().to_string())).say(|band| page.sentence(band)),
         page,
         neighbours: None,
+        done: None,
     }
     .render()
     .expect("render")
