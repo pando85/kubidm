@@ -458,10 +458,64 @@ impl BackupMetrics {
         self.changed.notified().await
     }
 
+    /// What is known of each destination and of the WAL archive, for the status of the server.
+    pub(crate) fn snapshot(&self) -> BackupSnapshot {
+        self.with_state(|state| BackupSnapshot {
+            destinations: state
+                .destinations
+                .iter()
+                .map(|(destination, metrics)| DestinationSnapshot {
+                    destination: destination.clone(),
+                    last_success: metrics.backups.last,
+                    last_failure: metrics.backup_failures.last,
+                    verification: (destination.is_verified()
+                        && (state.full_verification || metrics.has_verification_events()))
+                    .then_some(VerificationSnapshot {
+                        last_success: metrics.verifications.last,
+                        last_failure: metrics.verification_failures.last,
+                        last_error: metrics.verification_errors.last,
+                    }),
+                })
+                .collect(),
+            wal_archive: state.pitr.map(|pitr| WalArchiveSnapshot {
+                last_success: pitr.syncs.last,
+                last_failure: pitr.failures.last,
+            }),
+        })
+    }
+
     /// The metrics in the Prometheus text exposition format.
     pub fn render(&self) -> String {
         self.with_state(|state| render(state))
     }
+}
+
+/// The times in [`BackupMetrics`]: Unix times, None when nothing is known.
+#[derive(Debug, Default)]
+pub(crate) struct BackupSnapshot {
+    pub destinations: Vec<DestinationSnapshot>,
+    pub wal_archive: Option<WalArchiveSnapshot>,
+}
+
+#[derive(Debug)]
+pub(crate) struct DestinationSnapshot {
+    pub destination: BackupDestination,
+    pub last_success: Option<Duration>,
+    pub last_failure: Option<Duration>,
+    pub verification: Option<VerificationSnapshot>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VerificationSnapshot {
+    pub last_success: Option<Duration>,
+    pub last_failure: Option<Duration>,
+    pub last_error: Option<Duration>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct WalArchiveSnapshot {
+    pub last_success: Option<Duration>,
+    pub last_failure: Option<Duration>,
 }
 
 /// Write `content` to `path` through a temporary file in the same directory, renamed over

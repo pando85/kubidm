@@ -99,6 +99,33 @@ names a peer.
   it never did. After a restore, `kubidm_protecting_groups_missing` is 0 again, but check the changes that were made
   while the group was missing. The alert below ends by itself after a day.
 
+### State of a server for its operators
+
+Three endpoints tell more about one server than the public ones, to members of `domain_admins` only. `system_admins` are
+members of it by default, `idm_admins` are not. Everyone else gets 403.
+
+| Endpoint                            | Answers                                                                                        |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `GET /v1/server_status/backup`      | Last backup and verification for each place, WAL archive, next run                             |
+| `GET /v1/server_status/audit`       | For each audit sink, the events delivered and lost since the server started                    |
+| `GET /v1/server_status/replication` | The replication state, and when this server last had all changes of each partner it pulls from |
+
+- Each answer is only about the server that gives it, and has its `server_uuid`. Behind a load balancer, the next answer
+  can come from another one.
+- They read what the server has in memory. They don't ask S3, an audit sink or a partner.
+- A `state` says when something is not known: `none_known` for a backup, `no_events_yet` for an audit sink. An audit
+  sink of the kind `log` or `otlp` is at best `handed_over`, as nothing tells the server whether the events arrived.
+- A backup is `overdue` if the next one should have ended an hour ago, and the WAL archive after three missed intervals,
+  at least 10 minutes.
+- A replication partner can be `behind`: it answers, but doesn't hand over its changes. `/readyz` and `/metrics` count
+  such a partner as healthy.
+- They don't have addresses or paths. The partners have numbers instead, and the log of the server says when it starts
+  which is which: `Replication partner 1 of the status of this server is ...`. The numbers stay the same as long as the
+  replication configuration does.
+
+A read-only API token of a service account in `domain_admins` is enough, but keep in mind what else that group may do.
+For monitoring, prefer `/metrics`.
+
 ## Fix
 
 1. Enable the metrics endpoint with a token, then restart the server (the token file is read at start, and a missing or

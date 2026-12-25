@@ -316,9 +316,9 @@ this.
 | Public list of enabled federation providers for the login page                                                                                      | U2       | ⏳     |                                                    |
 | Sign-in denial reasons carried in the authorise response, for the web UI only                                                                       | U2       | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
 | CLI and SDK for ACP conditions (raw API only before)                                                                                                | U5       | ✅     | [#784](https://github.com/pando85/kubidm/pull/784) |
-| Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand) | U4       | ⏳     |                                                    |
-| Audit sink status API (today metrics only)                                                                                                          | U4       | ⏳     |                                                    |
-| Structured replication-health endpoint (today only in the `/readyz` body)                                                                           | U4       | ⏳     |                                                    |
+| Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand) | U4       | 🔄     |                                                    |
+| Audit sink status API (today metrics only)                                                                                                          | U4       | 🔄     |                                                    |
+| Structured replication-health endpoint (today only in the `/readyz` body)                                                                           | U4       | 🔄     |                                                    |
 
 ## Operations backlog ⏳
 

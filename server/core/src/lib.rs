@@ -41,6 +41,7 @@ mod interval;
 mod ldaps;
 mod repl;
 mod scim_provisioning;
+mod server_status;
 mod tcp;
 mod utils;
 
@@ -65,6 +66,7 @@ use crate::{
     config::{Configuration, OnlineBackup, ServerRole},
     interval::{IntervalActor, ProtectionGate},
     repl::ReplicationServerHandles,
+    server_status::ServerStatus,
 };
 use crypto_glue::{
     s256::{Sha256, Sha256Output},
@@ -1967,6 +1969,15 @@ async fn launch_server_tasks(
         }
     };
 
+    // Kubidm: what the people who operate the server see of its state.
+    let server_status = Arc::new(ServerStatus::new(
+        config,
+        backup_metrics.clone(),
+        audit_metrics.clone(),
+        tracker,
+        duration_from_epoch_now(),
+    ));
+
     // The metrics endpoint, and the token it requires when one is configured. A token
     // that can not be read fails the start rather than serving the metrics without it.
     let metrics_endpoint = match config
@@ -2016,6 +2027,7 @@ async fn launch_server_tasks(
         &tls_acceptor_reload_tx,
         metrics_endpoint,
         branding,
+        server_status,
     )
     .await
     .inspect_err(|err| {
