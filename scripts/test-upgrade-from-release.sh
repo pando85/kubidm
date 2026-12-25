@@ -18,9 +18,13 @@
 #
 # Every input can be overridden through the environment, see CONFIG in upgrade-test-lib.sh.
 
+# shellcheck disable=SC2034 # used in upgrade-test-lib.sh
 TEST_NAME=upgrade-from-release
-# shellcheck source=scripts/upgrade-test-lib.sh
+# shellcheck source=scripts/upgrade-test-lib.sh disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/upgrade-test-lib.sh"
+
+LINK_PW="Upgrade-Test-Link-Pw-28461-z"
+ADMIN_TOKENS="${STATE}/admin-tokens.json"
 
 # ----------------------------------------------------------------------------
 # Docker / client helpers
@@ -439,6 +443,7 @@ EOF
 
 s_start_old() {
     start_server old "${OLD_SERVER_IMAGE}"
+    # shellcheck disable=SC2034 # used in upgrade-test-lib.sh
     SERVER_UP=1
     docker exec "${SERVER}" /sbin/kubidmd scripting recover-account idm_admin |
         jq -er 'select(.status == "ok") | .output' >"${STATE}/idm_admin.pw"

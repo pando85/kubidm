@@ -19,8 +19,9 @@
 #
 # Every input can be overridden through the environment, see CONFIG in upgrade-test-lib.sh.
 
+# shellcheck disable=SC2034 # used in upgrade-test-lib.sh
 TEST_NAME=upgrade-two-nodes
-# shellcheck source=scripts/upgrade-test-lib.sh
+# shellcheck source=scripts/upgrade-test-lib.sh disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/upgrade-test-lib.sh"
 
 # How long a change may take to arrive. The nodes pull every second.

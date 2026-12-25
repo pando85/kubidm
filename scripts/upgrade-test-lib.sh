@@ -32,8 +32,8 @@ KEEP_ENV="${KEEP_ENV:-0}"
 WORK_DIR="${WORK_DIR:-}"
 ARTIFACT_DIR="${ARTIFACT_DIR:-}"
 
+# shellcheck disable=SC2034 # used in the tests
 PW="Upgrade-Test-Person-Pw-73519-q"
-LINK_PW="Upgrade-Test-Link-Pw-28461-z"
 
 RUN_ID="ufr-$(date +%s)-$$"
 NET="${RUN_ID}-net"
@@ -54,7 +54,6 @@ ARTIFACT_DIR="$(cd "${ARTIFACT_DIR}" && pwd)"
 STATE="${WORK_DIR}/state"
 BASE="${STATE}/baseline"
 CA="${WORK_DIR}/ca.pem"
-ADMIN_TOKENS="${STATE}/admin-tokens.json"
 SETUP_LOG="${ARTIFACT_DIR}/setup.log"
 mkdir -p "${STATE}" "${BASE}"
 : >"${SETUP_LOG}"
