@@ -13,6 +13,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Security
 
+- Replication: people could keep access on other servers after it was taken away. If a group was taken out of its parent
+  group and also changed, for example its description, before another server pulled, the members of the group kept what
+  the parent grants on that server, up to high privilege. The same happened on the server that first saw two groups
+  with the same name, which moves both to the recycle bin. `kubidmd database verify` does not report it. Also, after two
+  servers created a group with the same UUID, members of the group that stays could lose their membership on one
+  server. Affects v1.13.0-rc.1 to rc.3, and Kanidm has the same code. **Upgrade every server.** The upgrade does not
+  correct memberships that are already wrong. See
+  [Access Stays on One Node](https://pando85.github.io/kubidm/master/runbooks/replication.html#access-stays-on-one-node)
 - Outbound SCIM: a target that repeated its bearer token in an error could get it stored as the target's last error, and
   from there logged and audited. The detail of a `401` is now dropped, another detail that holds the token, or a piece
   of it, is withheld, and transport and parse errors no longer name the URL or quote the response. Affects v1.13.0-rc.1

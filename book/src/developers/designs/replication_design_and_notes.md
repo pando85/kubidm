@@ -231,12 +231,33 @@ References are classified into categories that determine how they are handled du
     identity-critical references (e.g., access control target groups).
 - Derived references are skipped during validation since they are rebuilt by subsequent plugin passes.
 
+### Memberships After a Pull
+
+`memberof`, `directmemberof` and `dynmember` are not replicated. An entry that arrives is stored without them, and the
+`memberof` plugin computes them again. It starts with the entries that arrived, and goes on to the members of a group
+only if the `memberof` of the group changed. Three cases need more than the stored entries show, see `post_modify_inner`
+in `plugins/memberof.rs`:
+
+- A group that arrives has lost its `memberof` already. If it is now in no other group, the result is empty too, which
+  looks like no change. So the plugin compares with the entry as it was before the pull. Without this, its members keep
+  what the former parents grant.
+- A group that `attrunique` or `refint` moves to the recycle bin because of a conflict still looks live in the list of
+  changed entries, or is not in that list. So the plugin always computes the members of all groups in a conflict.
+- If two servers created a group with the same UUID, `refint` takes that UUID out of the `memberof` of all entries, also
+  of the members of the group that stays. The same rule gives it back to them.
+
+Upstream has the same code and none of the three. The tests in `repl/tests/stale_memberof.rs` compare the stored
+memberships with a full computation, also after random changes on three servers.
+
 ### Database Verification
 
 The `verify` operation checks database consistency and reports refint violations. It skips derived references
 (`MemberOf` always; `DynMember` only for `DynGroup` entries) since these are expected to be temporarily inconsistent and
 are rebuilt by plugin passes. Only authoritative references with missing targets are reported as `RefintNotUpheld`
 errors.
+
+For memberships, `verify` compares only `directmemberof` with the members of the groups. A wrong `memberof` with a right
+`directmemberof` is not reported.
 
 Verification errors include structured diagnostics: the internal entry ID, the entry's UUID, the entry's name (if
 available), the attribute containing the dangling reference, and the missing target UUID. This enables operators to

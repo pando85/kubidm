@@ -104,6 +104,17 @@ fn time_bounded_member_uuids<VALID, STATE>(
         .flat_map(|map| map.keys().copied())
 }
 
+/// Kubidm: all that `group` lists as a member, whether its grant is valid or not. Just-in-time
+/// members are not listed on the group.
+fn listed_members(group: &EntrySealedCommitted) -> BTreeSet<Uuid> {
+    [Attribute::Member, Attribute::DynMember]
+        .into_iter()
+        .filter_map(|attr| group.get_ava_as_refuuid(attr))
+        .flatten()
+        .chain(time_bounded_member_uuids(group))
+        .collect()
+}
+
 fn do_group_memberof(
     qs: &mut QueryServerWriteTransaction,
     uuid: Uuid,
@@ -462,7 +473,18 @@ fn do_leaf_memberof(
 /// [`apply_memberof_inner`].
 pub(super) fn apply_memberof(
     qs: &mut QueryServerWriteTransaction,
+    affected_uuids: BTreeSet<Uuid>,
+) -> Result<(), OperationError> {
+    apply_memberof_after_repl(qs, affected_uuids, BTreeSet::new())
+}
+
+/// Kubidm: [`apply_memberof`], for groups that replication stored without their memberof.
+fn apply_memberof_after_repl(
+    qs: &mut QueryServerWriteTransaction,
     mut affected_uuids: BTreeSet<Uuid>,
+    // The groups among the affected that had a memberof before. The one that is stored doesn't
+    // show that it changed, if the group is now in no other group.
+    mut cleared_groups: BTreeSet<Uuid>,
 ) -> Result<(), OperationError> {
     // Referential integrity already wrote the memberof of these, so the recompute sees no
     // change for them.
@@ -470,7 +492,7 @@ pub(super) fn apply_memberof(
     let mut looped = BTreeSet::new();
     let mut round = 0;
     loop {
-        apply_memberof_inner(qs, affected_uuids, &mut changed)?;
+        apply_memberof_inner(qs, affected_uuids, &mut cleared_groups, &mut changed)?;
         if changed.is_empty() {
             return Ok(());
         }
@@ -490,6 +512,8 @@ fn apply_memberof_inner(
     // TODO: Experiment with HashSet/BTreeSet here instead of vec.
     // May require https://github.com/rust-lang/rust/issues/62924 to allow popping
     mut affected_uuids: BTreeSet<Uuid>,
+    // Kubidm: see apply_memberof_after_repl. Each one is taken out once it is processed.
+    cleared_groups: &mut BTreeSet<Uuid>,
     // Kubidm: collects the entries whose memberof changed.
     changed: &mut BTreeSet<Uuid>,
 ) -> Result<(), OperationError> {
@@ -541,7 +565,8 @@ fn apply_memberof_inner(
             do_group_memberof(qs, guuid, &mut tgte)?;
 
             // Did we change? Note we don't check if the class changed, only if mo changed.
-            if pre.get_ava_set(Attribute::MemberOf) != tgte.get_ava_set(Attribute::MemberOf)
+            if cleared_groups.remove(&guuid)
+                || pre.get_ava_set(Attribute::MemberOf) != tgte.get_ava_set(Attribute::MemberOf)
                 || pre.get_ava_set(Attribute::DirectMemberOf)
                     != tgte.get_ava_set(Attribute::DirectMemberOf)
             {
@@ -925,19 +950,12 @@ impl Plugin for MemberOf {
         // the filter as it exists.
         //
         // In these cases we need to force dynmembers to be reloaded if any conflict occurs
-        // to ensure that all our memberships are accurate.
-        let force_dyngroup_cand_update = !conflict_uuids.is_empty();
+        // to ensure that all our memberships are accurate. This is done in post_modify_inner.
 
         // IMPORTANT - we need this for now so that dyngroup doesn't error on us, since
         // repl is internal and dyngroup has a safety check to prevent external triggers.
         let ident_internal = Identity::from_internal();
-        Self::post_modify_inner(
-            qs,
-            pre_cand,
-            cand,
-            &ident_internal,
-            force_dyngroup_cand_update,
-        )
+        Self::post_modify_inner(qs, pre_cand, cand, &ident_internal, conflict_uuids)
     }
 
     #[instrument(level = "debug", name = "memberof_post_modify", skip_all)]
@@ -947,7 +965,7 @@ impl Plugin for MemberOf {
         cand: &[Entry<EntrySealed, EntryCommitted>],
         me: &ModifyEvent,
     ) -> Result<(), OperationError> {
-        Self::post_modify_inner(qs, pre_cand, cand, &me.ident, false)
+        Self::post_modify_inner(qs, pre_cand, cand, &me.ident, &BTreeSet::new())
     }
 
     #[instrument(level = "debug", name = "memberof_post_batch_modify", skip_all)]
@@ -957,7 +975,7 @@ impl Plugin for MemberOf {
         cand: &[Entry<EntrySealed, EntryCommitted>],
         me: &BatchModifyEvent,
     ) -> Result<(), OperationError> {
-        Self::post_modify_inner(qs, pre_cand, cand, &me.ident, false)
+        Self::post_modify_inner(qs, pre_cand, cand, &me.ident, &BTreeSet::new())
     }
 
     #[instrument(level = "debug", name = "memberof_pre_delete", skip_all)]
@@ -1304,8 +1322,10 @@ impl MemberOf {
         pre_cand: &[Arc<EntrySealedCommitted>],
         cand: &[EntrySealedCommitted],
         ident: &Identity,
-        force_dyngroup_cand_update: bool,
+        // Kubidm: only replication finds conflicts.
+        conflict_uuids: &BTreeSet<Uuid>,
     ) -> Result<(), OperationError> {
+        let force_dyngroup_cand_update = !conflict_uuids.is_empty();
         let dyngroup_change = super::dyngroup::DynGroup::post_modify(
             qs,
             pre_cand,
@@ -1326,6 +1346,10 @@ impl MemberOf {
             .chain(dyngroup_change)
             .chain(jit_affected)
             .collect();
+
+        // Kubidm: whether a group went to the recycle bin, came back, or is in a conflict.
+        let mut recheck_jit = false;
+        let mut cleared_groups = BTreeSet::new();
 
         for (pre, post) in pre_cand.iter().zip(cand.iter()).filter(|(pre, post)| {
             post.attribute_equality(Attribute::Class, &EntryClass::Group.into())
@@ -1360,12 +1384,15 @@ impl MemberOf {
             // Kubidm: a group that is recycled or revived loses or gets all its members, although
             // it lists the same ones. A replicated delete arrives here, not in post_delete.
             if pre.mask_recycled_ts().is_some() != post.mask_recycled_ts().is_some() {
-                for group in [pre.as_ref(), post] {
-                    for attr in [Attribute::Member, Attribute::DynMember] {
-                        affected_uuids.extend(group.get_ava_as_refuuid(attr).into_iter().flatten());
-                    }
-                    affected_uuids.extend(time_bounded_member_uuids(group));
-                }
+                recheck_jit = true;
+                affected_uuids.extend(listed_members(pre));
+                affected_uuids.extend(listed_members(post));
+            }
+
+            // Kubidm: memberof is not replicated, so a replicated group is stored without it.
+            if pre.attribute_pres(Attribute::MemberOf) && !post.attribute_pres(Attribute::MemberOf)
+            {
+                cleared_groups.insert(post.get_uuid());
             }
 
             // Compare the full grant, not just the member uuid, so that a change to
@@ -1380,7 +1407,33 @@ impl MemberOf {
             );
         }
 
-        apply_memberof(qs, affected_uuids)
+        // Kubidm: the members of all groups in a conflict are affected. A group that a plugin moved
+        // to the recycle bin is still live in cand, or not in cand at all. And if two groups have
+        // the same uuid, referential integrity also takes that uuid out of the memberof of the
+        // members of the group that wins.
+        if !conflict_uuids.is_empty() {
+            let conflicts = qs.internal_search(filter_all!(f_or(
+                conflict_uuids
+                    .iter()
+                    .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(*uuid)))
+                    .collect()
+            )))?;
+            for group in conflicts
+                .iter()
+                .filter(|e| e.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
+            {
+                recheck_jit = true;
+                affected_uuids.extend(listed_members(group));
+            }
+        }
+
+        // Kubidm: the requests don't say who was a just-in-time member of these groups, because
+        // referential integrity has removed the group from them.
+        if recheck_jit {
+            affected_uuids.extend(jit_live_members(qs)?);
+        }
+
+        apply_memberof_after_repl(qs, affected_uuids, cleared_groups)
     }
 }
 

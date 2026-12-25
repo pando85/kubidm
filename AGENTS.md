@@ -309,6 +309,10 @@ refuses the result, or starts on it and reads it when the extension level is the
   back, revocations are lost, or a server can't start again. An upstream sync can revert this in `entry.rs` or
   `repl/consumer.rs` without a conflict. See
   [An Entry Is Created Again](book/src/developers/designs/replication_design_and_notes.md#an-entry-is-created-again)
+- Computing `memberof` after a pull from the stored entries alone: they arrive without it, and a group in a conflict looks
+  live, so people keep access that was taken away. An upstream sync can revert this in `plugins/memberof.rs` without a
+  conflict. See
+  [Memberships After a Pull](book/src/developers/designs/replication_design_and_notes.md#memberships-after-a-pull)
 
 ## Environment Variables
 

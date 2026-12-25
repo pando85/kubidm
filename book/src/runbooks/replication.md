@@ -182,6 +182,31 @@ Upgrade a node before you refresh it. An older node that was just refreshed can 
 A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
 first. Otherwise repeat the changes afterwards.
 
+## Access stays on one node
+
+Before 1.13.0, a node could miss that people lost access. They still counted as members of a group on that node, and on
+the others not. This happened in two cases:
+
+- A group was taken out of its parent group and also changed, for example renamed or given another description, before
+  the node pulled.
+- Two groups got the same name on two nodes, so both went to the recycle bin. The node that saw this first was wrong.
+
+A fixed version prevents new cases, but does not correct old ones. `kubidmd database verify` does not find them. To
+check, ask each node for the groups of a person, and compare:
+
+```bash
+kubidm person get alice --url https://idm1.example.com
+kubidm person get alice --url https://idm2.example.com
+```
+
+To correct it, let the nodes compute the memberships again:
+
+1. Create a new group that is in no other group, for example `recompute`.
+2. Add the group that was taken out of its parent to it. If that group is in the recycle bin or gone, add its former
+   members instead.
+3. Wait until all nodes have the change, then remove the group or the members from `recompute` again, and delete it.
+4. Compare the nodes again.
+
 ## Verify recovery
 
 - `/readyz` on the refreshed node: `"serving_ready":"ready"`, `"replication_state":"healthy"`, `peers.healthy` equal to
