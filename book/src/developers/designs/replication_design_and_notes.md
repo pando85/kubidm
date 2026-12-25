@@ -442,6 +442,27 @@ When an upstream sync touches `merge_state`, `remove_avas`, `consumer_incrementa
 session valueset, keep the behaviour described here, also if git reports no conflict. Run
 `cargo test -p kubidmd_lib test_repl_` before you merge the sync.
 
+### API Tokens
+
+A session or a key that is revoked stays in the database as revoked until the trim window has passed, so a merge can see
+it. An API token is just removed. Its stored format has no place for such a state, and Kanidm and older versions could
+not read one.
+
+So `merge_newer_api_tokens` in `server/lib/src/entry.rs` compares times, for each attribute with API tokens that changed
+on two servers. It starts from the tokens of the newer side, as for other attributes, and removes those that the older
+side does not have, if they were issued before the last change of the older side. This also applies if the older side
+has no tokens left, so it can't be part of `repl_merge_valueset`.
+
+- The older side can't tell whether it deleted such a token or never knew it. Removing it is the safe choice, and the
+  cost is that a new token can be lost.
+- A result that differs from the newer side gets the change ID of the current transaction, like other merges. Tokens are
+  only ever removed, so the servers stop exchanging changes.
+- Issue times and change IDs come from the clocks of different servers. The rule holds for tokens that are older than
+  the difference of the clocks.
+- Every server must have this rule. One that does not can still replicate its own result to the others.
+
+The tests are in `server/lib/src/repl/tests/api_tokens.rs`.
+
 ### An Entry Is Created Again
 
 > **Invariants:** a change never brings a deleted entry back, and an incremental change never stores an entry that is

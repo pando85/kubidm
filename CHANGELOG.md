@@ -59,6 +59,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     `the supplier has indicated that our RUV is ahead` or
     `this server has missed changes of another server for too long`, a server must be refreshed by hand. The page above
     says which one
+- Replication: when the API tokens of one service account or sync account change on two servers at the same time, the
+  servers now merge the changes more strictly, and more often remove a new token. The log then has a line with
+  `Removing an API token`. Change the tokens of an account on one server at a time, and **upgrade every server**. See
+  [With more than one server](https://pando85.github.io/kubidm/master/accounts/service_accounts.html#with-more-than-one-server)
 - Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
   deployment, and a revived group gives its members their memberships back at once
 
