@@ -30,9 +30,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   replicated, and both changes needed a new class, the group went to the recycle bin. Examples are a first temporary
   member, POSIX attributes or an account policy. A revive failed, and sometimes only one server had it in the recycle
   bin, and deleted it everywhere after a week. Now both changes stay. If one server switched something off that the
-  other one changed, the group stays live with less access, and the log names what was removed. Affects v1.13.0-rc.1 to
-  rc.4, and Kanidm has the same code. **Upgrade every server, and look for
-  `An entry is in the recycle bin of this server` in the log of the first start.** See
+  other one changed, the group stays live with less access, and the log names what was removed. A deletion now always
+  counts more than a change that another server made without knowing. Until now, a group could be live again if it was
+  in no other group, for example. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the same code. **Upgrade every server,
+  and look for `An entry is in the recycle bin of this server` in the log of the first start.** See
   [Changes that don't fit together](https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together)
 - **The migration from Kanidm corrects wrong memberships once. People can lose access that they should not have had, and
   gain access that they should have had**, for example if they match the rule of a dynamic group but were missing from

@@ -2,10 +2,13 @@
 //!
 //! Each attribute is merged for itself, and `class` is one attribute: the later change wins. If one
 //! server gives a group its first temporary member and another one makes it a POSIX group, the result
-//! has the class of one change and the attributes of both. See "Schema Conflicts" in
+//! has the class of one change and the attributes of both. See "Changes That Don't Fit Together" in
 //! `replication_design_and_notes.md`.
 
-use super::{Entry, EntryCommitted, EntryIncremental, EntryIncrementalNew, EntrySealedCommitted};
+use super::{
+    Eattrs, Entry, EntryCommitted, EntryIncremental, EntryIncrementalNew, EntryInvalid,
+    EntrySealedCommitted,
+};
 use crate::prelude::*;
 use crate::repl::cid::Cid;
 use crate::repl::entry::{EntryChangeState, State};
@@ -29,10 +32,14 @@ const BIN_ATTRIBUTES: [Attribute; 3] = [
 ];
 
 /// Classes that are switched on and off, and that only give access. Without them there is less.
-const REMOVABLE: [EntryClass; 3] = [
+const REMOVABLE: [EntryClass; 7] = [
     EntryClass::TimeBoundedGrant,
     EntryClass::PosixGroup,
     EntryClass::PosixAccount,
+    EntryClass::AccessControlSearch,
+    EntryClass::AccessControlModify,
+    EntryClass::AccessControlCreate,
+    EntryClass::AccessControlDelete,
 ];
 
 /// Classes that restrict others. Without them there is more access.
@@ -74,6 +81,68 @@ fn requires(schema: &dyn SchemaTransaction, class: &str, attr: &Attribute) -> bo
         .is_some_and(|class| must_have(class).any(|other| other == attr))
 }
 
+/// The attributes that no class in `classes` allows.
+fn not_allowed_by(
+    schema: &dyn SchemaTransaction,
+    attrs: &Eattrs,
+    classes: &Classes,
+) -> Vec<Attribute> {
+    let allowed: BTreeSet<&Attribute> = classes
+        .iter()
+        .filter_map(|class| schema.get_classes().get(class.as_str()))
+        .flat_map(may_have)
+        .collect();
+    attrs
+        .keys()
+        .filter(|attr| !allowed.contains(attr))
+        .cloned()
+        .collect()
+}
+
+/// Why an entry with the class `Conflict` is in the recycle bin. The value of the class doesn't show
+/// it, because an older server can add `Recycled` and `Conflict` for itself, without a change id, and
+/// then sends that along with the change id that the class had before.
+#[derive(PartialEq, Eq)]
+enum ConflictKind {
+    /// Someone found a conflict. That changes the class and `SourceUuid` together.
+    Conflict,
+    /// It was deleted. That changes the class and `RecycledDirectMemberOf` together, also if the
+    /// latter stays empty. An older server added the conflict.
+    Deleted,
+    /// Only an older server moved it there. A revive before that changed all three together.
+    LocalMark,
+}
+
+fn conflict_kind(classes: &Classes, changes: &EntryChangeState) -> Option<ConflictKind> {
+    if !classes.contains(EntryClass::Conflict.as_str()) {
+        return None;
+    }
+    let class_cid = changes.get_attr_cid(&Attribute::Class)?;
+    let with_class = |attr: Attribute| changes.get_attr_cid(&attr) == Some(class_cid);
+    Some(
+        match (
+            with_class(Attribute::SourceUuid),
+            with_class(Attribute::RecycledDirectMemberOf),
+        ) {
+            (true, false) => ConflictKind::Conflict,
+            (false, true) => ConflictKind::Deleted,
+            _ => ConflictKind::LocalMark,
+        },
+    )
+}
+
+/// What to say about removed attributes. Temporary members come with their values, as this is who
+/// loses access. Other attributes can hold secrets, so their values stay out.
+fn describe_removed(attrs: &Eattrs, attr: &Attribute) -> String {
+    match attrs.get(attr) {
+        Some(values) if *attr == Attribute::TimeBoundedMemberAttr => {
+            let values: Vec<String> = values.to_proto_string_clone_iter().collect();
+            format!("{attr} {values:?}")
+        }
+        _ => attr.to_string(),
+    }
+}
+
 /// The class that lost the merge, and what the two sides know.
 struct Loser<'a> {
     classes: &'a Classes,
@@ -95,10 +164,12 @@ impl Loser<'_> {
             .any(|attr| self.winner_changes.get_attr_cid(attr).is_some());
         !known
             && (self.winner_complete
-                // The class was added together with one of its attributes.
-                || needs
-                    .iter()
-                    .any(|attr| self.changes.get_attr_cid(attr) == Some(self.class_cid)))
+                // One of its attributes was added together with the class, or after it.
+                || needs.iter().any(|attr| {
+                    self.changes
+                        .get_attr_cid(attr)
+                        .is_some_and(|cid| cid >= self.class_cid)
+                }))
     }
 }
 
@@ -133,22 +204,53 @@ impl Entry<EntryIncremental, EntryCommitted> {
         }
     }
 
-    /// The attributes that no class in `classes` allows.
-    fn repair_not_allowed(
-        &self,
-        schema: &dyn SchemaTransaction,
-        classes: &Classes,
-    ) -> Vec<Attribute> {
-        let allowed: BTreeSet<&Attribute> = classes
-            .iter()
-            .filter_map(|class| schema.get_classes().get(class.as_str()))
-            .flat_map(may_have)
-            .collect();
-        self.attrs
-            .keys()
-            .filter(|attr| !allowed.contains(attr))
-            .cloned()
-            .collect()
+    /// Move the entry to the recycle bin for all servers, see [`ConflictKind::Conflict`]. This is also
+    /// right if the clock of another server is far ahead. The class then has an older change id than
+    /// there, but that server finds the same and gives it a newer one.
+    fn repair_to_bin(&mut self, mut classes: Classes, cid: &Cid) {
+        for class in [EntryClass::Recycled, EntryClass::Conflict] {
+            classes.insert(class.to_string());
+        }
+        if let Some(classes) = ValueSetIutf8N::from_iter(classes.iter().map(String::as_str)) {
+            self.attrs.insert(Attribute::Class, classes);
+        }
+        let source = ValueSetUuidN::new(self.valid.uuid) as ValueSet;
+        self.attrs.insert(Attribute::SourceUuid, source);
+        for attr in [Attribute::Class, Attribute::SourceUuid] {
+            self.valid.ecstate.change_ava(cid, &attr);
+        }
+    }
+
+    /// If one side deleted the entry, and the other one changed its class later without knowing, the
+    /// deletion counts. The same goes for a side that found a conflict. Returns whether it was
+    /// moved back to the recycle bin.
+    ///
+    /// A revive always changes `RecycledDirectMemberOf`, so the later side knew of the deletion if
+    /// the change id of that is newer than the deletion. Built-in entries are left out, because the
+    /// server needs them.
+    fn repair_deletion(&mut self, loser: &Loser, cid: &Cid) -> bool {
+        let changes = &self.valid.ecstate;
+        let in_bin = |classes: &Classes, changes: &EntryChangeState| {
+            classes.contains(EntryClass::Recycled.as_str())
+                && conflict_kind(classes, changes) != Some(ConflictKind::LocalMark)
+        };
+        let revived = !self.attrs.contains_key(&Attribute::RecycledDirectMemberOf)
+            && changes
+                .get_attr_cid(&Attribute::RecycledDirectMemberOf)
+                .is_some_and(|revived| revived > loser.class_cid);
+        let Some(classes) = self.get_ava_as_iutf8(Attribute::Class) else {
+            return false;
+        };
+        if self.valid.uuid < DYNAMIC_RANGE_MINIMUM_UUID
+            || !in_bin(loser.classes, loser.changes)
+            || revived
+            || in_bin(classes, changes)
+        {
+            return false;
+        }
+        let classes = classes.clone();
+        self.repair_to_bin(classes, cid);
+        true
     }
 
     /// Kubidm: make this merge of `incoming` and `stored` valid again, if the merge itself broke it.
@@ -163,7 +265,7 @@ impl Entry<EntryIncremental, EntryCommitted> {
     /// of it, is returned as it is. `validate_repl` then moves it to the recycle bin of this server
     /// only.
     pub(crate) fn repair_merge(
-        self,
+        mut self,
         incoming: &EntryIncrementalNew,
         stored: &EntrySealedCommitted,
         schema: &dyn SchemaTransaction,
@@ -176,44 +278,6 @@ impl Entry<EntryIncremental, EntryCommitted> {
         if !matches!(self.valid.ecstate.current(), State::Live { .. }) {
             return self;
         }
-        let Some(mut classes) = self.get_ava_as_iutf8(Attribute::Class).cloned() else {
-            return self;
-        };
-        let has = |classes: &Classes, class: EntryClass| classes.contains(class.as_str());
-        if has(&classes, EntryClass::Conflict)
-            || has(&classes, EntryClass::Tombstone)
-            || has(&classes, EntryClass::ExtensibleObject)
-            || classes
-                .iter()
-                .any(|class| !schema.get_classes().contains_key(class.as_str()))
-        {
-            return self;
-        }
-
-        let recycled = has(&classes, EntryClass::Recycled);
-        let missing: BTreeSet<Attribute> = if recycled {
-            // The schema doesn't insist on them in the recycle bin.
-            BTreeSet::new()
-        } else {
-            classes
-                .iter()
-                .filter_map(|class| schema.get_classes().get(class.as_str()))
-                .flat_map(must_have)
-                .filter(|attr| !self.attrs.contains_key(attr))
-                .cloned()
-                .collect()
-        };
-        let not_allowed = self.repair_not_allowed(schema, &classes);
-        if missing.is_empty() && not_allowed.is_empty() {
-            return self;
-        }
-        if not_allowed
-            .iter()
-            .any(|attr| !schema.get_attributes().contains_key(attr))
-        {
-            return self;
-        }
-
         let uuid = self.valid.uuid;
         let incoming_changes = &incoming.valid.ecstate;
         let stored_changes = stored.get_changestate();
@@ -241,6 +305,72 @@ impl Entry<EntryIncremental, EntryCommitted> {
                     }),
                 _ => None,
             };
+        let deleted = loser
+            .as_ref()
+            .is_some_and(|loser| self.repair_deletion(loser, cid));
+        if deleted {
+            warn!(
+                entry = %self.get_display_id(),
+                %uuid,
+                "An entry was deleted on one server, and changed later on another one that didn't know. The deletion counts. To keep the entry, revive it within a week."
+            );
+        }
+
+        let Some(mut classes) = self.get_ava_as_iutf8(Attribute::Class).cloned() else {
+            return self;
+        };
+        let local_mark = match conflict_kind(&classes, &self.valid.ecstate) {
+            Some(ConflictKind::Conflict) => return self,
+            Some(ConflictKind::Deleted) => {
+                // So that all servers have the same.
+                self.repair_to_bin(classes, cid);
+                return self;
+            }
+            Some(ConflictKind::LocalMark) => true,
+            None => false,
+        };
+        let marked = self.clone();
+        if local_mark {
+            // This server can do better than the older one.
+            classes.remove(EntryClass::Conflict.as_str());
+            classes.remove(EntryClass::Recycled.as_str());
+            if self.attrs.contains_key(&Attribute::SourceUuid) {
+                self.repair_set(&Attribute::SourceUuid, None, cid);
+            }
+        }
+        let has = |classes: &Classes, class: EntryClass| classes.contains(class.as_str());
+        if has(&classes, EntryClass::Tombstone)
+            || has(&classes, EntryClass::ExtensibleObject)
+            || classes
+                .iter()
+                .any(|class| !schema.get_classes().contains_key(class.as_str()))
+        {
+            return marked;
+        }
+
+        let recycled = has(&classes, EntryClass::Recycled);
+        let missing: BTreeSet<Attribute> = if recycled {
+            // The schema doesn't insist on them in the recycle bin.
+            BTreeSet::new()
+        } else {
+            classes
+                .iter()
+                .filter_map(|class| schema.get_classes().get(class.as_str()))
+                .flat_map(must_have)
+                .filter(|attr| !self.attrs.contains_key(attr))
+                .cloned()
+                .collect()
+        };
+        let not_allowed = not_allowed_by(schema, &self.attrs, &classes);
+        if missing.is_empty() && not_allowed.is_empty() && !local_mark {
+            return marked;
+        }
+        if not_allowed
+            .iter()
+            .any(|attr| !schema.get_attributes().contains_key(attr))
+        {
+            return marked;
+        }
 
         // Without one of these, others have more access than before, or the server doesn't work.
         let restricts = |attr: &Attribute| {
@@ -248,13 +378,16 @@ impl Entry<EntryIncremental, EntryCommitted> {
                 .iter()
                 .any(|class| allows(schema, class.as_ref(), attr))
         };
+        // An older server can have undone a deletion. Only a built-in entry stays live then.
+        let was_deleted = not_allowed.iter().any(|attr| BIN_ATTRIBUTES.contains(attr));
         let protected = uuid < DYNAMIC_RANGE_MINIMUM_UUID
-            || has(&classes, EntryClass::AccountPolicy)
-            || not_allowed.iter().any(restricts)
-            || stored.attribute_equality(
-                Attribute::MemberOf,
-                &PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE),
-            );
+            || (!was_deleted
+                && (has(&classes, EntryClass::AccountPolicy)
+                    || not_allowed.iter().any(restricts)
+                    || stored.attribute_equality(
+                        Attribute::MemberOf,
+                        &PartialValue::Refer(UUID_IDM_HIGH_PRIVILEGE),
+                    )));
 
         let mut entry = self.clone();
         let mut repair = Repair::default();
@@ -301,7 +434,7 @@ impl Entry<EntryIncremental, EntryCommitted> {
                 let Some(definition) = schema.get_classes().get(class.as_str()) else {
                     continue;
                 };
-                let not_allowed = entry.repair_not_allowed(schema, &classes);
+                let not_allowed = not_allowed_by(schema, &entry.attrs, &classes);
                 let needs: Vec<Attribute> = not_allowed
                     .iter()
                     .filter(|attr| allows(schema, class, attr))
@@ -323,8 +456,7 @@ impl Entry<EntryIncremental, EntryCommitted> {
             }
         }
         for class in &RESTRICTING {
-            if entry
-                .repair_not_allowed(schema, &classes)
+            if not_allowed_by(schema, &entry.attrs, &classes)
                 .iter()
                 .any(|attr| allows(schema, class.as_ref(), attr))
             {
@@ -334,7 +466,7 @@ impl Entry<EntryIncremental, EntryCommitted> {
         }
 
         // 3. The other attributes go. If that is not known to give less access, the entry goes too.
-        for attr in entry.repair_not_allowed(schema, &classes) {
+        for attr in not_allowed_by(schema, &entry.attrs, &classes) {
             if BIN_ATTRIBUTES.contains(&attr) && !protected && !recycled {
                 // The deletion or the conflict counts. A revive needs and removes the attribute.
                 to_bin = true;
@@ -344,35 +476,23 @@ impl Entry<EntryIncremental, EntryCommitted> {
                 && !REMOVABLE
                     .iter()
                     .any(|class| allows(schema, class.as_ref(), &attr));
-            let mut removed = attr.to_string();
-            if attr == Attribute::TimeBoundedMemberAttr {
-                // Who loses access. Other attributes can hold secrets, so their values stay out.
-                let values: Vec<String> = entry
-                    .get_ava_set(&attr)
-                    .into_iter()
-                    .flat_map(|values| values.to_proto_string_clone_iter())
-                    .collect();
-                removed = format!("{removed} {values:?}");
-            }
+            repair
+                .attributes_removed
+                .insert(describe_removed(&entry.attrs, &attr));
             entry.repair_set(&attr, None, cid);
-            repair.attributes_removed.insert(removed);
         }
 
         let to_bin = to_bin && !recycled;
         if to_bin {
-            for class in [EntryClass::Recycled, EntryClass::Conflict] {
-                classes.insert(class.to_string());
-            }
+            entry.repair_to_bin(classes, cid);
+        } else {
+            let classes = ValueSetIutf8N::from_iter(classes.iter().map(String::as_str));
             entry.repair_set(
-                &Attribute::SourceUuid,
-                Some(ValueSetUuidN::new(uuid) as ValueSet),
+                &Attribute::Class,
+                classes.map(|classes| classes as ValueSet),
                 cid,
             );
         }
-        let Some(class_set) = ValueSetIutf8N::from_iter(classes.iter().map(String::as_str)) else {
-            return self;
-        };
-        entry.repair_set(&Attribute::Class, Some(class_set), cid);
 
         if let Err(err) = entry.clone().repair_check(schema) {
             error!(
@@ -381,7 +501,7 @@ impl Entry<EntryIncremental, EntryCommitted> {
                 ?err,
                 "Changes from two servers don't fit together, and the entry can't be repaired. Only this server moves it to its recycle bin. See https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together"
             );
-            return self;
+            return marked;
         }
 
         let Repair {
@@ -428,14 +548,55 @@ impl Entry<EntryIncremental, EntryCommitted> {
     }
 }
 
+impl Entry<EntryInvalid, EntryCommitted> {
+    /// Kubidm: remove what the classes of a revived entry don't allow, as the revive would fail. An
+    /// older server moved such entries to the recycle bin. Without these attributes there is less
+    /// access, except for an account policy, so that gets its class back.
+    pub(crate) fn repair_revived(mut self, schema: &dyn SchemaTransaction) -> Self {
+        let Some(mut classes) = self.get_ava_as_iutf8(Attribute::Class).cloned() else {
+            return self;
+        };
+        if classes.contains(EntryClass::ExtensibleObject.as_str())
+            || classes
+                .iter()
+                .any(|class| !schema.get_classes().contains_key(class.as_str()))
+        {
+            return self;
+        }
+        for class in &RESTRICTING {
+            if not_allowed_by(schema, &self.attrs, &classes)
+                .iter()
+                .any(|attr| allows(schema, class.as_ref(), attr))
+            {
+                classes.insert(class.to_string());
+                self.add_ava(Attribute::Class, (*class).into());
+            }
+        }
+        let not_allowed = not_allowed_by(schema, &self.attrs, &classes);
+        if not_allowed.is_empty() {
+            return self;
+        }
+        let mut attributes_removed = Vec::new();
+        for attr in &not_allowed {
+            attributes_removed.push(describe_removed(&self.attrs, attr));
+            self.attrs.remove(attr);
+            self.valid.ecstate.change_ava(&self.valid.cid, attr);
+        }
+        warn!(
+            uuid = ?self.get_uuid(),
+            ?attributes_removed,
+            "A revived entry had attributes that its classes don't allow, because changes from two servers didn't fit together. They were removed. Set them again if they are still wanted."
+        );
+        self
+    }
+}
+
 impl EntrySealedCommitted {
     /// Kubidm: whether only this server moved the entry to the recycle bin, because its schema didn't
     /// accept a merge. That has no change id, so no other server gets it.
     pub(crate) fn is_local_schema_conflict(&self) -> bool {
-        self.attribute_equality(Attribute::Class, &EntryClass::Conflict.into())
-            && self
-                .get_changestate()
-                .get_attr_cid(&Attribute::SourceUuid)
-                .is_none()
+        self.get_ava_as_iutf8(Attribute::Class)
+            .and_then(|classes| conflict_kind(classes, self.get_changestate()))
+            == Some(ConflictKind::LocalMark)
     }
 }

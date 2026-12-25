@@ -157,13 +157,13 @@ async fn test_repl_builtin_acp_repair_of_a_recycled_rule(a: &QueryServer, b: &Qu
         ))
     };
 
-    // It can't be revived as it is.
+    // It can be revived as it is, without the attribute that its classes don't allow. This is not
+    // committed.
     let ct = ct + Duration::from_secs(1);
     let mut txn = a.write(ct).await.unwrap();
-    assert!(matches!(
-        revive(&mut txn),
-        Err(OperationError::SchemaViolation(_))
-    ));
+    assert_eq!(revive(&mut txn), Ok(()));
+    let revived = txn.internal_search_uuid(LISTED).unwrap();
+    assert!(!revived.attribute_pres(Attribute::AcpCreateAttr));
     drop(txn);
 
     // The repair does not revive it, but then an administrator can.

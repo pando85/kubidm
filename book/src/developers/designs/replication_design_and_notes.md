@@ -728,18 +728,27 @@ normal changes put a group in the recycle bin, and a revive failed because the g
 servers saw the bad state, the group stayed live on the others, until a server with it in the recycle bin deleted it
 everywhere after a week.
 
-`repair_merge` in `entry/merge_repair.rs` runs after each merge. If the entry is not valid:
+`repair_merge` in `entry/merge_repair.rs` runs after each merge. First of all, **a deletion counts more than a change
+that didn't know of it**. If one server deleted the entry, and another one changed its class later, the class of the
+change would win and the entry would be live again. The entry goes back to the recycle bin instead. A revive always
+changes `recycled_directmemberof`, also if it is empty, so a later change knew of the deletion if the change id of that
+attribute is newer than the deletion. Only built-in entries stay live, because the server needs them.
+
+Then, if the entry is not valid:
 
 1. A class that the merge dropped comes back if attributes need it, and if the server that wrote the later class can't
    have known it. It did know it if it ever changed an attribute of that class, because removing a class also removes
-   its attributes. A server that has the losing side doesn't see all changes of the other one. It also wants the class
-   and an attribute to have the same change id, which means that they were added together.
-2. Otherwise the class may have been removed on purpose. Temporary members and POSIX attributes then go, because without
-   them there is less access. An account policy stays, because it restricts people.
-3. In any other case the entry goes to the recycle bin. The same happens if it was deleted on one server, and another
-   one changed its class later. A revive works, as attributes that would prevent it are removed.
-4. Built-in entries, groups with an account policy, and entries in `idm_high_privilege` stay live. They keep the classes
-   of both sides, get back an attribute that they require, and lose what still doesn't fit.
+   its attributes. A server that has the losing side doesn't see all changes of the other one. It also wants an
+   attribute of the class to be as new as the last change of the classes, or newer. So a first temporary member can
+   still be lost if the same server then changes another class of the group before it replicates. It is also possible to
+   remove an empty `time_bounded_grant` with the raw API. If another server adds a member at that time, the class and
+   the member can come back.
+2. Otherwise the class may have been removed on purpose. Temporary members, POSIX attributes and the rights of an access
+   rule then go, because without them there is less access. An account policy stays, because it restricts people.
+3. In any other case the entry goes to the recycle bin. A revive works, as attributes that would prevent it are removed.
+4. Built-in entries, groups with an account policy, and entries in `idm_high_privilege` stay live. They get back an
+   attribute that they require, and other classes than those in point 2, and lose what still doesn't fit. If an older
+   server undid a deletion, this is only for built-in entries.
 
 All of this is a normal change, with the change id of the transaction that merged. So other servers get it, also those
 with an older version. The class always gets the new change id too: an older server that has the entry in its own
@@ -749,8 +758,15 @@ In the worst case that is invalid again and gets one more repair, which removes 
 
 A repair must have a newer change id than what it repairs. The clock of the other server can be ahead, so
 `consumer_apply_changes_v1` first makes the change id of the transaction newer than all that arrives (`advance_cid`). It
-ignores clocks that are more than 10 minutes ahead, because a clock that is far off must not spread. Such servers can
-stay different until the entry is changed again.
+ignores change ids that are more than 10 minutes ahead of the clock of this server (`REPL_MAX_CID_ADVANCE`), because a
+clock that is far off must not spread. The limit must not count from the last change id: a clock that drifts away slowly
+would then take all servers along. If clocks are further apart, servers can stay different until the entry is changed
+again. A deletion still counts on all of them.
+
+During a rolling upgrade, an older server moves such an entry to its own recycle bin, and sends that along with the
+change id that the class already had. `conflict_kind` tells this from a deletion and from a real conflict by the change
+ids that changed together with the class. A server with the repair then repairs the entry, and the older one takes that.
+If the older server made the earlier change, it has already lost the class of it, so that change is removed.
 
 If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
 upstream does, on this server only. Every start logs entries that are in that state, see

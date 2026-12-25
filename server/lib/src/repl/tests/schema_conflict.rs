@@ -1,6 +1,6 @@
 //! Kubidm: a merge can give an entry that the schema refuses, for example if one server gave a group
 //! its first temporary member, and another one made it a POSIX group. Both change the class, and only
-//! the later change counts. See "Schema Conflicts" in `replication_design_and_notes.md`.
+//! the later change counts. See "Changes That Don't Fit Together" in `replication_design_and_notes.md`.
 
 use super::{
     assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_pull, repl_settle,
@@ -16,6 +16,8 @@ const WEEK: Duration = Duration::from_secs(RECYCLEBIN_MAX_AGE + 1);
 const GROUP: Uuid = uuid::uuid!("7d3f8f4e-52a4-4f0b-9f0e-5a3c1d2b6e01");
 const MEMBER: Uuid = uuid::uuid!("7d3f8f4e-52a4-4f0b-9f0e-5a3c1d2b6e02");
 const PARENT: Uuid = uuid::uuid!("7d3f8f4e-52a4-4f0b-9f0e-5a3c1d2b6e03");
+
+const RULE: Uuid = uuid::uuid!("7d3f8f4e-52a4-4f0b-9f0e-5a3c1d2b6e04");
 
 fn has_class(entry: &EntrySealedCommitted, class: EntryClass) -> bool {
     entry.attribute_equality(Attribute::Class, &class.into())
@@ -145,6 +147,29 @@ async fn setup(servers: &[&QueryServer]) -> Duration {
         ),
         group(GROUP, "group", MEMBER),
         group(PARENT, "parent", GROUP),
+        entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlProfile.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlReceiverGroup.to_value()
+            ),
+            (
+                Attribute::Class,
+                EntryClass::AccessControlTargetScope.to_value()
+            ),
+            (Attribute::Class, EntryClass::AccessControlModify.to_value()),
+            (Attribute::Name, Value::new_iname("rule")),
+            (Attribute::Uuid, Value::Uuid(RULE)),
+            (Attribute::AcpReceiverGroup, Value::ReferN(UUID_IDM_ADMINS)),
+            (
+                Attribute::AcpTargetScope,
+                Value::new_json_filter_s("{\"eq\":[\"name\",\"a\"]}").unwrap()
+            )
+        ),
     ])
     .unwrap();
     txn.commit().unwrap();
@@ -302,37 +327,322 @@ async fn test_repl_schema_conflict_builtin() {
     .await;
 }
 
-/// The group is deleted on one server, and gets another class later on the other one.
-async fn deleted_and_changed(a: &QueryServer, b: &QueryServer, uuid: Uuid) -> Duration {
-    let ct = setup(&[a, b]).await;
-    delete(a, ct, uuid).await;
-    repl_modify(b, ct + SECOND, uuid, posix()).await;
-    ct + SECOND * 2
-}
-
-#[qs_pair_test]
-async fn test_repl_schema_conflict_deleted(a: &QueryServer, b: &QueryServer) {
-    let ct = deleted_and_changed(a, b, GROUP).await;
-    let entry = settled(&[a, b], ct, GROUP).await;
-    assert!(entry.mask_recycled_ts().is_none());
-
-    // It can be revived, with its memberships.
-    revive(b, ct + SECOND * 2, GROUP).await;
-    let entry = settled(&[a, b], ct + SECOND * 3, GROUP).await;
-    assert!(entry.mask_recycled_ts().is_some());
-    assert!(entry.attribute_pres(Attribute::GidNumber));
-    for server in [a, b] {
-        assert!(repl_entry(server, MEMBER)
-            .await
-            .attribute_equality(Attribute::MemberOf, &PartialValue::Refer(PARENT)));
+/// The product switches a class on in one request, and adds the attribute in the next one.
+#[tokio::test]
+async fn test_repl_schema_conflict_class_before_attribute() {
+    for grant_pulls_first in [false, true] {
+        let a = &crate::testkit::setup_test(Default::default()).await;
+        let b = &crate::testkit::setup_test(Default::default()).await;
+        let ct = setup(&[a, b]).await;
+        let mut class = grant(ct);
+        let member = class.split_off(1);
+        repl_modify(a, ct, GROUP, class).await;
+        repl_modify(a, ct + SECOND, GROUP, member).await;
+        repl_modify(b, ct + SECOND * 2, GROUP, posix()).await;
+        let servers = if grant_pulls_first { [a, b] } else { [b, a] };
+        let entry = settled(&servers, ct + SECOND * 3, GROUP).await;
+        assert!(entry.mask_recycled_ts().is_some());
+        assert!(entry.attribute_pres(Attribute::GidNumber));
+        assert!(entry.attribute_pres(Attribute::TimeBoundedMemberAttr));
     }
 }
 
+/// Rights that were taken out of an access rule stay away, if the other server changed one of them.
+#[tokio::test]
+async fn test_repl_schema_conflict_access_rule() {
+    for uuid in [UUID_IDM_ACP_GROUP_MANAGE_V1, RULE] {
+        let add = |attr: Attribute| {
+            vec![Modify::Present(
+                Attribute::AcpModifyPresentAttr,
+                Value::new_iutf8n(attr.as_str()),
+            )]
+        };
+        let modify_attrs = [
+            Attribute::AcpModifyPresentAttr,
+            Attribute::AcpModifyRemovedAttr,
+            Attribute::AcpModifyClass,
+            Attribute::AcpModifyPresentClass,
+            Attribute::AcpModifyRemoveClass,
+        ];
+        let mut no_modify: Vec<Modify> = modify_attrs.iter().cloned().map(Modify::Purged).collect();
+        no_modify.push(remove_class(EntryClass::AccessControlModify));
+        both_orders(
+            add(Attribute::Description),
+            no_modify,
+            add(Attribute::LegalName),
+            uuid,
+            |entry, _| {
+                assert!(entry.mask_recycled_ts().is_some());
+                assert!(!has_class(entry, EntryClass::AccessControlModify));
+                for attr in &modify_attrs {
+                    assert!(!entry.attribute_pres(attr.clone()));
+                }
+            },
+        )
+        .await;
+    }
+}
+
+async fn create(server: &QueryServer, ct: Duration, entries: Vec<EntryInitNew>) {
+    let mut txn = server.write(ct).await.unwrap();
+    txn.internal_create(entries).unwrap();
+    txn.commit().unwrap();
+}
+
+/// People, service accounts and groups. Of each kind there is one without a group, one in a normal
+/// group, and one in a group with high privilege. The last one is a group with an account policy.
+async fn create_kinds(server: &QueryServer, ct: Duration) -> Vec<(Uuid, EntryClass)> {
+    let mut kinds = Vec::new();
+    for (i, class) in [
+        EntryClass::Person,
+        EntryClass::ServiceAccount,
+        EntryClass::Group,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (j, parent) in [None, Some(PARENT), Some(UUID_IDM_ADMINS)]
+            .into_iter()
+            .enumerate()
+        {
+            let uuid = Uuid::new_v4();
+            let name = format!("kind_{i}_{j}");
+            let mut entry = entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, class.to_value()),
+                (Attribute::Name, Value::new_iname(&name)),
+                (Attribute::Uuid, Value::Uuid(uuid))
+            );
+            let posix = if matches!(class, EntryClass::Group) {
+                EntryClass::PosixGroup
+            } else {
+                entry.add_ava(Attribute::Class, EntryClass::Account.to_value());
+                entry.add_ava(Attribute::DisplayName, Value::new_utf8s(&name));
+                EntryClass::PosixAccount
+            };
+            create(server, ct, vec![entry]).await;
+            if let Some(parent) = parent {
+                let member = Modify::Present(Attribute::Member, Value::ReferN(uuid));
+                repl_modify(server, ct, parent, vec![member]).await;
+            }
+            kinds.push((uuid, posix));
+        }
+    }
+    let (with_policy, _) = kinds[7];
+    repl_modify(server, ct, with_policy, policy(900)).await;
+    kinds
+}
+
+/// If an entry is deleted on one server, and changed later on another one that didn't know, it stays
+/// deleted: for each kind, in each order in which three servers can pull, with an older server, and
+/// also if the clock of the server that changed it is far ahead.
+#[tokio::test]
+async fn test_repl_schema_conflict_deletion_wins() {
+    let far = REPL_MAX_CID_ADVANCE + SECOND * 60;
+    for (older, ahead) in [
+        (false, Duration::ZERO),
+        (true, Duration::ZERO),
+        (false, far),
+    ] {
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            println!("older: {older}, ahead: {ahead:?}, order: {order:?}");
+            let a = &crate::testkit::setup_test(Default::default()).await;
+            let b = &crate::testkit::setup_test(Default::default()).await;
+            let c = &crate::testkit::setup_test(Default::default()).await;
+            let servers = [a, b, c];
+            let mut ct = setup(&servers).await;
+            let kinds = create_kinds(a, ct).await;
+            repl_settle(&servers, ct + SECOND).await;
+
+            ct += SECOND * 2;
+            for (uuid, posix) in &kinds {
+                delete(a, ct, *uuid).await;
+                let ct_b = ct + ahead + SECOND;
+                repl_modify(b, ct_b, *uuid, vec![add_class(*posix)]).await;
+            }
+            ct += SECOND * 2;
+            let ahead_of = |i: usize| if i == 1 { ahead } else { Duration::ZERO };
+            for round in 0.. {
+                let mut changed = false;
+                for to in order {
+                    for from in order {
+                        // C is the one that can be older.
+                        let pull_ct = ct + ahead_of(to);
+                        changed |= to != from
+                            && if older && to == 2 {
+                                older_pull(servers[from], servers[to], pull_ct).await
+                            } else {
+                                repl_pull(servers[from], servers[to], pull_ct).await
+                            };
+                    }
+                }
+                if !changed {
+                    break;
+                }
+                assert!(round < 6, "doesn't settle");
+            }
+            for (i, (uuid, _)) in kinds.iter().enumerate() {
+                for (j, server) in servers.iter().enumerate() {
+                    assert!(!is_live(server, *uuid).await, "kind {i} on server {j}");
+                }
+                assert_repl_entry_equal(&[a, b], *uuid).await;
+                assert_repl_entry_equal(&[a, c], *uuid).await;
+            }
+            for server in servers {
+                let wrong = server.verify().await;
+                assert!(wrong.is_empty(), "{wrong:?}");
+            }
+
+            // They can be revived with their memberships, and that stays.
+            let ct = ct + ahead + SECOND;
+            for (uuid, _) in &kinds {
+                revive(a, ct, *uuid).await;
+                repl_modify(
+                    a,
+                    ct + SECOND,
+                    *uuid,
+                    vec![Modify::Present(
+                        Attribute::Description,
+                        Value::new_utf8s("revived"),
+                    )],
+                )
+                .await;
+            }
+            for (uuid, _) in &kinds {
+                let entry = settled(&servers, ct + SECOND * 2, *uuid).await;
+                assert!(entry.mask_recycled_ts().is_some());
+            }
+        }
+    }
+}
+
+/// A revive counts more than a deletion that it knew, also if the class changes again later, and
+/// a server that only knows the deletion pulls that.
+#[qs_pair_test]
+async fn test_repl_schema_conflict_revived_and_changed(a: &QueryServer, b: &QueryServer) {
+    let c = &crate::testkit::setup_test(Default::default()).await;
+    let ct = setup(&[a, b, c]).await;
+    // Without a membership, the deletion leaves no value behind.
+    for uuid in [GROUP, PARENT] {
+        delete(a, ct, uuid).await;
+        assert!(repl_pull(a, b, ct).await);
+        revive(a, ct + SECOND, uuid).await;
+        assert!(repl_pull(a, c, ct + SECOND).await);
+        repl_modify(c, ct + SECOND * 2, uuid, posix()).await;
+        assert!(repl_pull(c, b, ct + SECOND * 3).await);
+        assert!(is_live(b, uuid).await);
+        let entry = settled(&[a, b, c], ct + SECOND * 4, uuid).await;
+        assert!(entry.mask_recycled_ts().is_some());
+        assert!(has_class(&entry, EntryClass::PosixGroup));
+    }
+}
+
+/// The server needs a built-in group, so that is never deleted by a merge.
 #[qs_pair_test]
 async fn test_repl_schema_conflict_deleted_builtin(a: &QueryServer, b: &QueryServer) {
-    let ct = deleted_and_changed(a, b, UUID_IDM_HIGH_PRIVILEGE).await;
-    let entry = settled(&[a, b], ct, UUID_IDM_HIGH_PRIVILEGE).await;
+    let uuid = UUID_IDM_HIGH_PRIVILEGE;
+    let ct = setup(&[a, b]).await;
+    delete(a, ct, uuid).await;
+    repl_modify(b, ct + SECOND, uuid, posix()).await;
+    let entry = settled(&[a, b], ct + SECOND * 2, uuid).await;
     assert!(entry.mask_recycled_ts().is_some());
+}
+
+/// During a rolling upgrade, the older server makes one of the changes and pulls first. It moves the
+/// group to its recycle bin and sends that along. The new server brings it back on both. If the
+/// older one made the earlier change, it has lost the class of that, so that change is lost.
+#[tokio::test]
+async fn test_repl_schema_conflict_rolling_upgrade() {
+    for grant_on_older in [false, true] {
+        for older_is_later in [false, true] {
+            let new = &crate::testkit::setup_test(Default::default()).await;
+            let older = &crate::testkit::setup_test(Default::default()).await;
+            let ct = setup(&[new, older]).await;
+            let (one, other) = if grant_on_older {
+                (posix(), grant(ct))
+            } else {
+                (grant(ct), posix())
+            };
+            let later = ct + SECOND * if older_is_later { 2 } else { 0 };
+            repl_modify(new, ct + SECOND, GROUP, one).await;
+            repl_modify(older, later, GROUP, other).await;
+            assert!(older_pull(new, older, ct + SECOND * 3).await);
+            assert!(!is_live(older, GROUP).await);
+            for _ in 0..3 {
+                repl_pull(older, new, ct + SECOND * 4).await;
+                assert!(is_live(new, GROUP).await);
+                older_pull(new, older, ct + SECOND * 5).await;
+            }
+            let entry = settled(&[new, older], ct + SECOND * 6, GROUP).await;
+            assert!(entry.mask_recycled_ts().is_some());
+            let has_posix = entry.attribute_pres(Attribute::GidNumber);
+            let has_grant = entry.attribute_pres(Attribute::TimeBoundedMemberAttr);
+            assert_eq!(has_posix, older_is_later || grant_on_older);
+            assert_eq!(has_grant, older_is_later || !grant_on_older);
+        }
+    }
+}
+
+/// An entry that is in the recycle bin since before the upgrade can be revived, without what its
+/// classes don't allow.
+#[qs_pair_test]
+async fn test_repl_schema_conflict_revive_after_upgrade(a: &QueryServer, b: &QueryServer) {
+    let ct = setup(&[a, b]).await;
+    repl_modify(a, ct, GROUP, policy(900)).await;
+    repl_modify(a, ct, GROUP, grant(ct)).await;
+    repl_modify(b, ct + SECOND, GROUP, posix()).await;
+    for _ in 0..2 {
+        older_pull(a, b, ct + SECOND * 2).await;
+        older_pull(b, a, ct + SECOND * 2).await;
+    }
+    assert!(!is_live(a, GROUP).await && !is_live(b, GROUP).await);
+
+    revive(a, ct + SECOND * 3, GROUP).await;
+    let entry = settled(&[a, b], ct + SECOND * 4, GROUP).await;
+    assert!(entry.mask_recycled_ts().is_some());
+    assert!(has_class(&entry, EntryClass::PosixGroup));
+    assert!(entry.attribute_pres(Attribute::AuthSessionExpiry));
+    assert!(!entry.attribute_pres(Attribute::TimeBoundedMemberAttr));
+}
+
+/// A clock that drifts away slowly doesn't take other servers along for more than the limit.
+#[qs_pair_test]
+async fn test_repl_schema_conflict_clock_drift(a: &QueryServer, b: &QueryServer) {
+    let mut now = setup(&[a, b]).await;
+    let minute = Duration::from_secs(60);
+    let ahead = |txn: &QueryServerWriteTransaction, now: Duration| txn.get_cid().ts - now;
+    for i in 1..=9 {
+        now += minute;
+        let description = Value::new_utf8s(&format!("{i}"));
+        repl_modify(
+            b,
+            now + minute * i,
+            GROUP,
+            vec![
+                Modify::Purged(Attribute::Description),
+                Modify::Present(Attribute::Description, description),
+            ],
+        )
+        .await;
+        assert!(repl_pull(b, a, now).await);
+        // This is not committed.
+        let txn = a.write(now).await.unwrap();
+        assert!(ahead(&txn, now) <= REPL_MAX_CID_ADVANCE + SECOND);
+        if i <= 5 {
+            // So that a repair is newer than what it repairs.
+            assert!(txn.get_cid().ts >= now + minute * i);
+        }
+    }
+    // Now B is ahead by more than the limit, and nothing is left of it after a while.
+    now += minute * 5;
+    assert!(ahead(&a.write(now).await.unwrap(), now) < SECOND);
 }
 
 /// A third server pulls between the grant and its end, so only that one sees an entry that the
@@ -381,7 +691,13 @@ async fn test_repl_schema_conflict_same_everywhere(a: &QueryServer, b: &QuerySer
 async fn test_repl_schema_conflict_already_different(a: &QueryServer, b: &QueryServer) {
     let c = &crate::testkit::setup_test(Default::default()).await;
     let ct = third_server(a, b, c, true).await;
-    repl_settle(&[a, b, c], ct).await;
+    for _ in 0..3 {
+        repl_settle(&[a, b], ct).await;
+        older_pull(a, c, ct).await;
+        older_pull(b, c, ct).await;
+        repl_pull(c, a, ct).await;
+        repl_pull(c, b, ct).await;
+    }
     assert!(is_live(a, GROUP).await && is_live(b, GROUP).await);
     assert!(!is_live(c, GROUP).await);
     for (server, reported) in [(a, vec![]), (b, vec![]), (c, vec![GROUP])] {

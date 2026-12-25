@@ -233,13 +233,25 @@ the entry, and the log says what it did:
 - **`Changes from two servers didn't fit together, and the entry was repaired`**: the entry is live. Look at
   `classes_removed` and `attributes_removed`. If you still want what is in there, set it again. For temporary members,
   the log has who lost access.
-- **`Changes from two servers don't fit together, so the entry goes to the recycle bin on all servers`**: this also
-  happens if the entry was deleted on one node and changed on another. **After a week it is deleted for good.** To keep
-  it, revive it before that, and set what is missing again:
+- **`Changes from two servers don't fit together, so the entry goes to the recycle bin on all servers`**: **after a week
+  it is deleted for good.** To keep it, revive it before that, and set what is missing again.
+- **`An entry was deleted on one server, and changed later on another one that didn't know`**: the deletion counts, and
+  the entry is in the recycle bin on all nodes. If it should not be deleted, revive it within a week. Only built-in
+  entries stay live.
 
-  ```bash
-  kubidm recycle-bin revive --name admin <uuid>
-  ```
+```bash
+kubidm recycle-bin revive --name admin <uuid>
+```
+
+Keep the clocks of all nodes in sync. If they are more than 10 minutes apart, nodes can keep a different version of such
+an entry until somebody changes it again. The log then has
+`Incoming changes from ... are further than 600 seconds in the
+future`.
+
+**During a rolling upgrade**, nodes that are not upgraded yet still move such entries to their own recycle bin. An
+upgraded node brings the entry back on all nodes when it pulls from them, and logs that it was repaired. One of the two
+changes can be lost, see `attributes_removed`. Upgrade all nodes within a week, and don't enable POSIX, temporary
+members or account policies for a group until that is done.
 
 Before 1.13.0, and in upstream, each node decided this for itself. An entry could be in the recycle bin of one node and
 live on the others, and **after a week that node deleted it on all of them**. Each start of a node logs such entries:
@@ -253,7 +265,8 @@ live on the others, and **after a week that node deleted it on all of them**. Ea
    kubidm recycle-bin revive --name admin <uuid> --url https://idm1.example.com
    ```
 
-3. If the revive fails because an attribute is not valid, the entry is broken on this node. Note what it has on a node
+   The revive removes attributes that don't fit, such as temporary members, and the log names them. Set them again.
+3. If the revive fails because an attribute is missing, the entry is broken on this node. Note what it has on a node
    where it is live, and create it again.
 4. If it should be gone, delete it on a node where it is live.
 

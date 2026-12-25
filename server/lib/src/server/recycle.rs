@@ -239,7 +239,7 @@ impl QueryServerWriteTransaction<'_> {
                 entry
             })
             // Mutate to apply the revive.
-            .map(|er| er.to_revived())
+            .map(|er| er.to_revived().repair_revived(&self.schema))
             .collect();
 
         // Are they all revived?

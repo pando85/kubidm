@@ -515,11 +515,14 @@ impl QueryServerWriteTransaction<'_> {
 
         // Kubidm: what we write because of a merge must be newer than what we merged. If the clock of
         // another server is a bit ahead, our change would lose against the one that it corrects, and
-        // the servers would stay different. A clock that is far off must not spread.
+        // the servers would stay different. A clock that is far off must not spread. The limit counts
+        // from our clock and not from our change id, which follows: otherwise a clock that drifts
+        // away slowly would take all servers along.
+        let limit = self.get_curtime() + REPL_MAX_CID_ADVANCE;
         let newest = ctx_ranges
             .values()
             .map(|range| range.ts_max)
-            .filter(|ts| *ts <= txn_cid.ts + REPL_SUPPLIER_ADVANCE_WINDOW)
+            .filter(|ts| *ts <= limit)
             .max();
         if let Some(newest) = newest {
             self.advance_cid(&newest);
