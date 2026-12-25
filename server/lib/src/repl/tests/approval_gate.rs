@@ -6,6 +6,7 @@ use super::{repl_incremental, repl_initialise};
 use crate::audit::AuditReceiver;
 use crate::credential::Credential;
 use crate::event::ModifyEvent;
+use crate::plugins::approval_gate::approval_gate_enabled;
 use crate::prelude::*;
 use crate::repl::proto::ReplIncrementalContext;
 use crate::server::assert::{AssertEvent, AssertOnce, EntryAssertion};
@@ -952,6 +953,83 @@ async fn test_repl_gate_enabled_again(a: &QueryServer, b: &QueryServer) {
     converge(&[a, b], ct + SEC(4)).await;
     for audit in [&mut audit_a, &mut audit_b] {
         assert_eq!(reports(audit), vec![(TEAM, MALLORY)]);
+    }
+}
+
+async fn enable(server: &QueryServer, ct: Duration, enable: bool) {
+    let mut txn = server.write(ct).await.unwrap();
+    let carol = ident(&mut txn, CAROL);
+    txn.approval_policy_enable(&carol, "gate", enable)
+        .expect("policy");
+    txn.commit().expect("commit");
+}
+
+/// The policy is disabled on B. Later it is enabled on A, that has not heard of it and has it as
+/// enabled. The newer change wins, and doesn't count as a break in the gate.
+#[qs_pair_test]
+async fn test_repl_gate_enable_wins(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let ct = setup(&[a, b]).await;
+    let request = approved(a, ct, TEAM).await;
+    execute(a, ct + SEC(1), request).await.expect("execute");
+    converge(&[a, b], ct + SEC(2)).await;
+    enable(b, ct + SEC(3), false).await;
+    modify(b, ct + SEC(4), LEAD, TEAM, add(MALLORY))
+        .await
+        .expect("add");
+    enable(a, ct + SEC(5), true).await;
+    converge(&[a, b], ct + SEC(6)).await;
+    for server in [a, b] {
+        let mut txn = server.write(ct + SEC(7)).await.unwrap();
+        assert_eq!(approval_gate_enabled(&mut txn), Ok(true));
+    }
+    assert_eq!(reports(&mut audit_a), vec![(TEAM, MALLORY)]);
+
+    // The older change that enabled it doesn't win over a newer one that disables it.
+    enable(a, ct + SEC(8), true).await;
+    enable(b, ct + SEC(9), false).await;
+    converge(&[a, b], ct + SEC(10)).await;
+    for server in [a, b] {
+        let mut txn = server.write(ct + SEC(11)).await.unwrap();
+        assert_eq!(approval_gate_enabled(&mut txn), Ok(false));
+    }
+}
+
+/// STAFF, that has a member, is approved for TEAM, that was itself approved before. Then INNER for
+/// STAFF. A member that is added to one of them elsewhere is still reported.
+#[qs_pair_test]
+async fn test_repl_gate_approved_into_approved(a: &QueryServer, b: &QueryServer) {
+    let mut audit_a = a.take_audit_receiver().expect("audit");
+    let mut audit_b = b.take_audit_receiver().expect("audit");
+    let ct = setup(&[a, b]).await;
+    modify(a, ct, LEAD, TEAM, remove(INNER))
+        .await
+        .expect("remove");
+    let team = approved(a, ct, TEAM).await;
+    execute(a, ct + SEC(1), team).await.expect("execute");
+    for (group, member, at) in [(STAFF, VICTIM, 2), (INNER, NESTED, 5)] {
+        modify(a, ct + SEC(at), LEAD, group, add(member))
+            .await
+            .expect("add");
+        let target = if group == STAFF { TEAM } else { STAFF };
+        if group == INNER {
+            converge(&[a, b], ct + SEC(at)).await;
+        }
+        let request = approved_for(a, ct + SEC(at + 1), LEAD, target, group).await;
+        execute_as(a, ct + SEC(at + 2), LEAD, request)
+            .await
+            .expect("execute");
+    }
+    modify(b, ct + SEC(8), LEAD, INNER, add(MALLORY))
+        .await
+        .expect("add");
+    converge(&[a, b], ct + SEC(9)).await;
+    for (server, audit) in [(a, &mut audit_a), (b, &mut audit_b)] {
+        assert_eq!(reports(audit), vec![(INNER, MALLORY)]);
+        let mut txn = server.write(ct + SEC(10)).await.unwrap();
+        txn.approval_gate_report_unapproved().expect("report");
+        txn.commit().expect("commit");
+        assert_eq!(reports(audit), vec![(INNER, MALLORY)]);
     }
 }
 

@@ -1649,20 +1649,24 @@ impl QueryServerWriteTransaction<'_> {
             f_eq(Attribute::Class, EntryClass::ApprovalPolicy.into()),
             f_eq(Attribute::ApprovalPolicyName, PartialValue::new_iname(name))
         ]));
-        // Only write a change. The time of it tells which requests the policy has gated all along,
-        // see `replicated`.
-        let policies = self.internal_search(filter.clone())?;
-        if policies.is_empty()
-            || policies
+        let mut modlist =
+            ModifyList::new_purge_and_set(Attribute::ApprovalPolicyEnabled, Value::Bool(enable));
+        // Kubidm: the state is written even if the policy has it already, so that it wins over an
+        // older change on another server that this one has not heard of. The class is written, with
+        // the value that it has, only when the policy is turned on. The time of that change tells
+        // which requests the policy has gated all along, see `replicated`.
+        if enable
+            && self
+                .internal_search(filter.clone())?
                 .iter()
-                .any(|policy| approval_policy_entry_enabled(policy) != enable)
+                .any(|policy| !approval_policy_entry_enabled(policy))
         {
-            let modlist = ModifyList::new_list(vec![
-                Modify::Purged(Attribute::ApprovalPolicyEnabled),
-                Modify::Present(Attribute::ApprovalPolicyEnabled, Value::Bool(enable)),
-            ]);
-            self.internal_modify(&filter, &modlist)?;
+            modlist.push_mod(Modify::Present(
+                Attribute::Class,
+                EntryClass::ApprovalPolicy.to_value(),
+            ));
         }
+        self.internal_modify(&filter, &modlist)?;
         info!(ident = %ident, policy = %name, enable, "approval policy enabled state changed");
         let action = match enable {
             true => ApprovalAuditAction::PolicyEnabled,
@@ -2774,8 +2778,8 @@ impl QueryServerWriteTransaction<'_> {
         let entry = entry.ok_or(OperationError::NoMatchingEntries)?;
 
         // Only pending (or invalid) requests can be cancelled, decided ones are final, except
-        // for an approval that can not be used, and one to add a group member: it holds the
-        // members of groups until it is used (see `hold`). A malformed request can still be cancelled
+        // for an approval that can not be used, and one to add a member to a high privilege
+        // group: if that member is a group, the request holds groups until it is used (see `hold`). A malformed request can still be cancelled
         // based on its stored state.
         let now = self.get_curtime_odt();
         let (state, lapsed) = match approval_request_resolve(self, &entry, now) {

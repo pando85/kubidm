@@ -56,15 +56,13 @@ struct ExecutedRequest {
 }
 
 impl ExecutedRequest {
-    /// Whether this request approved `member` as a direct member of `group`, which is or is in the
-    /// high privilege group `target`.
-    fn approves(&self, target: Uuid, group: Uuid, member: Uuid) -> bool {
+    /// Whether this request approved `member` as a direct member of `group`, which is its target or
+    /// a group in it.
+    fn approves(&self, group: Uuid, member: Uuid) -> bool {
         (self.target == group && self.member == member)
-            || (self.target == target
-                && self.contents.as_ref().is_some_and(|contents| {
-                    (self.member == group || contents.contains(&group))
-                        && contents.contains(&member)
-                }))
+            || self.contents.as_ref().is_some_and(|contents| {
+                (self.member == group || contents.contains(&group)) && contents.contains(&member)
+            })
     }
 }
 
@@ -143,7 +141,7 @@ fn executed_requests(
         .filter_map(|entry| {
             let target = entry.get_ava_single_refer(Attribute::ApprovalTarget)?;
             let details = approval_request_operation_details(&entry).ok()?;
-            // A malformed request approves nobody, and nobody is taken out because of it.
+            // A malformed request approves nobody.
             let (member, contents) = approval_group_membership_stored(&details).ok()?;
             Some(ExecutedRequest {
                 entry,
@@ -155,10 +153,11 @@ fn executed_requests(
         .collect())
 }
 
-/// The change that enabled `policy`, or disabled it.
+/// The change that turned the enabled `policy` on. This is not the last change of
+/// `approval_policy_enabled`, because enabling it again writes that too: see
+/// [`QueryServerWriteTransaction::approval_policy_enable`].
 fn policy_enabled_at(policy: &EntrySealedCommitted) -> Option<Cid> {
-    changed_at(policy, &Attribute::ApprovalPolicyEnabled)
-        .or_else(|| changed_at(policy, &Attribute::Class))
+    changed_at(policy, &Attribute::Class)
 }
 
 /// Whether the policy of `request` has gated high privilege memberships ever since the request
@@ -202,34 +201,45 @@ fn unapproved_members(
         }) {
             continue;
         }
-        let mut seen = BTreeSet::new();
+        // An approval counts for `target`, and for the approved groups in it: a group can be
+        // approved into one of those later. One that is for another high privilege group doesn't.
+        let mut reached = BTreeSet::from([request.target]);
+        let mut unapproved = Vec::new();
         let mut todo = vec![request.member];
-        while let Some(uuid) = todo.pop() {
-            if !seen.insert(uuid) {
-                continue;
-            }
-            let Some(group) =
-                find_live(qs, uuid)?.filter(|entry| is_class(entry, EntryClass::Group))
-            else {
-                continue;
-            };
-            for member in members(&group) {
-                if requests
-                    .iter()
-                    .any(|other| other.approves(request.target, uuid, member))
+        while !todo.is_empty() {
+            while let Some(uuid) = todo.pop() {
+                if !reached.insert(uuid) {
+                    continue;
+                }
+                if let Some(group) =
+                    find_live(qs, uuid)?.filter(|entry| is_class(entry, EntryClass::Group))
                 {
-                    todo.push(member);
-                } else if member != uuid && member >= DYNAMIC_RANGE_MINIMUM_UUID {
-                    found.insert(UnapprovedMember {
-                        group: uuid,
-                        member,
-                        request: request.entry.get_uuid(),
-                        target: request.target,
-                        nested: request.member,
-                    });
+                    unapproved.extend(members(&group).into_iter().map(|member| (uuid, member)));
                 }
             }
+            // A group that was reached meanwhile can have the approval of an earlier member.
+            unapproved.retain(|(group, member)| {
+                let approved = requests.iter().any(|other| {
+                    other.approves(*group, *member) && reached.contains(&other.target)
+                });
+                if approved {
+                    todo.push(*member);
+                }
+                !approved
+            });
         }
+        found.extend(
+            unapproved
+                .into_iter()
+                .filter(|(group, member)| member != group && *member >= DYNAMIC_RANGE_MINIMUM_UUID)
+                .map(|(group, member)| UnapprovedMember {
+                    group,
+                    member,
+                    request: request.entry.get_uuid(),
+                    target: request.target,
+                    nested: request.member,
+                }),
+        );
     }
     Ok(found.into_iter().collect())
 }
@@ -379,7 +389,7 @@ impl QueryServerWriteTransaction<'_> {
                     if *member >= DYNAMIC_RANGE_MINIMUM_UUID
                         && !requests
                             .iter()
-                            .any(|request| request.approves(request.target, *uuid, *member))
+                            .any(|request| request.approves(*uuid, *member))
                     {
                         report
                             .entry((*uuid, *member))

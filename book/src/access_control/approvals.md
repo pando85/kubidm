@@ -358,13 +358,14 @@ server, and `kubidm system approval policy create` and `enable` print it.
 
 #### Held groups
 
-While a request to add a group to a high privilege group is open, **nobody can be added to that group, or to a group
-nested in it**. The approval is for the members that the group has now. What you will notice:
+While a request to add a group to a high privilege group is open, **nobody new can be added to that group, or to a group
+nested in it**. The approval is for the members that the group had when the request was filed. What you will notice:
 
 - Adding a member to such a group is refused with HTTP 409 and `AP0005GroupMembersHeld`, on the command line, in the web
   interface and through SCIM. This also applies to whoever filed the request, and to reviving someone who was in the
-  group. The answer names the request.
-- Removing members still works. The request can then no longer be executed, so cancel it and file a new one.
+  group before that. The answer names the request.
+- Removing members still works. The request can then no longer be executed. Either put the same members back, which is
+  allowed because the approval is for them, or cancel the request and file a new one. The group stays held meanwhile.
 - The group can't be turned into a dynamic group either.
 - To go on, wait until the request is executed, rejected or past its time, or cancel it. Whoever filed it can do that,
   and so can an approval admin, also when it is approved already:
@@ -373,6 +374,7 @@ nested in it**. The approval is for the members that the group has now. What you
   kubidm system approval request cancel <request uuid>
   ```
 
+- If the group that the request is for, or whoever filed it, is deleted, the request holds nothing any more.
 - An approved request holds the group until it is executed or its time is up. Choose the `--timeout` of the policy with
   that in mind.
 
@@ -381,8 +383,10 @@ another group, or another one is nested in it, that group is held once the reque
 group that they don't manage without an approver.
 
 Migration files, and [temporary memberships](../accounts/time_bounded_membership.md) (which don't count in a high
-privilege group), are not held. A SCIM sync is never stopped by this, because a request can't be about a group that a
-sync agreement owns, or that contains an entry of one.
+privilege group), are not held. But they count as members of the group in the request: **if a temporary membership
+starts or ends between filing and executing a request, the request can't be executed**, and the group stays held. Then
+cancel it and file a new one, at a time when no temporary membership is about to start or end. A SCIM sync is never
+stopped by this, because a request can't be about a group that a sync agreement owns, or that contains an entry of one.
 
 A server holds the group once the request has been replicated to it.
 
@@ -432,15 +436,27 @@ A report can be about a member that is meant to be there:
 - an older member came back because two servers changed the members of the same group at once: the newest list of
   members wins as a whole;
 - this server does not have the approval yet, because the request ran out or was cancelled here before it heard that it
-  was executed elsewhere. This is not repeated once the servers are in sync.
+  was executed elsewhere. This is not repeated once the servers are in sync, except for a request that ran out in this
+  way before all servers ran a version that reports: file a new request for it;
+- it was in the group before the policy was enabled, and this server heard of the policy and of a later change of the
+  group at once. This is not repeated.
 
 And some members without an approval are not reported:
 
 - those added to a group whose request was filed before the policy was last enabled. While a policy is disabled, by an
   approval admin or with the [break-glass](#break-glass), members need no approval, and nothing tells later who was
-  added then. Enabling a policy that is enabled already changes nothing;
+  added then. Enabling a policy that is enabled already doesn't count as this;
+- a member that was approved once, was removed, and came back with an older list of members from another server;
 - those that were in a high privilege group before the gate was on;
 - built-in entries.
+
+If a policy is enabled on one server and disabled on another before they have heard of each other, the newest change
+wins on both. This is also so if the policy was enabled already where it was enabled. So to make sure that a policy is
+on, enable it, and check it again once the servers are in sync:
+
+```bash
+kubidm system approval policy enable high_priv_members
+```
 
 A request that was executed stays `consumed`, even if a server that had not heard of it ended it later in another way.
 
