@@ -167,6 +167,8 @@ pam_allowed_login_groups = ["posix_group"]
 # `libvirt` can have its membership extended with the members from
 # `virt-admins`. This section can be repeated many times.
 #
+# A kubidm group with the same gid as a local group is ignored, unless the two are mapped here.
+#
 # Default: empty set (no group maps)
 
 # [[kubidm.map_group]]

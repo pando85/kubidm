@@ -923,7 +923,7 @@ async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) 
     match read_etc_passwd_file(SYSTEM_PASSWD_PATH) {
         Ok(users) => {
             let groups = read_etc_group_file(SYSTEM_GROUP_PATH).unwrap_or_else(|_| {
-                warn!("Unable to read {SYSTEM_GROUP_PATH}");
+                error!("Unable to read {SYSTEM_GROUP_PATH}. Until kubidm-unixd-tasks sends the local groups, only accounts and groups with an automatic gid can be used.");
                 Vec::with_capacity(0)
             });
             cachelayer

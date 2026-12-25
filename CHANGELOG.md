@@ -75,6 +75,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     that were already looked up there: no output does not prove that there are none. After the upgrade, the log of
     `kubidm-unixd` has `Refusing the account`. See
     [Accounts with the UID of a local account](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-with-the-uid-of-a-local-account)
+- Unix clients: the same goes for GIDs. A Kubidm group whose GID belongs to a group in `/etc/group` is no longer a group
+  on that host, and an account whose own GID does can't sign in there. GIDs that Kubidm chooses by itself are not
+  affected
+  - **If members of such a group need the rights of the local one, list the pair under `[[kubidm.map_group]]` before the
+    upgrade.** To find these groups, run `getent group | awk -F: '!name[$1]++ && gid[$3]++'` on the host. After the
+    upgrade, the log has `Refusing the group`. See
+    [Groups with the GID of a local group](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#groups-with-the-gid-of-a-local-group)
 - Members of a nested group that is deleted now also leave the outer groups on the other servers of a replicated
   deployment, and a revived group gives its members their memberships back at once
 

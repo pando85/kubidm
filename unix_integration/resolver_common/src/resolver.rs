@@ -16,7 +16,8 @@ use crate::{
     db::{Cache, CacheReadTxn, CacheWriteTxn, Db},
     errors::Error,
     idprovider::system::{
-        Shadow, SystemAuthResult, SystemProvider, SystemProviderAuthInit, SystemProviderSession,
+        LocalGid, Shadow, SystemAuthResult, SystemProvider, SystemProviderAuthInit,
+        SystemProviderSession,
     },
 };
 use hashbrown::HashMap;
@@ -53,14 +54,14 @@ const NXCACHE_SIZE: NonZeroUsize =
 // Can sometimes have duplicates, so it can be a bit longer.
 const ASYNC_REFRESH_QUEUE: usize = 128;
 
-/// The first uid that the server gives to accounts by itself. Nothing else uses this range, see
+/// The first uid and gid that the server gives to accounts and groups by itself. Nothing else uses this range, see
 /// "GID Number Generation" in the book.
-const AUTOMATIC_UID_MIN: u32 = 0x7000_0000;
+const AUTOMATIC_ID_MIN: u32 = 0x7000_0000;
 
-// A refused account is looked up many times during one sign-in.
-const LOCAL_UID_WARN_SIZE: NonZeroUsize =
-    NonZeroUsize::new(64).expect("Invalid LOCAL_UID_WARN_SIZE constant at compile time");
-const LOCAL_UID_WARN_INTERVAL: Duration = Duration::from_secs(60);
+// A refused account or group is looked up many times during one sign-in.
+const REFUSED_WARN_SIZE: NonZeroUsize =
+    NonZeroUsize::new(64).expect("Invalid REFUSED_WARN_SIZE constant at compile time");
+const REFUSED_WARN_INTERVAL: Duration = Duration::from_secs(60);
 
 pub enum AuthSession {
     Online {
@@ -138,8 +139,8 @@ pub struct Resolver {
     uid_attr_map: UidAttr,
     gid_attr_map: UidAttr,
     nxcache: Mutex<LruCache<Id, SystemTime>>,
-    /// When the log last said that an account is refused because of its uid.
-    local_uid_warned: Mutex<LruCache<Uuid, SystemTime>>,
+    /// Until when the log does not say again that an account or a group is refused.
+    refused_warned: Mutex<LruCache<(&'static str, Uuid), SystemTime>>,
     async_refresh_tx: mpsc::Sender<Id>,
 }
 
@@ -206,7 +207,7 @@ impl Resolver {
                 uid_attr_map,
                 gid_attr_map,
                 nxcache: Mutex::new(LruCache::new(NXCACHE_SIZE)),
-                local_uid_warned: Mutex::new(LruCache::new(LOCAL_UID_WARN_SIZE)),
+                refused_warned: Mutex::new(LruCache::new(REFUSED_WARN_SIZE)),
                 async_refresh_tx,
             },
             async_refresh_rx,
@@ -780,49 +781,140 @@ impl Resolver {
             .collect()
     }
 
-    /// Whether this account has the uid of a local account.
+    /// Whether this account has the uid of a local account, or the gid of a local group.
     ///
-    /// The kernel only knows the uid, so the two can't be told apart. Such an account must not get a
-    /// session, unless the configuration says that the two may share the uid. The names don't matter: people can rename their own account.
-    async fn has_local_uid(&self, token: &UserToken) -> bool {
-        let uid = token.gidnumber;
+    /// The kernel only knows the numbers, so the two can't be told apart. Such an account must not
+    /// get a session, unless the configuration says that the two may share the number. The names
+    /// don't matter: people can rename their own account.
+    async fn is_refused_account(&self, token: &UserToken) -> bool {
+        let UserToken {
+            provider,
+            name,
+            spn,
+            uuid,
+            gidnumber,
+            ..
+        } = token;
+        let names = [name.as_str(), spn.as_str(), &uuid.hyphenated().to_string()];
 
-        let reason = match self.system_provider.local_names_of_uid(uid).await {
-            Some(mut names) => {
-                let client = self.client_ids.get(&token.provider);
-                names.retain(|local| {
-                    !client
-                        .and_then(|client| client.has_shared_uid(local))
-                        .is_some_and(|with| {
-                            with.contains(&token.name)
-                                || with.contains(&token.spn)
-                                || with.contains(&token.uuid.hyphenated().to_string())
-                        })
-                });
-                if names.is_empty() {
-                    return false;
-                }
-                format!(
-                    "belongs to the local account {}. See `allow_shared_uid` in the unixd configuration",
-                    names.join(", ")
-                )
-            }
-            // No local account has an automatic uid, so most people can still sign in.
-            None if uid >= AUTOMATIC_UID_MIN => return false,
-            None => "may belong to a local account, and the local accounts are not known".into(),
+        let reason = match self.local_uid_reason(provider, &names, *gidnumber).await {
+            Some(reason) => reason,
+            // The number is also the gid of the account.
+            None => match self.local_gid_reason(provider, &names, *gidnumber).await {
+                Some(reason) => reason,
+                None => return false,
+            },
         };
 
+        self.warn_refused("account", spn, *uuid, &reason).await;
+        true
+    }
+
+    /// Whether this group has the gid of a local group. Its members would be members of that one.
+    async fn is_refused_group(&self, token: &GroupToken) -> bool {
+        let GroupToken {
+            provider,
+            name,
+            spn,
+            uuid,
+            gidnumber,
+            ..
+        } = token;
+        let names = [name.as_str(), spn.as_str(), &uuid.hyphenated().to_string()];
+
+        match self.local_gid_reason(provider, &names, *gidnumber).await {
+            Some(reason) => {
+                self.warn_refused("group", spn, *uuid, &reason).await;
+                true
+            }
+            None => false,
+        }
+    }
+
+    async fn warn_refused(&self, kind: &'static str, spn: &str, uuid: Uuid, reason: &str) {
         let now = SystemTime::now();
-        let mut warned = self.local_uid_warned.lock().await;
-        if warned.get(&token.uuid).is_none_or(|until| now >= *until) {
-            warned.put(token.uuid, now + LOCAL_UID_WARN_INTERVAL);
-            warn!(
-                "Refusing the account {} on this host: its uid {uid} {reason}.",
-                token.spn
-            );
+        let mut warned = self.refused_warned.lock().await;
+        if warned.get(&(kind, uuid)).is_none_or(|until| now >= *until) {
+            warned.put((kind, uuid), now + REFUSED_WARN_INTERVAL);
+            warn!("Refusing the {kind} {spn} on this host: its {reason}.");
+        }
+    }
+
+    /// Whether the configuration lets the entry with these names share the uid of a local account.
+    fn may_share_uid(&self, provider: &ProviderOrigin, names: &[&str], local: &str) -> bool {
+        self.client_ids
+            .get(provider)
+            .and_then(|client| client.has_shared_uid(local))
+            .is_some_and(|with| names.iter().any(|name| with.contains(*name)))
+    }
+
+    /// Why an account with this uid is refused, if it is.
+    async fn local_uid_reason(
+        &self,
+        provider: &ProviderOrigin,
+        names: &[&str],
+        uid: u32,
+    ) -> Option<String> {
+        match self.system_provider.local_names_of_uid(uid).await {
+            Some(mut local_names) => {
+                local_names.retain(|local| !self.may_share_uid(provider, names, local));
+                (!local_names.is_empty()).then(|| {
+                    format!(
+                        "uid {uid} belongs to the local account {}. See `allow_shared_uid` in the unixd configuration",
+                        local_names.join(", ")
+                    )
+                })
+            }
+            // No local account has an automatic uid, so most people can still sign in.
+            None if uid >= AUTOMATIC_ID_MIN => None,
+            None => Some(format!(
+                "uid {uid} may belong to a local account, and the local accounts are not known"
+            )),
+        }
+    }
+
+    /// Why a group with this gid is refused, if it is.
+    async fn local_gid_reason(
+        &self,
+        provider: &ProviderOrigin,
+        names: &[&str],
+        gid: u32,
+    ) -> Option<String> {
+        let Some(LocalGid { groups, accounts }) = self.system_provider.local_gid(gid).await else {
+            return (gid < AUTOMATIC_ID_MIN).then(|| {
+                format!("gid {gid} may belong to a local group, and the local groups are not known")
+            });
+        };
+
+        // Whoever shares the uid of a local account also shares the group of that account.
+        if accounts
+            .iter()
+            .any(|local| self.may_share_uid(provider, names, local))
+        {
+            return None;
         }
 
-        true
+        // With `map_group` the members of this group are members of the local one anyway.
+        let is_mapped = |local: &String| {
+            let with = self
+                .client_ids
+                .get(provider)
+                .and_then(|client| client.has_map_group(local));
+            matches!(with, Some(Id::Name(with)) if names.contains(&with.as_str()))
+        };
+
+        if let Some(local) = groups.iter().find(|local| !is_mapped(local)) {
+            Some(format!(
+                "gid {gid} belongs to the local group {local}. See `map_group` in the unixd configuration"
+            ))
+        } else if groups.is_empty() {
+            // It is not in /etc/group, but files can belong to it.
+            accounts
+                .first()
+                .map(|local| format!("gid {gid} is the group of the local account {local}"))
+        } else {
+            None
+        }
     }
 
     // Get ssh keys for an account id
@@ -871,7 +963,7 @@ impl Resolver {
         };
 
         // Only return keys if the account is valid
-        if !token.valid || self.has_local_uid(&token).await {
+        if !token.valid || self.is_refused_account(&token).await {
             return Ok(Vec::default());
         }
 
@@ -936,7 +1028,7 @@ impl Resolver {
         let mut nss_users = self.system_provider.get_nssaccounts().await;
 
         for tok in self.get_cached_usertokens().await? {
-            if !self.has_local_uid(&tok).await {
+            if !self.is_refused_account(&tok).await {
                 nss_users.push(self.token_nssuser(tok));
             }
         }
@@ -967,7 +1059,7 @@ impl Resolver {
         }
 
         match self.get_usertoken(&account_id, current_time).await? {
-            Some(tok) if !self.has_local_uid(&tok).await => Ok(Some(self.token_nssuser(tok))),
+            Some(tok) if !self.is_refused_account(&tok).await => Ok(Some(self.token_nssuser(tok))),
             _ => Ok(None),
         }
     }
@@ -1031,6 +1123,9 @@ impl Resolver {
         let l = self.get_cached_grouptokens(&mut dbtxn).await?;
         r.reserve(l.len());
         for tok in l.into_iter() {
+            if self.is_refused_group(&tok).await {
+                continue;
+            }
             let members = self.get_groupmembers(&mut dbtxn, tok.uuid).await;
             r.push(NssGroup {
                 name: self.token_gidattr(&tok),
@@ -1089,6 +1184,7 @@ impl Resolver {
             .await?;
         // Get members set.
         match token {
+            Some(tok) if self.is_refused_group(&tok).await => Ok(None),
             Some(tok) => {
                 let members = self.get_groupmembers(dbtxn, tok.uuid).await;
                 Ok(Some(NssGroup {
@@ -1129,7 +1225,7 @@ impl Resolver {
 
         // If there is no token, return Ok(None) to trigger unknown-user path in pam.
         match token {
-            Some(token) if self.has_local_uid(&token).await => Ok(Some(false)),
+            Some(token) if self.is_refused_account(&token).await => Ok(Some(false)),
             Some(token) => {
                 let client = self.client_ids.get(&token.provider)
                     .cloned()
@@ -1215,7 +1311,7 @@ impl Resolver {
         let token = self.get_usertoken(&id, now).await?;
 
         if let Some(token) = token.as_ref() {
-            if self.has_local_uid(token).await {
+            if self.is_refused_account(token).await {
                 return Ok((AuthSession::Denied, PamAuthResponse::Denied));
             }
         }
@@ -1496,7 +1592,7 @@ impl Resolver {
                 self.set_cache_usertoken(dbtxn, &mut new_token).await?;
 
                 // The uid may have changed since the authentication started.
-                if self.has_local_uid(&new_token).await {
+                if self.is_refused_account(&new_token).await {
                     *auth_session = AuthSession::Denied;
                     return Ok(PamAuthResponse::Denied);
                 }
@@ -1623,7 +1719,7 @@ impl Resolver {
         let token = self.get_usertoken(&id, current_time).await?;
 
         if let Some(token) = token.as_ref() {
-            if self.has_local_uid(token).await {
+            if self.is_refused_account(token).await {
                 // The home directory would belong to the local account.
                 return Ok(None);
             }

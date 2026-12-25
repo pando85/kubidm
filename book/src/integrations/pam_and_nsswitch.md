@@ -145,6 +145,27 @@ The daemon reads `/etc/passwd` when it starts, and `kubidm-unixd-tasks` tells it
 other sources, such as NIS, LDAP or `systemd-homed`, are not compared. If the daemon can't read `/etc/passwd`, only
 accounts with a UID that Kubidm chose can sign in until `kubidm-unixd-tasks` is running.
 
+### Groups with the GID of a local group
+
+The same goes for groups. A Kubidm group whose GID belongs to a group in `/etc/group` is not a group on that host, so
+its members don't get the rights of the local group. They can still sign in. An account whose own GID, which is always
+the same as its UID, belongs to a local group is refused.
+
+The log says `Refusing the group` or `Refusing the account`. Change one of the GIDs, or remove the local group. If the
+members should have the rights of the local group, map it. The GIDs can then be the same:
+
+```toml
+[[kubidm.map_group]]
+local = "developers"
+with = "developers"
+```
+
+`with` can be a group, or an account whose own GID it is. To find such groups, run this on the host before the upgrade:
+
+```bash
+getent group | awk -F: '!name[$1]++ && gid[$3]++'
+```
+
 ## Using a service account
 
 By default kubidm-unixd relies on anonymous access to Kubidm for queries. In environments where the anonymous account is

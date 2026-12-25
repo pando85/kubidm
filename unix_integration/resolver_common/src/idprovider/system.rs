@@ -16,6 +16,8 @@ const SYSTEM_GID_BOUNDARY: u32 = 1000;
 pub struct SystemProviderInternal {
     /// False until the local accounts have been loaded.
     loaded: bool,
+    /// False until the local groups have been loaded.
+    groups_loaded: bool,
     users: HashMap<Id, Arc<EtcUser>>,
     user_list: Vec<Arc<EtcUser>>,
     groups: HashMap<Id, Arc<EtcGroup>>,
@@ -23,6 +25,13 @@ pub struct SystemProviderInternal {
 
     shadow_enabled: bool,
     shadow: HashMap<String, Arc<Shadow>>,
+}
+
+/// Who uses a gid on this host.
+pub struct LocalGid {
+    pub groups: Vec<String>,
+    /// The accounts that have it as their own group.
+    pub accounts: Vec<String>,
 }
 
 pub enum SystemProviderAuthInit {
@@ -138,6 +147,7 @@ impl SystemProvider {
         Ok(SystemProvider {
             inner: Mutex::new(SystemProviderInternal {
                 loaded: false,
+                groups_loaded: false,
                 users: Default::default(),
                 user_list: Default::default(),
                 groups: Default::default(),
@@ -160,8 +170,6 @@ impl SystemProvider {
         system_ids_txn.loaded = true;
         system_ids_txn.users.clear();
         system_ids_txn.user_list.clear();
-        system_ids_txn.groups.clear();
-        system_ids_txn.group_list.clear();
         system_ids_txn.shadow.clear();
 
         system_ids_txn.shadow_enabled = !shadow.is_empty();
@@ -208,6 +216,15 @@ impl SystemProvider {
         });
 
         system_ids_txn.shadow.extend(s_iter);
+
+        // Every system has local groups too.
+        if groups.is_empty() {
+            error!("Received an empty list of local groups, keeping the previous one.");
+        } else {
+            system_ids_txn.groups.clear();
+            system_ids_txn.group_list.clear();
+            system_ids_txn.groups_loaded = true;
+        }
 
         for group in groups {
             let name = Id::Name(group.name.clone());
@@ -358,6 +375,29 @@ impl SystemProvider {
                 .map(|user| user.name.clone())
                 .collect(),
         )
+    }
+
+    /// The local groups and accounts with this gid, or None if the local groups are not known.
+    pub async fn local_gid(&self, gid: u32) -> Option<LocalGid> {
+        let inner = self.inner.lock().await;
+        if !inner.loaded || !inner.groups_loaded {
+            return None;
+        }
+
+        Some(LocalGid {
+            groups: inner
+                .group_list
+                .iter()
+                .filter(|group| group.gid == gid)
+                .map(|group| group.name.clone())
+                .collect(),
+            accounts: inner
+                .user_list
+                .iter()
+                .filter(|user| user.gid == gid)
+                .map(|user| user.name.clone())
+                .collect(),
+        })
     }
 
     pub async fn get_nssaccounts(&self) -> Vec<NssUser> {
