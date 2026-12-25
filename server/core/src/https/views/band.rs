@@ -154,7 +154,7 @@ mod tests {
         Slim {
             navbar_ctx: NavbarCtx::from_parts(
                 &domain_info,
-                &Default::default(),
+                Default::default(),
                 "ines.varga",
                 Page::Apps,
                 0,

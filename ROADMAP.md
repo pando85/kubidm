@@ -279,18 +279,24 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 
 ### U3: admin console GA
 
-The admin console (`/ui/admin`) shows only for members with the experimental-features UI hint and has Persons and Groups
-pages. Its OAuth2 page is a list: clients are created, changed and deleted with the command line tool.
+The admin console (`/ui/admin`) shows for everyone who can manage people, groups or OAuth2 clients, and has only the
+pages that are of use to them. Its OAuth2 page is a list: clients are created, changed and deleted with the command line
+tool.
 
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
-| Remove the experimental-features gate                 | ✅                                              | ⏳     |                                                    |
+| Remove the experimental-features gate                 | ✅                                              | ✅     | [#778](https://github.com/pando85/kubidm/pull/778) |
+| Offer to unlock when reading a list needs it          | ✅                                              | ⏳     |                                                    |
 | Add OAuth2 create, view and delete pages              | ✅ upstream OAuth2 API                          | ⏳     |                                                    |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ⏳     |                                                    |
 | Delegation management                                 | ✅                                              | ⏳     |                                                    |
 | SCIM target management: status, dry-run and reconcile | ✅                                              | ⏳     |                                                    |
 | Federation provider management and account linking    | ⚠️ federation CLI/SDK and account-linking first | ⏳     |                                                    |
+
+An access control profile can need an unlocked session also to read (`acp_require_reauth`). Until then the lists of
+people and groups are empty and say to ask an administrator. They should offer to unlock. No built-in profile is like
+this.
 
 ### U4: operations dashboard (read-only)
 

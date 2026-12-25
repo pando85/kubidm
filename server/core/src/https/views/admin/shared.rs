@@ -509,7 +509,6 @@ pub(super) fn count(number: usize, one: &str, many: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
 
     const EVIL: &str = r#""><script>alert(1)</script>"#;
 
@@ -545,7 +544,7 @@ mod tests {
                 let html = ListView {
                     navbar_ctx: NavbarCtx::from_parts(
                         &kubidmd_lib::server::DomainInfo::new_test().read(),
-                        &BTreeSet::new(),
+                        Default::default(),
                         "admin",
                         Page::People,
                         0,

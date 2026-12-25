@@ -142,7 +142,6 @@ jobs:
           KUBIDM=(cargo run --manifest-path ../../Cargo.toml --bin kubidm --)
           "${KUBIDM[@]}" login -D idm_admin@localhost --password "$admin_password"
           "${KUBIDM[@]}" person create guide_e2e_user "Guide E2E User" -D idm_admin@localhost
-          "${KUBIDM[@]}" group add-members idm_ui_enable_experimental_features guide_e2e_user -D idm_admin@localhost
 
           user_recovery="$({ cargo run -p daemon --bin kubidmd -- scripting recover-account guide_e2e_user; } 2>&1)"
           test_password="$(printf '%s\n' "$user_recovery" | grep '"output"' | tail -n 1 | jq -r '.output // empty')"
