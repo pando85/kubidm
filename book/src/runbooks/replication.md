@@ -191,11 +191,11 @@ the others not. This happened in two cases:
   the node pulled.
 - Two groups got the same name on two nodes, so both went to the recycle bin. The node that saw this first was wrong.
 
-Members can also be missing on one node, after two nodes created a group with the same UUID.
-`kubidmd database verify` reports that as `MemberOfInvalid`, but not the two cases above.
+Members can also be missing on one node, after two nodes created a group with the same UUID. `kubidmd database verify`
+reports that as `MemberOfInvalid`, but not the two cases above.
 
-A fixed version prevents new cases, but does not correct old ones. To check, ask each node for the groups of a person, and
-compare:
+A fixed version prevents new cases, but does not correct old ones. To check, ask each node for the groups of a person,
+and compare:
 
 ```bash
 kubidm person get alice --url https://idm1.example.com
