@@ -284,7 +284,7 @@ line tool.
 | Create an OAuth2 client                               | ✅ upstream OAuth2 API                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
-| Delegation management                                 | ✅                                              | 🔄     |                                                    |
+| Delegation management                                 | ✅                                              | ✅     | [#802](https://github.com/pando85/kubidm/pull/802) |
 | SCIM target management: status, dry-run and reconcile | ✅                                              | ⏳     |                                                    |
 | Federation provider management and account linking    | ⚠️ federation CLI/SDK and account-linking first | ⏳     |                                                    |
 
