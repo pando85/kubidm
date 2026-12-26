@@ -26,6 +26,185 @@ GitHub releases are marked as pre-releases.
 We value your feedback! First, please see our [code of conduct]. If you have questions please join our
 [gitter community channel] or open a [GitHub discussion]. Bugs and feature requests go to the [issue tracker].
 
+## 2026-12-26 - Kubidm 1.13.0-rc.5
+
+This is the fifth Kubidm release candidate: **security fixes for group memberships, dynamic groups, sessions and Unix
+clients**, more administration in the web interface, and a page that shows the state of a server. It is a pre-release,
+not a stable version: try it on a copy of your data first. Pin `ghcr.io/pando85/kubidmd:1.13.0-rc.5` (and
+`kubidm-tools`, `radius`); the `1.13` and `latest` tags are published with stable 1.13.0. The [changelog] has the full
+list of changes. If you run Kanidm today, read [Migrating from Kanidm][migration guide] instead of the upgrade steps
+below. If you come from an older release candidate, read its steps as well.
+
+### 1.13.0-rc.5 Security Fixes
+
+These affect 1.13.0-rc.1 to 1.13.0-rc.4.
+
+- **People could keep access after it was taken away.** With more than one server, this happened when a nested group was
+  also changed, or after a name conflict. With groups that are members of each other, it also happened on a single
+  server.
+- **Some dynamic groups could give privileges to whoever came to match their rule.** This is about dynamic groups in
+  built-in groups, and rules that depend on their own group. They now have no members until you correct them.
+- **Searches with a "not" could give wrong results**, so a dynamic group with such a rule could have the wrong members.
+  Access rules are not affected.
+- **Changes to `idm_high_privilege` could be undone** while several servers were upgraded from Kanidm. A group that you
+  added there then lost its protection.
+- **A group could be deleted on all servers** when two servers changed it before they replicated, for example a first
+  temporary member on one and POSIX attributes on the other. Now both changes stay. A privileged group could also lose
+  its place in `idm_high_privilege` in such a case, and now keeps it.
+- **Sessions could outlive their credential.** A session now ends on every server when its credential is removed or
+  replaced. An OAuth2 session also ends with the TLS client certificate or the API token that it was started with. A
+  reset of a client's basic secret ends the sessions that the client started for itself.
+- **On Unix hosts, a Kubidm account could share the UID of a local account**, and with it the files and rights. Such an
+  account is now refused. The same goes for GIDs, and for names if the host shows short names.
+
+### 1.13.0-rc.5 Release Highlights
+
+- **[Admin > This server][state of a server]** shows `domain_admins` what is wrong with a server and what to do about
+  it.
+- **Admin > OAuth2** has a page for each client, and can add and delete clients. **Admin > Groups** can make dynamic
+  groups and change their rules.
+- **"Admin" appears for everyone who can manage something**, with the pages that are of use to them. The group
+  `idm_ui_enable_experimental_features` no longer has an effect on this.
+- **`kubidm system access-rule`** shows access rules in words, and changes their conditions.
+- **Groups that protect others**, such as `idm_high_privilege`, are restored by the server if they were deleted.
+- **Unix clients** sign people in more reliably while the server can't be reached, and forget a cached password that the
+  server refuses.
+- **Fixes**: replication goes on after two groups got the same name, applications with a strict check accept `RS256`
+  keys, and searches with "greater than" find entries.
+
+### 1.13.0-rc.5 Before You Upgrade
+
+**Everyone**
+
+- **Back up first.** The Kubidm extension level stays at 8.
+- **Make sure that you can sign in as `idm_admin`.** You need it if a dynamic group loses its members.
+- **After the upgrade, look for old memberships that are wrong.** The upgrade from a release candidate does not correct
+  them. Stop each server once and run `kubidmd database verify`. If it reports `MemberOfInvalid`, follow
+  [access stays on one node].
+- **To go back**, stop the server and restore the backup with 1.13.0-rc.4. It can restore over the database, so you
+  don't have to move a file. To go back to 1.13.0-rc.3 or older, move the database file aside first. See
+  [how to roll back].
+
+**If you created dynamic groups**
+
+- **A dynamic group has no members after the upgrade if it is in a built-in group, directly or through other groups, or
+  if its rule depends on its own membership.** The people in it lose the access that it gave them. The same goes for a
+  rule that excludes the members of such a group. Before the upgrade, find these groups with the command in
+  [dynamic groups without members], and give people who need the access a membership of their own.
+- **If the rule has a "not", or if the group matches the rule of another dynamic group**, people can gain or lose
+  access. Check these groups before the upgrade.
+- After the upgrade, look for these lines in the log of each server. The first one comes with the command to correct the
+  group, and the members are back at once:
+  - `A dynamic group has no members until this is corrected`
+  - `Corrected the members of a dynamic group that did not follow its rule`
+
+**If you use migration files**
+
+- **A file that names an existing entry that files can't change now fails as a whole.** Examples are built-in groups
+  such as `idm_admins`, and the domain name. Take these entries out of new and edited files, and out of all files before
+  you set up a new server. Files that were already applied and have not changed are not affected. See
+  [entry management].
+- A change to a group that allows temporary memberships was skipped before. Such a file is not applied again by itself:
+  change it, for example with a comment.
+
+**If you use OAuth2 token exchange**
+
+- **A refresh token from an exchange before the upgrade is refused once with `invalid_grant`.** The service has to
+  exchange its API token again. Until every server is upgraded, this can happen more than once.
+
+**If you use LDAP, SCIM or API searches with a "not"**
+
+- **A search that has only a "not", or a "not" in an "or" with nothing else that limits it, is now refused.** Check the
+  filters of your applications, and add what they search for, for example `(&(class=person)(!(name=alice)))`.
+- A search with a "not" around a part of a name can reach the limit for tested entries on a large server. Raise it for
+  some people with `kubidm group account-policy limit-search-max-filter-test`.
+
+**If you use approvals**
+
+- **Cancel open requests that list temporary members, and file new ones.** They can't be executed while these members
+  are temporary.
+- While a request to add a group to a high privilege group is open, nobody new can be added to that group. The answer is
+  `AP0005GroupMembersHeld`. See [held groups].
+- If you run more than one server, each one now reports members of high privilege groups that it knows no approval for.
+  It does not remove them: check each report. Look for the audit action `member_unapproved`.
+
+**If you use Kubidm's Unix client on your hosts**
+
+- **Look for UIDs and GIDs that Kubidm and the host both use, before you upgrade the host.** UIDs and GIDs that Kubidm
+  chose by itself are not affected. These commands only find what was already looked up on that host, so also compare
+  `/etc/passwd` and `/etc/group` with what you set in Kubidm:
+
+  ```bash
+  getent passwd | awk -F: '!name[$1]++ && uid[$3]++'
+  getent group  | awk -F: '!name[$1]++ && gid[$3]++'
+  ```
+
+- **If `uid_attr_map` or `gid_attr_map` is `name`, also look for the same names on both sides**, with the commands in
+  [names of local accounts]. We recommend `spn`.
+- **If you share a UID, GID or name on purpose, allow it before the upgrade**, or people can't sign in or lose rights.
+  List accounts under `[[kubidm.allow_shared_uid]]` and groups under `[[kubidm.map_group]]` in `/etc/kubidm/unixd`. The
+  first one needs `version = '2'`: without it, `kubidm-unixd` does not start. See [UIDs of local accounts].
+- **If you sign in to a local account with an SSH key that is only in Kubidm**, put the key in `~/.ssh/authorized_keys`
+  of that account before the upgrade, or you can be locked out.
+- If you copied the example for `sshd` from the packages, change `%u` to `%U` in `AuthorizedKeysCommand`.
+- Upgrade the servers and the hosts. Only then does a host know when a server did not check a password.
+
+**If you monitor your servers**
+
+- `/readyz` and `/metrics` now show `degraded` when a partner refuses to send its changes. **An alert can fire after the
+  upgrade for a problem that was there before.** See [a node was away for more than 7 days].
+
+**If you run more than one server**
+
+- **Upgrade every server in the same window.** One that is not upgraded can still keep access that was taken away,
+  accept a session that has ended, or give the members of a dynamic group access. Until all are upgraded, don't enable
+  POSIX, temporary members or account policies for a group.
+- **Look for `An entry is in the recycle bin of this server` in the log of the first start.** A group that was deleted
+  by mistake can then still be saved. See [changes that don't fit together].
+- **Once all servers are upgraded, check that your own privileged groups are in `idm_high_privilege`.** A server that is
+  not upgraded yet can take groups out.
+- **Check your API tokens once all servers are upgraded.** A token that was destroyed can be back, and the upgrade does
+  not remove it. List the service accounts with `kubidm service-account list`, the tokens of each with
+  `kubidm service-account api-token status`, and destroy those that should be gone with
+  `kubidm service-account api-token destroy`. If you destroyed or replaced the token of a sync account, do it again and
+  give the new one to the sync tool.
+- **Change the API tokens of one account on one server at a time**, or a new token can be removed. See
+  [tokens with more than one server].
+- **If you upgraded several servers from Kanidm, compare the members of `idm_high_privilege` on all of them** once all
+  are upgraded. What was undone is not repaired. If a group of yours is missing on all servers, add it again. If the
+  servers differ, follow step 7 of [replicated deployments].
+
+### 1.13.0-rc.5 Known Limitations
+
+- Like every release candidate, it is a development build: it marks the database with the development taint and runs the
+  1.13 domain migration at every start. Stable 1.13.0 waits for upstream Kanidm to finalise its 1.13 storage series.
+- Static members that a revive before 1.13.0-rc.4 left in a dynamic group are not removed: remove them by hand.
+- `kubidmd database verify` does not find wrong members of dynamic groups, and does not check who is directly in a group
+  that has temporary members.
+- Replication:
+  - If you removed a member that Kubidm ships from a built-in group, each start of a pre-release adds it again.
+  - When a partner refuses to send its changes, `automatic_refresh` does not repair it. `/readyz` shows `degraded` and
+    stays 200. The runbook says which server to refresh.
+  - For up to 10 minutes after a server comes back from almost exactly 7 days, a healthy one that pulls from it can be
+    told to refresh. Refresh the server that was away first, or turn `automatic_refresh` off on the others.
+- Unix clients: a password that was changed can still be used offline on a host where nobody has tried it with the
+  server since then.
+- `acr` and `amr` are only on ID tokens, not on access tokens or in userinfo.
+- The web interface is in English only. It has no buttons to sign in through another identity provider. Delegations and
+  SCIM targets are managed with the command line tool or the API, and so are changes to an OAuth2 client. Access
+  requests are created, cancelled and executed with the command line tool.
+- The limitations of sign-in policies, reset links and the crab are the same as in 1.13.0-rc.3, see below.
+
+What no test covers:
+
+- Going back to Kanidm after a migration.
+- The commands of the way back to 1.13.0-rc.4 with containers, packages or Kubernetes: the upgrade test moves the
+  database aside instead of restoring over it.
+- A restore over a database that can't be loaded, with a full disk or on a file system without hard links.
+
+The tests that upgrade one and two servers from the previous release candidate exist, but CI does not run them on its
+own before stable 1.13.0.
+
 ## 2026-12-25 - Kubidm 1.13.0-rc.4
 
 This is the fourth Kubidm release candidate: **security fixes for dynamic groups, replication and outbound SCIM**, a
@@ -423,3 +602,13 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [a node was away for more than 7 days]: https://pando85.github.io/kubidm/master/runbooks/replication.html#a-node-was-away-for-more-than-7-days
 [a token in an old error]: https://pando85.github.io/kubidm/master/runbooks/scim_target_failing.html#a-token-in-an-old-error
 [a removed member is back]: https://pando85.github.io/kubidm/master/runbooks/replication.html#a-removed-member-is-back-in-a-built-in-group
+[state of a server]: https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html#state-of-a-server-for-its-operators
+[changes that don't fit together]: https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together
+[access stays on one node]: https://pando85.github.io/kubidm/master/runbooks/replication.html#access-stays-on-one-node
+[dynamic groups without members]: https://pando85.github.io/kubidm/master/accounts/groups.html#dynamic-groups-without-members
+[entry management]: https://pando85.github.io/kubidm/master/entry_management.html#valid-attributes
+[held groups]: https://pando85.github.io/kubidm/master/access_control/approvals.html#held-groups
+[UIDs of local accounts]: https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-with-the-uid-of-a-local-account
+[names of local accounts]: https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-and-groups-with-the-name-of-a-local-one
+[tokens with more than one server]: https://pando85.github.io/kubidm/master/accounts/service_accounts.html#with-more-than-one-server
+[replicated deployments]: https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#replicated-deployments
