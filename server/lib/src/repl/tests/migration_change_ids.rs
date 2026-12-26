@@ -692,10 +692,11 @@ async fn test_repl_conversion_changes_no_class(a: &QueryServer, b: &QueryServer)
     }
 }
 
-/// A known limit, and why servers that run upstream must not replicate with Kubidm: A receives
-/// a change of the list that B made while it still ran upstream, and B becomes Kubidm before it
-/// pulls from A. Then the lists differ under one change id, and are newer than the marker of A.
-/// A restart does not repair that, only a refresh of the server that lacks members.
+/// Servers that run upstream must not replicate with Kubidm. A receives a change of the list that B
+/// made while it still ran upstream, and B becomes Kubidm before it pulls from A. Then the lists
+/// differ under one change id, and are newer than the marker of A. A restart does not repair that.
+/// For the groups in `idm_high_privilege`, the next pull does, see `consumer_keep_protected`. Any
+/// other list needs a refresh of the server that lacks members.
 #[qs_pair_test]
 async fn test_repl_conversion_after_a_pull_from_upstream(a: &QueryServer, b: &QueryServer) {
     let (setup, ct) = setup_upstream_1_13(a, b).await;
@@ -708,12 +709,11 @@ async fn test_repl_conversion_after_a_pull_from_upstream(a: &QueryServer, b: &Qu
     start_up_as_release(a, ct + SECOND * 7).await;
     start_up_as_release(b, ct + SECOND * 9).await;
     repl_settle(&[a, b], ct + SECOND * 11).await;
-    assert!(!has_member(a, GROUP, UUID_IDM_APPROVAL_ADMINS).await);
-    assert_fork_members(b).await;
-    assert_eq!(
-        attr_cid(a, GROUP, Attribute::Member).await,
-        attr_cid(b, GROUP, Attribute::Member).await
-    );
+    for server in [a, b] {
+        assert_fork_members(server).await;
+        assert!(has_member(server, GROUP, setup.account).await);
+    }
+    assert_repl_entry_equal(&[a, b], GROUP).await;
 
     let mut from = b.read().await.unwrap();
     let mut to = a.write(ct + SECOND * 12).await.unwrap();

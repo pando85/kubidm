@@ -204,6 +204,7 @@ impl QueryServerWriteTransaction<'_> {
         // gate on high privilege membership here, before anything is written (see
         // `plugins::approval_gate`).
         let mut restored_groups: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+        let mut protected_by: Vec<(Uuid, Uuid)> = Vec::new();
         for entry in &pre_candidates {
             for group in entry
                 .get_ava_as_refuuid(Attribute::RecycledDirectMemberOf)
@@ -214,6 +215,25 @@ impl QueryServerWriteTransaction<'_> {
                     .entry(group)
                     .or_default()
                     .insert(entry.get_uuid());
+            }
+            // A conflict doesn't record the memberships, but the protection must come back.
+            let uuid = entry.get_uuid();
+            if let Some(group) = entry.conflict_protected_by() {
+                if group != uuid && self.internal_exists_uuid(group)? {
+                    protected_by.push((uuid, group));
+                    restored_groups.entry(group).or_default().insert(uuid);
+                }
+            }
+            if !entry.attribute_pres(Attribute::RecycledDirectMemberOf)
+                && (entry.attribute_equality(Attribute::Class, &EntryClass::Group.into())
+                    || entry.attribute_equality(Attribute::Class, &EntryClass::Conflict.into()))
+            {
+                warn!(
+                    %uuid,
+                    entry = %entry.get_display_id(),
+                    protected_by = ?entry.conflict_protected_by(),
+                    "This entry was in no group, or its groups are not known, for example because of a conflict between servers. After the revive it is in none, except in `protected_by`. If it was in others, add it again. If this is a group that lower administrators must not change, make sure that it is in idm_high_privilege."
+                );
             }
         }
         crate::plugins::approval_gate::approval_gate_check_member_adds(
@@ -247,7 +267,15 @@ impl QueryServerWriteTransaction<'_> {
                 entry
             })
             // Mutate to apply the revive.
-            .map(|er| er.to_revived())
+            .map(|er| er.to_revived().repair_revived(&self.schema))
+            // Kubidm: this group protects itself by being its own member. Referential integrity
+            // removed that when it was deleted.
+            .map(|mut entry| {
+                if entry.get_uuid() == Some(UUID_IDM_HIGH_PRIVILEGE) {
+                    entry.add_ava(Attribute::Member, Value::ReferN(UUID_IDM_HIGH_PRIVILEGE));
+                }
+                entry
+            })
             .collect();
 
         // Are they all revived?
@@ -375,6 +403,13 @@ impl QueryServerWriteTransaction<'_> {
                         });
                 }
             }
+        }
+
+        for (uuid, group) in protected_by {
+            dm_mods
+                .entry(group)
+                .or_insert_with(|| ModifyList::new_list(Vec::with_capacity(1)))
+                .push_mod(Modify::Present(Attribute::Member, Value::ReferN(uuid)));
         }
 
         let revived: Vec<Uuid> = pre_candidates.iter().map(|e| e.get_uuid()).collect();

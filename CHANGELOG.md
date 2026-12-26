@@ -11,6 +11,33 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+### Added
+
+- Web interface: **Admin > Delegations** shows the members of `idm_access_control_admins` which groups have rights over
+  the members of others, and what these rights are in plain words. Delegations can be added and ended there. The page of
+  a group lists those about it. See
+  [Delegated Administration](https://pando85.github.io/kubidm/master/access_control/delegation.html#in-the-web-interface)
+
+### Fixed
+
+- Web interface: a group that a delegation or an access profile needs can't be deleted. The page now says so, and no
+  longer that something went wrong
+
+## [v1.13.0-rc.5] - 2026-12-26
+
+Fifth Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.5` (and `kubidm-tools`, `radius`). Stable 1.13.0 follows once the rc has soaked and
+upstream Kanidm finalises its 1.13 storage series.
+
+**Upgrading from 1.13.0-rc.4:** back up first, and **upgrade every server** in the same window: the fixes protect only
+servers that have them. **The upgrade can take access away from people and give it to others**, through dynamic groups,
+and some accounts can no longer sign in to Unix hosts: look for them before the upgrade. The Kubidm extension level
+stays at 8. To go back, stop the server and restore the backup with 1.13.0-rc.4, which can restore over the database,
+see [Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back). The
+[release notes](https://github.com/pando85/kubidm/blob/master/RELEASE_NOTES.md) list what to check before and after. If
+you come from an older release candidate, read the sections below too. To migrate from Kanidm 1.12, see
+[Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
+
 **Security:**
 
 - Replication: people could keep access on other servers after it was taken away. If a group was taken out of its parent
@@ -26,6 +53,19 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: a dynamic group could keep an account on one server that no longer matched its rule. This happened if the
   account was in a name conflict, and was then revived and changed. Affects v1.13.0-rc.1 to rc.4, and Kanidm has the
   same code
+- Replication: a live group could be deleted on all servers. If two servers changed the same group before they
+  replicated, and both changes needed a new class, the group went to the recycle bin. Examples are a first temporary
+  member, POSIX attributes or an account policy. A revive failed, and sometimes only one server had it in the recycle
+  bin, and deleted it everywhere after a week. Now both changes stay. If one server switched something off that the
+  other one changed, the group stays live with less access, and the log names what was removed. Once all servers have
+  this version, a deletion counts more than a change that another server made without knowing. Until now, a group could
+  be live again if it was in no other group, for example. This includes built-in groups, and the server then restores
+  those that protect others. A privileged group now stays in `idm_high_privilege` unless someone takes it out: it could
+  get lost if two servers changed the members at the same time, after a conflict and a revive, and during the upgrade,
+  as an older server can take groups out by itself. **After the upgrade, check that your own privileged groups are in
+  `idm_high_privilege`.** Affects v1.13.0-rc.1 to rc.4, and Kanidm has the same code. **Upgrade every server, and look
+  for `An entry is in the recycle bin of this server` in the log of the first start.** See
+  [Changes that don't fit together](https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together)
 - **A dynamic group that is in a built-in group, directly or through other groups, or whose rule depends on its own
   membership, now has no members until this is corrected. People who have access through it lose it at the upgrade**,
   also that of its other groups and their account policy. Kubidm refuses to create this, but earlier versions accepted
@@ -49,11 +89,18 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   longer when it stops. Until now this was only decided when the other group was created or its rule changed, so servers
   could differ. **Members of such a group can gain or lose access when it is changed after the upgrade.** Kanidm has the
   same code
-- **The migration from Kanidm corrects such memberships once. People can lose access that they should not have had, and
+- **The migration from Kanidm corrects wrong memberships once. People can lose access that they should not have had, and
   gain access that they should have had**, for example if they match the rule of a dynamic group but were missing from
   it. The log of the first start has a line `Corrected the access of an entry` for each person and group affected, with
   the groups that they gained and lost. An upgrade from a release candidate does not correct them, but
   `kubidmd database verify` now reports them, except for dynamic groups
+- A search gave wrong results if its filter has a "not" anywhere but directly in an "and", or a "not" around a condition
+  that no index can answer exactly, such as a part of a name. **A dynamic group with such a rule could let in entries
+  that don't match it, or miss some that do**, and servers could differ. Access rules are not affected, because they are
+  compared with each entry. Affects v1.13.0-rc.1 to rc.4. **At each start, every server now evaluates the rules with a
+  "not" again, so people can gain or lose access at the upgrade.** The log has a line
+  `Corrected the members of a dynamic group that did not follow its rule` for each group it changed, with who joined and
+  who left
 - Replication: changes to built-in groups that are made while the servers are upgraded from Kanidm one after another now
   survive. The upgrade from Kanidm 1.12, and the first start on a database of Kanidm 1.13, add members to
   `idm_high_privilege`. On the server that was upgraded last, that undid what was changed on the others after their
@@ -162,6 +209,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - We recommend `spn`. With `name`, a rule for a name that the host does not have, for example in `/etc/sudoers`,
     applies to whoever has that name in Kubidm, and people can change their own name by default. See
     [Accounts and groups with the name of a local one](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-and-groups-with-the-name-of-a-local-one)
+- LDAP, SCIM and API searches: a filter that has only a "not", or a "not" in an "or" without anything else that limits
+  the search, is now refused with a resource limit, because the server would have to look at every entry. Until now the
+  answer was empty or had only a part of the entries. Add what you search for, for example
+  `(&(class=person)(!(name=alice)))`
+- A search with a "not" around a condition that no index can answer exactly, such as a part of a name, now tests every
+  entry that the rest of the filter finds. On a large server it can reach the limit for tested entries (2048 by
+  default), and is then refused. To raise it for some people, use
+  `kubidm group account-policy limit-search-max-filter-test`. See
+  [People Accounts](https://pando85.github.io/kubidm/master/accounts/people_accounts.html)
 
 ### Added
 
@@ -173,12 +229,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   [State of a server for its operators](https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html#state-of-a-server-for-its-operators)
 - API: `domain_admins` can read how a server is doing, at `/v1/server_status/backup`, `/v1/server_status/audit` and
   `/v1/server_status/replication`: the last and next backup, lost audit events, and how far behind each replication
-  partner is. `/readyz` and `/metrics` did not change. See
+  partner is. See
   [State of a server for its operators](https://pando85.github.io/kubidm/master/runbooks/health_and_metrics.html#state-of-a-server-for-its-operators)
-- Web interface: **Admin > Delegations** shows the members of `idm_access_control_admins` which groups have rights over
-  the members of others, and what these rights are in plain words. Delegations can be added and ended there. The page of
-  a group lists those about it. See
-  [Delegated Administration](https://pando85.github.io/kubidm/master/access_control/delegation.html#in-the-web-interface)
 - Web interface: **Admin > OAuth2** has a page for each client, and a search. The page shows who can use the client,
   with which scopes and claims, its addresses and its settings, as far as the rights of the person allow. People who may
   read the client secret can show it after they confirm that it is them, and people who may delete the client can do so.
@@ -209,6 +261,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 ### Fixed
 
 - Replication: a new server no longer reports itself ready after a refresh that was given up before it was applied
+- SCIM searches with "greater than" and "greater or equal" (`gt` and `ge`), for example for a GID number, now find the
+  entries. The answer was always empty for attributes with an index
+- A search for an empty part of a name now finds every entry that has a name. It found none, while a rule with it
+  matched all of them
+- Dynamic groups: a refused change that would make a rule depend on its own membership no longer describes the groups on
+  the way if you can't read one of them. The answer then says to ask an administrator, and the log of the server has the
+  details. Changes of groups are also faster if many rules follow each other
 - OAuth2: the public key of a client that uses `RS256` had zero bytes in front of its exponent, which the standard for
   such keys forbids. Applications with a strict check refused it: for example, the cryptography interface of Chromium
   reports `The JWK "e" member contained a leading zero`. Existing keys, also from Kanidm, are now published correctly.
@@ -294,8 +353,6 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   - Removing only `kubidm-unixd` and installing it again left its PAM profile out, so passwords were refused
 - openSUSE units: the LDAP sync unit started the IPA sync, and the mail sender unit did not pass its configuration. Both
   now use their own. The example `server.toml` has the paths of the Debian package
-- Web interface: a group that a delegation or an access profile needs can't be deleted. The page now says so, and no
-  longer that something went wrong
 
 ### Removed
 

@@ -61,6 +61,7 @@ The metric families, all served by `/metrics`:
 | `kubidm_time_bounded_check_last_success_timestamp_seconds`  |                                 | [Node state metrics](#node-state-metrics)                 |
 | `kubidm_protecting_groups_missing`                          |                                 | [Node state metrics](#node-state-metrics)                 |
 | `kubidm_protecting_groups_last_restore_timestamp_seconds`   |                                 | [Node state metrics](#node-state-metrics)                 |
+| `kubidm_builtin_groups_in_conflict`                         |                                 | [Node state metrics](#node-state-metrics)                 |
 
 The counters restart at 0 with the process: alert on them with `increase()`. The `kubidm_scim_target_*` series only
 exist on the node with `scim_provisioning_node = true`.
@@ -98,6 +99,9 @@ names a peer.
 - `kubidm_protecting_groups_last_restore_timestamp_seconds` is when this process last restored one of these groups, 0 if
   it never did. After a restore, `kubidm_protecting_groups_missing` is 0 again, but check the changes that were made
   while the group was missing. The alert below ends by itself after a day.
+- `kubidm_builtin_groups_in_conflict` is how many built-in groups are in the recycle bin because two servers made
+  changes that conflict. The people in them lack their rights. Revive them within 7 days, see
+  [Changes that don't fit together](replication.md#changes-that-dont-fit-together). Each start logs their names.
 
 ### State of a server for its operators
 
@@ -189,6 +193,9 @@ For monitoring, prefer `/metrics`.
            for: 5m
          - alert: KubidmProtectingGroupRestored
            expr: time() - kubidm_protecting_groups_last_restore_timestamp_seconds < 24 * 3600
+         - alert: KubidmBuiltinGroupInConflict
+           expr: kubidm_builtin_groups_in_conflict > 0
+           for: 5m
          - alert: KubidmBackupStale
            expr: time() - kubidm_backup_last_success_timestamp_seconds > 26 * 3600
            for: 15m

@@ -249,7 +249,7 @@ Stop the server, and save this as `rollback.yaml`. Set the old version in both i
 the volume claim is `data-<release>-0` (or your `persistence.existingClaim`) and the ConfigMap is `<release>-config` (or
 your `config.existingConfigMap`; leave the ConfigMap and `KUBIDM_CONFIG` out with `config.fromPersistentVolume`). Give
 the `restore` container the same further environment and volumes as the StatefulSet has, such as the backup encryption
-passphrase. If you go back to 1.13.0 or later, leave the whole `initContainers` part out.
+passphrase. If you go back to 1.13.0-rc.4 or later, leave the whole `initContainers` part out.
 
 ```bash
 kubectl scale statefulset <release> --replicas=0

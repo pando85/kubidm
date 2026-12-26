@@ -30,6 +30,7 @@ mod jit_access;
 mod migration_change_ids;
 mod receiver_conflict;
 mod restore_protections;
+mod schema_conflict;
 mod stale_memberof;
 mod tombstone_uuid_reuse;
 mod trimmed_change_ids;

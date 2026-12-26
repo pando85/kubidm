@@ -414,8 +414,9 @@ fn self_dependent_error() -> OperationError {
     )
 }
 
-/// Refuse a change after which the rules `looped` depend on themselves. The error says why, as far as
-/// `ident` can read the groups and rules: whoever changes a description doesn't expect this.
+/// Refuse a change after which the rules `looped` depend on themselves. The error says why, because
+/// whoever changes a description doesn't expect this. If `ident` can't read one of the groups and
+/// rules on the way, only the log has that.
 fn refuse_loops(
     qs: &mut QueryServerWriteTransaction,
     ident: &Identity,
@@ -440,7 +441,12 @@ fn refuse_loops(
         .partition(|group| {
             group.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
         });
-    let mut readable = BTreeMap::new();
+    let all: BTreeMap<Uuid, String> = rules
+        .iter()
+        .chain(&lists)
+        .map(|group| (group.get_uuid(), group.get_display_id()))
+        .collect();
+    let mut readable = BTreeSet::new();
     for (groups, attr) in [
         (rules, Attribute::DynGroupFilter),
         (lists, Attribute::Member),
@@ -452,10 +458,22 @@ fn refuse_loops(
             .get_accesscontrols()
             .filter_entries(ident, &read_f, groups)?
         {
-            readable.insert(group.get_uuid(), group.get_display_id());
+            readable.insert(group.get_uuid());
         }
     }
-    let why = explain_steps(steps, &|uuid| readable.get(&uuid).cloned());
+    let why = explain_steps(steps, &|uuid| {
+        all.get(&uuid).cloned().unwrap_or_else(|| uuid.to_string())
+    });
+    if !steps_groups(steps)
+        .iter()
+        .all(|uuid| readable.contains(uuid))
+    {
+        admin_warn!(%ident, %why, "refusing a change after which the rule of a dynamic group would depend on its own membership");
+        return Err(rule_error(
+            "after this change, the rule of a dynamic group would depend on its own membership. Ask an administrator: the log of the server says why"
+                .to_string(),
+        ));
+    }
     Err(rule_error(format!(
         "after this change, the rule of a dynamic group would depend on its own membership: {why}. Change one of these first"
     )))
@@ -848,7 +866,9 @@ impl Plugin for DynGroupAdmin {
         if de.ident.is_internal() {
             return Ok(());
         }
-        // A delete can't close a loop: only a rule that names the group could match more after it.
+        // Only a rule that names the group could match more after a delete, and such a group can't be
+        // deleted. If the group kept another one blocked, its delete can still reveal a loop that is
+        // stored already. Correcting something must not be refused for that: the loop is blocked.
         let deleted = cand
             .iter()
             .filter(|entry| entry.attribute_equality(Attribute::Class, &EntryClass::Group.into()))

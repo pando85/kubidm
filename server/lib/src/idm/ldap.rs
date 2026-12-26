@@ -2240,6 +2240,38 @@ mod tests {
             }
             _ => panic!("Oh no"),
         };
+
+        // ======= Kubidm: a "not" in an "or" is found, if the search doesn't need every entry
+
+        let named = |name: &str| LdapFilter::Equality(LDAP_ATTR_NAME.to_string(), name.to_string());
+        let search = |filter: LdapFilter| SearchRequest {
+            msgid: 3,
+            base: "dc=example,dc=com".to_string(),
+            scope: LdapSearchScope::Subtree,
+            filter,
+            attrs: vec![LDAP_ATTR_NAME.to_string()],
+        };
+        let not_other = LdapFilter::Or(vec![
+            named("somebody"),
+            LdapFilter::Not(Box::new(named("somebody_else"))),
+        ]);
+        let sr = search(LdapFilter::And(vec![
+            LdapFilter::Equality(Attribute::Class.to_string(), "posixAccount".to_string()),
+            not_other.clone(),
+        ]));
+        let r1 = ldaps
+            .do_search(idms, &sr, &sa_lbt, Source::Internal)
+            .await
+            .unwrap();
+        assert_eq!(r1.len(), 2);
+
+        // Without anything else it is refused, and not answered with a part of the entries.
+        for filter in [not_other, LdapFilter::Not(Box::new(named("somebody_else")))] {
+            let res = ldaps
+                .do_search(idms, &search(filter), &sa_lbt, Source::Internal)
+                .await;
+            assert_eq!(res.err(), Some(OperationError::ResourceLimit));
+        }
     }
 
     #[idm_test]
