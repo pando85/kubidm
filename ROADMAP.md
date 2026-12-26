@@ -475,7 +475,7 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 | Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |                                                    |
-| Package page of the book: how to add the repository, how to check the key, and how to move over                      | ⏳     |                                                    |
+| Package page of the book: how to add the repository, how to check the key, and how to move over                      | ✅     | [#801](https://github.com/pando85/kubidm/pull/801) |
 
 ## Won't do ❌
 

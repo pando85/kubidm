@@ -1,6 +1,14 @@
 # Debian and Ubuntu Packages
 
-Kubidm does not publish Debian or Ubuntu packages yet.
+Kubidm has packages for Debian 12 and 13, Ubuntu 24.04 and 26.04, and the latest Ubuntu release, on amd64 and arm64:
+
+| Package        | What it is                                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------------- |
+| `kubidm`       | The [command line tool](../client_tools.md)                                                           |
+| `kubidm-unixd` | Sign-in to the host with Kubidm accounts, see [PAM and nsswitch](../integrations/pam_and_nsswitch.md) |
+
+`kubidm-unixd` also installs `libpam-kubidm` and `libnss-kubidm`. There is no package for the server, because it runs
+from [container images](../installing_the_server.md).
 
 > [!WARNING]
 >
@@ -11,13 +19,57 @@ Kubidm does not publish Debian or Ubuntu packages yet.
 > sudo rm -f /etc/apt/trusted.gpg.d/kubidm_ppa.asc /etc/apt/sources.list.d/kubidm_ppa.list
 > ```
 
-To connect a Debian or Ubuntu host to a Kubidm server, use the packages of upstream Kanidm:
+## Install
 
-1. Install them as [their repository](https://github.com/kanidm/kanidm_ppa) describes. They are for current Debian and
-   Ubuntu versions, on amd64 and arm64.
-2. Configure them for your Kubidm server as in [PAM and nsswitch](../integrations/pam_and_nsswitch.md), but with the
-   file, service and command names of upstream Kanidm. [Unix clients](../migrating-from-kanidm.md#unix-clients) lists
-   these names.
+> [!NOTE]
+>
+> There is no stable release yet, so these steps give you the release candidates. From 1.13.0 on, use `kubidm.sources`
+> instead of `kubidm-testing.sources` for stable releases only. Until then, it has no packages for you.
 
-The command line tool of upstream Kanidm works too, but warns that the version of the server is different and has no
-commands for what only Kubidm has. See [Installing Client Tools](../installing_client_tools.md) for Kubidm's own.
+1. Add the signing key and the package list:
+
+   ```bash
+   sudo curl -fsSL -o /usr/share/keyrings/kubidm-archive-keyring.asc \
+     https://pando85.github.io/kubidm/apt/kubidm-archive-keyring.asc
+   sudo curl -fsSL -o /etc/apt/sources.list.d/kubidm.sources \
+     https://pando85.github.io/kubidm/apt/kubidm-testing.sources
+   ```
+
+2. Check the key. The fingerprint must be `E3EB 114F 6588 2DE8 5E6B B223 3293 8220 CE94 1C30`, the one of
+   [the key in the source repository](https://github.com/pando85/kubidm/blob/master/platform/debian/kubidm-archive-keyring.asc):
+
+   ```bash
+   gpg --show-keys --with-fingerprint /usr/share/keyrings/kubidm-archive-keyring.asc
+   ```
+
+3. Install what you need. `kubidm-archive-keyring` keeps the key up to date:
+
+   ```bash
+   sudo apt update
+   sudo apt install kubidm-archive-keyring kubidm kubidm-unixd
+   ```
+
+New versions come with `sudo apt upgrade`. To change to stable releases later, download `kubidm.sources` to the same
+local file. The host then keeps its release candidate until there is a newer stable release.
+
+The repository also keeps the version before. `apt list -a kubidm` shows the versions. To go back, name the version for
+each package:
+
+```bash
+VERSION=1.13.0~rc.5-1
+sudo apt install --allow-downgrades kubidm-unixd=$VERSION libpam-kubidm=$VERSION libnss-kubidm=$VERSION
+```
+
+## Move from the packages of upstream Kanidm
+
+Install the packages as above. They replace those of upstream Kanidm, and keep using the configuration and the offline
+cache of the host, so people can sign in right after the change. Keep a root session open until you have tested a
+sign-in.
+
+You can then purge the old packages and remove the package list of upstream Kanidm. To go back, install the packages of
+upstream Kanidm again: they replace those of Kubidm.
+
+> [!WARNING]
+>
+> Purge the old packages only while `kubidm-unixd` is installed and working. Without it, a purge of the old daemon
+> package deletes the configuration that the host uses, and nobody can sign in with a Kubidm account.

@@ -17,9 +17,9 @@ The Kubidm UNIX Daemon:
 - Caches and resolves the content of `/etc/passwd` and `/etc/group` improving system performance.
 - Has a small set of hardened libraries to reduce attack surface.
 
-Kubidm does not publish packages of the client daemon yet. On Debian and Ubuntu, use the
-[packages of upstream Kanidm](../packaging/ppa_packages.md), which work with a Kubidm server. Their files, services and
-commands have [other names](../migrating-from-kanidm.md#unix-clients) than on this page.
+On Debian and Ubuntu, install the daemon with [our packages](../packaging/ppa_packages.md). Those of upstream Kanidm
+also work with a Kubidm server, but their files, services and commands have
+[other names](../migrating-from-kanidm.md#unix-clients) than on this page.
 
 You can check the daemon is running on your Linux system with:
 

@@ -257,6 +257,9 @@ you come from an older release candidate, read the sections below too. To migrat
   the log repeats the `SECURITY` error every hour. The new metrics `kubidm_protecting_groups_missing` and
   `kubidm_protecting_groups_last_restore_timestamp_seconds` show both. See
   [Groups That Protect Others](https://pando85.github.io/kubidm/master/developers/designs/missing_builtin_entries.html#groups-that-protect-others)
+- Debian and Ubuntu packages for the command line tool and for sign-in to hosts, in a signed apt repository, for amd64
+  and arm64. They replace the packages of upstream Kanidm on a host and keep its configuration. See
+  [Debian and Ubuntu Packages](https://pando85.github.io/kubidm/master/packaging/ppa_packages.html)
 
 ### Fixed
 
