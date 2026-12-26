@@ -21,8 +21,10 @@ from [container images](../installing_the_server.md).
 
 ## Install
 
-There is no stable release yet. Until 1.13.0, use `kubidm-testing.sources` in the second address below, which gives you
-the release candidates. Keep the name of the local file. With `kubidm.sources`, apt finds no packages before 1.13.0.
+> [!NOTE]
+>
+> There is no stable release yet, so these steps give you the release candidates. From 1.13.0 on, use `kubidm.sources`
+> instead of `kubidm-testing.sources` for stable releases only. Until then, it has no packages for you.
 
 1. Add the signing key and the package list:
 
@@ -30,7 +32,7 @@ the release candidates. Keep the name of the local file. With `kubidm.sources`, 
    sudo curl -fsSL -o /usr/share/keyrings/kubidm-archive-keyring.asc \
      https://pando85.github.io/kubidm/apt/kubidm-archive-keyring.asc
    sudo curl -fsSL -o /etc/apt/sources.list.d/kubidm.sources \
-     https://pando85.github.io/kubidm/apt/kubidm.sources
+     https://pando85.github.io/kubidm/apt/kubidm-testing.sources
    ```
 
 2. Check the key. The fingerprint must be `E3EB 114F 6588 2DE8 5E6B B223 3293 8220 CE94 1C30`, the one of
@@ -47,14 +49,14 @@ the release candidates. Keep the name of the local file. With `kubidm.sources`, 
    sudo apt install kubidm-archive-keyring kubidm kubidm-unixd
    ```
 
-New versions come with `sudo apt upgrade`. A host that changes from `kubidm-testing.sources` to `kubidm.sources` keeps
-its release candidate until there is a newer stable release.
+New versions come with `sudo apt upgrade`. To change to stable releases later, download `kubidm.sources` to the same
+local file. The host then keeps its release candidate until there is a newer stable release.
 
 The repository also keeps the version before. `apt list -a kubidm` shows the versions. To go back, name the version for
 each package:
 
 ```bash
-VERSION=1.13.0-1
+VERSION=1.13.0~rc.5-1
 sudo apt install --allow-downgrades kubidm-unixd=$VERSION libpam-kubidm=$VERSION libnss-kubidm=$VERSION
 ```
 
