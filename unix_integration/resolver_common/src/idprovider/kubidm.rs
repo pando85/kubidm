@@ -5,7 +5,7 @@ use super::interface::{
     },
     unix_common::{
         constants::{DEFAULT_CACHE_TIMEOUT_JITTER_MS, DEFAULT_OFFLINE_PROVIDER_CHECK_TIME},
-        unix_config::{GroupMap, KubidmConfig},
+        unix_config::{GroupMap, KubidmConfig, SharedUid},
         unix_proto::PamAuthRequest,
     },
     AuthCredHandler, AuthRequest, AuthResult, GroupToken, GroupTokenState, Id, IdProvider,
@@ -14,15 +14,15 @@ use super::interface::{
 use crate::db::KeyStoreTxn;
 use async_trait::async_trait;
 use hashbrown::HashMap;
-use kubidm_client::{ClientError, KubidmClient, StatusCode};
+use kubidm_client::{ClientError, KubidmClient, StatusCode, UnixCredCheck};
 use kubidm_lib_crypto::{CryptoPolicy, DbPasswordV1, Password};
 use kubidm_proto::{
     internal::OperationError,
     v1::{UnixGroupToken, UnixUserToken},
 };
 use std::{
-    collections::BTreeSet,
-    time::{Duration, SystemTime},
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::{broadcast, Mutex};
 
@@ -33,6 +33,24 @@ const KUBIDM_PWV1_KEY: &str = "kubidm-pw-v1";
 // keeps working after migrating. These are permanent.
 const LEGACY_HMAC_KEY: &str = "kanidm-hmac-key-v2";
 const LEGACY_PWV1_KEY: &str = "kanidm-pw-v1";
+
+/// For this long after the start, a sign-in does not wait for the next regular check if the server
+/// could not be reached. When a host boots, the first lookups are often made before its network is up.
+const START_PERIOD: Duration = Duration::from_secs(DEFAULT_OFFLINE_PROVIDER_CHECK_TIME);
+/// The least time between two of these checks. Without a network, each one can take a few seconds.
+const START_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// The same after the start period. Anybody can cause this check, with a name that does not exist, and
+/// other sign-ins have to wait during it. But an outdated password works until the next check.
+const SIGN_IN_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+
+/// How long after the server was lost a sign-in may check again, before the next regular check.
+fn early_check_interval(since_start: Duration) -> Duration {
+    if since_start < START_PERIOD {
+        START_CHECK_INTERVAL
+    } else {
+        SIGN_IN_CHECK_INTERVAL
+    }
+}
 
 fn next_offline_check(now: SystemTime) -> SystemTime {
     let jitter = rand::random_range(0..DEFAULT_CACHE_TIMEOUT_JITTER_MS);
@@ -48,6 +66,10 @@ enum CacheState {
 
 struct KubidmProviderInternal {
     state: CacheState,
+    started: Instant,
+    /// When the server could not be reached for the last time.
+    last_lost: Option<Instant>,
+    request_timeout: Duration,
     client: KubidmClient,
     hmac_key: HmacS256Key,
     crypto_policy: CryptoPolicy,
@@ -58,6 +80,7 @@ struct KubidmProviderInternal {
 pub struct KubidmProvider {
     inner: Mutex<KubidmProviderInternal>,
     map_group: HashMap<String, Id>,
+    shared_uid: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl KubidmProvider {
@@ -142,6 +165,11 @@ impl KubidmProvider {
             .map(|GroupMap { local, with }| (local, Id::Name(with)))
             .collect();
 
+        let mut shared_uid: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for SharedUid { local, with } in config.allow_shared_uid.iter().cloned() {
+            shared_uid.entry(local).or_default().insert(with);
+        }
+
         // Set the api token if one is set
         if let Some(token) = config.service_account_token.clone() {
             client.set_token(token).await;
@@ -151,6 +179,9 @@ impl KubidmProvider {
         Ok(KubidmProvider {
             inner: Mutex::new(KubidmProviderInternal {
                 state: CacheState::OfflineNextCheck(now),
+                started: Instant::now(),
+                last_lost: None,
+                request_timeout: Duration::from_secs(config.request_timeout),
                 client,
                 hmac_key,
                 crypto_policy,
@@ -158,6 +189,7 @@ impl KubidmProvider {
                 bearer_token_set,
             }),
             map_group,
+            shared_uid,
         })
     }
 }
@@ -260,6 +292,18 @@ impl UserToken {
         debug!(spn = %self.spn, "Updated cached pw");
     }
 
+    fn kubidm_forget_cached_password(&mut self) {
+        self.extra_keys.remove(KUBIDM_PWV1_KEY);
+        self.extra_keys.remove(LEGACY_PWV1_KEY);
+    }
+
+    /// Take the keys of the previous token of this account. Another account may have its name now.
+    fn kubidm_keep_keys_of(&mut self, previous: &UserToken) {
+        if self.uuid == previous.uuid {
+            self.extra_keys = previous.extra_keys.clone();
+        }
+    }
+
     pub fn kubidm_has_offline_credentials(&self) -> bool {
         self.extra_keys.contains_key(KUBIDM_PWV1_KEY)
             || self.extra_keys.contains_key(LEGACY_PWV1_KEY)
@@ -322,15 +366,49 @@ impl KubidmProviderInternal {
     #[instrument(level = "debug", skip_all)]
     async fn check_online_right_meow(&mut self, tpm: &mut BoxedDynTpm, now: SystemTime) -> bool {
         match self.state {
-            CacheState::Online => true,
-            CacheState::OfflineNextCheck(_) => self.attempt_online(tpm, now).await,
+            // Ask also when we are online. The server may be lost, and nobody has noticed yet.
+            CacheState::Online | CacheState::OfflineNextCheck(_) => {
+                self.attempt_online(tpm, now).await
+            }
             CacheState::Offline => false,
         }
     }
 
+    /// Ask the server now if the next check is due. A valid token from the cache does not cause this
+    /// check, so without it a sign-in after a restart would only use the cache.
     #[instrument(level = "debug", skip_all)]
-    async fn is_online(&mut self) -> bool {
-        matches!(self.state, CacheState::Online)
+    async fn check_online_when_due(&mut self, tpm: &mut BoxedDynTpm, now: SystemTime) -> bool {
+        let next_check = match self.state {
+            CacheState::Online => return true,
+            CacheState::Offline => return false,
+            CacheState::OfflineNextCheck(at_time) => at_time,
+        };
+
+        let early_interval = early_check_interval(self.started.elapsed());
+        let check_early = self
+            .last_lost
+            .is_none_or(|at| at.elapsed() >= early_interval);
+
+        if now < next_check && !check_early {
+            return false;
+        }
+
+        // The check can be more than one request, but PAM does not wait much longer than for one.
+        let request_timeout = self.request_timeout;
+        match tokio::time::timeout(request_timeout, self.attempt_online(tpm, now)).await {
+            Ok(online) => online,
+            Err(_) => {
+                warn!("The server is too slow, continuing without it");
+                self.server_lost(now);
+                false
+            }
+        }
+    }
+
+    /// The server can't be reached. Don't make everybody wait for it, and try again later.
+    fn server_lost(&mut self, now: SystemTime) {
+        self.last_lost = Some(Instant::now());
+        self.state = CacheState::OfflineNextCheck(next_offline_check(now));
     }
 
     #[instrument(level = "debug", skip_all)]
@@ -364,13 +442,54 @@ impl KubidmProviderInternal {
                 }
                 Err(err) => {
                     error!(?err, "Provider online failed");
-                    self.state = CacheState::OfflineNextCheck(next_offline_check(now));
+                    self.server_lost(now);
                     return false;
                 }
             }
         }
         warn!("Exceeded maximum number of attempts to bring provider online");
         return false;
+    }
+}
+
+impl KubidmProviderInternal {
+    /// The server has refused this password. Don't accept it offline later, and remember if the
+    /// account has expired.
+    ///
+    /// Only a password that matches the cached one is forgotten. Otherwise anybody could take the
+    /// offline access of somebody else away with a wrong password.
+    async fn refused_by_server(
+        &mut self,
+        account_id: &str,
+        token: &UserToken,
+        cred: &str,
+        tpm: &mut BoxedDynTpm,
+    ) -> Result<AuthResult, IdpError> {
+        let was_cached = token.kubidm_check_cached_password(cred, tpm, &self.hmac_key);
+
+        let mut new_token = match self.client.idm_account_unix_token_get(account_id).await {
+            Ok(server_token) => {
+                let mut new_token = UserToken::from(server_token);
+                new_token.kubidm_keep_keys_of(token);
+                new_token
+            }
+            Err(err) => {
+                // It has refused the password, that is all we know.
+                debug!(?err, "unable to read the account after a refused password");
+                token.clone()
+            }
+        };
+
+        if was_cached {
+            info!(spn = %token.spn, "The server has refused the cached password, forgetting it");
+            new_token.kubidm_forget_cached_password();
+        }
+
+        if was_cached || new_token.valid != token.valid {
+            Ok(AuthResult::DeniedUpdate { new_token })
+        } else {
+            Ok(AuthResult::Denied)
+        }
     }
 }
 
@@ -385,9 +504,9 @@ impl IdProvider for KubidmProvider {
         inner.check_online_right_meow(tpm, now).await
     }
 
-    async fn is_online(&self) -> bool {
+    async fn check_online_when_due(&self, tpm: &mut BoxedDynTpm, now: SystemTime) -> bool {
         let mut inner = self.inner.lock().await;
-        inner.is_online().await
+        inner.check_online_when_due(tpm, now).await
     }
 
     async fn mark_next_check(&self, now: SystemTime) {
@@ -397,6 +516,10 @@ impl IdProvider for KubidmProvider {
 
     fn has_map_group(&self, local: &str) -> Option<&Id> {
         self.map_group.get(local)
+    }
+
+    fn has_shared_uid(&self, local: &str) -> Option<&BTreeSet<String>> {
+        self.shared_uid.get(local)
     }
 
     async fn mark_offline(&self) {
@@ -429,7 +552,7 @@ impl IdProvider for KubidmProvider {
                 let mut ut = UserToken::from(tok);
 
                 if let Some(previous_token) = token {
-                    ut.extra_keys = previous_token.extra_keys.clone();
+                    ut.kubidm_keep_keys_of(previous_token);
                 }
 
                 Ok(UserTokenState::Update(ut))
@@ -437,7 +560,7 @@ impl IdProvider for KubidmProvider {
             // Offline?
             Err(ClientError::Transport(err)) => {
                 error!(?err, "transport error");
-                inner.state = CacheState::OfflineNextCheck(next_offline_check(now));
+                inner.server_lost(now);
                 Ok(UserTokenState::UseCached)
             }
             // Provider session error, need to re-auth
@@ -534,23 +657,23 @@ impl IdProvider for KubidmProvider {
     ) -> Result<AuthResult, IdpError> {
         match (cred_handler, pam_next_req) {
             (AuthCredHandler::Password, PamAuthRequest::Password { cred }) => {
-                let inner = self.inner.lock().await;
+                let mut inner = self.inner.lock().await;
 
                 let auth_result = inner
                     .client
-                    .idm_account_unix_cred_verify(account_id, &cred)
+                    .idm_account_unix_cred_check(account_id, &cred)
                     .await;
 
                 trace!(?auth_result);
 
                 match auth_result {
-                    Ok(Some(n_tok)) => {
+                    Ok(UnixCredCheck::Success(n_tok)) => {
                         let mut new_token = UserToken::from(n_tok);
 
                         // Update any keys that may have been in the db in the current
                         // token.
                         if let Some(previous_token) = current_token {
-                            new_token.extra_keys = previous_token.extra_keys.clone();
+                            new_token.kubidm_keep_keys_of(previous_token);
                         }
 
                         // Set any new keys that are relevant from this authentication
@@ -563,19 +686,30 @@ impl IdProvider for KubidmProvider {
 
                         Ok(AuthResult::SuccessUpdate { new_token })
                     }
-                    Ok(None) => {
-                        // TODO: i'm not a huge fan of this rn, but currently the way we handle
-                        // an expired account is we return Ok(None).
-                        //
-                        // We can't tell the difference between expired and incorrect password.
-                        // So in these cases we have to clear the cached password. :(
-                        //
-                        // In future once we have domain join, we should be getting the user token
-                        // at the start of the auth and checking for account validity instead.
+                    Ok(UnixCredCheck::Locked) => {
+                        // Anybody can cause this with wrong passwords, and it can last until the
+                        // end of the day. The password may be right, so keep what is cached.
+                        warn!(%account_id, "The server did not check the password, because there were too many wrong ones for this account");
                         Ok(AuthResult::Denied)
+                    }
+                    Ok(UnixCredCheck::Refused) => {
+                        // This can be a wrong password, no password or an expired account. The
+                        // server does not say which. An older server also says this when it did not
+                        // check the password, because there were too many wrong ones.
+                        match current_token {
+                            Some(token) => {
+                                inner
+                                    .refused_by_server(account_id, token, cred.as_str(), tpm)
+                                    .await
+                            }
+                            None => Ok(AuthResult::Denied),
+                        }
                     }
                     Err(ClientError::Transport(err)) => {
                         error!(?err, "A client transport error occurred.");
+                        // The resolver can now continue with the cached credentials, and the next
+                        // authentication does not wait for the server again.
+                        inner.server_lost(SystemTime::now());
                         Err(IdpError::Transport)
                     }
                     Err(ClientError::Http(StatusCode::UNAUTHORIZED, reason, opid)) => {
@@ -674,13 +808,17 @@ impl IdProvider for KubidmProvider {
             (AuthCredHandler::Password, PamAuthRequest::Password { cred }) => {
                 let inner = self.inner.lock().await;
 
-                if session_token.kubidm_check_cached_password(cred.as_str(), tpm, &inner.hmac_key) {
-                    // Ensure we have either the latest token, or if none, at least the session token.
-                    let new_token = current_token.unwrap_or(session_token).clone();
+                // Ensure we have either the latest token, or if none, at least the session token. The
+                // server may have refused the password or the account since the session started.
+                let token = current_token.unwrap_or(session_token);
 
-                    // TODO: We can update the token here and then do lockouts.
-
-                    Ok(AuthResult::SuccessUpdate { new_token })
+                if !token.valid {
+                    info!(spn = %token.spn, "The account was expired when the server was last seen");
+                    Ok(AuthResult::Denied)
+                } else if token.kubidm_check_cached_password(cred.as_str(), tpm, &inner.hmac_key) {
+                    Ok(AuthResult::SuccessUpdate {
+                        new_token: token.clone(),
+                    })
                 } else {
                     Ok(AuthResult::Denied)
                 }
@@ -725,7 +863,7 @@ impl IdProvider for KubidmProvider {
             // Offline?
             Err(ClientError::Transport(err)) => {
                 error!(?err, "transport error");
-                inner.state = CacheState::OfflineNextCheck(next_offline_check(now));
+                inner.server_lost(now);
                 Ok(GroupTokenState::UseCached)
             }
             // Provider session error, need to re-auth
@@ -744,7 +882,7 @@ impl IdProvider for KubidmProvider {
                         e, opid
                     ),
                 };
-                inner.state = CacheState::OfflineNextCheck(next_offline_check(now));
+                inner.server_lost(now);
                 Ok(GroupTokenState::UseCached)
             }
             // 404 / Removed.
@@ -821,8 +959,9 @@ impl IdProvider for KubidmProvider {
 #[cfg(test)]
 mod tests {
     use super::{
-        KubidmProvider, UserToken, KUBIDM_HMAC_KEY, KUBIDM_PWV1_KEY, LEGACY_HMAC_KEY,
-        LEGACY_PWV1_KEY,
+        early_check_interval, KubidmProvider, UserToken, KUBIDM_HMAC_KEY, KUBIDM_PWV1_KEY,
+        LEGACY_HMAC_KEY, LEGACY_PWV1_KEY, SIGN_IN_CHECK_INTERVAL, START_CHECK_INTERVAL,
+        START_PERIOD,
     };
     use crate::{
         db::{Cache, CacheWriteTxn, Db, KeyStoreTxn},
@@ -836,8 +975,14 @@ mod tests {
     use kubidm_client::KubidmClientBuilder;
     use kubidm_lib_crypto::CryptoPolicy;
     use sparkle_unix_common::unix_config::KubidmConfig;
-    use std::time::SystemTime;
+    use std::time::{Duration, SystemTime};
     use uuid::Uuid;
+
+    #[test]
+    fn test_early_check_interval() {
+        assert_eq!(early_check_interval(Duration::ZERO), START_CHECK_INTERVAL);
+        assert_eq!(early_check_interval(START_PERIOD), SIGN_IN_CHECK_INTERVAL);
+    }
 
     fn test_token() -> UserToken {
         UserToken {
@@ -924,6 +1069,7 @@ mod tests {
             request_timeout: 1,
             pam_allowed_login_groups: vec![],
             map_group: vec![],
+            allow_shared_uid: vec![],
             service_account_token: None,
         };
 

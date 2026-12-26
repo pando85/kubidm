@@ -856,6 +856,7 @@ main:focus-visible,
 .k-facts dt {
   font-weight: 400;
   color: var(--k-muted);
+  overflow-wrap: anywhere;
 }
 .k-facts dd {
   margin: 0;
@@ -1010,6 +1011,16 @@ a.k-state:hover {
   color: var(--k-success);
 }
 /* The place for the reason why a change was refused. */
+.k-note h3 {
+  margin: 0 0 0.125rem;
+  font-size: inherit;
+  font-weight: 600;
+}
+.k-todos {
+  display: grid;
+  gap: 0.75rem;
+}
+
 .k-refusal {
   flex-basis: 100%;
   min-width: 0;
@@ -1037,6 +1048,46 @@ a.k-state:hover {
 }
 .k-narrow {
   max-width: 34rem;
+}
+/* The rule of a dynamic group: a list for each "all of these". */
+.k-rule,
+.k-rule ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.k-rule li {
+  margin-top: 0.375rem;
+  overflow-wrap: anywhere;
+}
+.k-rule .k-warn {
+  display: flex;
+  gap: 0.375rem;
+  font-size: var(--k-t2);
+}
+.k-rule-form {
+  max-width: 46rem;
+}
+/* Bootstrap lets it float, which leaves no room for the flex boxes after it. */
+.k-rule-form legend {
+  float: none;
+}
+/* One condition of a rule: what, the value, and the button to remove it. */
+.k-condition {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.k-condition + .k-condition {
+  margin-top: 0.5rem;
+}
+.k-condition > :is(.form-select, .form-control) {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.k-condition > .k-err {
+  flex-basis: 100%;
+  margin-top: 0;
 }
 .k-err {
   display: flex;

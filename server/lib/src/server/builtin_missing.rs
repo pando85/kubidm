@@ -8,10 +8,13 @@
 //! The groups that protect others are also restored from the recycle bin, by a running server.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
+use super::migrations::kubidm_extension_entries;
 use super::valueset_reference_uuids;
 use crate::event::ReviveRecycledEvent;
+use crate::migration_data::{dl14, dl_1_13};
+use crate::plugins::privilege_mark::removed_at;
 use crate::prelude::*;
 use crate::schema::SchemaTransaction;
 
@@ -72,39 +75,130 @@ pub(super) fn report_recycled_builtins(stored: &[Arc<EntrySealedCommitted>]) {
     }
 }
 
-/// One of `PROTECTING_BUILTINS` that is not live.
+/// What is wrong with one of `PROTECTING_BUILTINS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MissingState {
+    Recycled,
+    /// It is a tombstone or gone, so it can't be restored.
+    Gone,
+    /// `idm_high_privilege` is live, but lacks itself or another group that Kubidm ships in it. An
+    /// older server does that if it moves such a group to its recycle bin, and others get it.
+    LacksGroups,
+}
+
+/// One of `PROTECTING_BUILTINS` that is not live, or doesn't protect itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissingProtection {
     pub uuid: Uuid,
     name: &'static str,
     consequence: &'static str,
-    /// It is in the recycle bin. If not, it is a tombstone or gone.
-    pub is_recycled: bool,
+    pub state: MissingState,
+}
+
+fn is_builtin_group(entry: &EntrySealedCommitted) -> bool {
+    entry.get_uuid() < DYNAMIC_RANGE_MINIMUM_UUID
+        && entry.attribute_equality(Attribute::Class, &EntryClass::Group.into())
 }
 
 fn is_in_recycle_bin(stored: &EntrySealedCommitted) -> bool {
     stored.mask_recycled_ts().is_none() && stored.mask_tombstone().is_some()
 }
 
+/// The groups that Kubidm ships as members of `idm_high_privilege`.
+static SHIPPED_PRIVILEGED: LazyLock<BTreeSet<Uuid>> = LazyLock::new(|| {
+    // An upstream sync that raises the target must switch this to the new level's migration data.
+    const { assert!(DOMAIN_TGT_LEVEL == DOMAIN_LEVEL_1_13) };
+    [
+        dl_1_13::phase_6_builtin_non_admin_entries(),
+        dl_1_13::phase_5_builtin_admin_entries(),
+        dl14::kubidm_builtin_entries(),
+        kubidm_extension_entries(KUBIDM_EXTENSION_TGT_LEVEL),
+    ]
+    .into_iter()
+    .flatten()
+    .flatten()
+    .filter(|entry| entry.get_uuid() == Some(UUID_IDM_HIGH_PRIVILEGE))
+    .filter_map(|entry| {
+        entry
+            .get_ava_refer(Attribute::Member)
+            .map(|members| members.iter().copied().collect::<Vec<_>>())
+    })
+    .flatten()
+    .collect()
+});
+
+pub(crate) fn is_shipped_privileged(uuid: Uuid) -> bool {
+    SHIPPED_PRIVILEGED.contains(&uuid)
+}
+
+/// The live groups that `idm_high_privilege` lacks: itself, and those that Kubidm ships, unless someone
+/// took them out. An older server can take them out by itself. It also makes no mark if someone does it,
+/// see `plugins::privilege_mark`, so such a group comes back once.
+fn lost_privileged<'a, T: QueryServerTransaction<'a>>(
+    txn: &mut T,
+    stored: &EntrySealedCommitted,
+) -> Result<Vec<Uuid>, OperationError> {
+    let uuid = stored.get_uuid();
+    if uuid != UUID_IDM_HIGH_PRIVILEGE || stored.mask_recycled_ts().is_none() {
+        return Ok(Vec::with_capacity(0));
+    }
+    let is_member =
+        |member: &Uuid| stored.attribute_equality(Attribute::Member, &PartialValue::Refer(*member));
+    let mut lost = Vec::with_capacity(0);
+    if !is_member(&uuid) {
+        lost.push(uuid);
+    }
+    for member in SHIPPED_PRIVILEGED.iter() {
+        if *member == uuid || is_member(member) {
+            continue;
+        }
+        match txn.internal_search_all_uuid(*member) {
+            Ok(entry) => {
+                if entry.mask_recycled_ts().is_some() && removed_at(&entry).is_none() {
+                    lost.push(*member);
+                }
+            }
+            Err(OperationError::NoMatchingEntries) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(lost)
+}
+
 impl QueryServerReadTransaction<'_> {
-    /// Those of `PROTECTING_BUILTINS` that are not live.
+    /// Those of `PROTECTING_BUILTINS` that are not live, or don't protect themselves.
     pub fn kubidm_missing_protections(&mut self) -> Result<Vec<MissingProtection>, OperationError> {
         let mut missing = Vec::new();
         for (uuid, name, consequence) in PROTECTING_BUILTINS {
-            let is_recycled = match self.internal_search_all_uuid(uuid) {
+            let state = match self.internal_search_all_uuid(uuid) {
+                Ok(stored) if !lost_privileged(self, &stored)?.is_empty() => {
+                    MissingState::LacksGroups
+                }
                 Ok(stored) if stored.mask_recycled_ts().is_some() => continue,
-                Ok(stored) => is_in_recycle_bin(&stored),
-                Err(OperationError::NoMatchingEntries) => false,
+                Ok(stored) if is_in_recycle_bin(&stored) => MissingState::Recycled,
+                Ok(_) | Err(OperationError::NoMatchingEntries) => MissingState::Gone,
                 Err(err) => return Err(err),
             };
             missing.push(MissingProtection {
                 uuid,
                 name,
                 consequence,
-                is_recycled,
+                state,
             });
         }
         Ok(missing)
+    }
+
+    /// How many built-in groups are in the recycle bin because of a conflict.
+    pub fn kubidm_builtin_groups_in_conflict(&mut self) -> Result<usize, OperationError> {
+        let conflicts = self.internal_search(filter_all!(f_eq(
+            Attribute::Class,
+            EntryClass::Conflict.into()
+        )))?;
+        Ok(conflicts
+            .iter()
+            .filter(|entry| is_builtin_group(entry))
+            .count())
     }
 }
 
@@ -141,7 +235,7 @@ impl ProtectionWatch {
     pub fn restores_due(&self, missing: &[MissingProtection], ct: Duration) -> Vec<Uuid> {
         missing
             .iter()
-            .filter(|missing| missing.is_recycled)
+            .filter(|missing| missing.state != MissingState::Gone)
             .map(|missing| missing.uuid)
             .filter(|uuid| {
                 self.attempts
@@ -187,7 +281,18 @@ impl ProtectionWatch {
             {
                 continue;
             }
-            let restore = match (group.is_recycled, restore) {
+            if group.state == MissingState::LacksGroups {
+                error!(
+                    uuid = %group.uuid,
+                    name = %group.name,
+                    "SECURITY: this built-in group lacks itself or other built-in groups, so it doesn't protect them: lower administrators, such as idm_group_admins, can change their members. A server that may write, and that has replicated from its suppliers, adds them again."
+                );
+                self.reports.insert(group.uuid, (*group, ct));
+                logged.push(group.uuid);
+                continue;
+            }
+            let is_recycled = group.state == MissingState::Recycled;
+            let restore = match (is_recycled, restore) {
                 (true, ProtectionRestore::Allowed) => format!(
                     "The server keeps trying to restore it, an hour after each failure, or once it is no longer in maintenance. The log has the reason of a failure. {REVIVE}"
                 ),
@@ -249,8 +354,9 @@ impl QueryServerWriteTransaction<'_> {
         Err(OperationError::InvalidDbState)
     }
 
-    /// Restore one of `PROTECTING_BUILTINS` from the recycle bin. Returns false, without a
-    /// change, if it is not there. After an error, this transaction must not be committed.
+    /// Restore one of `PROTECTING_BUILTINS` from the recycle bin, or add the
+    /// groups to `idm_high_privilege` that it lost. Returns false, without a change, if there is nothing to do. After an error,
+    /// this transaction must not be committed.
     pub fn kubidm_restore_protection(&mut self, uuid: Uuid) -> Result<bool, OperationError> {
         let Some((_, name, _)) = PROTECTING_BUILTINS
             .iter()
@@ -259,12 +365,30 @@ impl QueryServerWriteTransaction<'_> {
             error!(%uuid, "Refusing to restore an entry that is not a protecting group");
             return Err(OperationError::InvalidRequestState);
         };
-        let Some(stored) = self
-            .kubidm_stored_builtin(uuid)?
-            .filter(|stored| is_in_recycle_bin(stored))
-        else {
+        let Some(stored) = self.kubidm_stored_builtin(uuid)? else {
             return Ok(false);
         };
+        let lost = lost_privileged(self, &stored)?;
+        if !lost.is_empty() {
+            self.internal_modify_uuid(
+                uuid,
+                &ModifyList::new_list(
+                    lost.iter()
+                        .map(|group| Modify::Present(Attribute::Member, Value::ReferN(*group)))
+                        .collect(),
+                ),
+            )?;
+            warn!(
+                %uuid,
+                %name,
+                ?lost,
+                "SECURITY: this built-in group lacked itself or other built-in groups, so lower administrators could change their members. The server added them again. Check the members of these groups, and the changes since then. Your own privileged groups can have lost their protection too: add them if they are missing."
+            );
+            return Ok(true);
+        }
+        if !is_in_recycle_bin(&stored) {
+            return Ok(false);
+        }
         let is_conflict = stored.attribute_equality(Attribute::Class, &EntryClass::Conflict.into());
 
         self.kubidm_complete_group_classes(uuid)?;
@@ -273,15 +397,6 @@ impl QueryServerWriteTransaction<'_> {
             .validate(self.get_schema())
             .map_err(OperationError::SchemaViolation)?;
         self.revive_recycled(&ReviveRecycledEvent::new_internal(filter))?;
-
-        // The group protects itself by being its own member. Referential integrity removed
-        // that when the group was deleted.
-        if uuid == UUID_IDM_HIGH_PRIVILEGE {
-            self.internal_modify_uuid(
-                uuid,
-                &ModifyList::new_append(Attribute::Member, Value::ReferN(uuid)),
-            )?;
-        }
 
         if !self.internal_exists_uuid(uuid)? {
             error!(%uuid, %name, "The group is still missing after it was restored");
@@ -350,6 +465,38 @@ impl QueryServerWriteTransaction<'_> {
             classes.len() != before
         });
         self.internal_apply_writable(work_set)
+    }
+
+    /// Log an error for each entry that is only in the recycle bin of this server, and return them,
+    /// see [`EntrySealedCommitted::is_local_schema_conflict`]. After a week this server deletes them
+    /// on all servers. Nothing here changes them: they can also have been deleted on purpose. Also log
+    /// the built-in groups that are in a conflict.
+    pub(crate) fn kubidm_report_local_conflicts(&mut self) -> Result<Vec<Uuid>, OperationError> {
+        let conflicts = self.internal_search(filter_all!(f_eq(
+            Attribute::Class,
+            EntryClass::Conflict.into()
+        )))?;
+        for entry in conflicts.iter().filter(|entry| is_builtin_group(entry)) {
+            error!(
+                entry = %entry.get_display_id(),
+                uuid = %entry.get_uuid(),
+                "A built-in group is in the recycle bin, because it was in a conflict between servers. The people in it lack its rights. Revive it within a week from the conflict. See https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together"
+            );
+        }
+        let mut local = Vec::new();
+        for entry in conflicts
+            .iter()
+            .filter(|entry| entry.is_local_schema_conflict())
+        {
+            let uuid = entry.get_uuid();
+            error!(
+                entry = %entry.get_display_id(),
+                %uuid,
+                "An entry is in the recycle bin of this server, but it can be live on others. After a week without a change, this server deletes it for good on ALL servers. If you want to keep it, revive it on this server before that. See https://pando85.github.io/kubidm/master/runbooks/replication.html#changes-that-dont-fit-together"
+            );
+            local.push(uuid);
+        }
+        Ok(local)
     }
 
     /// Prepare the definition of a built-in entry, so that writing it can't fail because this
@@ -787,7 +934,11 @@ pub(crate) mod tests {
             uuid,
             name,
             consequence,
-            is_recycled,
+            state: if is_recycled {
+                MissingState::Recycled
+            } else {
+                MissingState::Gone
+            },
         }
     }
 

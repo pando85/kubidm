@@ -89,6 +89,8 @@ pub mod modify;
 mod shipped_groups_guard;
 // Kubidm: the groups of the caller, and when they leave them.
 pub mod my_access;
+// Kubidm: who may see how this server is doing.
+pub mod operate;
 pub(crate) mod recycle;
 pub mod scim;
 // Kubidm: outbound SCIM provisioning targets.
@@ -303,11 +305,17 @@ pub struct QueryServerWriteTransaction<'a> {
     pub(super) changed_uuid: HashSet<Uuid>,
     // Kubidm: this transaction applies replicated changes (incremental or refresh).
     pub(crate) replication_apply: bool,
+    // Kubidm: the newest change of each server that the supplier of these changes has. None if it
+    // didn't say, and in every other transaction.
+    pub(crate) replication_supplier_known: Option<BTreeMap<Uuid, Duration>>,
     // Kubidm: set while a domain level change runs on a running server.
     live_migration: LiveMigration,
     // Kubidm: while start up runs migrations that every replica runs on its own, the attributes
     // of a group that keep their change id, see `kubidm_migrate_modify`.
     upgrade_keeps: &'static [Attribute],
+    // Kubidm: the attributes of an existing entry that a migration does not write, see
+    // `initialise_helper`. Empty outside of that.
+    migration_leaves: &'static [Attribute],
     // Kubidm: while the access controls are reloaded, the entries excluded from every
     // delegated target, computed once for the reload (see `access::profiles`).
     pub(crate) delegation_excluded: Option<BTreeSet<Uuid>>,
@@ -2317,6 +2325,18 @@ impl QueryServer {
         Ok(ranges.keys().any(|server| *server != s_uuid))
     }
 
+    /// Kubidm: whether the database shows that this server created the domain and that it
+    /// replicates with others: its own domain entry, and changes of another server. Without
+    /// such changes it looks the same as a new replica, which has a domain of its own too.
+    pub async fn replication_created_domain(&self) -> Result<bool, OperationError> {
+        let s_uuid = self.cid_max.read().s_uuid;
+        let mut read_txn = self.read().await?;
+        let domain = read_txn.internal_search_uuid(UUID_DOMAIN_INFO)?;
+        let ReplRuvRange::V1 { ranges, .. } = read_txn.consumer_get_state()?;
+        Ok(domain.get_changestate().at().s_uuid == s_uuid
+            && ranges.keys().any(|server| *server != s_uuid))
+    }
+
     pub fn try_quiesce(&self) {
         self.be.try_quiesce();
         self.accesscontrols.try_quiesce();
@@ -2523,8 +2543,10 @@ impl QueryServer {
             changed_flags: ChangeFlag::empty(),
             changed_uuid: HashSet::new(),
             replication_apply: false,
+            replication_supplier_known: None,
             live_migration: LiveMigration::No,
             upgrade_keeps: &[],
+            migration_leaves: &[],
             delegation_excluded: None,
             _db_ticket: db_ticket,
             _write_ticket: write_ticket,
@@ -2648,6 +2670,12 @@ impl<'a> QueryServerWriteTransaction<'a> {
 
     pub(crate) fn get_cid(&self) -> &Cid {
         &self.cid
+    }
+
+    /// Kubidm: make the change id of this transaction newer than `ts`. This must be called before
+    /// the transaction changes anything. The next transactions follow, as if the clock was ahead.
+    pub(crate) fn advance_cid(&mut self, ts: &Duration) {
+        *self.cid = Cid::new_lamport(self.cid.s_uuid, self.cid.ts, ts);
     }
 
     pub(crate) fn get_key_providers_mut(&mut self) -> &mut KeyProvidersWriteTransaction<'a> {
@@ -3669,6 +3697,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
     #[instrument(level = "debug", name="qswt_commit" skip_all)]
     pub fn commit(mut self) -> Result<(), OperationError> {
         self.reload()?;
+        DynGroup::log_blocked(&mut self);
 
         // Now destructure the transaction ready to reset it.
         let QueryServerWriteTransaction {
@@ -3691,8 +3720,10 @@ impl<'a> QueryServerWriteTransaction<'a> {
             changed_flags,
             changed_uuid: _,
             replication_apply: _,
+            replication_supplier_known: _,
             live_migration: _,
             upgrade_keeps: _,
+            migration_leaves: _,
             delegation_excluded: _,
             resolve_filter_cache: _,
             resolve_filter_cache_clear,

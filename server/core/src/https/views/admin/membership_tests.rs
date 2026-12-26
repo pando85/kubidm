@@ -176,7 +176,7 @@ fn groups_that_refuse_a_member() {
 /// name that nobody has.
 #[test]
 fn reasons_of_the_library() {
-    let reason = "the rule of a dynamic group can't depend on its own membership";
+    let reason = "some new rule about members";
     let words = format!(
         "{:?}",
         not_added(
@@ -186,6 +186,41 @@ fn reasons_of_the_library() {
     );
     assert!(words.contains("The server refused this membership."));
     assert!(words.contains(reason));
+
+    // The page has better words for this one.
+    let reason = "the rule of a dynamic group can't depend on its own membership";
+    let words = format!(
+        "{:?}",
+        not_added(
+            OperationError::InvalidAttribute(reason.to_string()),
+            &group()
+        )
+    );
+    assert!(words.contains("A rule would then ask for the members that it decides itself."));
+
+    // Someone who edits a description needs to know which groups are the reason.
+    let way = "the rule of a@example.com names b@example.com, c@example.com matches the rule of b@example.com";
+    let reason = format!("after this change, the rule of a dynamic group would depend on its own membership: {way}. Change one of these first");
+    let words = format!(
+        "{:?}",
+        not_added(OperationError::InvalidAttribute(reason), &group())
+    );
+    assert!(words.contains("A rule would then ask for the members that it decides itself."));
+    assert!(words.contains(&format!(
+        "With this change, {way}. Change one of these first."
+    )));
+
+    // Someone who can't read all of them only gets to know who can help.
+    let reason = "after this change, the rule of a dynamic group would depend on its own membership. Ask an administrator: the log of the server says why";
+    let words = format!(
+        "{:?}",
+        not_added(
+            OperationError::InvalidAttribute(reason.to_string()),
+            &group()
+        )
+    );
+    assert!(words.contains("A rule would then ask for the members that it decides itself."));
+    assert!(words.contains("that you can't see. Ask an administrator."));
 
     let words = format!(
         "{:?}",

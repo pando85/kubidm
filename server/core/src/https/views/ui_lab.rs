@@ -46,6 +46,7 @@ pub(super) async fn view_band_slim_get(DomainInfo(domain_info): DomainInfo) -> E
         people: true,
         groups: true,
         oauth2: true,
+        server: true,
     };
     let spn = "ines.varga@idm.example.com";
     ExampleSlimView {

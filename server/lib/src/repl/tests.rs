@@ -19,13 +19,18 @@ use std::collections::BTreeMap;
 use time::OffsetDateTime;
 use webauthn_rs_core::proto::Credential as WebauthnCredential;
 
+mod api_tokens;
+mod approval_gate;
 mod builtin_acp_repair;
 mod builtin_missing;
+mod credential_sessions;
+mod dyngroup_blocked;
 mod extension_level_8;
 mod jit_access;
 mod migration_change_ids;
 mod receiver_conflict;
 mod restore_protections;
+mod schema_conflict;
 mod stale_memberof;
 mod tombstone_uuid_reuse;
 mod trimmed_change_ids;
@@ -234,6 +239,7 @@ async fn test_repl_has_synced_after_refresh_and_incremental(
     // a fresh replica. That is why a node without automatic_refresh is never treated as
     // fresh.
     assert_eq!(server_b.replication_has_synced().await, Ok(false));
+    assert_eq!(server_b.replication_created_domain().await, Ok(false));
 
     // A change made on a reaches b with an incremental.
     let mut server_a_txn = server_a.write(duration_from_epoch_now()).await.unwrap();
@@ -256,6 +262,8 @@ async fn test_repl_has_synced_after_refresh_and_incremental(
     drop(server_a_txn);
 
     assert_eq!(server_b.replication_has_synced().await, Ok(true));
+    assert_eq!(server_a.replication_created_domain().await, Ok(false));
+    assert_eq!(server_b.replication_created_domain().await, Ok(true));
 }
 
 // Kubidm: a refreshed server whose supplier has been gone longer than the changelog loses

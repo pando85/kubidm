@@ -604,6 +604,7 @@ fn apply_memberof_after_repl(
     // Referential integrity already wrote the memberof of these, so the recompute sees no
     // change for them.
     let mut changed = DynGroup::take_stripped(qs);
+    DynGroup::update_blocked(qs, &mut affected_uuids)?;
     let mut looped = BTreeSet::new();
     let mut round = 0;
     loop {

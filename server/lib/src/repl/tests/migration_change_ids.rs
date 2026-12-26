@@ -528,13 +528,15 @@ const FORK_MEMBERS: [Uuid; 4] = [
 ];
 
 /// Make both servers look like an upstream database at the target domain level: without the
-/// marker of the extension level, and without the members of the fork. Returns a later time.
+/// marker of the extension level, the mark of a pre-release, and the members of the fork. Returns
+/// a later time.
 async fn setup_upstream_1_13(a: &QueryServer, b: &QueryServer) -> (ReplSessionSetup, Duration) {
     let marker = [UUID_KUBIDM_EXTENSION_INFO];
     let ct = delete(a, duration_from_epoch_now(), &marker, Deleted::Tombstone).await;
     let ct = reap(a, ct).await;
     let remove = FORK_MEMBERS.into_iter().flat_map(remove_member).collect();
     repl_modify(a, ct, GROUP, remove).await;
+    set_pre_release_mark(a, ct, None).await;
     let setup = repl_session_setup(&[a, b], ct + SECOND).await;
     (setup, ct + SECOND * 2)
 }
@@ -631,6 +633,7 @@ async fn test_repl_conversion_changes_no_class(a: &QueryServer, b: &QueryServer)
     let marker = [UUID_KUBIDM_EXTENSION_INFO];
     let ct = delete(a, ct, &marker, Deleted::Tombstone).await;
     let ct = reap(a, ct).await;
+    set_pre_release_mark(a, ct, None).await;
     repl_session_setup(&[a, b], ct + SECOND).await;
     let ct = ct + SECOND * 5;
     let before = all_entries(b).await;
@@ -689,10 +692,11 @@ async fn test_repl_conversion_changes_no_class(a: &QueryServer, b: &QueryServer)
     }
 }
 
-/// A known limit, and why servers that run upstream must not replicate with Kubidm: A receives
-/// a change of the list that B made while it still ran upstream, and B becomes Kubidm before it
-/// pulls from A. Then the lists differ under one change id, and are newer than the marker of A.
-/// A restart does not repair that, only a refresh of the server that lacks members.
+/// Servers that run upstream must not replicate with Kubidm. A receives a change of the list that B
+/// made while it still ran upstream, and B becomes Kubidm before it pulls from A. Then the lists
+/// differ under one change id, and are newer than the marker of A. A restart does not repair that.
+/// For the groups in `idm_high_privilege`, the next pull does, see `consumer_keep_protected`. Any
+/// other list needs a refresh of the server that lacks members.
 #[qs_pair_test]
 async fn test_repl_conversion_after_a_pull_from_upstream(a: &QueryServer, b: &QueryServer) {
     let (setup, ct) = setup_upstream_1_13(a, b).await;
@@ -705,12 +709,11 @@ async fn test_repl_conversion_after_a_pull_from_upstream(a: &QueryServer, b: &Qu
     start_up_as_release(a, ct + SECOND * 7).await;
     start_up_as_release(b, ct + SECOND * 9).await;
     repl_settle(&[a, b], ct + SECOND * 11).await;
-    assert!(!has_member(a, GROUP, UUID_IDM_APPROVAL_ADMINS).await);
-    assert_fork_members(b).await;
-    assert_eq!(
-        attr_cid(a, GROUP, Attribute::Member).await,
-        attr_cid(b, GROUP, Attribute::Member).await
-    );
+    for server in [a, b] {
+        assert_fork_members(server).await;
+        assert!(has_member(server, GROUP, setup.account).await);
+    }
+    assert_repl_entry_equal(&[a, b], GROUP).await;
 
     let mut from = b.read().await.unwrap();
     let mut to = a.write(ct + SECOND * 12).await.unwrap();
@@ -818,4 +821,213 @@ async fn test_repl_grant_limit_survives_upgrade(a: &QueryServer, b: &QueryServer
         assert!(group.attribute_pres(Attribute::MaxGrantDuration));
     }
     assert_repl_entry_equal(&[a, b], LIMITED).await;
+}
+
+/// Store whether the last version that used the database is a pre-release. `None` is what upstream
+/// and Kubidm up to 1.13.0-rc.4 leave.
+async fn set_pre_release_mark(server: &QueryServer, ct: Duration, mark: Option<bool>) {
+    let mut mods = vec![Modify::Purged(Attribute::DomainDevelopmentTaint)];
+    mods.extend(
+        mark.map(|mark| Modify::Present(Attribute::DomainDevelopmentTaint, Value::Bool(mark))),
+    );
+    repl_modify(server, ct, UUID_DOMAIN_INFO, mods).await;
+}
+
+async fn pre_release_mark(server: &QueryServer) -> Option<bool> {
+    repl_entry(server, UUID_DOMAIN_INFO)
+        .await
+        .get_ava_single_bool(Attribute::DomainDevelopmentTaint)
+}
+
+/// A group and its profile that a later pre-release added, and a profile that it changed.
+const ADDED: [Uuid; 2] = [
+    UUID_IDM_ACP_SELF_DISPLAY_NAME_WRITE,
+    UUID_IDM_PEOPLE_SELF_DISPLAY_NAME_WRITE,
+];
+const CHANGED: Uuid = UUID_IDM_ACP_OAUTH2_MANAGE_V1;
+
+/// Make the profile [CHANGED] what an earlier version shipped.
+async fn older_profile(server: &QueryServer, ct: Duration) {
+    let mods = vec![Modify::Removed(
+        Attribute::AcpModifyPresentAttr,
+        Attribute::Image.into(),
+    )];
+    repl_modify(server, ct, CHANGED, mods).await;
+}
+
+async fn has_older_profile(server: &QueryServer) -> bool {
+    !repl_entry(server, CHANGED)
+        .await
+        .attribute_equality(Attribute::AcpModifyPresentAttr, &Attribute::Image.into())
+}
+
+/// Make both servers look like one that ran an earlier pre-release, with its extension level and
+/// without what was added later.
+async fn setup_pre_release(
+    a: &QueryServer,
+    b: &QueryServer,
+    mark: Option<bool>,
+) -> (ReplSessionSetup, Duration) {
+    let ct = delete(a, duration_from_epoch_now(), &ADDED, Deleted::Tombstone).await;
+    let ct = reap(a, ct).await;
+    older_profile(a, ct).await;
+    set_pre_release_mark(a, ct, None).await;
+    // That of rc.1. Level 6 adds this member.
+    let level = Attribute::KubidmExtensionLevel;
+    let mods = vec![
+        Modify::Purged(level.clone()),
+        Modify::Present(level, Value::new_uint32(5)),
+    ];
+    repl_modify(a, ct, UUID_KUBIDM_EXTENSION_INFO, mods).await;
+    repl_modify(a, ct, GROUP, remove_member(UUID_IDM_ACCESS_REVIEW_ADMINS)).await;
+    let setup = repl_session_setup(&[a, b], ct + SECOND).await;
+    for server in [a, b] {
+        assert!(has_older_profile(server).await);
+        // Only now: a server with the mark does not replicate with a release.
+        if mark.is_some() {
+            set_pre_release_mark(server, ct + SECOND * 2, mark).await;
+        }
+        assert_eq!(pre_release_mark(server).await, mark);
+    }
+    (setup, ct + SECOND * 3)
+}
+
+/// The first release repeats the migration on the database of a pre-release, so that what changed
+/// since arrives. It does that once, and keeps every change of an administrator.
+async fn check_release_repeats_migration(a: &QueryServer, b: &QueryServer, mark: Option<bool>) {
+    const BAD_PASSWORD: &str = "100preteamare";
+    let (setup, ct) = setup_pre_release(a, b, mark).await;
+    repl_modify(
+        a,
+        ct,
+        UUID_IDM_PEOPLE_ADMINS,
+        remove_member(UUID_IDM_ADMINS),
+    )
+    .await;
+    repl_modify(a, ct, GROUP, remove_member(UUID_IDM_RADIUS_SERVERS)).await;
+    // One that Kubidm ships.
+    repl_modify(a, ct, GROUP, remove_member(UUID_IDM_APPROVAL_ADMINS)).await;
+    repl_modify(a, ct, GROUP, add_member(setup.account)).await;
+    let bad_password = PartialValue::new_iutf8(BAD_PASSWORD);
+    assert!(repl_entry(a, UUID_SYSTEM_CONFIG)
+        .await
+        .attribute_equality(Attribute::BadlistPassword, &bad_password));
+    let mods = vec![Modify::Removed(
+        Attribute::BadlistPassword,
+        bad_password.clone(),
+    )];
+    repl_modify(a, ct, UUID_SYSTEM_CONFIG, mods).await;
+
+    // The second round is a restart.
+    for round in 0..2 {
+        start_up_as_release(a, ct + SECOND * (1 + round)).await;
+        assert_eq!(pre_release_mark(a).await, Some(false));
+        assert!(!has_older_profile(a).await);
+        for uuid in ADDED {
+            assert!(repl_entry(a, uuid).await.mask_recycled_ts().is_some());
+        }
+        assert!(!has_member(a, UUID_IDM_PEOPLE_ADMINS, UUID_IDM_ADMINS).await);
+        assert!(!has_member(a, GROUP, UUID_IDM_RADIUS_SERVERS).await);
+        assert!(!has_member(a, GROUP, UUID_IDM_APPROVAL_ADMINS).await);
+        assert!(has_member(a, GROUP, UUID_IDM_ACCESS_REVIEW_ADMINS).await);
+        assert!(has_member(a, GROUP, setup.account).await);
+        assert!(!repl_entry(a, UUID_SYSTEM_CONFIG)
+            .await
+            .attribute_equality(Attribute::BadlistPassword, &bad_password));
+    }
+
+    // Only once.
+    older_profile(a, ct + SECOND * 5).await;
+    start_up_as_release(a, ct + SECOND * 6).await;
+    assert!(has_older_profile(a).await);
+}
+
+/// The database of 1.13.0-rc.1 to rc.4, which has no mark.
+#[qs_pair_test]
+async fn test_release_repeats_migration_without_mark(a: &QueryServer, b: &QueryServer) {
+    check_release_repeats_migration(a, b, None).await;
+}
+
+#[qs_pair_test]
+async fn test_release_repeats_migration_with_mark(a: &QueryServer, b: &QueryServer) {
+    check_release_repeats_migration(a, b, Some(true)).await;
+}
+
+/// A database that no pre-release used, from upstream or from a release, is not migrated again.
+#[qs_pair_test]
+async fn test_release_does_not_repeat_migration(a: &QueryServer, b: &QueryServer) {
+    let (_, ct) = setup_upstream_1_13(a, b).await;
+    older_profile(a, ct).await;
+    for round in 0..2 {
+        start_up_as_release(a, ct + SECOND * (1 + round)).await;
+        assert!(has_older_profile(a).await);
+        assert_eq!(pre_release_mark(a).await, Some(false));
+    }
+}
+
+/// The mark is what the build is, on a new database and after each start.
+#[qs_pair_test]
+async fn test_pre_release_mark_is_stored(a: &QueryServer, _b: &QueryServer) {
+    let mark = Some(option_env!("KUBIDM_PRE_RELEASE").is_some());
+    assert_eq!(pre_release_mark(a).await, mark);
+    let ct = duration_from_epoch_now();
+    set_pre_release_mark(a, ct, None).await;
+    start_up(a, ct + SECOND).await;
+    assert_eq!(pre_release_mark(a).await, mark);
+    let mark_cid = attr_cid(a, UUID_DOMAIN_INFO, Attribute::DomainDevelopmentTaint).await;
+    start_up(a, ct + SECOND * 2).await;
+    assert_eq!(
+        attr_cid(a, UUID_DOMAIN_INFO, Attribute::DomainDevelopmentTaint).await,
+        mark_cid
+    );
+}
+
+/// Two servers go from a pre-release to the first release, one after the other. What an
+/// administrator changes on the first one in between survives the start of the second one.
+async fn check_release_one_by_one(a: &QueryServer, b: &QueryServer, first: FirstPull) {
+    let (setup, ct) = setup_pre_release(a, b, None).await;
+    start_up_as_release(a, ct).await;
+    repl_modify(a, ct + SECOND, GROUP, add_member(setup.account)).await;
+    repl_modify(a, ct + SECOND, GROUP, remove_member(UUID_IDM_ADMINS)).await;
+    repl_modify(
+        a,
+        ct + SECOND,
+        GROUP,
+        vec![
+            Modify::Present(Attribute::Class, EntryClass::TimeBoundedGrant.to_value()),
+            Modify::Present(Attribute::MaxGrantDuration, Value::new_uint32(3600)),
+        ],
+    )
+    .await;
+    start_up_as_release(b, ct + SECOND * 2).await;
+    assert!(has_member(b, GROUP, UUID_IDM_ACCESS_REVIEW_ADMINS).await);
+    assert!(!has_older_profile(b).await);
+
+    repl_settle_pair(a, b, first, ct + SECOND * 3).await;
+    for server in [a, b] {
+        assert!(has_member(server, GROUP, setup.account).await);
+        assert!(!has_member(server, GROUP, UUID_IDM_ADMINS).await);
+        assert_fork_members(server).await;
+        assert!(!has_older_profile(server).await);
+        assert_eq!(pre_release_mark(server).await, Some(false));
+        let group = repl_entry(server, GROUP).await;
+        assert!(group.mask_recycled_ts().is_some());
+        assert!(group.attribute_equality(Attribute::Class, &EntryClass::TimeBoundedGrant.into()));
+        for uuid in ADDED {
+            assert!(repl_entry(server, uuid).await.mask_recycled_ts().is_some());
+        }
+    }
+    for uuid in [GROUP, CHANGED, UUID_DOMAIN_INFO].into_iter().chain(ADDED) {
+        assert_repl_entry_equal(&[a, b], uuid).await;
+    }
+}
+
+#[qs_pair_test]
+async fn test_repl_release_one_by_one_b_first(a: &QueryServer, b: &QueryServer) {
+    check_release_one_by_one(a, b, FirstPull::BFromA).await;
+}
+
+#[qs_pair_test]
+async fn test_repl_release_one_by_one_a_first(a: &QueryServer, b: &QueryServer) {
+    check_release_one_by_one(a, b, FirstPull::AFromB).await;
 }

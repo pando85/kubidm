@@ -31,6 +31,8 @@ pub(crate) enum Page {
     OAuth2,
     /// One OAuth2 client, by its display name.
     Client(String),
+    /// The state of the server that answers.
+    Server,
 }
 
 /// The entries of the navigation.
@@ -62,7 +64,8 @@ impl Page {
             | Page::Groups
             | Page::Group(_)
             | Page::OAuth2
-            | Page::Client(_) => Section::Admin,
+            | Page::Client(_)
+            | Page::Server => Section::Admin,
         }
     }
 
@@ -82,6 +85,7 @@ impl Page {
             Page::People => "People",
             Page::Groups => "Groups",
             Page::OAuth2 => "OAuth2",
+            Page::Server => "This server",
             Page::Person(name) | Page::Group(name) | Page::Client(name) => name,
         }
     }
@@ -117,16 +121,18 @@ impl Page {
             | Page::Review
             | Page::People
             | Page::Groups
-            | Page::OAuth2 => band.strong(self.title().to_string()),
+            | Page::OAuth2
+            | Page::Server => band.strong(self.title().to_string()),
         }
     }
 }
 
-/// The lists of the administration, in the order of the section menu.
-const ADMIN_PAGES: [(Page, &str); 3] = [
+/// The lists of the administration, and the page of the server, in the order of the section menu.
+const ADMIN_PAGES: [(Page, &str); 4] = [
     (Page::People, "/ui/admin/persons"),
     (Page::Groups, "/ui/admin/groups"),
     (Page::OAuth2, "/ui/admin/oauth2"),
+    (Page::Server, "/ui/admin/server"),
 ];
 
 pub(crate) struct NavbarCtx {
@@ -231,6 +237,7 @@ impl NavbarCtx {
             Page::People => self.admin.people,
             Page::Groups => self.admin.groups,
             Page::OAuth2 => self.admin.oauth2,
+            Page::Server => self.admin.server,
             _ => false,
         }
     }
@@ -276,11 +283,13 @@ mod tests {
         people: false,
         groups: false,
         oauth2: false,
+        server: false,
     };
     const ALL: AdminPages = AdminPages {
         people: true,
         groups: true,
         oauth2: true,
+        server: true,
     };
 
     fn page(page: Page, admin: AdminPages, decisions: usize) -> String {
@@ -411,6 +420,11 @@ mod tests {
                 ("true", "/ui/admin/persons"),
                 Some(("true", "/ui/admin/oauth2")),
             ),
+            (
+                Page::Server,
+                ("true", "/ui/admin/persons"),
+                Some(("page", "/ui/admin/server")),
+            ),
         ] {
             let html = page(at.clone(), ALL, 1);
             assert_eq!(current(&html, "aria-label=\"Main\""), mark(main.0, main.1));
@@ -435,18 +449,23 @@ mod tests {
             oauth2: true,
             ..NONE
         };
+        let server = AdminPages {
+            server: true,
+            ..NONE
+        };
         // "Admin" leads to the first page, not to one that is empty.
         for (admin, start) in [
             (ALL, "/ui/admin/persons"),
             (groups, "/ui/admin/groups"),
             (oauth2, "/ui/admin/oauth2"),
+            (server, "/ui/admin/server"),
         ] {
             let html = page(Page::Apps, admin, 0);
             assert!(html.contains(&format!("<a href=\"{start}\">Admin</a>")));
         }
 
         let lists = |html: &str| -> Vec<&str> {
-            [">People<", ">Groups<", ">OAuth2<"]
+            [">People<", ">Groups<", ">OAuth2<", ">This server<"]
                 .into_iter()
                 .filter(|list| html.contains(list))
                 .collect()

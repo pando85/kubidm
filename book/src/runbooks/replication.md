@@ -6,7 +6,8 @@ A replica stopped receiving changes, or a supplier told it that it must be refre
 
 - `/readyz` answers 503 with `"replication_state":"refresh_required"`, `catching_up` or `failed`.
 - `/readyz` answers 200 but `replication_state` stays `degraded`, or `peers.foreign` is not 0 and `message` says
-  `Degraded: N peer(s) in another domain; operator action required`.
+  `Degraded: N peer(s) in another domain; operator action required` or
+  `Degraded: N peer(s) refuse to send their changes; operator action required`.
 - Changes made on one node do not show up on another.
 
 ## Check
@@ -15,14 +16,15 @@ A replica stopped receiving changes, or a supplier told it that it must be refre
 curl -sk https://idm1.example.com:8443/readyz
 ```
 
-| `replication_state` / `peers` | Meaning                                                                           | Section        |
-| ----------------------------- | --------------------------------------------------------------------------------- | -------------- |
-| `degraded`, `foreign` = 0     | A supplier had no successful sync for 4 × `task_poll_interval` (1 minute)         | Fix, step 1    |
-| `degraded`, `foreign` > 0     | A supplier answered from another domain; never recovers on its own                | Fix, steps 2-4 |
-| `refresh_required`            | Behind the supplier's changelog (offline > 7 days), or a domain mismatch          | Fix, steps 2-4 |
-| `catching_up`                 | Fresh replica waiting for its first refresh from its `automatic_refresh` supplier | Fix, step 1    |
-| `failed`                      | Applying what suppliers send has failed for 20 intervals (5 minutes)              | Fix, steps 2-4 |
-| `refreshing`                  | A full refresh is running; wait                                                   |                |
+| `replication_state` / `peers`                                      | Meaning                                                                            | Section                                                            |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `degraded`, `foreign` = 0                                          | A supplier had no successful sync for 4 × `task_poll_interval` (1 minute)          | Fix, step 1                                                        |
+| `degraded`, `message` says that peers refuse to send their changes | This node or the supplier was away for more than 7 days; never recovers on its own | [Away for more than 7 days](#a-node-was-away-for-more-than-7-days) |
+| `degraded`, `foreign` > 0                                          | A supplier answered from another domain; never recovers on its own                 | Fix, steps 2-4                                                     |
+| `refresh_required`                                                 | Behind the supplier's changelog (offline > 7 days), or a domain mismatch           | Fix, steps 2-4                                                     |
+| `catching_up`                                                      | Fresh replica waiting for its first refresh from its `automatic_refresh` supplier  | Fix, step 1                                                        |
+| `failed`                                                           | Applying what suppliers send has failed for 20 intervals (5 minutes)               | Fix, steps 2-4                                                     |
+| `refreshing`                                                       | A full refresh is running; wait                                                    |                                                                    |
 
 Logs on the affected node (`journalctl -u kubidmd`) name the supplier:
 
@@ -149,9 +151,11 @@ brings deleted accounts back.
 
 - Upgraded nodes stop replicating with it. If it gets `refresh_required`, `automatic_refresh` repairs it.
 - If the log of a node says `the supplier has indicated that our RUV is ahead`, or the log of its supplier says
-  `Consumers RUV has desynchronised and diverged`, nothing repairs it by itself, also with `automatic_refresh`.
-  `/readyz` can stay 200 with `replication_state` `healthy`. Refresh the node that was away by hand, with steps 2 and 3
-  of [Fix](#fix).
+  `Consumers RUV has desynchronised and diverged`, nothing repairs it by itself, also with `automatic_refresh`. Then
+  `/readyz` shows `degraded` after 1 minute, with `N peer(s) refuse to send their changes` in `message`, and stays 200:
+  the node can't tell which of the two was away. Up to 1.13.0-rc.4 it showed `healthy`. Refresh the node that was away
+  by hand, with steps 2 and 3 of [Fix](#fix). Both nodes can have these lines, so
+  [find out which one is outdated](#which-node-is-outdated) first.
 - If the log of a node says `this server has missed changes of another server for too long`, the node refuses to pull
   from that supplier, and nothing repairs it by itself. Alert on this text. `/readyz` shows `degraded` if the node still
   gets changes from another supplier. If this is its only supplier, it shows `failed` after 5 minutes and the node is
@@ -167,6 +171,9 @@ For up to 10 minutes after a node comes back from almost exactly 7 days, a healt
 `automatic_refresh` off on the other nodes before you start a node that was away for about 7 days, or refresh that node
 first.
 
+For the same time, the node that was away can show `refresh_required` with 503 and then change to `degraded` with 200.
+It is still outdated.
+
 **Versions up to 1.13.0-rc.3 could accept such a node** and go on replicating. The upgrade does not repair that, and it
 does not find servers that an older version has already forgotten. If a node was ever away for more than 7 days and was
 not refreshed after that:
@@ -181,6 +188,26 @@ Upgrade a node before you refresh it. An older node that was just refreshed can 
 
 A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
 first. Otherwise repeat the changes afterwards.
+
+### Which node is outdated
+
+A refresh deletes everything on the node that is refreshed, and takes the content of the other. The wrong way round, it
+brings deleted accounts back and loses the newer changes. Before you refresh:
+
+1. Look when each node was off, cut off from the others, or restored from a backup. The outdated node is the one that
+   missed more than 7 days.
+2. Look for a recent change, such as a person who was added or deleted in the last days. The outdated node doesn't have
+   it.
+3. With three or more nodes, a node that all of its suppliers refuse is probably the outdated one. Take it out of the
+   load balancer now: it still answers 200, and people who were deleted can sign in there. It is not certain, because
+   after a long split between two sites it can also be the only good one.
+
+Don't go by `Incremental Replication Success` in the logs. Versions up to 1.13.0-rc.4 also write it when a supplier
+refuses, so an outdated node can seem to be the one that works. With two nodes, both had their last success at the same
+time anyway.
+
+If both nodes have changes that the other one doesn't, choose the one to keep, and see
+[Before you refresh](#before-you-refresh).
 
 ## Access stays on one node
 
@@ -223,6 +250,100 @@ Then:
 A dynamic group could also keep an account on one node. That happened if the account was in a name conflict, and was
 then revived and changed so that it no longer matches the rule. The check doesn't find that, and the steps above don't
 correct it. Change the description of the dynamic group instead: each node then applies the rule again.
+
+## Changes that don't fit together
+
+Two nodes can change the same entry before they replicate, in a way that doesn't fit together. An example is a group
+that gets its first temporary member on one node, and is made a POSIX group on the other. A node that sees this repairs
+the entry, and the log says what it did:
+
+- **`Changes from two servers didn't fit together, and the entry was repaired`**: the entry is live. Look at
+  `classes_removed` and `attributes_removed`. If you still want what is in there, set it again. For temporary members,
+  the log has who lost access.
+- **`Changes from two servers don't fit together, so the entry goes to the recycle bin on all servers`**: **after a week
+  it is deleted for good.** To keep it, revive it before that, and set what is missing again.
+- **`An entry was deleted on one server, and changed later on another one that didn't know`**: the deletion counts, and
+  the entry is in the recycle bin on all nodes. If it should not be deleted, revive it within a week, and check the
+  groups that it is in. `member_of` has those that the node still knew. Built-in entries that are not groups stay live,
+  such as `admin`, and the
+  [groups that protect others](../developers/designs/missing_builtin_entries.md#groups-that-protect-others) are
+  restored.
+- **`A built-in group is in the recycle bin`**: each start logs it, and the metric `kubidm_builtin_groups_in_conflict`
+  counts it. Revive the group within a week. It is then in `idm_high_privilege` again, but not in its other groups. The
+  log of the revive says so.
+- **`SECURITY: this entry was taken out of groups`**: this can happen during a rolling upgrade, see below, or if two
+  nodes change the members of `idm_high_privilege` at the same time. `restored` is the group that the entry was put back
+  into, such as `idm_high_privilege`. Add it to those in `not_restored` if it should be in them.
+
+```bash
+kubidm recycle-bin revive --name admin <uuid>
+```
+
+**During a rolling upgrade**, nodes that are not upgraded yet still move such entries to their own recycle bin. An
+upgraded node brings the entry back on all nodes if it gets that change from them, and logs that it was repaired. One of
+the two changes can be lost, see `attributes_removed`. In other cases the entry stays in the recycle bin of the old node
+only, and the first start after its upgrade logs `An entry is in the recycle bin of this server`, see below. Upgrade all
+nodes within a week, and don't enable POSIX, temporary members or account policies for a group until that is done.
+
+An old node also takes the entry out of all its groups, and that goes to all nodes. An upgraded node puts a privileged
+group back into `idm_high_privilege`, so that lower administrators can't change it, and logs the other groups. An old
+node itself can have the group without that protection until its next pull, so upgrade it soon.
+
+- **To take a group out of `idm_high_privilege` on purpose, do it on an upgraded node.** On an old node it is undone
+  each time, because it looks the same as what the old node does by itself. If another node changes the members of
+  `idm_high_privilege` in the same moment, it can also come back once. Then take it out again. Groups that are protected
+  only because they are in this group lose their protection with it. To keep it, add them to `idm_high_privilege` first.
+- **After the upgrade of the last node, check that your own privileged groups are still in `idm_high_privilege`.** If a
+  group lost that while all nodes were old, the new version can't know it. It restores the groups that Kubidm ships.
+
+  ```bash
+  kubidm group get idm_high_privilege --name admin
+  ```
+
+Before 1.13.0, and in upstream, each node decided this for itself. An entry could be in the recycle bin of one node and
+live on the others, and **after a week that node deleted it on all of them**. Each start of a node logs such entries:
+`An entry is in the recycle bin of this server, but it can be live on others`. For each of them:
+
+1. Look for the entry on the other nodes, and find out if somebody deleted it on purpose.
+2. To keep it, revive it on the node that has the message, within a week from the last change of the entry. It is then
+   live on all nodes. Check its members, and the groups that it is in:
+
+   ```bash
+   kubidm recycle-bin revive --name admin <uuid> --url https://idm1.example.com
+   ```
+
+   The revive removes attributes that don't fit, such as temporary members or the gid number. The log has them, and
+   their values if they are not secret. Set them again. A POSIX group could otherwise get another gid number.
+3. If the revive fails because an attribute is missing, the entry is broken on this node. Note what it has on a node
+   where it is live, and create it again.
+4. If it should be gone, delete it on a node where it is live.
+
+## Clocks that are far apart
+
+Keep the clocks of all nodes in sync. If they are more than 10 minutes apart, and two nodes change the same entry in a
+way that [doesn't fit together](#changes-that-dont-fit-together), the nodes can keep different values. **Access that was
+removed on one node can then remain on another one**, for example of a temporary member or a POSIX group. Further
+replication doesn't correct that, and `kubidmd database verify` doesn't report it. Deletions are not affected.
+
+A node logs this warning each time it gets changes that are too far ahead of its own clock:
+
+```text
+Incoming changes from <server uuid> are further than 600 seconds in the future.
+```
+
+If you see it:
+
+1. Compare the time of all nodes, for example with `chronyc tracking` or `date -u`, and correct the wrong one.
+2. Search the logs of all nodes for `Changes from two servers didn't fit together` since the clock was wrong. Compare
+   these entries on every node, and also the groups where you removed access in that time. Look at temporary members and
+   POSIX attributes:
+
+   ```bash
+   kubidm group get <group> --name idm_admin --url https://idm1.example.com
+   ```
+
+3. If they differ, set **the same attribute** again, or remove it again, on the node that still has it. Another change
+   of the entry, such as its description, doesn't help.
 
 ## A removed member is back in a built-in group
 

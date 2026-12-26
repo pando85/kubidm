@@ -227,16 +227,18 @@ backports, no release branches, no maintained old series. The policy for users i
    remove the `workflow_dispatch` condition of the job `upgrade-from-release` in `kanidm-image-swap.yml`
 
 **Extension level rule.** Within a stable `MAJOR.MINOR` series, a patch release never raises
-`KUBIDM_EXTENSION_TGT_LEVEL` and never adds stored data that an earlier patch release of the series can't read (a fork
-attribute, class or value variant). Such changes wait for the next `MAJOR.MINOR`, where the domain level already stops
-replication between old and new nodes. On master, any new fork attribute, class or stored value variant needs an
-extension level. Why: during a rolling upgrade nodes on both versions replicate, an older node recycles entries it can't
-validate, and that can end up deleting them everywhere; and a patch release must stay revertible. If the rule ever has
-to be broken, a version check between replicas has to ship first.
+`KUBIDM_EXTENSION_TGT_LEVEL` and never adds stored data that an earlier patch release of the series can't read: no fork
+attribute, class or value variant, and none from an upstream sync either. Such changes wait for the next `MAJOR.MINOR`,
+which follows Kanidm's series and where the domain level already stops replication between old and new nodes. On master,
+any new fork attribute, class or stored value variant needs an extension level. Why: during a rolling upgrade nodes on
+both versions replicate, an older node recycles entries it can't validate, and that can end up deleting them everywhere;
+and a patch release must stay revertible. If the rule ever has to be broken, a version check between replicas has to
+ship first.
 
 The guard is `scripts/kubidm-extension-level.json`, compared with the code by `test_kubidm_extension_level_snapshot`
 (which says how to update it) and with the base branch and the last stable tag of the series by
-`scripts/check-extension-level.py`.
+`scripts/check-extension-level.py`. That script also refuses stored data from an upstream sync in a patch release, and a
+new `MAJOR.MINOR` without a higher domain level.
 
 **Built-in access rules.** A patch release that changes a built-in access rule must list it in
 `KUBIDM_CHANGED_BUILTIN_ACPS`, see [the design](book/src/developers/designs/builtin_access_rule_repair.md). The
@@ -330,6 +332,16 @@ release) have to refuse each other instead, and converge once both nodes are upg
   loses logouts and key revocations (#708). An upstream sync can revert this in `entry.rs`, `repl/consumer.rs` or
   `valueset/session.rs` without a conflict. See
   [Merged Attributes and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#merged-attributes-and-change-identifiers)
+- Accepting a session without `session_credential_exists`: replication can merge the removal of a credential with a live
+  session of it, and nothing revokes that session until the account changes. An upstream sync can revert this in
+  `idm/account.rs`, `idm/server.rs` or `idm/oauth2.rs` without a conflict. See
+  [Sessions Without a Credential](book/src/developers/designs/replication_design_and_notes.md#sessions-without-a-credential)
+- Dropping `end_sessions_of_old_client_secret` from `merge_state`: a session that a client started with its old secret
+  on another server stays valid after the reset. An upstream sync can revert this in `entry.rs` without a conflict. See
+  [Client Secrets and Sessions](book/src/developers/designs/replication_design_and_notes.md#client-secrets-and-sessions)
+- Dropping `merge_newer_api_tokens` from `merge_state`: API tokens keep no state when they are deleted, so the merge
+  must compare times. An upstream sync can revert this in `entry.rs` without a conflict. See
+  [API Tokens](book/src/developers/designs/replication_design_and_notes.md#api-tokens)
 - Using `internal_modify` in a migration that runs again on every start or server: use `kubidm_migrate_modify`. An
   unchanged value that gets a new change ID undoes what was changed on another replica, such as a member that was
   removed from a built-in group. An upstream sync can revert this in `server/migrations.rs` without a conflict.
@@ -345,6 +357,10 @@ release) have to refuse each other instead, and converge once both nodes are upg
   looks live, so people keep access that was taken away. An upstream sync can revert this in `plugins/memberof.rs`
   without a conflict. See
   [Memberships After a Pull](book/src/developers/designs/replication_design_and_notes.md#memberships-after-a-pull)
+- Storing a merged entry without `repair_merge`: the class of one server and the attributes of another don't fit
+  together, so normal changes delete the entry. An upstream sync can revert this in `repl/consumer.rs` without a
+  conflict. See
+  [Changes That Don't Fit Together](book/src/developers/designs/replication_design_and_notes.md#changes-that-dont-fit-together)
 
 ## Environment Variables
 

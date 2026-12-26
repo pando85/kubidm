@@ -447,6 +447,12 @@ pub enum ReplIncrementalContext {
         // consumer ends with the same state as we have (or at least merges)
         // it with this.
         ranges: BTreeMap<Uuid, ReplAnchoredCidRange>,
+        // Kubidm: the newest change of each server that the supplier has. `ranges` leaves out what
+        // the consumer has too, so what is missing there says nothing about the supplier. This
+        // must not go into the RUV of the consumer. Missing from servers that don't send it, and
+        // those ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        known: Option<BTreeMap<Uuid, Duration>>,
         schema_entries: Vec<ReplIncrementalEntryV1>,
         meta_entries: Vec<ReplIncrementalEntryV1>,
         entries: Vec<ReplIncrementalEntryV1>,
@@ -698,6 +704,7 @@ mod tests {
             domain_patch_level: 0,
             domain_uuid: Uuid::new_v4(),
             ranges: BTreeMap::new(),
+            known: Some(BTreeMap::from([(Uuid::new_v4(), Duration::from_secs(7))])),
             schema_entries: vec![],
             meta_entries: vec![],
             entries: vec![],
@@ -705,6 +712,14 @@ mod tests {
         let json = serde_json::to_string(&original).unwrap();
         let restored: ReplIncrementalContext = serde_json::from_str(&json).unwrap();
         assert_eq!(original, restored);
+
+        // From a server that doesn't send it.
+        let mut json: serde_json::Value = serde_json::to_value(&original).unwrap();
+        json["v1"].as_object_mut().unwrap().remove("known").unwrap();
+        let ReplIncrementalContext::V1 { known, .. } = serde_json::from_value(json).unwrap() else {
+            panic!();
+        };
+        assert_eq!(known, None);
     }
 
     #[test]

@@ -1,0 +1,21 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(% if draft.group.is_some() %)Rule of (( draft.name ))(% else %)Add a group with a rule(% endif %)(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/groups">Groups</a></li>(% if draft.group.is_some() %)<li class="breadcrumb-item"><a href="(( draft.cancel() ))">(( draft.name ))</a></li><li class="breadcrumb-item active" aria-current="page">Rule</li>(% else %)<li class="breadcrumb-item"><a href="/ui/admin/group/new">Add</a></li><li class="breadcrumb-item active" aria-current="page">With a rule</li>(% endif %)</ol></nav>
+	(% if !may_write %)
+	<div class="k-note">
+		(% include "kit/icons/lock.html" %)
+		<div class="k-min0"><p>(% if draft.group.is_some() %)You can't change who is in this group with a rule. Your account may not have the right, or the group is part of every installation.(% else %)Your account has no right to add groups with a rule. Ask an administrator.(% endif %)</p></div>
+	</div>
+	(% else if !privileged %)
+	(% include "admin/locked.html" %)
+	(% else %)
+	<div class="k-card k-pad k-rule-form">
+		(% include "admin/rule_form.html" %)
+	</div>
+	(% endif %)
+</main>
+(% endblock %)

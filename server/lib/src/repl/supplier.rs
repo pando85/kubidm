@@ -365,12 +365,19 @@ impl QueryServerReadTransaction<'_> {
         let supplier_ruv = self.get_be_txn().get_ruv();
         let ranges = supplier_ruv.get_anchored_ranges(ranges)?;
 
+        // Kubidm: tell the consumer what we have, and not only what it misses.
+        let known = our_ranges
+            .iter()
+            .map(|(server, range)| (*server, range.ts_max))
+            .collect();
+
         // Build the incremental context.
         Ok(ReplIncrementalContext::V1 {
             domain_version,
             domain_patch_level,
             domain_uuid,
             ranges,
+            known: Some(known),
             schema_entries,
             meta_entries,
             entries,

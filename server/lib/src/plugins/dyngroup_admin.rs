@@ -28,13 +28,15 @@
 //!
 //! The rules on built-in groups and on self-dependence are about how groups relate, so they
 //! are checked on the change that relates them: a change is refused when it adds such a relation. A relation that is already
-//! stored (written by an earlier version, or received by replication) is only logged, so
-//! that it never blocks changes that have nothing to do with it.
+//! stored (written by an earlier version, or received by replication) never blocks changes that
+//! have nothing to do with it. Such a group has no members until the relation ends, see
+//! `plugins::dyngroup_blocked`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::filter::FilterValid;
+use crate::plugins::dyngroup_blocked::{explain_steps, steps_groups, Reason};
 use crate::plugins::{dyngroup::DynGroup, Plugin};
 use crate::prelude::*;
 use crate::schema::SchemaTransaction;
@@ -74,7 +76,10 @@ const RULE_ATTRIBUTES: &[Attribute] = &[
 
 pub struct DynGroupAdmin {}
 
-fn entry_is_admin_dyngroup<VALID, STATE>(entry: &Entry<VALID, STATE>, uuid: Option<Uuid>) -> bool {
+pub(super) fn entry_is_admin_dyngroup<VALID, STATE>(
+    entry: &Entry<VALID, STATE>,
+    uuid: Option<Uuid>,
+) -> bool {
     entry
         .get_ava_as_iutf8(Attribute::Class)
         .is_some_and(|classes| is_admin_dyngroup(classes, uuid))
@@ -284,7 +289,8 @@ fn count_admin_dyngroups(qs: &mut QueryServerWriteTransaction) -> Result<usize, 
 }
 
 /// An administrator-managed dynamic group, as far as its relations to other groups matter.
-pub(super) struct AdminDynGroup {
+#[derive(Clone)]
+pub(crate) struct AdminDynGroup {
     pub(super) uuid: Uuid,
     pub(super) display_id: String,
     /// The groups it is in, directly or through nesting.
@@ -297,7 +303,7 @@ pub(super) struct AdminDynGroup {
 
 impl AdminDynGroup {
     /// Whether the members of `other` can decide the members of this group.
-    fn depends_on(&self, other: &AdminDynGroup) -> bool {
+    pub(super) fn depends_on(&self, other: &AdminDynGroup) -> bool {
         self.refers.contains(&other.uuid)
             || self.refers_direct.contains(&other.uuid)
             || !self.refers.is_disjoint(&other.memberof)
@@ -313,8 +319,8 @@ impl AdminDynGroup {
 }
 
 /// Collect the groups that a rule refers to by membership.
-fn collect_references(
-    qs: &mut QueryServerWriteTransaction,
+fn collect_references<'a>(
+    qs: &mut impl QueryServerTransaction<'a>,
     rule: &ProtoFilter,
     group: &mut AdminDynGroup,
 ) -> Result<(), OperationError> {
@@ -340,8 +346,8 @@ fn collect_references(
     }
 }
 
-fn load_admin_dyngroups(
-    qs: &mut QueryServerWriteTransaction,
+pub(crate) fn load_admin_dyngroups<'a>(
+    qs: &mut impl QueryServerTransaction<'a>,
 ) -> Result<Vec<AdminDynGroup>, OperationError> {
     let filter = filter!(f_eq(Attribute::Class, EntryClass::DynGroup.into()));
     let mut groups = Vec::new();
@@ -386,7 +392,7 @@ fn is_self_dependent(groups: &[AdminDynGroup], start: &AdminDynGroup) -> bool {
 }
 
 /// The groups for which [is_self_dependent] holds.
-pub(super) fn self_dependent(groups: &[AdminDynGroup]) -> BTreeSet<Uuid> {
+pub(crate) fn self_dependent(groups: &[AdminDynGroup]) -> BTreeSet<Uuid> {
     groups
         .iter()
         .filter(|group| is_self_dependent(groups, group))
@@ -406,6 +412,71 @@ fn self_dependent_error() -> OperationError {
         "the rule of a dynamic group can't depend on its own membership, directly or through other groups"
             .to_string(),
     )
+}
+
+/// Refuse a change after which the rules `looped` depend on themselves. The error says why, because
+/// whoever changes a description doesn't expect this. If `ident` can't read one of the groups and
+/// rules on the way, only the log has that.
+fn refuse_loops(
+    qs: &mut QueryServerWriteTransaction,
+    ident: &Identity,
+    looped: &BTreeMap<Uuid, Reason>,
+) -> Result<(), OperationError> {
+    let Some(steps) = looped.values().find_map(|reason| match reason {
+        Reason::SelfDependent(steps) => Some(steps),
+        Reason::Builtin(_) | Reason::Excludes(_) => None,
+    }) else {
+        return Ok(());
+    };
+    let terms: Vec<_> = steps_groups(steps)
+        .into_iter()
+        .map(|uuid| f_eq(Attribute::Uuid, PartialValue::Uuid(uuid)))
+        .collect();
+    if terms.is_empty() {
+        return Err(self_dependent_error());
+    }
+    let (rules, lists): (Vec<_>, Vec<_>) = qs
+        .internal_search(filter!(f_or(terms)))?
+        .into_iter()
+        .partition(|group| {
+            group.attribute_equality(Attribute::Class, &EntryClass::DynGroup.into())
+        });
+    let all: BTreeMap<Uuid, String> = rules
+        .iter()
+        .chain(&lists)
+        .map(|group| (group.get_uuid(), group.get_display_id()))
+        .collect();
+    let mut readable = BTreeSet::new();
+    for (groups, attr) in [
+        (rules, Attribute::DynGroupFilter),
+        (lists, Attribute::Member),
+    ] {
+        let read_f = filter!(f_and(vec![f_pres(Attribute::Name), f_pres(attr)]))
+            .validate(qs.get_schema())
+            .map_err(OperationError::SchemaViolation)?;
+        for group in qs
+            .get_accesscontrols()
+            .filter_entries(ident, &read_f, groups)?
+        {
+            readable.insert(group.get_uuid());
+        }
+    }
+    let why = explain_steps(steps, &|uuid| {
+        all.get(&uuid).cloned().unwrap_or_else(|| uuid.to_string())
+    });
+    if !steps_groups(steps)
+        .iter()
+        .all(|uuid| readable.contains(uuid))
+    {
+        admin_warn!(%ident, %why, "refusing a change after which the rule of a dynamic group would depend on its own membership");
+        return Err(rule_error(
+            "after this change, the rule of a dynamic group would depend on its own membership. Ask an administrator: the log of the server says why"
+                .to_string(),
+        ));
+    }
+    Err(rule_error(format!(
+        "after this change, the rule of a dynamic group would depend on its own membership: {why}. Change one of these first"
+    )))
 }
 
 fn members_of(entry: &EntrySealedCommitted) -> BTreeSet<Uuid> {
@@ -516,6 +587,7 @@ fn check_relations(
 /// that [check_relations] refuses: grants are written with the internal identity.
 pub(crate) fn check_time_bounded_grant(
     qs: &mut QueryServerWriteTransaction,
+    ident: &Identity,
     group: &EntrySealedCommitted,
     member: Uuid,
 ) -> Result<(), OperationError> {
@@ -544,7 +616,9 @@ pub(crate) fn check_time_bounded_grant(
     if !brought.is_empty() && !brought.is_disjoint(&self_dependent(&groups)) {
         return Err(self_dependent_error());
     }
-    Ok(())
+    // The same through a group that matches a rule because of the grant.
+    let looped = DynGroup::loops_with(qs, member, group.get_uuid())?;
+    refuse_loops(qs, ident, &looped)
 }
 
 /// Refuse a rule with a reference that doesn't resolve, or with the name of anything but a
@@ -676,6 +750,7 @@ fn modify_pre(
     if ident.is_internal() {
         return Ok(());
     }
+    DynGroup::note_blocked(qs);
     let mut renamed = BTreeSet::new();
     for (before, entry) in pre_cand.iter().zip(cand.iter()) {
         if entry_is_admin_dyngroup(entry, entry.get_uuid()) {
@@ -723,6 +798,8 @@ fn post(
             validate_references(qs, rule)?;
         }
     }
+    let looped = DynGroup::closed_loops(qs);
+    refuse_loops(qs, ident, &looped)?;
     check_relations(qs, &changes)
 }
 
@@ -744,6 +821,7 @@ impl Plugin for DynGroupAdmin {
         if ce.ident.is_internal() {
             return Ok(());
         }
+        DynGroup::note_blocked(qs);
         let mut created = 0;
         for entry in cand.iter() {
             if entry_is_admin_dyngroup(entry, entry.get_uuid()) {
@@ -788,6 +866,9 @@ impl Plugin for DynGroupAdmin {
         if de.ident.is_internal() {
             return Ok(());
         }
+        // Only a rule that names the group could match more after a delete, and such a group can't be
+        // deleted. If the group kept another one blocked, its delete can still reveal a loop that is
+        // stored already. Correcting something must not be refused for that: the loop is blocked.
         let deleted = cand
             .iter()
             .filter(|entry| entry.attribute_equality(Attribute::Class, &EntryClass::Group.into()))
@@ -1419,7 +1500,7 @@ mod tests {
         )
         .expect("a person was refused");
 
-        // A stored rule of this kind keeps working, and blocks no other change.
+        // A stored rule of this kind has no members, and blocks no other change.
         server_txn
             .internal_modify_uuid(
                 DYNGROUP_UUID,
@@ -1437,8 +1518,21 @@ mod tests {
             )
             .expect("an unrelated change was refused");
         }
-        let group = server_txn.internal_search_uuid(DYNGROUP_UUID).unwrap();
-        assert!(group.attribute_equality(Attribute::DynMember, &PartialValue::Refer(PERSON_UUID)));
+        let has_person = |txn: &mut QueryServerWriteTransaction<'_>| {
+            txn.internal_search_uuid(DYNGROUP_UUID)
+                .unwrap()
+                .attribute_equality(Attribute::DynMember, &PartialValue::Refer(PERSON_UUID))
+        };
+        assert!(!has_person(&mut server_txn));
+        // It has them again once the rule is corrected.
+        modify(
+            &mut server_txn,
+            &ident,
+            DYNGROUP_UUID,
+            set_rule(r#"{"eq":["name","dyn_person"]}"#),
+        )
+        .expect("the correction was refused");
+        assert!(has_person(&mut server_txn));
     }
 
     /// Kubidm: a rule that a user writes can only name groups that exist. Anyone can take a

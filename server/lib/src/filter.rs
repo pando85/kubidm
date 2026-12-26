@@ -387,6 +387,7 @@ pub enum FilterPlan {
     AndPartial(Vec<FilterPlan>),
     AndPartialThreshold(Vec<FilterPlan>),
     AndNot(Box<FilterPlan>),
+    AndNotUnindexed,
     InclusionInvalid(Vec<FilterPlan>),
     InclusionIndexed(Vec<FilterPlan>),
 }
@@ -434,6 +435,7 @@ impl fmt::Display for FilterPlan {
             Self::AndPartialThreshold(plan) => fmt_filterplan_set(f, "AndPartialThreshold", plan),
 
             Self::AndNot(plan) => write!(f, "AndNot({plan})"),
+            Self::AndNotUnindexed => write!(f, "AndNotUnindexed"),
 
             Self::InclusionInvalid(plan) => fmt_filterplan_set(f, "InclusionInvalid", plan),
             Self::InclusionIndexed(plan) => write!(f, "InclusionIndexed(len={})", plan.len()),
@@ -449,9 +451,10 @@ impl fmt::Display for FilterPlan {
 /// * `Sub`string. An ava of the attribute exists and has a substring containing the requested value.
 /// * `Or`. Contains multiple filters and asserts at least one is true.
 /// * `And`. Contains multiple filters and asserts all of them are true.
-/// * `AndNot`. This is different to a "logical not" operation. This asserts that a condition is not
-///   true in the current candidate set. A search of `AndNot` alone will yield not results, but an
-///   `AndNot` in an `And` query will assert that a condition can not hold.
+/// * `AndNot`. Asserts that a condition is not true. In an `And` with other terms, indexes can take
+///   the entries that match the condition away from the candidates. Alone, in an `Or` or in another
+///   `AndNot` no index can answer it, so every candidate entry is tested, and a search that would
+///   have to test every entry is refused if the limits don't allow that.
 ///
 /// `Filter`s for security reasons are validated by the schema to assert all requested attributes
 /// are valid and exist in the schema so that they can have their indexes correctly used. This avoids
@@ -650,6 +653,12 @@ impl Filter<FilterInvalid> {
         let mut attrs = BTreeSet::new();
         self.state.inner.get_attr_set(&mut attrs);
         attrs.contains(&Attribute::MemberOf) || attrs.contains(&Attribute::DirectMemberOf)
+    }
+
+    /// Kubidm: whether a search of an older version could find other entries than those that
+    /// match this filter, because of a "not" or an empty substring.
+    pub(crate) fn was_searched_wrong(&self) -> bool {
+        self.state.inner.has_not_or_empty_substring()
     }
 
     pub fn new(inner: FC) -> Self {
@@ -930,6 +939,23 @@ impl FilterComp {
             FilterComp::SelfUuid => {
                 r_set.insert(Attribute::Uuid);
             }
+        }
+    }
+
+    fn has_not_or_empty_substring(&self) -> bool {
+        match self {
+            FilterComp::AndNot(_) => true,
+            FilterComp::Cnt(_, value) | FilterComp::Stw(_, value) | FilterComp::Enw(_, value) => {
+                value.get_idx_sub_key().is_some_and(|key| key.is_empty())
+            }
+            FilterComp::Or(vs) | FilterComp::And(vs) | FilterComp::Inclusion(vs) => {
+                vs.iter().any(FilterComp::has_not_or_empty_substring)
+            }
+            FilterComp::Eq(..)
+            | FilterComp::Pres(_)
+            | FilterComp::LessThan(..)
+            | FilterComp::Invalid(_)
+            | FilterComp::SelfUuid => false,
         }
     }
 

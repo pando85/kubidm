@@ -13,6 +13,9 @@ system: online
 Kubidm: online
 ```
 
+Run it as root to see the current state. For other users it can still show `offline` for up to about 40 seconds after
+the server is back, because they can't make the host ask the server each time.
+
 Example of a minimum `/etc/kubidm/unixd` config:
 
 ```toml
@@ -43,6 +46,11 @@ Also, ensure the target user is in the group by running:
 ```bash
 >  kubidm group list-members example_group
 ```
+
+## The UID Belongs to a Local Account
+
+If the log of `kubidm-unixd` says `Refusing the account ... on this host`, see
+[Accounts with the UID of a local account](../pam_and_nsswitch.md#accounts-with-the-uid-of-a-local-account).
 
 ## Increase Logging
 

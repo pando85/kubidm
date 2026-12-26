@@ -24,6 +24,8 @@ mod delegation_guard;
 mod domain;
 pub(crate) mod dyngroup;
 pub(crate) mod dyngroup_admin;
+pub(crate) mod dyngroup_blocked;
+mod dyngroup_graph;
 mod eckeygen;
 mod federation_link;
 pub(crate) mod gidnumber;
@@ -33,8 +35,9 @@ pub(crate) mod max_grant_duration;
 pub(crate) mod memberof;
 mod namehistory;
 mod oauth2;
+pub(crate) mod privilege_mark;
 mod refint;
-mod session;
+pub(crate) mod session;
 mod signin_policy;
 mod spn;
 mod valuedeny;
@@ -366,6 +369,7 @@ impl Plugins {
         memberof::MemberOf::post_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::post_modify(qs, pre_cand, cand, me)?;
         delegation_guard::DelegationGuard::post_modify(qs, pre_cand, cand, me)?;
+        privilege_mark::post_modify(qs, pre_cand, cand)?;
         access_review::AccessReviewProtect::post_modify(qs, pre_cand, cand, me)
     }
 
@@ -414,6 +418,7 @@ impl Plugins {
         memberof::MemberOf::post_batch_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::post_batch_modify(qs, pre_cand, cand, me)?;
         delegation_guard::DelegationGuard::post_batch_modify(qs, pre_cand, cand, me)?;
+        privilege_mark::post_modify(qs, pre_cand, cand)?;
         access_review::AccessReviewProtect::post_batch_modify(qs, pre_cand, cand, me)
     }
 
@@ -465,7 +470,9 @@ impl Plugins {
         cand: &[EntrySealedCommitted],
     ) -> Result<(), OperationError> {
         refint::ReferentialIntegrity::post_repl_refresh(qs, cand)?;
-        memberof::MemberOf::post_repl_refresh(qs, cand)
+        memberof::MemberOf::post_repl_refresh(qs, cand)?;
+        // Kubidm: a refresh brings members without an approval too.
+        qs.approval_gate_report_unapproved()
     }
 
     #[instrument(level = "debug", name = "plugins::run_pre_repl_incremental", skip_all)]
@@ -476,6 +483,7 @@ impl Plugins {
         // Cleanup sessions on incoming replication? May not actually
         // be needed since each node will be session checking and replicating
         // those cleanups as needed.
+        // Kubidm: this holds because session_credential_exists is part of that check.
         // session::SessionConsistency::pre_repl_incremental(qs, cand)?;
         Ok(())
     }
@@ -530,7 +538,10 @@ impl Plugins {
             cand,
             conflict_uuids,
             uuid_conflicts,
-        )
+        )?;
+        // Kubidm: except for this, which has to know who is high privilege now. It changes no
+        // memberships.
+        qs.approval_gate_replicated(pre_cand, cand)
     }
 
     #[instrument(level = "debug", name = "plugins::run_verify", skip_all)]

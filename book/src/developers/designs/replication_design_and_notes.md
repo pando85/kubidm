@@ -483,13 +483,103 @@ When an upstream sync touches `merge_state`, `remove_avas`, `consumer_incrementa
 session valueset, keep the behaviour described here, also if git reports no conflict. Run
 `cargo test -p kubidmd_lib test_repl_` before you merge the sync.
 
+### Sessions Without a Credential
+
+> **Invariant:** a server accepts a session only while the credential that issued it is on the account.
+
+The session consistency plugin revokes the sessions of a removed credential, but only when the server itself changes the
+account. If a credential is removed on server A while someone signs in with it on server B, the merged account has a
+live session and no credential, on both servers. No plugin runs for that merge.
+
+So the check is made when a session is used: `session_credential_exists` in `server/lib/src/plugins/session.rs`, called
+by `check_user_auth_token_valid` and, for the session that an OAuth2 session was started from, by
+`check_oauth2_account_uuid_valid`. The next change of the account revokes the session in the database. Until then a list
+of sessions can still show it as active.
+
+Revoking it during the pull instead would be a new change on every server that merges, and it would not cover databases
+that already have such sessions. The tests are in `server/lib/src/repl/tests/credential_sessions.rs`.
+
+An OAuth2 session names its parent, and lasts only as long as that parent. `oauth2_parent_session` in
+`server/lib/src/idm/server.rs` looks for it in three places:
+
+| Parent                 | Where it is                                    | Ends when                                                       |
+| ---------------------- | ---------------------------------------------- | --------------------------------------------------------------- |
+| Session                | On the account                                 | It is revoked, or its credential is gone                        |
+| API token              | On the service account                         | It is deleted or expires                                        |
+| TLS client certificate | An entry of its own that refers to the account | It is deleted, expires, or no longer refers to the same account |
+
+If a service account exchanges its API token, only the OAuth2 session on the account names the token as its parent. The
+issued tokens don't. So a refresh can tell the exchange from a sign-in, and sign-in policies don't apply to it.
+
+A session without a parent is one of a client that signed in with client credentials, and is on the entry of that
+client. Older versions also stored one for an exchange. It can't be checked, so it gets no new tokens, and ends at the
+next change of the account.
+
+The session consistency plugin uses the same rules, so it does not revoke an OAuth2 session whose parent is an API token
+or a certificate.
+
+A parent that is not found may not have replicated yet, so it is accepted in the grace window of 5 minutes:
+
+- For an access token the window starts when the token was issued. So after an API token is deleted, an access token
+  that the client already has can work for up to 5 minutes from its issue. A deleted certificate is found in the recycle
+  bin, or as a tombstone, so it takes effect at once.
+- For new tokens, from a code or a refresh token, the window starts at the sign-in. Each refresh has a new issue time,
+  so with that one a client that refreshes often would never leave the window. An API token has no window here: a
+  deleted one leaves no trace. If a new API token is used on a server that it has not replicated to, the client can be
+  refused and has to try again.
+
+The tests are in `server/lib/src/idm/oauth2_parent_tests.rs`.
+
+### Client Secrets and Sessions
+
+> **Invariant:** when a server has the new secret of an OAuth2 client, it does not accept a session that the client
+> started for itself with an old one.
+
+The session consistency plugin ends these sessions on the server where the secret is changed. Another server may start
+one with the old secret before the change arrives there, and no plugin runs for a pull. So `merge_state` calls
+`end_sessions_of_old_client_secret` in `server/lib/src/entry.rs`: when the merge changes the secret, the server ends all
+sessions of the client that it had before.
+
+These were all started with an old secret. A session that was started with the new one can only arrive together with it,
+because a server that sends the session also has the change of the secret, and sends it in the same pull. The result
+gets the change ID of the current transaction, and replicates as any revocation.
+
+Until every server has pulled from the others, a session that was started with the old secret can still be accepted. The
+tests are in `server/lib/src/repl/tests/credential_sessions.rs`.
+
+### API Tokens
+
+A session or a key that is revoked stays in the database as revoked until the trim window has passed, so a merge can see
+it. An API token is just removed. Its stored format has no place for such a state, and older versions could not read
+one.
+
+So `merge_newer_api_tokens` in `server/lib/src/entry.rs` compares times, for each attribute with API tokens that changed
+on two servers. It starts from the tokens of the newer side, as for other attributes, and removes those that the older
+side does not have, if they were issued before the last change of the older side. This also applies if the older side
+has no tokens left, so it can't be part of `repl_merge_valueset`.
+
+- The older side can't tell whether it deleted such a token or never knew it. Removing it is the safe choice, and the
+  cost is that a new token can be lost.
+- A result that differs from the newer side gets the change ID of the current transaction, like other merges. Tokens are
+  only ever removed, so the servers stop exchanging changes.
+- Issue times and change IDs come from the clocks of different servers. The rule holds for tokens that are older than
+  the difference of the clocks.
+- After the clock of a server was ahead, its change IDs stay ahead until the time catches up. So the issue time that is
+  stored is the later of the clock and the change ID of the transaction (`api_token_issued_at`). Otherwise the other
+  servers would remove the new tokens of that server. The cost: until the time has caught up, such a token has to be
+  destroyed on that server. A deletion on another one looks older than the token.
+- Every server must have this rule. One that does not can still replicate its own result to the others.
+
+The tests are in `server/lib/src/repl/tests/api_tokens.rs`.
+
 ### Migrations and Change Identifiers
 
 > **Invariants:** a migration only gives a new change ID to an attribute whose value it really changes. In a migration
 > that every server runs on its own, the members and classes of a group keep their change ID also if they change.
 
 A migration writes the shipped definition of the built-in entries again. That happens on every server: when the domain
-level is raised, with `kubidmd domain remigrate`, and at every start of a pre-release.
+level is raised, with `kubidmd domain remigrate`, at every start of a pre-release, and at the first start of a release
+on a database of a pre-release.
 
 #### What broke
 
@@ -525,12 +615,13 @@ With a new change ID, the longer list of the server that is upgraded last would 
 after their upgrade. For example, a group that an administrator adds to `idm_high_privilege` would silently lose the
 protection of privileged groups.
 
-So the list keeps its change ID in these two cases (`upgrade_keeps` in `server/lib/src/server/migrations.rs`):
+So the list keeps its change ID in these three cases (`upgrade_keeps` in `server/lib/src/server/migrations.rs`):
 
 | Start up                                                       | Keeps          | Why every server does it                                    |
 | -------------------------------------------------------------- | -------------- | ----------------------------------------------------------- |
 | It raises the domain level                                     | Members, class | Servers of different levels don't replicate                 |
 | The first one on an upstream database at the same domain level | Members        | All nodes are stopped, and the extension levels add members |
+| The first one of a release on a database of a pre-release      | Members, class | A pre-release and a release don't replicate                 |
 
 All servers add the same members to the same list, and end with the same value under the same change ID. A change by an
 administrator has a later one, and wins with the shipped members included. The class is kept because the `memberof`
@@ -553,8 +644,45 @@ removed one of the others before the first start of Kubidm, and must not get tha
 It does not repair a list that was changed after the marker was made. That happens if servers that run upstream
 replicate with Kubidm, which is not supported: Kubidm pulls a change of `idm_high_privilege` from upstream, and the
 other server becomes Kubidm before it has pulled from the first one. Then the first server lacks the members that Kubidm
-ships, under the same change ID. Neither replication nor a restart repairs that, only a refresh of the server that lacks
-them.
+ships, under the same change ID. A restart does not repair that. The next pull does it for the groups in
+`idm_high_privilege`, because a privileged group stays privileged unless someone took it out. Any other list needs a
+refresh of the server that lacks the members.
+
+#### The first release on a database of a pre-release
+
+The migration of a domain level can change between a pre-release and the release, and a release does not run it again on
+a database that has the level already. So a release repeats it once, on each server, if the database was last started by
+a pre-release (`release_repeats_migration` in `server/lib/src/server/migrations.rs`). It knows that from the domain
+info:
+
+| `domain_development_taint` | Marker of the extension level | Last started by            | Repeats |
+| -------------------------- | ----------------------------- | -------------------------- | ------- |
+| `true`                     | any                           | A pre-release              | Yes     |
+| None                       | Yes                           | 1.13.0-rc.1 to 1.13.0-rc.4 | Yes     |
+| None                       | No                            | Upstream                   | No      |
+| `false`                    | any                           | A release                  | No      |
+
+Up to 1.13.0-rc.4 no version stored the attribute, because the code compared the state of the build with a value that a
+pre-release had already set in memory. Upstream has the same code. **A release has to store `false`**: without it, a
+database of a release looks like one of those pre-releases.
+
+The repeat must not undo what an administrator changed. Of the values that built-in entries ship with, the access rules
+let an administrator change only the members of a group and the password badlist. So the repeat does not write these to
+an entry that exists already (`ADMIN_CHANGES`). It writes everything else, such as the access rules, and creates entries
+that are missing. If the access rules allow more in future (`modify_protected_entry_attrs`), add it there: the test
+`test_shipped_values_that_an_admin_can_change` fails otherwise.
+
+The migration also changes OAuth2 clients, which are not built in: a client with `oauth2_jwt_legacy_crypto_enable` is
+switched to RS256, and the flag is removed. Every start of a pre-release does the same.
+
+Going back from a release to 1.13.0-rc.1 to rc.4 is not supported. These versions leave the stored `false`, so the next
+release does not repeat the migration, and keeps the older definitions that they wrote.
+
+It follows that some changes between a pre-release and the release do not reach a database of that pre-release:
+
+- A new member of a built-in group, or a new entry of the badlist. A member needs a new extension level.
+- An attribute that an access rule no longer lets people read. The migration keeps what `acp_search_attr` has already,
+  so the rule must be on the list of [Built-in Access Rule Repair](builtin_access_rule_repair.md).
 
 #### What it does not cover
 
@@ -562,7 +690,7 @@ Replication keeps the newest value of an attribute as a whole:
 
 - If the members of one group are changed on two servers during an upgrade, the later change wins.
 - If the members of `idm_high_privilege` are changed on a server that still runs upstream and replicates with Kubidm,
-  the group can lose the members that Kubidm ships, on one server or on all, see above.
+  the group can lose the members that Kubidm ships, on one server or on all, until the next pull, see above.
 - An administrator removed a member that Kubidm ships. Each migration adds it again, so at every start of a pre-release.
 - `kubidmd domain remigrate` runs the migrations of two levels. A value that differs between the two changes there and
   back, and counts as changed. In 1.13 these are values of four access control profiles.
@@ -719,6 +847,99 @@ In this case, what would occur is that the attribute of 'member' would be applie
 kubidm schema. In this case, the entry would be moved into a conflict state since logically it is not valid for
 directory operations (even if the attributes and entry level replication requirements for consistency have been met).
 
+#### Changes That Don't Fit Together
+
+Upstream moves such an entry to the recycle bin on each server for itself, without a change id. Kubidm changed that,
+because each attribute is merged for itself, also `class`. If one server gives a group its first temporary member, and
+another one makes it a POSIX group, the merge has the class of the later change and the attributes of both. So two
+normal changes put a group in the recycle bin, and a revive failed because the group was still invalid. If only some
+servers saw the bad state, the group stayed live on the others, until a server with it in the recycle bin deleted it
+everywhere after a week.
+
+`repair_merge` in `entry/merge_repair.rs` runs after each merge. First of all, **a deletion counts more than a change
+that didn't know of it**. If one server deleted the entry, and another one changed its class later, the class of the
+change would win and the entry would be live again. The entry goes back to the recycle bin instead. A revive always
+changes `recycled_directmemberof`, also if it is empty, so a later change knew of the deletion if the change id of that
+attribute is newer than the deletion. This includes built-in groups: while one is in the recycle bin, others lose their
+references to it, so it would come back without its place in `idm_high_privilege`, and lower administrators could change
+it. The [groups that protect others](missing_builtin_entries.md#groups-that-protect-others) are then restored. Other
+built-in entries stay live, such as `admin` and `idm_admin`.
+
+Then, if the entry is not valid:
+
+1. A class that the merge dropped comes back if attributes need it, and if the server that wrote the later class can't
+   have known it. It did know it if it ever changed an attribute of that class, because removing a class also removes
+   its attributes. A server that has the losing side doesn't see all changes of the other one. It also wants an
+   attribute of the class to be as new as the last change of the classes, or newer. So a first temporary member can
+   still be lost if the same server then changes another class of the group before it replicates. It is also possible to
+   remove an empty `time_bounded_grant` with the raw API. If another server adds a member at that time, the class and
+   the member can come back.
+2. Otherwise the class may have been removed on purpose. Temporary members, POSIX attributes and the rights of an access
+   rule then go, because without them there is less access. An account policy stays, because it restricts people.
+3. In any other case the entry goes to the recycle bin. A revive works, as attributes that would prevent it are removed.
+4. Built-in entries, groups with an account policy, and entries in `idm_high_privilege` stay live. They get back an
+   attribute that they require, and other classes than those in point 2, and lose what still doesn't fit. If an older
+   server undid a deletion, this is only for built-in entries that are not groups.
+
+All of this is a normal change, with the change id of the transaction that merged. So other servers get it, also those
+with an older version. The class always gets the new change id too: an older server that has the entry in its own
+recycle bin would otherwise keep it there. If two servers repair the same entry at once, the later value of each
+attribute wins, and a removed attribute stays removed, because a repair never writes a value again that is still there.
+In the worst case that is invalid again and gets one more repair, which removes more.
+
+A repair must have a newer change id than what it repairs. The clock of the other server can be ahead, so
+`consumer_apply_changes_v1` first makes the change id of the transaction newer than all that arrives (`advance_cid`). It
+ignores change ids that are more than 10 minutes ahead of the clock of this server (`REPL_MAX_CID_ADVANCE`), because a
+clock that is far off must not spread. The limit must not count from the last change id: a clock that drifts away slowly
+would then take all servers along. A deletion still counts if clocks are further apart.
+
+Any other repair can then leave servers different. `repair_set` changes the value, but keeps the newer change id of the
+other server. So two servers can have different values with the same change id, and no further pull corrects that. For
+example, a server with the right time ends all temporary members, and one that is far ahead changes a member later. If
+the first one pulls first, it has no temporary member, and the other one keeps the member **with its access**. Only a
+newer change of the same attribute makes them equal, not another change of the entry.
+
+During a rolling upgrade, an older server moves such an entry to its own recycle bin, and sends that along with the
+change id that the class already had. `conflict_kind` tells this from a deletion and from a real conflict by the change
+ids that changed together with the class. A server with the repair then repairs the entry, and the older one takes that.
+If the older server made the earlier change, it has already lost the class of it, so that change is removed.
+
+The older server also takes the entry out of all groups, and that is a normal change of those groups. Others get it,
+whether they repaired the entry or had nothing to repair. A privileged group would then be live with all its rights, but
+outside of `idm_high_privilege`. The same happens without an older server if two servers change the members of
+`idm_high_privilege` at once, as the later list wins.
+
+So there is one rule for all of this: **a privileged group that is live stays privileged, unless someone took it out.**
+
+- **The mark.** If someone takes a group out of `idm_high_privilege`, or of a group in it, and it is then no longer
+  privileged, that server also changes the attribute `refers` of the group that was taken out
+  (`plugins/privilege_mark.rs`). A group that is only moved to another privileged group gets no mark, because the mark
+  doesn't say which group it left. A group never has a value there, so only the change id is stored and replicated.
+  Older versions replicate it, but don't make it.
+- **The check.** At the end of each pull, in the same transaction, `consumer_keep_protected` looks at all groups that
+  were privileged before, and at those that only the list of the other server had. If one is live and no longer
+  privileged, it goes back into `idm_high_privilege`, unless the pull brought a mark that is newer than the list that it
+  was in. The same goes for `admin` and `idm_admin` and their own groups. Other memberships are only logged.
+- **After an older server had marked an entry before its own upgrade**, nobody knows the groups any more. A group that
+  is repaired then becomes privileged, whether it was or not.
+- **A conflict** also takes an entry out of its groups, for example two groups with the same gid number. If it was
+  privileged, `source_uuid` also gets the UUID of `idm_high_privilege`, so that a revive on any server knows it.
+- **`idm_high_privilege`** always gets itself back. The check that runs every minute also adds the groups that Kubidm
+  ships in it, if they have no mark.
+
+When a group is put back, its class gets a new change id too, as in a repair. Otherwise the older server can keep the
+entry in its recycle bin, and take it out of the group again after each pull.
+
+Three limits remain. If someone takes a group out while another server changes the same list, the group can come back
+once, because the newer list still had it. If only older servers were there when a group of an administrator lost its
+protection, nothing shows that afterwards. And if `idm_high_privilege` itself goes to the recycle bin on a server, a
+deleted group forgets that it was in it, so a revive doesn't restore that. The log of the revive says that the entry was
+in no group, or that its groups are not known.
+
+If the schema of a server doesn't have a class or attribute of the entry, the server can't judge it. It then does what
+upstream does, on this server only. Every start logs entries that are in that state, see
+`kubidm_report_local_conflicts`. Nothing corrects them, because they can also have been deleted on purpose.
+
 ### Plugin
 
 Finally, plugins allow enforcement of rules above schema. An example is attribute uniqueness. Consider the following
@@ -806,6 +1027,13 @@ then _reaped_ by each node individually once the replication delay window has pa
 
 This delay window is there to allow every node the chance to have the tombstone replicated to it, so that all nodes will
 delete the tombstone at a similar time.
+
+Kubidm: the difference says nothing about what it leaves out. The supplier leaves out a range if both servers have the
+same changes, and also if it has fewer than the consumer. So the supplier also sends `known`: the newest change of each
+server that it has, within the delay window. The consumer uses it to tell whether the supplier had a change, for example
+for the reports of members without an [approval](../../access_control/approvals.md#more-than-one-server). It must never
+go into the RUV of the consumer, which describes what the consumer has received. The field is optional: older servers
+don't send it and ignore it.
 
 Once the delay window passes, the RUV is _trimmed_. This moves the RUV minimum.
 

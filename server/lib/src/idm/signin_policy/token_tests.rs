@@ -23,7 +23,7 @@ use crate::idm::serviceaccount::{DestroyApiTokenEvent, GenerateApiTokenEvent};
 use crate::prelude::*;
 use crate::value::{AuthType, CredentialType, OAuth2Session, SessionState};
 
-pub(super) const CONFIDENTIAL: EntryClass = EntryClass::OAuth2ResourceServerBasic;
+pub(crate) const CONFIDENTIAL: EntryClass = EntryClass::OAuth2ResourceServerBasic;
 pub(super) const PUBLIC: EntryClass = EntryClass::OAuth2ResourceServerPublic;
 
 /// The start of the tests, Thursday 1970-01-01 01:40 UTC.
@@ -38,14 +38,14 @@ fn ip(value: &str) -> IpAddr {
     value.parse().expect("ip address")
 }
 
-pub(super) struct TestClient {
+pub(crate) struct TestClient {
     pub(super) uuid: Uuid,
     auth: ClientAuthInfo,
     client_id: Option<String>,
 }
 
 impl TestClient {
-    pub(super) async fn new(idms: &IdmServer, class: EntryClass) -> Self {
+    pub(crate) async fn new(idms: &IdmServer, class: EntryClass) -> Self {
         let uuid = setup_client_of_class(idms, START, class).await;
         let secret = idms
             .proxy_read()
@@ -104,7 +104,7 @@ impl TestClient {
         result
     }
 
-    pub(super) async fn exchange(
+    pub(crate) async fn exchange(
         &self,
         idms: &IdmServer,
         code: &str,
@@ -118,7 +118,7 @@ impl TestClient {
         self.token_request(idms, grant_type, ct).await
     }
 
-    pub(super) async fn refresh(
+    pub(crate) async fn refresh(
         &self,
         idms: &IdmServer,
         previous: &AccessTokenResponse,
@@ -133,7 +133,7 @@ impl TestClient {
 }
 
 /// Authorise the client as `ident`, consenting if needed, for an authorisation code.
-pub(super) async fn authorise_code(idms: &IdmServer, ident: &Identity, ct: Duration) -> String {
+pub(crate) async fn authorise_code(idms: &IdmServer, ident: &Identity, ct: Duration) -> String {
     match authorise(idms, ident, None, false, ct)
         .await
         .expect("authorise")
@@ -633,7 +633,7 @@ async fn test_token_policy_expired_session(idms: &IdmServer, _idms_delayed: &mut
 }
 
 /// Create a service account with an API token that expires at `expiry`.
-pub(super) async fn service_account_token(
+pub(crate) async fn service_account_token(
     idms: &IdmServer,
     expiry: Option<Duration>,
 ) -> (Uuid, JwsCompact) {

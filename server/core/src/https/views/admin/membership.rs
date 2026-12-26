@@ -1,7 +1,7 @@
 //! Kubidm: how long memberships last, in words, and adding someone to a group. The pages of a group
 //! and of a person share it. The rules are in the library, see `kubidmd_lib::server::time_bounded`.
 
-use super::shared::{is_unknown_name, Refusal, Visit};
+use super::shared::{is_rule_error, is_unknown_name, Refusal, Visit};
 use crate::https::views::{
     requests::{at, Label},
     reviews::day,
@@ -268,8 +268,8 @@ fn jit_command(group: &DirectoryRecord) -> String {
 /// Why someone who was found can't be added.
 fn not_added(err: OperationError, group: &DirectoryRecord) -> Refusal {
     match err {
-        // A rule that this page does not know, such as one about dynamic groups as members. The
-        // library has the words for it.
+        err if is_rule_error(&err) => Refusal::from_error(&err),
+        // A rule that this page does not know. The library has the words for it.
         OperationError::InvalidAttribute(reason) => Refusal::new(
             StatusCode::BAD_REQUEST,
             "The server refused this membership.",
@@ -297,6 +297,15 @@ pub(super) fn refusal(err: &OperationError, group: &DirectoryRecord) -> Refusal 
         ))
         .command("kubidm system approval request execute <uuid of the request>")
         .command(jit_command(group)),
+        OperationError::AP0005GroupMembersHeld(request) => Refusal::new(
+            StatusCode::CONFLICT,
+            "Nobody can be added to this group for now.",
+        )
+        .next(format!(
+            "Someone asked for approval to add {}, or a group it is in, to a high privilege group. That is for the members it had then, so nobody new can join until the request {request} is carried out or ends. You can still remove members. Whoever filed the request, or an approval admin, can cancel it with the command line tool.",
+            group.row.name
+        ))
+        .command(format!("kubidm system approval request cancel {request}")),
         OperationError::AccessDenied | OperationError::SystemProtectedObject => Refusal::new(
             StatusCode::FORBIDDEN,
             "Your account doesn't have the right to change the members of this group.",

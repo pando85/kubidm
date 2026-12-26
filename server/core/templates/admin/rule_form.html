@@ -1,0 +1,86 @@
+/* The problem is for one field, which gets the focus. Only the last button of the form writes
+   something. The others are not submit buttons, so that the Enter key never presses them. */
+<form hx-post="(( draft.path() ))" hx-swap="outerHTML" hx-sync="this:drop">
+	(% if draft.group.is_none() %)
+	(% let name_error = draft.name_error() %)
+	<div class="k-field">
+		<label class="form-label" for="name">Name</label>
+		<input class="form-control(% if name_error.is_some() %) is-invalid(% endif %)" id="name" name="name" type="text"
+			autocomplete="off" autocapitalize="none" spellcheck="false" required(% if draft.has_focus(Field::Name) %) autofocus(% endif %)
+			aria-describedby="(% if name_error.is_some() %)name-err (% endif %)name-help"(% if name_error.is_some() %) aria-invalid="true"(% endif %)
+			value="(( draft.name ))">
+		(% if let Some(error) = name_error %)<p class="k-err" id="name-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
+		<p class="k-help" id="name-help">Small letters, numbers, dots, dashes and underscores.</p>
+	</div>
+	<div class="k-field">
+		<label class="form-label" for="description">Description (optional)</label>
+		<input class="form-control" id="description" name="description" type="text" autocomplete="off" aria-describedby="description-help" value="(( draft.description ))">
+		<p class="k-help" id="description-help">What members of the group can do.</p>
+	</div>
+	(% endif %)
+	(% if draft.replaces_unseen %)
+	<input type="hidden" name="unseen" value="1">
+	<div class="k-note wait mb-4">
+		(% include "kit/icons/alert.html" %)
+		<div class="k-min0"><p>This group has a rule that your account has no right to read. What you save here replaces it.</p></div>
+	</div>
+	(% endif %)
+	(% if let Some(json) = &draft.json %)
+	(% let json_error = draft.json_error() %)
+	<div class="k-field">
+		<label class="form-label" for="json">Rule as JSON</label>
+		<textarea class="form-control k-mono(% if json_error.is_some() %) is-invalid(% endif %)" id="json" name="json" rows="12"
+			autocomplete="off" autocapitalize="none" spellcheck="false"(% if draft.has_focus(Field::Json) %) autofocus(% endif %)
+			aria-describedby="(% if json_error.is_some() %)json-err (% endif %)json-help"(% if json_error.is_some() %) aria-invalid="true"(% endif %)>
+(( json ))</textarea>
+		(% if let Some(error) = json_error %)<p class="k-err" id="json-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
+		<p class="k-help" id="json-help">Made of <code>eq</code> (is), <code>cnt</code> (contains), <code>pres</code> (is set), <code>and</code>, <code>or</code> and <code>andnot</code>, as with the command line tool. For example <code>{"eq":["memberof","staff"]}</code></p>
+		<button type="button" class="btn btn-link btn-sm px-0" hx-post="(( draft.path() ))" hx-target="closest form" hx-vals='{"action":"switch"}'>Use a list of conditions</button>
+	</div>
+	(% else %)
+	<div class="k-field">
+		<label class="form-label" for="who">Who can be a member</label>
+		<select class="form-select" id="who" name="who">
+			(% for who in Who::ALL %)<option value="(( who.id() ))"(% if who == draft.simple.who %) selected(% endif %)>(( who.label() ))</option>(% endfor %)
+		</select>
+	</div>
+	<fieldset class="k-field">
+		<legend class="form-label">Conditions</legend>
+		(% if draft.simple.conditions.len() > 1 %)
+		<div class="mb-2">
+			<label class="visually-hidden" for="join">How many conditions have to match</label>
+			<select class="form-select" id="join" name="join">
+				<option value="all"(% if !draft.simple.any %) selected(% endif %)>All of these have to match</option>
+				<option value="any"(% if draft.simple.any %) selected(% endif %)>At least one of these has to match</option>
+			</select>
+		</div>
+		(% else %)
+		<input type="hidden" name="join" value="(% if draft.simple.any %)any(% else %)all(% endif %)">
+		(% endif %)
+		(% for row in draft.rows() %)
+		<div class="k-condition" role="group" aria-label="Condition (( loop.index ))">
+			<select class="form-select" name="test" aria-label="What to look at">
+				(% for test in Test::ALL %)<option value="(( test.id() ))"(% if test == row.condition.test %) selected(% endif %)>(( test.label() ))</option>(% endfor %)
+			</select>
+			<input class="form-control(% if row.error.is_some() %) is-invalid(% endif %)" name="value" type="text" aria-label="Group or text"
+				autocomplete="off" autocapitalize="none" spellcheck="false"(% if row.focus %) autofocus(% endif %)
+				(% if row.error.is_some() %)aria-describedby="condition-err" aria-invalid="true" (% endif %)value="(( row.condition.value ))">
+			<button type="button" class="btn btn-outline-danger btn-sm" hx-post="(( draft.path() ))" hx-target="closest form" hx-vals='{"remove":"(( row.at ))"}'>Remove<span class="visually-hidden"> condition (( loop.index ))</span></button>
+			(% if let Some(error) = row.error %)<p class="k-err" id="condition-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
+		</div>
+		(% endfor %)
+		(% if draft.simple.conditions.is_empty() %)<p class="k-small mb-0">Without a condition, all of them are members.</p>(% endif %)
+		<div class="k-actions mt-2">
+			(% if draft.may_add() %)<button type="button" class="btn btn-secondary btn-sm" hx-post="(( draft.path() ))" hx-target="closest form" hx-vals='{"action":"add"}'>Add a condition</button>(% endif %)
+			<button type="button" class="btn btn-link btn-sm" hx-post="(( draft.path() ))" hx-target="closest form" hx-vals='{"action":"switch"}'>Write it as JSON</button>
+		</div>
+		<p class="k-help">Being in a group also counts through another group. The rule can only ask for what your account can read.</p>
+	</fieldset>
+	(% endif %)
+	<div class="k-note mt-4">
+		(% include "kit/icons/info.html" %)
+		<div class="k-min0"><p>(% if draft.group.is_some() %)The new rule counts at once. Whoever no longer matches it loses what the group gives.(% else %)Whoever can change what the rule asks for, such as the members of a group in it, also decides who is in this group.(% endif %)</p></div>
+	</div>
+	<div id="form-refusal" class="k-refusal" role="alert"></div>
+	<div class="k-actions mt-4"><button type="submit" class="btn btn-primary">(% if draft.group.is_some() %)Save rule(% else %)Add group(% endif %)</button><a class="btn btn-secondary" href="(( draft.cancel() ))">Cancel</a></div>
+</form>

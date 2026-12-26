@@ -98,6 +98,14 @@ impl Visit {
         .await
     }
 
+    pub(super) async fn may_create_rule(&self) -> Result<bool, Response> {
+        self.state
+            .qe_r_ref
+            .handle_directory_may_create_rule(self.auth.clone(), self.kopid.eventid)
+            .await
+            .map_err(|err| self.error(err))
+    }
+
     pub(super) async fn may_create(&self, kind: DirectoryKind) -> Result<bool, Response> {
         self.state
             .qe_r_ref
@@ -263,6 +271,10 @@ impl Refusal {
                 Refusal::new(StatusCode::UNAUTHORIZED, "Your session has ended.")
                     .next("Open this page again to sign in.")
             }
+            OperationError::InvalidAttribute(message) if rule_words(message).is_some() => {
+                let (what, next) = rule_words(message).unwrap_or_default();
+                Refusal::new(StatusCode::BAD_REQUEST, what).next(next)
+            }
             OperationError::DG0009DelegationEntryManaged
             | OperationError::DG0010DelegationDynamicGroup => Refusal::new(
                 StatusCode::BAD_REQUEST,
@@ -287,8 +299,91 @@ impl Refusal {
     }
 }
 
+/// What was refused about a dynamic group, and what to do instead. `None` if it is something else.
+/// The library has one error for all of these, with a message for the log and the command line. If
+/// a message changes there, a test in `web_directory_rules.rs` of the testkit fails.
+fn rule_words(message: &str) -> Option<(String, String)> {
+    let after = |mark: &str| message.split_once(mark).map(|(_, rest)| rest);
+    let words = |what: &str, next: &str| Some((what.to_string(), next.to_string()));
+    if message.contains("a dynamic group rule can only refer to attributes you can read") {
+        let what = after(": you can't read ").unwrap_or("something in it");
+        let what = what.strip_prefix("the attribute(s) ").unwrap_or(what);
+        Some((
+            "This rule asks for something that your account can't read.".to_string(),
+            format!("You can't read {what}. The members of the group would tell you, so a rule can only ask for what you can read of everyone it could match."),
+        ))
+    } else if let Some(attribute) = after("rule can't refer to the attribute ") {
+        Some((
+            format!("A rule can't ask for {attribute}."),
+            "It can ask for names, email addresses, groups and other public details, but not for passwords, sessions or secrets.".to_string(),
+        ))
+    } else if message.contains("a dynamic group rule can't test whether") {
+        words(
+            "A rule can't ask whether someone is in any group at all.",
+            "That includes its own group. Name the groups that count.",
+        )
+    } else if message.contains("a dynamic group rule can have at most") {
+        words(
+            "This rule is too long.",
+            "It can have at most 128 parts. Put the people in a group, and ask for that group instead.",
+        )
+    } else if message.contains("can't be a member of the built-in group") {
+        words(
+            "A group with a rule can't be in a built-in group.",
+            "The rule would then give the rights of the built-in group. This also counts through other groups. Add people to the built-in group, or a group whose members someone chooses.",
+        )
+    } else if let Some(way) = after("would depend on its own membership: ") {
+        let way = way.split_once(". ").map_or(way, |(way, _)| way);
+        Some((
+            "A rule would then ask for the members that it decides itself.".to_string(),
+            format!("With this change, {way}. Change one of these first."),
+        ))
+    } else if message.contains("would depend on its own membership. Ask an administrator") {
+        words(
+            "A rule would then ask for the members that it decides itself.",
+            "This is about groups or rules that you can't see. Ask an administrator.",
+        )
+    } else if message.contains("can't depend on its own membership") {
+        words(
+            "A rule would then ask for the members that it decides itself.",
+            "A rule can't ask who is in its own group, in a group that contains it, or in a group whose rule asks for this one.",
+        )
+    } else if message.contains("which is not an existing group") {
+        words(
+            "The rule names a group that is not there.",
+            "Add that group first. To name something that is not a group, use its UUID.",
+        )
+    } else if let Some(rules) =
+        after("a dynamic group rule refers to it: first change the rule of ")
+    {
+        let rules = rules
+            .strip_prefix("the dynamic group(s) ")
+            .unwrap_or("a group that you can't see. Ask an administrator");
+        Some((
+            "The rule of another group asks for this group, so it can't be renamed or deleted."
+                .to_string(),
+            format!("First change the rule of {rules}."),
+        ))
+    } else if message.contains("a domain can hold at most") {
+        words(
+            "There are already 100 groups with a rule, and there can't be more.",
+            "Delete one that nobody needs.",
+        )
+    } else {
+        None
+    }
+}
+
+/// Something about dynamic groups that [`Refusal::from_error`] has words for.
+pub(super) fn is_rule_error(err: &OperationError) -> bool {
+    matches!(err, OperationError::InvalidAttribute(message) if rule_words(message).is_some())
+}
+
 /// A name in a change that nobody has. The server resolves names, then checks what they refer to.
 pub(super) fn is_unknown_name(err: &OperationError) -> bool {
+    if is_rule_error(err) {
+        return false;
+    }
     matches!(
         err,
         OperationError::NoMatchingEntries

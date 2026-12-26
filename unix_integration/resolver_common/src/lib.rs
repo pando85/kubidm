@@ -23,6 +23,7 @@ extern crate rusqlite;
 pub mod db;
 #[cfg(target_family = "unix")]
 pub mod idprovider;
+pub mod offline_limit;
 #[cfg(target_family = "unix")]
 pub mod resolver;
 

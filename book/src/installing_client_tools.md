@@ -22,7 +22,7 @@ Every [Kubidm release](https://github.com/pando85/kubidm/releases) has the `kubi
 x86_64 and aarch64. It needs glibc 2.38 or later, such as in Debian 13 or Ubuntu 24.04. This example is for x86_64:
 
 ```bash
-VERSION=1.13.0-rc.4
+VERSION=1.13.0-rc.5
 NAME="kubidm-${VERSION}-x86_64-unknown-linux-gnu"
 curl -fLO "https://github.com/pando85/kubidm/releases/download/v${VERSION}/${NAME}.tar.gz"
 curl -fLO "https://github.com/pando85/kubidm/releases/download/v${VERSION}/SHA256SUMS"
@@ -45,13 +45,13 @@ This is a "last resort" and we don't really recommend this for day to day usage.
 ```bash
 echo '{}' > ~/.cache/kubidm_tokens
 chmod 666 ~/.cache/kubidm_tokens
-docker pull ghcr.io/pando85/kubidm-tools:1.13.0-rc.4
+docker pull ghcr.io/pando85/kubidm-tools:1.13.0-rc.5
 docker run --rm -i -t \
     --network host \
     --mount "type=bind,src=/etc/kubidm/config,target=/data/config:ro" \
     --mount "type=bind,src=$HOME/.config/kubidm,target=/root/.config/kubidm" \
     --mount "type=bind,src=$HOME/.cache/kubidm_tokens,target=/root/.cache/kubidm_tokens" \
-    ghcr.io/pando85/kubidm-tools:1.13.0-rc.4 \
+    ghcr.io/pando85/kubidm-tools:1.13.0-rc.5 \
     /sbin/kubidm --help
 ```
 
@@ -73,5 +73,5 @@ documentation for [rustup](https://rustup.rs/). You will likely need additional 
 with a newer tag.
 
 ```bash
-cargo install --locked --git https://github.com/pando85/kubidm --tag v1.13.0-rc.4 kubidm_tools
+cargo install --locked --git https://github.com/pando85/kubidm --tag v1.13.0-rc.5 kubidm_tools
 ```

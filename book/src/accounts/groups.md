@@ -32,14 +32,15 @@ names of the groups of a person, but can't open them. Add them to `idm_group_adm
 **Admin** appears in the web interface for everyone who can manage something there besides their own account. It has
 only the pages that are of use to them:
 
-| Page   | Appears for people who may                                      | For example members of                                              |
-| ------ | --------------------------------------------------------------- | ------------------------------------------------------------------- |
-| People | add people, or see and change others                            | `idm_people_admins`, `idm_people_on_boarding`, `idm_service_desk`   |
-| Groups | add groups, or see and change some, also as their entry manager | `idm_group_admins`, `idm_access_control_admins`, and entry managers |
-| OAuth2 | add OAuth2 clients, or see and change some                      | `idm_oauth2_admins`                                                 |
+| Page        | Appears for people who may                                      | For example members of                                              |
+| ----------- | --------------------------------------------------------------- | ------------------------------------------------------------------- |
+| People      | add people, or see and change others                            | `idm_people_admins`, `idm_people_on_boarding`, `idm_service_desk`   |
+| Groups      | add groups, or see and change some, also as their entry manager | `idm_group_admins`, `idm_access_control_admins`, and entry managers |
+| OAuth2      | add OAuth2 clients, or see and change some                      | `idm_oauth2_admins`                                                 |
+| This server | see the state of the server                                     | `domain_admins`                                                     |
 
-Your own access control profiles count too. The right to only read others is not enough. The pages appear and go away
-with the rights, without signing in again.
+Your own access control profiles count too. The right to only read others is not enough, except for the state of the
+server, where nothing can be changed. The pages appear and go away with the rights, without signing in again.
 
 This decides only what the navigation offers. Anyone who is signed in can open the address of a page. It shows what
 their rights let them read, and the server checks every change.
@@ -86,13 +87,28 @@ The rule is a JSON filter. A filter is one of `{"eq":["attr","value"]}`, `{"cnt"
 `{"pres":"attr"}` (present), `{"and":[...]}`, `{"or":[...]}` or `{"andnot":{...}}`.
 
 ```bash
-kubidm group create-dynamic engineering '{"eq":["memberof","engineering_staff"]}' --name idm_admin
+kubidm group create-dynamic engineering '{"and":[{"eq":["class","person"]},{"cnt":["mail","@engineering.example.com"]}]}' --name idm_admin
 kubidm group set-rule engineering '{"and":[{"eq":["class","person"]},{"pres":"mail"}]}' --name idm_admin
 kubidm group get engineering --name idm_admin
 kubidm group delete engineering --name idm_admin
 ```
 
-The members are listed in the `dynmember` attribute of the group.
+The members are listed in the `dynmember` attribute of the group. Whoever can change an attribute that a rule uses, such
+as `mail`, also decides who is in the group.
+
+In the web interface, **Admin > Groups > Add group > Add a group with a rule** makes a dynamic group from a list of
+conditions: who is in a group or not, and what an email address or a name contains. The conditions refer to groups by
+UUID, so these can be renamed later. Write any other rule as JSON there. The page of a dynamic group shows its rule in
+words to everyone who may read it, and **Change** next to it changes the rule. If the server refuses a rule, the page
+says why.
+
+By default `idm_admin` can't write a rule that tests `memberof`, so the server refuses the conditions about who is in a
+group or not. The safety rules below say why.
+
+An older version may have accepted a dynamic group in a built-in group, or a rule that depends on itself. The server
+keeps such a group empty, and also a group whose rule excludes a group that lacks members because of this. The page of
+the group says so, and what to change, to everyone who may read the rule. See
+[Dynamic Groups Without Members](#dynamic-groups-without-members).
 
 A rule on `memberof` or `directmemberof` follows the membership it names, whatever changes it: someone is added or
 removed, a nested group moves, a [temporary membership](time_bounded_membership.md) or
@@ -119,6 +135,10 @@ named group later were missing, and people who left it stayed. Every server corr
 `Corrected the members of a dynamic group that did not follow its rule` for each group it changed, with the names and
 UUIDs of who joined and who left (at most 50 for each).
 
+These versions could also find the wrong members for a rule with a "not", for example a "not" in another "not" or in an
+"or". They used a search when a rule was written, and that search was wrong. Every start corrects this too, with the
+same line in the log.
+
 Safety rules:
 
 - A rule may only use these attributes: `class`, `name`, `spn`, `uuid`, `displayname`, `description`, `mail`,
@@ -131,17 +151,19 @@ Safety rules:
   would show who has which value. For example a rule on `mail` needs `idm_people_pii_read`, and a rule on `name` needs
   read access to the persons it matches. Rules are checked only when they are written: a stored rule keeps working when
   its author later loses read access, and internal writes (migrations, replication) are not checked.
+- For this reason `idm_admin` can't write a rule on `memberof` or `directmemberof` with the default access controls:
+  `idm_admin` can't read these attributes of some built-in accounts, such as `admin`. The server answers that you can't
+  read `memberof`. A [migration file](../entry_management.md) can write such a rule.
 - Members come only from the rule: `member` can't be set on a dynamic group.
 - A dynamic group can't be a member of a built-in group, directly or through nested groups. A rule can never grant a
   built-in privilege such as `idm_admins`. Nest it into groups you created, and use those groups in your own access
   controls.
 - A rule can't depend on the membership that it produces. It can't refer, with `memberof` or `directmemberof`, to its
   own group, to a group that contains it, or to another dynamic group whose rule depends on it. A change that would
-  create such a loop is refused, also when you add a member to a group or rename one. A dynamic group is never a member
-  of itself through its own rule. For the same reason a rule can't test only whether `memberof` or `directmemberof` is
-  present: name the group. With replication, two servers can each accept one half of such a loop at the same time. Then
-  the servers can show different members until you correct one of the rules, because each server computes its own. After
-  a few steps entries can only leave such a group, and the log has an error that names it.
+  create such a loop is refused, also when you add a member to a group or rename one, or when a group comes to match a
+  rule because you edit it, for example its description. The error says how the groups and rules form the loop, as far
+  as you can read them. A dynamic group is never a member of itself through its own rule. For the same reason a rule
+  can't test only whether `memberof` or `directmemberof` is present: name the group.
 - A domain can hold at most 100 dynamic groups, and a rule can have at most 128 terms (each comparison, `and`, `or` and
   `andnot` counts as one). Every write re-evaluates the rules, so prefer indexed attributes such as `class`, `name` and
   `memberof`.
@@ -149,9 +171,90 @@ Safety rules:
 - Built-in dynamic groups such as `idm_all_persons` can't be changed or deleted.
 - A group can't change between ordinary and dynamic. Create a new group instead.
 
-Rules and memberships that an older version accepted keep working and block no other change. The server logs a warning
-about each one that these rules would refuse now, whenever someone changes a group. The rule of such a group can only be
-changed to one that is allowed.
+Rules and memberships that an older version accepted block no other change. The server logs a warning about each one
+that these rules would refuse now, whenever someone changes a group. The rule of such a group can only be changed to one
+that is allowed.
+
+### Dynamic Groups Without Members
+
+A dynamic group can still end up in a built-in group, or with a rule that depends on itself: an older version accepted
+it, a [migration file](../entry_management.md) or the server itself wrote it, or two servers each accepted one half of
+it before they had heard of each other. **Such a dynamic group has no members until you correct it.** Otherwise whoever
+comes to match the rule would get the privileges of the built-in group, and the members of a rule that depends on itself
+could differ between servers.
+
+The people who were in it lose everything that the group gave them: the built-in privileges, the other groups that it is
+in, such as a VPN group, and the [account policy](account_policy.md) of these groups, which can be stricter than the one
+that applies then.
+
+A dynamic group whose rule is about people who are **not** in such a group has no members either. Otherwise it would let
+in those that the group was meant to shut out. The same goes for a group that the emptied one is in, or that follows it.
+
+Every server decides this in the same way, and logs an error that begins with
+`A dynamic group has no members until this is corrected` when it happens and at every start. It has the name of the
+group, the reason and the command to correct it. When it happens, the log also names everyone who lost their membership.
+
+- **In a built-in group:** take the group that leads there out of the built-in group. This is the dynamic group itself
+  or one that it is in, for example `team`:
+
+  ```bash
+  kubidm group remove-members idm_people_admins team -D idm_admin
+  ```
+
+  Taking the dynamic group out of `team` instead is refused, because `team` is high privilege itself now. A few built-in
+  groups, such as `idm_access_control_admins` and `domain_admins`, can only be changed by `admin`. Someone who should
+  have the privilege needs a membership of their own: add them to a group with a list of members.
+- **The rule depends on itself:** whoever is in the group would stay in it, also after they no longer match for any
+  other reason. The log says how the rule leads back to its own group. For example, the rule of `dynamic` names `last`,
+  `dynamic` is a member of `team`, and `team` matches the rule of `last`, because of its description. Correct one of
+  these. Take a group out of another one, change what makes it match, or correct a rule:
+
+  ```bash
+  kubidm group remove-members team dynamic -D idm_admin
+  kubidm group set-rule <dynamic group> <rule> -D idm_admin
+  ```
+
+- **The rule excludes a group that lacks members:** correct the other dynamic group, which the log names too.
+
+The group has the members of its rule again at once, and the log says so. Dynamic groups in groups that you have created
+are not affected, and neither are built-in dynamic groups.
+
+This also happens if nobody else could sign in with a high privilege. Then get access to `idm_admin` on the server, and
+correct it with that account:
+
+```bash
+kubidmd recover-account idm_admin
+```
+
+If `idm_admin` can sign in but may not change the group, it was taken out of `idm_admins`. `admin` can't put it back.
+Run this on the server, sign in again as `idm_admin`, and then correct the group:
+
+```bash
+kubidmd domain remigrate
+```
+
+This also updates the other built-in groups and access controls: default members that you took out can come back, and
+changes to built-in access controls can be lost.
+
+To find these groups before an upgrade, list the dynamic groups that administrators created, with the groups that they
+are in and their rules. This needs [jq](https://jqlang.org/):
+
+```bash
+kubidm group list -D idm_admin -o json | jq -r '
+    def builtin: .uuid[0] | startswith("00000000-0000-0000-0000-");
+    [.[] | select(builtin) | .spn[0]] as $builtin
+    | .[] | select((.class | index("dyngroup")) and (builtin | not))
+    | "\(.spn[0])",
+      "  built-in groups: \([(.memberof // [])[] | select(IN($builtin[]))] | join(", "))",
+      "  other groups: \([(.memberof // [])[] | select(IN($builtin[]) | not)] | join(", "))",
+      "  rule: \((.dyngroup_filter // ["not visible"])[0])"'
+```
+
+A group with a name after `built-in groups` is affected. You may not see the rule of such a group, because it is high
+privilege. Check the rules of the others: a rule may not name, with `memberof` or `directmemberof`, its own group, one
+of the `other groups` that its group is in, or a dynamic group whose rule leads back to it. These groups also include
+those that it is only in because of the rule of another dynamic group. A rule can have the UUID of a group instead of
+its name.
 
 If the server finds a stored rule that it can't evaluate, for example because an upgrade removed an attribute that the
 rule refers to, it logs `The rule of a dynamic group can't be evaluated`. The group then keeps the members it has, and
