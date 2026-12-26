@@ -335,6 +335,12 @@ fn delegation_check_admin(ident: &Identity, write: bool) -> Result<(), Operation
     }
 }
 
+/// Whether this account may see, grant and revoke delegations, the latter two after confirming
+/// that it is them. This decides what the web interface offers. Every operation checks it again.
+pub fn may_administer_delegations(ident: &Identity) -> bool {
+    !ident.is_internal() && ident.is_memberof(UUID_IDM_ACCESS_CONTROL_ADMINS)
+}
+
 /// Is `entry` high privilege: `idm_high_privilege` itself, or a (nested) member of it?
 /// `memberof` is transitive, so a nested member has it in its `memberof` too.
 fn delegation_is_high_privilege(entry: &EntrySealedCommitted) -> bool {
@@ -875,9 +881,44 @@ fn delegation_list<'a, T: QueryServerTransactionPrivate<'a>>(
     qs: &mut T,
     ident: &Identity,
 ) -> Result<Vec<DelegationGrant>, OperationError> {
+    delegation_search(qs, ident, Vec::new())
+}
+
+/// The delegations to, or over, the members of the group `uuid`, by name: those that name it, or a
+/// group that it is in, directly or not.
+pub(crate) fn delegation_list_of_group<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    uuid: Uuid,
+) -> Result<Vec<DelegationGrant>, OperationError> {
     delegation_check_admin(ident, false)?;
 
-    let entries = qs.internal_search(delegation_filter(Vec::new()))?;
+    let group = qs.internal_search_uuid(uuid)?;
+    let parents = group.get_ava_refer(Attribute::MemberOf);
+    let names_group = parents
+        .into_iter()
+        .flatten()
+        .copied()
+        .chain([uuid])
+        .flat_map(|group| {
+            let group = PartialValue::Refer(group);
+            [
+                f_eq(Attribute::AcpReceiverGroup, group.clone()),
+                f_eq(Attribute::DelegatedScopeGroup, group),
+            ]
+        })
+        .collect();
+    delegation_search(qs, ident, vec![f_or(names_group)])
+}
+
+fn delegation_search<'a, T: QueryServerTransactionPrivate<'a>>(
+    qs: &mut T,
+    ident: &Identity,
+    extra: Vec<FC>,
+) -> Result<Vec<DelegationGrant>, OperationError> {
+    delegation_check_admin(ident, false)?;
+
+    let entries = qs.internal_search(delegation_filter(extra))?;
     let mut grants = entries
         .iter()
         .map(|entry| delegation_from_entry(qs, entry))

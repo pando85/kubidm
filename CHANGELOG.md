@@ -11,6 +11,18 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+### Added
+
+- Web interface: **Admin > Delegations** shows the members of `idm_access_control_admins` which groups have rights over
+  the members of others, and what these rights are in plain words. Delegations can be added and ended there. The page of
+  a group lists those about it. See
+  [Delegated Administration](https://pando85.github.io/kubidm/master/access_control/delegation.html#in-the-web-interface)
+
+### Fixed
+
+- Web interface: a group that a delegation or an access profile needs can't be deleted. The page now says so, and no
+  longer that something went wrong
+
 ## [v1.13.0-rc.5] - 2026-12-26
 
 Fifth Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin

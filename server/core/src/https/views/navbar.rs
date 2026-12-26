@@ -31,6 +31,9 @@ pub(crate) enum Page {
     OAuth2,
     /// One OAuth2 client, by its display name.
     Client(String),
+    Delegations,
+    /// One delegation, by the group that has the rights.
+    Delegation(String),
     /// The state of the server that answers.
     Server,
 }
@@ -65,6 +68,8 @@ impl Page {
             | Page::Group(_)
             | Page::OAuth2
             | Page::Client(_)
+            | Page::Delegations
+            | Page::Delegation(_)
             | Page::Server => Section::Admin,
         }
     }
@@ -85,8 +90,12 @@ impl Page {
             Page::People => "People",
             Page::Groups => "Groups",
             Page::OAuth2 => "OAuth2",
+            Page::Delegations => "Delegations",
             Page::Server => "This server",
-            Page::Person(name) | Page::Group(name) | Page::Client(name) => name,
+            Page::Person(name)
+            | Page::Group(name)
+            | Page::Client(name)
+            | Page::Delegation(name) => name,
         }
     }
 
@@ -97,6 +106,7 @@ impl Page {
             (Page::Person(_), Page::People)
             | (Page::Group(_), Page::Groups)
             | (Page::Client(_), Page::OAuth2)
+            | (Page::Delegation(_), Page::Delegations)
             | (Page::Request, Page::Decisions)
             | (Page::Review, Page::Reviews) => Some("true"),
             _ => (self == list).then_some("page"),
@@ -107,7 +117,7 @@ impl Page {
     fn band(&self, band: Band) -> Band {
         match self {
             Page::Person(name) => band.person(name),
-            Page::Group(name) => band.group(name),
+            Page::Group(name) | Page::Delegation(name) => band.group(name),
             Page::Client(name) => band.app(name, None),
             Page::Credentials => band.text("Your ").strong("credentials"),
             Page::Profile => band.text("Your ").strong("profile"),
@@ -122,16 +132,18 @@ impl Page {
             | Page::People
             | Page::Groups
             | Page::OAuth2
+            | Page::Delegations
             | Page::Server => band.strong(self.title().to_string()),
         }
     }
 }
 
 /// The lists of the administration, and the page of the server, in the order of the section menu.
-const ADMIN_PAGES: [(Page, &str); 4] = [
+const ADMIN_PAGES: [(Page, &str); 5] = [
     (Page::People, "/ui/admin/persons"),
     (Page::Groups, "/ui/admin/groups"),
     (Page::OAuth2, "/ui/admin/oauth2"),
+    (Page::Delegations, "/ui/admin/delegations"),
     (Page::Server, "/ui/admin/server"),
 ];
 
@@ -237,6 +249,7 @@ impl NavbarCtx {
             Page::People => self.admin.people,
             Page::Groups => self.admin.groups,
             Page::OAuth2 => self.admin.oauth2,
+            Page::Delegations => self.admin.delegations,
             Page::Server => self.admin.server,
             _ => false,
         }
@@ -283,12 +296,14 @@ mod tests {
         people: false,
         groups: false,
         oauth2: false,
+        delegations: false,
         server: false,
     };
     const ALL: AdminPages = AdminPages {
         people: true,
         groups: true,
         oauth2: true,
+        delegations: true,
         server: true,
     };
 
@@ -421,6 +436,16 @@ mod tests {
                 Some(("true", "/ui/admin/oauth2")),
             ),
             (
+                Page::Delegations,
+                ("true", "/ui/admin/persons"),
+                Some(("page", "/ui/admin/delegations")),
+            ),
+            (
+                Page::Delegation("helpdesk".to_string()),
+                ("true", "/ui/admin/persons"),
+                Some(("true", "/ui/admin/delegations")),
+            ),
+            (
                 Page::Server,
                 ("true", "/ui/admin/persons"),
                 Some(("page", "/ui/admin/server")),
@@ -449,6 +474,10 @@ mod tests {
             oauth2: true,
             ..NONE
         };
+        let delegations = AdminPages {
+            delegations: true,
+            ..NONE
+        };
         let server = AdminPages {
             server: true,
             ..NONE
@@ -458,6 +487,7 @@ mod tests {
             (ALL, "/ui/admin/persons"),
             (groups, "/ui/admin/groups"),
             (oauth2, "/ui/admin/oauth2"),
+            (delegations, "/ui/admin/delegations"),
             (server, "/ui/admin/server"),
         ] {
             let html = page(Page::Apps, admin, 0);
@@ -465,10 +495,16 @@ mod tests {
         }
 
         let lists = |html: &str| -> Vec<&str> {
-            [">People<", ">Groups<", ">OAuth2<", ">This server<"]
-                .into_iter()
-                .filter(|list| html.contains(list))
-                .collect()
+            [
+                ">People<",
+                ">Groups<",
+                ">OAuth2<",
+                ">Delegations<",
+                ">This server<",
+            ]
+            .into_iter()
+            .filter(|list| html.contains(list))
+            .collect()
         };
         let html = page(Page::Groups, groups, 0);
         assert_eq!(lists(&html), [">Groups<"]);
@@ -481,6 +517,7 @@ mod tests {
             (Page::People, ">People<"),
             (Page::Person("ines".to_string()), ">People<"),
             (Page::OAuth2, ">OAuth2<"),
+            (Page::Delegations, ">Delegations<"),
         ] {
             let html = page(at.clone(), NONE, 0);
             assert_eq!(lists(&html), [list], "{at:?}");

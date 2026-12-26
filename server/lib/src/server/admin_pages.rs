@@ -26,6 +26,7 @@ use crate::prelude::*;
 use crate::schema::SchemaTransaction;
 use crate::server::access::profiles::{AccessControlProfile, AccessControlReceiver};
 use crate::server::access::{Access, AccessControlsTransaction, AccessEffectivePermission};
+use crate::server::delegation::may_administer_delegations;
 use crate::server::directory::allows;
 use std::collections::BTreeSet;
 
@@ -39,6 +40,8 @@ pub struct AdminPages {
     pub people: bool,
     pub groups: bool,
     pub oauth2: bool,
+    /// Rights that groups have over the members of others, see [`crate::server::delegation`].
+    pub delegations: bool,
     /// The state of the server, see [`crate::server::operate`].
     pub server: bool,
 }
@@ -168,6 +171,7 @@ impl QueryServerReadTransaction<'_> {
             people: offers(AdminKind::People)?,
             groups: offers(AdminKind::Groups)?,
             oauth2: offers(AdminKind::OAuth2)?,
+            delegations: may_administer_delegations(ident),
             server: self.may_operate_server(ident)?,
         })
     }
@@ -275,6 +279,7 @@ mod tests {
         people: false,
         groups: false,
         oauth2: false,
+        delegations: false,
         server: false,
     };
     const PEOPLE: AdminPages = AdminPages {
@@ -294,6 +299,7 @@ mod tests {
         people: true,
         groups: true,
         oauth2: true,
+        delegations: false,
         server: false,
     };
     const SERVER: AdminPages = AdminPages {
@@ -412,6 +418,7 @@ mod tests {
         assert_eq!(
             pages(server, UUID_ADMIN).await,
             AdminPages {
+                delegations: true,
                 server: true,
                 ..GROUPS
             }
@@ -424,7 +431,13 @@ mod tests {
             (UUID_IDM_SERVICE_DESK, PEOPLE),
             (UUID_IDM_GROUP_ADMINS, GROUPS),
             (UUID_IDM_ACCOUNT_POLICY_ADMINS, GROUPS),
-            (UUID_IDM_ACCESS_CONTROL_ADMINS, GROUPS),
+            (
+                UUID_IDM_ACCESS_CONTROL_ADMINS,
+                AdminPages {
+                    delegations: true,
+                    ..GROUPS
+                },
+            ),
             (UUID_IDM_OAUTH2_ADMINS, OAUTH2),
             // They only read others.
             (UUID_IDM_PEOPLE_PII_READ, NOBODY),

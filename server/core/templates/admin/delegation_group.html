@@ -1,0 +1,2 @@
+/* A `group` of a delegation, with a link if the reader can open it. */
+(%- if let Some(link) = self::link_of(group) -%)<a href="(( link ))">(( group.name ))</a>(%- else -%)(( group.name ))(%- endif -%)

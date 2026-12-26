@@ -56,6 +56,7 @@ fn html(page: GroupPage) -> String {
         page,
         neighbours: None,
         editing: false,
+        delegations: None,
         done: None,
     }
     .render()

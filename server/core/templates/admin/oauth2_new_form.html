@@ -1,6 +1,6 @@
 /* The problem is for one field, which gets the focus. */
 <form hx-post="/ui/api/admin/oauth2/create" hx-swap="outerHTML" hx-sync="this:drop">
-	(% for field in draft.first_fields() %)(% include "admin/oauth2_new_field.html" %)(% endfor %)
+	(% for field in draft.first_fields() %)(% include "admin/text_field.html" %)(% endfor %)
 	<fieldset class="k-field">
 		<legend class="form-label">Type</legend>
 		<div class="form-check">
@@ -15,7 +15,7 @@
 		</div>
 		<p class="k-help">The type can't be changed later.</p>
 	</fieldset>
-	(% for field in draft.landing_field() %)(% include "admin/oauth2_new_field.html" %)(% endfor %)
+	(% for field in draft.landing_field() %)(% include "admin/text_field.html" %)(% endfor %)
 	(% let redirects_error = draft.redirects_error() %)
 	<div class="k-field">
 		<label class="form-label" for="redirects">Redirect addresses (optional)</label>
@@ -26,7 +26,7 @@
 		(% if let Some(error) = redirects_error %)<p class="k-err" id="redirects-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
 		<p class="k-help" id="redirects-help">Where the app takes people back to after they sign in, one on each line. They have to be exactly as in the app. Its documentation may call them callback URLs.</p>
 	</div>
-	(% for field in draft.group_fields() %)(% include "admin/oauth2_new_field.html" %)(% endfor %)
+	(% for field in draft.group_fields() %)(% include "admin/text_field.html" %)(% endfor %)
 	<div id="form-refusal" class="k-refusal" role="alert"></div>
 	<div class="k-actions mt-4"><button type="submit" class="btn btn-primary">Add OAuth2 client</button><a class="btn btn-secondary" href="/ui/admin/oauth2">Cancel</a></div>
 </form>

@@ -8,6 +8,8 @@ use axum_htmx::HxRequestGuardLayer;
 
 // Kubidm: the pages are our own, in place of upstream's `persons`, `groups` and `oauth2`. The
 // addresses of the lists are the same.
+pub(crate) mod delegation;
+pub(crate) mod delegation_new;
 #[cfg(test)]
 mod example;
 pub(crate) mod group;
@@ -36,6 +38,9 @@ pub fn admin_router() -> Router<ServerState> {
         .route("/oauth2", get(oauth2::list))
         .route("/oauth2/new", get(oauth2_new::new))
         .route("/oauth2/{client_uuid}/view", get(oauth2::view))
+        .route("/delegations", get(delegation::list))
+        .route("/delegation/new", get(delegation_new::new))
+        .route("/delegation/{delegation_uuid}/view", get(delegation::view))
         .route("/server", get(server::view));
     let guarded_router = Router::new().layer(HxRequestGuardLayer::new("/ui"));
 
@@ -63,6 +68,8 @@ pub fn admin_api_router() -> Router<ServerState> {
             "/group/{group_uuid}/remove_member",
             post(group::remove_member),
         )
+        .route("/delegation/create", post(delegation_new::create))
+        .route("/delegation/{delegation_uuid}/end", post(delegation::end))
         .route("/oauth2/create", post(oauth2_new::create))
         .route("/oauth2/{client_uuid}/secret", post(oauth2::secret))
         .route("/oauth2/{client_uuid}/remove", post(oauth2::delete))

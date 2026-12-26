@@ -45,6 +45,7 @@ impl QueryServerWriteV1 {
 pub mod access_review;
 pub mod consent;
 pub(crate) mod decisions;
+pub(crate) mod delegations;
 pub(crate) mod directory;
 pub mod internal;
 pub mod read_action;

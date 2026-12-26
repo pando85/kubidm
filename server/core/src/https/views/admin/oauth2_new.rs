@@ -2,7 +2,7 @@
 //! Kubidm: adding an OAuth2 client. One request makes the client with its addresses and the group
 //! that can use it, so there is never half a client.
 
-use super::shared::{go_to, path_of, Refusal, Visit};
+use super::shared::{go_to, path_of, Refusal, TextField, Visit};
 use crate::https::views::{
     navbar::{NavbarCtx, Page},
     Urls,
@@ -133,19 +133,6 @@ impl Problem {
             _ => None,
         }
     }
-}
-
-/// A field of the form that takes one line of text.
-struct TextField<'a> {
-    id: &'static str,
-    label: &'static str,
-    help: &'static str,
-    value: &'a str,
-    required: bool,
-    /// Not words, so nothing should correct or capitalize it.
-    literal: bool,
-    error: Option<&'a str>,
-    focus: bool,
 }
 
 /// The form, with what was wrong with it.

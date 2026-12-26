@@ -1,0 +1,13 @@
+/* The parts of a rule, from `words`. */
+<ul class="k-rule">
+	(% for part in &words.parts %)
+	(% match part %)
+	(% when Part::Open with (title) %)
+	<li><span>(( title ))</span><ul>
+	(% when Part::Close %)
+	</ul></li>
+	(% when Part::Term with (term) %)
+	<li>(( term.before ))(% if let Some(target) = &term.target %) (% if let Some(link) = self::link_of(target) %)<a href="(( link ))">(( target.name ))</a>(% else %)<b>(( target.name ))</b>(% endif %)(% else if let Some(value) = &term.value %) <b>(( value ))</b>(% endif %)(( term.after ))(% if let Some(missing) = term.missing %)<small class="k-warn">(% include "kit/icons/alert.html" %)<span>(( missing ))</span></small>(% endif %)</li>
+	(% endmatch %)
+	(% endfor %)
+</ul>
