@@ -55,9 +55,7 @@ the book workflow builds it once the first stable release tag exists.
   credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter. The status
   APIs are done ([#796](https://github.com/pando85/kubidm/pull/796)), and no provider list is needed. The client
   credentials and the transmitter are skipped for now.
-- **Packages and release**
-  1. A "stable" version of the book.
-  2. The login storm test on a quiet machine.
+- **Packages and release:** the login storm test on a quiet machine.
 
 ### Blocked by upstream releases
 
