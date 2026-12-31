@@ -331,8 +331,9 @@ the environment variable `KUBIDM_PASSWORD_MINIMUM_STRENGTH`, sets the score that
   if a backup is stolen, long enough to notice it and change the passwords.
 - **3** is enough against guessing on the sign-in page. If a backup is stolen, expect that weak passwords are found on
   the same day.
-- **2** only stops the passwords that are tried first. `Summer2026!` is accepted. If a backup is stolen, consider all
-  passwords as known. Use it only for a server that can't be reached from the internet.
+- **2** only stops the passwords that are tried first. `Summer2026!` is accepted, and the built-in
+  [bad list](#password-badlisting) doesn't stop it. If a backup is stolen, consider all passwords as known. Use it only
+  for a server that can't be reached from the internet.
 
 **Use 3 or 4 if the server can be reached from the internet**, and encrypt the backups if you use less than 4. See
 [Client-side backup encryption](../backup_and_restore.md#client-side-backup-encryption).
@@ -401,8 +402,14 @@ the upload. Upload lists again that you uploaded before you changed the value:
 kubidm system pw-badlist upload --minimum-strength 2 "path/to/badlist"
 ```
 
-The preconfigured bad list was made for higher values. It has no passwords with a score of 2, so with this value we
-recommend to upload a list of your own.
+The preconfigured bad list was made for higher values and is no help with 2: it has none of the passwords that 2 lets
+through and 3 refuses, such as `Summer2026!`. So with this value we recommend to upload a list of your own. Keep it
+short, for example the most common passwords and the name of your company with a year. The upload is one request, and
+the whole list is stored in one entry that is replicated to every server.
+
+**The bad list also counts at sign-in.** Somebody whose password is on it can't sign in with it any more, although it is
+the right one, and needs a [credential reset](authentication_and_credentials.md#resetting-person-account-credentials)
+for a new one.
 
 ### Password Rotation
 

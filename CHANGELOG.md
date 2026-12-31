@@ -50,7 +50,9 @@ already has is still accepted.
   or `KUBIDM_PASSWORD_MINIMUM_STRENGTH`, with 2, 3 or 4. The default stays 4. It counts for account and UNIX passwords.
   The minimum length, the refusal of names and the bad list don't change, and existing passwords stay valid. Use 3 or 4
   if the server can be reached from the internet. If you have several servers, set the same value on all of them. See
-  [Password Quality](https://pando85.github.io/kubidm/master/accounts/account_policy.html#password-quality)
+  [Password Quality](https://pando85.github.io/kubidm/master/accounts/account_policy.html#password-quality). Before you
+  go back to an older version, remove the line from `server.toml`: older versions don't start with it, and
+  `kubidmd database restore` refuses it too. The environment variable does no harm
 - `kubidm system pw-badlist upload --minimum-strength` for servers that ask for less than 4. Without it, passwords that
   such a server accepts are left out of the upload
 
@@ -68,7 +70,10 @@ already has is still accepted.
   also counts characters now, not bytes. While servers run different versions, the server that sets the password decides
 - `kubidm person posix set-password` says why a password is too weak, like the web interface. It said that the password
   was on the bad list, also if it was not
-- `kubidmd` shows the line of `server.toml` that it can't read, and no longer the whole file
+- `kubidm person posix set-password` refuses a password that has the name, the display name or the mail address of the
+  person in it, like the web interface
+- If `kubidmd` can't read `server.toml`, it prints the number of the line, the name of the setting and the reason. It no
+  longer prints the content of the file, which can have secrets
 - Replication: a server no longer rebuilds all its indexes each time it pulls changes. That took longer the more entries
   the database had, and other changes had to wait for it. Indexes are still rebuilt when the schema changes, on a
   refresh, and at start up if they are not those of this version

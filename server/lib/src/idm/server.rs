@@ -2229,7 +2229,7 @@ impl IdmServerProxyWriteTransaction<'_> {
             .check_pw_length(cleartext)
             .map_err(|feedback| OperationError::PasswordQuality(vec![feedback]))?;
 
-        // does the password pass zxcvbn?
+        // is it without names, and does it pass zxcvbn?
         check_pw_strength(cleartext, related_inputs, self.password_minimum_strength)
             .map_err(OperationError::PasswordQuality)?;
 
@@ -3765,8 +3765,8 @@ mod tests {
         const PASSWORDS: [&str; 3] = ["vq7Rk-2m", "vq7Rk-2mX", "vq7Rk-2mXzL"];
         // A score of 2.
         const BADLISTED: &str = "hx4Wt-9b";
-        // Related to the person. The first one would have a score of 4 for anybody else.
-        const RELATED: [&str; 2] = ["testperson1@example.com", "Testperson1"];
+        // Refused for the name, with every value. Without it the score would be 4.
+        const WITH_NAME: [&str; 2] = ["testperson1@example.com", "testperson1-7k!qz"];
 
         for (password, score) in PASSWORDS.into_iter().zip(2u8..).chain([(BADLISTED, 2)]) {
             assert_eq!(u8::from(zxcvbn::zxcvbn(password, &[]).score()), score);
@@ -3823,9 +3823,18 @@ mod tests {
                 );
             }
             assert_eq!(set("vq7Rk-2"), vec![PasswordFeedback::TooShort(8)]);
-            for password in RELATED {
-                assert!(!set(password).is_empty(), "{password} {minimum}");
+            for password in WITH_NAME {
+                assert_eq!(
+                    set(password),
+                    vec![
+                        PasswordFeedback::NamesAndSurnamesByThemselvesAreEasyToGuess,
+                        PasswordFeedback::AvoidDatesAndYearsThatAreAssociatedWithYou,
+                    ],
+                    "{password} {minimum}"
+                );
             }
+            // zxcvbn knows the name too, also if it is written in another way.
+            assert!(!set("Testperson1").is_empty(), "{minimum}");
             let feedback = set(BADLISTED);
             assert_eq!(
                 feedback.contains(&PasswordFeedback::BadListed),

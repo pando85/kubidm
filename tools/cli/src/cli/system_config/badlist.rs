@@ -8,11 +8,22 @@ use tokio::task;
 const CHUNK_SIZE: usize = 1000;
 
 /// Kubidm: whether the strength check of the server lets this password through, so that only the
-/// badlist can refuse it.
+/// badlist can refuse it. The server compares the list in lower case, and a capital letter can give
+/// a password a higher score. So the password counts with a capital first letter too.
 fn passes_strength_check(password: &str, minimum: PasswordMinimumStrength) -> bool {
     // The length is quick to check, and most passwords of a list are short.
-    password.chars().count() >= minimum.shortest_password()
-        && u8::from(zxcvbn::zxcvbn(password, &[]).score()) >= minimum.score()
+    if password.chars().count() < minimum.shortest_password() {
+        return false;
+    }
+    let passes =
+        |password: &str| u8::from(zxcvbn::zxcvbn(password, &[]).score()) >= minimum.score();
+    passes(password) || {
+        let mut chars = password.chars();
+        chars.next().is_some_and(|first| {
+            let capitalised: String = first.to_uppercase().chain(chars).collect();
+            capitalised != password && passes(&capitalised)
+        })
+    }
 }
 
 impl PwBadlistOpt {
@@ -175,9 +186,15 @@ mod tests {
     /// The list needs every password that a server with this minimum would accept without it.
     #[test]
     fn upload_keeps_what_the_strength_check_accepts() {
+        for (password, score) in [("hockey123!", 1), ("Hockey123!", 2)] {
+            assert_eq!(u8::from(zxcvbn::zxcvbn(password, &[]).score()), score);
+        }
         for (password, kept_by) in [
             // A leaked password that looks strong enough for the lowest value.
             ("Summer2026!", &[Two][..]),
+            // The first one has a score of 1, but people can choose the second one.
+            ("hockey123!", &[Two]),
+            ("Hockey123!", &[Two]),
             ("password123", &[]),
             ("vq7Rk-", &[]),
             ("vq7Rk-2m", &[Two]),

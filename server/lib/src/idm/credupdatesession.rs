@@ -2104,19 +2104,7 @@ impl IdmServerCredUpdateTransaction<'_> {
             }
         }
 
-        // zxcvbn doesn't appear to be picking up related inputs, so we check
-        // these manually. This can sometimes trip up if the input is short,
-        // such as a user with the name "a".
-        for related in related_inputs {
-            if cleartext.contains(related) {
-                return Err(PasswordQuality::Feedback(vec![
-                    PasswordFeedback::NamesAndSurnamesByThemselvesAreEasyToGuess,
-                    PasswordFeedback::AvoidDatesAndYearsThatAreAssociatedWithYou,
-                ]));
-            }
-        }
-
-        // does the password pass zxcvbn?
+        // is it without names, and does it pass zxcvbn?
         check_pw_strength(cleartext, related_inputs, self.password_minimum_strength)
             .map_err(PasswordQuality::Feedback)?;
 

@@ -512,8 +512,10 @@ async fn test_web_account_password_minimum_strength(rsclient: &KubidmClient) {
     // With a score of 2 and 3.
     const TOO_WEAK: &str = "vq7Rk-2m";
     const ENOUGH: &str = "vq7Rk-2mX";
+    // The name of the person is in it.
+    const WITH_NAME: &str = "testperson-7k!qz";
 
-    create_person(rsclient, "strength_user", Some(PASSWORD)).await;
+    create_person(rsclient, "testperson", Some(PASSWORD)).await;
     rsclient
         .auth_simple_password(ADMIN_TEST_USER, ADMIN_TEST_PASSWORD)
         .await
@@ -523,19 +525,23 @@ async fn test_web_account_password_minimum_strength(rsclient: &KubidmClient) {
         .await
         .expect("Failed to set the policy");
 
-    let browser = Browser::signed_in(rsclient, "strength_user", PASSWORD, true).await;
+    let browser = Browser::signed_in(rsclient, "testperson", PASSWORD, true).await;
     browser.get("/ui/update_credentials").await;
     // The page checks while the person types. An accepted password shows no advice.
-    for (password, accepted) in [(TOO_WEAK, false), (ENOUGH, true)] {
+    for (password, advice) in [
+        (TOO_WEAK, Some("Add another word or two.")),
+        (WITH_NAME, Some("Names and surnames by themselves")),
+        (ENOUGH, None),
+    ] {
         let form = [("new_password", password), ("new_password_check", "")];
         let check = browser.post("/ui/api/check_password_strength", &form).await;
-        if accepted {
-            assert_eq!(check.status, StatusCode::OK);
-            check.assert_has_not("Add another word or two.");
-            check.assert_has_not(r#"aria-invalid="true""#);
+        if let Some(advice) = advice {
+            assert_eq!(check.status, StatusCode::UNPROCESSABLE_ENTITY, "{password}");
+            check.assert_has(advice);
         } else {
-            assert_eq!(check.status, StatusCode::UNPROCESSABLE_ENTITY);
-            check.assert_has("Add another word or two.");
+            assert_eq!(check.status, StatusCode::OK, "{password}");
+            check.assert_has_not(r#"<p class="k-err"><svg"#);
+            check.assert_has_not(r#"aria-invalid="true""#);
         }
     }
     for path in ["/ui/reset/add_password", "/ui/reset/set_unixcred"] {
@@ -549,19 +555,30 @@ async fn test_web_account_password_minimum_strength(rsclient: &KubidmClient) {
     }
 
     as_idm_admin(rsclient).await;
-    let refused = rsclient
-        .idm_person_account_unix_cred_put("strength_user", TOO_WEAK)
-        .await;
-    assert!(
-        matches!(
-            &refused,
-            Err(ClientError::Http(_, Some(OperationError::PasswordQuality(feedback)), _))
-                if *feedback == vec![PasswordFeedback::AddAnotherWordOrTwo]
+    for (password, advice) in [
+        (TOO_WEAK, vec![PasswordFeedback::AddAnotherWordOrTwo]),
+        (
+            WITH_NAME,
+            vec![
+                PasswordFeedback::NamesAndSurnamesByThemselvesAreEasyToGuess,
+                PasswordFeedback::AvoidDatesAndYearsThatAreAssociatedWithYou,
+            ],
         ),
-        "{refused:?}"
-    );
+    ] {
+        let refused = rsclient
+            .idm_person_account_unix_cred_put("testperson", password)
+            .await;
+        assert!(
+            matches!(
+                &refused,
+                Err(ClientError::Http(_, Some(OperationError::PasswordQuality(feedback)), _))
+                    if *feedback == advice
+            ),
+            "{password}: {refused:?}"
+        );
+    }
     rsclient
-        .idm_person_account_unix_cred_put("strength_user", ENOUGH)
+        .idm_person_account_unix_cred_put("testperson", ENOUGH)
         .await
         .expect("Failed to set the UNIX password");
 }

@@ -615,6 +615,67 @@ pub struct ServerConfig {
     otel_grpc_endpoint: Option<String>,
 }
 
+/// Kubidm: where and why the configuration file can't be read, for the log. The value on the line
+/// may be a secret, so this never has a part of it. The error of the toml crate prints the line.
+fn describe_toml_error(contents: &str, err: &toml::de::Error) -> String {
+    // The parser has fixed messages for a file that is not TOML. Later errors can quote a value.
+    let message = if toml::from_str::<toml::Table>(contents).is_err() {
+        err.message().to_string()
+    } else {
+        message_without_value(err.message())
+    };
+    let Some(span) = err.span() else {
+        return message;
+    };
+
+    let before = contents.bytes().take(span.start);
+    let line = before.filter(|byte| *byte == b'\n').count();
+    // A line can also be a part of a longer value. Settings are in lower case, secrets rarely are.
+    let key = contents
+        .lines()
+        .nth(line)
+        .and_then(|line| line.split_once('='))
+        .map(|(key, _)| key.trim())
+        .filter(|key| {
+            !key.is_empty()
+                && key.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.')
+                })
+        });
+    match key {
+        Some(key) => format!("line {}, `{key}`: {message}", line + 1),
+        None => format!("line {}: {message}", line + 1),
+    }
+}
+
+/// The message of a deserialize error, without the value that serde quotes in it.
+fn message_without_value(message: &str) -> String {
+    // These only have names of settings, or are a fixed text.
+    if [
+        "unknown field `",
+        "missing field `",
+        "duplicate field `",
+        "branding.text is reserved",
+    ]
+    .iter()
+    .any(|start| message.starts_with(start))
+    {
+        return message.to_string();
+    }
+    // What is expected comes last, after the value.
+    [
+        "invalid type",
+        "invalid value",
+        "invalid length",
+        "unknown variant",
+    ]
+    .iter()
+    .find(|start| message.starts_with(**start))
+    .zip(message.rsplit_once(", expected "))
+    .map(|(start, (_, expected))| format!("{start}, expected {expected}"))
+    .unwrap_or_else(|| "this value can't be used".to_string())
+}
+
 impl ServerConfigUntagged {
     /// loads the configuration file from the path specified, then overlays fields from environment variables starting with `KUBIDM_``
     pub fn new<P: AsRef<Path>>(config_path: P) -> Result<Self, std::io::Error> {
@@ -637,6 +698,7 @@ impl ServerConfigUntagged {
         let config_version = toml::from_str::<VersionDetection>(contents.as_str())
             .map(|vd| vd.version)
             .map_err(|err| {
+                let err = describe_toml_error(&contents, &err);
                 eprintln!(
                     "Unable to parse config version from '{:?}': {}",
                     config_path.as_ref(),
@@ -653,6 +715,7 @@ impl ServerConfigUntagged {
             }
         }
         .map_err(|err| {
+            let err = describe_toml_error(&contents, &err);
             eprintln!(
                 "Unable to parse config from '{:?}': {}",
                 config_path.as_ref(),
@@ -1683,6 +1746,83 @@ schedule = "@daily"
             let err = toml::from_str::<ServerConfigV2>(&format!("{BASE_V2_CONFIG}\n{section}\n"))
                 .expect_err("must be refused");
             assert!(err.to_string().contains(expected), "{err}");
+        }
+    }
+
+    /// The configuration can have secrets, and the message goes to the log.
+    #[test]
+    fn parse_errors_do_not_show_values() {
+        const SECRET: &str = "S3cr3tValue";
+        const NUMBER: &str = "4711471147";
+        let refused = |contents: &str| {
+            let err = toml::from_str::<ServerConfigV2>(contents).expect_err(contents);
+            let message = describe_toml_error(contents, &err);
+            for value in [SECRET, NUMBER] {
+                assert!(!message.contains(value), "{message}");
+            }
+            message
+        };
+
+        // The last line is the wrong one.
+        for (lines, expected) in [
+            // Not TOML.
+            ("secret_access_key = S3cr3tValue", "`secret_access_key`: "),
+            ("secret_access_key = S3cr3tValue/x=", "`secret_access_key`: "),
+            (
+                "secret_access_key = \"S3cr3tValue",
+                "`secret_access_key`: ",
+            ),
+            ("S3cr3tValue", ": "),
+            ("S3cr3tValue==", ": "),
+            // The wrong type, and a value that is not in the list.
+            (
+                "domain = 4711471147",
+                "`domain`: invalid type, expected a string",
+            ),
+            (
+                "thread_count = \"S3cr3tValue\"",
+                "`thread_count`: invalid type, expected ",
+            ),
+            (
+                "role = \"S3cr3tValue\"",
+                "`role`: unknown variant, expected ",
+            ),
+            (
+                "role = \"x, expected S3cr3tValue\"",
+                "`role`: unknown variant, expected ",
+            ),
+            ("origin = \"S3cr3tValue\"", "`origin`: "),
+            ("bindaddress = [4711471147]", "`bindaddress`: "),
+            // Names of settings help.
+            ("pasword = \"S3cr3tValue\"", "unknown field `pasword`"),
+            (
+                "password_minimum_strength = 4711471147",
+                "`password_minimum_strength`: invalid value, expected a password strength of 2, 3 or 4",
+            ),
+        ] {
+            let contents = format!("version = \"2\"\n\n{lines}\n");
+            let message = refused(&contents);
+            assert!(message.starts_with("line 3"), "{lines}: {message}");
+            assert!(message.contains(expected), "{lines}: {message}");
+        }
+
+        // Also deeper in the file, where the values are read in another way.
+        for line in [
+            "secret_access_key = S3cr3tValue",
+            "secret_access_key = 4711471147",
+            "secret_access_key = [\"S3cr3tValue\"]",
+        ] {
+            refused(&format!(
+                "{BASE_V2_CONFIG}\n[online_backup.s3]\nbucket = \"backups\"\n\n\
+                 [online_backup.s3.credentials]\naccess_key_id = \"id\"\n{line}\n"
+            ));
+        }
+        for message in [
+            "S3cr3tValue is wrong",
+            "invalid value S3cr3tValue",
+            "unknown variant `S3cr3tValue`, there are no variants",
+        ] {
+            assert_eq!(message_without_value(message), "this value can't be used");
         }
     }
 

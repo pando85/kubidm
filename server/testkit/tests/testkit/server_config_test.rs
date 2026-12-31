@@ -1,5 +1,5 @@
 //! Kubidm: `password_minimum_strength` as an operator sets it, with the real `kubidmd` binary: in
-//! `server.toml` and in the environment.
+//! `server.toml` and in the environment. And what `kubidmd` prints about a wrong `server.toml`.
 
 use super::backup_cli_test::kubidmd_binary;
 use std::path::Path;
@@ -8,10 +8,7 @@ use std::process::{Command, Output};
 const VARIABLE: &str = "KUBIDM_PASSWORD_MINIMUM_STRENGTH";
 const LEGACY_VARIABLE: &str = "KANIDM_PASSWORD_MINIMUM_STRENGTH";
 
-fn write_server_toml(dir: &Path, strength: Option<&str>) {
-    let strength = strength
-        .map(|value| format!("password_minimum_strength = {value}\n"))
-        .unwrap_or_default();
+fn write_server_toml(dir: &Path, line: &str) {
     let config = format!(
         r#"version = "2"
 domain = "idm.example.com"
@@ -19,22 +16,33 @@ origin = "https://idm.example.com"
 db_path = '{0}/kubidm.db'
 tls_chain = '{0}/chain.pem'
 tls_key = '{0}/key.pem'
-{strength}"#,
+{line}
+"#,
         dir.display()
     );
     std::fs::write(dir.join("server.toml"), config).expect("Failed to write server.toml");
 }
 
-fn kubidmd(dir: &Path, command: &str, env: Option<(&str, &str)>) -> Output {
-    Command::new(kubidmd_binary())
+fn kubidmd(dir: &Path) -> Command {
+    let mut command = Command::new(kubidmd_binary());
+    command
+        // The default path of a developer build is a relative one.
+        .current_dir(dir)
+        .env_remove("KUBIDM_CONFIG")
+        .env_remove("KUBIDM_DB_PATH");
+    command
+}
+
+fn run(dir: &Path, command: &str, env: &[(&str, &str)]) -> (Output, String) {
+    let output = kubidmd(dir)
         .arg("-c")
         .arg(dir.join("server.toml"))
         .arg(command)
-        .env_remove("KUBIDM_CONFIG")
-        .env_remove("KUBIDM_DB_PATH")
-        .envs(env)
+        .envs(env.iter().copied())
         .output()
-        .expect("Failed to run kubidmd")
+        .expect("Failed to run kubidmd");
+    let printed = printed(&output);
+    (output, printed)
 }
 
 fn printed(output: &Output) -> String {
@@ -45,14 +53,25 @@ fn printed(output: &Output) -> String {
     )
 }
 
+/// A value below the default is logged once, the default is not.
+fn assert_logged(printed: &str, value: Option<&str>) {
+    let count = printed.matches("password_minimum_strength is ").count();
+    assert_eq!(count, usize::from(value.is_some()), "{printed}");
+    if let Some(value) = value {
+        assert!(
+            printed.contains(&format!("password_minimum_strength is {value}: ")),
+            "{printed}"
+        );
+    }
+}
+
 /// A value that is not allowed stops the config test and the server, with the range, before
 /// anything is written.
 #[test]
 fn test_password_minimum_strength_refused() {
     let dir = tempfile::tempdir().expect("Failed to create a directory");
-    let refused = |command: &str, env: Option<(&str, &str)>| {
-        let output = kubidmd(dir.path(), command, env);
-        let printed = printed(&output);
+    let refused = |command: &str, env: &[(&str, &str)]| {
+        let (output, printed) = run(dir.path(), command, env);
         assert!(!output.status.success(), "{printed}");
         assert!(printed.contains("2, 3 or 4"), "{printed}");
         assert!(
@@ -63,46 +82,91 @@ fn test_password_minimum_strength_refused() {
     };
 
     for value in ["1", "5", "\"high\""] {
-        write_server_toml(dir.path(), Some(value));
-        refused("configtest", None);
-        refused("server", None);
+        write_server_toml(dir.path(), &format!("password_minimum_strength = {value}"));
+        refused("configtest", &[]);
+        refused("server", &[]);
     }
 
-    // The variable is checked too, also if the file has a good value.
-    write_server_toml(dir.path(), Some("3"));
-    for value in ["1", "5", "high"] {
-        refused("configtest", Some((VARIABLE, value)));
-        refused("server", Some((VARIABLE, value)));
+    // The variable is checked too, also if the file has a good value. An empty one is not the
+    // default.
+    write_server_toml(dir.path(), "password_minimum_strength = 3");
+    for value in ["1", "5", "high", ""] {
+        refused("configtest", &[(VARIABLE, value)]);
+        refused("server", &[(VARIABLE, value)]);
     }
-    refused("configtest", Some((LEGACY_VARIABLE, "5")));
+    refused("configtest", &[(LEGACY_VARIABLE, "5")]);
 }
 
-/// A value below the default is logged once. The variable wins over the file.
+/// The variable wins over the file, and its current name over the older one.
 #[test]
 fn test_password_minimum_strength_logged() {
     let dir = tempfile::tempdir().expect("Failed to create a directory");
-    write_server_toml(dir.path(), Some("3"));
-    let output = kubidmd(dir.path(), "cert-generate", None);
-    assert!(output.status.success(), "{}", printed(&output));
+    write_server_toml(dir.path(), "");
+    let (output, printed) = run(dir.path(), "cert-generate", &[]);
+    assert!(output.status.success(), "{printed}");
 
-    for (file, env, logged) in [
-        (None, None, None),
-        (Some("4"), None, None),
-        (Some("3"), None, Some("3")),
-        (Some("3"), Some((VARIABLE, "2")), Some("2")),
-        (Some("3"), Some((VARIABLE, "4")), None),
-    ] {
-        write_server_toml(dir.path(), file);
-        let output = kubidmd(dir.path(), "configtest", env);
-        let printed = printed(&output);
+    let configtest = |line: &str, env: &[(&str, &str)], logged: Option<&str>| {
+        write_server_toml(dir.path(), line);
+        let (output, printed) = run(dir.path(), "configtest", env);
         assert!(output.status.success(), "{printed}");
-        let count = printed.matches("password_minimum_strength is ").count();
-        assert_eq!(count, usize::from(logged.is_some()), "{printed}");
-        if let Some(value) = logged {
+        assert_logged(&printed, logged);
+    };
+    let three = "password_minimum_strength = 3";
+    configtest("", &[], None);
+    configtest("password_minimum_strength = 4", &[], None);
+    configtest(three, &[], Some("3"));
+    configtest(three, &[(VARIABLE, "2")], Some("2"));
+    configtest(three, &[(VARIABLE, "4")], None);
+    configtest(three, &[(LEGACY_VARIABLE, "2")], Some("2"));
+    let both = [(VARIABLE, "2"), (LEGACY_VARIABLE, "4")];
+    configtest(three, &both, Some("2"));
+
+    // Without a server.toml, everything comes from the environment.
+    let path = |name: &str| dir.path().join(name);
+    std::fs::remove_file(path("server.toml")).expect("Failed to remove server.toml");
+    for (value, status) in [("3", true), ("5", false)] {
+        let output = kubidmd(dir.path())
+            .arg("configtest")
+            .env("KUBIDM_DOMAIN", "idm.example.com")
+            .env("KUBIDM_ORIGIN", "https://idm.example.com")
+            .env("KUBIDM_DB_PATH", path("kubidm.db"))
+            .env("KUBIDM_TLS_CHAIN", path("chain.pem"))
+            .env("KUBIDM_TLS_KEY", path("key.pem"))
+            .env(VARIABLE, value)
+            .output()
+            .expect("Failed to run kubidmd");
+        let printed = self::printed(&output);
+        assert_eq!(output.status.success(), status, "{printed}");
+        if status {
             assert!(
-                printed.contains(&format!("password_minimum_strength is {value}: ")),
+                printed.contains("No configuration path was provided"),
                 "{printed}"
             );
+            assert_logged(&printed, Some(value));
+        } else {
+            assert!(printed.contains("2, 3 or 4"), "{printed}");
         }
+    }
+}
+
+/// The output of the server goes to a log, so a wrong line must not show the secret on it.
+#[test]
+fn test_wrong_server_toml_does_not_print_secrets() {
+    const SECRET: &str = "S3cr3tValue";
+    let dir = tempfile::tempdir().expect("Failed to create a directory");
+    for (value, reason) in [
+        // The quotes are missing.
+        (SECRET.to_string(), "string values must be quoted"),
+        (format!("\"{SECRET}"), "`secret_access_key`"),
+        (format!("[\"{SECRET}\"]"), "invalid type, expected a string"),
+    ] {
+        write_server_toml(
+            dir.path(),
+            &format!("[online_backup.s3.credentials]\nsecret_access_key = {value}"),
+        );
+        let (output, printed) = run(dir.path(), "configtest", &[]);
+        assert!(!output.status.success(), "{printed}");
+        assert!(printed.contains(reason), "{printed}");
+        assert!(!printed.contains(SECRET), "{printed}");
     }
 }

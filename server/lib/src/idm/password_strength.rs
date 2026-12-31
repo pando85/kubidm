@@ -8,13 +8,27 @@ use zxcvbn::{
     zxcvbn,
 };
 
-/// Refuse a password whose score is below `minimum`, and say how to make it better. A password that
-/// is accepted gets no feedback, although zxcvbn has some for a score of 2.
+/// Refuse a password that has a name of the account in it, or whose score is below `minimum`, and
+/// say how to make it better. A password that is accepted gets no feedback, although zxcvbn has some
+/// for a score of 2.
 pub(crate) fn check_pw_strength(
     cleartext: &str,
     related_inputs: &[&str],
     minimum: PasswordMinimumStrength,
 ) -> Result<(), Vec<PasswordFeedback>> {
+    // zxcvbn doesn't appear to be picking up related inputs, so we check
+    // these manually. This can sometimes trip up if the input is short,
+    // such as a user with the name "a".
+    if related_inputs
+        .iter()
+        .any(|related| cleartext.contains(related))
+    {
+        return Err(vec![
+            PasswordFeedback::NamesAndSurnamesByThemselvesAreEasyToGuess,
+            PasswordFeedback::AvoidDatesAndYearsThatAreAssociatedWithYou,
+        ]);
+    }
+
     let entropy = zxcvbn(cleartext, related_inputs);
     if u8::from(entropy.score()) >= minimum.score() {
         return Ok(());
@@ -159,9 +173,13 @@ mod tests {
     #[test]
     fn test_password_strength_at_the_lowest_minimum() {
         let mail = "testperson1@example.com";
-        assert_eq!(check_pw_strength(mail, &[], Four), Ok(()));
+        let with_name = "testperson1-7k!qz";
+        for password in [mail, with_name] {
+            assert_eq!(check_pw_strength(password, &[], Four), Ok(()), "{password}");
+        }
         for (password, related_inputs) in [
             (mail, &[mail, "testperson1"][..]),
+            (with_name, &[mail, "testperson1"]),
             ("Testperson1", &[mail, "testperson1"]),
             ("password123", &[]),
             ("qwertyuiop", &[]),
