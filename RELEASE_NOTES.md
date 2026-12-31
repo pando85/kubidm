@@ -26,6 +26,37 @@ GitHub releases are marked as pre-releases.
 We value your feedback! First, please see our [code of conduct]. If you have questions please join our
 [gitter community channel] or open a [GitHub discussion]. Bugs and feature requests go to the [issue tracker].
 
+## 2026-12-31 - Kubidm 1.13.0-rc.6
+
+This is the sixth Kubidm release candidate: **delegations in the web interface, and Arch Linux packages for the command
+line tool**. It is a pre-release, not a stable version: try it on a copy of your data first. Pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.6` (and `kubidm-tools`, `radius`); the `1.13` and `latest` tags are published with
+stable 1.13.0. The [changelog] has the full list of changes. If you run Kanidm today, read
+[Migrating from Kanidm][migration guide] instead of the upgrade steps below. If you come from an older release
+candidate, read its steps as well.
+
+### 1.13.0-rc.6 Release Highlights
+
+- **Admin > Delegations** shows which groups have rights over the members of others, in plain words. You can add and end
+  delegations there. Only members of `idm_access_control_admins` see it. A scope filter is still set with the command
+  line tool. See [delegations in the web interface].
+- **Arch Linux** users find the command line tool in the AUR: `kubidm-clients` builds it from source, and
+  `kubidm-clients-bin` installs the release binary. They are published after the release. See [Arch Linux packages].
+- **The release archive of the command line tool** now has shell completions and a sample configuration.
+- **Debian and Ubuntu**: the book now says how to install our packages. See [Debian and Ubuntu packages].
+- **Fix**: if a group can't be deleted because a delegation or an access profile needs it, the page says so.
+
+### 1.13.0-rc.6 Before You Upgrade
+
+- **Back up first.** The Kubidm extension level stays at 8. There is nothing else to check or change.
+- **To go back**, stop the server and restore the backup with 1.13.0-rc.5. See [how to roll back].
+
+### 1.13.0-rc.6 Known Limitations
+
+- Delegations can now be managed in the web interface. SCIM targets and changes to an OAuth2 client still need the
+  command line tool or the API.
+- The other limitations are the same as in 1.13.0-rc.5, see below.
+
 ## 2026-12-26 - Kubidm 1.13.0-rc.5
 
 This is the fifth Kubidm release candidate: **security fixes for group memberships, dynamic groups, sessions and Unix
@@ -612,3 +643,6 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [names of local accounts]: https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#accounts-and-groups-with-the-name-of-a-local-one
 [tokens with more than one server]: https://pando85.github.io/kubidm/master/accounts/service_accounts.html#with-more-than-one-server
 [replicated deployments]: https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#replicated-deployments
+[delegations in the web interface]: https://pando85.github.io/kubidm/master/access_control/delegation.html#in-the-web-interface
+[Arch Linux packages]: https://pando85.github.io/kubidm/master/installing_client_tools.html#arch-linux
+[Debian and Ubuntu packages]: https://pando85.github.io/kubidm/master/packaging/ppa_packages.html
