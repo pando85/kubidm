@@ -29,7 +29,9 @@ Every template applies only to the targets in its scope (see below), and only gr
 | `group_admin` | groups  | `class`, `name`, `uuid`, `spn`, `description`, `mail`, `member`, `memberof`, `dynmember`, `entry_managed_by`                                                                                          | nothing (read only)                                                                                                      | no     |
 
 - `helpdesk` grants what `idm_service_desk` has over persons: the receivers can find the persons in scope and reset
-  their credentials (`kubidm person credential create-reset-token`), and lock or unlock their accounts.
+  their credentials (`kubidm person credential create-reset-token`), and lock or unlock their accounts. The exception:
+  they can't [end single sessions](../accounts/authentication_and_credentials.md#ending-the-sessions-of-a-person) of
+  these persons. A credential reset ends the sessions that were made with the old credentials.
 - `user_admin` manages the profile of the persons in scope and can delete them. It does not include credential resets:
   grant `helpdesk` as well for those. It can not rename them, since that changes how they log in, and it can read but
   **not change their mail address**. The mail address is effectively a credential: Kubidm sends account recovery links

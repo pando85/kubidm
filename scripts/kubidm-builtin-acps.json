@@ -1469,7 +1469,8 @@
         "account_valid_from",
         "attested_passkeys",
         "passkeys",
-        "primary_credential"
+        "primary_credential",
+        "user_auth_token_session"
       ],
       "acp_receiver_group": [
         "UUID_IDM_PEOPLE_ADMINS",
@@ -1486,6 +1487,7 @@
         "passkeys",
         "primary_credential",
         "spn",
+        "user_auth_token_session",
         "uuid"
       ],
       "acp_targetscope": [

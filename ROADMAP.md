@@ -25,8 +25,8 @@ goal.
    [#794](https://github.com/pando85/kubidm/pull/794), [#796](https://github.com/pando85/kubidm/pull/796),
    [#797](https://github.com/pando85/kubidm/pull/797)): group memberships after replication, dynamic groups, sessions,
    Unix clients, the migration from Kanidm, and more administration in the web interface.
-3. **v1.13.0-rc.6:** prepared on 2026-12-31. It brings delegations in the web interface
-   ([#802](https://github.com/pando85/kubidm/pull/802)) and the Arch Linux packages
+3. **v1.13.0-rc.6:** released on 2026-12-31 ([#818](https://github.com/pando85/kubidm/pull/818)). It brings delegations
+   in the web interface ([#802](https://github.com/pando85/kubidm/pull/802)) and the Arch Linux packages
    ([#815](https://github.com/pando85/kubidm/pull/815)).
 4. **In progress:** the next checks of replication and of ended sessions.
 5. **The rest of the backlog**, in the order below, with more release candidates along the way.
@@ -35,21 +35,26 @@ goal.
 
 ### Order of the backlog
 
-The lists can go on at the same time. Within a list, the order counts.
+The lists can go on at the same time. Within a list, the order counts. The "stable" version of the book needs no work:
+the book workflow builds it once the first stable release tag exists.
 
 - **Migration from Kanidm**
   1. Test with richer Kanidm data: nested groups, own access rules, changed built-in groups, deleted entries.
-- **Replication**
+- **Replication** (done: items 1 and 3, and the status per peer of item 2, in
+  [#791](https://github.com/pando85/kubidm/pull/791), [#796](https://github.com/pando85/kubidm/pull/796) and
+  [#797](https://github.com/pando85/kubidm/pull/797))
   1. Replication checks.
   2. Status per peer, and a server that gets "unwilling to supply".
   3. `kubidmd database verify` also checks indirect memberships.
   4. The purge that can fail with `ReplInvalidRUVState`.
 - **Web interface** ([U2](#u2-end-user-essentials), [U3](#u3-admin-console-ga),
-  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): the operations dashboard, delegations, SCIM
+  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): done are the dashboard and delegations. Then SCIM
   targets, access rule conditions, sign-in policies, federation providers, and last the "Sign in with" buttons.
-- **Server:** administrators can end the sessions of another person, except for high privilege accounts, the
+- **Server:** administrators can end the sessions of another person on the person page (the API and the CLI can), the
   [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2 client
-  credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
+  credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter. The status
+  APIs are done ([#796](https://github.com/pando85/kubidm/pull/796)), and no provider list is needed. The client
+  credentials and the transmitter are skipped for now.
 - **Packages and release**
   1. A CI job for Kanidm's Debian and Ubuntu packages against our server, then our own packages, see
      [Debian and Ubuntu packages](#debian-and-ubuntu-packages).
@@ -73,11 +78,15 @@ Kanidm release that is the latest at that point.
 
 ## Next up
 
-State on 2026-12-31, with v1.13.0-rc.6 prepared. The last upstream sync is from 2026-12-31
-([#814](https://github.com/pando85/kubidm/pull/814)), up to upstream `2713c7965`.
+State on 2026-12-31, after v1.13.0-rc.6. The last upstream sync is from 2026-12-31
+([#814](https://github.com/pando85/kubidm/pull/814)), up to upstream `2713c7965`. We merge upstream sync PRs within two
+days.
 
 No maintainer decisions are open. Two were settled on 2026-12-22: the helm-kind CI job stays non-required, and read-only
-`db-scan` commands keep refusing to run next to the server (see the [operations backlog](#operations-backlog-)).
+`db-scan` commands keep refusing to run next to the server (see the [operations backlog](#operations-backlog-)). Two
+more were settled on 2026-12-31: outbound SCIM gets no OAuth2 client credentials until a real target needs them (they
+need new stored data, so 1.14 at the earliest), and there is no Shared Signals transmitter until an app in use can
+receive its signals.
 
 The Forkline bot does not touch PRs: every PR carries the `no-merge-conflict-fix` and `no-ci-auto-fix` labels, and
 Renovate adds them itself ([#698](https://github.com/pando85/kubidm/pull/698)).
@@ -85,11 +94,12 @@ Renovate adds them itself ([#698](https://github.com/pando85/kubidm/pull/698)).
 Release path: v1.13.0-rc.1 was released on 2026-12-20 ([#694](https://github.com/pando85/kubidm/pull/694)), v1.13.0-rc.2
 on 2026-12-23 ([#738](https://github.com/pando85/kubidm/pull/738)), v1.13.0-rc.3 on 2026-12-24
 ([#751](https://github.com/pando85/kubidm/pull/751)), v1.13.0-rc.4 on 2026-12-25
-([#776](https://github.com/pando85/kubidm/pull/776)) and v1.13.0-rc.5 on 2026-12-26
-([#798](https://github.com/pando85/kubidm/pull/798)), the last three with extension level 8. They are pre-releases: the
-`1.13` and `latest` tags are not moved. v1.13.0-rc.6 is prepared, with the same extension level. Next, soak rc.6 and
-finish the rows marked "Before stable 1.13.0" in the [operations backlog](#operations-backlog-). Then cut stable 1.13.0,
-which publishes `1.13` and `latest`, once upstream Kanidm finalises its 1.13 storage series.
+([#776](https://github.com/pando85/kubidm/pull/776)), v1.13.0-rc.5 on 2026-12-26
+([#798](https://github.com/pando85/kubidm/pull/798)) and v1.13.0-rc.6 on 2026-12-31
+([#818](https://github.com/pando85/kubidm/pull/818)), the last four with extension level 8. They are pre-releases: the
+`1.13` and `latest` tags are not moved. Next, soak rc.6 and finish the rows marked "Before stable 1.13.0" in the
+[operations backlog](#operations-backlog-). Then cut stable 1.13.0, which publishes `1.13` and `latest`, once upstream
+Kanidm finalises its 1.13 storage series.
 
 Finished since rc.5: delegations in the web interface ([#802](https://github.com/pando85/kubidm/pull/802)), the page
 that says how to install our Debian and Ubuntu packages ([#801](https://github.com/pando85/kubidm/pull/801)), and the
@@ -98,9 +108,9 @@ on.
 
 Next, in order:
 
-1. The rows marked "Before stable 1.13.0" in the [operations backlog](#operations-backlog-).
-2. The Phase 4 items that are no longer frozen (see [Phase 4](#phase-4-upstream-token-rework)).
-3. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
+1. The open rows of the [operations backlog](#operations-backlog-) and of the [UI roadmap](#ui-roadmap-), in the order
+   of the backlog above.
+2. Around 2027-01-25, when upstream cuts its 1.13 branch: review the token freeze. Upstream schedules 1.13.0 for
    2027-02-01.
 
 The next free fork extension level is 9 (`KUBIDM_EXTENSION_TGT_LEVEL` is 8). Stable patch releases never add one, see
@@ -177,11 +187,11 @@ The freeze is reviewed when upstream cuts its 1.13 branch, about 2027-01-25 (1.1
 
 Queued after access reviews (no longer frozen):
 
-| Item                                                                                           | Status | PR                                                 |
-| ---------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
-| Sign-in policy re-evaluation at refresh and at the token endpoint, with no token format change | ✅     | [#745](https://github.com/pando85/kubidm/pull/745) |
-| `acr` and `amr` on ID tokens only                                                              | ✅     | [#760](https://github.com/pando85/kubidm/pull/760) |
-| Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals                       | ⏳     |                                                    |
+| Item                                                                                                                                              | Status | PR                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
+| Sign-in policy re-evaluation at refresh and at the token endpoint, with no token format change                                                    | ✅     | [#745](https://github.com/pando85/kubidm/pull/745) |
+| `acr` and `amr` on ID tokens only                                                                                                                 | ✅     | [#760](https://github.com/pando85/kubidm/pull/760) |
+| Shared Signals (SSF/CAEP/RISC) transmitter, kept away from UAT internals. Skipped until an app in use can receive the signals (owner, 2026-12-31) | 🧊     |                                                    |
 
 Still frozen, until the upstream release that brings the rework. Stable waits for them:
 
@@ -196,8 +206,8 @@ Done: `acp_reauth_max_age` needed no new session fields ([#664](https://github.c
 ## UI roadmap ⏳
 
 The web UI is Askama, HTMX and Bootstrap (`server/core/templates`, `server/core/static`, `server/core/src/https/views`).
-Of the fork's IAM features, access requests, access reviews and temporary memberships have a UI. For the guide with the
-mascot (`KUBIDM_GUIDED_UI`), see [below](#guide-with-the-mascot).
+Of the fork's IAM features, access requests, access reviews, temporary memberships, dynamic groups, delegations and the
+state of the server have a UI. For the guide with the mascot (`KUBIDM_GUIDED_UI`), see [below](#guide-with-the-mascot).
 
 The Backend column says whether the item can start now: ✅ the API is ready, ⚠️ an API or CLI must land first (see
 [Backend prerequisites for the UI](#backend-prerequisites-for-the-ui)).
@@ -260,18 +270,18 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 
 ### U2: end-user essentials
 
-| Item                                                                                                                                                                                            | Backend                                                                     | Status | PR                                                 |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------ | -------------------------------------------------- |
-| "Sign in with {IdP}" buttons on the login page. After upstream token rework if the login-flow change needs a new token format or field                                                          | ⚠️ federation is API only; needs a public provider list and login-flow work | ⏳     |                                                    |
-| Approvals inbox: approve or reject with a comment, plus a "my requests" view                                                                                                                    | ✅ (#683)                                                                   | ✅     | [#730](https://github.com/pando85/kubidm/pull/730) |
-| "My access" page: my groups, time-bounded expiry and pending requests                                                                                                                           | ✅                                                                          | ✅     | [#758](https://github.com/pando85/kubidm/pull/758) |
-| Sign-in policy denied page with the reason, in general words (#668 only logged it). When a policy needs a stronger or more recent sign-in, the page says so and offers "Sign in with a passkey" | ✅                                                                          | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
+| Item                                                                                                                                                                                            | Backend                                                            | Status | PR                                                 |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------ | -------------------------------------------------- |
+| "Sign in with {IdP}" buttons on the login page. After upstream token rework if the login-flow change needs a new token format or field                                                          | ✅ federation has a CLI and SDK. No public provider list is needed | ⏳     |                                                    |
+| Approvals inbox: approve or reject with a comment, plus a "my requests" view                                                                                                                    | ✅ (#683)                                                          | ✅     | [#730](https://github.com/pando85/kubidm/pull/730) |
+| "My access" page: my groups, time-bounded expiry and pending requests                                                                                                                           | ✅                                                                 | ✅     | [#758](https://github.com/pando85/kubidm/pull/758) |
+| Sign-in policy denied page with the reason, in general words (#668 only logged it). When a policy needs a stronger or more recent sign-in, the page says so and offers "Sign in with a passkey" | ✅                                                                 | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
 
 ### U3: admin console GA
 
-The admin console (`/ui/admin`) shows for everyone who can manage people, groups or OAuth2 clients, and has only the
-pages that are of use to them. OAuth2 clients can be viewed, created and deleted there, and are changed with the command
-line tool.
+The admin console (`/ui/admin`) shows for everyone who can manage people, groups, OAuth2 clients, delegations or SCIM
+targets, or may see the state of the server, and has only the pages that are of use to them. OAuth2 clients can be
+viewed, created and deleted there, and are changed with the command line tool.
 
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
@@ -283,7 +293,10 @@ line tool.
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Delegation management                                 | ✅                                              | ✅     | [#802](https://github.com/pando85/kubidm/pull/802) |
 | SCIM target management: status, dry-run and reconcile | ✅                                              | ✅     | [#822](https://github.com/pando85/kubidm/pull/822) |
-| Federation provider management and account linking    | ⚠️ federation CLI/SDK and account-linking first | ⏳     |                                                    |
+| Federation provider management and account linking    | ✅ CLI and SDK for federation and account links | ⏳     |                                                    |
+
+The command line tool and the SDK for federation providers and account linking are done
+([#764](https://github.com/pando85/kubidm/pull/764)), so the federation pages can start.
 
 An access control profile can need an unlocked session also to read (`acp_require_reauth`). Until then the lists of
 people and groups are empty and say to ask an administrator. They should offer to unlock. No built-in profile is like
@@ -310,7 +323,6 @@ this.
 | Item                                                                                                                                                | Unblocks | Status | PR                                                 |
 | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------ | -------------------------------------------------- |
 | Federation CLI and SDK, plus account-linking commands (today generic attributes only; link policy is `manual` only)                                 | U2, U3   | ✅     | [#764](https://github.com/pando85/kubidm/pull/764) |
-| Public list of enabled federation providers for the login page                                                                                      | U2       | ⏳     |                                                    |
 | Sign-in denial reasons carried in the authorise response, for the web UI only                                                                       | U2       | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
 | CLI and SDK for ACP conditions (raw API only before)                                                                                                | U5       | ✅     | [#784](https://github.com/pando85/kubidm/pull/784) |
 | Backup status API: last backup, WAL archive state, next run (today `kubidmd` CLI and `/metrics` only; online backups cannot be triggered on demand) | U4       | ✅     | [#796](https://github.com/pando85/kubidm/pull/796) |
@@ -337,8 +349,8 @@ this.
 | Release v1.13.0-rc.3: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.3`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#751](https://github.com/pando85/kubidm/pull/751) |
 | Release v1.13.0-rc.4: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.4`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#776](https://github.com/pando85/kubidm/pull/776) |
 | Release v1.13.0-rc.5: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.5`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#798](https://github.com/pando85/kubidm/pull/798) |
-| Release v1.13.0-rc.6: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.6`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | 🔄     | [#818](https://github.com/pando85/kubidm/pull/818) |
-| Stable v1.13.0 (publishes `1.13` and `latest`): after the rc has soaked and upstream Kanidm finalises its 1.13 storage series                                                                                                                                                                                                                                                     | ⏳     |                                                    |
+| Release v1.13.0-rc.6: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.6`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#818](https://github.com/pando85/kubidm/pull/818) |
+| Stable v1.13.0 (publishes `1.13` and `latest`): after the rc has soaked and upstream Kanidm finalises its 1.13 storage series. Then check that the book has its "stable" version                                                                                                                                                                                                  | ⏳     |                                                    |
 | Before stable 1.13.0: `qs_test_access_reload_strict_for_builtin_acp` and `qs_test_migrations_builtin_acp_rewrite_strict` pass in release builds too. There a broken built-in rule is repaired by `domain remigrate`, as operators do it. CI runs both in a release-shaped build of the compatibility matrix, so that neither fails unnoticed.                                     | ✅     | [#746](https://github.com/pando85/kubidm/pull/746) |
 | Before stable 1.13.0: run the compatibility matrix and image swap with a non-pre-release version. The matrix migrates Kanidm 1.12.4 and 1.11.x with a stable-version build on every pull request; the 1.13.0 release PR adds the image swap                                                                                                                                       | ⏳     |                                                    |
 | Before stable 1.13.0: upgrade from the previous release tested with containers (data, logins, reset links), with the documented way back                                                                                                                                                                                                                                          | ✅     | [#746](https://github.com/pando85/kubidm/pull/746) |
@@ -357,8 +369,7 @@ this.
 | After rc.3: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.3` and `OLD_LEVEL` `8` in `scripts/test-upgrade-from-release.sh`                                                                                                                                                                                                                                          | ✅     | [#752](https://github.com/pando85/kubidm/pull/752) |
 | After rc.4: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.4` in `scripts/upgrade-test-lib.sh`. The restore over the database becomes a check once a release raises the extension level                                                                                                                                                                              | ✅     | [#788](https://github.com/pando85/kubidm/pull/788) |
 | After rc.5: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.5` in `scripts/upgrade-test-lib.sh`                                                                                                                                                                                                                                                                       | ✅     | [#800](https://github.com/pando85/kubidm/pull/800) |
-| After rc.6: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.6` in `scripts/upgrade-test-lib.sh`                                                                                                                                                                                                                                                                       | ⏳     |                                                    |
-| Merge upstream sync PRs within 48 h                                                                                                                                                                                                                                                                                                                                               | ⏳     |                                                    |
+| After rc.6: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.6` in `scripts/upgrade-test-lib.sh`                                                                                                                                                                                                                                                                       | ✅     | [#821](https://github.com/pando85/kubidm/pull/821) |
 | CI: master checks run one at a time per workflow; a newer push replaces the queued run (#680, #689)                                                                                                                                                                                                                                                                               | ✅     | [#689](https://github.com/pando85/kubidm/pull/689) |
 | Release rule: stable patch releases add no extension level or stored data; snapshot guard and upgrade docs                                                                                                                                                                                                                                                                        | ✅     | [#720](https://github.com/pando85/kubidm/pull/720) |
 | CI: skip docs-only changes                                                                                                                                                                                                                                                                                                                                                        | ✅     | [#755](https://github.com/pando85/kubidm/pull/755) |
@@ -369,6 +380,7 @@ this.
 | Before stable 1.13.0: replication sees that a server was away for over 7 days, so deleted accounts and revoked sessions do not come back; same code upstream                                                                                                                                                                                                                      | ✅     | [#767](https://github.com/pando85/kubidm/pull/767) |
 | Before stable 1.13.0: an OAuth2 sign-in that was started with a TLS client certificate or an API token lasts as long as the certificate or the token                                                                                                                                                                                                                              | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Before stable 1.13.0: a session ends on every server when its credential is removed, also if it started on another server before the change arrived; same code upstream                                                                                                                                                                                                           | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
+| Administrators can end the sessions of another person: whoever may reset their credentials, so not for high privilege accounts. The person page of the web interface does not have it yet                                                                                                                                                                                         | ✅     | [#824](https://github.com/pando85/kubidm/pull/824) |
 | Before stable 1.13.0: stricter merge of API tokens that change on two servers at the same time; same code upstream                                                                                                                                                                                                                                                                | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Replication: a pull rebuilds all indexes only if the schema changes with it, so its cost no longer grows with the size of the database                                                                                                                                                                                                                                            | ✅     | [#817](https://github.com/pando85/kubidm/pull/817) |
 | Before stable 1.13.0: a server that could not pull from another one for over 7 days refuses its changes, instead of missing deletions silently                                                                                                                                                                                                                                    | ✅     | [#770](https://github.com/pando85/kubidm/pull/770) |
@@ -381,7 +393,7 @@ this.
 | Before stable 1.13.0: replication goes on when two servers give the same name or gid number to two groups and one of them is the only receiver of an access rule                                                                                                                                                                                                                  | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | PITR: recovery across a key-rotation window that needs more than one key                                                                                                                                                                                                                                                                                                          | ⏳     |                                                    |
 | PITR: error mapping when a restore cannot decrypt the base backup                                                                                                                                                                                                                                                                                                                 | ✅     | [#731](https://github.com/pando85/kubidm/pull/731) |
-| Outbound SCIM: OAuth2 client-credentials auth to targets                                                                                                                                                                                                                                                                                                                          | ⏳     |                                                    |
+| Outbound SCIM: OAuth2 client-credentials auth to targets. Skipped until a real target needs it (owner, 2026-12-31). It needs new stored data, so 1.14 at the earliest                                                                                                                                                                                                             | 🧊     |                                                    |
 | Outbound SCIM: e2e tests for dry-run and for retries against a failing target                                                                                                                                                                                                                                                                                                     | ✅     | [#762](https://github.com/pando85/kubidm/pull/762) |
 | Cargo `unused_dependencies` warnings: `anyhow` in `rlm_kanidm/module` and `fs4` in `server/daemon` are unused. `prctl` in `server/daemon` is NOT unused: release builds call `prctl::set_dumpable(false)`, so only silence the debug-build warning                                                                                                                                | ✅     | [#753](https://github.com/pando85/kubidm/pull/753) |
 | `kubidmd approval-policy` help named `kubidm approval policy`; the real path is `kubidm system approval policy`                                                                                                                                                                                                                                                                   | ✅     | [#746](https://github.com/pando85/kubidm/pull/746) |

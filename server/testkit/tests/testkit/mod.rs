@@ -28,6 +28,7 @@ mod ldap_basic;
 mod oauth2_federation_test;
 mod oauth2_test;
 mod person;
+mod person_sessions_test;
 mod pitr_test;
 mod protecting_groups_test;
 mod proto_v1_test;

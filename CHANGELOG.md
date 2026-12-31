@@ -11,8 +11,37 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+**Behaviour changes operators must know:**
+
+- Whoever may reset the credentials of a person can now also see and end their sessions: members of `idm_people_admins`,
+  `idm_service_desk` and `idm_people_on_boarding`. As for the reset, this excludes the sessions of members of
+  `idm_high_privilege`. The built-in rule `idm_acp_people_credential_reset` changed for it:
+  - The first start of the new version updates the rule. The extension level stays at 8, and older release candidates
+    can still open the database
+  - From now on, each start resets what this rule grants. If somebody removed rights from it, which old versions
+    allowed, they are back. Its conditions stay, and can narrow it instead
+  - **Upgrade every server.** Stable 1.13.0 and a release candidate refuse each other's changes, so the rule does not
+    reach the other one, and neither does a session that was ended
+  - Next to a later release candidate, 1.13.0-rc.6 and older also use the changed rule once it has replicated, but there
+    nobody has to confirm that it is them before they end a session of somebody else. If the older one starts again,
+    nobody can end the sessions of others on any server, until it is upgraded. If you remove it instead, restart one of
+    the upgraded servers
+- Ending the session of another account, also of a service account, now needs a privileged session: a person has to
+  re-authenticate first, and a read-only API token is refused. Until now a read-only session was enough for those who
+  had the right. Ending your own session still needs nothing
+- `/v1/account/{id}/_user_auth_token` answers 403 (`accessdenied`) if you may not see the sessions of the account, or if
+  no account has this UUID. It used to answer with an empty list, as if there were none, and
+  `kubidm person session status` said "No sessions exist"
+- These three groups now also get the sessions of a person wherever they read all attributes of one: `/v1/person` and
+  `/scim/v1/Person`, for one person and in lists, the raw search, and LDAP searches for all attributes. For each session
+  this is when it was issued and expires or that it was ended, who issued it, the ID of the credential, its scope, and
+  over SCIM also the authentication type. They hold no secret
+
 ### Added
 
+- Administrators can end the sessions of another person, with `kubidm person session status` and `destroy`. Before, the
+  server answered 404, because no built-in rule allowed it. The audit event `session.revoked` says who did it. See
+  [Ending the Sessions of a Person](https://pando85.github.io/kubidm/master/accounts/authentication_and_credentials.html#ending-the-sessions-of-a-person)
 - Web interface: **Admin > SCIM targets** shows the members of `idm_scim_provisioning_admins` whether each target works,
   its last error, and which people and groups it gets. A target can be switched on and off there, tried without sending
   anything, and compared with Kubidm at once. **Admin > This server** links to the targets that need a look. See
