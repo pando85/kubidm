@@ -636,6 +636,18 @@ pub(crate) trait IdlSqliteTransaction {
             .collect()
     }
 
+    /// Kubidm: the keys of one of the `NAME_INDEX_TABLES`.
+    #[cfg(test)]
+    fn list_name_index_keys(&self, table: &str) -> Result<BTreeSet<String>, OperationError> {
+        let mut stmt = self
+            .get_conn()?
+            .prepare(&format!("SELECT * FROM {}.{table}", self.get_db_name()))
+            .map_err(sqlite_error)?;
+        // The key is the first column of all of them.
+        let keys = stmt.query_map([], |row| row.get(0)).map_err(sqlite_error)?;
+        keys.map(|key| key.map_err(sqlite_error)).collect()
+    }
+
     // This allow is critical as it resolves a life time issue in stmt.
     #[allow(clippy::let_and_return)]
     fn verify(&self) -> Vec<Result<(), ConsistencyError>> {

@@ -35,7 +35,7 @@ use kubidm_proto::{
     internal::{ConsistencyError, OperationError},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::prelude::*,
     ops::DerefMut,
     path::{Path, PathBuf},
@@ -55,6 +55,8 @@ mod exclusive_file;
 mod idl_arc_sqlite;
 mod idl_sqlite;
 pub(crate) mod idxkey;
+#[cfg(test)]
+mod index_check;
 pub(crate) mod keystorage;
 #[cfg(test)]
 mod search_tests;
@@ -71,6 +73,20 @@ use kubidm_proto::internal::FsType;
 const FILTER_SEARCH_TEST_THRESHOLD: usize = 0;
 const FILTER_EXISTS_TEST_THRESHOLD: usize = 0;
 const FILTER_SUBSTR_TEST_THRESHOLD: usize = 4;
+
+/// Kubidm: the index tables that every database has. The others belong to an attribute.
+const NAME_INDEX_TABLES: [&str; 4] = [
+    "idx_name2uuid",
+    "idx_externalid2uuid",
+    "idx_uuid2spn",
+    "idx_uuid2rdn",
+];
+
+#[cfg(test)]
+thread_local! {
+    /// Kubidm: how often the test on this thread rebuilt the indexes.
+    pub(crate) static REINDEX_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Debug, Clone)]
 /// Limits on the resources a single event can consume. These are defined per-event
@@ -2178,7 +2194,7 @@ impl<'a> BackendWriteTransaction<'a> {
             .keys()
             .filter_map(|ikey| {
                 // what would the table name be?
-                let tname = format!("idx_{}_{}", ikey.itype.as_idx_str(), ikey.attr.as_str());
+                let tname = ikey.table_name();
                 trace!("Checking for {}", tname);
 
                 if idx_table_set.contains(&tname) {
@@ -2189,6 +2205,18 @@ impl<'a> BackendWriteTransaction<'a> {
             })
             .collect();
         Ok(missing)
+    }
+
+    /// Kubidm: the index tables of attributes that the current schema does not index.
+    pub(crate) fn unused_idxs(&mut self) -> Result<Vec<String>, OperationError> {
+        let mut tables: BTreeSet<String> = self.get_idlayer().list_idxs()?.into_iter().collect();
+        for table in NAME_INDEX_TABLES {
+            tables.remove(table);
+        }
+        for ikey in self.idxmeta_wr.idxkeys.keys() {
+            tables.remove(&ikey.table_name());
+        }
+        Ok(tables.into_iter().collect())
     }
 
     fn create_idxs(&mut self) -> Result<(), OperationError> {
@@ -2224,6 +2252,9 @@ impl<'a> BackendWriteTransaction<'a> {
 
     #[instrument(level = "info", skip_all)]
     pub fn reindex(&mut self, immediate: bool) -> Result<(), OperationError> {
+        #[cfg(test)]
+        REINDEX_COUNT.with(|count| count.set(count.get() + 1));
+
         let notice_immediate = immediate || (cfg!(not(test)) && cfg!(not(debug_assertions)));
 
         info!(
