@@ -20,7 +20,7 @@ fn health(name: &str) -> ScimTargetHealth {
 }
 
 /// For somebody who may do everything, in an unlocked session.
-fn target(health: ScimTargetHealth) -> DirectoryScimTarget {
+fn managed(health: ScimTargetHealth) -> DirectoryScimTarget {
     DirectoryScimTarget {
         health,
         description: None,
@@ -138,7 +138,7 @@ fn every_state_has_its_words_and_actions() {
             &[disable, reconcile],
         ),
     ] {
-        let page = html(target(health));
+        let page = html(managed(health));
         assert!(page.contains(sentence), "{sentence}");
         assert_eq!(actions(&page), expected, "{sentence}");
         assert!(!page.contains("href=\"/ui/unlock\""), "{sentence}");
@@ -147,7 +147,7 @@ fn every_state_has_its_words_and_actions() {
 
 #[test]
 fn the_page_says_what_is_sent_and_to_where() {
-    let page = html(target(health("wiki")));
+    let page = html(managed(health("wiki")));
     for text in [
         "href=\"/ui/admin/group/00000000-0000-0000-0000-000000000007/view\"",
         "Is deactivated there",
@@ -167,7 +167,7 @@ fn the_page_says_what_is_sent_and_to_where() {
     let page = html(DirectoryScimTarget {
         deletes: Some(true),
         sends_scope_groups: Some(true),
-        ..target(health("wiki"))
+        ..managed(health("wiki"))
     });
     assert!(page.contains("Is deleted there") && page.contains("The groups of the people above"));
 }
@@ -179,7 +179,7 @@ fn an_error_says_what_to_do() {
         pending: Some(4),
         ..health("wiki")
     };
-    let page = html(target(failing()));
+    let page = html(managed(failing()));
     assert!(page.contains("id=\"target-todo\"") && page.contains("HTTP 503: down"));
     assert!(page.contains("4 changes") && page.contains("scim_target_failing.html"));
     // The page is the status, and has no link to itself.
@@ -188,7 +188,7 @@ fn an_error_says_what_to_do() {
     // The reason is known.
     let page = html(DirectoryScimTarget {
         has_token: Some(false),
-        ..target(failing())
+        ..managed(failing())
     });
     assert!(page.contains("id=\"target-no-token\"") && !page.contains("id=\"target-todo\""));
     assert!(page.contains("scim-target set-bearer-token wiki"));
@@ -206,7 +206,7 @@ fn what_was_asked_for_shows_while_it_is_so() {
             "You asked for a full comparison",
         ),
     ] {
-        let page = html_after(target(health), true, Some(done));
+        let page = html_after(managed(health), true, Some(done));
         assert!(
             page.contains("role=\"status\"") && page.contains(words),
             "{words}"
@@ -219,16 +219,16 @@ fn what_was_asked_for_shows_while_it_is_so() {
         (is_off(), Did::Asked),
         (health("wiki"), Did::Unknown),
     ] {
-        let page = html_after(target(health), true, Some(done));
+        let page = html_after(managed(health), true, Some(done));
         assert!(!page.contains("role=\"status\""), "{done:?}");
     }
 }
 
 #[test]
 fn switching_on_says_who_is_sent() {
-    let page = html(target(is_trial()));
+    let page = html(managed(is_trial()));
     assert!(page.contains("The trial found 3 changes.") && page.contains("<li>wiki_accounts</li>"));
-    let page = html(target(is_off()));
+    let page = html(managed(is_off()));
     assert!(page.contains("start a trial instead") && !page.contains("The trial found"));
 
     for (deletes, words) in [
@@ -238,7 +238,7 @@ fn switching_on_says_who_is_sent() {
         let page = html(DirectoryScimTarget {
             scope_groups: Some(Vec::new()),
             deletes: Some(deletes),
-            ..target(is_off())
+            ..managed(is_off())
         });
         assert!(page.contains("so nobody is.") && page.contains(words));
         assert!(!page.contains("<li>wiki_accounts</li>"));
@@ -251,7 +251,7 @@ fn a_locked_page_has_no_actions_and_a_way_to_unlock() {
         let locked = DirectoryScimTarget {
             switch_now: false,
             reconcile_now: false,
-            ..target(health.clone())
+            ..managed(health.clone())
         };
         // Also if the session is unlocked, but an access profile asks for a recent confirmation.
         for privileged in [false, true] {
@@ -278,7 +278,7 @@ fn what_the_reader_cannot_see_is_said() {
         deletes: None,
         has_token: None,
         is_partial: true,
-        ..target(ScimTargetHealth {
+        ..managed(ScimTargetHealth {
             is_partly_hidden: true,
             enabled: None,
             last_success: None,
@@ -319,7 +319,7 @@ fn the_address_shows_no_secret() {
         assert_eq!(shown_address(&url), (shown.to_string(), is_cut));
         let page = html(DirectoryScimTarget {
             url: Some(url),
-            ..target(health("wiki"))
+            ..managed(health("wiki"))
         });
         assert_eq!(page.contains("A part is left out"), is_cut);
         for secret in ["addr-user", "pa55", "k3y", "fr4gment", "t0ken"] {
@@ -334,7 +334,7 @@ fn text_of_others_is_escaped() {
         last_error: Some(EVIL.to_string()),
         ..health(EVIL)
     };
-    let mut page = target(evil.clone());
+    let mut page = managed(evil.clone());
     page.description = Some(EVIL.to_string());
     page.scope_groups = Some(vec![reference(DirectoryKind::Groups, 7, EVIL)]);
     page.groups = page.scope_groups.clone();
