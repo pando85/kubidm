@@ -71,8 +71,8 @@ Kanidm release that is the latest at that point.
 
 ## Next up
 
-State on 2026-12-26, after v1.13.0-rc.5. The last upstream sync is from 2026-12-21
-([#707](https://github.com/pando85/kubidm/pull/707)).
+State on 2026-12-26, after v1.13.0-rc.5. The last upstream sync is from 2026-12-31
+([#814](https://github.com/pando85/kubidm/pull/814)), up to upstream `2713c7965`.
 
 No maintainer decisions are open. Two were settled on 2026-12-22: the helm-kind CI job stays non-required, and read-only
 `db-scan` commands keep refusing to run next to the server (see the [operations backlog](#operations-backlog-)).
