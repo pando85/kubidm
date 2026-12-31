@@ -48,6 +48,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Replication: a server no longer rebuilds all its indexes each time it pulls changes. That took longer the more entries
   the database had, and other changes had to wait for it. Indexes are still rebuilt when the schema changes, on a
   refresh, and at start up if they are not those of this version
+- Replication: when every supplier of a server refuses to send it its changes, the server now says so loudly. It still
+  signs people in with its old data, also people who were deleted on other servers, and `/readyz` still answers 200. New
+  metric `kubidm_replication_peers_refusing`, `peers.refusing` in `/readyz`, another `message` there, and an error in
+  the log at once and then every 10 minutes. **Add an alert**, see
+  [Every supplier refuses](https://pando85.github.io/kubidm/master/runbooks/replication.html#every-supplier-refuses)
 
 ### Fixed
 
