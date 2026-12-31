@@ -5,8 +5,9 @@
 #
 #   1. The packages of upstream Kanidm, from their repository.
 #   2. Move to ours, from the suite "testing" of our repository, as the package page of the book
-#      says (book/src/packaging/ppa_packages.md). Keep both the same.
-#   3. Go back to the packages of upstream Kanidm.
+#      says (book/src/packaging/ppa_packages.md).
+#   3. Go back to the packages of upstream Kanidm, as the same page says.
+# Keep the apt commands of the test and of that page the same.
 #
 # After each step: getent, id and groups, SSH with key and with password, sudo, and the command
 # line tool, then sign-in again with the server stopped. For Kanidm's daemon the cache is expired
@@ -104,15 +105,51 @@ h_installed() {
     done
 }
 
+# Gone, or removed with only its configuration left: nothing half installed either.
 h_removed() {
-    local p
+    local p status
     for p in "$@"; do
-        if [[ "$(dpkg-query -W -f '${db:Status-Status}' "${p}" 2>/dev/null)" == installed ]]; then
-            echo "${p} is still installed"
+        status="$(dpkg-query -W -f '${db:Status-Status}' "${p}" 2>/dev/null || true)"
+        case "${status}" in
+            "" | not-installed | config-files) ;;
+            *)
+                echo "${p} is still there: ${status}"
+                return 1
+                ;;
+        esac
+    done
+    echo "ok removed: $*"
+}
+
+# The PAM and NSS modules that people sign in with are Kanidm's own files, and are configured.
+h_kanidm_modules() {
+    local file db
+    for file in "$(dpkg -L libpam-kanidm | grep '/pam_kanidm\.so$')" \
+        "$(dpkg -L libnss-kanidm | grep '/libnss_kanidm\.so\.2$')"; do
+        if [[ ! -f "${file}" || -L "${file}" ]]; then
+            echo "not a module of Kanidm: '${file}'"
+            return 1
+        fi
+        echo "ok ${file}"
+    done
+    for file in /etc/pam.d/common-{auth,account,session,password}; do
+        if ! grep -q 'pam_kanidm\.so' "${file}"; then
+            echo "${file} does not use pam_kanidm.so:"
+            cat "${file}"
             return 1
         fi
     done
-    echo "ok removed: $*"
+    if grep -r 'pam_kubidm' /etc/pam.d; then
+        echo "PAM still uses the module of Kubidm"
+        return 1
+    fi
+    for db in passwd group; do
+        if ! grep -qE "^${db}:.*[[:space:]]kanidm([[:space:]]|$)" /etc/nsswitch.conf; then
+            echo "nsswitch.conf does not use kanidm for ${db}"
+            return 1
+        fi
+    done
+    echo "ok PAM and NSS use the modules of Kanidm"
 }
 
 h_running() {
@@ -170,13 +207,13 @@ h_configure() {
     visudo -cf /etc/sudoers.d/c1
 }
 
-# As on the package page of the book, then purge what was replaced.
+# As on the package page of the book, with the same apt commands, then purge what was replaced.
 h_move_to_kubidm() {
     local site=https://pando85.github.io/kubidm/apt
     h_key "${site}/kubidm-archive-keyring.asc" /usr/share/keyrings/kubidm-archive-keyring.asc "${KUBIDM_KEY_FPR}"
     curl -fsSL --retry 3 -o /etc/apt/sources.list.d/kubidm.sources "${site}/kubidm-testing.sources"
-    apt-get update -qq -o APT::Update::Error-Mode=any
-    apt-get install -y -qq kubidm-archive-keyring kubidm kubidm-unixd >/dev/null
+    apt update -qq -o APT::Update::Error-Mode=any
+    apt install -y -qq kubidm-archive-keyring kubidm kubidm-unixd >/dev/null
     h_installed kubidm kubidm-unixd libpam-kubidm libnss-kubidm
     h_removed kanidm kanidm-unixd libpam-kanidm libnss-kanidm
     # Nothing is restarted by hand: people have to be able to sign in right after the change.
@@ -186,19 +223,25 @@ h_move_to_kubidm() {
     h_running kubidm-unixd kubidm-unixd-tasks
 }
 
+# As on the package page of the book, with the same apt commands.
 h_back_to_kanidm() {
+    local left
     h_kanidm_repository
     # Keep the changed configuration files, which is also what dpkg answers by default.
-    if ! apt-get install -y -qq -o Dpkg::Options::=--force-confold kanidm kanidm-unixd >/dev/null; then
-        # Only for whoever reads the log: this stays a failure.
-        echo "--- why apt can't do it"
-        apt-get install -s -o Debug::pkgProblemResolver=true kanidm kanidm-unixd 2>&1 | tail -n 40 || true
-        echo "--- the same with all four packages named"
-        apt-get install -s kanidm kanidm-unixd libpam-kanidm libnss-kanidm 2>&1 | grep -E '^(Inst|Remv|E:)' || true
+    apt-get install -y -qq -o Dpkg::Options::=--force-confold \
+        kanidm kanidm-unixd libpam-kanidm libnss-kanidm >/dev/null
+    h_installed kanidm kanidm-unixd libpam-kanidm libnss-kanidm
+    apt-get purge -y -qq kubidm-archive-keyring >/dev/null
+    rm /etc/apt/sources.list.d/kubidm.sources
+    h_removed kubidm kubidm-unixd libpam-kubidm libnss-kubidm kubidm-archive-keyring
+    # And no other package of ours.
+    left="$(dpkg-query -W -f '${db:Status-Status} ${Package}\n' '*kubidm*' |
+        grep -vE '^(not-installed|config-files) ' || true)"
+    if [[ -n "${left}" ]]; then
+        echo "packages of Kubidm are left: ${left}"
         return 1
     fi
-    h_installed kanidm kanidm-unixd libpam-kanidm libnss-kanidm
-    h_removed kubidm kubidm-unixd libpam-kubidm libnss-kubidm
+    h_kanidm_modules
     h_running kanidm-unixd kanidm-unixd-tasks
 }
 
@@ -262,7 +305,10 @@ h_checks() {
     elif [[ "${daemon}" == kanidm ]]; then
         # Kanidm's daemon denies a password until a lookup has found the server gone, which
         # happens by itself when the cached entry expires, after 5 minutes. Expire it now and
-        # look it up. Ours must not need this.
+        # look it up.
+        # Ours gets nothing of this, on purpose: it notices at the sign-in itself (CHANGELOG.md:
+        # "a password sign-in works with the cached credentials when the server is lost during
+        # the sign-in"), so its first sign-in without the server has to work.
         kanidm-unix cache-invalidate
         getent passwd c1_user >/dev/null
         out="$(kanidm-unix status 2>&1)"
