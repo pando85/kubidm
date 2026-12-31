@@ -266,6 +266,10 @@ bitflags::bitflags! {
         const APPLICATION    =              0b0000_0000_1000_0000;
         const OAUTH2_CLIENT            =    0b0000_0001_0000_0000;
         const FEATURE                  =    0b0000_0010_0000_0000;
+        /// Kubidm: changes of another server were applied, and the schema stays as it was. This
+        /// reloads what `SCHEMA` does, except for the schema and the indexes, see
+        /// `reload_for_replicated_changes`.
+        const REPLICATED               =    0b0000_0100_0000_0000;
     }
 }
 
@@ -3537,18 +3541,72 @@ impl<'a> QueryServerWriteTransaction<'a> {
         self.changed_flags.insert(ChangeFlag::SCHEMA);
     }
 
+    /// Kubidm: a pull is about to change entries, and this server has the schema of the supplier
+    /// already. A change of the schema rebuilds all indexes at commit, so don't report one here:
+    /// the backend updates the indexes with each entry that it writes.
+    ///
+    /// Everything else that follows a change of the schema is still reloaded, now and at commit.
+    /// The plugins can change other entries than those that were pulled, such as in a conflict,
+    /// and not all of these changes set a flag of their own.
+    pub(crate) fn reload_for_replicated_changes(&mut self) -> Result<(), OperationError> {
+        self.changed_flags.insert(ChangeFlag::REPLICATED);
+        DynGroup::reload(self)
+    }
+
+    /// Kubidm: go on as a server of the older domain level `level`, whose schema does not index
+    /// `attr`. The stored domain level stays, so the next reload of it raises this server again.
+    #[cfg(test)]
+    pub(crate) fn run_without_index(
+        &mut self,
+        level: DomainVersion,
+        attr: &Attribute,
+    ) -> Result<(), OperationError> {
+        self.d_info.get_mut().d_vers = level;
+        let attributes: Vec<SchemaAttribute> = self
+            .schema
+            .get_attributes()
+            .values()
+            .cloned()
+            .map(|mut attribute| {
+                if attribute.name == *attr {
+                    attribute.indexed = false;
+                }
+                attribute
+            })
+            .collect();
+        self.schema.update_attributes(attributes.into_iter())?;
+        self.be_txn.update_idxmeta(self.schema.reload_idxmeta())?;
+        self.resolve_filter_cache_clear = true;
+        Ok(())
+    }
+
     fn force_domain_reload(&mut self) {
         self.changed_flags
             .insert(ChangeFlag::DOMAIN | ChangeFlag::SYSTEM_CONFIG);
     }
 
-    /// Kubidm: reindex if an indexed attribute of the current schema has no index table.
-    pub(crate) fn reindex_if_missing(&mut self) -> Result<(), OperationError> {
+    /// Kubidm: reindex if the index tables are not those of the current schema.
+    ///
+    /// An indexed attribute can have no table yet. And a table can be left of an attribute that is
+    /// not indexed any more, for example after going back to an older patch release. Nothing keeps
+    /// it up to date, so it must be gone before a later version indexes the attribute again: that
+    /// would use the table as it is, and searches would miss entries.
+    ///
+    /// This compares only the names of the tables. A patch release that changes how the keys of an
+    /// index are made must also rebuild the indexes here, once per database: the old keys stay
+    /// otherwise, as neither a pull nor this check repairs them. The next domain level rebuilds
+    /// them anyway. The database already has an index version for this, see `upgrade_reindex`.
+    pub(crate) fn reindex_if_outdated(&mut self) -> Result<(), OperationError> {
         let missing = self.be_txn.missing_idxs()?;
-        if missing.is_empty() {
+        let unused = self.be_txn.unused_idxs()?;
+        if missing.is_empty() && unused.is_empty() {
             return Ok(());
         }
-        info!(count = missing.len(), "indexes are missing, reindexing");
+        info!(
+            ?missing,
+            ?unused,
+            "the indexes are not those of the schema, reindexing"
+        );
         self.reindex(false)
     }
 
@@ -3629,13 +3687,15 @@ impl<'a> QueryServerWriteTransaction<'a> {
                 self.reindex(false)?;
                 self.reload_schema()?;
             }
+        } else if self.changed_flags.intersects(ChangeFlag::REPLICATED) {
+            DynGroup::reload(self)?;
         }
 
         // We need to reload cryptographic providers before anything else so that
         // sync agreements and the domain can access their key material.
         if self
             .changed_flags
-            .intersects(ChangeFlag::SCHEMA | ChangeFlag::KEY_MATERIAL)
+            .intersects(ChangeFlag::SCHEMA | ChangeFlag::REPLICATED | ChangeFlag::KEY_MATERIAL)
         {
             self.reload_key_material()?;
         }
@@ -3647,10 +3707,12 @@ impl<'a> QueryServerWriteTransaction<'a> {
         //
         // Also note that changing sync agreements triggers an acp reload since
         // access controls need to be aware of these agreements.
-        if self
-            .changed_flags
-            .intersects(ChangeFlag::SCHEMA | ChangeFlag::ACP | ChangeFlag::SYNC_AGREEMENT)
-        {
+        if self.changed_flags.intersects(
+            ChangeFlag::SCHEMA
+                | ChangeFlag::REPLICATED
+                | ChangeFlag::ACP
+                | ChangeFlag::SYNC_AGREEMENT,
+        ) {
             self.reload_accesscontrols()?;
         } else {
             // On a reload the cache is dropped, otherwise we tell accesscontrols
@@ -3678,6 +3740,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
         self.changed_flags.remove(
             ChangeFlag::DOMAIN
                 | ChangeFlag::SCHEMA
+                | ChangeFlag::REPLICATED
                 | ChangeFlag::FEATURE
                 | ChangeFlag::SYSTEM_CONFIG
                 | ChangeFlag::ACP

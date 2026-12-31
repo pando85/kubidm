@@ -9,7 +9,7 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 ## [Unreleased]
 
-Target: Kubidm 1.13.0.
+Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 **Behaviour changes operators must know:**
 
@@ -42,6 +42,19 @@ Target: Kubidm 1.13.0.
 - Administrators can end the sessions of another person, with `kubidm person session status` and `destroy`. Before, the
   server answered 404, because no built-in rule allowed it. The audit event `session.revoked` says who did it. See
   [Ending the Sessions of a Person](https://pando85.github.io/kubidm/master/accounts/authentication_and_credentials.html#ending-the-sessions-of-a-person)
+
+### Changed
+
+- Replication: a server no longer rebuilds all its indexes each time it pulls changes. That took longer the more entries
+  the database had, and other changes had to wait for it. Indexes are still rebuilt when the schema changes, on a
+  refresh, and at start up if they are not those of this version
+
+### Fixed
+
+- An OAuth2 client with the same group in two custom claims: after the group was removed from one of them, a search for
+  the clients of that group missed this one. If the group was then deleted, the client still referred to it. A pull from
+  another server repaired the index, so this mostly affects single servers. The upgrade repairs the index. Kanidm has
+  the same code
 
 ## [v1.13.0-rc.6] - 2026-12-31
 
