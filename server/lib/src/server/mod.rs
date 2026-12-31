@@ -3591,6 +3591,11 @@ impl<'a> QueryServerWriteTransaction<'a> {
     /// not indexed any more, for example after going back to an older patch release. Nothing keeps
     /// it up to date, so it must be gone before a later version indexes the attribute again: that
     /// would use the table as it is, and searches would miss entries.
+    ///
+    /// This compares only the names of the tables. A patch release that changes how the keys of an
+    /// index are made must also rebuild the indexes here, once per database: the old keys stay
+    /// otherwise, as neither a pull nor this check repairs them. The next domain level rebuilds
+    /// them anyway. The database already has an index version for this, see `upgrade_reindex`.
     pub(crate) fn reindex_if_outdated(&mut self) -> Result<(), OperationError> {
         let missing = self.be_txn.missing_idxs()?;
         let unused = self.be_txn.unused_idxs()?;

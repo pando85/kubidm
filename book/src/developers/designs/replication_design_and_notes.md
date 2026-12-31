@@ -1043,6 +1043,8 @@ An index that misses an entry gives wrong search and access results without an e
   `repl/tests/index_content.rs` fail then.
 - After each replication test with two servers, the indexes are compared with the entries before anything rebuilds them.
   If that fails, fix the index update. Don't add a rebuild.
+- Start up compares only the names of the index tables. If a patch release changes how the keys of an index are made, it
+  must also rebuild all indexes once at start up. Otherwise the old keys stay.
 
 `kubidmd database reindex` rebuilds all indexes by hand.
 

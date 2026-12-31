@@ -2203,8 +2203,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use crate::{
-        be::BackendTransaction,
+        be::{BackendTransaction, REINDEX_COUNT},
         prelude::*,
+        server::migrations::START_AS_RELEASE,
         testkit::assert_indexes_match_entries,
         value::{CredUpdateSessionPerms, CredentialType, IntentTokenState},
         valueset::ValueSetCredentialType,
@@ -3374,6 +3375,18 @@ mod tests {
         server.initialise_helper(ct, DOMAIN_TGT_LEVEL).await
     }
 
+    /// Restart the server as a release, and return how often that rebuilt the indexes. The first
+    /// such start on the database of a pre-release repeats the last domain migration, which
+    /// rebuilds them. A pre-release does that at every start.
+    async fn kubidm_restart_as_release(server: &QueryServer, ct: Duration) -> usize {
+        let before = REINDEX_COUNT.get();
+        START_AS_RELEASE.set(true);
+        let result = kubidm_restart(server, ct).await;
+        START_AS_RELEASE.set(false);
+        result.expect("start up failed");
+        REINDEX_COUNT.get() - before
+    }
+
     /// Remove `uuids` permanently (delete, purge the recycle bin, then reap the
     /// tombstones), as if the database never had them. Returns a time after the purge.
     async fn kubidm_purge_entries(server: &QueryServer, ct: Duration, uuids: &[Uuid]) -> Duration {
@@ -4342,12 +4355,47 @@ mod tests {
             .is_empty());
     }
 
+    /// The schema indexes an attribute that this database has no index table for. A release has no
+    /// migration to run at start up, so nothing else rebuilds the indexes.
+    #[qs_test]
+    async fn test_kubidm_missing_index_created_by_release(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        kubidm_restart_as_release(server, ct).await;
+
+        let mut write_txn = server.write(ct + Duration::from_secs(1)).await.unwrap();
+        write_txn
+            .run_without_index(DOMAIN_TGT_LEVEL, &Attribute::DisplayName)
+            .expect("failed to change the schema");
+        write_txn.reindex(false).expect("failed to reindex");
+        write_txn.commit().expect("Unable to commit");
+        let index = "idx_eq_displayname".to_string();
+        let mut read_txn = server.read().await.unwrap();
+        let indexes = read_txn.get_be_txn().list_indexes().unwrap();
+        assert!(!indexes.contains(&index));
+        drop(read_txn);
+
+        let ct = ct + Duration::from_secs(2);
+        assert_eq!(kubidm_restart_as_release(server, ct).await, 1);
+
+        let mut read_txn = server.read().await.unwrap();
+        let indexes = read_txn.get_be_txn().list_indexes().unwrap();
+        assert!(indexes.contains(&index));
+        drop(read_txn);
+        assert_indexes_match_entries(server).await;
+
+        // It is not repeated.
+        let ct = ct + Duration::from_secs(1);
+        assert_eq!(kubidm_restart_as_release(server, ct).await, 0);
+    }
+
     /// An index table that the schema does not use is not kept up to date. Start up removes it, so
     /// that a later version that indexes the attribute again makes a new one.
     #[qs_test]
-    async fn test_kubidm_unused_index_removed(server: &QueryServer) {
+    async fn test_kubidm_unused_index_removed_by_release(server: &QueryServer) {
         let ct = duration_from_epoch_now();
-        let mut write_txn = server.write(ct).await.unwrap();
+        kubidm_restart_as_release(server, ct).await;
+
+        let mut write_txn = server.write(ct + Duration::from_secs(1)).await.unwrap();
         let be_txn = write_txn.get_be_txn();
         assert_eq!(be_txn.unused_idxs(), Ok(Vec::new()));
         be_txn
@@ -4360,14 +4408,13 @@ mod tests {
         );
         write_txn.commit().expect("Unable to commit");
 
-        kubidm_restart(server, ct + Duration::from_secs(1))
-            .await
-            .expect("start up failed");
-
-        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
-        assert_eq!(write_txn.get_be_txn().unused_idxs(), Ok(Vec::new()));
-        drop(write_txn);
+        let ct = ct + Duration::from_secs(2);
+        assert_eq!(kubidm_restart_as_release(server, ct).await, 1);
         assert_indexes_match_entries(server).await;
+
+        // It is not repeated.
+        let ct = ct + Duration::from_secs(1);
+        assert_eq!(kubidm_restart_as_release(server, ct).await, 0);
     }
 
     /// The parser refuses a profile that still has a retired PIP condition (say, one
