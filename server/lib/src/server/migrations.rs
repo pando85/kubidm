@@ -356,8 +356,9 @@ impl QueryServer {
         // Kubidm: the fork's schema is in memory, so a new version can index an attribute
         // that this database has no index table for, without any domain migration that
         // would reindex. Writing the attribute would then fail. This does not depend on
-        // the extension level, as another replica may already have raised that.
-        write_txn.reindex_if_missing()?;
+        // the extension level, as another replica may already have raised that. Replication
+        // relies on this too: a pull does not rebuild the indexes.
+        write_txn.reindex_if_outdated()?;
 
         // Kubidm: apply the fork's persistent extensions. They are versioned by their own
         // marker, never by the upstream domain or patch level: a database converted from
@@ -2202,7 +2203,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     use crate::{
+        be::BackendTransaction,
         prelude::*,
+        testkit::assert_indexes_match_entries,
         value::{CredUpdateSessionPerms, CredentialType, IntentTokenState},
         valueset::ValueSetCredentialType,
     };
@@ -4337,6 +4340,34 @@ mod tests {
             .missing_idxs()
             .expect("failed to list the indexes")
             .is_empty());
+    }
+
+    /// An index table that the schema does not use is not kept up to date. Start up removes it, so
+    /// that a later version that indexes the attribute again makes a new one.
+    #[qs_test]
+    async fn test_kubidm_unused_index_removed(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let mut write_txn = server.write(ct).await.unwrap();
+        let be_txn = write_txn.get_be_txn();
+        assert_eq!(be_txn.unused_idxs(), Ok(Vec::new()));
+        be_txn
+            .get_idlayer()
+            .create_idx(&Attribute::from("not_indexed_now"), IndexType::Equality)
+            .expect("failed to create the index");
+        assert_eq!(
+            be_txn.unused_idxs(),
+            Ok(vec!["idx_eq_not_indexed_now".to_string()])
+        );
+        write_txn.commit().expect("Unable to commit");
+
+        kubidm_restart(server, ct + Duration::from_secs(1))
+            .await
+            .expect("start up failed");
+
+        let mut write_txn = server.write(ct + Duration::from_secs(2)).await.unwrap();
+        assert_eq!(write_txn.get_be_txn().unused_idxs(), Ok(Vec::new()));
+        drop(write_txn);
+        assert_indexes_match_entries(server).await;
     }
 
     /// The parser refuses a profile that still has a retired PIP condition (say, one

@@ -19,6 +19,11 @@ impl IdxKey {
     pub fn new(attr: Attribute, itype: IndexType) -> Self {
         IdxKey { attr, itype }
     }
+
+    /// Kubidm: the name of the table that holds this index.
+    pub(super) fn table_name(&self) -> String {
+        format!("idx_{}_{}", self.itype.as_idx_str(), self.attr.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -2114,6 +2114,11 @@ impl Entry<EntrySealed, EntryCommitted> {
                                 if sz > 0 {
                                     pre_idx_keys.sort_unstable();
                                     post_idx_keys.sort_unstable();
+                                    // Kubidm: a value set can give the same key more than once,
+                                    // such as a group in two claims of an OAuth2 client. If one
+                                    // of them is removed, the entry still has the key.
+                                    pre_idx_keys.dedup();
+                                    post_idx_keys.dedup();
 
                                     let mut pre_iter = pre_idx_keys.iter();
                                     let mut post_iter = post_idx_keys.iter();
