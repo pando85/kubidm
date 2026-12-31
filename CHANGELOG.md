@@ -7,9 +7,17 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
-## [Unreleased]
+## [v1.13.0-rc.6] - 2026-12-31
 
-Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+Sixth Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.6` (and `kubidm-tools`, `radius`). Stable 1.13.0 follows once the rc has soaked and
+upstream Kanidm finalises its 1.13 storage series.
+
+**Upgrading from 1.13.0-rc.5:** back up first. There is nothing to check or change before or after. The Kubidm extension
+level stays at 8. To go back, stop the server and restore the backup with 1.13.0-rc.5, see
+[Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back). If you come from an older
+release candidate, read the sections below too. To migrate from Kanidm 1.12, see
+[Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
 
 ### Added
 
@@ -21,6 +29,8 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   the members of others, and what these rights are in plain words. Delegations can be added and ended there. The page of
   a group lists those about it. See
   [Delegated Administration](https://pando85.github.io/kubidm/master/access_control/delegation.html#in-the-web-interface)
+- The book describes how to install the Debian and Ubuntu packages from our repository, see
+  [Debian and Ubuntu Packages](https://pando85.github.io/kubidm/master/packaging/ppa_packages.html)
 
 ### Fixed
 

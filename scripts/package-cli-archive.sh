@@ -21,7 +21,11 @@ install -m 0755 "${build}/kubidm" "${staging}/${name}/kubidm"
 # The build script of the tool writes them below the build directory.
 for file in kubidm.bash _kubidm kubidm.fish; do
     found="$(find "${build}/build" -type f -path "*/completions/${file}" -print -quit)"
-    [ -n "${found}" ] || { echo "error: no completion file ${file} below ${build}/build" >&2; exit 1; }
+    # The Release workflow runs this after the tag exists, so a missing file must not stop it.
+    if [ -z "${found}" ]; then
+        echo "::warning::no completion file ${file} below ${build}/build, the archive has none"
+        continue
+    fi
     install -m 0644 "${found}" "${staging}/${name}/completions/${file}"
 done
 install -m 0644 examples/config "${staging}/${name}/config"

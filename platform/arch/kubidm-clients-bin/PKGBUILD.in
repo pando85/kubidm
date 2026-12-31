@@ -26,9 +26,13 @@ package() {
     install -Dm644 LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.md"
 
     # The archives of releases up to 1.13.0-rc.5 have no completions and no sample configuration.
-    if [[ -d completions ]]; then
+    if [[ -f completions/kubidm.bash ]]; then
         install -Dm644 completions/kubidm.bash "$pkgdir/usr/share/bash-completion/completions/kubidm"
+    fi
+    if [[ -f completions/_kubidm ]]; then
         install -Dm644 completions/_kubidm "$pkgdir/usr/share/zsh/site-functions/_kubidm"
+    fi
+    if [[ -f completions/kubidm.fish ]]; then
         install -Dm644 completions/kubidm.fish "$pkgdir/usr/share/fish/vendor_completions.d/kubidm.fish"
     fi
     if [[ -f config ]]; then

@@ -1,6 +1,6 @@
 # Kubidm roadmap
 
-Last updated: 2026-12-26
+Last updated: 2026-12-31
 
 This file is the source of truth for planned work. Every PR that starts, advances, finishes or defers an item updates
 that item's row (status and PR link) in the same PR. Change only the rows you own.
@@ -25,10 +25,13 @@ goal.
    [#794](https://github.com/pando85/kubidm/pull/794), [#796](https://github.com/pando85/kubidm/pull/796),
    [#797](https://github.com/pando85/kubidm/pull/797)): group memberships after replication, dynamic groups, sessions,
    Unix clients, the migration from Kanidm, and more administration in the web interface.
-3. **In progress:** the next checks of replication and of ended sessions.
-4. **The rest of the backlog**, in the order below, with more release candidates along the way.
-5. **The upstream release with the token rework**, 1.13.0 or 1.14.0, which unblocks the last items, listed below.
-6. **Stable 1.13.0**, which publishes `1.13` and `latest`.
+3. **v1.13.0-rc.6:** prepared on 2026-12-31. It brings delegations in the web interface
+   ([#802](https://github.com/pando85/kubidm/pull/802)) and the Arch Linux packages
+   ([#815](https://github.com/pando85/kubidm/pull/815)).
+4. **In progress:** the next checks of replication and of ended sessions.
+5. **The rest of the backlog**, in the order below, with more release candidates along the way.
+6. **The upstream release with the token rework**, 1.13.0 or 1.14.0, which unblocks the last items, listed below.
+7. **Stable 1.13.0**, which publishes `1.13` and `latest`.
 
 ### Order of the backlog
 
@@ -71,7 +74,7 @@ Kanidm release that is the latest at that point.
 
 ## Next up
 
-State on 2026-12-26, after v1.13.0-rc.5. The last upstream sync is from 2026-12-31
+State on 2026-12-31, with v1.13.0-rc.6 prepared. The last upstream sync is from 2026-12-31
 ([#814](https://github.com/pando85/kubidm/pull/814)), up to upstream `2713c7965`.
 
 No maintainer decisions are open. Two were settled on 2026-12-22: the helm-kind CI job stays non-required, and read-only
@@ -85,19 +88,14 @@ on 2026-12-23 ([#738](https://github.com/pando85/kubidm/pull/738)), v1.13.0-rc.3
 ([#751](https://github.com/pando85/kubidm/pull/751)), v1.13.0-rc.4 on 2026-12-25
 ([#776](https://github.com/pando85/kubidm/pull/776)) and v1.13.0-rc.5 on 2026-12-26
 ([#798](https://github.com/pando85/kubidm/pull/798)), the last three with extension level 8. They are pre-releases: the
-`1.13` and `latest` tags are not moved. Next, soak rc.5 and finish the rows marked "Before stable 1.13.0" in the
-[operations backlog](#operations-backlog-). Then cut stable 1.13.0, which publishes `1.13` and `latest`, once upstream
-Kanidm finalises its 1.13 storage series.
+`1.13` and `latest` tags are not moved. v1.13.0-rc.6 is prepared, with the same extension level. Next, soak rc.6 and
+finish the rows marked "Before stable 1.13.0" in the [operations backlog](#operations-backlog-). Then cut stable 1.13.0,
+which publishes `1.13` and `latest`, once upstream Kanidm finalises its 1.13 storage series.
 
-Finished since rc.4: access that stayed after it was taken away, changes to `idm_high_privilege` during the migration
-from Kanidm, and the pages of OAuth2 clients ([#791](https://github.com/pando85/kubidm/pull/791)), the build and the
-signing of our own Debian and Ubuntu packages, but not yet the page that says how to install them
-([#793](https://github.com/pando85/kubidm/pull/793)), sessions that end with their credential, a stricter merge of API
-tokens, UIDs and GIDs that a host has already, and the rule editor for dynamic groups
-([#794](https://github.com/pando85/kubidm/pull/794)), dynamic groups whose rules form a loop, and the state of a server
-for its operators ([#796](https://github.com/pando85/kubidm/pull/796)). The last ones are changes of one group on two
-servers that no longer delete it, searches with a "not" that find the right entries, and the state of each replication
-partner ([#797](https://github.com/pando85/kubidm/pull/797)). The operations backlog goes on.
+Finished since rc.5: delegations in the web interface ([#802](https://github.com/pando85/kubidm/pull/802)), the page
+that says how to install our Debian and Ubuntu packages ([#801](https://github.com/pando85/kubidm/pull/801)), and the
+AUR packages of the command line tool ([#815](https://github.com/pando85/kubidm/pull/815)). The operations backlog goes
+on.
 
 Next, in order:
 
@@ -340,6 +338,7 @@ this.
 | Release v1.13.0-rc.3: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.3`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#751](https://github.com/pando85/kubidm/pull/751) |
 | Release v1.13.0-rc.4: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.4`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#776](https://github.com/pando85/kubidm/pull/776) |
 | Release v1.13.0-rc.5: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.5`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#798](https://github.com/pando85/kubidm/pull/798) |
+| Release v1.13.0-rc.6: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.6`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | 🔄     |                                                    |
 | Stable v1.13.0 (publishes `1.13` and `latest`): after the rc has soaked and upstream Kanidm finalises its 1.13 storage series                                                                                                                                                                                                                                                     | ⏳     |                                                    |
 | Before stable 1.13.0: `qs_test_access_reload_strict_for_builtin_acp` and `qs_test_migrations_builtin_acp_rewrite_strict` pass in release builds too. There a broken built-in rule is repaired by `domain remigrate`, as operators do it. CI runs both in a release-shaped build of the compatibility matrix, so that neither fails unnoticed.                                     | ✅     | [#746](https://github.com/pando85/kubidm/pull/746) |
 | Before stable 1.13.0: run the compatibility matrix and image swap with a non-pre-release version. The matrix migrates Kanidm 1.12.4 and 1.11.x with a stable-version build on every pull request; the 1.13.0 release PR adds the image swap                                                                                                                                       | ⏳     |                                                    |
@@ -359,6 +358,7 @@ this.
 | After rc.3: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.3` and `OLD_LEVEL` `8` in `scripts/test-upgrade-from-release.sh`                                                                                                                                                                                                                                          | ✅     | [#752](https://github.com/pando85/kubidm/pull/752) |
 | After rc.4: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.4` in `scripts/upgrade-test-lib.sh`. The restore over the database becomes a check once a release raises the extension level                                                                                                                                                                              | ✅     | [#788](https://github.com/pando85/kubidm/pull/788) |
 | After rc.5: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.5` in `scripts/upgrade-test-lib.sh`                                                                                                                                                                                                                                                                       | ✅     | [#800](https://github.com/pando85/kubidm/pull/800) |
+| After rc.6: `master` back to `1.13.0-dev`, and `OLD_VERSION` `1.13.0-rc.6` in `scripts/upgrade-test-lib.sh`                                                                                                                                                                                                                                                                       | ⏳     |                                                    |
 | Merge upstream sync PRs within 48 h                                                                                                                                                                                                                                                                                                                                               | ⏳     |                                                    |
 | CI: master checks run one at a time per workflow; a newer push replaces the queued run (#680, #689)                                                                                                                                                                                                                                                                               | ✅     | [#689](https://github.com/pando85/kubidm/pull/689) |
 | Release rule: stable patch releases add no extension level or stored data; snapshot guard and upgrade docs                                                                                                                                                                                                                                                                        | ✅     | [#720](https://github.com/pando85/kubidm/pull/720) |
