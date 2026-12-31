@@ -124,16 +124,15 @@ very little gain.
 
 ## Attack Detection
 
-[RFC9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
-specifically calls out that when refresh token reuse is detected then all tokens of the session should be canceled to
-cause a new authorisation code flow to be initiated.
+[RFC9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2) specifically calls out that when
+refresh token reuse is detected then all tokens of the session should be canceled to cause a new authorisation code flow
+to be initiated.
 
 ## Inactive Refresh Tokens
 
-Similar
-[RFC9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2)
-also discusses that inactive tokens should be invalidated after a period of time. From the view of the refresh token
-this is performed by an internal exp field in the encrypted refresh token.
+Similar [RFC9700 section 4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2) also discusses that
+inactive tokens should be invalidated after a period of time. From the view of the refresh token this is performed by an
+internal exp field in the encrypted refresh token.
 
 From the servers side we will require a "not after" parameter that is updated on token activity. This will also require
 inactive session cleanup in the server which can be extended into the session consistency plugin that already exists.
