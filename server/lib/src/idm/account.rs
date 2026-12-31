@@ -16,6 +16,7 @@ use crate::{
     plugins::session::session_credential_exists,
     prelude::*,
     schema::SchemaTransaction,
+    server::access::Access,
     value::{IntentTokenState, PartialValue, SessionState, Value},
 };
 use kubidm_lib_crypto::CryptoPolicy;
@@ -999,6 +1000,17 @@ impl IdmServerProxyWriteTransaction<'_> {
         &mut self,
         dte: &DestroySessionTokenEvent,
     ) -> Result<(), OperationError> {
+        // Provide the event to impersonate. Notice how we project this with readwrite
+        // capability? This is because without this we'd force re-auths to end
+        // a session and we don't want that! you should always be able to logout!
+        // Kubidm: only for one's own sessions. Ending those of others is an administrative
+        // change, which needs a privileged session like any other.
+        let ident = if dte.ident.get_uuid() == dte.target {
+            dte.ident.project_with_scope(AccessScope::ReadWrite)
+        } else {
+            dte.ident.clone()
+        };
+
         // Delete the attribute with uuid.
         let modlist = ModifyList::new_list(vec![Modify::Removed(
             Attribute::UserAuthTokenSession,
@@ -1024,10 +1036,7 @@ impl IdmServerProxyWriteTransaction<'_> {
                     )
                 ])),
                 &modlist,
-                // Provide the event to impersonate. Notice how we project this with readwrite
-                // capability? This is because without this we'd force re-auths to end
-                // a session and we don't want that! you should always be able to logout!
-                &dte.ident.project_with_scope(AccessScope::ReadWrite),
+                &ident,
             )
             .map_err(|e| {
                 admin_error!("Failed to destroy user auth token {:?}", e);
@@ -1126,6 +1135,38 @@ impl IdmServerProxyReadTransaction<'_> {
         &mut self,
         lte: &ListUserAuthTokenEvent,
     ) -> Result<Vec<UatStatus>, OperationError> {
+        // Kubidm: the search below leaves out what may not be read, which would look as if the
+        // account had no sessions. Say so instead. The answer is the same if there is no such
+        // account, to not tell which UUIDs exist.
+        let entry = self
+            .qs_read
+            .internal_search_uuid(lte.target)
+            .map_err(|err| match err {
+                OperationError::NoMatchingEntries => {
+                    security_access!("denied ❌ - there is no such account");
+                    OperationError::AccessDenied
+                }
+                err => err,
+            })?;
+        let sessions_readable = self
+            .qs_read
+            .get_accesscontrols()
+            .effective_permission_check(
+                &lte.ident,
+                Some(BTreeSet::from([Attribute::UserAuthTokenSession])),
+                std::slice::from_ref(&entry),
+            )?
+            .iter()
+            .any(|permission| match &permission.search {
+                Access::Grant => true,
+                Access::Allow(attrs) => attrs.contains(&Attribute::UserAuthTokenSession),
+                Access::Deny => false,
+            });
+        if !sessions_readable {
+            security_access!("denied ❌ - the sessions of the account may not be read");
+            return Err(OperationError::AccessDenied);
+        }
+
         // Make an event from the request
         let srch = match SearchEvent::from_target_uuid_request(
             lte.ident.clone(),
@@ -1274,8 +1315,16 @@ impl IdmServerProxyReadTransaction<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{idm::accountpolicy::ResolvedAccountPolicy, prelude::*};
+    use super::DestroySessionTokenEvent;
+    use crate::{
+        credential::Credential,
+        idm::accountpolicy::ResolvedAccountPolicy,
+        prelude::*,
+        value::{AuthType, Session, SessionState},
+    };
+    use kubidm_lib_crypto::CryptoPolicy;
     use kubidm_proto::internal::UiHint;
+    use time::OffsetDateTime;
 
     #[test]
     fn test_empty_credential_status_is_valid() {
@@ -1296,6 +1345,119 @@ mod tests {
         assert_eq!(details.len(), 1);
         assert_eq!(details[0].uuid, uuid);
         assert_eq!(details[0].tag, "test passkey");
+    }
+
+    /// Kubidm: who may reset the credentials of a person may end their sessions, with a
+    /// privileged session. They may not add one or change one.
+    #[idm_test]
+    async fn test_idm_account_sessions_of_others_only_end(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+    ) {
+        let ct = duration_from_epoch_now();
+        let cred = Credential::new_password_only(
+            &CryptoPolicy::minimum(),
+            "a password for the test",
+            OffsetDateTime::UNIX_EPOCH + ct,
+        )
+        .expect("credential");
+        let session = |session_id: Uuid, scope: SessionScope| {
+            Value::Session(
+                session_id,
+                Session {
+                    label: "test".to_string(),
+                    state: SessionState::NeverExpires,
+                    issued_at: OffsetDateTime::UNIX_EPOCH + ct,
+                    issued_by: IdentityId::User(UUID_TESTPERSON_1),
+                    cred_id: cred.uuid,
+                    scope,
+                    type_: AuthType::Password,
+                    ext_metadata: Default::default(),
+                },
+            )
+        };
+        let ended = Uuid::new_v4();
+        let kept = Uuid::new_v4();
+
+        let mut write = idms.proxy_write(ct).await.unwrap();
+        write
+            .qs_write
+            .internal_create(vec![E_TESTPERSON_1.clone(), E_TESTPERSON_2.clone()])
+            .expect("create");
+        write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_IDM_SERVICE_DESK,
+                &ModifyList::new_append(Attribute::Member, Value::ReferN(UUID_TESTPERSON_2)),
+            )
+            .expect("member");
+        write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_TESTPERSON_1,
+                &ModifyList::new_list(vec![
+                    Modify::Present(
+                        Attribute::PrimaryCredential,
+                        Value::Cred("primary".to_string(), cred.clone()),
+                    ),
+                    Modify::Present(
+                        Attribute::UserAuthTokenSession,
+                        session(ended, SessionScope::ReadOnly),
+                    ),
+                    Modify::Present(
+                        Attribute::UserAuthTokenSession,
+                        session(kept, SessionScope::ReadOnly),
+                    ),
+                ]),
+            )
+            .expect("sessions");
+        let desk = write
+            .qs_write
+            .impersonate_uuid_as_readwrite_identity(UUID_TESTPERSON_2)
+            .expect("identity");
+
+        // A new session, and more rights for one that exists.
+        let target = f_eq(Attribute::Uuid, PartialValue::Uuid(UUID_TESTPERSON_1));
+        for session_id in [Uuid::new_v4(), kept] {
+            assert_eq!(
+                write.qs_write.impersonate_modify(
+                    &filter!(target.clone()),
+                    &filter_all!(target.clone()),
+                    &ModifyList::new_append(
+                        Attribute::UserAuthTokenSession,
+                        session(session_id, SessionScope::ReadWrite),
+                    ),
+                    &desk,
+                ),
+                Err(OperationError::AccessDenied)
+            );
+        }
+
+        let mut dte = DestroySessionTokenEvent {
+            ident: desk.project_with_scope(AccessScope::ReadOnly),
+            target: UUID_TESTPERSON_1,
+            token_id: ended,
+        };
+        assert_eq!(
+            write.account_destroy_session_token(&dte),
+            Err(OperationError::AccessDenied)
+        );
+        dte.ident = desk;
+        write
+            .account_destroy_session_token(&dte)
+            .expect("the session was not ended");
+
+        let entry = write
+            .qs_write
+            .internal_search_uuid(UUID_TESTPERSON_1)
+            .expect("person");
+        let sessions = entry
+            .get_ava_as_session_map(Attribute::UserAuthTokenSession)
+            .expect("sessions");
+        assert_eq!(sessions.len(), 2);
+        assert!(matches!(sessions[&ended].state, SessionState::RevokedAt(_)));
+        assert!(matches!(sessions[&kept].state, SessionState::NeverExpires));
+        assert_eq!(sessions[&kept].scope, SessionScope::ReadOnly);
     }
 
     #[idm_test]
