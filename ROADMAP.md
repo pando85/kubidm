@@ -283,7 +283,7 @@ line tool.
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Delegation management                                 | ✅                                              | ✅     | [#802](https://github.com/pando85/kubidm/pull/802) |
-| SCIM target management: status, dry-run and reconcile | ✅                                              | ✅     |                                                    |
+| SCIM target management: status, dry-run and reconcile | ✅                                              | ✅     | [#822](https://github.com/pando85/kubidm/pull/822) |
 | Federation provider management and account linking    | ⚠️ federation CLI/SDK and account-linking first | ⏳     |                                                    |
 
 An access control profile can need an unlocked session also to read (`acp_require_reauth`). Until then the lists of
