@@ -10,11 +10,34 @@
 >
 > Kubidm has no packages in Linux distributions, Homebrew, FreeBSD ports, crates.io or PyPI yet. Don't install a package
 > named `kubidm` from there: it doesn't come from this project. Our packages for Debian and Ubuntu come from
-> [our own repository](packaging/ppa_packages.md).
+> [our own repository](packaging/ppa_packages.md), and those for Arch Linux are
+> [`kubidm-clients` and `kubidm-clients-bin` in the AUR](#arch-linux).
 
 ## Debian and Ubuntu
 
 Install the package `kubidm` from [our repository](packaging/ppa_packages.md).
+
+## Arch Linux
+
+The command line tool is in the AUR, for x86_64 and aarch64. Install one of the two packages:
+
+- [`kubidm-clients-bin`](https://aur.archlinux.org/packages/kubidm-clients-bin) has the binary of the release.
+- [`kubidm-clients`](https://aur.archlinux.org/packages/kubidm-clients) builds it from the source of the release.
+
+```bash
+git clone https://aur.archlinux.org/kubidm-clients-bin.git
+cd kubidm-clients-bin
+makepkg -si
+```
+
+While there is no stable release of Kubidm, the packages have the newest release candidate. After the first stable
+release they have stable releases only.
+
+Both also install the command `kanidm`, so they replace `kanidm-clients`, and pacman asks you to remove that. If you
+changed `/etc/kanidm/config`, pacman keeps it as `/etc/kanidm/config.pacsave`. Move it to `/etc/kubidm/config`. A sample
+configuration is in `/usr/share/kubidm/config`.
+
+The packages have no Unix integration (PAM and NSS).
 
 ## From a release
 

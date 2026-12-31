@@ -263,8 +263,9 @@
       automerge: false,
     },
     {
-      description: 'Review by hand what runs in the workflows that can push a tag or lead to the package signing key',
+      description: 'Review by hand what runs in the workflows that can push a tag, lead to the package signing key or hold the AUR key',
       matchFileNames: [
+        '.github/workflows/aur_publish.yml',
         '.github/workflows/auto-tag.yml',
         '.github/workflows/debian_packages.yml',
         '.github/workflows/kubidm_book.yml',
