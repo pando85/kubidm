@@ -38,7 +38,7 @@ fn main() {
         generate_to(
             shell,
             &mut KubidmUnixParser::command(),
-            "kubidm_unix",
+            "kubidm-unix",
             comp_dir.clone(),
         )
         .ok();

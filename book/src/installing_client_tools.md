@@ -10,11 +10,34 @@
 >
 > Kubidm has no packages in Linux distributions, Homebrew, FreeBSD ports, crates.io or PyPI yet. Don't install a package
 > named `kubidm` from there: it doesn't come from this project. Our packages for Debian and Ubuntu come from
-> [our own repository](packaging/ppa_packages.md).
+> [our own repository](packaging/ppa_packages.md), and those for Arch Linux are
+> [`kubidm-clients` and `kubidm-clients-bin` in the AUR](#arch-linux).
 
 ## Debian and Ubuntu
 
 Install the package `kubidm` from [our repository](packaging/ppa_packages.md).
+
+## Arch Linux
+
+The command line tool is in the AUR, for x86_64 and aarch64. Install one of the two packages:
+
+- [`kubidm-clients-bin`](https://aur.archlinux.org/packages/kubidm-clients-bin) has the binary of the release.
+- [`kubidm-clients`](https://aur.archlinux.org/packages/kubidm-clients) builds it from the source of the release.
+
+```bash
+git clone https://aur.archlinux.org/kubidm-clients-bin.git
+cd kubidm-clients-bin
+makepkg -si
+```
+
+While there is no stable release of Kubidm, the packages have the newest release candidate. After the first stable
+release they have stable releases only.
+
+Both also install the command `kanidm`, so they replace `kanidm-clients`, and pacman asks you to remove that. If you
+changed `/etc/kanidm/config`, pacman keeps it as `/etc/kanidm/config.pacsave`. Move it to `/etc/kubidm/config`. A sample
+configuration is in `/usr/share/kubidm/config`.
+
+The packages have no Unix integration (PAM and NSS).
 
 ## From a release
 
@@ -22,7 +45,7 @@ Every [Kubidm release](https://github.com/pando85/kubidm/releases) has the `kubi
 x86_64 and aarch64. It needs glibc 2.38 or later, such as in Debian 13 or Ubuntu 24.04. This example is for x86_64:
 
 ```bash
-VERSION=1.13.0-rc.5
+VERSION=1.13.0-rc.6
 NAME="kubidm-${VERSION}-x86_64-unknown-linux-gnu"
 curl -fLO "https://github.com/pando85/kubidm/releases/download/v${VERSION}/${NAME}.tar.gz"
 curl -fLO "https://github.com/pando85/kubidm/releases/download/v${VERSION}/SHA256SUMS"
@@ -45,13 +68,13 @@ This is a "last resort" and we don't really recommend this for day to day usage.
 ```bash
 echo '{}' > ~/.cache/kubidm_tokens
 chmod 666 ~/.cache/kubidm_tokens
-docker pull ghcr.io/pando85/kubidm-tools:1.13.0-rc.5
+docker pull ghcr.io/pando85/kubidm-tools:1.13.0-rc.6
 docker run --rm -i -t \
     --network host \
     --mount "type=bind,src=/etc/kubidm/config,target=/data/config:ro" \
     --mount "type=bind,src=$HOME/.config/kubidm,target=/root/.config/kubidm" \
     --mount "type=bind,src=$HOME/.cache/kubidm_tokens,target=/root/.cache/kubidm_tokens" \
-    ghcr.io/pando85/kubidm-tools:1.13.0-rc.5 \
+    ghcr.io/pando85/kubidm-tools:1.13.0-rc.6 \
     /sbin/kubidm --help
 ```
 
@@ -73,5 +96,5 @@ documentation for [rustup](https://rustup.rs/). You will likely need additional 
 with a newer tag.
 
 ```bash
-cargo install --locked --git https://github.com/pando85/kubidm --tag v1.13.0-rc.5 kubidm_tools
+cargo install --locked --git https://github.com/pando85/kubidm --tag v1.13.0-rc.6 kubidm_tools
 ```
