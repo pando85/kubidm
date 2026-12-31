@@ -6,7 +6,15 @@ release never changes it. So a fix to a shipped rule would only reach new server
 
 `KUBIDM_CHANGED_BUILTIN_ACPS` in `server/lib/src/server/builtin_acp_repair.rs` lists the rules that a patch release
 changed. At every start, after the migrations, the server compares each listed rule with its shipped definition and
-corrects it if it differs. The list is empty until a release needs it.
+corrects it if it differs.
+
+| Listed rule                       | Since  | Change                                                                                 |
+| --------------------------------- | ------ | -------------------------------------------------------------------------------------- |
+| `idm_acp_people_credential_reset` | 1.13.0 | also grants reading and removing `user_auth_token_session`, to end somebody's sessions |
+
+This one changed before the first stable release of the series. It is listed because an upstream database that is at the
+domain level already runs no migration that rewrites the rule, and because a node on an older release candidate brings
+the older definition back [at each start](#clusters-on-mixed-versions).
 
 ## What Is Repaired
 

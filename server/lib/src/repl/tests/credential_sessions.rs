@@ -3,13 +3,15 @@
 //! Only a change of the account ends the sessions whose credential is gone, and replication is not
 //! such a change. So the merged account can hold a live session without its credential, and each
 //! server must refuse it when it is used.
+//!
+//! Also: somebody else ends a session on one server while the person signs in on another one.
 
 use super::{
     assert_repl_entry_equal, repl_entry, repl_initialise, repl_modify, repl_pull, repl_settle,
     repl_settle_pair, FirstPull,
 };
 use crate::credential::{tests::webauthn_credential, Credential};
-use crate::idm::account::Account;
+use crate::idm::account::{Account, DestroySessionTokenEvent};
 use crate::idm::accountpolicy::ResolvedAccountPolicy;
 use crate::idm::authentication::AuthState;
 use crate::idm::delayed::{AuthSessionRecord, DelayedAction};
@@ -485,4 +487,100 @@ async fn test_repl_client_secret_reset_a_first(a: &QueryServer, b: &QueryServer)
 #[qs_pair_test]
 async fn test_repl_client_secret_reset_b_first(a: &QueryServer, b: &QueryServer) {
     client_secret_reset(a, b, FirstPull::BFromA).await
+}
+
+/// The service desk ends a session of a person on A. Before B learns of it, the person signs in
+/// again there. The session ends on both servers, with the OAuth2 session that was started from
+/// it, although B has the newer change. The new session stays.
+async fn session_ended_by_service_desk(a: &QueryServer, b: &QueryServer, first: FirstPull) {
+    let ct = duration_from_epoch_now();
+    let at = |secs: u64| ct + Duration::from_secs(secs);
+
+    let mut server_b = Server::start(b, ct).await;
+    let client = TestClient::new(&server_b.idms, CONFIDENTIAL).await;
+    repl_modify(b, ct, UUID_TESTPERSON_1, set_password(OLD_PASSWORD, ct)).await;
+    let mut txn = b.write(ct).await.unwrap();
+    txn.internal_create(vec![E_TESTPERSON_2.clone()])
+        .expect("Failed to create the person at the service desk");
+    txn.commit().expect("Failed to commit");
+    let member = Modify::Present(Attribute::Member, Value::ReferN(UUID_TESTPERSON_2));
+    repl_modify(b, ct, UUID_IDM_SERVICE_DESK, vec![member]).await;
+    let mut from_txn = b.read().await.unwrap();
+    let mut to_txn = a.write(ct).await.unwrap();
+    repl_initialise(&mut from_txn, &mut to_txn).expect("Failed to refresh");
+    to_txn.commit().expect("Failed to commit");
+    drop(from_txn);
+    let server_a = Server::start(a, ct).await;
+
+    let ended = server_b.sign_in(OLD_PASSWORD, at(10)).await;
+    let ident = server_b.identity(&ended, at(11)).await.expect("session");
+    let code = authorise_code(&server_b.idms, &ident, at(11)).await;
+    let tokens = client
+        .exchange(&server_b.idms, &code, at(12))
+        .await
+        .expect("exchange");
+    repl_settle(&[a, b], at(13)).await;
+    // So that the checks below fail for the right reason.
+    for server in [&server_a, &server_b] {
+        assert!(server.identity(&ended, at(14)).await.is_ok());
+        assert!(server.introspect_active(&tokens, at(14)).await);
+    }
+
+    let mut txn = server_a.idms.proxy_write(at(20)).await.expect("write txn");
+    let service_desk = txn
+        .qs_write
+        .impersonate_uuid_as_readwrite_identity(UUID_TESTPERSON_2)
+        .expect("identity");
+    txn.account_destroy_session_token(&DestroySessionTokenEvent {
+        ident: service_desk,
+        target: UUID_TESTPERSON_1,
+        token_id: ident.get_session_id(),
+    })
+    .expect("Failed to end the session");
+    txn.commit().expect("commit");
+    // At once on this server.
+    assert_eq!(
+        server_a.identity(&ended, at(21)).await.err(),
+        Some(OperationError::SessionExpired)
+    );
+    assert!(!server_a.introspect_active(&tokens, at(21)).await);
+
+    let kept = server_b.sign_in(OLD_PASSWORD, at(25)).await;
+    repl_settle_pair(a, b, first, at(30)).await;
+    assert_repl_entry_equal(&[a, b], UUID_TESTPERSON_1).await;
+
+    // In the grace window and after it.
+    let after_grace = at(25) + AUTH_TOKEN_GRACE_WINDOW + Duration::from_secs(1);
+    for (name, server) in [("A", &server_a), ("B", &server_b)] {
+        for ct in [at(31), after_grace] {
+            assert_eq!(
+                server.identity(&ended, ct).await.err(),
+                Some(OperationError::SessionExpired),
+                "{name} accepts the session that was ended"
+            );
+            assert!(
+                !server.introspect_active(&tokens, ct).await,
+                "the OAuth2 token of the session is active on {name}"
+            );
+            assert_eq!(
+                client.refresh(&server.idms, &tokens, ct).await.err(),
+                Some(Oauth2Error::InvalidGrant),
+                "{name} renews the OAuth2 session"
+            );
+            assert!(
+                server.identity(&kept, ct).await.is_ok(),
+                "{name} refuses the new session"
+            );
+        }
+    }
+}
+
+#[qs_pair_test]
+async fn test_repl_session_ended_by_service_desk_b_first(a: &QueryServer, b: &QueryServer) {
+    session_ended_by_service_desk(a, b, FirstPull::BFromA).await
+}
+
+#[qs_pair_test]
+async fn test_repl_session_ended_by_service_desk_a_first(a: &QueryServer, b: &QueryServer) {
+    session_ended_by_service_desk(a, b, FirstPull::AFromB).await
 }
