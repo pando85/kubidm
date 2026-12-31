@@ -20,7 +20,7 @@ use crate::{
 use askama::Template;
 use askama_web::WebTemplate;
 use axum::{
-    extract::{Path, Query},
+    extract::{Form, Path, Query},
     http::StatusCode,
     response::{IntoResponse, Response},
     Extension,
@@ -34,7 +34,7 @@ use kubidmd_lib::{
     prelude::{Url, Uuid},
     server::{
         directory::{scim_targets::DirectoryScimTarget, DirectoryRef},
-        scim_provisioning::ScimTargetHealth,
+        scim_provisioning::{ScimTargetHealth, ScimTargetSwitch, ScimTargetSwitched},
     },
 };
 use serde::Deserialize;
@@ -120,6 +120,8 @@ enum Did {
     Trial,
     Enabled,
     Disabled,
+    /// A trial, and not a target that sends.
+    Ended,
     Asked,
     /// Someone changed the address.
     #[serde(other)]
@@ -129,11 +131,6 @@ enum Did {
 #[derive(Deserialize)]
 pub(crate) struct DidQuery {
     done: Option<Did>,
-}
-
-/// It gets changes for real.
-fn is_sending(target: &DirectoryScimTarget) -> bool {
-    target.health.enabled == Some(true) && !target.health.dry_run
 }
 
 /// The address without a name, password or query, which can be secret, and whether that left
@@ -191,8 +188,9 @@ impl TargetPage {
         }
     }
 
+    /// It gets changes for real.
     fn is_sending(&self) -> bool {
-        is_sending(&self.target)
+        self.is_on() && !self.target.health.dry_run
     }
 
     fn is_trial(&self) -> bool {
@@ -215,9 +213,15 @@ impl TargetPage {
             }
             _ if self.is_trial() => band.text(" is in a ").strong("trial"),
             Some(Level::Bad) => band.text(" doesn't get ").strong("changes"),
+            // It never had a run, and can't have had one yet.
+            Some(Level::Unknown) if self.done == Some(Did::Enabled) => {
+                band.text(" is ").strong("switched on")
+            }
             Some(Level::Warning | Level::Unknown) => band.text(" may miss ").strong("changes"),
             // Something is hidden, or a clock is wrong.
-            None if self.line.is_unknown() => band.text(" is ").strong("switched on"),
+            None if self.line.is_unknown() || self.waits_for_result() => {
+                band.text(" is ").strong("switched on")
+            }
             None if pending > 0 => band
                 .text(" is getting ")
                 .strong(count(pending, "change", "changes")),
@@ -225,18 +229,44 @@ impl TargetPage {
         }
     }
 
+    /// There was no run since the target was switched.
+    fn waits_for_result(&self) -> bool {
+        self.target.health.no_result_since.is_some()
+    }
+
+    /// When the first result comes, and what the page has `then`.
+    fn first_run_words(&self, then: &str) -> String {
+        if !self.waits_for_result() {
+            return String::new();
+        }
+        let start = match self.target.health.last_error {
+            // The server waits longer after each error, also if the target was switched since.
+            Some(_) => format!(
+                "The run before failed, so the next one can take some minutes, or up to an hour if {} asked for that.",
+                self.name()
+            ),
+            None => "The first run normally starts within seconds.".to_string(),
+        };
+        format!(" {start} Then this page {then}.")
+    }
+
     /// What was asked for. Only while it is still so: the page can be opened again later.
     fn done_words(&self) -> Option<String> {
         let name = self.name();
         match self.done? {
             Did::Trial if self.is_trial() => Some(format!(
-                "The trial is on, and {name} gets nothing. The first run normally starts within seconds. Then this page says how many changes there would be."
+                "The trial is on, and {name} gets nothing.{}",
+                self.first_run_words("says how many changes there would be")
             )),
             Did::Enabled if self.is_sending() => Some(format!(
-                "{name} is switched on. The first run normally starts within seconds. Until then, this page is about the time before."
+                "{name} is switched on.{}",
+                self.first_run_words("has the result")
             )),
             Did::Disabled if self.is_off() => Some(format!(
-                "{name} is switched off. What it already has stays there."
+                "{name} is switched off. What it already has stays there. A run that had started can still send changes for a while."
+            )),
+            Did::Ended if self.is_off() => Some(format!(
+                "The trial has ended, and {name} is switched off."
             )),
             Did::Asked if self.is_on() => Some(
                 "You asked for a full comparison. It normally starts within seconds. Then this page has the result.".to_string(),
@@ -252,7 +282,8 @@ impl TargetPage {
     /// What to do. Not right after a change, when it is about the time before, and not if the reason
     /// is the token, which has a box of its own.
     fn todo(&self) -> Option<Todo> {
-        if self.done_words().is_some() || self.lacks_token() {
+        let is_old = self.waits_for_result() || self.done == Some(Did::Asked);
+        if self.lacks_token() || (is_old && self.done_words().is_some()) {
             return None;
         }
         self.line.todo.clone().map(|todo| Todo {
@@ -276,17 +307,54 @@ impl TargetPage {
     fn waiting(&self) -> Option<String> {
         let health = &self.target.health;
         match health.pending? as usize {
+            // A trial that fails has not looked at everything.
+            _ if self.is_trial() && health.last_error.is_some() => None,
             0 if health.last_error.is_some() || health.last_success.is_none() => None,
             0 => Some("Nothing".to_string()),
             pending => Some(count(pending, "change", "changes")),
         }
     }
 
+    /// Why there is nothing that the trial found.
+    fn trial_without_result(&self) -> Option<&'static str> {
+        if !self.is_trial() || self.waiting().is_some() {
+            return None;
+        }
+        let health = &self.target.health;
+        Some(
+            if self.waits_for_result() || health.pending.is_none() && !health.is_partly_hidden {
+                "No result yet"
+            } else if health.last_error.is_some() {
+                "Not known, because the last run failed"
+            } else {
+                "Can't be shown to you"
+            },
+        )
+    }
+
     /// For the dialog that ends a trial.
     fn found(&self) -> Option<String> {
-        let pending = self.target.health.pending.filter(|pending| *pending > 0)?;
-        self.is_trial()
-            .then(|| count(pending as usize, "change", "changes"))
+        let waiting = self.waiting().filter(|_| self.is_trial())?;
+        Some(match self.target.health.pending {
+            Some(0) => "nothing".to_string(),
+            _ => waiting,
+        })
+    }
+
+    /// For the dialog that ends a trial which has found nothing yet.
+    fn not_found_words(&self) -> &'static str {
+        if self.waits_for_result() {
+            "The trial has no result yet"
+        } else if self.target.health.last_error.is_some() {
+            "The last run of the trial failed"
+        } else {
+            "There is no result of the trial that you can see"
+        }
+    }
+
+    /// People can lose what they have there, or the reader can't see that they can't.
+    fn may_delete(&self) -> bool {
+        self.target.deletes != Some(false)
     }
 
     fn interval(&self) -> String {
@@ -398,15 +466,110 @@ pub(crate) async fn view(
     Ok(TargetView { navbar_ctx, page }.into_response())
 }
 
-/// Set these attributes in one change, with the rights of the reader. `done` is the name of the
-/// [`Did`] that the page shows then.
-async fn change(
+/// Switch the target with the rights of the reader, if it still is as their page said. `done` is the
+/// name of the [`Did`] that the page shows then.
+async fn switch(
     visit: &Visit,
     uuid: Uuid,
     place: &str,
-    values: &[(Attribute, &str)],
+    to: ScimTargetSwitch,
     done: &str,
 ) -> Response {
+    // The server refuses it too, but can't say that only the confirmation is missing.
+    if !visit.privileged {
+        return visit.refuse_locked(place);
+    }
+    let is_trial = to == ScimTargetSwitch::Trial;
+    let switched = visit
+        .state
+        .qe_w_ref
+        .handle_scim_target_switch(visit.auth.clone(), uuid, to, visit.kopid.eventid)
+        .await;
+    let (what, next) = match switched {
+        Ok(ScimTargetSwitched::Done) => return go_to(format!("{}?done={done}", path_of(&uuid))),
+        Ok(ScimTargetSwitched::IsSending) => (
+            "Someone switched this target on in the meantime. It still is.",
+            if is_trial {
+                "For a trial, switch it off first."
+            } else {
+                "There is no trial any more. You can switch the target off instead."
+            },
+        ),
+        Ok(ScimTargetSwitched::HasOtherSettings) => (
+            "Someone changed this target in the meantime. It was not switched on.",
+            "Look at what it gets, and at what happens to whoever leaves. Then switch it on.",
+        ),
+        Err(err) => return visit.refuse(place, Refusal::from_error(&err)),
+    };
+    let refusal = Refusal::new(StatusCode::CONFLICT, what)
+        .next(next)
+        .reopen(path_of(&uuid));
+    visit.refuse(place, refusal)
+}
+
+/// Work out the changes and send nothing.
+pub(crate) async fn trial(visit: Visit, Path(uuid): Path<Uuid>) -> Response {
+    let to = ScimTargetSwitch::Trial;
+    switch(&visit, uuid, "trial-refusal", to, "trial").await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct OnForm {
+    /// The [`DirectoryScimTarget::settings_id`] of the page. Without it, nothing was seen.
+    #[serde(default)]
+    settings: String,
+}
+
+pub(crate) async fn enable(
+    visit: Visit,
+    Path(uuid): Path<Uuid>,
+    Form(form): Form<OnForm>,
+) -> Response {
+    let to = ScimTargetSwitch::On {
+        settings_id: form.settings,
+    };
+    switch(&visit, uuid, "on-refusal", to, "enabled").await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct OffForm {
+    /// The page said that this stops a target that sends, and not only a trial.
+    #[serde(default)]
+    sending: bool,
+}
+
+pub(crate) async fn disable(
+    visit: Visit,
+    Path(uuid): Path<Uuid>,
+    Form(form): Form<OffForm>,
+) -> Response {
+    let (to, done) = if form.sending {
+        (ScimTargetSwitch::Off, "disabled")
+    } else {
+        (ScimTargetSwitch::EndTrial, "ended")
+    };
+    switch(&visit, uuid, "off-refusal", to, done).await
+}
+
+/// Ask for a full comparison. The server with `scim_provisioning_node` makes it, so this is only the
+/// question.
+pub(crate) async fn reconcile(visit: Visit, Path(uuid): Path<Uuid>) -> Response {
+    const PLACE: &str = "compare-refusal";
+    if !visit.privileged {
+        return visit.refuse_locked(PLACE);
+    }
+    match load(&visit, uuid).await {
+        Ok((target, _)) if target.health.enabled != Some(true) => {
+            return visit.refuse(
+                PLACE,
+                Refusal::new(StatusCode::CONFLICT, "This target is not switched on.")
+                    .next("Switch the target on or start a trial first.")
+                    .reopen(path_of(&uuid)),
+            );
+        }
+        Ok(_) => {}
+        Err(err) => return visit.refuse(PLACE, Refusal::from_error(&err)),
+    }
     let is = |attr: Attribute, value: String| Filter::Eq(attr.to_string(), value);
     let target = Filter::And(vec![
         is(
@@ -415,16 +578,13 @@ async fn change(
         ),
         is(Attribute::Uuid, uuid.to_string()),
     ]);
-    let changes = values
-        .iter()
-        .flat_map(|(attr, value)| {
-            [
-                Modify::Purged(attr.to_string()),
-                Modify::Present(attr.to_string(), value.to_string()),
-            ]
-        })
-        .collect();
-    let changed = visit
+    let attr = Attribute::ScimTargetReconcileRequest.to_string();
+    let changes = vec![
+        Modify::Purged(attr.clone()),
+        // Any new value asks for it.
+        Modify::Present(attr, Uuid::new_v4().to_string()),
+    ];
+    let asked = visit
         .state
         .qe_w_ref
         .handle_modify(
@@ -433,85 +593,10 @@ async fn change(
             visit.kopid.eventid,
         )
         .await;
-    match changed {
-        Ok(()) => go_to(format!("{}?done={done}", path_of(&uuid))),
-        Err(err @ OperationError::AccessDenied) => {
-            visit.refuse(place, Refusal::from_error(&err).unlock_or_ask())
-        }
-        Err(err) => visit.refuse(place, Refusal::from_error(&err)),
-    }
-}
-
-/// Work out the changes and send nothing.
-pub(crate) async fn trial(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Response, Response> {
-    const PLACE: &str = "trial-refusal";
-    // The server refuses it too, but can't say that only the confirmation is missing.
-    if !visit.privileged {
-        return Ok(visit.refuse_locked(PLACE));
-    }
-    Ok(match load(&visit, uuid).await {
-        // This would stop it, and the page did not say so.
-        Ok((target, _)) if is_sending(&target) => visit.refuse(
-            PLACE,
-            Refusal::new(
-                StatusCode::CONFLICT,
-                "Someone switched this target on in the meantime.",
-            )
-            .next("Open this page again. For a trial, switch the target off first."),
-        ),
-        Ok(_) => {
-            let values = [
-                (Attribute::ScimTargetEnabled, "true"),
-                (Attribute::ScimTargetDryRun, "true"),
-            ];
-            change(&visit, uuid, PLACE, &values, "trial").await
-        }
+    match asked {
+        Ok(()) => go_to(format!("{}?done=asked", path_of(&uuid))),
         Err(err) => visit.refuse(PLACE, Refusal::from_error(&err)),
-    })
-}
-
-pub(crate) async fn enable(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Response, Response> {
-    const PLACE: &str = "on-refusal";
-    if !visit.privileged {
-        return Ok(visit.refuse_locked(PLACE));
     }
-    let values = [
-        (Attribute::ScimTargetEnabled, "true"),
-        (Attribute::ScimTargetDryRun, "false"),
-    ];
-    Ok(change(&visit, uuid, PLACE, &values, "enabled").await)
-}
-
-pub(crate) async fn disable(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Response, Response> {
-    const PLACE: &str = "off-refusal";
-    if !visit.privileged {
-        return Ok(visit.refuse_locked(PLACE));
-    }
-    let values = [(Attribute::ScimTargetEnabled, "false")];
-    Ok(change(&visit, uuid, PLACE, &values, "disabled").await)
-}
-
-/// Ask for a full comparison. The server with `scim_provisioning_node` makes it, so this is only the
-/// question.
-pub(crate) async fn reconcile(visit: Visit, Path(uuid): Path<Uuid>) -> Result<Response, Response> {
-    const PLACE: &str = "compare-refusal";
-    if !visit.privileged {
-        return Ok(visit.refuse_locked(PLACE));
-    }
-    Ok(match load(&visit, uuid).await {
-        Ok((target, _)) if target.health.enabled != Some(true) => visit.refuse(
-            PLACE,
-            Refusal::new(StatusCode::CONFLICT, "This target is not switched on.")
-                .next("Open this page again. Switch the target on or start a trial first."),
-        ),
-        Ok(_) => {
-            // Any new value asks for it.
-            let request = Uuid::new_v4().to_string();
-            let values = [(Attribute::ScimTargetReconcileRequest, request.as_str())];
-            change(&visit, uuid, PLACE, &values, "asked").await
-        }
-        Err(err) => visit.refuse(PLACE, Refusal::from_error(&err)),
-    })
 }
 
 #[cfg(test)]

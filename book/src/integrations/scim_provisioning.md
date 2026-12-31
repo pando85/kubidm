@@ -106,8 +106,9 @@ kubidm system scim-target status my_app --name admin
 ```
 
 `status` shows the configuration and the state reported by the provisioning engine: the last successful run, the last
-error, and the number of operations still to send. Failed runs are retried with a growing delay, up to five minutes;
-`reconcile` retries at once.
+error, and the number of operations still to send. Failed runs are retried with a growing delay of up to about eight
+minutes, or up to an hour if the target asks for that with `Retry-After`. Each `reconcile` causes one try at once. If
+that fails too, the delay goes on.
 
 With the metrics endpoint enabled (`metrics_endpoint = true` in `[online_backup]`, see
 [Backup and Restore](../backup_and_restore.md)), the provisioning node also serves:
@@ -137,9 +138,23 @@ These actions need a confirmation that it is you:
 | **Switch off**       | Stops all changes. What the target already has stays there      | `disable`                        |
 | **Compare now**      | Asks for a full comparison with the target, also during a trial | `reconcile`                      |
 
-A trial shows how many changes there would be. Which ones is in the log of the server that runs the
-[provisioning engine](#running-the-provisioning-engine): look for `would apply`. To create or delete a target, or to
-change its address, token, groups and options, use the command line tool.
+**Switch on** also removes what was sent before and does not belong there any more, for example when the target was off
+for a while. Accounts whose owner left the scope groups are deactivated, or **deleted** with the deprovision mode
+`delete`. Groups that are not sent any more are always deleted. The dialog says which of them applies.
+
+If somebody changed the address, the groups or the deprovision mode after you opened the page, **Switch on** does
+nothing and asks you to look again. In the same way, ending a trial does not stop a target that somebody switched on in
+the meantime.
+
+**Switch off** does not stop a run that has already started. It can still send changes for 10 minutes, or longer if
+several targets wait for their turn.
+
+After a target was switched, the page says "No result yet" until the next run. After a failed run, that can take as long
+as the delay above.
+
+A trial shows how many changes there would be, with those that deactivate or delete. Which ones is in the log of the
+server that runs the [provisioning engine](#running-the-provisioning-engine): look for `would apply`. To create or
+delete a target, or to change its address, token, groups and options, use the command line tool.
 
 ## What is sent
 

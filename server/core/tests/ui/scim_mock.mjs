@@ -12,6 +12,7 @@ async function bodyOf(request) {
 export async function startTarget({ error } = {}) {
     const resources = { Users: new Map(), Groups: new Map() };
     const seen = { reads: 0, writes: 0 };
+    let held = Promise.resolve();
 
     const answer = async (request) => {
         const { pathname } = new URL(request.url, "http://localhost");
@@ -42,6 +43,7 @@ export async function startTarget({ error } = {}) {
 
     const server = createServer(async (request, response) => {
         const [status, body] = await answer(request);
+        await held;
         response.writeHead(status, { "content-type": "application/scim+json" });
         response.end(body && JSON.stringify(body));
     });
@@ -51,6 +53,12 @@ export async function startTarget({ error } = {}) {
         address: `http://127.0.0.1:${server.address().port}/scim/v2`,
         reads: () => seen.reads,
         writes: () => seen.writes,
+        /** Answer nothing until the function that this returns is called. */
+        hold: () => {
+            let release;
+            held = new Promise((resolve) => (release = resolve));
+            return release;
+        },
         /** What it holds, by name. */
         names: () =>
             [...resources.Users.values(), ...resources.Groups.values()]

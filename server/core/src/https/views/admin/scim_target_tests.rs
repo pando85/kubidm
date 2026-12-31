@@ -15,6 +15,7 @@ fn health(name: &str) -> ScimTargetHealth {
         last_success: Some(now() - Duration::minutes(1)),
         last_error: None,
         pending: Some(0),
+        no_result_since: None,
         reconcile_interval: std::time::Duration::from_secs(3600),
     }
 }
@@ -30,6 +31,7 @@ fn managed(health: ScimTargetHealth) -> DirectoryScimTarget {
         sends_scope_groups: Some(false),
         deletes: Some(false),
         has_token: Some(true),
+        settings_id: "5e77".to_string(),
         is_partial: false,
         may_switch: true,
         switch_now: true,
@@ -50,6 +52,15 @@ fn is_trial() -> ScimTargetHealth {
         dry_run: true,
         pending: Some(3),
         ..health("wiki")
+    }
+}
+
+/// Nobody knows yet what `health` is like since somebody switched it.
+fn just_switched(health: ScimTargetHealth) -> ScimTargetHealth {
+    ScimTargetHealth {
+        pending: None,
+        no_result_since: Some(now() - Duration::seconds(5)),
+        ..health
     }
 }
 
@@ -104,6 +115,16 @@ fn every_state_has_its_words_and_actions() {
             &[enable, disable, reconcile],
         ),
         (on(), "is <b>up to date</b>", &[disable, reconcile]),
+        (
+            just_switched(on()),
+            "is <b>switched on</b>",
+            &[disable, reconcile],
+        ),
+        (
+            just_switched(is_trial()),
+            "is in a <b>trial</b>",
+            &[enable, disable, reconcile],
+        ),
         (
             ScimTargetHealth {
                 pending: Some(1),
@@ -200,6 +221,7 @@ fn what_was_asked_for_shows_while_it_is_so() {
         (is_trial(), Did::Trial, "wiki gets nothing"),
         (health("wiki"), Did::Enabled, "wiki is switched on."),
         (is_off(), Did::Disabled, "What it already has stays there."),
+        (is_off(), Did::Ended, "The trial has ended"),
         (
             health("wiki"),
             Did::Asked,
@@ -216,11 +238,141 @@ fn what_was_asked_for_shows_while_it_is_so() {
         (is_off(), Did::Trial),
         (is_trial(), Did::Enabled),
         (health("wiki"), Did::Disabled),
+        (is_trial(), Did::Ended),
         (is_off(), Did::Asked),
         (health("wiki"), Did::Unknown),
     ] {
         let page = html_after(managed(health), true, Some(done));
         assert!(!page.contains("role=\"status\""), "{done:?}");
+    }
+}
+
+/// After an error the server waits, also if somebody switches the target meanwhile.
+#[test]
+fn when_the_first_result_comes() {
+    let failed = |health: ScimTargetHealth| ScimTargetHealth {
+        last_error: Some("HTTP 503: down".to_string()),
+        ..health
+    };
+    for (health, done) in [(is_trial(), Did::Trial), (health("wiki"), Did::Enabled)] {
+        let words = |health| html_after(managed(health), true, Some(done));
+        let page = words(just_switched(health.clone()));
+        assert!(page.contains("normally starts within seconds"), "{done:?}");
+        let page = words(just_switched(failed(health.clone())));
+        assert!(page.contains("up to an hour if wiki asked for that"));
+        assert!(!page.contains("within seconds. Then"), "{done:?}");
+        assert!(!page.contains("id=\"target-todo\""), "{done:?}");
+        // Now it has one.
+        let page = words(failed(health.clone()));
+        assert!(!page.contains("Then this page"), "{done:?}");
+        assert!(page.contains("id=\"target-todo\""), "{done:?}");
+        assert!(!words(health).contains("Then this page"), "{done:?}");
+    }
+}
+
+/// The dialog has what the trial found, or says that it is not known.
+#[test]
+fn the_result_of_a_trial() {
+    let trial = |pending| ScimTargetHealth {
+        pending: Some(pending),
+        ..is_trial()
+    };
+    for (health, fact, dialog) in [
+        (trial(3), "3 changes", "The trial found 3 changes to send."),
+        (trial(0), "Nothing", "The trial found nothing to send."),
+        (
+            just_switched(is_trial()),
+            "No result yet",
+            "The trial has no result yet,",
+        ),
+        (
+            ScimTargetHealth {
+                last_error: Some("HTTP 503: down".to_string()),
+                ..trial(0)
+            },
+            "Not known, because the last run failed",
+            "The last run of the trial failed,",
+        ),
+        (
+            just_switched(ScimTargetHealth {
+                last_error: Some("HTTP 503: down".to_string()),
+                last_success: None,
+                ..is_trial()
+            }),
+            "No result yet",
+            "The trial has no result yet,",
+        ),
+    ] {
+        let has_number = health.pending.is_some() && health.last_error.is_none();
+        let page = html(managed(health));
+        assert!(
+            page.contains(&format!("id=\"target-waiting\">{fact}")),
+            "{fact}"
+        );
+        assert!(page.contains(dialog), "{dialog}");
+        assert_eq!(page.contains("The trial found"), has_number, "{dialog}");
+        assert_eq!(page.contains("This includes everything"), has_number);
+        assert_eq!(page.contains("so it is not known"), !has_number);
+    }
+}
+
+/// What the forms say about the page, so that an old page does nothing else than it said.
+#[test]
+fn the_forms_say_what_the_page_showed() {
+    const SETTINGS: &str = "name=\"settings\" value=\"5e77\"";
+    const LIVE: &str = "name=\"sending\" value=\"true\"";
+    const TRIAL: &str = "name=\"sending\" value=\"false\"";
+    for (health, expected) in [
+        (is_off(), [true, false, false]),
+        (is_trial(), [true, false, true]),
+        (health("wiki"), [false, true, false]),
+    ] {
+        let page = html(managed(health));
+        assert_eq!(
+            [SETTINGS, LIVE, TRIAL].map(|input| page.contains(input)),
+            expected
+        );
+    }
+    // A run that has started is not stopped.
+    let page = html(managed(health("wiki")));
+    assert!(page.contains("A run that has already started goes on"));
+}
+
+/// Switching on also removes. It says so whether there was a trial or not.
+#[test]
+fn switching_on_says_what_is_removed() {
+    for health in [is_off(), is_trial(), just_switched(is_trial())] {
+        for scope_groups in [Some(Vec::new()), managed(is_off()).scope_groups, None] {
+            for (deletes, words, is_marked) in [
+                (Some(false), "sent before are deactivated there</b>", false),
+                (Some(true), "sent before are deleted there</b>", true),
+                (
+                    None,
+                    "sent before are deactivated or deleted there</b>",
+                    true,
+                ),
+            ] {
+                let page = html(DirectoryScimTarget {
+                    scope_groups: scope_groups.clone(),
+                    deletes,
+                    ..managed(health.clone())
+                });
+                assert!(page.contains(words), "{words}");
+                assert!(page.contains("and are not sent any more are"));
+                assert_eq!(
+                    page.contains("class=\"k-note wait mb-3\" id=\"on-removes\""),
+                    is_marked
+                );
+                assert_eq!(page.contains("class=\"btn btn-danger\""), is_marked);
+                assert_eq!(
+                    page.contains("if their owner is not in"),
+                    scope_groups
+                        .as_ref()
+                        .is_none_or(|groups| !groups.is_empty())
+                );
+                assert!(!page.contains("What was sent stays there"));
+            }
+        }
     }
 }
 
@@ -375,9 +527,14 @@ fn the_list_has_the_states() {
         last_error: Some("unable to connect".to_string()),
         ..health("payroll")
     };
-    let page = list(&[health("wiki"), is_off(), is_trial(), failing], true);
+    let starting = just_switched(health("new_wiki"));
+    let page = list(
+        &[health("wiki"), is_off(), is_trial(), failing, starting],
+        true,
+    );
     for text in [
-        "<b>4 SCIM targets</b>",
+        "<b>5 SCIM targets</b>",
+        "No result yet",
         "One needs a look.",
         "Up to date",
         "Switched off",

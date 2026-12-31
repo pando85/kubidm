@@ -10,7 +10,7 @@
 use super::{allows, DirectoryRef};
 use crate::prelude::*;
 use crate::server::access::{AccessControlsTransaction, AccessEffectivePermission};
-use crate::server::scim_provisioning::ScimTargetHealth;
+use crate::server::scim_provisioning::{settings_id, ScimTargetHealth};
 
 /// What the page shows besides the state. The bearer token is not here.
 const SETTINGS: [Attribute; 5] = [
@@ -37,6 +37,9 @@ pub struct DirectoryScimTarget {
     pub deletes: Option<bool>,
     /// `None` if the reader may not set the token.
     pub has_token: Option<bool>,
+    /// Another value after every change of the address, the groups or what happens to whoever leaves,
+    /// so that nobody switches on what they did not see. It says nothing about the values.
+    pub settings_id: String,
     /// The reader can't read something of the above, except the token.
     pub is_partial: bool,
     /// The reader may switch it on and off and to a trial, now or after confirming that it is them.
@@ -87,10 +90,12 @@ impl QueryServerReadTransaction<'_> {
             .effective_permission_check(&unlocked, None, &found)?
             .pop()
             .ok_or(OperationError::NoMatchingEntries)?;
-        // The only thing that is read without the access of the reader.
-        let has_token = found
-            .iter()
-            .any(|entry| entry.attribute_pres(Attribute::ScimTargetBearerToken));
+        let stored = found
+            .first()
+            .cloned()
+            .ok_or(OperationError::NoMatchingEntries)?;
+        // Only this, and when something changed, is read without the access of the reader.
+        let has_token = stored.attribute_pres(Attribute::ScimTargetBearerToken);
 
         // Never the token.
         let attrs: Vec<Attribute> = [
@@ -111,8 +116,8 @@ impl QueryServerReadTransaction<'_> {
             .directory_reduce(ident, &attrs, found)?
             .pop()
             .ok_or(OperationError::NoMatchingEntries)?;
-        let health =
-            ScimTargetHealth::new(&entry, &now).ok_or(OperationError::NoMatchingEntries)?;
+        let health = ScimTargetHealth::new(&entry, &stored, &now)
+            .ok_or(OperationError::NoMatchingEntries)?;
 
         let readable = |attr: &Attribute| allows(&now.search, attr);
         // The value, or the default if the reader can see that there is none.
@@ -139,6 +144,7 @@ impl QueryServerReadTransaction<'_> {
             deletes: switch(Attribute::ScimTargetDeprovisionDelete),
             has_token: allows(&may.modify_pres, &Attribute::ScimTargetBearerToken)
                 .then_some(has_token),
+            settings_id: settings_id(&stored),
             is_partial: health.is_partly_hidden || !SETTINGS.iter().all(readable),
             may_switch: switches(&may),
             switch_now: switches(&now),

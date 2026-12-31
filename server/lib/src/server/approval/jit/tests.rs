@@ -1195,6 +1195,8 @@ async fn test_jit_scim_provisioning(server: &QueryServer) {
         last_success: None,
         last_error: None,
         pending: None,
+        switched_at: None,
+        has_result: false,
     };
     let mut txn = server.read().await.unwrap();
     let state = txn

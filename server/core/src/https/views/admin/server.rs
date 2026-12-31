@@ -701,6 +701,12 @@ pub(super) fn scim_line(target: &ScimTargetHealth, now: OffsetDateTime) -> Line 
         .saturating_mul(2)
         .saturating_add(SCIM_GRACE);
     let pending = target.pending.map_or(0, |pending| pending as usize);
+    // What is known is of the time before it was switched. One that sends and never had a run gets the
+    // hint about the configuration at once.
+    let is_starting = target
+        .no_result_since
+        .is_some_and(|since| now - since <= SCIM_GRACE)
+        && (target.dry_run || target.last_success.is_some() || target.last_error.is_some());
     let line = match (target.enabled, &target.last_error, target.last_success) {
         (Some(false), _, _) => Line::new(name, "off", "Switched off"),
         (Some(true), None, _) | (None, _, _) if target.is_partly_hidden => {
@@ -709,6 +715,7 @@ pub(super) fn scim_line(target: &ScimTargetHealth, now: OffsetDateTime) -> Line 
             )
         }
         (None, _, _) => Line::new(name, "off", "Not switched on"),
+        (Some(true), _, _) if is_starting => Line::new(name, "", "No result yet"),
         (Some(true), Some(error), _) => Line::todo(
             name,
             "The last run failed",
@@ -733,16 +740,22 @@ pub(super) fn scim_line(target: &ScimTargetHealth, now: OffsetDateTime) -> Line 
                 "A clock was wrong, or is wrong now, so it can't be told whether a run is missing.",
             )
         }
-        (Some(true), None, Some(last)) if now - last > allowed => Line::todo(
-            name,
-            "No recent run",
-            guide(
-                Level::Warning,
-                format!("The SCIM target {name} had no run for a while"),
-                "People who left may still have access there. Check that the server with scim_provisioning_node in its configuration is running, and that this server has its changes.",
-            ),
-        ),
-        (Some(true), None, Some(_)) if target.dry_run => Line::new(name, "off", "Trial, sends nothing"),
+        (Some(true), None, Some(last))
+            if now - last > allowed || target.no_result_since.is_some() =>
+        {
+            Line::todo(
+                name,
+                "No recent run",
+                guide(
+                    Level::Warning,
+                    format!("The SCIM target {name} had no run for a while"),
+                    "People who left may still have access there. Check that the server with scim_provisioning_node in its configuration is running, and that this server has its changes.",
+                ),
+            )
+        }
+        (Some(true), None, Some(_)) if target.dry_run => {
+            Line::new(name, "", "Trial, sends nothing")
+        }
         (Some(true), None, Some(_)) if pending > 0 => {
             Line::new(name, Level::Warning.class(), "Changes are on their way")
         }

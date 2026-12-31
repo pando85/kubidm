@@ -342,6 +342,7 @@ test("SCIM targets", async ({ page, request }) => {
         const path = await create("company_wiki", wiki.address);
         await set("company_wiki", "scim_target_scope_group", "wiki_accounts");
         await set("company_wiki", "scim_target_group", "wiki_moderators");
+        let locked;
 
         await test.step("Before unlocking, and without a token", async () => {
             await page.goto("/ui/admin/scim_targets");
@@ -352,6 +353,7 @@ test("SCIM targets", async ({ page, request }) => {
             await expect(page.locator("#target-no-token")).toBeVisible();
             await picture(page, "scim-target-locked");
             await setToken("company_wiki");
+            locked = await page.context().cookies();
             await unlock(page, PASSWORD, secret);
             await page.goto(path);
             await expect(page.locator("#target-no-token")).toHaveCount(0);
@@ -359,10 +361,20 @@ test("SCIM targets", async ({ page, request }) => {
         });
 
         await test.step("A trial sends nothing", async () => {
+            const answer = wiki.hold();
             await button(page, "Start trial").click();
             await expect(page.getByRole("status")).toContainText("company_wiki gets nothing");
             await expect(heading(page)).toContainText("is in a trial");
+            await expect(page.locator("#target-waiting")).toHaveText("No result yet");
             await picture(page, "scim-target-trial-started");
+            await lookAtDialog(
+                page,
+                button(page, "Switch on"),
+                "#onModal",
+                "scim-target-switch-on-no-result",
+                "Cancel",
+            );
+            answer();
             // Two people, a group, and who is in it.
             await until(path, (wait) => expect(page.locator("#target-waiting")).toContainText("4 changes", wait));
             await picture(page, "scim-target-trial");
@@ -371,9 +383,30 @@ test("SCIM targets", async ({ page, request }) => {
         });
 
         await test.step("Switch it on", async () => {
+            const dialog = page.locator("#onModal");
+            await expect(dialog).toContainText("The trial found 4 changes to send.");
+            await expect(dialog).toContainText("sent before are deactivated there");
             await lookAtDialog(page, button(page, "Switch on"), "#onModal", "scim-target-switch-on", "Cancel");
+
+            // Somebody else makes it delete accounts while this page is open.
+            await set("company_wiki", "scim_target_deprovision_delete", "true");
             await button(page, "Switch on").click();
-            await button(page.locator("#onModal"), "Switch on").click();
+            await button(dialog, "Switch on").click();
+            await expect(dialog.getByRole("alert")).toContainText("Someone changed this target");
+            await picture(page, "scim-target-switch-on-changed", { wholePage: false });
+            await dialog.getByRole("link", { name: "Show it as it is now" }).click();
+            await expect(dialog).toBeHidden();
+            await expect(dialog).toContainText("sent before are deleted there");
+            await lookAtDialog(page, button(page, "Switch on"), "#onModal", "scim-target-switch-on-delete", "Cancel");
+
+            // As if the unlocked time had ended.
+            const unlocked = await page.context().cookies();
+            await button(page, "Switch on").click();
+            await page.context().addCookies(locked);
+            await button(dialog, "Switch on").click();
+            await expect(dialog.getByRole("alert")).toContainText("First confirm that it's you.");
+            await page.context().addCookies(unlocked);
+            await button(dialog, "Switch on").click();
             await expect(page.getByRole("status")).toContainText("company_wiki is switched on");
             await until(path, (wait) => expect(heading(page)).toContainText("is up to date", wait));
             await picture(page, "scim-target");

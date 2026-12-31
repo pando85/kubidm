@@ -64,6 +64,8 @@
 					(% else %)
 					<div><dt>Not sent yet</dt><dd id="target-waiting">(( waiting ))</dd></div>
 					(% endif %)
+					(% else if let Some(reason) = page.trial_without_result() %)
+					<div><dt>Found by the trial</dt><dd id="target-waiting">(( reason ))</dd></div>
 					(% endif %)
 					(% if !health.is_partly_hidden %)
 					<div><dt>Time between full comparisons</dt><dd>(( page.interval() ))<small>Changes are sent within seconds. A full comparison also finds what was changed there.</small></dd></div>
@@ -130,6 +132,7 @@
 				<h2>End the trial</h2>
 				<p class="k-small k-muted mt-1">The trial can stay on. It sends nothing.</p>
 				<form hx-post="/ui/api/admin/scim_target/(( health.uuid ))/disable" hx-target="#off-refusal" hx-sync="this:drop">
+					<input type="hidden" name="sending" value="false">
 					<button type="submit" class="btn btn-secondary btn-sm">End trial</button>
 				</form>
 				<div id="off-refusal" class="k-refusal" role="alert"></div>
@@ -172,9 +175,10 @@
 				<div class="modal-header"><h2 id="off-title">Switch off (( name ))?</h2></div>
 				<div class="modal-body">
 					<div id="off-text">
-						<p>It gets no more changes, and nothing is removed there.</p>
+						<p>No new run starts. A run that has already started goes on, and can still send changes for 10 minutes or longer. After that nothing changes there, and what it has stays.</p>
 						<p class="mb-0"><b>Whoever leaves from now on keeps their account in (( name ))</b>, until you switch it on again or someone removes them there.</p>
 					</div>
+					<input type="hidden" name="sending" value="true">
 					<div id="off-refusal" class="k-refusal" role="alert"></div>
 				</div>
 				<div class="modal-footer">
@@ -192,19 +196,37 @@
 				<div class="modal-body">
 					<div id="on-text">
 						(% if page.sends_nobody() %)
-						<p>There is no group that decides who is sent, so nobody is. <b>Accounts that were sent before are (( page.leaver_words() )) there.</b></p>
+						<p>There is no group that decides who is sent, so nobody is.</p>
 						(% else %)
 						<p>From then on, it gets the username, display name and email addresses of everyone in (% if page.scope_groups().is_some() %)these groups:(% else %)its groups.(% endif %)</p>
 						(% if let Some(groups) = page.scope_groups() %)<ul class="k-names mb-3">(% for group in groups %)<li>(( group.name ))</li>(% endfor %)</ul>(% endif %)
 						(% endif %)
-						(% if let Some(found) = page.found() %)<p>The trial found (( found )) to send.</p>(% else if !page.is_trial() %)<p>To see first how much would change, start a trial instead.</p>(% endif %)
-						<p class="mb-0">What was sent stays there, also after you switch it off.</p>
+						(% if page.may_delete() %)
+						<div class="k-note wait mb-3" id="on-removes">
+							(% include "kit/icons/alert.html" %)
+							<div class="k-min0">
+								<p><b>Accounts that were sent before are (( page.leaver_words() )) there</b>(% if !page.sends_nobody() %) if their owner is not in (% if page.scope_groups().is_some() %)these(% else %)its(% endif %) groups any more(% endif %). Their data there can be lost too.</p>
+								<p>Groups that were sent before and are not sent any more are deleted there.</p>
+							</div>
+						</div>
+						(% else %)
+						<p id="on-removes"><b>Accounts that were sent before are deactivated there</b>(% if !page.sends_nobody() %) if their owner is not in (% if page.scope_groups().is_some() %)these(% else %)its(% endif %) groups any more(% endif %). Groups that were sent before and are not sent any more are <b>deleted</b> there.</p>
+						(% endif %)
+						(% if let Some(found) = page.found() %)
+						<p>The trial found (( found )) to send. This includes everything that is deactivated or deleted.</p>
+						(% else if page.is_trial() %)
+						<p><b>(( page.not_found_words() )),</b> so it is not known how much would change.</p>
+						(% else %)
+						<p>To see first how much would change, start a trial instead.</p>
+						(% endif %)
+						<p class="mb-0">Switching it off later takes nothing back.</p>
 					</div>
+					<input type="hidden" name="settings" value="(( target.settings_id ))">
 					<div id="on-refusal" class="k-refusal" role="alert"></div>
 				</div>
 				<div class="modal-footer">
 					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Cancel</button>
-					<button type="submit" class="btn btn-primary">Switch on</button>
+					<button type="submit" class="btn (% if page.may_delete() %)btn-danger(% else %)btn-primary(% endif %)">Switch on</button>
 				</div>
 			</form>
 		</div>
