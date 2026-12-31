@@ -9,8 +9,8 @@
 #   3. Go back to the packages of upstream Kanidm.
 #
 # After each step: getent, id and groups, SSH with key and with password, sudo, and the command
-# line tool, then sign-in again with the server stopped. Kanidm's daemon is first asked for its
-# status there: it denies passwords until it has noticed that the server is gone.
+# line tool, then sign-in again with the server stopped. For Kanidm's daemon the cache is expired
+# first: it denies passwords until a lookup has found the server gone.
 # scripts/test-unix-drop-in.sh checks the files and diversions of the packages that this checkout
 # builds: that is not repeated here.
 #
@@ -260,8 +260,11 @@ h_checks() {
         echo "the server still answers: this is not a test without it"
         return 1
     elif [[ "${daemon}" == kanidm ]]; then
-        # Kanidm's daemon denies a password until it has noticed that the server is gone, which
-        # asking for its status makes it do. Ours must not need this.
+        # Kanidm's daemon denies a password until a lookup has found the server gone, which
+        # happens by itself when the cached entry expires, after 5 minutes. Expire it now and
+        # look it up. Ours must not need this.
+        kanidm-unix cache-invalidate
+        getent passwd c1_user >/dev/null
         out="$(kanidm-unix status 2>&1)"
         if ! grep -q '^Kanidm: offline' <<<"${out}"; then
             echo "${out}"
