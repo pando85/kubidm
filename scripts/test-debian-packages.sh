@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2153 # STATE, SERVER and others come from upgrade-test-lib.sh
 # The published Debian and Ubuntu packages against our server, on one distribution and on the
 # architecture of this machine. The host is a container with systemd and sshd.
 #
@@ -8,8 +9,10 @@
 #   3. Go back to the packages of upstream Kanidm.
 #
 # After each step: getent, id and groups, SSH with key and with password, sudo, and the command
-# line tool, then sign-in again with the server stopped. scripts/test-unix-drop-in.sh checks the
-# files and diversions of the packages that this checkout builds: that is not repeated here.
+# line tool, then sign-in again with the server stopped. Kanidm's daemon is first asked for its
+# status there: it denies passwords until it has noticed that the server is gone.
+# scripts/test-unix-drop-in.sh checks the files and diversions of the packages that this checkout
+# builds: that is not repeated here.
 #
 # Kanidm's repository keeps only its newest releases, so a failure of step 1 can come from a new
 # Kanidm release and not from a change of ours.
@@ -78,6 +81,7 @@ h_key() {
 
 h_kanidm_repository() {
     local codename
+    # shellcheck disable=SC1091 # a file of the host
     codename="$(. /etc/os-release && echo "${VERSION_CODENAME}")"
     h_key https://kanidm.github.io/kanidm_ppa/kanidm_ppa.asc /usr/share/keyrings/kanidm_ppa.asc "${KANIDM_KEY_FPR}"
     echo "deb [signed-by=/usr/share/keyrings/kanidm_ppa.asc] https://kanidm.github.io/kanidm_ppa ${codename} stable" \
@@ -185,7 +189,14 @@ h_move_to_kubidm() {
 h_back_to_kanidm() {
     h_kanidm_repository
     # Keep the changed configuration files, which is also what dpkg answers by default.
-    apt-get install -y -qq -o Dpkg::Options::=--force-confold kanidm kanidm-unixd >/dev/null
+    if ! apt-get install -y -qq -o Dpkg::Options::=--force-confold kanidm kanidm-unixd >/dev/null; then
+        # Only for whoever reads the log: this stays a failure.
+        echo "--- why apt can't do it"
+        apt-get install -s -o Debug::pkgProblemResolver=true kanidm kanidm-unixd 2>&1 | tail -n 40 || true
+        echo "--- the same with all four packages named"
+        apt-get install -s kanidm kanidm-unixd libpam-kanidm libnss-kanidm 2>&1 | grep -E '^(Inst|Remv|E:)' || true
+        return 1
+    fi
     h_installed kanidm kanidm-unixd libpam-kanidm libnss-kanidm
     h_removed kubidm kubidm-unixd libpam-kubidm libnss-kubidm
     h_running kanidm-unixd kanidm-unixd-tasks
@@ -235,16 +246,28 @@ h_expect() {
     echo "ok $1"
 }
 
-# h_checks <online|offline> [command line tools...]
+# h_checks <kanidm|kubidm> <online|offline> [command line tools...]: whose daemon has to be
+# installed, and whether the server is there.
 h_checks() {
-    local mode="$1" user="c1_user@${DOMAIN}" other="c1_other@${DOMAIN}" out groups group cli
-    shift
+    local daemon="$1" mode="$2" user="c1_user@${DOMAIN}" other="c1_other@${DOMAIN}" out groups group cli
+    shift 2
 
+    # A list must not pass with the packages of the step before.
+    h_installed "${daemon}-unixd"
     if [[ "${mode}" == online ]]; then
         h_retry h_is_online
     elif curl -ks --max-time 5 "${ORIGIN}/status" >/dev/null; then
         echo "the server still answers: this is not a test without it"
         return 1
+    elif [[ "${daemon}" == kanidm ]]; then
+        # Kanidm's daemon denies a password until it has noticed that the server is gone, which
+        # asking for its status makes it do. Ours must not need this.
+        out="$(kanidm-unix status 2>&1)"
+        if ! grep -q '^Kanidm: offline' <<<"${out}"; then
+            echo "${out}"
+            return 1
+        fi
+        echo "ok the daemon knows that the server is gone"
     fi
 
     out="$(h_retry getent passwd c1_user)"
@@ -437,21 +460,25 @@ phase "1. Packages of upstream Kanidm"
 K="Kanidm's packages"
 check "${K}: install from Kanidm's repository (a failure here can be theirs)" host h_install_kanidm
 check "${K}: configure the host" host h_configure
-check "${K}: sign-in and command line tool" host h_checks online kanidm
+check "${K}: sign-in and command line tool" host h_checks kanidm online kanidm
 step "stop the server" stop_idm
-check "${K}: sign-in with the server stopped" host h_checks offline
+check "${K}: sign-in with the server stopped" host h_checks kanidm offline
 
 phase "2. Move to the packages of Kubidm"
 check "move to Kubidm's packages, with the server stopped" host h_move_to_kubidm
-check "Kubidm's packages: sign-in right after the move, from the cache of Kanidm's daemon" host h_checks offline
+check "Kubidm's packages: sign-in right after the move, from the cache of Kanidm's daemon" host h_checks kubidm offline
 step "start the server" start_idm
 check "Kubidm's packages: the daemon reaches the server again" host h_reconnect
-check "Kubidm's packages: sign-in and command line tool" host h_checks online kubidm kanidm
+check "Kubidm's packages: sign-in and command line tool" host h_checks kubidm online kubidm kanidm
+# The daemon has not noticed this yet when the first sign-in comes.
+step "stop the server" stop_idm
+check "Kubidm's packages: sign-in when the server is lost while the daemon runs" host h_checks kubidm offline
+step "start the server" start_idm
 
 phase "3. Back to the packages of upstream Kanidm"
 check "back to Kanidm's packages" host h_back_to_kanidm
-check "${K} again: sign-in and command line tool" host h_checks online kanidm
+check "${K} again: sign-in and command line tool" host h_checks kanidm online kanidm
 step "stop the server" stop_idm
-check "${K} again: sign-in with the server stopped" host h_checks offline
+check "${K} again: sign-in with the server stopped" host h_checks kanidm offline
 
 finish "Debian packages on ${HOST_BASE_IMAGE} $(uname -m)"
