@@ -122,9 +122,9 @@ mod tests {
         Identity::from_impersonate_entry_readwrite(entry)
     }
 
-    fn assert_refused(result: Result<(), OperationError>, length: u32) {
+    fn assert_refused(result: &Result<(), OperationError>, length: u32) {
         assert!(
-            matches!(&result, Err(OperationError::InvalidAttribute(message))
+            matches!(result, Err(OperationError::InvalidAttribute(message))
                 if message.contains("between 8 and 128")),
             "{length}: {result:?}"
         );
@@ -150,7 +150,7 @@ mod tests {
             assert_eq!(length_of(&mut txn, UUID_IDM_ALL_PERSONS), Some(length));
         }
         for length in REFUSED {
-            assert_refused(modify(&mut txn, set_length(length)), length);
+            assert_refused(&modify(&mut txn, set_length(length)), length);
         }
 
         // A value that is already stored is no reason to refuse another change, and it can be
@@ -188,14 +188,14 @@ mod tests {
             assert_eq!(length_of(&mut txn, UUID_IDM_ALL_PERSONS), Some(length));
         }
         for length in REFUSED {
-            assert_refused(batch_modify(&mut txn, length), length);
+            assert_refused(&batch_modify(&mut txn, length), length);
         }
 
         // Writing the stored value again is no change.
         txn.internal_modify_uuid(UUID_IDM_ALL_PERSONS, &set_length(5))
             .expect("an internal write");
         batch_modify(&mut txn, 5).expect("the stored value");
-        assert_refused(batch_modify(&mut txn, 6), 6);
+        assert_refused(&batch_modify(&mut txn, 6), 6);
     }
 
     /// The built-in access controls don't let anyone create a group with the value. One that an
@@ -267,7 +267,7 @@ mod tests {
             assert_eq!(length_of(&mut txn, uuid), Some(length));
         }
         for length in REFUSED {
-            assert_refused(create(&mut txn, Uuid::new_v4(), length), length);
+            assert_refused(&create(&mut txn, Uuid::new_v4(), length), length);
         }
     }
 }

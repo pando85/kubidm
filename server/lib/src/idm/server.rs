@@ -3432,7 +3432,7 @@ mod tests {
             (Attribute::Class, EntryClass::Group.to_value()),
             (Attribute::Name, Value::new_iname(name)),
             (Attribute::Uuid, Value::Uuid(uuid)),
-            (Attribute::Member, Value::Refer(member))
+            (Attribute::Member, Value::ReferN(member))
         );
         if let Some(length) = length {
             group.add_ava(Attribute::Class, EntryClass::AccountPolicy.to_value());
@@ -3641,7 +3641,7 @@ mod tests {
             txn.qs_write
                 .internal_modify_uuid(
                     group,
-                    &ModifyList::new_append(Attribute::Member, Value::Refer(member)),
+                    &ModifyList::new_append(Attribute::Member, Value::ReferN(member)),
                 )
                 .expect("Failed to add the member");
         }
@@ -3681,7 +3681,7 @@ mod tests {
 
         // The group administrator lowers the minimum of the target with it.
         assert_unix_min_length(txn, &internal, UUID_TESTPERSON_1, 10, &PW_9, &[]);
-        let join = ModifyList::new_append(Attribute::Member, Value::Refer(UUID_TESTPERSON_1));
+        let join = ModifyList::new_append(Attribute::Member, Value::ReferN(UUID_TESTPERSON_1));
         assert_eq!(modify_as(txn, &group_admin, low_group, join), Ok(()));
         assert_unix_min_length(txn, &internal, UUID_TESTPERSON_1, 8, &[PW_7], &[]);
 
