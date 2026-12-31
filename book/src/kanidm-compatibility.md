@@ -87,6 +87,9 @@ The system entry `UUID_KUBIDM_EXTENSION_INFO` (class `kubidm_extension_info`) st
 - Level 8 adds data only. A person may hold `ui_guide_hidden`, and a credential reset link is stored with its issuer:
   the variant `KUBIDM_ISSUED` of `DbValueIntentTokenStateV1` wraps the unchanged upstream value. A link without an
   issuer is read and written as upstream does.
+- A change of what a built-in access rule grants stores nothing new and needs no level: it is
+  [repaired at start up](developers/designs/builtin_access_rule_repair.md). The upstream rule
+  `idm_acp_people_credential_reset` also grants reading and removing `user_auth_token_session` in Kubidm.
 - To add persistent fork state, add a new `KUBIDM_EXTENSION_LEVEL_N`, a matching migration and its tests, and raise the
   target. Never change what a released level does, and never reuse or lower a level.
 

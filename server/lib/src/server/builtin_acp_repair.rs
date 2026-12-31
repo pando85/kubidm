@@ -20,7 +20,9 @@ use crate::prelude::*;
 /// `scripts/check-builtin-acp-list.py` fails CI if a profile that differs from a stable release
 /// of this series is missing here. It reads this list from the source, so write UUID constants.
 pub(crate) const KUBIDM_CHANGED_BUILTIN_ACPS: &[Uuid] = &[
-    // In unit tests only, so that they cover the start up while no profile is listed.
+    // 1.13.0: also lets its receivers see and end the sessions of a person.
+    UUID_IDM_ACP_PEOPLE_CREDENTIAL_RESET_V1,
+    // In unit tests only: they change this one in ways that no release did.
     #[cfg(test)]
     UUID_IDM_ACP_RADIUS_SERVERS_V1,
 ];
@@ -204,6 +206,8 @@ impl QueryServerWriteTransaction<'_> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::server::builtin_missing::tests::start_up;
+    use crate::server::migrations::START_AS_RELEASE;
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
@@ -502,6 +506,60 @@ pub(crate) mod tests {
             .get_search()
             .iter()
             .any(|acp| acp.acp.uuid() == LISTED));
+    }
+
+    /// Without the rewrite of the built-in profiles, which a pre-release does at every start.
+    async fn start_up_as_release(server: &QueryServer, ct: Duration) {
+        START_AS_RELEASE.set(true);
+        start_up(server, ct).await;
+        START_AS_RELEASE.set(false);
+    }
+
+    /// A database of a release candidate, or of upstream, has the upstream definition of the
+    /// credential reset profile. The next start adds the right to end sessions, without a new
+    /// level, and nothing else.
+    #[qs_test]
+    async fn test_kubidm_builtin_acp_repair_adds_people_sessions(server: &QueryServer) {
+        const PROFILE: Uuid = UUID_IDM_ACP_PEOPLE_CREDENTIAL_RESET_V1;
+        let find = |profiles: Vec<EntryInitNew>| {
+            profiles
+                .into_iter()
+                .find(|entry| entry.get_uuid() == Some(PROFILE))
+                .expect("profile")
+        };
+        let upstream = find(dl_1_13::phase_7_builtin_access_control_profiles());
+        let shipped = find(shipped_builtin_acps());
+        let sessions = || PartialValue::from(Attribute::UserAuthTokenSession);
+
+        // The first start of a release on the database of a pre-release still repeats the
+        // migration, which is not what this tests.
+        let ct = duration_from_epoch_now();
+        start_up_as_release(server, ct).await;
+
+        let ct = ct + Duration::from_secs(1);
+        modify(
+            server,
+            ct,
+            PROFILE,
+            vec![
+                Modify::Removed(Attribute::AcpSearchAttr, sessions()),
+                Modify::Removed(Attribute::AcpModifyRemovedAttr, sessions()),
+            ],
+        )
+        .await;
+        let before = stored(server, PROFILE).await;
+        assert!(changed_grants(&upstream, &before).is_empty());
+
+        start_up_as_release(server, ct + Duration::from_secs(1)).await;
+        let after = stored(server, PROFILE).await;
+        assert!(changed_grants(&shipped, &after).is_empty());
+        assert_eq!(
+            changed_grants(&upstream, &after),
+            vec![Attribute::AcpSearchAttr, Attribute::AcpModifyRemovedAttr]
+        );
+        assert!(after.attribute_equality(Attribute::AcpSearchAttr, &sessions()));
+        assert!(after.attribute_equality(Attribute::AcpModifyRemovedAttr, &sessions()));
+        assert!(!after.attribute_equality(Attribute::AcpModifyPresentAttr, &sessions()));
     }
 
     /// A listed profile that is invalid, and has a receiver that excludes the shipped one,
