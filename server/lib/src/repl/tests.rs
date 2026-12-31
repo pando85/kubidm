@@ -26,6 +26,7 @@ mod builtin_missing;
 mod credential_sessions;
 mod dyngroup_blocked;
 mod extension_level_8;
+mod index_content;
 mod jit_access;
 mod migration_change_ids;
 mod receiver_conflict;
@@ -3506,8 +3507,8 @@ async fn test_repl_increment_name_moves_between_entries(
     let mut server_a_txn = server_a.write(ct).await.unwrap();
     let mut server_b_txn = server_b.read().await.unwrap();
     repl_incremental(&mut server_b_txn, &mut server_a_txn);
-    // Look before the commit: it rebuilds all indexes, which would hide a wrong one. Plugins
-    // resolve names in this transaction, for example those in the rules of dynamic groups.
+    // Look before the commit too. Plugins resolve names in this transaction, for example those in
+    // the rules of dynamic groups.
     for (name, from, to) in moves {
         let old = format!("{name}_old");
         assert_eq!(server_a_txn.name_to_uuid(name), Ok(to));
@@ -7357,6 +7358,8 @@ async fn test_repl_access_review_not_upgraded(server_a: &QueryServer, server_b: 
     let mut from_txn = server_a.read().await.unwrap();
     let mut to_txn = server_b.write(ct).await.unwrap();
     CLASSES_UNKNOWN.set(true);
+    // That server has this schema since it started. A pull does not load it again.
+    to_txn.reload_schema().expect("Failed to load the schema");
     repl_incremental(&mut from_txn, &mut to_txn);
     let committed = to_txn.commit();
     CLASSES_UNKNOWN.set(false);

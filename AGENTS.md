@@ -361,6 +361,10 @@ release) have to refuse each other instead, and converge once both nodes are upg
   together, so normal changes delete the entry. An upstream sync can revert this in `repl/consumer.rs` without a
   conflict. See
   [Changes That Don't Fit Together](book/src/developers/designs/replication_design_and_notes.md#changes-that-dont-fit-together)
+- Changing how index keys are made (`idx_diff`, `generate_idx_*_keys`, the name indexes) in a patch release without one
+  rebuild of all indexes at start up: the old keys stay, and searches and access checks are wrong without an error.
+  `reindex_if_outdated` only compares the names of the tables, and a pull no longer rebuilds them. See
+  [Indexes After a Pull](book/src/developers/designs/replication_design_and_notes.md#indexes-after-a-pull)
 
 ## Environment Variables
 
