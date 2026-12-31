@@ -672,8 +672,7 @@ impl ReplicationStateTracker {
     /// people who were deleted meanwhile.
     ///
     /// If every supplier peer refuses, this node is probably the outdated one. It stays ready,
-    /// and the log says what that means: at once, and then every
-    /// [`ALL_REFUSING_REPEAT_SECS`].
+    /// and the log says what that means: at once, and then every 10 minutes.
     pub fn notify_replication_refused(&self, peer_url: &str, now: u64) {
         let report = self.with_replication(|tracking| {
             tracking.synced = true;
