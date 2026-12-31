@@ -48,6 +48,14 @@ class Session {
         return (await send(this.request, "POST", path, { token: this.token, data })).body;
     }
 
+    async put(path, data) {
+        return (await send(this.request, "PUT", path, { token: this.token, data })).body;
+    }
+
+    async delete(path) {
+        return (await send(this.request, "DELETE", path, { token: this.token })).body;
+    }
+
     async uuid(kind, name) {
         return (await this.get(`/v1/${kind}/${name}`)).attrs.uuid[0];
     }

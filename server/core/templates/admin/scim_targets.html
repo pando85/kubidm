@@ -1,0 +1,41 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)SCIM targets(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	<p class="k-muted mb-0">A SCIM target is another system that gets people and groups from here, and learns when someone leaves. One of your servers sends the changes.</p>
+	<div class="k-card">
+		(% if rows.is_empty() %)
+		<div class="k-empty">
+			(% include "kit/icons/send.html" %)
+			<h2>There are no SCIM targets that you can see</h2>
+			<p>Either there are none, or your account has no right to read them.</p>
+		</div>
+		(% else %)
+		<table class="table k-table-stack">
+			<caption class="visually-hidden">SCIM targets</caption>
+			<thead><tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Last good run</th></tr></thead>
+			<tbody id="scim-targets">
+				(% for row in rows %)
+				(% let label = &row.label %)
+				<tr>
+					<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/app.html" %)</span><div class="k-min0"><a class="k-cover" href="(( row.path ))">(( row.name ))</a></div></div></td>
+					<td>(% include "kit/state.html" %)</td>
+					<td>(% if let Some(last_run) = &row.last_run %)<span class="k-only-stacked">Last good run </span>(( last_run ))(% else %)<span class="k-muted">No good run is known</span>(% endif %)</td>
+				</tr>
+				(% endfor %)
+			</tbody>
+		</table>
+		(% endif %)
+	</div>
+	(% if may_create %)
+	<div class="k-note">
+		(% include "kit/icons/terminal.html" %)
+		<div class="k-min0"><p>Add a target with the command line tool. A new one is switched off.</p>
+			<pre class="k-command" tabindex="0"><code>kubidm system scim-target create &lt;name&gt; &lt;address&gt;</code></pre>
+		</div>
+	</div>
+	(% endif %)
+</main>
+(% endblock %)

@@ -638,6 +638,15 @@ pub(super) fn link_of(entry: &DirectoryRef) -> Option<String> {
         .map(|(kind, _)| path_of(*kind, &entry.uuid))
 }
 
+/// The words at the start of a line.
+pub(super) fn capitalized(words: &str) -> String {
+    let mut letters = words.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
+}
+
 /// "3 groups", "1 group" or "no groups".
 pub(super) fn count(number: usize, one: &str, many: &str) -> String {
     match number {

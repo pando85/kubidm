@@ -3,7 +3,7 @@
 //! when, and ending it.
 
 use super::rule::{Part, Words};
-use super::shared::{count, go_to, link_of, Done, Refusal, Visit};
+use super::shared::{capitalized, count, go_to, link_of, Done, Refusal, Visit};
 use crate::https::views::{
     band::Band,
     failure::Explained,
@@ -45,11 +45,7 @@ pub(super) struct Rights {
 impl Rights {
     /// "Reset credentials"
     pub(super) fn title(&self) -> String {
-        let mut letters = self.short.chars();
-        letters
-            .next()
-            .map(|first| first.to_uppercase().chain(letters).collect())
-            .unwrap_or_default()
+        capitalized(self.short)
     }
 }
 

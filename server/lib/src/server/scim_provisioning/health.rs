@@ -1,7 +1,7 @@
 //! Whether outbound SCIM provisioning works, for the people who may read the targets.
 
 use crate::prelude::*;
-use crate::server::access::AccessControlsTransaction;
+use crate::server::access::{AccessControlsTransaction, AccessEffectivePermission};
 use crate::server::directory::allows;
 use kubidm_proto::constants::{
     SCIM_TARGET_DEFAULT_RECONCILE_INTERVAL_SECS, SCIM_TARGET_MIN_RECONCILE_INTERVAL_SECS,
@@ -24,6 +24,7 @@ const STATE: [Attribute; 6] = [
 /// is the same on every server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScimTargetHealth {
+    pub uuid: Uuid,
     pub name: String,
     /// The reader has no right to see at least one of the values below, which is then absent.
     pub is_partly_hidden: bool,
@@ -35,6 +36,35 @@ pub struct ScimTargetHealth {
     pub pending: Option<u32>,
     /// Without other reasons for a run, there is one after this time.
     pub reconcile_interval: Duration,
+}
+
+impl ScimTargetHealth {
+    /// `entry` has what the reader may read, and `may` is what they may do with it. `None` if they
+    /// can't read its name.
+    pub(crate) fn new(
+        entry: &EntryReducedCommitted,
+        may: &AccessEffectivePermission,
+    ) -> Option<Self> {
+        let reconcile_secs = entry
+            .get_ava_single_uint32(Attribute::ScimTargetReconcileInterval)
+            .unwrap_or(SCIM_TARGET_DEFAULT_RECONCILE_INTERVAL_SECS)
+            .max(SCIM_TARGET_MIN_RECONCILE_INTERVAL_SECS);
+        Some(ScimTargetHealth {
+            uuid: entry.get_uuid(),
+            name: entry.get_ava_single_iname(Attribute::Name)?.to_string(),
+            is_partly_hidden: !STATE.iter().all(|attr| allows(&may.search, attr)),
+            enabled: entry.get_ava_single_bool(Attribute::ScimTargetEnabled),
+            dry_run: entry
+                .get_ava_single_bool(Attribute::ScimTargetDryRun)
+                .unwrap_or(false),
+            last_success: entry.get_ava_single_datetime(Attribute::ScimTargetLastSuccess),
+            last_error: entry
+                .get_ava_single_utf8(Attribute::ScimTargetLastError)
+                .map(str::to_string),
+            pending: entry.get_ava_single_uint32(Attribute::ScimTargetPending),
+            reconcile_interval: Duration::from_secs(u64::from(reconcile_secs)),
+        })
+    }
 }
 
 impl QueryServerReadTransaction<'_> {
@@ -49,33 +79,12 @@ impl QueryServerReadTransaction<'_> {
         let entries = self.impersonate_search_ext(filter!(class()), filter_all!(class()), ident)?;
         let mut targets = Vec::with_capacity(entries.len());
         for entry in entries {
-            let Some(name) = entry.get_ava_single_iname(Attribute::Name) else {
-                continue;
-            };
             let stored = self.internal_search_uuid(entry.get_uuid())?;
-            let is_partly_hidden = !self
+            let may = self
                 .get_accesscontrols()
                 .effective_permission_check(ident, Some(BTreeSet::from(STATE)), &[stored])?
-                .iter()
-                .any(|may| STATE.iter().all(|attr| allows(&may.search, attr)));
-            let reconcile_secs = entry
-                .get_ava_single_uint32(Attribute::ScimTargetReconcileInterval)
-                .unwrap_or(SCIM_TARGET_DEFAULT_RECONCILE_INTERVAL_SECS)
-                .max(SCIM_TARGET_MIN_RECONCILE_INTERVAL_SECS);
-            targets.push(ScimTargetHealth {
-                name: name.to_string(),
-                is_partly_hidden,
-                enabled: entry.get_ava_single_bool(Attribute::ScimTargetEnabled),
-                dry_run: entry
-                    .get_ava_single_bool(Attribute::ScimTargetDryRun)
-                    .unwrap_or(false),
-                last_success: entry.get_ava_single_datetime(Attribute::ScimTargetLastSuccess),
-                last_error: entry
-                    .get_ava_single_utf8(Attribute::ScimTargetLastError)
-                    .map(str::to_string),
-                pending: entry.get_ava_single_uint32(Attribute::ScimTargetPending),
-                reconcile_interval: Duration::from_secs(u64::from(reconcile_secs)),
-            });
+                .pop();
+            targets.extend(may.and_then(|may| ScimTargetHealth::new(&entry, &may)));
         }
         targets.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(targets)

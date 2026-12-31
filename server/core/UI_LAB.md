@@ -482,13 +482,14 @@ pnpm test:guide:e2e
 pnpm test:guide:crab
 ```
 
-`pnpm test:browser` opens the pages without the guide, on a server with `KUBIDM_GUIDED_UI=off`. It needs two people who
-can sign in with only a password: `KUBIDM_E2E_TEST_USERNAME` and `_PASSWORD`, and `KUBIDM_E2E_PICTURES_USERNAME` and
-`_PASSWORD`, whose credentials it changes. `seed.mjs` makes the people, groups and access requests of the other tests
-with the API, for which it needs `KUBIDM_E2E_IDM_ADMIN_PASSWORD` and `KUBIDM_E2E_ADMIN_PASSWORD`. Use a new database for
-every run. It writes pictures of every page and dialog to `artifacts/ui/`. The job `guide_browser` in
-`javascript_lint.yml` shows how to create the people, runs all suites, and keeps their pictures for 3 days
-(`web-ui-pictures-…`). Compare them with the design after a change of the look.
+`pnpm test:browser` opens the pages without the guide, on a server with `KUBIDM_GUIDED_UI=off` and
+`KUBIDM_SCIM_PROVISIONING_NODE=true`. It needs two people who can sign in with only a password:
+`KUBIDM_E2E_TEST_USERNAME` and `_PASSWORD`, and `KUBIDM_E2E_PICTURES_USERNAME` and `_PASSWORD`, whose credentials it
+changes. `seed.mjs` makes the people, groups and access requests of the other tests with the API, for which it needs
+`KUBIDM_E2E_IDM_ADMIN_PASSWORD` and `KUBIDM_E2E_ADMIN_PASSWORD`. Use a new database for every run. It writes pictures of
+every page and dialog to `artifacts/ui/`. The job `guide_browser` in `javascript_lint.yml` shows how to create the
+people, runs all suites, and keeps their pictures for 3 days (`web-ui-pictures-…`). Compare them with the design after a
+change of the look.
 
 `pnpm test:guide:crab` needs a server with `KUBIDM_GUIDED_UI=full` and `KUBIDM_GUIDED_MOTION=auto`, while
 `pnpm test:guide:e2e` needs `KUBIDM_GUIDED_MOTION=static`. It makes its own people, so use a new database for every run

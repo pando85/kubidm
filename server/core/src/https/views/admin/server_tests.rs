@@ -48,6 +48,7 @@ fn partner(number: u32, state: ReplicationPartnerState) -> ReplicationPartnerSta
 
 fn target(name: &str) -> ScimTargetHealth {
     ScimTargetHealth {
+        uuid: Uuid::from_u128(0x2f32),
         name: name.to_string(),
         is_partly_hidden: false,
         enabled: Some(true),
@@ -390,6 +391,9 @@ fn scim_targets() {
     });
     assert!(page.contains("The error: HTTP 401") && page.contains("2 changes not sent yet"));
     assert!(page.contains("kubidm system scim-target status wiki"));
+    assert!(
+        page.contains("href=\"/ui/admin/scim_target/00000000-0000-0000-0000-000000002f32/view\"")
+    );
 
     // Nobody waits for a target that is off.
     let off = ScimTargetHealth {

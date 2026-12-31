@@ -21,6 +21,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   the members of others, and what these rights are in plain words. Delegations can be added and ended there. The page of
   a group lists those about it. See
   [Delegated Administration](https://pando85.github.io/kubidm/master/access_control/delegation.html#in-the-web-interface)
+- Web interface: **Admin > SCIM targets** shows the members of `idm_scim_provisioning_admins` whether each target works,
+  its last error, and which people and groups it gets. A target can be switched on and off there, tried without sending
+  anything, and compared with Kubidm at once. **Admin > This server** links to the targets that need a look. See
+  [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
 
 ### Fixed
 

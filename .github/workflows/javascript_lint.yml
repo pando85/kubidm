@@ -126,6 +126,8 @@ jobs:
       - name: Start the development server without the guide
         env:
           KUBIDM_GUIDED_UI: "off"
+          # The test of the SCIM targets has a target of its own, and waits until it gets people.
+          KUBIDM_SCIM_PROVISIONING_NODE: "true"
         run: server/core/tests/ui/start_server.sh /tmp/kubidm-server.log
       - name: Provision masked normal-person browser fixture
         working-directory: server/daemon

@@ -122,6 +122,25 @@ With the metrics endpoint enabled (`metrics_endpoint = true` in `[online_backup]
 Each run that changes a target, or fails, is also reported as a `scim.provisioning_completed`
 [audit event](../audit_events.md), with the number of operations applied by kind.
 
+## In the web interface
+
+**Admin > SCIM targets** lists the targets with their state, for the members of `idm_scim_provisioning_admins`. The page
+of a target shows the last good run, the last error, and which people and groups it gets. It never shows the bearer
+token, only whether there is one. A user name, password or query in the address is left out too.
+
+These actions need a confirmation that it is you:
+
+| In the web interface | What it does                                                    | Command line tool                |
+| -------------------- | --------------------------------------------------------------- | -------------------------------- |
+| **Start trial**      | Works out the changes and sends nothing                         | `dry-run … true`, then `enable`  |
+| **Switch on**        | Sends people and groups. This also ends a trial                 | `dry-run … false`, then `enable` |
+| **Switch off**       | Stops all changes. What the target already has stays there      | `disable`                        |
+| **Compare now**      | Asks for a full comparison with the target, also during a trial | `reconcile`                      |
+
+A trial shows how many changes there would be. Which ones is in the log of the server that runs the
+[provisioning engine](#running-the-provisioning-engine): look for `would apply`. To create or delete a target, or to
+change its address, token, groups and options, use the command line tool.
+
 ## What is sent
 
 People:

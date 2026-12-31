@@ -17,15 +17,7 @@
 		<div class="k-head"><div><h2>What to look at</h2></div></div>
 		<div class="k-todos">
 			(% for todo in &page.todos %)
-			<div class="k-note (( todo.level.class() ))">
-				(%- if todo.level.class() == "unknown" -%)(% include "kit/icons/info.html" %)(%- else -%)(% include "kit/icons/alert.html" %)(%- endif -%)
-				<div class="k-min0">
-					<h3>(( todo.what ))</h3>
-					<p>(( todo.next ))</p>
-					(% if let Some(command) = &todo.command %)<pre class="k-command" tabindex="0"><code>(( command ))</code></pre>(% endif %)
-					<p><a href="(( todo.guide.address() ))" rel="noreferrer">(( todo.guide.title() ))</a></p>
-				</div>
-			</div>
+			(% include "admin/todo.html" %)
 			(% endfor %)
 		</div>
 	</section>

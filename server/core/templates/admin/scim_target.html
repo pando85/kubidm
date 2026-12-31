@@ -1,0 +1,215 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(( page.name() ))(% endblock %)
+
+(% block head %)
+<script
+	src="/pkg/admin.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% endblock %)
+
+(% block main %)
+(% let target = &page.target %)
+(% let health = &target.health %)
+(% let name = page.name() %)
+<main id="main" class="k-stack" hx-history="false">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/scim_targets">SCIM targets</a></li><li class="breadcrumb-item active" aria-current="page">(( name ))</li></ol></nav>
+	(% if let Some(words) = page.done_words() %)
+	<div class="k-note ok">
+		(% include "kit/icons/check.html" %)
+		<div class="k-min0" role="status"><p>(( words ))</p></div>
+		<a class="btn btn-secondary btn-sm" href="(( self::path_of(&health.uuid) ))">Refresh</a>
+	</div>
+	(% endif %)
+	(% if page.lacks_token() %)
+	<div class="k-note wait" id="target-no-token">
+		(% include "kit/icons/alert.html" %)
+		<div class="k-min0">
+			<p><b>There is no token for this target</b></p>
+			<p>The target lets this server in only with a token. Until there is one, every run fails. Get it from (( name )), and set it with the command line tool, which asks for it:</p>
+			<pre class="k-command" tabindex="0"><code>kubidm system scim-target set-bearer-token (( name ))</code></pre>
+		</div>
+	</div>
+	(% endif %)
+	(% if let Some(todo) = page.todo() %)
+	<section id="target-todo">
+		<div class="k-head"><div><h2>What to look at</h2></div></div>
+		(% include "admin/todo.html" %)
+	</section>
+	(% endif %)
+	(% if let Some(words) = page.locked_words() %)
+	<div class="k-note">
+		(% include "kit/icons/lock.html" %)
+		<div class="k-min0"><p>(( words ))</p></div>
+		/* See admin/locked.html for the referrer policy. */
+		<a class="btn btn-secondary btn-sm" href="/ui/unlock" referrerpolicy="same-origin">Unlock</a>
+	</div>
+	(% endif %)
+	<div class="(% if page.has_aside() %)k-with-aside(% else %)k-stack(% endif %)">
+		<div class="k-stack">
+			<section>
+				<div class="k-head"><div><h2>How it is going</h2></div></div>
+				<div class="k-card"><dl class="k-facts" id="target-state">
+					<div><dt>State</dt><dd>(% let label = &page.line.label %)(% include "kit/state.html" %)</dd></div>
+					(% if let Some(last_run) = page.last_run() %)<div><dt>Last good run</dt><dd>(( last_run ))</dd></div>(% endif %)
+					(% if let Some(error) = &health.last_error %)
+					/* The target can have written it. */
+					<div><dt>Last error</dt><dd><div class="k-quote">(( error ))</div></dd></div>
+					(% endif %)
+					(% if let Some(waiting) = page.waiting() %)
+					(% if health.dry_run %)
+					<div><dt>Found by the trial</dt><dd id="target-waiting">(( waiting ))
+						(%- if health.pending != Some(0) -%)<small>This would be sent. The log of the server with <span class="k-mono">scim_provisioning_node</span> has each change: look for “would apply”.</small>(%- else -%)<small>There is nothing to send.</small>(%- endif -%)
+					</dd></div>
+					(% else %)
+					<div><dt>Not sent yet</dt><dd id="target-waiting">(( waiting ))</dd></div>
+					(% endif %)
+					(% endif %)
+					(% if !health.is_partly_hidden %)
+					<div><dt>Time between full comparisons</dt><dd>(( page.interval() ))<small>Changes are sent within seconds. A full comparison also finds what was changed there.</small></dd></div>
+					(% endif %)
+				</dl></div>
+			</section>
+			<section>
+				<div class="k-head"><div><h2>What it gets</h2></div></div>
+				<div class="k-card"><dl class="k-facts">
+					(% if let Some(groups) = &target.scope_groups %)
+					<div><dt>People</dt><dd id="target-scope">
+						(%- for group in groups -%)<div>(% include "admin/delegation_group.html" %)</div>(%- else -%)<span class="k-muted">Nobody</span>(%- endfor -%)
+						(% if groups.is_empty() %)<small>A group decides who is sent, and there is none yet.</small>(% else %)<small>Everyone in these groups, also through other groups, with username, display name and email addresses.</small>(% endif %)
+					</dd></div>
+					(% endif %)
+					(% if let Some(groups) = &target.groups %)
+					<div><dt>Groups</dt><dd id="target-groups">
+						(%- for group in groups -%)<div>(% include "admin/delegation_group.html" %)</div>(%- endfor -%)
+						(% if target.sends_scope_groups == Some(true) %)<div>The groups of the people above</div>(% else if groups.is_empty() %)<span class="k-muted">None</span>(% endif %)
+						<small>Sent with their name, and with those members that are sent too.</small>
+					</dd></div>
+					(% endif %)
+					(% if let Some(deletes) = &target.deletes %)
+					<div><dt>Whoever leaves</dt><dd>(% if *deletes %)Is deleted there<small class="k-warn">(% include "kit/icons/alert.html" %)<span>Their data there can be lost too, also after a mistake in a group.</span></small>(% else %)Is deactivated there(% endif %)</dd></div>
+					(% endif %)
+				</dl></div>
+			</section>
+			<section>
+				<div class="k-head"><div><h2>Details</h2></div></div>
+				<div class="k-card"><dl class="k-facts">
+					<div><dt>Name</dt><dd>(( name ))</dd></div>
+					(% if let Some(description) = &target.description %)<div><dt>Description</dt><dd>(( description ))</dd></div>(% endif %)
+					/* Text and not a link: nobody should open it in a browser. */
+					(% if let Some((address, is_cut)) = page.address() %)<div><dt>Address</dt><dd>(( address ))(% if is_cut %)<small>A part is left out, because it can be secret.</small>(% endif %)</dd></div>(% endif %)
+					(% if let Some(has_token) = &target.has_token %)<div><dt>Token</dt><dd id="target-token">(% if *has_token %)Set<small>It can be replaced, but nobody can read it.</small>(% else %)Not set(% endif %)</dd></div>(% endif %)
+					<div><dt>UUID</dt><dd><span class="k-mono k-id">(( health.uuid ))</span></dd></div>
+				</dl></div>
+			</section>
+			(% if target.is_partial %)
+			<div class="k-note">
+				(% include "kit/icons/lock.html" %)
+				<div class="k-min0"><p>Your account can't see everything about this target. More can be set than this page shows.</p></div>
+			</div>
+			(% endif %)
+			(% if page.may_change() %)
+			<div class="k-note">
+				(% include "kit/icons/terminal.html" %)
+				<div class="k-min0"><p>Change the address, the token or the groups, or delete this target, with the command line tool: <span class="k-mono">kubidm system scim-target</span></p></div>
+			</div>
+			(% endif %)
+		</div>
+		(% if page.has_aside() %)
+		<aside class="k-stack" aria-label="Actions">
+			(% if page.can_switch() %)
+			(% if page.is_sending() %)
+			<section class="k-card k-pad">
+				<h2>Switch off</h2>
+				<p class="k-small k-muted mt-1">(( name )) gets no more changes. What it already has stays there.</p>
+				<button type="button" class="btn btn-secondary text-danger btn-sm" data-bs-toggle="modal" data-bs-target="#offModal">Switch off</button>
+			</section>
+			(% else %)
+			(% if page.is_trial() %)
+			<section class="k-card k-pad">
+				<h2>End the trial</h2>
+				<p class="k-small k-muted mt-1">The trial can stay on. It sends nothing.</p>
+				<form hx-post="/ui/api/admin/scim_target/(( health.uuid ))/disable" hx-target="#off-refusal" hx-sync="this:drop">
+					<button type="submit" class="btn btn-secondary btn-sm">End trial</button>
+				</form>
+				<div id="off-refusal" class="k-refusal" role="alert"></div>
+			</section>
+			(% else %)
+			<section class="k-card k-pad">
+				<h2>Try it first</h2>
+				<p class="k-small k-muted mt-1">A trial looks at what (( name )) has and works out the changes. It sends nothing.</p>
+				<form hx-post="/ui/api/admin/scim_target/(( health.uuid ))/trial" hx-target="#trial-refusal" hx-sync="this:drop">
+					<button type="submit" class="btn btn-primary btn-sm">Start trial</button>
+				</form>
+				<div id="trial-refusal" class="k-refusal" role="alert"></div>
+			</section>
+			(% endif %)
+			<section class="k-card k-pad">
+				<h2>Switch on</h2>
+				<p class="k-small k-muted mt-1">(( name )) then gets people and groups, and every change to them.</p>
+				<button type="button" class="btn btn-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#onModal">Switch on</button>
+			</section>
+			(% endif %)
+			(% endif %)
+			(% if page.can_reconcile() %)
+			<section class="k-card k-pad">
+				<h2>Compare now</h2>
+				<p class="k-small k-muted mt-1">(% if page.is_trial() %)Ask for a new full comparison with what (( name )) has. It sends nothing.(% else %)Ask for a full comparison with what (( name )) has. What is wrong there is corrected.(% endif %)</p>
+				<form hx-post="/ui/api/admin/scim_target/(( health.uuid ))/reconcile" hx-target="#compare-refusal" hx-sync="this:drop">
+					<button type="submit" class="btn btn-secondary btn-sm">Compare now</button>
+				</form>
+				<div id="compare-refusal" class="k-refusal" role="alert"></div>
+			</section>
+			(% endif %)
+		</aside>
+		(% endif %)
+	</div>
+	(% if page.can_switch() %)
+	(% if page.is_sending() %)
+	<div class="modal fade" id="offModal" tabindex="-1" role="alertdialog" aria-labelledby="off-title" aria-describedby="off-text" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/scim_target/(( health.uuid ))/disable" hx-target="#off-refusal" hx-sync="this:drop">
+				<div class="modal-header"><h2 id="off-title">Switch off (( name ))?</h2></div>
+				<div class="modal-body">
+					<div id="off-text">
+						<p>It gets no more changes, and nothing is removed there.</p>
+						<p class="mb-0"><b>Whoever leaves from now on keeps their account in (( name ))</b>, until you switch it on again or someone removes them there.</p>
+					</div>
+					<div id="off-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Keep</button>
+					<button type="submit" class="btn btn-danger">Switch off</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% else %)
+	<div class="modal fade" id="onModal" tabindex="-1" role="alertdialog" aria-labelledby="on-title" aria-describedby="on-text" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/scim_target/(( health.uuid ))/enable" hx-target="#on-refusal" hx-sync="this:drop">
+				<div class="modal-header"><h2 id="on-title">Switch on (( name ))?</h2></div>
+				<div class="modal-body">
+					<div id="on-text">
+						(% if page.sends_nobody() %)
+						<p>There is no group that decides who is sent, so nobody is. <b>Accounts that were sent before are (( page.leaver_words() )) there.</b></p>
+						(% else %)
+						<p>From then on, it gets the username, display name and email addresses of everyone in (% if page.scope_groups().is_some() %)these groups:(% else %)its groups.(% endif %)</p>
+						(% if let Some(groups) = page.scope_groups() %)<ul class="k-names mb-3">(% for group in groups %)<li>(( group.name ))</li>(% endfor %)</ul>(% endif %)
+						(% endif %)
+						(% if let Some(found) = page.found() %)<p>The trial found (( found )). This is sent then.</p>(% else if !page.is_trial() %)<p>To see first how much would change, start a trial instead.</p>(% endif %)
+						<p class="mb-0">What was sent stays there, also after you switch it off.</p>
+					</div>
+					<div id="on-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Cancel</button>
+					<button type="submit" class="btn btn-primary">Switch on</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% endif %)
+	(% endif %)
+</main>
+(% endblock %)

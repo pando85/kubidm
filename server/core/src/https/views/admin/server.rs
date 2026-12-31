@@ -41,7 +41,7 @@ fn is_in_the_future(time: OffsetDateTime, now: OffsetDateTime) -> bool {
 }
 
 /// "3 hours ago (22 December 2026, 12:04 UTC)"
-fn ago(time: OffsetDateTime, now: OffsetDateTime) -> String {
+pub(super) fn ago(time: OffsetDateTime, now: OffsetDateTime) -> String {
     if is_in_the_future(time, now) {
         return format!("at a time in the future ({})", at(time));
     }
@@ -57,7 +57,7 @@ fn ago(time: OffsetDateTime, now: OffsetDateTime) -> String {
 
 /// A guide in the book.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Guide {
+pub(super) enum Guide {
     Audit,
     Backup,
     Health,
@@ -67,7 +67,7 @@ enum Guide {
 }
 
 impl Guide {
-    fn title(self) -> &'static str {
+    pub(super) fn title(self) -> &'static str {
         match self {
             Guide::Audit => "Guide: audit events get lost",
             Guide::Backup => "Guide: backups fail",
@@ -78,7 +78,7 @@ impl Guide {
         }
     }
 
-    fn address(self) -> String {
+    pub(super) fn address(self) -> String {
         let page = match self {
             Guide::Audit => "audit_sink_down",
             Guide::Backup => "backup_failing",
@@ -92,7 +92,7 @@ impl Guide {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Level {
+pub(super) enum Level {
     /// Something is lost, or will be in an accident.
     Bad,
     /// Not as it should be, but it may end on its own.
@@ -103,7 +103,7 @@ enum Level {
 
 impl Level {
     /// The class of the box and of the state, see `kit/state.html`.
-    fn class(self) -> &'static str {
+    pub(super) fn class(self) -> &'static str {
         match self {
             Level::Bad => "bad",
             Level::Warning => "wait",
@@ -114,14 +114,16 @@ impl Level {
 
 /// Something to look at.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Todo {
-    level: Level,
-    what: String,
+pub(super) struct Todo {
+    pub(super) level: Level,
+    pub(super) what: String,
     /// What to do.
-    next: String,
+    pub(super) next: String,
     /// To run on the server.
-    command: Option<String>,
-    guide: Guide,
+    pub(super) command: Option<String>,
+    /// The page of the SCIM target that this is about.
+    pub(super) target: Option<String>,
+    pub(super) guide: Guide,
 }
 
 impl Todo {
@@ -131,6 +133,7 @@ impl Todo {
             what: what.into(),
             next: next.into(),
             command: None,
+            target: None,
             guide,
         }
     }
@@ -142,11 +145,11 @@ impl Todo {
 }
 
 /// The state of one thing.
-struct Line {
+pub(super) struct Line {
     title: String,
-    label: Label,
+    pub(super) label: Label,
     details: Vec<String>,
-    todo: Option<Todo>,
+    pub(super) todo: Option<Todo>,
 }
 
 impl Line {
@@ -188,7 +191,7 @@ impl Line {
         self
     }
 
-    fn is_unknown(&self) -> bool {
+    pub(super) fn is_unknown(&self) -> bool {
         self.label.class == Level::Unknown.class()
     }
 }
@@ -685,10 +688,12 @@ fn audit_section(status: &ServerAuditStatus, now: OffsetDateTime) -> Section {
     }
 }
 
-fn scim_line(target: &ScimTargetHealth, now: OffsetDateTime) -> Line {
+/// The page of the target uses the state and what to do about it too.
+pub(super) fn scim_line(target: &ScimTargetHealth, now: OffsetDateTime) -> Line {
     let name = &target.name;
-    let guide = |level, what: String, next: &str| {
-        Todo::new(level, Guide::Scim, what, next)
+    let guide = |level, what: String, next: &str| Todo {
+        target: Some(super::scim_target::path_of(&target.uuid)),
+        ..Todo::new(level, Guide::Scim, what, next)
             .command(format!("kubidm system scim-target status {name}"))
     };
     let allowed = Duration::try_from(target.reconcile_interval)
