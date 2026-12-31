@@ -237,6 +237,11 @@ pub(crate) fn qs_pair_test(args: &TokenStream, item: TokenStream) -> TokenStream
                 #[cfg(feature = "dhat-heap")]
                 drop(_profiler);
 
+                // Kubidm: a pull must leave the indexes right without a rebuild. Look at the caches
+                // and at the database, before the verification below rebuilds the indexes.
+                crate::testkit::assert_indexes_match_entries(&server_a).await;
+                crate::testkit::assert_indexes_match_entries(&server_b).await;
+
                 // Any needed teardown?
                 assert!(server_a.clear_cache().await.is_ok());
                 assert!(server_b.clear_cache().await.is_ok());

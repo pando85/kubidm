@@ -109,3 +109,19 @@ pub async fn setup_idm_test(
     .await
     .expect("Failed to setup idms")
 }
+
+/// Kubidm: the indexes of the server hold what a rebuild would put there, in the database and in the
+/// caches. `QueryServer::verify` can't tell, because it rebuilds them first.
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+pub(crate) async fn assert_indexes_match_entries(server: &QueryServer) {
+    let mut txn = server.read().await.expect("Failed to start a read");
+    let differences = txn
+        .get_be_txn()
+        .index_differences()
+        .expect("Failed to compare the indexes");
+    assert!(
+        differences.is_empty(),
+        "the indexes don't match the entries: {differences:#?}"
+    );
+}

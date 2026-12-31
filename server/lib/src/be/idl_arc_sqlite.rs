@@ -519,6 +519,17 @@ impl IdlArcSqliteTransaction for IdlArcSqliteReadTransaction<'_> {
     }
 }
 
+#[cfg(test)]
+impl IdlArcSqliteReadTransaction<'_> {
+    /// Kubidm: the keys that one of the `NAME_INDEX_TABLES` has in the database.
+    pub(super) fn list_name_index_keys(
+        &self,
+        table: &str,
+    ) -> Result<BTreeSet<String>, OperationError> {
+        self.db.list_name_index_keys(table)
+    }
+}
+
 impl IdlArcSqliteTransaction for IdlArcSqliteWriteTransaction<'_> {
     fn get_identry(
         &mut self,

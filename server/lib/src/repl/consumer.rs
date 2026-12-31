@@ -867,9 +867,21 @@ impl QueryServerWriteTransaction<'_> {
                     error!(?err, "Failed to reload schema");
                 })?;
             }
-        } else {
+        } else if self.get_domain_version() != ctx_domain_version {
+            // This rebuilds all indexes at commit.
             self.reload_schema().inspect_err(|err| {
                 error!(?err, "Failed to reload schema");
+            })?;
+        } else {
+            // Kubidm: the schema only depends on the domain level, and we have that level, so it
+            // can't change. Upstream reloads the schema here too, which rebuilds all indexes on
+            // every pull. Keep this on an upstream sync, see "Indexes After a Pull" in
+            // replication_design_and_notes.md.
+            self.reload_for_replicated_changes().inspect_err(|err| {
+                error!(
+                    ?err,
+                    "Failed to reload what depends on the replicated entries"
+                );
             })?;
         }
 
