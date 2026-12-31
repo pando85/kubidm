@@ -6,6 +6,7 @@ use crate::{
     },
     idm::{
         account::Account,
+        password_strength::check_pw_strength,
         server::{IdmServerCredUpdateTransaction, IdmServerProxyWriteTransaction},
     },
     prelude::*,
@@ -38,7 +39,6 @@ use webauthn_rs::prelude::{
     AttestedPasskey as AttestedPasskeyV4, AttestedPasskeyRegistration, CreationChallengeResponse,
     Passkey as PasskeyV4, PasskeyRegistration, RegisterPublicKeyCredential, WebauthnError,
 };
-use zxcvbn::{zxcvbn, Score};
 
 // A user can take up to 15 minutes to update their credentials before we automatically
 // cancel on them.
@@ -2117,119 +2117,8 @@ impl IdmServerCredUpdateTransaction<'_> {
         }
 
         // does the password pass zxcvbn?
-        let entropy = zxcvbn(cleartext, related_inputs);
-
-        // PW's should always be enforced as strong as possible.
-        if entropy.score() < Score::Four {
-            // The password is too week as per:
-            // https://docs.rs/zxcvbn/2.0.0/zxcvbn/struct.Entropy.html
-            let feedback: zxcvbn::feedback::Feedback =
-                entropy.feedback().cloned().ok_or_else(|| {
-                    security_info!("zxcvbn returned no feedback when score < 3");
-                    // Return some generic feedback when the password is this bad.
-                    PasswordQuality::Feedback(vec![
-                        PasswordFeedback::UseAFewWordsAvoidCommonPhrases,
-                        PasswordFeedback::AddAnotherWordOrTwo,
-                        PasswordFeedback::NoNeedForSymbolsDigitsOrUppercaseLetters,
-                    ])
-                })?;
-
-            security_info!(?feedback, "pw quality feedback");
-
-            let feedback: Vec<_> = feedback
-                .suggestions()
-                .iter()
-                .map(|s| {
-                    match s {
-                            zxcvbn::feedback::Suggestion::UseAFewWordsAvoidCommonPhrases => {
-                                PasswordFeedback::UseAFewWordsAvoidCommonPhrases
-                            }
-                            zxcvbn::feedback::Suggestion::NoNeedForSymbolsDigitsOrUppercaseLetters => {
-                                PasswordFeedback::NoNeedForSymbolsDigitsOrUppercaseLetters
-                            }
-                            zxcvbn::feedback::Suggestion::AddAnotherWordOrTwo => {
-                                PasswordFeedback::AddAnotherWordOrTwo
-                            }
-                            zxcvbn::feedback::Suggestion::CapitalizationDoesntHelpVeryMuch => {
-                                PasswordFeedback::CapitalizationDoesntHelpVeryMuch
-                            }
-                            zxcvbn::feedback::Suggestion::AllUppercaseIsAlmostAsEasyToGuessAsAllLowercase => {
-                                PasswordFeedback::AllUppercaseIsAlmostAsEasyToGuessAsAllLowercase
-                            }
-                            zxcvbn::feedback::Suggestion::ReversedWordsArentMuchHarderToGuess => {
-                                PasswordFeedback::ReversedWordsArentMuchHarderToGuess
-                            }
-                            zxcvbn::feedback::Suggestion::PredictableSubstitutionsDontHelpVeryMuch => {
-                                PasswordFeedback::PredictableSubstitutionsDontHelpVeryMuch
-                            }
-                            zxcvbn::feedback::Suggestion::UseALongerKeyboardPatternWithMoreTurns => {
-                                PasswordFeedback::UseALongerKeyboardPatternWithMoreTurns
-                            }
-                            zxcvbn::feedback::Suggestion::AvoidRepeatedWordsAndCharacters => {
-                                PasswordFeedback::AvoidRepeatedWordsAndCharacters
-                            }
-                            zxcvbn::feedback::Suggestion::AvoidSequences => {
-                                PasswordFeedback::AvoidSequences
-                            }
-                            zxcvbn::feedback::Suggestion::AvoidRecentYears => {
-                                PasswordFeedback::AvoidRecentYears
-                            }
-                            zxcvbn::feedback::Suggestion::AvoidYearsThatAreAssociatedWithYou => {
-                                PasswordFeedback::AvoidYearsThatAreAssociatedWithYou
-                            }
-                            zxcvbn::feedback::Suggestion::AvoidDatesAndYearsThatAreAssociatedWithYou => {
-                                PasswordFeedback::AvoidDatesAndYearsThatAreAssociatedWithYou
-                            }
-                        }
-                })
-                .chain(feedback.warning().map(|w| match w {
-                    zxcvbn::feedback::Warning::StraightRowsOfKeysAreEasyToGuess => {
-                        PasswordFeedback::StraightRowsOfKeysAreEasyToGuess
-                    }
-                    zxcvbn::feedback::Warning::ShortKeyboardPatternsAreEasyToGuess => {
-                        PasswordFeedback::ShortKeyboardPatternsAreEasyToGuess
-                    }
-                    zxcvbn::feedback::Warning::RepeatsLikeAaaAreEasyToGuess => {
-                        PasswordFeedback::RepeatsLikeAaaAreEasyToGuess
-                    }
-                    zxcvbn::feedback::Warning::RepeatsLikeAbcAbcAreOnlySlightlyHarderToGuess => {
-                        PasswordFeedback::RepeatsLikeAbcAbcAreOnlySlightlyHarderToGuess
-                    }
-                    zxcvbn::feedback::Warning::ThisIsATop10Password => {
-                        PasswordFeedback::ThisIsATop10Password
-                    }
-                    zxcvbn::feedback::Warning::ThisIsATop100Password => {
-                        PasswordFeedback::ThisIsATop100Password
-                    }
-                    zxcvbn::feedback::Warning::ThisIsACommonPassword => {
-                        PasswordFeedback::ThisIsACommonPassword
-                    }
-                    zxcvbn::feedback::Warning::ThisIsSimilarToACommonlyUsedPassword => {
-                        PasswordFeedback::ThisIsSimilarToACommonlyUsedPassword
-                    }
-                    zxcvbn::feedback::Warning::SequencesLikeAbcAreEasyToGuess => {
-                        PasswordFeedback::SequencesLikeAbcAreEasyToGuess
-                    }
-                    zxcvbn::feedback::Warning::RecentYearsAreEasyToGuess => {
-                        PasswordFeedback::RecentYearsAreEasyToGuess
-                    }
-                    zxcvbn::feedback::Warning::AWordByItselfIsEasyToGuess => {
-                        PasswordFeedback::AWordByItselfIsEasyToGuess
-                    }
-                    zxcvbn::feedback::Warning::DatesAreOftenEasyToGuess => {
-                        PasswordFeedback::DatesAreOftenEasyToGuess
-                    }
-                    zxcvbn::feedback::Warning::NamesAndSurnamesByThemselvesAreEasyToGuess => {
-                        PasswordFeedback::NamesAndSurnamesByThemselvesAreEasyToGuess
-                    }
-                    zxcvbn::feedback::Warning::CommonNamesAndSurnamesAreEasyToGuess => {
-                        PasswordFeedback::CommonNamesAndSurnamesAreEasyToGuess
-                    }
-                }))
-                .collect();
-
-            return Err(PasswordQuality::Feedback(feedback));
-        }
+        check_pw_strength(cleartext, related_inputs, self.password_minimum_strength)
+            .map_err(PasswordQuality::Feedback)?;
 
         // check a password badlist to eliminate more content
         // we check the password as "lower case" to help eliminate possibilities
@@ -3095,6 +2984,7 @@ mod tests {
     use compact_jwt::JwsCompact;
     use kubidm_lib_crypto::{PW_MAX_LENGTH_CHECK, PW_MAX_LENGTH_NIST, PW_SFA_MIN_LENGTH_NIST};
     use kubidm_proto::{
+        config::PasswordMinimumStrength,
         internal::{CUExtPortal, CUStatus, CredentialDetailType, PasswordFeedback},
         v1::{AuthAllowed, AuthIssueSession, AuthMech, OutboundMessage, UnixUserToken},
     };
@@ -4391,6 +4281,128 @@ mod tests {
         commit_session(idms, ct, cust).await;
 
         assert!(check_testperson_unix_password(idms, PW_12_WIDE, ct)
+            .await
+            .is_some());
+    }
+
+    /// Kubidm: the configured strength counts for both passwords, and doesn't change the other checks.
+    #[idm_test]
+    async fn credential_update_password_minimum_strength(
+        idms: &IdmServer,
+        idms_delayed: &mut IdmServerDelayed,
+    ) {
+        // With a score of 2, 3 and 4.
+        const PASSWORDS: [&str; 3] = ["vq7Rk-2m", "vq7Rk-2mX", "vq7Rk-2mXzL"];
+        // A score of 2.
+        const BADLISTED: &str = "hx4Wt-9b";
+        // Refused for the name. Without it the score would be 4.
+        const RELATED: &str = "testperson-vq7Rk-2mX";
+
+        for (password, score) in PASSWORDS.into_iter().zip(2u8..).chain([(BADLISTED, 2)]) {
+            assert_eq!(u8::from(zxcvbn::zxcvbn(password, &[]).score()), score);
+        }
+
+        fn feedback<T>(result: Result<T, OperationError>) -> Vec<PasswordFeedback> {
+            match result {
+                Ok(_) => Vec::new(),
+                Err(OperationError::PasswordQuality(feedback)) => feedback,
+                Err(err) => panic!("{err:?}"),
+            }
+        }
+
+        let ct = Duration::from_secs(TEST_CURRENT_TIME);
+        let _ = setup_test_session(idms, ct).await;
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        for (target, attr, value) in [
+            (
+                UUID_IDM_ALL_PERSONS,
+                Attribute::AuthPasswordMinimumLength,
+                Value::Uint32(8),
+            ),
+            (
+                UUID_SYSTEM_CONFIG,
+                Attribute::BadlistPassword,
+                Value::new_iutf8n(BADLISTED),
+            ),
+        ] {
+            idms_prox_write
+                .qs_write
+                .internal_modify_uuid(target, &ModifyList::new_append(attr, value))
+                .expect("Unable to change the settings");
+        }
+        idms_prox_write.commit().expect("Failed to commit txn");
+
+        let (cust, _) = renew_test_session(idms, ct).await;
+        let mut cutxn = idms.cred_update_transaction().await.unwrap();
+        // Nothing is configured.
+        assert_eq!(
+            cutxn.password_minimum_strength,
+            PasswordMinimumStrength::Four
+        );
+
+        for minimum in [
+            PasswordMinimumStrength::Four,
+            PasswordMinimumStrength::Three,
+            PasswordMinimumStrength::Two,
+        ] {
+            cutxn.password_minimum_strength = minimum;
+            let set = |password: &str| {
+                [
+                    feedback(cutxn.credential_check_password_quality(&cust, ct, password)),
+                    feedback(cutxn.credential_primary_set_password(&cust, ct, password)),
+                    feedback(cutxn.credential_unix_set_password(&cust, ct, password)),
+                ]
+            };
+            for (password, score) in PASSWORDS.into_iter().zip(2u8..) {
+                for feedback in set(password) {
+                    assert_eq!(
+                        feedback.is_empty(),
+                        score >= minimum.score(),
+                        "{password} {minimum}: {feedback:?}"
+                    );
+                    assert!(
+                        !feedback.contains(&PasswordFeedback::BadListed),
+                        "{password} {minimum}"
+                    );
+                }
+            }
+            for feedback in set("vq7Rk-2") {
+                assert_eq!(feedback, vec![PasswordFeedback::TooShort(8)], "{minimum}");
+            }
+            for feedback in set(RELATED) {
+                assert_eq!(
+                    feedback,
+                    vec![
+                        PasswordFeedback::NamesAndSurnamesByThemselvesAreEasyToGuess,
+                        PasswordFeedback::AvoidDatesAndYearsThatAreAssociatedWithYou,
+                    ],
+                    "{minimum}"
+                );
+            }
+            for feedback in set(BADLISTED) {
+                assert_eq!(
+                    feedback.contains(&PasswordFeedback::BadListed),
+                    minimum == PasswordMinimumStrength::Two,
+                    "{minimum}: {feedback:?}"
+                );
+                assert!(!feedback.is_empty(), "{minimum}");
+            }
+        }
+
+        // The weakest one works at sign in.
+        let [weakest, ..] = PASSWORDS;
+        cutxn
+            .credential_primary_set_password(&cust, ct, weakest)
+            .expect("Failed to set the password");
+        cutxn
+            .credential_unix_set_password(&cust, ct, weakest)
+            .expect("Failed to set the unix password");
+        drop(cutxn);
+        commit_session(idms, ct, cust).await;
+        assert!(check_testperson_password(idms, idms_delayed, weakest, ct)
+            .await
+            .is_some());
+        assert!(check_testperson_unix_password(idms, weakest, ct)
             .await
             .is_some());
     }

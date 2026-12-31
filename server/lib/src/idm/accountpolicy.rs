@@ -493,7 +493,7 @@ jAGGiQIwHFj+dJZYUJR786osByBelJYsVZd2GbHQu209b5RCmGQ21gpSAk9QZW4B
         );
     }
 
-    /// The book has these numbers. The strength check asks for a score of 4.
+    /// The book has these numbers. The strength check asks for a score of 4 by default.
     #[test]
     fn test_shortest_password_for_each_strength_score() {
         for (password, score) in [

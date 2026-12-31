@@ -10,7 +10,7 @@ use kubidm_proto::backup::{
     WalArchiveConfig,
 };
 use kubidm_proto::branding::BrandingConfig;
-pub use kubidm_proto::config::ServerRole;
+pub use kubidm_proto::config::{PasswordMinimumStrength, ServerRole};
 use kubidm_proto::constants::DEFAULT_SERVER_ADDRESS;
 use kubidm_proto::internal::FsType;
 use serde::Deserialize;
@@ -588,6 +588,9 @@ pub struct ServerConfig {
     #[serde(default)]
     branding: BrandingConfig,
 
+    /// Kubidm: the strength that new account and UNIX passwords need at least, as a zxcvbn score: 2, 3 or 4. Defaults to 4. Set the same value on every server of a topology.
+    password_minimum_strength: Option<PasswordMinimumStrength>,
+
     /// Trust the X-Forwarded-For header for client IP address. Defaults to false if unset.
     trust_x_forward_for: Option<bool>,
 
@@ -635,7 +638,7 @@ impl ServerConfigUntagged {
             .map(|vd| vd.version)
             .map_err(|err| {
                 eprintln!(
-                    "Unable to parse config version from '{:?}': {:?}",
+                    "Unable to parse config version from '{:?}': {}",
                     config_path.as_ref(),
                     err
                 );
@@ -651,7 +654,7 @@ impl ServerConfigUntagged {
         }
         .map_err(|err| {
             eprintln!(
-                "Unable to parse config from '{:?}': {:?}",
+                "Unable to parse config from '{:?}': {}",
                 config_path.as_ref(),
                 err
             );
@@ -705,6 +708,8 @@ pub struct ServerConfigV2 {
     /// Kubidm: whether this server pushes users and groups to the outbound SCIM
     /// provisioning targets. Exactly one write replica of a topology should.
     scim_provisioning_node: Option<bool>,
+    /// Kubidm: the strength that new account and UNIX passwords need at least.
+    password_minimum_strength: Option<PasswordMinimumStrength>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -769,6 +774,8 @@ pub struct Configuration {
     pub otel_grpc_endpoint: Option<String>,
     /// Kubidm: run the outbound SCIM provisioning engine on this server.
     pub scim_provisioning_node: bool,
+    /// Kubidm: the strength that new account and UNIX passwords need at least.
+    pub password_minimum_strength: PasswordMinimumStrength,
 }
 
 impl Configuration {
@@ -804,6 +811,7 @@ impl Configuration {
             repl_config: None,
             otel_grpc_endpoint: None,
             scim_provisioning_node: None,
+            password_minimum_strength: PasswordMinimumStrength::default(),
         }
     }
 
@@ -836,6 +844,7 @@ impl Configuration {
             integration_repl_config: None,
             otel_grpc_endpoint: None,
             scim_provisioning_node: false,
+            password_minimum_strength: PasswordMinimumStrength::default(),
         }
     }
 }
@@ -980,6 +989,7 @@ pub struct ConfigurationBuilder {
     repl_config: Option<ReplicationConfiguration>,
     otel_grpc_endpoint: Option<String>,
     scim_provisioning_node: Option<bool>,
+    password_minimum_strength: PasswordMinimumStrength,
 }
 
 impl ConfigurationBuilder {
@@ -996,6 +1006,10 @@ impl ConfigurationBuilder {
 
         if let Some(scim_provisioning_node) = cli_config.scim_provisioning_node {
             self.scim_provisioning_node = Some(scim_provisioning_node);
+        }
+
+        if let Some(password_minimum_strength) = cli_config.password_minimum_strength {
+            self.password_minimum_strength = password_minimum_strength;
         }
 
         // core domainy things
@@ -1268,6 +1282,10 @@ impl ConfigurationBuilder {
 
         self.branding.override_with(&config.branding);
 
+        if let Some(password_minimum_strength) = config.password_minimum_strength {
+            self.password_minimum_strength = password_minimum_strength;
+        }
+
         if config.repl_config.is_some() {
             self.repl_config = config.repl_config;
         }
@@ -1366,6 +1384,10 @@ impl ConfigurationBuilder {
 
         self.branding.override_with(&config.branding);
 
+        if let Some(password_minimum_strength) = config.password_minimum_strength {
+            self.password_minimum_strength = password_minimum_strength;
+        }
+
         if config.repl_config.is_some() {
             self.repl_config = config.repl_config;
         }
@@ -1416,6 +1438,7 @@ impl ConfigurationBuilder {
             repl_config,
             otel_grpc_endpoint,
             scim_provisioning_node,
+            password_minimum_strength,
         } = self;
 
         let tls_config = match (tls_key, tls_chain, tls_client_ca) {
@@ -1506,6 +1529,7 @@ impl ConfigurationBuilder {
             repl_config,
             otel_grpc_endpoint,
             scim_provisioning_node: scim_provisioning_node.unwrap_or(false),
+            password_minimum_strength,
             integration_repl_config: None,
             integration_test_config: None,
         })
@@ -1579,6 +1603,7 @@ schedule = "@daily"
             online_backup_versions: None,
             online_backup_schedule: None,
             scim_provisioning_node: None,
+            password_minimum_strength: None,
         };
 
         for path in paths {
@@ -1661,6 +1686,54 @@ schedule = "@daily"
         }
     }
 
+    /// The variable itself is tested with the real binary, in `server_config_test.rs`.
+    #[test]
+    fn password_minimum_strength_from_file_and_env() {
+        let legacy_config = BASE_V2_CONFIG.replace("version = \"2\"\n", "");
+        let with_line =
+            |config: &str, value: &str| format!("password_minimum_strength = {value}\n{config}");
+
+        // Without the option, as in every older configuration.
+        let config = build_from_toml(BASE_V2_CONFIG).expect("config");
+        assert_eq!(
+            config.password_minimum_strength,
+            PasswordMinimumStrength::Four
+        );
+
+        for (value, strength) in [
+            ("2", PasswordMinimumStrength::Two),
+            ("3", PasswordMinimumStrength::Three),
+            ("4", PasswordMinimumStrength::Four),
+        ] {
+            let config = build_from_toml(&with_line(BASE_V2_CONFIG, value)).expect("config");
+            assert_eq!(config.password_minimum_strength, strength);
+
+            // Files without a version have it too.
+            let values: ServerConfig =
+                toml::from_str(&with_line(&legacy_config, value)).expect("must parse");
+            let config = Configuration::build()
+                .add_opt_toml_config(Some(ServerConfigUntagged::Legacy(values)))
+                .finish()
+                .expect("config");
+            assert_eq!(config.password_minimum_strength, strength);
+        }
+
+        for value in ["0", "1", "5", "-2", "2.5", "true", "\"3\"", "\"high\""] {
+            let errors = [
+                toml::from_str::<ServerConfigV2>(&with_line(BASE_V2_CONFIG, value))
+                    .expect_err(value)
+                    .to_string(),
+                toml::from_str::<ServerConfig>(&with_line(&legacy_config, value))
+                    .expect_err(value)
+                    .to_string(),
+            ];
+            for err in errors {
+                assert!(err.contains("password_minimum_strength"), "{err}");
+                assert!(err.contains("2, 3 or 4"), "{err}");
+            }
+        }
+    }
+
     #[test]
     fn audit_section_and_env_overrides() {
         // Without [audit], the events go to the server log only.
@@ -1725,6 +1798,7 @@ schedule = "@daily"
             online_backup_versions: None,
             online_backup_schedule: None,
             scim_provisioning_node: None,
+            password_minimum_strength: None,
         };
         builder.add_audit_cli_config(&cli);
         let audit = builder.audit.expect("audit");

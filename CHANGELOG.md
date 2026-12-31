@@ -44,18 +44,31 @@ Tools that write the value, such as Kaniop, now get an error (HTTP 400) if they 
 or on one that has another value. Correct it in their configuration before the upgrade. Writing the value that a group
 already has is still accepted.
 
+### Added
+
+- The strength that new passwords need can be configured, for home servers: `password_minimum_strength` in `server.toml`
+  or `KUBIDM_PASSWORD_MINIMUM_STRENGTH`, with 2, 3 or 4. The default stays 4. It counts for account and UNIX passwords.
+  The minimum length, the refusal of names and the bad list don't change, and existing passwords stay valid. Use 3 or 4
+  if the server can be reached from the internet. If you have several servers, set the same value on all of them. See
+  [Password Quality](https://pando85.github.io/kubidm/master/accounts/account_policy.html#password-quality)
+- `kubidm system pw-badlist upload --minimum-strength` for servers that ask for less than 4. Without it, passwords that
+  such a server accepts are left out of the upload
+
 ### Changed
 
 - The minimum password length can be configured in both directions. The value of
   `kubidm group account-policy password-minimum-length` now also counts below the defaults, for the account password and
   for the UNIX password. If several groups set one, the largest counts, and groups that set none don't take part.
   Without a value the defaults stay: 10 characters with a second factor, and 15 if a password alone is enough. The value
-  can be from 8 to 128, others are refused. A stored value out of this range counts as 8 or 128. The strength check
-  still refuses practically every password with 10 characters or fewer. Existing passwords stay valid. See
+  can be from 8 to 128, others are refused. A stored value out of this range counts as 8 or 128. By default the strength
+  check still refuses practically every password with 10 characters or fewer. Existing passwords stay valid. See
   [Setting Minimum Password Length](https://pando85.github.io/kubidm/master/accounts/account_policy.html#setting-minimum-password-length)
 - `kubidm person posix set-password` uses the same minimum length as the web interface and
   `kubidm person credential update`: the one of the account policy. It always asked for 15, whatever the policy said. It
   also counts characters now, not bytes. While servers run different versions, the server that sets the password decides
+- `kubidm person posix set-password` says why a password is too weak, like the web interface. It said that the password
+  was on the bad list, also if it was not
+- `kubidmd` shows the line of `server.toml` that it can't read, and no longer the whole file
 - Replication: a server no longer rebuilds all its indexes each time it pulls changes. That took longer the more entries
   the database had, and other changes had to wait for it. Indexes are still rebuilt when the schema changes, on a
   refresh, and at start up if they are not those of this version

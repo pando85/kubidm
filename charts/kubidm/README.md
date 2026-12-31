@@ -48,7 +48,17 @@ TLS comes from `tls.existingSecret` or `tls.certManager`, mounted at `/tls/tls.c
 configuration you can also keep certificates in the volume and leave both unset.
 
 `config.extra` is inserted after the generated top-level settings and before `[online_backup]`: put top-level keys
-first, then tables.
+first, then tables. For example, to ask for less
+[password strength](https://pando85.github.io/kubidm/master/accounts/account_policy.html#ask-for-less-strength) on a
+home server:
+
+```yaml
+config:
+  extra: |
+    password_minimum_strength = 3
+```
+
+With another configuration source, set `KUBIDM_PASSWORD_MINIMUM_STRENGTH` in `env`.
 
 ## Backups to S3 and metrics
 

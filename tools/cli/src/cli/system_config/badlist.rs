@@ -1,11 +1,19 @@
 use crate::{handle_client_error, KubidmClientParser, OpType, OutputMode, PwBadlistOpt};
 
 // use std::thread;
+use kubidm_proto::config::PasswordMinimumStrength;
 use std::{fs::File, io::Read};
 use tokio::task;
-use zxcvbn::Score;
 
 const CHUNK_SIZE: usize = 1000;
+
+/// Kubidm: whether the strength check of the server lets this password through, so that only the
+/// badlist can refuse it.
+fn passes_strength_check(password: &str, minimum: PasswordMinimumStrength) -> bool {
+    // The length is quick to check, and most passwords of a list are short.
+    password.chars().count() >= minimum.shortest_password()
+        && u8::from(zxcvbn::zxcvbn(password, &[]).score()) >= minimum.score()
+}
 
 impl PwBadlistOpt {
     pub async fn exec(&self, opt: KubidmClientParser) {
@@ -33,7 +41,12 @@ impl PwBadlistOpt {
                     Err(e) => crate::handle_client_error(e, opt.output_mode),
                 }
             }
-            PwBadlistOpt::Upload { paths, dryrun } => {
+            PwBadlistOpt::Upload {
+                paths,
+                minimum_strength,
+                dryrun,
+            } => {
+                let minimum_strength = *minimum_strength;
                 info!("pre-processing - this may take a while ...");
 
                 let mut pwset: Vec<String> = Vec::new();
@@ -71,12 +84,7 @@ impl PwBadlistOpt {
                         task::spawn_blocking(move || {
                             let x = chunk
                                 .iter()
-                                .filter(|v| {
-                                    if v.len() < 10 {
-                                        return false;
-                                    }
-                                    zxcvbn::zxcvbn(v.as_str(), &[]).score() >= Score::Four
-                                })
+                                .filter(|v| passes_strength_check(v, minimum_strength))
                                 .map(|s| s.to_string())
                                 .collect::<Vec<_>>();
                             eprint!(".");
@@ -152,6 +160,66 @@ impl PwBadlistOpt {
                     Err(e) => handle_client_error(e, opt.output_mode),
                 }
             } // End Remove
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::panic)]
+mod tests {
+    use super::passes_strength_check;
+    use crate::{KubidmClientOpt, KubidmClientParser, PwBadlistOpt, SystemOpt};
+    use clap::Parser;
+    use kubidm_proto::config::PasswordMinimumStrength::{self, Four, Three, Two};
+
+    /// The list needs every password that a server with this minimum would accept without it.
+    #[test]
+    fn upload_keeps_what_the_strength_check_accepts() {
+        for (password, kept_by) in [
+            // A leaked password that looks strong enough for the lowest value.
+            ("Summer2026!", &[Two][..]),
+            ("password123", &[]),
+            ("vq7Rk-", &[]),
+            ("vq7Rk-2m", &[Two]),
+            ("vq7Rk-2mX", &[Two, Three]),
+            ("vq7Rk-2mXz", &[Two, Three]),
+            ("vq7Rk-2mXzL", &[Two, Three, Four]),
+            // Characters count, not bytes.
+            ("žqřwčvšmůk", &[Two, Three]),
+        ] {
+            for minimum in [Two, Three, Four] {
+                assert_eq!(
+                    passes_strength_check(password, minimum),
+                    kept_by.contains(&minimum),
+                    "{password} {minimum}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn upload_arguments() {
+        let parse = |args: &[&str]| -> Result<PasswordMinimumStrength, clap::Error> {
+            let argv = ["kubidm", "system", "pw-badlist", "upload", "list.txt"];
+            let argv = argv.iter().chain(args);
+            KubidmClientParser::try_parse_from(argv).map(|parser| match parser.commands {
+                KubidmClientOpt::System {
+                    commands:
+                        SystemOpt::PwBadlist {
+                            commands:
+                                PwBadlistOpt::Upload {
+                                    minimum_strength, ..
+                                },
+                        },
+                } => minimum_strength,
+                other => panic!("parsed as {other:?}"),
+            })
+        };
+        assert_eq!(parse(&[]).expect("default"), Four);
+        assert_eq!(parse(&["--minimum-strength", "2"]).expect("2"), Two);
+        for value in ["1", "5", "high"] {
+            let err = parse(&["--minimum-strength", value]).expect_err(value);
+            assert!(err.to_string().contains("2, 3 or 4"), "{err}");
         }
     }
 }
