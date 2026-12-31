@@ -28,6 +28,7 @@ mod dyngroup_blocked;
 mod extension_level_8;
 mod index_content;
 mod jit_access;
+mod long_stop;
 mod migration_change_ids;
 mod receiver_conflict;
 mod restore_protections;

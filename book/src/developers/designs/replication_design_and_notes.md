@@ -785,7 +785,8 @@ This gives the administrator `CHANGELOG_MAX_AGE`, not more. What happens after 7
 on which server purges first:
 
 - The supplier: it sees this server as lagging and answers "refresh required" itself. That is the older rule for servers
-  that were offline too long, and `automatic_refresh` then applies.
+  that were offline too long, and `automatic_refresh` then applies. If this server was off, the supplier first has to
+  pass [a check](#repair-after-a-long-stop).
 - This server: its purge removes the range of the supplier from its RUV. If they still share the range of any other
   server, the supplier then supplies its own range from zero, with what it has not trimmed. This server remembers the
   last change that it had of the supplier, and refuses the rest, see
@@ -1173,3 +1174,78 @@ What it does not cover:
 
 The tests are in `server/lib/src/repl/tests/trimmed_change_ids.rs`. When an upstream sync touches one of these
 functions, keep the behaviour described here, also if git reports no conflict.
+
+### Repair After a Long Stop
+
+A server that was off for longer than `CHANGELOG_MAX_AGE` has missed deletions and revocations, and needs a refresh.
+Until its first purge the suppliers answer "refresh required". The purge then removes all of its ranges. It has nothing
+in common with the others after that, and both sides answer "unwilling to supply". The purge runs right after the start,
+so this is the normal case. From the ranges alone nobody can tell which of the two is outdated.
+
+But the server can know that it was off. `QueryServer::new` runs before anything is written, so the database still has
+the time of the last commit and the RUV of that moment. `LongStop` in `server/lib/src/repl/long_stop.rs` records in
+memory:
+
+- when the server last ran, and when it started. It is only recorded if there is more than `CHANGELOG_MAX_AGE` between
+- the last change of each server that it knew: the last one that an entry still has, the start of the range, or the one
+  in `expired`. The empty change IDs of purges after that don't count. The last one of them never reached the others, so
+  the check would always fail, and nothing is lost with it
+
+Nothing of this is stored or sent. If a supplier with `automatic_refresh` then answers "refresh required" or "unwilling
+to supply", the server asks it for a refresh, as it always could. `consumer_apply_refresh_after_long_stop` compares the
+ranges in the refresh with the record, before the first write. The rules are in `LongStop::check`:
+
+| Rule                                                                                                  | Why                                                                                                                                   |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Same domain                                                                                           | Another domain has [its own guard](../../integrations/kubernetes_probes.md#the-domain-mismatch-guard)                                 |
+| For each server, the supplier has the last change that this server knew, or a later one. No tolerance | A missing change can be a deletion or a revocation, and the refresh would lose it. That is worse than a repair by hand                |
+| The last change of the supplier is less than a day away from the clock of this server                 | The supplier has purged since its own start, and none of the clocks is far off                                                        |
+| It is more than `CHANGELOG_MAX_AGE` after the stop                                                    | The clock of this server alone could have been wrong at the start                                                                     |
+| One server made changes in the last `CHANGELOG_MAX_AGE` without a gap of more than a day              | A supplier that was off too has missed something itself. Each purge makes a change ID, so a server that runs has one every 10 minutes |
+
+If one of them fails, nothing is written: the content, the RUV, the domain and the server UUID stay as they were. A
+refresh that is started by hand is not checked, as a person has decided. After any refresh is committed, the record is
+gone, so a second supplier can't replace the content again.
+
+The tries are in `server/core/src/repl/long_stop.rs`:
+
+- With "unwilling to supply" only in the first 15 minutes after the start, because the refresh deletes the changes that
+  were made on this server since then. The log says how long the server ran before the refresh.
+- With "refresh required" there is no limit, as before. That answer ends with the first purge.
+- After a "no", the same supplier is asked again after 5 minutes. Until then it counts as a supplier that refuses, also
+  if it answered "refresh required": `/readyz` is 200 and `degraded`, as after the first purge.
+
+#### What it does not cover
+
+These need a refresh by hand. The server stays as it is:
+
+- A server that was running, but cut off or suspended: it has no record.
+- A second start, or an offline command that writes to the database: the time of the last commit is new then.
+- The supplier doesn't have the last change of this server because nobody pulled it, or because the supplier forgot the
+  server before `expired` was stored.
+
+Two cases pass the check although something can be lost:
+
+- **The supplier was cut off itself**, but was running, and knows all that this server knew. It has missed changes of
+  other servers since then, and this server gets the content without them. Nothing is lost that this server had. If the
+  supplier was cut off for less than 7 days, both get the rest with the next pulls. If it was longer, the other servers
+  refuse both of them, so it is visible and does not spread.
+- **The supplier was restored from an old backup**, and has made changes with the same server UUID since then. Its last
+  change is newer than the one that this server knew, so it is not visible that changes before the restore are missing.
+  Pulls have the same limit. Refresh the others from a restored server, as
+  [the runbook](../../runbooks/replication.md#fix) says.
+
+A server that is started on a restored backup of more than 7 days ago looks like one that was off since then. With
+`automatic_refresh` it takes the content of a server that is not restored. Before its first purge that was always so.
+Use `allow-pull` on the restored server.
+
+#### What is tested
+
+- The rules, with their limits: in `repl/long_stop.rs`.
+- Real servers, in `repl/tests/long_stop.rs`: a repair before and after the first purge, a change that was never sent, a
+  supplier from a backup, all servers off, two of three off, a wrong clock, another domain, a second start, a server
+  that was cut off, and a refresh by hand. Each refusal also checks that nothing has changed.
+- The tries: in `server/core/src/repl/long_stop.rs`.
+
+An upstream sync can drop the calls in `server/mod.rs`, `repl/consumer.rs` and `server/core/src/repl/mod.rs` without a
+conflict. Keep them.

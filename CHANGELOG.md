@@ -53,6 +53,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   metric `kubidm_replication_peers_refusing`, `peers.refusing` in `/readyz`, another `message` there, and an error in
   the log at once and then every 10 minutes. **Add an alert**, see
   [Every supplier refuses](https://pando85.github.io/kubidm/master/runbooks/replication.html#every-supplier-refuses)
+- Replication: a server that was off for more than 7 days now refreshes itself, if a supplier has `automatic_refresh`.
+  Before, this only worked until its first purge, right after the start. Then every supplier refused it, and the repair
+  was by hand
+  - The supplier must have every change that the server knew when it stopped, and must have been running all the time.
+    This is now also checked before the first purge. If anything is in doubt, nothing is changed, and the log says why.
+    See
+    [The server does not repair itself](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-server-does-not-repair-itself)
+  - It tries for 15 minutes after the start. Changes that were made on the server in that time are lost
+  - A server without `automatic_refresh`, or one that was running but cut off, works as before
 
 ### Fixed
 

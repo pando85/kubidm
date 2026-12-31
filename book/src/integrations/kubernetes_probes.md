@@ -197,7 +197,9 @@ run of failures ends when no new failure happens for the stale window, and a lat
   cleared, the node counts as synced, and any run of apply failures ends.
 - **Supplier reports that this node is behind its changelog:** the node is `refresh_required` until that supplier
   answers an incremental normally again or a refresh succeeds. If that supplier is configured with `automatic_refresh`,
-  the refresh from it starts immediately.
+  the refresh from it starts immediately. If this node was off for more than 7 days, it first
+  [checks the supplier](../runbooks/replication.md#the-server-does-not-repair-itself). If that fails, nothing is changed
+  and the supplier counts as one that refuses: `degraded`, still ready.
 - **Supplier answers from another domain:** a refresh would replace all of this node's content with the peer's, so it is
   only done automatically when this node has nothing to lose. See
   [The Domain Mismatch Guard](#the-domain-mismatch-guard).

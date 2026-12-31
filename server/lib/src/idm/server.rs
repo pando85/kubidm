@@ -333,6 +333,11 @@ impl IdmServer {
         self.qs.health().clone()
     }
 
+    /// Kubidm: whether this server was off for too long, see [`QueryServer::long_stop`].
+    pub fn long_stop(&self) -> Option<crate::repl::long_stop::LongStop> {
+        self.qs.long_stop()
+    }
+
     /// Kubidm: whether this server has synced from a replication supplier before, see
     /// [`QueryServer::replication_has_synced`].
     pub async fn replication_has_synced(&self) -> Result<bool, OperationError> {

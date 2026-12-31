@@ -19,25 +19,25 @@ use kubidm_proto::backup::BackupCompression;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Changed on several servers before C goes away, and on B when C is about to return.
-const BUSY: Uuid = uuid::uuid!("0d1f7f0e-52a5-4c0b-8a55-6f3a7a5c1b01");
+pub(super) const BUSY: Uuid = uuid::uuid!("0d1f7f0e-52a5-4c0b-8a55-6f3a7a5c1b01");
 /// Created on A. Deleted while C is away.
-const DELETED: Uuid = uuid::uuid!("0d1f7f0e-52a5-4c0b-8a55-6f3a7a5c1b02");
+pub(super) const DELETED: Uuid = uuid::uuid!("0d1f7f0e-52a5-4c0b-8a55-6f3a7a5c1b02");
 /// Created on the last server, which is C if there is one. Deleted while C is away.
 const DELETED_LAST: Uuid = uuid::uuid!("0d1f7f0e-52a5-4c0b-8a55-6f3a7a5c1b03");
 
 #[derive(Clone, Copy)]
-struct Node<'a> {
-    name: &'static str,
-    qs: &'a QueryServer,
+pub(super) struct Node<'a> {
+    pub(super) name: &'static str,
+    pub(super) qs: &'a QueryServer,
 }
 
-fn node<'a>(name: &'static str, qs: &'a QueryServer) -> Node<'a> {
+pub(super) fn node<'a>(name: &'static str, qs: &'a QueryServer) -> Node<'a> {
     Node { name, qs }
 }
 
 /// What a consumer got when it pulled.
 #[derive(Debug, PartialEq)]
-enum Pull {
+pub(super) enum Pull {
     NoChanges,
     Applied,
     RefreshRequired,
@@ -74,7 +74,7 @@ async fn pull_once(from: &QueryServer, to: &QueryServer, ct: Duration) -> Pull {
 }
 
 /// What the server does at start-up and then every `PURGE_FREQUENCY`, in this order.
-async fn purge(server: &QueryServer, ct: Duration) {
+pub(super) async fn purge(server: &QueryServer, ct: Duration) {
     repl_qs_write(server, ct, |txn| {
         txn.purge_tombstones().expect("Failed to purge tombstones");
     })
@@ -87,12 +87,16 @@ async fn purge(server: &QueryServer, ct: Duration) {
 
 /// Stop the server and start it on the same database. The daemon purges and pulls after this. It
 /// starts the purge first, but does not wait for it.
-async fn restart(server: QueryServer, dir: &std::path::Path, ct: Duration) -> QueryServer {
+pub(super) async fn restart(
+    server: QueryServer,
+    dir: &std::path::Path,
+    ct: Duration,
+) -> QueryServer {
     drop(server);
     repl_open_server(dir, ct).await
 }
 
-async fn backup(server: &QueryServer) -> Vec<u8> {
+pub(super) async fn backup(server: &QueryServer) -> Vec<u8> {
     let mut backup = Vec::new();
     let mut txn = server.read().await.unwrap();
     txn.get_be_txn()
@@ -102,7 +106,7 @@ async fn backup(server: &QueryServer) -> Vec<u8> {
 }
 
 /// Restore a backup into an empty directory and start the server.
-async fn restore(backup: &[u8], dir: &std::path::Path, ct: Duration) -> QueryServer {
+pub(super) async fn restore(backup: &[u8], dir: &std::path::Path, ct: Duration) -> QueryServer {
     {
         let (be, _schema) = repl_open_backend(dir);
         let mut txn = be.write().expect("Failed to open the backend");
@@ -114,7 +118,11 @@ async fn restore(backup: &[u8], dir: &std::path::Path, ct: Duration) -> QuerySer
 }
 
 /// What `automatic_refresh` does after `Pull::RefreshRequired`.
-async fn refresh(from: &QueryServer, to: &QueryServer, ct: Duration) -> Result<(), OperationError> {
+pub(super) async fn refresh(
+    from: &QueryServer,
+    to: &QueryServer,
+    ct: Duration,
+) -> Result<(), OperationError> {
     let mut from_txn = from.read().await.unwrap();
     let mut to_txn = to.write(ct).await.unwrap();
     let changes = from_txn.supplier_provide_refresh()?;
@@ -122,7 +130,7 @@ async fn refresh(from: &QueryServer, to: &QueryServer, ct: Duration) -> Result<(
     to_txn.commit()
 }
 
-async fn ranges(server: &QueryServer) -> BTreeMap<Uuid, ReplCidRange> {
+pub(super) async fn ranges(server: &QueryServer) -> BTreeMap<Uuid, ReplCidRange> {
     let mut txn = server.read().await.unwrap();
     let ReplRuvRange::V1 { ranges, .. } = txn
         .consumer_get_state()
@@ -139,7 +147,7 @@ async fn range_starts(server: &QueryServer) -> BTreeMap<Uuid, Duration> {
         .collect()
 }
 
-async fn entry_state(server: &QueryServer, uuid: Uuid) -> &'static str {
+pub(super) async fn entry_state(server: &QueryServer, uuid: Uuid) -> &'static str {
     let mut txn = server.read().await.unwrap();
     match txn.internal_search_all_uuid(uuid) {
         Ok(entry) => {
@@ -172,10 +180,10 @@ fn servers_of<'a>(nodes: &[Node<'a>]) -> Vec<&'a QueryServer> {
 }
 
 /// The clock of a test, its entries, and what happened, for the message of a failed test.
-struct World {
+pub(super) struct World {
     start: Duration,
-    ct: Duration,
-    session: ReplSessionSetup,
+    pub(super) ct: Duration,
+    pub(super) session: ReplSessionSetup,
     names: BTreeMap<Uuid, &'static str>,
     steps: Vec<String>,
 }
@@ -183,7 +191,7 @@ struct World {
 impl World {
     /// All servers have the same content. `editors` have each changed another attribute of `BUSY`,
     /// so it has a change id of A and of each of them.
-    async fn new(nodes: &[Node<'_>], editors: &[Node<'_>]) -> Self {
+    pub(super) async fn new(nodes: &[Node<'_>], editors: &[Node<'_>]) -> Self {
         let ct = duration_from_epoch_now();
         let servers = servers_of(nodes);
         let session = repl_session_setup(&servers, ct).await;
@@ -248,7 +256,7 @@ impl World {
         self.names.insert(s_uuid, node.name);
     }
 
-    fn advance(&mut self, secs: u64) -> Duration {
+    pub(super) fn advance(&mut self, secs: u64) -> Duration {
         self.ct += Duration::from_secs(secs);
         self.ct
     }
@@ -293,14 +301,14 @@ impl World {
         self.steps.push(line);
     }
 
-    fn report(&self) -> String {
+    pub(super) fn report(&self) -> String {
         format!("\n{}\n", self.steps.join("\n"))
     }
 
     /// C is away. The other servers purge and replicate all the time. At the start a session is
     /// revoked and two entries are deleted. At the end both tombstones are purged, and all of these
     /// changes are older than the RUV.
-    async fn outage(&mut self, live: &[Node<'_>]) {
+    pub(super) async fn outage(&mut self, live: &[Node<'_>]) {
         let servers = servers_of(live);
         let ct = self.advance(10);
         repl_modify(
@@ -338,7 +346,7 @@ impl World {
     }
 
     /// Change `BUSY` on this server.
-    async fn change_busy(&mut self, on: Node<'_>) {
+    pub(super) async fn change_busy(&mut self, on: Node<'_>) {
         let ct = self.advance(1);
         repl_modify(
             on.qs,
@@ -354,7 +362,7 @@ impl World {
             .push(format!("[{}] change on {}", self.seconds(ct), on.name));
     }
 
-    async fn pull(&mut self, from: Node<'_>, to: Node<'_>) -> Pull {
+    pub(super) async fn pull(&mut self, from: Node<'_>, to: Node<'_>) -> Pull {
         let ct = self.advance(1);
         let result = pull_once(from.qs, to.qs, ct).await;
         self.note(
@@ -388,7 +396,7 @@ impl World {
 
     /// The check at the end of a `qs_pair_test` needs a complete RUV, see
     /// `test_repl_trimmed_ids_verify_after_pull`.
-    async fn purge_at_end(&mut self, nodes: &[Node<'_>]) {
+    pub(super) async fn purge_at_end(&mut self, nodes: &[Node<'_>]) {
         let ct = self.advance(PURGE_FREQUENCY);
         for node in nodes {
             purge(node.qs, ct).await;

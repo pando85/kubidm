@@ -939,6 +939,7 @@ impl QueryServerWriteTransaction<'_> {
     ) -> Result<(), OperationError> {
         // Kubidm: post commit reloads of replicated content are lenient.
         self.replication_apply = true;
+        self.replication_refresh = true;
         match ctx {
             ReplRefreshContext::V1 {
                 domain_version,
