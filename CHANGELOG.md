@@ -13,6 +13,10 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Added
 
+- Arch Linux: the command line tool in the AUR as `kubidm-clients` and `kubidm-clients-bin`, published after each
+  release. See
+  [Installing Client Tools](https://pando85.github.io/kubidm/master/installing_client_tools.html#arch-linux)
+- The release archive of the command line tool has its shell completions and a sample configuration
 - Web interface: **Admin > Delegations** shows the members of `idm_access_control_admins` which groups have rights over
   the members of others, and what these rights are in plain words. Delegations can be added and ended there. The page of
   a group lists those about it. See

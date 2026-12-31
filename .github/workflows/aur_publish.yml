@@ -1,0 +1,125 @@
+---
+name: AUR publish
+
+# Publishes the AUR packages kubidm-clients (built from source) and kubidm-clients-bin (release
+# binary) after the Release workflow of a tag succeeded. Start it by hand to publish a release again.
+#
+# Release candidates are published only while there is no stable release, and an older release never
+# replaces a newer one (scripts/aur-package.py).
+#
+# Repository secrets: AUR_USERNAME and AUR_EMAIL name the author of the commits in the AUR, and
+# AUR_SSH_PRIVATE_KEY is the key of the AUR account that maintains the two packages. Without them a
+# run after a release only says so, and a run by hand fails.
+#
+# It is apart from the Release workflow, so that it can't make a release fail. The PKGBUILD files come
+# from master, see platform/arch.
+"on":
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+    # The head branch of a tag build is the name of the tag.
+    branches: ["v[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, such as v1.13.0
+        required: true
+        type: string
+      pkgrel:
+        description: Raise it to publish a packaging fix for a version that the AUR already has
+        required: false
+        default: "1"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish ${{ matrix.package }}
+    # Only our own tag pushes and runs by hand from master get to the secrets. A pull request from a
+    # fork can change the Release workflow and name its branch like a tag.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') ||
+      (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - kubidm-clients
+          - kubidm-clients-bin
+    env:
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      PACKAGE: ${{ matrix.package }}
+    steps:
+      - name: Look for the AUR secrets
+        id: secrets
+        env:
+          FOUND: >-
+            ${{ secrets.AUR_USERNAME != '' && secrets.AUR_EMAIL != '' && secrets.AUR_SSH_PRIVATE_KEY != '' }}
+        run: |
+          if [ "${FOUND}" != true ]; then
+            message="Set the repository secrets AUR_USERNAME, AUR_EMAIL and AUR_SSH_PRIVATE_KEY to publish to the AUR"
+            if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then
+              echo "::error::${message}"
+              exit 1
+            fi
+            echo "::notice::Not published. ${message}"
+          fi
+          echo "found=${FOUND}" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Decide whether the AUR gets this release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --limit 1000 --json tagName,isPrerelease |
+            python3 scripts/aur-package.py select "${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Write the PKGBUILD
+        if: steps.release.outputs.publish == 'true'
+        env:
+          PKGREL: ${{ inputs.pkgrel || '1' }}
+        run: python3 scripts/aur-package.py pkgbuild "${PACKAGE}" "${TAG}" aur --pkgrel "${PKGREL}"
+
+      # Files of a release can be replaced later. Only publish what the Release workflow built.
+      - name: Check where the binaries came from
+        if: steps.release.outputs.publish == 'true' && matrix.package == 'kubidm-clients-bin'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for archive in aur/*.tar.gz; do
+            gh attestation verify "${archive}" --repo "${GITHUB_REPOSITORY}" --source-ref "refs/tags/${TAG}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
+          done
+
+      # It writes .SRCINFO and pushes to the AUR. The only step that gets the secrets.
+      - name: Publish to the AUR
+        if: steps.release.outputs.publish == 'true' && steps.secrets.outputs.found == 'true'
+        uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0
+        with:
+          pkgname: ${{ matrix.package }}
+          pkgbuild: ./aur/PKGBUILD
+          commit_username: ${{ secrets.AUR_USERNAME }}
+          commit_email: ${{ secrets.AUR_EMAIL }}
+          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          commit_message: Update to ${{ env.TAG }}
+          ssh_keyscan_types: rsa,ed25519
