@@ -7,9 +7,12 @@ name: AUR publish
 # Release candidates are published only while there is no stable release, and an older release never
 # replaces a newer one (scripts/aur-package.py).
 #
-# Repository secrets: AUR_USERNAME and AUR_EMAIL name the author of the commits in the AUR, and
-# AUR_SSH_PRIVATE_KEY is the key of the AUR account that maintains the two packages. Without them a
-# run after a release only says so, and a run by hand fails.
+# Secrets of the environment "aur", which only lets in runs of the branch master: AUR_USERNAME and
+# AUR_EMAIL name the author of the commits in the AUR, and AUR_SSH_PRIVATE_KEY is the key of the AUR
+# account that maintains the two packages. Without them a run after a release only says so, and a run
+# by hand fails. A run after a release is a run of master too, as every workflow_run is.
+#
+# scripts/aur-publish.sh trusts only the host keys of the AUR in scripts/aur-known-hosts.
 #
 # It is apart from the Release workflow, so that it can't make a release fail. The PKGBUILD files come
 # from master, see platform/arch.
@@ -50,6 +53,7 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    environment: aur
     permissions:
       contents: read
       attestations: read
@@ -70,7 +74,7 @@ jobs:
             ${{ secrets.AUR_USERNAME != '' && secrets.AUR_EMAIL != '' && secrets.AUR_SSH_PRIVATE_KEY != '' }}
         run: |
           if [ "${FOUND}" != true ]; then
-            message="Set the repository secrets AUR_USERNAME, AUR_EMAIL and AUR_SSH_PRIVATE_KEY to publish to the AUR"
+            message="Set AUR_USERNAME, AUR_EMAIL and AUR_SSH_PRIVATE_KEY in the environment aur to publish to the AUR"
             if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then
               echo "::error::${message}"
               exit 1
@@ -111,15 +115,15 @@ jobs:
               --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
           done
 
-      # It writes .SRCINFO and pushes to the AUR. The only step that gets the secrets.
+      - name: Write .SRCINFO
+        if: steps.release.outputs.publish == 'true' && steps.secrets.outputs.found == 'true'
+        run: scripts/aur-srcinfo.sh aur
+
+      # The only step that gets the secrets.
       - name: Publish to the AUR
         if: steps.release.outputs.publish == 'true' && steps.secrets.outputs.found == 'true'
-        uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0
-        with:
-          pkgname: ${{ matrix.package }}
-          pkgbuild: ./aur/PKGBUILD
-          commit_username: ${{ secrets.AUR_USERNAME }}
-          commit_email: ${{ secrets.AUR_EMAIL }}
-          ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-          commit_message: Update to ${{ env.TAG }}
-          ssh_keyscan_types: rsa,ed25519
+        env:
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+          AUR_EMAIL: ${{ secrets.AUR_EMAIL }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: scripts/aur-publish.sh "ssh://aur@aur.archlinux.org/${PACKAGE}.git" aur "Update to ${TAG}"
