@@ -7358,6 +7358,8 @@ async fn test_repl_access_review_not_upgraded(server_a: &QueryServer, server_b: 
     let mut from_txn = server_a.read().await.unwrap();
     let mut to_txn = server_b.write(ct).await.unwrap();
     CLASSES_UNKNOWN.set(true);
+    // That server has this schema since it started. A pull does not load it again.
+    to_txn.reload_schema().expect("Failed to load the schema");
     repl_incremental(&mut from_txn, &mut to_txn);
     let committed = to_txn.commit();
     CLASSES_UNKNOWN.set(false);

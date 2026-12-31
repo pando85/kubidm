@@ -126,7 +126,7 @@ async fn test_repl_pull_keeps_indexes(server_a: &QueryServer, server_b: &QuerySe
 
     // The consumer calculates `memberof` itself.
     let ct = ct + Duration::from_secs(1);
-    let member = vec![Modify::Present(Attribute::Member, Value::Refer(PERSON))];
+    let member = vec![Modify::Present(Attribute::Member, Value::ReferN(PERSON))];
     repl_modify(a, ct, GROUP, member).await;
     pull_without_rebuild(a, b, ct).await;
     assert_eq!(
