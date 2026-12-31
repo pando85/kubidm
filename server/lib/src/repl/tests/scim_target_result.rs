@@ -18,6 +18,11 @@ async fn health(server: &QueryServer) -> ScimTargetHealth {
         .expect("target")
 }
 
+async fn id_of_settings(server: &QueryServer) -> String {
+    let target = repl_entry(server, TARGET).await;
+    settings_id(&target)
+}
+
 fn set(attr: Attribute, value: bool) -> Vec<Modify> {
     vec![
         Modify::Purged(attr.clone()),
@@ -63,8 +68,8 @@ async fn test_repl_scim_target_result(server_a: &QueryServer, server_b: &QuerySe
     .await;
     repl_settle(&[server_a, server_b], ct).await;
     assert_eq!(health(server_b).await.pending, Some(4));
-    let settings = settings_id(&repl_entry(server_b, TARGET).await);
-    assert_eq!(settings, settings_id(&repl_entry(server_a, TARGET).await));
+    let settings = id_of_settings(server_b).await;
+    assert_eq!(settings, id_of_settings(server_a).await);
 
     // A trial on B, and a run on A that did not know about it yet, and that is older.
     let run_at = ct + SECOND;
@@ -95,7 +100,7 @@ async fn test_repl_scim_target_result(server_a: &QueryServer, server_b: &QuerySe
     assert_eq!((target.pending, target.no_result_since), (Some(2), None));
 
     // No setting changed until now. One that changes on A is another one on B too.
-    assert_eq!(settings, settings_id(&repl_entry(server_b, TARGET).await));
+    assert_eq!(settings, id_of_settings(server_b).await);
     let ct = ct + SECOND;
     repl_modify(
         server_a,
@@ -105,5 +110,5 @@ async fn test_repl_scim_target_result(server_a: &QueryServer, server_b: &QuerySe
     )
     .await;
     assert!(repl_pull(server_a, server_b, ct).await);
-    assert_ne!(settings, settings_id(&repl_entry(server_b, TARGET).await));
+    assert_ne!(settings, id_of_settings(server_b).await);
 }

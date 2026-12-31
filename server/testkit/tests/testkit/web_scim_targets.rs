@@ -188,7 +188,7 @@ async fn test_web_scim_target_actions(rsclient: &KubidmClient) {
             .idm_scim_target_set_attr(TARGET, attr, &[value])
             .await
             .expect("Failed to change the target");
-        for old in [&[("settings", settings.as_str())], nothing] {
+        for old in [nothing, &[("settings", settings.as_str())]] {
             let refused = boss.post(&action("enable"), old).await;
             assert_eq!(refused.status, StatusCode::CONFLICT, "{attr}");
             assert!(refused.html.contains("Someone changed this target"));
@@ -225,7 +225,7 @@ async fn test_web_scim_target_actions(rsclient: &KubidmClient) {
     assert!(page.contains("wst_chat is switched on."));
     assert_eq!(state(&admin).await, (true, false));
     // A page that still shows the trial does not stop it.
-    for form in [&[("sending", "false")], nothing] {
+    for form in [nothing, &[("sending", "false")]] {
         let refused = boss.post(&action("disable"), form).await;
         assert_eq!(refused.status, StatusCode::CONFLICT);
         assert!(refused.html.contains("There is no trial any more."));
