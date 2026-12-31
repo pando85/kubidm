@@ -138,7 +138,8 @@ partner_cert = "MII... <as output from B show-replication-cert>"
 ```
 
 With `automatic_refresh`, a secondary that was off for more than 7 days also refreshes itself after it is started again,
-if its supplier passes [some checks](../runbooks/replication.md#the-server-does-not-repair-itself).
+if its supplier passes [some checks](../runbooks/replication.md#the-server-does-not-repair-itself). Keep it out of the
+load balancer until then: after the first login on it, the refresh is by hand.
 
 Then restart both servers. B (secondary) will automatically refresh from A (primary) and then replication will continue
 bi-directionally from that point.

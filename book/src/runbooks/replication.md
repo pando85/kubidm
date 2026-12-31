@@ -154,21 +154,22 @@ brings deleted accounts back.
 
 - Upgraded nodes stop replicating with it.
 - If the node was **off**, and has a supplier with `automatic_refresh = true`, it refreshes itself after the start, but
-  only if that is safe. If not, it changes nothing, and [the log says why](#the-server-does-not-repair-itself). Changes
-  that were made on it since the start are lost.
+  only if that is safe. If not, it changes nothing, and [the log says why](#the-server-does-not-repair-itself). **Keep
+  such a node out of the load balancer until it is repaired**: after the first login on it, the repair is by hand.
 - If the node was running, but **cut off** or suspended, it is refreshed by itself only while it gets
   `refresh_required`. After its next purge, within 10 minutes, the repair is by hand.
 - If the log of a node says `the supplier has indicated that our RUV is ahead`, or the log of its supplier says
-  `Consumers RUV has desynchronised and diverged`, only a node that was off can still repair itself, in the first 15
-  minutes after its start. In all other cases the repair is by hand. Then `/readyz` shows `degraded` after 1 minute,
-  `message` says that the peer refuses (or peers refuse) to send their changes, and it stays 200: the node can't tell
-  which of the two was away. See [Every supplier refuses](#every-supplier-refuses) if no supplier is left that sends
-  them. Up to 1.13.0-rc.4 it showed `healthy`. Refresh the node that was away by hand, with steps 2 and 3 of
-  [Fix](#fix). Both nodes can have these lines, so [find out which one is outdated](#which-node-is-outdated) first.
+  `Consumers RUV has desynchronised and diverged`, only a node that was off can still repair itself. In all other cases
+  the repair is by hand. Then `/readyz` shows `degraded` after 1 minute, `message` says that the peer refuses (or peers
+  refuse) to send their changes, and it stays 200: the node can't tell which of the two was away. See
+  [Every supplier refuses](#every-supplier-refuses) if no supplier is left that sends them. Up to 1.13.0-rc.4 it showed
+  `healthy`. Refresh the node that was away by hand, with steps 2 and 3 of [Fix](#fix). Both nodes can have these lines,
+  so [find out which one is outdated](#which-node-is-outdated) first.
 - If the log of a node says `this server has missed changes of another server for too long`, the node refuses to pull
-  from that supplier, and nothing repairs it by itself. Alert on this text. `/readyz` shows `degraded` if the node still
-  gets changes from another supplier. If this is its only supplier, it shows `failed` after 5 minutes and the node is
-  not ready, also if the node itself is the healthy one.
+  from that supplier. Only a node that was off can still repair itself, by a refresh from another supplier. In all other
+  cases the repair is by hand. Alert on this text. `/readyz` shows `degraded` if the node still gets changes from
+  another supplier. If this is its only supplier, it shows `failed` after 5 minutes and the node is not ready, also if
+  the node itself is the healthy one.
   - If the node that has this log could not pull for more than 7 days, refresh this node. This also happens when only
     one direction was broken: the supplier could still pull from this node.
   - If the supplier was away, refresh the supplier. This is also needed when it was away for almost exactly 7 days, even
@@ -204,40 +205,51 @@ A node that was off for more than 7 days refreshes itself if one of its supplier
 `server.toml`. A wrong refresh loses deletions and revoked access for good, so the node first compares what it knew when
 it stopped with what the supplier has. All of this must be true, or nothing is changed:
 
+- The node has made no change of its own since it started. A login is such a change too, because it stores a session.
 - The supplier has every change that the node knew when it stopped, of every server.
 - The supplier has a change of the last day, and by its clock the node was off for more than 7 days.
 - One server made changes during the last 7 days without a break of more than a day, and the supplier has them. A
   running server makes one every 10 minutes, also if nobody uses it.
 
-The node tries this for 15 minutes after its start, and asks each supplier every 5 minutes. While a try runs, `/readyz`
-is `refreshing` with 503. After a try that changed nothing, it is 200 again, and the node still has its old data.
+So keep the node out of the load balancer until its log says `Replication refresh was successful`. Otherwise the first
+login means a repair by hand.
+
+The node asks each supplier every 5 minutes, and stops after 4 refreshes from it that it did not apply. A supplier that
+can't be reached does not use up a try. While a try runs, `/readyz` is `refreshing` with 503. After a try that changed
+nothing, it is 200 again, and the node still has its old data.
 
 **The log says why nothing was changed:**
 
-| The log says                                                                | What to do                                                                                                                                                                                                |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `The supplier misses changes that this server knew when it stopped`         | `s_uuid` is the server that made them, and `known_until` and `supplier_has_until` are the times of the last one here and there. A refresh loses what is between. Look at what was changed then, see below |
-| `the supplier has no recent changes`                                        | The supplier has just started, or a clock is wrong. Correct the clock. The node tries again within its first 15 minutes                                                                                   |
-| `compared to the supplier it was not off for more than 7 days`              | A clock is or was wrong. Correct it, and restart the node                                                                                                                                                 |
-| `there was more than a day without any change on the supplier`              | The supplier was off or cut off too. [Find out which node is outdated](#which-node-is-outdated)                                                                                                           |
-| `the supplier is in another domain`                                         | See [Recovering From a Mismatch](../integrations/kubernetes_probes.md#recovering-from-a-mismatch)                                                                                                         |
-| `could not refresh itself from ... in the first 15 minutes after its start` | It does not try again. Refresh it by hand                                                                                                                                                                 |
+| The log says                                                        | What to do                                                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `it has made changes since it started`                              | No other try can work either. Look at what was changed on it since the start, see below. The log also said `has now changed an entry itself` at the time of the first change                                                                                                                                                                                             |
+| `The supplier misses changes that this server knew when it stopped` | `s_uuid` is the server that made them, and `known_until` and `supplier_has_until` are the times of the last one here and there. A refresh loses what is between. Look at what was changed then, see below. A supplier that runs upstream's server, or a release candidate before 1.13.0-rc.4, always gives this result, because it doesn't send all that the check needs |
+| `the supplier has no recent changes`                                | The supplier has just started, or a clock is wrong. Correct the clock. If the node has tries left, it asks again. If not, refresh it by hand                                                                                                                                                                                                                             |
+| `compared to the supplier it was not off for more than 7 days`      | A clock is or was wrong. Correct it, and refresh the node by hand if its suppliers still refuse it                                                                                                                                                                                                                                                                       |
+| `there was more than a day without any change on the supplier`      | The supplier was off or cut off too. [Find out which node is outdated](#which-node-is-outdated)                                                                                                                                                                                                                                                                          |
+| `the supplier is in another domain`                                 | See [Recovering From a Mismatch](../integrations/kubernetes_probes.md#recovering-from-a-mismatch)                                                                                                                                                                                                                                                                        |
+| `could not refresh itself from this supplier in 4 tries`            | It does not ask this supplier again. Refresh it by hand                                                                                                                                                                                                                                                                                                                  |
 
 There is no try at all, and the log has none of these lines, if:
 
 - no supplier of the node has `automatic_refresh = true`. This is right for the node that created the domain, see
   [the deployment guide](../repl/deployment.md)
 - the node was running, but cut off or suspended. Only a start can show how long a node was off
-- the node was started a second time, or an offline `kubidmd` command that writes to the database ran first. The time of
-  the stop is then overwritten
+- the node was started a second time, or an offline `kubidmd` command that writes to the database ran first. This is
+  also true for `kubidmd configtest`: it runs the migrations. The time of the stop is then overwritten. So **skip
+  `configtest` on a node that was off for more than 7 days**, or refresh the node by hand
+
+Starting the node again does not help in any of these cases: the node then no longer knows that it was off. Refresh it
+by hand.
 
 **To repair it by hand:**
 
 1. Take the node out of the load balancer or DNS. It still signs people in with its old data.
 2. [Find out which node is outdated](#which-node-is-outdated).
-3. If the supplier misses changes, look at what was changed between the two times on the server with this `s_uuid`, in
-   its logs or its audit log. The outdated node still shows the result, such as a person who is disabled there. Write it
-   down.
+3. If the node was in use since its start, look at what was changed there, for example people who were disabled or
+   sessions that were ended. If the supplier misses changes, look at what was changed between the two times on the
+   server with this `s_uuid`, in its logs or its audit log. The outdated node still shows the result, such as a person
+   who is disabled there. Write it down.
 4. Refresh the outdated node from the good one. This is not checked, so be sure about the direction:
 
    ```bash
@@ -253,10 +265,10 @@ There is no try at all, and the log has none of these lines, if:
 
 If all of the replication suppliers of a node refuse to send it their changes, the node stays ready: `/readyz`
 answers 200. **It goes on signing people in with its old data, also people who were deleted on the other servers
-since.** Only a node that was off for more than 7 days can [repair itself](#the-server-does-not-repair-itself), in the
-first 15 minutes after its start. In all other cases the repair is by hand. This is on purpose, and there is no setting
-for 503: a node can't know alone whether it is the outdated one. If all servers were off for more than 7 days, each
-refuses the others, and with 503 nobody could sign in.
+since.** Only a node that was off for more than 7 days can [repair itself](#the-server-does-not-repair-itself). In all
+other cases the repair is by hand. This is on purpose, and there is no setting for 503: a node can't know alone whether
+it is the outdated one. If all servers were off for more than 7 days, each refuses the others, and with 503 nobody could
+sign in.
 
 So you must be told by monitoring. After 1 minute:
 
@@ -264,8 +276,8 @@ So you must be told by monitoring. After 1 minute:
   [the alert rules](health_and_metrics.md#fix) (`KubidmAllSuppliersRefuse`).
 - The log has an error, at once and then every 10 minutes, that starts with
   `All N replication suppliers of this server refuse to send their changes` or
-  `The only replication supplier of this server refuses to send its changes`. It also says whether this node still tries
-  to repair itself. The other nodes can't know that: they say that they don't repair it.
+  `The only replication supplier of this server refuses to send its changes`. If this node was off for more than 7 days,
+  other lines in its log say whether it [repairs itself](#the-server-does-not-repair-itself).
 - `peers.refusing` in `/readyz` equals `peers.total`, and `message` says so.
 
 What to do:
@@ -474,9 +486,8 @@ If you run more than one server, check this once **all** of them run a later ver
      that is not restored, the damage comes back, so stop all servers first. Restore on one, and set its
      `[replication."repl://..."]` sections to `allow-pull` with `consumer_cert`, so that it doesn't pull. Then start the
      others one at a time and refresh each from it, with step 3 of [Fix](#fix). Once all have the group, put the
-     configuration back. With a backup that is older than 7 days, `allow-pull` matters even more: a server that is
-     started on it looks like one that was off since then. With `automatic_refresh` it would refresh itself from a
-     server that is not restored.
+     configuration back. If you put back a copy or snapshot of the data volume instead, `allow-pull` matters even more,
+     see [Snapshots of the Data Volume](../backup_and_restore.md#snapshots-of-the-data-volume).
    - **Wait** until the group
      [can be created again](../developers/designs/missing_builtin_entries.md#get-the-entry-back), after about two weeks,
      and then add your own members again.

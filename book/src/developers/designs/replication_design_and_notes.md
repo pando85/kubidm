@@ -1197,6 +1197,7 @@ ranges in the refresh with the record, before the first write. The rules are in 
 
 | Rule                                                                                                  | Why                                                                                                                                   |
 | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| This server has made no change of its own since it started                                            | The refresh would delete it, and it can be a revocation                                                                               |
 | Same domain                                                                                           | Another domain has [its own guard](../../integrations/kubernetes_probes.md#the-domain-mismatch-guard)                                 |
 | For each server, the supplier has the last change that this server knew, or a later one. No tolerance | A missing change can be a deletion or a revocation, and the refresh would lose it. That is worse than a repair by hand                |
 | The last change of the supplier is less than a day away from the clock of this server                 | The supplier has purged since its own start, and none of the clocks is far off                                                        |
@@ -1207,20 +1208,48 @@ If one of them fails, nothing is written: the content, the RUV, the domain and t
 refresh that is started by hand is not checked, as a person has decided. After any refresh is committed, the record is
 gone, so a second supplier can't replace the content again.
 
+#### Changes of its own
+
+The first rule needs no clock. When a write transaction commits, it looks in the RUV for its own change ID. If that has
+entries, the record gets a flag, and this server doesn't repair itself any more. The flag is read inside the write
+transaction of the refresh, so nothing can slip in between the check and the first delete. A transaction that is aborted
+sets nothing. Purges of the changelog make change IDs without entries, and these don't count.
+
+There is no moment at which the start is over: background tasks begin right after it, and logins soon after. So three
+kinds of transactions say that their changes are not lost with a refresh, with `set_no_own_changes`:
+
+- the migrations and other start work, in `initialise_helper`
+- `purge_recycled`. After a long stop it turns the whole recycle bin into tombstones, right after the start
+- changes that come from a supplier, in `repl/consumer.rs`
+
+Everything else counts, also what is new or was forgotten. That is the safe side, as the result is a repair by hand.
+What refuses the repair:
+
+- **Each login that stores a session.** So the server has to stay out of the load balancer until it is repaired.
+- A new or changed migration file (`migration_path`). An unchanged one writes nothing.
+- The rarer background tasks, if they have something to do: expired grants, `delete_after`, approvals and access
+  reviews.
+
 The tries are in `server/core/src/repl/long_stop.rs`:
 
-- With "unwilling to supply" only in the first 15 minutes after the start, because the refresh deletes the changes that
-  were made on this server since then. The log says how long the server ran before the refresh.
-- With "refresh required" there is no limit, as before. That answer ends with the first purge.
 - After a "no", the same supplier is asked again after 5 minutes. Until then it counts as a supplier that refuses, also
   if it answered "refresh required": `/readyz` is 200 and `degraded`, as after the first purge.
+- After 4 refreshes from the same supplier that were not applied, it is not asked again. Each one is the whole database.
+  "Refresh required" then does nothing, and never leads to a refresh without a check. That answer ends with the first
+  purge.
+- A supplier that can't be reached doesn't use up a try.
+- `apply_refresh` in `server/core/src/repl/mod.rs` chooses between the refresh with the check and the one without. If
+  this ever calls `consumer_apply_refresh` for a repair, each "no" becomes a server that is overwritten.
 
 #### What it does not cover
 
 These need a refresh by hand. The server stays as it is:
 
 - A server that was running, but cut off or suspended: it has no record.
-- A second start, or an offline command that writes to the database: the time of the last commit is new then.
+- A second start, or an offline command that writes to the database, `configtest` included: the time of the last commit
+  is new then.
+- The supplier doesn't send `expired` (upstream, and release candidates before 1.13.0-rc.4). It has trimmed this server
+  itself in the meantime, so the changes that this server made before the stop seem to be missing.
 - The supplier doesn't have the last change of this server because nobody pulled it, or because the supplier forgot the
   server before `expired` was stored.
 
@@ -1235,17 +1264,28 @@ Two cases pass the check although something can be lost:
   Pulls have the same limit. Refresh the others from a restored server, as
   [the runbook](../../runbooks/replication.md#fix) says.
 
-A server that is started on a restored backup of more than 7 days ago looks like one that was off since then. With
+#### Restored servers
+
+`database restore`, `restore-s3` and `recover` end with a reindex, and its commit has the current time. So a server that
+was restored from an old backup has no record, and keeps the restored content. There are two exceptions: the reindex
+failed and the server is started anyway, or its first start is more than 7 days after the restore.
+
+A copy or snapshot of the data volume that is more than 7 days old looks like a server that was off since then. With
 `automatic_refresh` it takes the content of a server that is not restored. Before its first purge that was always so.
-Use `allow-pull` on the restored server.
+The server can't know the difference, so [the book](../../backup_and_restore.md#snapshots-of-the-data-volume) says to
+use `allow-pull` there.
 
 #### What is tested
 
 - The rules, with their limits: in `repl/long_stop.rs`.
 - Real servers, in `repl/tests/long_stop.rs`: a repair before and after the first purge, a change that was never sent, a
-  supplier from a backup, all servers off, two of three off, a wrong clock, another domain, a second start, a server
-  that was cut off, and a refresh by hand. Each refusal also checks that nothing has changed.
-- The tries: in `server/core/src/repl/long_stop.rs`.
+  supplier from a backup, a supplier without `expired`, all servers off, two of three off, a wrong clock, a clock that
+  is corrected after the start, another domain, a second start, a server that was cut off, and a refresh by hand. Each
+  refusal also checks that nothing has changed.
+- Changes of its own, in the same file: a changed entry and a login refuse. A full recycle bin, an aborted transaction
+  and an empty one don't.
+- The tries: in `server/core/src/repl/long_stop.rs`. That the refresh of a repair is checked: in
+  `server/core/src/repl/mod.rs`. That a restore leaves no record: in `server/core/src/backup/restore.rs`.
 
-An upstream sync can drop the calls in `server/mod.rs`, `repl/consumer.rs` and `server/core/src/repl/mod.rs` without a
-conflict. Keep them.
+An upstream sync can drop the calls in `server/mod.rs`, `server/migrations.rs`, `server/recycle.rs`, `repl/consumer.rs`
+and `server/core/src/repl/mod.rs` without a conflict. Keep them.

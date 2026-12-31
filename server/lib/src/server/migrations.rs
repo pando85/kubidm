@@ -45,6 +45,8 @@ impl QueryServer {
         // We need to perform this in a single transaction pass to prevent tainting
         // databases during upgrades.
         let mut write_txn = self.write(ts).await?;
+        // Kubidm: the work of a start. The other servers do the same, or have done it.
+        write_txn.set_no_own_changes();
 
         // Because we init the schema here, and commit, this reloads meaning
         // that the on-disk index meta has been loaded, so our subsequent

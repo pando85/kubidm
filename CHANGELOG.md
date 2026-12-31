@@ -60,7 +60,13 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     This is now also checked before the first purge. If anything is in doubt, nothing is changed, and the log says why.
     See
     [The server does not repair itself](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-server-does-not-repair-itself)
-  - It tries for 15 minutes after the start. Changes that were made on the server in that time are lost
+  - **Keep such a server out of the load balancer until it is repaired.** After the first change on it, and a login is
+    one, it doesn't refresh itself any more, because the change would be lost. The same goes for `kubidmd configtest`
+    before the start. Then refresh it by hand
+  - It asks each supplier 4 times at most. A supplier that runs Kanidm, or a release candidate before 1.13.0-rc.4, is
+    always refused, as it doesn't send all that the check needs
+  - A copy of the data volume that is more than 7 days old looks like a server that was off. To keep its content, use
+    [`allow-pull`](https://pando85.github.io/kubidm/master/backup_and_restore.html#snapshots-of-the-data-volume)
   - A server without `automatic_refresh`, or one that was running but cut off, works as before
 
 ### Fixed

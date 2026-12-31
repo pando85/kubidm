@@ -6,6 +6,7 @@
 //! says when it last ran and what it knew at that time. This is recorded in memory before anything
 //! is changed, see [`LongStop`]. With that, the server can check a refresh before it applies it:
 //! the supplier has to know all that this server knew, and must have been running without a break.
+//! And this server must not have made changes of its own since its start, as they would be lost.
 //!
 //! In any doubt nothing is changed, and a person has to decide. A refresh that is started by hand
 //! is not checked. See "Repair After a Long Stop" in
@@ -20,10 +21,12 @@ use time::OffsetDateTime;
 
 /// How long, in seconds, a supplier may have been without any change and still count as running all
 /// the time. A running server makes one with each purge.
+const MAX_GAP_IN_PRODUCTION: u64 = 86400;
+#[cfg(not(test))]
+const MAX_GAP: u64 = MAX_GAP_IN_PRODUCTION;
+/// The tests have a shorter changelog age too.
 #[cfg(test)]
 const MAX_GAP: u64 = 2 * PURGE_FREQUENCY;
-#[cfg(not(test))]
-const MAX_GAP: u64 = 86400;
 
 /// This server was off for longer than the changelog age when it started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +37,8 @@ pub struct LongStop {
     started: Duration,
     /// The last change of each server that this server knew when it stopped.
     known: BTreeMap<Uuid, Duration>,
+    /// This server has changed entries itself since it started, see `LongStopRecord::own_change`.
+    own_changes: bool,
 }
 
 /// What became of a refresh after a long stop.
@@ -52,6 +57,8 @@ pub enum LongStopRefresh {
 pub(super) enum Refusal {
     /// It is in another domain.
     OtherDomain,
+    /// This server has made changes since its start, and a refresh would delete them.
+    OwnChanges,
     /// It misses changes that this server knew: of which server, the last one that this server
     /// knew, and the last one that the supplier has.
     MissingChanges(Vec<(Uuid, Duration, Option<Duration>)>),
@@ -72,9 +79,13 @@ fn log_time(ts: Duration) -> String {
         .unwrap_or_else(|| format!("{}s", ts.as_secs()))
 }
 
-/// Whether a server made changes from `from` to `until`, without a gap that is too long.
-fn has_no_gap(range: &ReplAnchoredCidRange, from: Duration, until: Duration) -> bool {
-    let max_gap = Duration::from_secs(MAX_GAP);
+/// Whether a server made changes from `from` to `until`, without a gap longer than `max_gap`.
+fn has_no_gap(
+    range: &ReplAnchoredCidRange,
+    from: Duration,
+    until: Duration,
+    max_gap: Duration,
+) -> bool {
     let mut last = from;
     for ts in std::iter::once(range.ts_min)
         .chain(range.anchors.iter().copied())
@@ -126,13 +137,8 @@ impl LongStop {
             off_since,
             started,
             known,
+            own_changes: false,
         })
-    }
-
-    /// How long this server has been running. If the clock was changed since the start, this can
-    /// be too much, also if it was turned back.
-    pub fn ran_for(&self, now: Duration) -> Duration {
-        now.abs_diff(self.started)
     }
 
     /// Whether this server can be refreshed from a supplier with these ranges.
@@ -141,6 +147,25 @@ impl LongStop {
         ranges: &BTreeMap<Uuid, ReplAnchoredCidRange>,
         now: Duration,
     ) -> Result<(), Refusal> {
+        self.check_with(
+            ranges,
+            now,
+            Duration::from_secs(MAX_GAP),
+            Duration::from_secs(CHANGELOG_MAX_AGE),
+        )
+    }
+
+    fn check_with(
+        &self,
+        ranges: &BTreeMap<Uuid, ReplAnchoredCidRange>,
+        now: Duration,
+        max_gap: Duration,
+        changelog_age: Duration,
+    ) -> Result<(), Refusal> {
+        if self.own_changes {
+            return Err(Refusal::OwnChanges);
+        }
+
         let Some(newest) = ranges.values().map(|range| range.ts_max).max() else {
             return Err(Refusal::NotRecent(None));
         };
@@ -160,19 +185,21 @@ impl LongStop {
 
         // The supplier is running, so its last purge can't be long ago. Before its first purge it
         // still has the ranges from before its own stop, or none.
-        if newest.abs_diff(now) > Duration::from_secs(MAX_GAP) {
+        if newest.abs_diff(now) > max_gap {
             return Err(Refusal::NotRecent(Some(newest)));
         }
 
         // Our clock alone doesn't count, it could have been wrong at the start.
-        let changelog_age = Duration::from_secs(CHANGELOG_MAX_AGE);
         if newest.saturating_sub(self.off_since) <= changelog_age {
             return Err(Refusal::NotOffForLong(newest));
         }
 
         // A supplier that was off or cut off itself can have missed what the others did.
         let from = newest.saturating_sub(changelog_age);
-        if !ranges.values().any(|range| has_no_gap(range, from, newest)) {
+        if !ranges
+            .values()
+            .any(|range| has_no_gap(range, from, newest, max_gap))
+        {
             return Err(Refusal::Interrupted);
         }
 
@@ -185,6 +212,9 @@ impl LongStop {
         match refusal {
             Refusal::OtherDomain => {
                 error!("This server is not refreshed: the supplier is in another domain.");
+            }
+            Refusal::OwnChanges => {
+                error!("This server is not refreshed: it has made changes since it started, and they would be lost. A login is such a change too. This server does not repair itself any more.");
             }
             Refusal::MissingChanges(missing) => {
                 for (s_uuid, known, has) in missing {
@@ -243,6 +273,21 @@ impl LongStopRecord {
             .clone()
     }
 
+    /// This server has committed a change of an entry that it made itself. A refresh would delete
+    /// it, so from now on only a person can start one.
+    ///
+    /// What counts is decided in one place, the commit of the write transaction: every change
+    /// that has the change id of the transaction. Only transactions that call
+    /// [`QueryServerWriteTransaction::set_no_own_changes`] are left out.
+    pub(crate) fn own_change(&self) {
+        let mut long_stop = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(long_stop) = long_stop.as_mut() {
+            if !std::mem::replace(&mut long_stop.own_changes, true) {
+                warn!("This server was off for more than 7 days, and has now changed an entry itself. A login does that too. If this server replicates, it does not refresh itself any more, because that would delete the change. If its suppliers refuse it, refresh it by hand. See https://pando85.github.io/kubidm/master/runbooks/replication.html#the-server-does-not-repair-itself");
+            }
+        }
+    }
+
     /// The content was replaced by that of another server.
     pub(crate) fn clear(&self) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -250,12 +295,38 @@ impl LongStopRecord {
 }
 
 impl QueryServerWriteTransaction<'_> {
+    /// The changes of this transaction are not lost if this server is refreshed after a long stop,
+    /// because every server does the same work, or has them already. This counts for the whole
+    /// transaction, so it must not do anything else.
+    ///
+    /// Everything that does not call this counts as a change that nobody else has, and ends the
+    /// automatic repair. So only add a call if you are sure.
+    pub(crate) fn set_no_own_changes(&mut self) {
+        self.no_own_changes = true;
+    }
+
+    /// Whether this transaction has changed an entry, so that other servers would get the change.
+    /// The empty change of a purge does not count, nor does an attribute that is not replicated.
+    pub(crate) fn has_own_changes(&mut self) -> bool {
+        if self.no_own_changes {
+            return false;
+        }
+        let cid = *self.get_txn_cid();
+        self.be_txn
+            .get_ruv()
+            .ruv_snapshot()
+            .get(&cid)
+            .is_some_and(|idl| !idl.is_empty())
+    }
+
     /// Apply this refresh if this server was off for too long, and the supplier passes the check.
     /// Only commit if the result is [`LongStopRefresh::Applied`].
     pub fn consumer_apply_refresh_after_long_stop(
         &mut self,
         ctx: ReplRefreshContext,
     ) -> Result<LongStopRefresh, OperationError> {
+        // This transaction holds the write lock, so no change can be committed between this and
+        // the end of the refresh.
         let Some(long_stop) = self.long_stop.get() else {
             info!(
                 "This server was already refreshed since it started, so it is not refreshed again."
@@ -282,8 +353,7 @@ impl QueryServerWriteTransaction<'_> {
         warn!(
             off_since = %log_time(long_stop.off_since),
             started = %log_time(long_stop.started),
-            ran_for_secs = long_stop.ran_for(now).as_secs(),
-            "The supplier has all changes that this server knew when it stopped. This server is refreshed from it now. Changes that were made on this server since it started are lost."
+            "The supplier has all changes that this server knew when it stopped, and this server has made none since it started. It is refreshed from the supplier now."
         );
         self.consumer_apply_refresh(ctx)
             .map(|()| LongStopRefresh::Applied)
@@ -314,6 +384,7 @@ mod tests {
                 (GOOD, OLD - secs(20)),
                 (GONE, OLD - secs(5000)),
             ]),
+            own_changes: false,
         }
     }
 
@@ -480,12 +551,76 @@ mod tests {
         assert_eq!(stopped.check(&good(), NOW), Ok(()));
     }
 
+    /// A change of this server refuses the best supplier. It does not go away.
     #[test]
-    fn test_long_stop_ran_for() {
-        let stopped = stopped();
-        assert_eq!(stopped.ran_for(NOW), secs(5));
-        // The clock was turned back.
-        assert_eq!(stopped.ran_for(OLD), NOW - secs(5) - OLD);
+    fn test_long_stop_check_own_changes() {
+        let record = LongStopRecord::new(Some(stopped()));
+        let check = |now| record.get().map(|stopped| stopped.check(&good(), now));
+        assert_eq!(check(NOW), Some(Ok(())));
+        record.own_change();
+        assert_eq!(check(NOW), Some(Err(Refusal::OwnChanges)));
+        record.own_change();
+        assert_eq!(check(NOW + secs(1)), Some(Err(Refusal::OwnChanges)));
+
+        // After a refresh there is nothing to refuse.
+        record.clear();
+        record.own_change();
+        assert_eq!(record.get(), None);
+    }
+
+    /// The same check with the limits of a real server: 7 days, and a gap of one day.
+    #[test]
+    fn test_long_stop_check_production_limits() {
+        const DAY: u64 = 86400;
+        let max_gap = secs(MAX_GAP_IN_PRODUCTION);
+        assert_eq!(max_gap, secs(DAY));
+        let off_since = secs(100 * DAY);
+        let now = off_since + secs(30 * DAY);
+        let stopped = LongStop {
+            off_since,
+            started: now,
+            known: BTreeMap::from([(GOOD, off_since)]),
+            own_changes: false,
+        };
+        // A purge every 10 minutes, but none in this many seconds, three days ago.
+        let supplier = |gap: u64| {
+            let gap_end = now - secs(3 * DAY);
+            let times = (0..=7 * DAY / 600)
+                .rev()
+                .map(|step| now - secs(step * 600))
+                .filter(|ts| *ts >= gap_end || *ts <= gap_end - secs(gap));
+            BTreeMap::from([(GOOD, range(times))])
+        };
+        let check = |ranges, now| stopped.check_with(&ranges, now, max_gap, secs(7 * DAY));
+
+        assert_eq!(check(supplier(0), now), Ok(()));
+        assert_eq!(check(supplier(DAY), now), Ok(()));
+        assert_eq!(
+            check(supplier(DAY + 1), now),
+            Err(Refusal::Interrupted),
+            "the next purge is 10 minutes earlier"
+        );
+        assert_eq!(check(supplier(0), now + max_gap), Ok(()));
+        assert_eq!(
+            check(supplier(0), now + max_gap + secs(1)),
+            Err(Refusal::NotRecent(Some(now)))
+        );
+    }
+
+    /// Upstream servers and old release candidates don't send the last change of a server whose
+    /// changes are all trimmed. Such a supplier can't show that it knew them.
+    #[test]
+    fn test_long_stop_check_supplier_without_expired() {
+        let mut ranges = good();
+        ranges.remove(&GONE);
+        assert_eq!(
+            stopped().check(&ranges, NOW),
+            Err(Refusal::MissingChanges(vec![(
+                GONE,
+                OLD - secs(5000),
+                None
+            )]))
+        );
     }
 
     /// The ranges of another server can have any time.

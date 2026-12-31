@@ -322,6 +322,8 @@ pub struct QueryServerWriteTransaction<'a> {
     // Kubidm: this transaction replaces the content with that of another server.
     pub(crate) replication_refresh: bool,
     pub(crate) long_stop: &'a LongStopRecord,
+    // Kubidm: see `set_no_own_changes`.
+    pub(crate) no_own_changes: bool,
     // Kubidm: set while a domain level change runs on a running server.
     live_migration: LiveMigration,
     // Kubidm: while start up runs migrations that every replica runs on its own, the attributes
@@ -2569,6 +2571,7 @@ impl QueryServer {
             replication_supplier_known: None,
             replication_refresh: false,
             long_stop: &self.long_stop,
+            no_own_changes: false,
             live_migration: LiveMigration::No,
             upgrade_keeps: &[],
             migration_leaves: &[],
@@ -3782,6 +3785,8 @@ impl<'a> QueryServerWriteTransaction<'a> {
     pub fn commit(mut self) -> Result<(), OperationError> {
         self.reload()?;
         DynGroup::log_blocked(&mut self);
+        // Kubidm: after the last change, and before the transaction is taken apart.
+        let has_own_changes = self.has_own_changes();
 
         // Now destructure the transaction ready to reset it.
         let QueryServerWriteTransaction {
@@ -3807,6 +3812,7 @@ impl<'a> QueryServerWriteTransaction<'a> {
             replication_supplier_known: _,
             replication_refresh,
             long_stop,
+            no_own_changes: _,
             live_migration: _,
             upgrade_keeps: _,
             migration_leaves: _,
@@ -3863,6 +3869,9 @@ impl<'a> QueryServerWriteTransaction<'a> {
                         // Kubidm: this server is no longer outdated.
                         if replication_refresh {
                             long_stop.clear();
+                        } else if has_own_changes {
+                            // It can't be refreshed any more without losing something.
+                            long_stop.own_change();
                         }
                         // Kubidm: the changes happened, report them.
                         for event in audit_pending {

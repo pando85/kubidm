@@ -665,6 +665,8 @@ impl QueryServerWriteTransaction<'_> {
     ) -> Result<ConsumerState, OperationError> {
         // Kubidm: post commit reloads of replicated content are lenient.
         self.replication_apply = true;
+        // Kubidm: the supplier has these changes.
+        self.set_no_own_changes();
         match ctx {
             ReplIncrementalContext::DomainMismatch => {
                 error!("Unable to proceed with consumer incremental - the supplier has indicated that our domain_uuid's are not equivalent. This can occur when adding a new consumer to an existing topology.");
@@ -940,6 +942,7 @@ impl QueryServerWriteTransaction<'_> {
         // Kubidm: post commit reloads of replicated content are lenient.
         self.replication_apply = true;
         self.replication_refresh = true;
+        self.set_no_own_changes();
         match ctx {
             ReplRefreshContext::V1 {
                 domain_version,

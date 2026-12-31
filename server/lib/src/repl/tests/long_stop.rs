@@ -9,15 +9,18 @@ use super::trimmed_change_ids::{
     DELETED,
 };
 use super::{
-    assert_repl_entry_equal, repl_entry, repl_open_server, repl_server_uuid, repl_session_live,
-    repl_settle,
+    assert_repl_entry_equal, repl_entry, repl_modify, repl_open_server, repl_qs_write,
+    repl_server_uuid, repl_session_live, repl_settle,
 };
+use crate::idm::delayed::AuthSessionRecord;
 use crate::prelude::*;
 use crate::repl::long_stop::{LongStopRefresh, Refusal};
-use crate::repl::proto::{ReplCidRange, ReplRefreshContext};
+use crate::repl::proto::{ReplCidRange, ReplIncrementalContext, ReplRefreshContext};
+use crate::value::AuthType;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
+use time::OffsetDateTime;
 
 fn temp_dir() -> tempfile::TempDir {
     tempfile::tempdir().expect("Failed to create a temporary directory")
@@ -183,9 +186,6 @@ async fn test_repl_long_stop_repair_after_purge(a: &QueryServer, b: &QueryServer
     purge(c.qs, world.ct).await;
     assert_eq!(world.pull(a, c).await, Pull::Unwilling);
     assert_eq!(world.pull(b, c).await, Pull::Unwilling);
-    // This change is lost.
-    world.change_busy(c).await;
-
     let ct = world.advance(1);
     assert_eq!(
         repair(a.qs, c.qs, ct).await,
@@ -194,6 +194,233 @@ async fn test_repl_long_stop_repair_after_purge(a: &QueryServer, b: &QueryServer
         world.report()
     );
     assert_repaired(&mut world, a, b, c).await;
+    world.purge_at_end(&[a, b]).await;
+}
+
+/// C was changed after its start. A refresh would delete that, so only a person can start one. No
+/// supplier is good enough, and it doesn't matter how long ago the change was.
+#[qs_pair_test]
+async fn test_repl_long_stop_own_change(a: &QueryServer, b: &QueryServer) {
+    let dir = temp_dir();
+    let (a, b) = (node("A", a), node("B", b));
+    let (mut world, c) = c_was_off(a, b, dir.path(), false).await;
+    let c = node("C", &c);
+
+    world.change_busy(c).await;
+    for purged in [false, true] {
+        if purged {
+            purge(c.qs, world.ct).await;
+        }
+        for from in [a, b] {
+            let ct = world.advance(1);
+            assert_eq!(refused(from, c, ct).await, Refusal::OwnChanges);
+        }
+    }
+
+    let ct = world.advance(1);
+    refresh(a.qs, c.qs, ct).await.expect("Failed to refresh C");
+    assert_repaired(&mut world, a, b, c).await;
+    world.purge_at_end(&[a, b]).await;
+}
+
+/// The session of a login is a change too.
+#[qs_pair_test]
+async fn test_repl_long_stop_login(a: &QueryServer, b: &QueryServer) {
+    let dir = temp_dir();
+    let (a, b) = (node("A", a), node("B", b));
+    let (mut world, c) = c_was_off(a, b, dir.path(), false).await;
+
+    let ct = world.advance(1);
+    let origin = Url::parse("https://idm.example.com").expect("Failed to parse the origin");
+    let (idms, _delayed, _audit) = IdmServer::new(c.clone(), &origin, true, ct)
+        .await
+        .expect("Failed to start the IDM server");
+    let session_id = Uuid::new_v4();
+    let mut txn = idms.proxy_write(ct).await.unwrap();
+    txn.process_authsessionrecord(&AuthSessionRecord {
+        target_uuid: world.session.account,
+        session_id,
+        cred_id: world.session.cred_id,
+        label: "Auth Session".to_string(),
+        expiry: None,
+        issued_at: OffsetDateTime::UNIX_EPOCH + ct,
+        issued_by: IdentityId::User(world.session.account),
+        scope: SessionScope::ReadOnly,
+        type_: AuthType::Password,
+        ext_metadata: Default::default(),
+    })
+    .expect("Failed to store the session");
+    txn.commit().expect("Failed to commit");
+
+    let c = node("C", &c);
+    let ct = world.advance(1);
+    assert_eq!(refused(a, c, ct).await, Refusal::OwnChanges);
+    assert_eq!(
+        repl_session_live(c.qs, world.session.account, session_id).await,
+        Some(true)
+    );
+    world.purge_at_end(&[a, b]).await;
+}
+
+/// Nothing that C does by itself in the first minutes is a change that would be lost. It turns the
+/// recycle bin into tombstones, but the others know that these entries were deleted. A change that
+/// was not committed does not count either.
+#[qs_pair_test]
+async fn test_repl_long_stop_no_own_change(a: &QueryServer, b: &QueryServer) {
+    const IN_BIN: Uuid = uuid::uuid!("0d1f7f0e-52a5-4c0b-8a55-6f3a7a5c1b04");
+    let dir = temp_dir();
+    let c = repl_open_server(dir.path(), duration_from_epoch_now()).await;
+    let (a, b) = (node("A", a), node("B", b));
+    let mut world = World::new(&[a, b, node("C", &c)], &[b]).await;
+
+    let ct = world.advance(1);
+    repl_qs_write(&c, ct, |txn| {
+        txn.internal_create(vec![entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Group.to_value()),
+            (Attribute::Name, Value::new_iname("group_in_bin")),
+            (Attribute::Uuid, Value::Uuid(IN_BIN))
+        )])
+        .expect("Failed to create the group");
+    })
+    .await;
+    let ct = world.advance(1);
+    repl_qs_write(&c, ct, |txn| {
+        txn.internal_delete_uuid(IN_BIN).expect("Failed to delete");
+    })
+    .await;
+    repl_settle(&[a.qs, b.qs, &c], ct).await;
+    world.outage(&[a, b]).await;
+
+    let ct = world.advance(1);
+    let c = restart(c, dir.path(), ct).await;
+    let c = node("C", &c);
+    assert_eq!(entry_state(c.qs, IN_BIN).await, "recycled");
+    purge(c.qs, ct).await;
+    assert_eq!(entry_state(c.qs, IN_BIN).await, "tombstone");
+
+    {
+        let mut txn = c.qs.write(world.advance(1)).await.unwrap();
+        txn.internal_modify_uuid(
+            BUSY,
+            &ModifyList::new_purge_and_set(
+                Attribute::DisplayName,
+                Value::new_utf8s("not committed"),
+            ),
+        )
+        .expect("Failed to modify");
+        assert!(txn.has_own_changes());
+    }
+    repl_qs_write(c.qs, world.advance(1), |_| {}).await;
+
+    let ct = world.advance(1);
+    assert_eq!(
+        repair(a.qs, c.qs, ct).await,
+        LongStopRefresh::Applied,
+        "{}",
+        world.report()
+    );
+    assert_eq!(entry_state(c.qs, IN_BIN).await, "absent");
+    assert_repaired(&mut world, a, b, c).await;
+    world.purge_at_end(&[a, b]).await;
+}
+
+/// Which transactions have changes that would be lost.
+#[qs_test]
+async fn test_repl_long_stop_has_own_changes(server: &QueryServer) {
+    let ct = duration_from_epoch_now();
+    let change = |txn: &mut QueryServerWriteTransaction<'_>| {
+        txn.internal_modify_uuid(
+            UUID_IDM_ADMINS,
+            &ModifyList::new_purge_and_set(Attribute::Description, Value::new_utf8s("changed")),
+        )
+        .expect("Failed to modify");
+    };
+
+    let mut txn = server.write(ct).await.unwrap();
+    assert!(!txn.has_own_changes());
+    // This leaves a change id without an entry.
+    txn.purge_tombstones().expect("Failed to purge tombstones");
+    assert!(!txn.has_own_changes());
+    change(&mut txn);
+    assert!(txn.has_own_changes());
+    drop(txn);
+
+    // What a pull changes comes from the supplier.
+    let mut txn = server.write(ct).await.unwrap();
+    txn.consumer_apply_changes(ReplIncrementalContext::NoChangesAvailable)
+        .expect("Failed to apply");
+    change(&mut txn);
+    assert!(!txn.has_own_changes());
+}
+
+/// C and D started with a clock that was two hours ahead, and then it was corrected. That does not
+/// hide the change that C made before.
+#[qs_pair_test]
+async fn test_repl_long_stop_clock_corrected_after_start(a: &QueryServer, b: &QueryServer) {
+    let (dir_c, dir_d) = (temp_dir(), temp_dir());
+    let ct = duration_from_epoch_now();
+    let c = repl_open_server(dir_c.path(), ct).await;
+    let d = repl_open_server(dir_d.path(), ct).await;
+    let (a, b) = (node("A", a), node("B", b));
+    let mut world = World::new(&[a, b, node("C", &c), node("D", &d)], &[b]).await;
+    world.outage(&[a, b]).await;
+
+    let ahead = world.advance(1) + Duration::from_secs(2 * 3600);
+    let c = restart(c, dir_c.path(), ahead).await;
+    let d = restart(d, dir_d.path(), ahead).await;
+    let (c, d) = (node("C", &c), node("D", &d));
+    repl_modify(
+        c.qs,
+        ahead + Duration::from_secs(1),
+        BUSY,
+        vec![Modify::Present(
+            Attribute::Description,
+            Value::new_utf8s("changed with the wrong clock"),
+        )],
+    )
+    .await;
+
+    let ct = world.advance(1);
+    assert_eq!(refused(a, c, ct).await, Refusal::OwnChanges);
+    assert_eq!(
+        repair(a.qs, d.qs, ct).await,
+        LongStopRefresh::Applied,
+        "{}",
+        world.report()
+    );
+    assert_repaired(&mut world, a, b, d).await;
+    world.purge_at_end(&[a, b]).await;
+}
+
+/// Upstream servers and old release candidates forget the last change of a server when they trim
+/// it, so they don't send a range for C.
+#[qs_pair_test]
+async fn test_repl_long_stop_supplier_without_expired(a: &QueryServer, b: &QueryServer) {
+    let dir = temp_dir();
+    let (a, b) = (node("A", a), node("B", b));
+    let (mut world, c) = c_was_off(a, b, dir.path(), false).await;
+    let ct = world.advance(1);
+    let c_uuid = repl_server_uuid(&c, ct).await;
+    let before = content(&c, ct).await;
+
+    let mut changes =
+        a.qs.read()
+            .await
+            .unwrap()
+            .supplier_provide_refresh()
+            .expect("Failed to provide a refresh");
+    let ReplRefreshContext::V1 { ranges, .. } = &mut changes;
+    assert!(ranges.remove(&c_uuid).is_some());
+    let result = c
+        .write(ct)
+        .await
+        .unwrap()
+        .consumer_apply_refresh_after_long_stop(changes);
+    assert_eq!(result, Ok(LongStopRefresh::Refused));
+
+    assert!(content(&c, ct).await == before, "C was changed");
+    assert!(c.long_stop().is_some());
     world.purge_at_end(&[a, b]).await;
 }
 
@@ -441,13 +668,9 @@ async fn test_repl_long_stop_limit(_server: &QueryServer) {
         server = restart(server, dir.path(), ct).await;
         assert_eq!(server.long_stop().is_some(), is_long, "{stop:?}");
     }
-    let long_stop = {
-        ct += max_age * 2;
-        server = restart(server, dir.path(), ct).await;
-        server.long_stop().expect("a long stop")
-    };
-    let later = Duration::from_secs(90);
-    assert_eq!(long_stop.ran_for(ct + later), later);
+    ct += max_age * 2;
+    server = restart(server, dir.path(), ct).await;
+    assert!(server.long_stop().is_some());
 
     // The clock is behind the last commit.
     let server = restart(server, dir.path(), ct - max_age * 3).await;

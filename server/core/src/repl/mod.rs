@@ -9,9 +9,9 @@ use kubidmd_lib::maintenance::{
     maintenance_state, with_maintenance_write_bypass, MaintenanceState,
 };
 use kubidmd_lib::prelude::duration_from_epoch_now;
-use kubidmd_lib::prelude::IdmServer;
+use kubidmd_lib::prelude::{IdmServer, OperationError};
 use kubidmd_lib::repl::long_stop::LongStopRefresh;
-use kubidmd_lib::repl::proto::{ConsumerState, ReplIncrementalContext};
+use kubidmd_lib::repl::proto::{ConsumerState, ReplIncrementalContext, ReplRefreshContext};
 use kubidmd_lib::server::QueryServerTransactionPublic;
 use kubidmd_lib::status::{tracker_now, ReplicationStartup, ReplicationStateTracker};
 use rustls::{
@@ -548,16 +548,60 @@ async fn repl_run_consumer_refresh(
         // Kubidm: nothing was applied, so this must not make an empty node ready.
         Ok(None) => {
             tracker.notify_replication_refresh_abandoned();
-            // Kubidm: this server stays as it is, as if the supplier refused. It must not stay
-            // out of service because the supplier did not pass the check.
-            if repair.is_some_and(|repair| repair.said_no()) {
-                tracker.notify_replication_refused(peer_url, now_secs());
+            match repair.and_then(|repair| repair.last_result()) {
+                // Kubidm: this server stays as it is, as if the supplier refused. It must not
+                // stay out of service because the supplier did not pass the check.
+                Some(LongStopRefresh::Refused) => {
+                    tracker.notify_replication_refused(peer_url, now_secs());
+                }
+                Some(LongStopRefresh::NotNeeded) => {
+                    tracker.notify_replication_refresh_not_needed(peer_url);
+                }
+                Some(LongStopRefresh::Applied) | None => {}
             }
         }
         Err(_) => tracker.notify_replication_refresh_failed(now_secs()),
     }
 
     result
+}
+
+/// Apply a refresh and commit it. Kubidm: with `repair`, the supplier has to pass a check first, see
+/// `kubidmd_lib::repl::long_stop`. Returns false if it was not applied because of that.
+async fn apply_refresh(
+    idms: &IdmServer,
+    refresh: ReplRefreshContext,
+    repair: Option<&mut LongStopRepair>,
+) -> Result<bool, OperationError> {
+    let ct = duration_from_epoch_now();
+    let write_txn = if maintenance_state() == MaintenanceState::Recovering {
+        with_maintenance_write_bypass(idms.proxy_write(ct)).await
+    } else {
+        idms.proxy_write(ct).await
+    };
+
+    let result = write_txn.and_then(|mut write_txn| {
+        let result = if repair.is_some() {
+            write_txn
+                .qs_write
+                .consumer_apply_refresh_after_long_stop(refresh)?
+        } else {
+            write_txn.qs_write.consumer_apply_refresh(refresh)?;
+            LongStopRefresh::Applied
+        };
+        // Without a commit nothing is changed.
+        if result == LongStopRefresh::Applied {
+            write_txn.commit().inspect_err(|_| {
+                error!("The refresh could not be stored. The database was not changed, but this server can already have parts of the new content in memory. Restart it.");
+            })?;
+        }
+        Ok(result)
+    });
+
+    match repair {
+        Some(repair) => Ok(repair.is_applied(&result)),
+        None => result.map(|_| true),
+    }
 }
 
 async fn repl_run_consumer_refresh_inner(
@@ -639,40 +683,12 @@ async fn repl_run_consumer_refresh_inner(
     }
 
     // Now apply the refresh if possible
-    {
-        // Scope the transaction.
-        let ct = duration_from_epoch_now();
-        let write_txn = if maintenance_state() == MaintenanceState::Recovering {
-            with_maintenance_write_bypass(idms.proxy_write(ct)).await
-        } else {
-            idms.proxy_write(ct).await
-        };
-
-        let result = write_txn.and_then(|mut write_txn| {
-            // Kubidm: after a long stop the supplier has to pass a check. Without a commit
-            // nothing is changed.
-            let result = if repair.is_some() {
-                write_txn
-                    .qs_write
-                    .consumer_apply_refresh_after_long_stop(refresh)?
-            } else {
-                write_txn.qs_write.consumer_apply_refresh(refresh)?;
-                LongStopRefresh::Applied
-            };
-            if result == LongStopRefresh::Applied {
-                write_txn.commit()?;
-            }
-            Ok(result)
-        });
-        if let Some(repair) = repair {
-            if !repair.is_applied(&result) {
-                return Ok(None);
-            }
-        }
-        result.map_err(|err| {
-            error!(?err, "Consumer was not able to apply refresh.");
-            tracker.notify_replication_apply_failure(peer_url, now_secs());
-        })?;
+    let is_applied = apply_refresh(idms, refresh, repair).await.map_err(|err| {
+        error!(?err, "Consumer was not able to apply refresh.");
+        tracker.notify_replication_apply_failure(peer_url, now_secs());
+    })?;
+    if !is_applied {
+        return Ok(None);
     }
 
     // Now mark the refresh as complete AND indicate it to the channel.
@@ -764,7 +780,7 @@ async fn repl_run_consumer_inner(
     // Kubidm: set if this server was off for too long. This is read before the state that is sent
     // to the supplier: if a refresh from another supplier is applied in between, the check of
     // the refresh notices that.
-    let long_stop = idms.long_stop();
+    let was_off = idms.long_stop().is_some();
 
     // Perform incremental.
     let consumer_ruv_range = {
@@ -889,13 +905,16 @@ async fn repl_run_consumer_inner(
     // Kubidm: a server that was off for too long can repair itself. The answer of a supplier in
     // another domain is handled as usual.
     let step = if is_unwilling || is_refresh_required {
-        let ran_for = long_stop.map(|long_stop| long_stop.ran_for(duration_from_epoch_now()));
-        repair.next(automatic_refresh, is_refresh_required, ran_for, now_secs())
+        repair.next(
+            automatic_refresh,
+            is_refresh_required,
+            was_off,
+            Instant::now(),
+        )
     } else {
         RepairStep::AsUsual
     };
-    let is_repairing = matches!(step, RepairStep::Try | RepairStep::Wait);
-    tracker.notify_replication_repair(peer_url, is_repairing);
+    let is_repairing = step != RepairStep::AsUsual;
 
     match consumer_state {
         ConsumerState::Ok => {
@@ -1660,21 +1679,31 @@ async fn repl_acceptor(
 
 #[cfg(test)]
 mod tests {
+    use super::long_stop::LongStopRepair;
     use super::{
-        address_after_refresh, automatic_refresh_request, claim_refresh, peer_label,
+        address_after_refresh, apply_refresh, automatic_refresh_request, claim_refresh, peer_label,
         refresh_is_for_peer, refresh_source, startup_sync_state, supplier_peers, RefreshCoord,
         RefreshProgress, ReplConsumerCtrl,
     };
+    use crate::config::Configuration;
     use crate::repl::config::{RepNodeConfig, ReplicationConfiguration};
     use crypto_glue::{traits::DecodePem, x509::Certificate};
+    use kubidmd_lib::prelude::{
+        duration_from_epoch_now, IdmServer, IdmServerAudit, IdmServerDelayed, QueryServer,
+        QueryServerTransactionPublic, DOMAIN_TGT_LEVEL,
+    };
+    use kubidmd_lib::repl::long_stop::LongStopRefresh;
+    use kubidmd_lib::repl::proto::ReplRefreshContext;
     use kubidmd_lib::status::{ReplicationStartup, ReplicationState, ReplicationStateTracker};
     use std::net::SocketAddr;
+    use std::path::Path;
     use std::str::FromStr;
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::sync::{broadcast, mpsc, Mutex};
     use tokio::time::Instant;
     use url::Url;
+    use uuid::Uuid;
 
     // Test only certificate, a self-signed server cert. Only its presence matters here.
     const TEST_X509_CERT_DATA: &str = r#"-----BEGIN CERTIFICATE-----
@@ -1701,6 +1730,106 @@ ta41VMU3u9UQfHxF
 
     fn url(s: &str) -> Url {
         Url::from_str(s).expect("Invalid url")
+    }
+
+    /// A server with its database in a file, so that it can be stopped.
+    struct Server {
+        idms: IdmServer,
+        _delayed: IdmServerDelayed,
+        _audit: IdmServerAudit,
+    }
+
+    impl Server {
+        async fn start(dir: &Path, at: Duration) -> Self {
+            let mut config = Configuration::new_for_test();
+            config.db_path = Some(dir.join("kubidm.db"));
+            let (schema, be) = crate::open_schema_and_backend(&config).expect("database");
+            let qs = QueryServer::new(be, schema, config.domain.clone(), at).expect("query server");
+            qs.initialise_helper(at, DOMAIN_TGT_LEVEL)
+                .await
+                .expect("migrations");
+            let (idms, delayed, audit) = IdmServer::new(qs, &config.origin, true, at)
+                .await
+                .expect("idm server");
+            Server {
+                idms,
+                _delayed: delayed,
+                _audit: audit,
+            }
+        }
+
+        async fn domain(&self) -> Uuid {
+            let txn = self.idms.proxy_read().await.expect("read");
+            txn.qs_read.get_domain_uuid()
+        }
+
+        async fn refresh(&self) -> ReplRefreshContext {
+            let mut txn = self.idms.proxy_read().await.expect("read");
+            txn.qs_read.supplier_provide_refresh().expect("refresh")
+        }
+    }
+
+    /// Kubidm: the refresh of a server that was off for too long is only applied if the supplier
+    /// passes the check, and only a refresh by hand goes without. If an upstream sync drops the
+    /// check here, then each refusal is a server that is overwritten.
+    #[tokio::test]
+    async fn refresh_after_a_long_stop_is_checked() {
+        const DAY: u64 = 86400;
+        let (dir_a, dir_c, dir_new) = (
+            tempfile::tempdir().expect("tempdir"),
+            tempfile::tempdir().expect("tempdir"),
+            tempfile::tempdir().expect("tempdir"),
+        );
+        let now = duration_from_epoch_now();
+        let ago = |secs: u64| now - Duration::from_secs(secs);
+
+        // C was off since 30 days, and A was running.
+        let a = Server::start(dir_a.path(), ago(30 * DAY)).await;
+        let c = Server::start(dir_c.path(), ago(30 * DAY)).await;
+        let refresh = a.refresh().await;
+        let mut txn = c.idms.proxy_write(ago(30 * DAY - 60)).await.expect("write");
+        txn.qs_write
+            .consumer_apply_refresh(refresh)
+            .expect("refresh");
+        txn.commit().expect("commit");
+        drop(c);
+        for half_days in (0..=16).rev() {
+            let at = ago(half_days * DAY / 2);
+            let mut txn = a.idms.proxy_write(at).await.expect("write");
+            txn.qs_write.purge_tombstones().expect("purge");
+            txn.commit().expect("commit");
+        }
+        let c = Server::start(dir_c.path(), now).await;
+        assert!(c.idms.long_stop().is_some());
+        let domain = a.domain().await;
+        assert_eq!(c.domain().await, domain);
+
+        // A new server, that is still in its own domain.
+        let new = Server::start(dir_new.path(), now).await;
+        assert_ne!(new.domain().await, domain);
+
+        let mut repair = LongStopRepair::default();
+        let applied = apply_refresh(&c.idms, new.refresh().await, Some(&mut repair)).await;
+        assert_eq!(applied, Ok(false));
+        assert_eq!(repair.last_result(), Some(LongStopRefresh::Refused));
+        assert_eq!(c.domain().await, domain);
+        assert!(c.idms.long_stop().is_some());
+
+        let applied = apply_refresh(&c.idms, a.refresh().await, Some(&mut repair)).await;
+        assert_eq!(applied, Ok(true));
+        assert_eq!(c.domain().await, domain);
+        assert_eq!(c.idms.long_stop(), None);
+
+        // The repair is done, so nothing else is applied for it.
+        let applied = apply_refresh(&c.idms, new.refresh().await, Some(&mut repair)).await;
+        assert_eq!(applied, Ok(false));
+        assert_eq!(repair.last_result(), Some(LongStopRefresh::NotNeeded));
+        assert_eq!(c.domain().await, domain);
+
+        // By hand.
+        let applied = apply_refresh(&c.idms, new.refresh().await, None).await;
+        assert_eq!(applied, Ok(true));
+        assert_eq!(c.domain().await, new.domain().await);
     }
 
     #[test]
