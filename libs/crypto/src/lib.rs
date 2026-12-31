@@ -49,6 +49,8 @@ pub const PW_SFA_MIN_LENGTH_NIST: u32 = 15;
 // When used with MFA, the MIN length can be relaxed. Per NIST 8 is acceptable, but we
 // have used 10 for this value.
 pub const PW_MFA_MIN_LENGTH: u32 = 10;
+// Kubidm: the smallest minimum length that an account policy can set, the 8 of NIST above.
+pub const PW_MIN_LENGTH_FLOOR: u32 = 8;
 
 // Since we added a max length constraint later, we should continue to allow long
 // passwords to be validated. NOTE this is BYTES not GRAPHEMES.

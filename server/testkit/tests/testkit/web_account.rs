@@ -1,8 +1,8 @@
 //! Kubidm: the pages of "My account" and the reset link, driven like a browser with htmx: every
 //! request posts what the forms of the page post.
 
-use kubidm_client::{KubidmClient, StatusCode};
-use kubidm_proto::internal::{CredentialDetailType, COOKIE_CU_SESSION_TOKEN};
+use kubidm_client::{ClientError, KubidmClient, StatusCode};
+use kubidm_proto::internal::{CredentialDetailType, OperationError, COOKIE_CU_SESSION_TOKEN};
 use kubidmd_core::config::ServerRole;
 use kubidmd_lib::credential::totp::{Totp, TotpAlgo, TotpDigits};
 use kubidmd_testkit::{
@@ -451,6 +451,41 @@ async fn test_web_account_policy_and_locked_sessions(rsclient: &KubidmClient) {
     page.assert_has("Add an <b>authenticator app</b> before you save");
     page.assert_has("Your organisation does not allow a password alone.");
     page.assert_has("Add an authenticator app, or delete the password and add a passkey.");
+
+    // The page says the length that counts.
+    let nine = &[("new_password", "vq7Rk-2mX"), ("new_password_check", "")];
+    let check = browser.post("/ui/api/check_password_strength", nine);
+    let short = check.await;
+    assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
+    short.assert_has("needs to be at least 10 characters long");
+    // A length that can't be used is refused where it is set.
+    let refused = rsclient
+        .group_account_policy_password_minimum_length_set("idm_all_persons", 7)
+        .await;
+    assert!(
+        matches!(
+            &refused,
+            Err(ClientError::Http(StatusCode::BAD_REQUEST, Some(OperationError::InvalidAttribute(why)), _))
+                if why.contains("between 8 and 128")
+        ),
+        "{refused:?}"
+    );
+    rsclient
+        .group_account_policy_password_minimum_length_set("idm_all_persons", 12)
+        .await
+        .expect("Failed to set the policy");
+    browser.get("/ui/update_credentials").await;
+    let check = browser.post("/ui/api/check_password_strength", nine);
+    let short = check.await;
+    short.assert_has("needs to be at least 12 characters long");
+    let nine = &[
+        ("new_password", "vq7Rk-2mX"),
+        ("new_password_check", "vq7Rk-2mX"),
+    ];
+    let set = browser.post("/ui/reset/set_unixcred", nine);
+    let short = set.await;
+    assert_eq!(short.status, StatusCode::UNPROCESSABLE_ENTITY);
+    short.assert_has("needs to be at least 12 characters long");
 
     // Only passkeys: a password can't be set, on the page or past it.
     rsclient

@@ -33,7 +33,9 @@ The minimum security strength of credentials that may be assigned to this accoun
 
 ### Password Minimum Length
 
-The minimum length for passwords (if they are allowed).
+The minimum length for new passwords (if they are allowed), from 8 to 128 characters. It counts for the password of the
+account and for the [UNIX password](posix_accounts_and_groups.md#setting-a-unix-password). See
+[Setting Minimum Password Length](#setting-minimum-password-length) for the defaults.
 
 ### Privilege Expiry
 
@@ -49,13 +51,14 @@ To generate this list you should [use `fido-mds-tool`](#setting-webauthn-attesta
 ## Policy Resolution
 
 When an account is affected by multiple policies, the strictest component from each policy is applied. This can mean
-that two policies interact and make their combination stricter than their parts.
+that two policies interact and make their combination stricter than their parts. A policy that doesn't set a value
+doesn't take part in it.
 
 | value                        | ordering                     |
 | ---------------------------- | ---------------------------- |
 | auth-expiry                  | smallest value               |
 | credential-type-minimum      | largest value                |
-| password-minimum-length      | largest value                |
+| password-minimum-length      | largest value that is set    |
 | privilege-expiry             | smallest value               |
 | webauthn-attestation-ca-list | intersection of equal values |
 
@@ -123,11 +126,75 @@ The password-minimum-length value defines the character length of passwords that
 tunables for passwords in account policy. Other settings such as complexity, symbols, numbers and so on, have been
 proven to not matter in any real world attacks.
 
-To set this value:
+If no group of the account sets a value, the minimum depends on `credential-type-minimum`. It is the same for the
+password of the account and for its UNIX password:
+
+| `credential-type-minimum`                    | default minimum |
+| -------------------------------------------- | --------------- |
+| `any`: a password alone is enough to sign in | 15              |
+| `mfa` or stronger                            | 10              |
+
+[NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html) asks for 15 characters if a password alone is enough,
+and for at least 8 with a second factor.
+
+To set another value for all people, or for the members of a group:
 
 ```shell
 kubidm group account-policy password-minimum-length <group name> <length>
-kubidm group account-policy password-minimum-length my_admin_group 12
+kubidm group account-policy password-minimum-length idm_all_persons 12
+```
+
+- The value replaces both defaults, also if it is lower. To go back to them, use
+  `kubidm group account-policy reset-password-minimum-length <group name>`.
+- If several groups of an account set a value, the largest one counts. A group that sets none doesn't take part, so to
+  lower the minimum for some people, no other group of theirs may set a higher one.
+- Whoever may add members to a group with a value can change the minimum of any person, administrators included. These
+  are the members of `idm_group_admins` and the entry manager of the group. A low value goes below the default if no
+  other group of the person sets a higher one. A [lower limit for all people](#set-a-lower-limit-for-all-people)
+  prevents that.
+- The value can be from 8 to 128. Others are refused. If one is already stored, by an older version or a migration file,
+  8 counts for a lower value, and 128 for a higher one.
+- Only new passwords are checked. Existing ones stay valid.
+- A character is what you see as one, also if it takes several bytes, such as `ñ`.
+- The [quality check](#password-quality) always applies too, and it refuses practically every password with fewer than
+  11 characters. So a value below 11, and the default of 10, are 11 in practice.
+
+We recommend to require a second factor or passkeys (`credential-type-minimum`), and to keep the defaults. **Set 15
+where a password alone lets somebody in, although the default is 10:**
+
+- for people who use a UNIX password on machines that can be reached from the internet, because it has no second factor,
+- where the [primary credential fallback](#setting-primary-credential-fallback) is enabled, because the password of the
+  account is then enough to log in to LDAP and to servers.
+
+If 15 is too much, 12 is a compromise. We advise against less, because the password is then all that an attacker has to
+guess.
+
+#### Set a Lower Limit for All People
+
+A value on `idm_all_persons` is a lower limit for all people, administrators included. Nobody can be taken out of this
+group, and the largest value counts, so any other group can then only raise the minimum. By default, only members of
+`idm_account_policy_admins` can change the value.
+
+The value replaces both defaults, so set the one that is in force now. That is 10 if `idm_all_persons` asks for `mfa` or
+stronger, as it does by default, and 15 if you changed that to `any`:
+
+```shell
+kubidm group account-policy password-minimum-length idm_all_persons 10
+```
+
+- To ask more of some people, set a higher value on a group of theirs. This is not a lower limit: whoever may change the
+  members of that group can take them out again.
+- `idm_high_privilege` can't have an account policy.
+- Service accounts are not in `idm_all_persons`, so this doesn't cover their UNIX passwords.
+
+#### List the Groups That Set a Value
+
+To see which groups set a value (this needs [jq](https://jqlang.org/)):
+
+```bash
+kubidm group list -D idm_admin -o json | jq -r '
+    .[] | select(.auth_password_minimum_length)
+    | "\(.spn[0]): \(.auth_password_minimum_length[0])"'
 ```
 
 ### Setting Maximum Privilege Time
@@ -236,6 +303,18 @@ Some things that zxcvbn looks for is use of the account name or email in the pas
 passwords, dates, reverse words and more.
 
 This library can not be disabled - all passwords in Kubidm must pass this check.
+
+zxcvbn estimates how many guesses a password takes, and gives it a score from 0 to 4. Kubidm asks for a score of 4. For
+a random password it counts a factor of ten per character, which is on the low side. So the length decides which score a
+password can reach at best:
+
+| score         | guesses         | shortest random password |
+| ------------- | --------------- | ------------------------ |
+| 4 (asked for) | more than 10^10 | 11 characters            |
+| 3             | more than 10^8  | 9 characters             |
+| 2             | more than 10^6  | 7 characters             |
+
+A password with words, names, dates or patterns needs to be longer for the same score.
 
 ### Password Badlisting
 
