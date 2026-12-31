@@ -61,7 +61,7 @@ impl Row {
             name: target.name.clone(),
             needs_a_look: line.todo.is_some(),
             label: line.label,
-            last_run: target.last_success.map(|time| ago(time, now)),
+            last_run: target.last_success.map(|time| capitalized(&ago(time, now))),
         }
     }
 }

@@ -22,7 +22,7 @@
 				<tr>
 					<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/app.html" %)</span><div class="k-min0"><a class="k-cover" href="(( row.path ))">(( row.name ))</a></div></div></td>
 					<td>(% include "kit/state.html" %)</td>
-					<td>(% if let Some(last_run) = &row.last_run %)<span class="k-only-stacked">Last good run </span>(( last_run ))(% else %)<span class="k-muted">No good run is known</span>(% endif %)</td>
+					<td>(% if let Some(last_run) = &row.last_run %)<span class="k-only-stacked">Last good run: </span>(( last_run ))(% else %)<span class="k-muted">No good run is known</span>(% endif %)</td>
 				</tr>
 				(% endfor %)
 			</tbody>
@@ -32,9 +32,7 @@
 	(% if may_create %)
 	<div class="k-note">
 		(% include "kit/icons/terminal.html" %)
-		<div class="k-min0"><p>Add a target with the command line tool. A new one is switched off.</p>
-			<pre class="k-command" tabindex="0"><code>kubidm system scim-target create &lt;name&gt; &lt;address&gt;</code></pre>
-		</div>
+		<div class="k-min0"><p>A new target is switched off. Add one with the command line tool: <span class="k-mono">kubidm system scim-target create &lt;name&gt; &lt;address&gt;</span></p></div>
 	</div>
 	(% endif %)
 </main>

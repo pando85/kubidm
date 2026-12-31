@@ -227,7 +227,10 @@ fn what_was_asked_for_shows_while_it_is_so() {
 #[test]
 fn switching_on_says_who_is_sent() {
     let page = html(managed(is_trial()));
-    assert!(page.contains("The trial found 3 changes.") && page.contains("<li>wiki_accounts</li>"));
+    assert!(
+        page.contains("The trial found 3 changes to send.")
+            && page.contains("<li>wiki_accounts</li>")
+    );
     let page = html(managed(is_off()));
     assert!(page.contains("start a trial instead") && !page.contains("The trial found"));
 
@@ -380,6 +383,7 @@ fn the_list_has_the_states() {
         "Switched off",
         "Trial, sends nothing",
         "The last run failed",
+        "</span>1 minute ago",
         "href=\"/ui/admin/scim_target/00000000-0000-0000-0000-000000002f33/view\"",
         "scim-target create",
     ] {
