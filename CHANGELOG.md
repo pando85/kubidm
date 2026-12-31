@@ -20,17 +20,22 @@ Target: Kubidm 1.13.0.
     can still open the database
   - From now on, each start resets what this rule grants. If somebody removed rights from it, which old versions
     allowed, they are back. Its conditions stay, and can narrow it instead
-  - **Upgrade every server.** An older release candidate also uses the changed rule once it has replicated, but there
-    nobody has to confirm that it is them before they end a session of somebody else. If it starts again, nobody can end
-    the sessions of others on any server, until it is upgraded. If you remove it instead, restart one of the upgraded
-    servers
+  - **Upgrade every server.** Stable 1.13.0 and a release candidate refuse each other's changes, so the rule does not
+    reach the other one, and neither does a session that was ended
+  - Next to a later release candidate, 1.13.0-rc.6 and older also use the changed rule once it has replicated, but there
+    nobody has to confirm that it is them before they end a session of somebody else. If the older one starts again,
+    nobody can end the sessions of others on any server, until it is upgraded. If you remove it instead, restart one of
+    the upgraded servers
 - Ending the session of another account, also of a service account, now needs a privileged session: a person has to
   re-authenticate first, and a read-only API token is refused. Until now a read-only session was enough for those who
   had the right. Ending your own session still needs nothing
-- `/v1/account/{id}/_user_auth_token` answers 403 (`accessdenied`) if you may not see the sessions of the account. It
-  used to answer with an empty list, as if there were none, and `kubidm person session status` said "No sessions exist"
-- `GET /v1/person/{id}` and `/scim/v1/Person/{id}` now also return the sessions of the person to these three groups:
-  when each was issued and expires, who issued it and the ID of the credential. They hold no secret
+- `/v1/account/{id}/_user_auth_token` answers 403 (`accessdenied`) if you may not see the sessions of the account, or if
+  no account has this UUID. It used to answer with an empty list, as if there were none, and
+  `kubidm person session status` said "No sessions exist"
+- These three groups now also get the sessions of a person wherever they read all attributes of one: `/v1/person` and
+  `/scim/v1/Person`, for one person and in lists, the raw search, and LDAP searches for all attributes. For each session
+  this is when it was issued and expires or that it was ended, who issued it, the ID of the credential, its scope, and
+  over SCIM also the authentication type. They hold no secret
 
 ### Added
 

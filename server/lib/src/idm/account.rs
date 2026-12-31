@@ -1136,8 +1136,18 @@ impl IdmServerProxyReadTransaction<'_> {
         lte: &ListUserAuthTokenEvent,
     ) -> Result<Vec<UatStatus>, OperationError> {
         // Kubidm: the search below leaves out what may not be read, which would look as if the
-        // account had no sessions. Say so instead.
-        let entry = self.qs_read.internal_search_uuid(lte.target)?;
+        // account had no sessions. Say so instead. The answer is the same if there is no such
+        // account, to not tell which UUIDs exist.
+        let entry = self
+            .qs_read
+            .internal_search_uuid(lte.target)
+            .map_err(|err| match err {
+                OperationError::NoMatchingEntries => {
+                    security_access!("denied ❌ - there is no such account");
+                    OperationError::AccessDenied
+                }
+                err => err,
+            })?;
         let sessions_readable = self
             .qs_read
             .get_accesscontrols()

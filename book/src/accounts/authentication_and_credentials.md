@@ -188,7 +188,8 @@ kubidm person session destroy demo_user <session-id> --name idm_admin
 - The first command lists the ID of each session, when it was issued and until when it is valid. It does not say which
   device it belongs to. A session that was ended stays on the list as `revoked` for some time.
 - These administrators also see the sessions when they read the person, for example with `kubidm person get`: when each
-  was issued and expires, who issued it and the ID of the credential.
+  was issued and expires, who issued it, the ID of the credential and the scope of the session. SCIM also returns the
+  authentication type. None of it is a secret.
 - To end a session of somebody else, you confirm that it is you first, as for other administrative changes. To end your
   own, you don't.
 - The OAuth2 sessions that were started from it end too: their tokens are no longer valid and can't be renewed. An
@@ -198,13 +199,18 @@ kubidm person session destroy demo_user <session-id> --name idm_admin
 - With replicas, the others learn about it with the next replication.
 - The [audit event](../audit_events.md) `session.revoked` says who ended which session of whom.
 
-To end all sessions of a person at once, for example if the account was stolen, use the API with the token of a
-privileged session. The same groups may do it:
+To end all sessions of a person at once, use the API with the token of a privileged session. The same groups may do it.
+If the account was stolen, [reset the credentials](#resetting-person-account-credentials) first, so that nobody can sign
+in with the old ones in between:
 
 ```bash
 curl -X DELETE https://idm.example.com/v1/person/demo_user/_attr/user_auth_token_session \
   -H "Authorization: Bearer $TOKEN"
 ```
+
+This ends the sessions that this server knows at that moment. One that was just started, or that was started on another
+server and has not replicated yet, goes on. List the sessions again after the next replication, and end those that are
+left.
 
 > [!NOTE]
 >
@@ -214,9 +220,11 @@ curl -X DELETE https://idm.example.com/v1/person/demo_user/_attr/user_auth_token
 > sessions made with the old ones, or [expire the account](people_accounts.md#account-validity).
 
 The built-in rule `idm_acp_people_credential_reset` grants this, together with the credential reset. A
-[condition](../access_control/intro.md#step-up-and-time-restrictions-on-access-control-profiles) on it narrows both. For
-service accounts, `kubidm service-account session` has the same commands, for members of `idm_service_account_admins`
-and those who manage the account.
+[condition](../access_control/intro.md#step-up-and-time-restrictions-on-access-control-profiles) on it narrows both. If
+the condition asks for a re-authentication, `kubidm person session status` answers `403 Forbidden` without one.
+
+For service accounts, `kubidm service-account session` has the same commands, for members of
+`idm_service_account_admins` and those who manage the account.
 
 ## Reauthentication / Privilege Access Mode
 
