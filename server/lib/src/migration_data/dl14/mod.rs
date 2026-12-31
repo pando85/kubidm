@@ -485,6 +485,10 @@ pub(crate) fn kubidm_extension_level_7_access_control_profiles() -> Vec<EntryIni
 ///   `access_control_target_delegated_scope` class): they are only granted and revoked
 ///   through `server::delegation`, which builds them from a template. Editing one through
 ///   the generic operations would change what it grants behind the template's back.
+/// - `idm_acp_people_credential_reset` also grants search and removal of the sessions of a
+///   person, so that whoever may reset the credentials of a person can also end their sessions.
+///   They have to be readable, as one is ended by its id. Nobody may add or change one: the
+///   server only ever marks a removed session as revoked.
 pub(crate) fn kubidm_patch_builtin_acp(entry: &mut EntryInitNew) {
     if entry.get_uuid() == Some(UUID_IDM_ACP_ACP_MANAGE_V1) {
         for attr in KUBIDM_ACP_MANAGE_EXTRA_ATTRS {
@@ -511,6 +515,15 @@ pub(crate) fn kubidm_patch_builtin_acp(entry: &mut EntryInitNew) {
             // set_ava merges into an existing value set of an init entry.
             entry.remove_ava(&Attribute::AcpTargetScope);
             entry.add_ava(Attribute::AcpTargetScope, Value::JsonFilt(target));
+        }
+    }
+
+    if entry.get_uuid() == Some(UUID_IDM_ACP_PEOPLE_CREDENTIAL_RESET_V1) {
+        for grant in [Attribute::AcpSearchAttr, Attribute::AcpModifyRemovedAttr] {
+            entry.add_ava(
+                grant,
+                Value::new_iutf8n(Attribute::UserAuthTokenSession.as_str()),
+            );
         }
     }
 }

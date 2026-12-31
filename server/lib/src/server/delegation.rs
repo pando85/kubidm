@@ -124,7 +124,8 @@ use std::sync::Arc;
 pub enum DelegationTemplate {
     /// Help desk: find the persons in scope and reset their credentials. The same rights
     /// as upstream's `idm_service_desk` over persons (`idm_acp_people_read` and
-    /// `idm_acp_people_credential_reset`).
+    /// `idm_acp_people_credential_reset`), so without the right to end sessions that
+    /// `migration_data::dl14::kubidm_patch_builtin_acp` adds to the latter.
     Helpdesk,
     /// User administration: read the profile of the persons in scope, modify their display
     /// and legal name and account validity, and delete them. A subset of upstream's
