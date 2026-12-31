@@ -49,10 +49,8 @@ The lists can go on at the same time. Within a list, the order counts.
   [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2 client
   credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter.
 - **Packages and release**
-  1. A CI job for Kanidm's Debian and Ubuntu packages against our server, then our own packages, see
-     [Debian and Ubuntu packages](#debian-and-ubuntu-packages).
-  2. A "stable" version of the book.
-  3. The login storm test on a quiet machine.
+  1. A "stable" version of the book.
+  2. The login storm test on a quiet machine.
 
 ### Blocked by upstream releases
 
@@ -444,11 +442,12 @@ tool work on Debian 12 and 13 and on Ubuntu 24.04, 26.04 and 26.10. arm64 and ho
 | Item                                                                                                                     | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
 | The book points to Kanidm's packages, and no longer to package addresses that do not exist                               | ✅     | [#787](https://github.com/pando85/kubidm/pull/787) |
-| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ⏳     |                                                    |
+| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ✅     |                                                    |
 
-The job starts a container with systemd and sshd for each version, and checks sign-in, groups, SSH keys, sudo, offline
-use and the command line tool. It is not required, because Kanidm's repository keeps only its newest packages, so a new
-Kanidm release can break it without a change of ours.
+The job starts a container with systemd and sshd for each version, on amd64 and arm64, and checks sign-in, groups, SSH
+keys, sudo, offline use and the command line tool. It then moves the host to our packages and back. It is not required,
+because Kanidm's repository keeps only its newest packages, so a new Kanidm release can break it without a change of
+ours.
 
 Two limits stay in this stage. Kanidm's command line tool has no commands for what only Kubidm has, and warns about the
 server version. Upstream also supports its Unix clients only up to one minor release behind the server.
@@ -475,7 +474,7 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 | The packages name the project owner as their maintainer, no longer an upstream developer                             | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
-| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |                                                    |
+| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ✅     |                                                    |
 | Package page of the book: how to add the repository, how to check the key, and how to move over                      | ✅     | [#801](https://github.com/pando85/kubidm/pull/801) |
 
 ## Won't do ❌
