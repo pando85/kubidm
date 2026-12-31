@@ -8,6 +8,8 @@ A replica stopped receiving changes, or a supplier told it that it must be refre
 - `/readyz` answers 200 but `replication_state` stays `degraded`, or `peers.foreign` is not 0 and `message` says
   `Degraded: N peer(s) in another domain; operator action required` or
   `Degraded: N peer(s) refuse to send their changes; operator action required`.
+- `/readyz` answers 200, and `message` says `Degraded: all N peers refuse to send their changes; ...` or
+  `Degraded: the only peer refuses to send its changes; ...`. See [Every supplier refuses](#every-supplier-refuses).
 - Changes made on one node do not show up on another.
 
 ## Check
@@ -20,6 +22,7 @@ curl -sk https://idm1.example.com:8443/readyz
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `degraded`, `foreign` = 0                                          | A supplier had no successful sync for 4 × `task_poll_interval` (1 minute)          | Fix, step 1                                                        |
 | `degraded`, `message` says that peers refuse to send their changes | This node or the supplier was away for more than 7 days; never recovers on its own | [Away for more than 7 days](#a-node-was-away-for-more-than-7-days) |
+| `degraded`, `peers.refusing` = `peers.total`                       | Every supplier refuses; the node goes on signing people in with old data           | [Every supplier refuses](#every-supplier-refuses)                  |
 | `degraded`, `foreign` > 0                                          | A supplier answered from another domain; never recovers on its own                 | Fix, steps 2-4                                                     |
 | `refresh_required`                                                 | Behind the supplier's changelog (offline > 7 days), or a domain mismatch           | Fix, steps 2-4                                                     |
 | `catching_up`                                                      | Fresh replica waiting for its first refresh from its `automatic_refresh` supplier  | Fix, step 1                                                        |
@@ -152,10 +155,11 @@ brings deleted accounts back.
 - Upgraded nodes stop replicating with it. If it gets `refresh_required`, `automatic_refresh` repairs it.
 - If the log of a node says `the supplier has indicated that our RUV is ahead`, or the log of its supplier says
   `Consumers RUV has desynchronised and diverged`, nothing repairs it by itself, also with `automatic_refresh`. Then
-  `/readyz` shows `degraded` after 1 minute, with `N peer(s) refuse to send their changes` in `message`, and stays 200:
-  the node can't tell which of the two was away. Up to 1.13.0-rc.4 it showed `healthy`. Refresh the node that was away
-  by hand, with steps 2 and 3 of [Fix](#fix). Both nodes can have these lines, so
-  [find out which one is outdated](#which-node-is-outdated) first.
+  `/readyz` shows `degraded` after 1 minute, `message` says that the peer refuses (or peers refuse) to send their
+  changes, and it stays 200: the node can't tell which of the two was away. See
+  [Every supplier refuses](#every-supplier-refuses) if no supplier is left that sends them. Up to 1.13.0-rc.4 it showed
+  `healthy`. Refresh the node that was away by hand, with steps 2 and 3 of [Fix](#fix). Both nodes can have these lines,
+  so [find out which one is outdated](#which-node-is-outdated) first.
 - If the log of a node says `this server has missed changes of another server for too long`, the node refuses to pull
   from that supplier, and nothing repairs it by itself. Alert on this text. `/readyz` shows `degraded` if the node still
   gets changes from another supplier. If this is its only supplier, it shows `failed` after 5 minutes and the node is
@@ -188,6 +192,37 @@ Upgrade a node before you refresh it. An older node that was just refreshed can 
 
 A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
 first. Otherwise repeat the changes afterwards.
+
+### Every supplier refuses
+
+If all of the replication suppliers of a node refuse to send it their changes, the node stays ready: `/readyz`
+answers 200. **It goes on signing people in with its old data, also people who were deleted on the other servers
+since.** Nothing repairs this by itself. This is on purpose, and there is no setting for 503: a node can't know alone
+whether it is the outdated one. If all servers were off for more than 7 days, each refuses the others, and with 503
+nobody could sign in.
+
+So you must be told by monitoring. After 1 minute:
+
+- `kubidm_replication_peers_refusing` on `/metrics` equals `kubidm_replication_peers`. Alert on it, see
+  [the alert rules](health_and_metrics.md#fix) (`KubidmAllSuppliersRefuse`).
+- The log has an error, at once and then every 10 minutes, that starts with
+  `All N replication suppliers of this server refuse to send their changes` or
+  `The only replication supplier of this server refuses to send its changes`.
+- `peers.refusing` in `/readyz` equals `peers.total`, and `message` says so.
+
+What to do:
+
+1. With two or more suppliers, this node is probably the outdated one. With one supplier, it can be either of the two:
+   both get the same refusal and both can raise the alert.
+2. [Find out which node is outdated](#which-node-is-outdated). Take the outdated node out of the load balancer or DNS,
+   so that nobody signs in there. Never take out every node: if all of them refuse each other, keep the one with the
+   newest content in service.
+3. Refresh the outdated node from the good one, with steps 2 and 3 of [Fix](#fix).
+
+The state ends by itself with the first pull or refresh that works, and the log then says that a supplier sends its
+changes again. A supplier that only can't be reached does not count as refusing: it is in `peers.stale`, not in
+`peers.refusing`. So the alert above also ends if one of several refusing suppliers can't be reached for a minute,
+although nothing was repaired. Keep the alert on `degraded` too.
 
 ### Which node is outdated
 

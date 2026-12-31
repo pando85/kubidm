@@ -210,7 +210,10 @@ run of failures ends when no new failure happens for the stale window, and a lat
 - **Supplier refuses to send its changes**, because this node or the supplier missed changes for too long: this is not a
   successful sync, so the supplier goes stale and the node `degraded`, but it is ready, also if it was `catching_up`. It
   can't tell which of the two is out of date, and it is never refreshed automatically because of this. See
-  [A node was away for more than 7 days](../runbooks/replication.md#a-node-was-away-for-more-than-7-days).
+  [A node was away for more than 7 days](../runbooks/replication.md#a-node-was-away-for-more-than-7-days). If **every**
+  supplier refuses, the node also stays ready, although it may sign people in who were deleted elsewhere. There is no
+  setting for 503, so the probe never takes it out: alert on it, see
+  [Every supplier refuses](../runbooks/replication.md#every-supplier-refuses).
 - **Local apply failure** (this node could not read its replication state, or could not apply or commit what the
   supplier sent): the node becomes `failed` if such failures of one supplier keep happening for the failed window. A
   successful sync with any supplier, or the stale window passing without a new failure, ends the run.
@@ -554,10 +557,13 @@ The `/readyz` endpoint exposes state that can be monitored by polling the endpoi
    any supplier.
 3. **Peer in Another Domain:** Alert when `peers.foreign` is greater than `0`. Unlike an unreachable peer it never
    recovers on its own: an operator must decide which domain is the right one.
-4. **Refresh Required:** Alert when `replication_state` is `refresh_required` for more than 10 minutes
-5. **Fresh Replica Not Synced:** Alert when `replication_state` is `catching_up` for more than 15 minutes
-6. **Database Unhealthy:** Alert immediately when `database_health` is `unhealthy`
-7. **Not Ready:** Alert when a replica has been `not_ready` for more than 15 minutes (excluding initialization)
+4. **Every Supplier Refuses:** Alert immediately when `peers.refusing` is greater than `0` and equals `peers.total`: the
+   node is ready but probably out of date. See
+   [Every supplier refuses](../runbooks/replication.md#every-supplier-refuses).
+5. **Refresh Required:** Alert when `replication_state` is `refresh_required` for more than 10 minutes
+6. **Fresh Replica Not Synced:** Alert when `replication_state` is `catching_up` for more than 15 minutes
+7. **Database Unhealthy:** Alert immediately when `database_health` is `unhealthy`
+8. **Not Ready:** Alert when a replica has been `not_ready` for more than 15 minutes (excluding initialization)
 
 ### Example Blackbox Exporter Configuration
 
