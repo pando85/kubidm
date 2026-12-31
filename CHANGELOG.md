@@ -65,8 +65,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
     before the start. Then refresh it by hand
   - It asks each supplier 4 times at most. A supplier that runs Kanidm, or a release candidate before 1.13.0-rc.4, is
     always refused, as it doesn't send all that the check needs
-  - A copy of the data volume that is more than 7 days old looks like a server that was off. To keep its content, use
-    [`allow-pull`](https://pando85.github.io/kubidm/master/backup_and_restore.html#snapshots-of-the-data-volume)
+  - A server that is started on a backup or a copy of the data volume of more than 7 days ago can refresh itself too, as
+    before. To keep the restored content, use
+    [`allow-pull`](https://pando85.github.io/kubidm/master/backup_and_restore.html#restoring-old-content-in-a-replicated-deployment)
   - A server without `automatic_refresh`, or one that was running but cut off, works as before
 
 ### Fixed

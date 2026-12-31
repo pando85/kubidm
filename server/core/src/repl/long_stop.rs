@@ -13,8 +13,8 @@ use tokio::time::Instant;
 /// this server reports not ready while it runs.
 const REPAIR_SPACING: Duration = Duration::from_secs(5 * 60);
 
-/// After this many refreshes from the same supplier that were not applied, it is not asked again
-/// until the next start.
+/// After this many refreshes from the same supplier that did not pass the check, it is not asked
+/// again until the next start.
 const MAX_TRIES: u8 = 4;
 
 /// What a supplier task does when its supplier says that this server needs a refresh, or refuses.
@@ -34,7 +34,7 @@ pub(super) struct LongStopRepair {
     last_try: Option<Instant>,
     /// What became of the last try, if the supplier sent a refresh.
     last_result: Option<LongStopRefresh>,
-    /// How many refreshes were not applied.
+    /// How many refreshes did not pass the check.
     refused: u8,
 }
 
@@ -85,7 +85,10 @@ impl LongStopRepair {
                     ?err,
                     "This server could not apply the refresh after its long stop. The database was not changed."
                 );
-                LongStopRefresh::Refused
+                // This can be temporary, so it is not one of the tries. The next one waits as after
+                // a refusal.
+                self.last_result = Some(LongStopRefresh::Refused);
+                return false;
             }
         };
         self.last_result = Some(result);
@@ -225,6 +228,34 @@ mod tests {
         assert_eq!(repair.refused, 0);
     }
 
+    /// An error, such as a timeout, can be temporary. It does not use up a try, but the supplier is
+    /// not asked again at once.
+    #[test]
+    fn long_stop_repair_after_an_error() {
+        let start = Instant::now();
+        for refresh_required in [true, false] {
+            let mut repair = LongStopRepair::default();
+            for minutes in (0..=60).step_by(5) {
+                let now = start + Duration::from_secs(minutes * 60);
+                assert_eq!(
+                    repair.next(true, refresh_required, true, now),
+                    RepairStep::Try
+                );
+                assert!(!repair.is_applied(&Err(OperationError::InvalidState)));
+                assert_eq!(repair.refused, 0);
+                assert_eq!(
+                    repair.next(
+                        true,
+                        refresh_required,
+                        true,
+                        now + REPAIR_SPACING - Duration::from_secs(1)
+                    ),
+                    RepairStep::Wait
+                );
+            }
+        }
+    }
+
     #[test]
     fn long_stop_repair_result() {
         let mut repair = LongStopRepair::default();
@@ -239,7 +270,7 @@ mod tests {
             (
                 Err(OperationError::InvalidState),
                 LongStopRefresh::Refused,
-                2,
+                1,
             ),
         ] {
             assert_eq!(

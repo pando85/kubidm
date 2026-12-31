@@ -349,7 +349,8 @@ release) have to refuse each other instead, and converge once both nodes are upg
   members and classes that built-in groups ship with are frozen per domain level (`shipped_groups_guard.rs`). See
   [Migrations and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#migrations-and-change-identifiers)
 - Reading or changing the database in `QueryServer::new` before `LongStop::new`, or dropping `long_stop` from there,
-  from the commit of a refresh, or the checked call from `apply_refresh`: a server that was off for over 7 days then
+  from the commit of a refresh, the checked call from `apply_refresh`, or passing `None` instead of
+  `after_long_stop.then_some(..)` in `repl_task` (no test covers that line): a server that was off for over 7 days then
   doesn't repair itself, or takes old content without the check, and deleted accounts come back. Calling
   `set_no_own_changes` in more places than start work, `purge_recycled` and applied replication loses changes: anything
   else must stop the repair. An upstream sync can revert this in `server/mod.rs`, `repl/consumer.rs` or

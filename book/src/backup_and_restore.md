@@ -933,22 +933,18 @@ replicated content is never refreshed automatically from a supplier in another d
 from a backup of another domain), run `kubidmd refresh-replication-consumer` on it, see
 [The Domain Mismatch Guard](integrations/kubernetes_probes.md#the-domain-mismatch-guard).
 
-### Snapshots of the Data Volume
+### Restoring Old Content in a Replicated Deployment
 
-This is about replicated servers, and a copy or snapshot of the data volume that is **more than 7 days old**. A server
-that is started on it looks like one that was off since then. If one of its suppliers has `automatic_refresh = true`, it
-[refreshes itself](runbooks/replication.md#a-node-was-away-for-more-than-7-days) and takes the content of a server that
-is not restored. The restored content is then lost.
+This is about a backup, a recovery target, or a copy or snapshot of the data volume that is **more than 7 days old**. A
+server that is started on it is outdated for the others. If one of its suppliers has `automatic_refresh = true`, it can
+[refresh itself](runbooks/replication.md#a-node-was-away-for-more-than-7-days) right after the start, and take the
+content of a server that is not restored. The restored content is then lost.
 
-If you want to keep the content of the snapshot, change `server.toml` before the first start: set every
+So if you want to keep the restored content, change `server.toml` before the first start: set every
 `[replication."repl://..."]` section to `allow-pull` with `consumer_cert`, so that the server doesn't pull. Then refresh
 the other servers from it, and put the configuration back.
 
-`kubidmd database restore`, `restore-s3` and `recover` don't have this problem, as they end with a change of today. Use
-`allow-pull` after them too in these two cases:
-
-- The restore said that the database was restored but the reindex failed, and you start the server anyway.
-- You start the restored server for the first time more than 7 days after the restore.
+This goes for `kubidmd database restore`, `restore-s3` and `recover`, and also if you put back the data volume yourself.
 
 ### How the Features Combine
 

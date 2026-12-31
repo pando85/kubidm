@@ -1228,18 +1228,21 @@ What refuses the repair:
 - **Each login that stores a session.** So the server has to stay out of the load balancer until it is repaired.
 - A new or changed migration file (`migration_path`). An unchanged one writes nothing.
 - The rarer background tasks, if they have something to do: expired grants, `delete_after`, approvals and access
-  reviews.
+  reviews. `purge_delete_after` could be left out later, like `purge_recycled`: every server deletes the same entries at
+  the same time.
 
 The tries are in `server/core/src/repl/long_stop.rs`:
 
 - After a "no", the same supplier is asked again after 5 minutes. Until then it counts as a supplier that refuses, also
   if it answered "refresh required": `/readyz` is 200 and `degraded`, as after the first purge.
-- After 4 refreshes from the same supplier that were not applied, it is not asked again. Each one is the whole database.
-  "Refresh required" then does nothing, and never leads to a refresh without a check. That answer ends with the first
-  purge.
-- A supplier that can't be reached doesn't use up a try.
+- After 4 refreshes from the same supplier that did not pass the check, it is not asked again. Each one is the whole
+  database. "Refresh required" then does nothing, and never leads to a refresh without a check. That answer ends with
+  the first purge.
+- A supplier that can't be reached doesn't use up a try, and neither does an error while the refresh is applied, such as
+  a timeout. After an error the next try also waits 5 minutes.
 - `apply_refresh` in `server/core/src/repl/mod.rs` chooses between the refresh with the check and the one without. If
-  this ever calls `consumer_apply_refresh` for a repair, each "no" becomes a server that is overwritten.
+  this ever calls `consumer_apply_refresh` for a repair, each "no" becomes a server that is overwritten. The same
+  happens if `repl_task` passes `None` instead of `after_long_stop.then_some(..)`, and no test covers that line.
 
 #### What it does not cover
 
@@ -1267,13 +1270,18 @@ Two cases pass the check although something can be lost:
 #### Restored servers
 
 `database restore`, `restore-s3` and `recover` end with a reindex, and its commit has the current time. So a server that
-was restored from an old backup has no record, and keeps the restored content. There are two exceptions: the reindex
+was restored from an old backup has no record, and this repair doesn't touch it. There are two exceptions: the reindex
 failed and the server is started anyway, or its first start is more than 7 days after the restore.
+
+That does not make the restored content safe. The ranges in the backup are old, so until the first purge a supplier can
+answer "refresh required". With `automatic_refresh` that is a refresh as usual, and without a record it is not checked.
 
 A copy or snapshot of the data volume that is more than 7 days old looks like a server that was off since then. With
 `automatic_refresh` it takes the content of a server that is not restored. Before its first purge that was always so.
-The server can't know the difference, so [the book](../../backup_and_restore.md#snapshots-of-the-data-volume) says to
-use `allow-pull` there.
+
+The server can't know that somebody wants the old content, so
+[the book](../../backup_and_restore.md#restoring-old-content-in-a-replicated-deployment) says to use `allow-pull` in all
+of these cases.
 
 #### What is tested
 

@@ -206,6 +206,15 @@ impl LongStop {
         Ok(())
     }
 
+    /// For the start of a server. Not for offline commands: after the restore of an old backup, a
+    /// refresh would delete what was just restored.
+    pub fn log_start(&self) {
+        warn!(
+            off_since = %log_time(self.off_since),
+            "This server was off for more than 7 days, or its clock is wrong. If it replicates, it probably missed changes of the other servers, and has to be refreshed."
+        );
+    }
+
     /// Say why, with server ids and times only.
     fn log_refusal(&self, refusal: &Refusal) {
         let off_since = log_time(self.off_since);
@@ -257,12 +266,6 @@ pub(crate) struct LongStopRecord(Arc<Mutex<Option<LongStop>>>);
 
 impl LongStopRecord {
     pub(crate) fn new(long_stop: Option<LongStop>) -> Self {
-        if let Some(long_stop) = &long_stop {
-            warn!(
-                off_since = %log_time(long_stop.off_since),
-                "This server was off for more than 7 days, or its clock is wrong. If it replicates, it probably missed changes of the other servers, and has to be refreshed."
-            );
-        }
         LongStopRecord(Arc::new(Mutex::new(long_stop)))
     }
 

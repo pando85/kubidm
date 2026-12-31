@@ -214,9 +214,9 @@ it stopped with what the supplier has. All of this must be true, or nothing is c
 So keep the node out of the load balancer until its log says `Replication refresh was successful`. Otherwise the first
 login means a repair by hand.
 
-The node asks each supplier every 5 minutes, and stops after 4 refreshes from it that it did not apply. A supplier that
-can't be reached does not use up a try. While a try runs, `/readyz` is `refreshing` with 503. After a try that changed
-nothing, it is 200 again, and the node still has its old data.
+The node asks each supplier every 5 minutes, and stops after 4 refreshes from it that did not pass the check. A supplier
+that can't be reached does not use up a try, and neither does an error such as a timeout. While a try runs, `/readyz` is
+`refreshing` with 503. After a try that changed nothing, it is 200 again, and the node still has its old data.
 
 **The log says why nothing was changed:**
 
@@ -486,8 +486,8 @@ If you run more than one server, check this once **all** of them run a later ver
      that is not restored, the damage comes back, so stop all servers first. Restore on one, and set its
      `[replication."repl://..."]` sections to `allow-pull` with `consumer_cert`, so that it doesn't pull. Then start the
      others one at a time and refresh each from it, with step 3 of [Fix](#fix). Once all have the group, put the
-     configuration back. If you put back a copy or snapshot of the data volume instead, `allow-pull` matters even more,
-     see [Snapshots of the Data Volume](../backup_and_restore.md#snapshots-of-the-data-volume).
+     configuration back. If the backup is more than 7 days old, `allow-pull` matters even more, see
+     [Restoring Old Content](../backup_and_restore.md#restoring-old-content-in-a-replicated-deployment).
    - **Wait** until the group
      [can be created again](../developers/designs/missing_builtin_entries.md#get-the-entry-back), after about two weeks,
      and then add your own members again.

@@ -1145,6 +1145,9 @@ async fn repl_task(
                             &consumer_conn_settings,
                             &tracker,
                             &peer_url,
+                            // Kubidm: without this, the repair of a server that was off for too
+                            // long is applied without the check, and no test notices. Never pass
+                            // `None` if `after_long_stop` is set.
                             after_long_stop.then_some(&mut long_stop_repair),
                         )
                         .await;
