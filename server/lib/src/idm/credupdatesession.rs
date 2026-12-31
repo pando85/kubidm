@@ -10,7 +10,7 @@ use crate::{
     },
     prelude::*,
     server::access::Access,
-    utils::{backup_code_from_random, readable_password_from_random, utf8_len, uuid_from_duration},
+    utils::{backup_code_from_random, readable_password_from_random, uuid_from_duration},
     value::{
         CredUpdateSessionPerms, CredentialType, IntentTokenIssuer, IntentTokenState, LABEL_RE,
     },
@@ -52,8 +52,6 @@ const MAXIMUM_INTENT_TTL: Duration = Duration::from_secs(86400);
 
 #[derive(Debug)]
 pub enum PasswordQuality {
-    TooShort(u32),
-    TooLong(u32),
     BadListed,
     DontReusePasswords,
     Feedback(Vec<PasswordFeedback>),
@@ -2095,17 +2093,10 @@ impl IdmServerCredUpdateTransaction<'_> {
         // password strength and badlisting is always global, rather than per-pw-policy.
         // pw-policy as check on the account is about requirements for mfa for example.
 
-        // is the password at least 10 char?
-        let pw_min_length = resolved_account_policy.pw_min_length();
-        let pw_max_length = resolved_account_policy.pw_max_length();
-
-        let pw_graphemes = utf8_len(cleartext);
-
-        if pw_graphemes < pw_min_length as usize {
-            return Err(PasswordQuality::TooShort(pw_min_length));
-        } else if pw_graphemes > pw_max_length as usize {
-            return Err(PasswordQuality::TooLong(pw_max_length));
-        };
+        // is the password long enough?
+        resolved_account_policy
+            .check_pw_length(cleartext)
+            .map_err(|feedback| PasswordQuality::Feedback(vec![feedback]))?;
 
         if let Some(some_radius_secret) = radius_secret {
             if cleartext.contains(some_radius_secret) {
@@ -2276,12 +2267,6 @@ impl IdmServerCredUpdateTransaction<'_> {
             session.account.radius_secret.as_deref(),
         )
         .map_err(|e| match e {
-            PasswordQuality::TooShort(sz) => {
-                OperationError::PasswordQuality(vec![PasswordFeedback::TooShort(sz)])
-            }
-            PasswordQuality::TooLong(sz) => {
-                OperationError::PasswordQuality(vec![PasswordFeedback::TooLong(sz)])
-            }
             PasswordQuality::BadListed => {
                 OperationError::PasswordQuality(vec![PasswordFeedback::BadListed])
             }
@@ -2322,12 +2307,6 @@ impl IdmServerCredUpdateTransaction<'_> {
             session.account.radius_secret.as_deref(),
         )
         .map_err(|e| match e {
-            PasswordQuality::TooShort(sz) => {
-                OperationError::PasswordQuality(vec![PasswordFeedback::TooShort(sz)])
-            }
-            PasswordQuality::TooLong(sz) => {
-                OperationError::PasswordQuality(vec![PasswordFeedback::TooLong(sz)])
-            }
             PasswordQuality::BadListed => {
                 OperationError::PasswordQuality(vec![PasswordFeedback::BadListed])
             }
@@ -2953,12 +2932,6 @@ impl IdmServerCredUpdateTransaction<'_> {
             session.account.radius_secret.as_deref(),
         )
         .map_err(|e| match e {
-            PasswordQuality::TooShort(sz) => {
-                OperationError::PasswordQuality(vec![PasswordFeedback::TooShort(sz)])
-            }
-            PasswordQuality::TooLong(sz) => {
-                OperationError::PasswordQuality(vec![PasswordFeedback::TooLong(sz)])
-            }
             PasswordQuality::BadListed => {
                 OperationError::PasswordQuality(vec![PasswordFeedback::BadListed])
             }
@@ -3120,7 +3093,7 @@ mod tests {
         valueset::ValueSetEmailAddress,
     };
     use compact_jwt::JwsCompact;
-    use kubidm_lib_crypto::{PW_MAX_LENGTH_NIST, PW_SFA_MIN_LENGTH_NIST};
+    use kubidm_lib_crypto::{PW_MAX_LENGTH_CHECK, PW_MAX_LENGTH_NIST, PW_SFA_MIN_LENGTH_NIST};
     use kubidm_proto::{
         internal::{CUExtPortal, CUStatus, CredentialDetailType, PasswordFeedback},
         v1::{AuthAllowed, AuthIssueSession, AuthMech, OutboundMessage, UnixUserToken},
@@ -4296,6 +4269,219 @@ mod tests {
 
         drop(cutxn);
         commit_session(idms, ct, cust).await;
+    }
+
+    /// Kubidm: a minimum length below the defaults counts, for both passwords, and characters are
+    /// counted, not bytes.
+    #[idm_test]
+    async fn credential_update_password_min_length_below_default(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+    ) {
+        const PW_9: &str = "vq7Rk-2mX";
+        const PW_11: &str = "vq7Rk-2mXzL";
+        const PW_12: &str = "vq7Rk-2mXzLp";
+        // The same numbers of characters, but more bytes.
+        const PW_9_WIDE: &str = "žqřwčvšmů";
+        const PW_11_WIDE: &str = "žqřwčvšmůkď";
+        const PW_12_WIDE: &str = "žqřwčvšmůkďj";
+
+        fn too_short<T>(result: Result<T, OperationError>, length: u32) -> bool {
+            matches!(result, Err(OperationError::PasswordQuality(details))
+                if details == vec![PasswordFeedback::TooShort(length)])
+        }
+
+        let ct = Duration::from_secs(TEST_CURRENT_TIME);
+
+        // Nothing is set, and a password alone is enough.
+        let (cust, _) = setup_test_session(idms, ct).await;
+        let cutxn = idms.cred_update_transaction().await.unwrap();
+        for pw in [PW_12, PW_12_WIDE] {
+            assert!(too_short(
+                cutxn.credential_check_password_quality(&cust, ct, pw),
+                15
+            ));
+            assert!(too_short(
+                cutxn.credential_primary_set_password(&cust, ct, pw),
+                15
+            ));
+            assert!(too_short(
+                cutxn.credential_unix_set_password(&cust, ct, pw),
+                15
+            ));
+        }
+        drop(cutxn);
+
+        // With a second factor both passwords can be shorter.
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        idms_prox_write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_IDM_ALL_PERSONS,
+                &ModifyList::new_purge_and_set(
+                    Attribute::CredentialTypeMinimum,
+                    CredentialType::Mfa.into(),
+                ),
+            )
+            .expect("Unable to change the policy");
+        idms_prox_write.commit().expect("Failed to commit txn");
+        let (cust, _) = renew_test_session(idms, ct).await;
+        let cutxn = idms.cred_update_transaction().await.unwrap();
+        for pw in [PW_9, PW_9_WIDE] {
+            assert!(too_short(
+                cutxn.credential_check_password_quality(&cust, ct, pw),
+                10
+            ));
+            assert!(too_short(
+                cutxn.credential_primary_set_password(&cust, ct, pw),
+                10
+            ));
+            assert!(too_short(
+                cutxn.credential_unix_set_password(&cust, ct, pw),
+                10
+            ));
+        }
+        for pw in [PW_11, PW_11_WIDE] {
+            cutxn
+                .credential_check_password_quality(&cust, ct, pw)
+                .expect("Failed to check the password");
+            cutxn
+                .credential_primary_set_password(&cust, ct, pw)
+                .expect("Failed to set the password");
+            cutxn
+                .credential_unix_set_password(&cust, ct, pw)
+                .expect("Failed to set the unix password");
+        }
+        drop(cutxn);
+
+        // 12 is set, and a password alone is enough again. The other groups set none.
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        idms_prox_write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_IDM_ALL_PERSONS,
+                &ModifyList::new_list(vec![
+                    Modify::Purged(Attribute::CredentialTypeMinimum),
+                    Modify::Present(Attribute::AuthPasswordMinimumLength, Value::Uint32(12)),
+                ]),
+            )
+            .expect("Unable to change the policy");
+        idms_prox_write.commit().expect("Failed to commit txn");
+        let (cust, _) = renew_test_session(idms, ct).await;
+        let cutxn = idms.cred_update_transaction().await.unwrap();
+        for pw in [PW_11, PW_11_WIDE] {
+            assert!(too_short(
+                cutxn.credential_primary_set_password(&cust, ct, pw),
+                12
+            ));
+            assert!(too_short(
+                cutxn.credential_unix_set_password(&cust, ct, pw),
+                12
+            ));
+        }
+        for pw in [PW_12, PW_12_WIDE] {
+            cutxn
+                .credential_primary_set_password(&cust, ct, pw)
+                .expect("Failed to set the password");
+            cutxn
+                .credential_unix_set_password(&cust, ct, pw)
+                .expect("Failed to set the unix password");
+        }
+        drop(cutxn);
+        commit_session(idms, ct, cust).await;
+
+        assert!(check_testperson_unix_password(idms, PW_12_WIDE, ct)
+            .await
+            .is_some());
+    }
+
+    /// Kubidm: the longest password that can be set, in bytes, also works at sign in.
+    #[idm_test]
+    async fn credential_update_password_max_bytes(
+        idms: &IdmServer,
+        idms_delayed: &mut IdmServerDelayed,
+    ) {
+        // Han characters with four bytes each. The steps between them are not regular, because
+        // the strength check knows sequences.
+        let longest: String = (0..PW_MAX_LENGTH_NIST)
+            .filter_map(|i| char::from_u32(0x20000 + 2 * i * i + 6 * i))
+            .collect();
+        assert_eq!(longest.chars().count(), PW_MAX_LENGTH_NIST as usize);
+        assert_eq!(longest.len(), PW_MAX_LENGTH_CHECK);
+        // The last one becomes a character with five bytes.
+        let mut too_long = longest.clone();
+        too_long.pop();
+        too_long.push_str("e\u{301}\u{301}");
+        assert_eq!(too_long.len(), PW_MAX_LENGTH_CHECK + 1);
+
+        let ct = Duration::from_secs(TEST_CURRENT_TIME);
+        let (cust, _) = setup_test_session(idms, ct).await;
+        let cutxn = idms.cred_update_transaction().await.unwrap();
+        for result in [
+            cutxn.credential_primary_set_password(&cust, ct, &too_long),
+            cutxn.credential_unix_set_password(&cust, ct, &too_long),
+        ] {
+            assert!(
+                matches!(result, Err(OperationError::PasswordQuality(details))
+                if details == vec![PasswordFeedback::TooLong(PW_MAX_LENGTH_NIST)])
+            );
+        }
+        cutxn
+            .credential_primary_set_password(&cust, ct, &longest)
+            .expect("Failed to set the password");
+        cutxn
+            .credential_unix_set_password(&cust, ct, &longest)
+            .expect("Failed to set the unix password");
+        drop(cutxn);
+        commit_session(idms, ct, cust).await;
+
+        assert!(check_testperson_password(idms, idms_delayed, &longest, ct)
+            .await
+            .is_some());
+        assert!(check_testperson_unix_password(idms, &longest, ct)
+            .await
+            .is_some());
+    }
+
+    /// Kubidm: a person who can only have passkeys can still have a UNIX password. The default
+    /// with a second factor counts for it.
+    #[idm_test]
+    async fn credential_update_unix_password_with_passkey_policy(
+        idms: &IdmServer,
+        _idms_delayed: &mut IdmServerDelayed,
+    ) {
+        const PW_9: &str = "vq7Rk-2mX";
+        const PW_11: &str = "vq7Rk-2mXzL";
+
+        let ct = Duration::from_secs(TEST_CURRENT_TIME);
+        let _ = setup_test_session(idms, ct).await;
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        idms_prox_write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_IDM_ALL_PERSONS,
+                &ModifyList::new_purge_and_set(
+                    Attribute::CredentialTypeMinimum,
+                    CredentialType::Passkey.into(),
+                ),
+            )
+            .expect("Unable to change the policy");
+        idms_prox_write.commit().expect("Failed to commit txn");
+
+        let (cust, _) = renew_test_session(idms, ct).await;
+        let cutxn = idms.cred_update_transaction().await.unwrap();
+        assert!(matches!(
+            cutxn.credential_primary_set_password(&cust, ct, PW_11),
+            Err(OperationError::AccessDenied)
+        ));
+        let result = cutxn.credential_unix_set_password(&cust, ct, PW_9);
+        assert!(
+            matches!(result, Err(OperationError::PasswordQuality(details))
+            if details == vec![PasswordFeedback::TooShort(10)])
+        );
+        cutxn
+            .credential_unix_set_password(&cust, ct, PW_11)
+            .expect("Failed to set the unix password");
     }
 
     // Test set of primary account password

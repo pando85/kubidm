@@ -111,6 +111,21 @@ kubidm person posix show --name anonymous demo_user
 kubidm service-account posix show --name anonymous demo_account
 ```
 
+### Setting a UNIX Password
+
+A person needs a UNIX password to log in to servers and LDAP with a password. It is a different one from the password of
+the account. People can set it on the credentials page of the web interface or with `kubidm person credential update`.
+An administrator can set it with:
+
+```bash
+kubidm person posix set-password --name idm_admin <account_id>
+kubidm person posix set-password --name idm_admin demo_user
+```
+
+The account policy decides the minimum length, which is the same as for the password of the account. There is no second
+factor with a UNIX password, so we recommend at least 15 characters for people who use it on machines that can be
+reached from the internet. See [Setting Minimum Password Length](account_policy.md#setting-minimum-password-length).
+
 ### Enabling POSIX Attributes on Groups
 
 To enable POSIX group features and IDs on an account, you require the permission `idm_unix_admins`. This is provided to

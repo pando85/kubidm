@@ -248,7 +248,8 @@ pub enum GroupAccountPolicyOpt {
         #[clap(value_enum)]
         value: AccountPolicyCredentialType,
     },
-    /// Set the minimum character length of passwords for accounts.
+    /// Set the minimum character length of new passwords, from 8 to 128. It counts for account and
+    /// UNIX passwords. If several groups of an account set one, the largest counts.
     #[clap(name = "password-minimum-length")]
     PasswordMinimumLength { name: String, length: u32 },
 
@@ -287,7 +288,8 @@ pub enum GroupAccountPolicyOpt {
     /// Reset the maximum time for session expiry to its default value
     #[clap(name = "reset-auth-expiry")]
     ResetAuthSessionExpiry { name: String },
-    /// Reset the minimum character length of passwords to its default value.
+    /// Reset the minimum character length of passwords to its default value: 10 if the account
+    /// needs a second factor, otherwise 15.
     #[clap(name = "reset-password-minimum-length")]
     ResetPasswordMinimumLength { name: String },
     /// Reset the maximum time for privilege session expiry to its default value.

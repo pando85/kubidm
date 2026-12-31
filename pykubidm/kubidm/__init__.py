@@ -871,7 +871,7 @@ class KubidmClient:
         )
 
     async def group_account_policy_password_minimum_length_set(self, id: str, minimum_length: int) -> ClientResponse[None]:
-        """set the account policy password minimum length for a group"""
+        """set the account policy password minimum length for a group, from 8 to 128"""
         return await self._openapi_call_to_client_response(
             GroupAttrApi(self.openapi_client).group_id_attr_put_with_http_info(
                 id=id,

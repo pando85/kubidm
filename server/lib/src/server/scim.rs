@@ -917,6 +917,32 @@ mod tests {
         );
     }
 
+    /// Kubidm: a migration file can have a password length that can't be used. The rest
+    /// of the file must not be lost.
+    #[qs_test]
+    async fn test_scim_migration_password_min_length(server: &QueryServer) {
+        let mut txn = server.write(duration_from_epoch_now()).await.unwrap();
+        let group = Uuid::new_v4();
+        let length = (Attribute::AuthPasswordMinimumLength, serde_json::json!(5));
+        txn.scim_assert(ScimAssertEvent::new_migration(
+            vec![group_assertion(
+                group,
+                "group",
+                &["group", "account_policy"],
+                &[length],
+            )],
+            Uuid::new_v4(),
+            Some(Default::default()),
+        ))
+        .expect("migration");
+        assert_eq!(
+            txn.internal_search_uuid(group)
+                .expect("created")
+                .get_ava_single_uint32(Attribute::AuthPasswordMinimumLength),
+            Some(5)
+        );
+    }
+
     /// Kubidm: a file can change the class of an entry without naming what the server added.
     #[qs_test]
     async fn test_scim_migration_managed_classes(server: &QueryServer) {

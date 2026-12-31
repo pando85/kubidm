@@ -1,5 +1,9 @@
-use crate::{prelude::*, value::CredentialType};
-use kubidm_lib_crypto::{PW_MAX_LENGTH_NIST, PW_MFA_MIN_LENGTH, PW_SFA_MIN_LENGTH_NIST};
+use crate::{prelude::*, utils::utf8_len, value::CredentialType};
+use kubidm_lib_crypto::{
+    PW_MAX_LENGTH_CHECK, PW_MAX_LENGTH_NIST, PW_MFA_MIN_LENGTH, PW_MIN_LENGTH_FLOOR,
+    PW_SFA_MIN_LENGTH_NIST,
+};
+use kubidm_proto::internal::PasswordFeedback;
 use webauthn_rs::prelude::AttestationCaList;
 
 #[derive(Clone)]
@@ -7,7 +11,8 @@ use webauthn_rs::prelude::AttestationCaList;
 pub(crate) struct AccountPolicy {
     privilege_expiry: u32,
     authsession_expiry: u32,
-    pw_min_length: u32,
+    /// `None` if the group sets none.
+    pw_min_length: Option<u32>,
     credential_policy: CredentialType,
     webauthn_att_ca_list: Option<AttestationCaList>,
     limit_search_max_filter_test: Option<u64>,
@@ -32,9 +37,7 @@ impl From<&EntrySealedCommitted> for Option<AccountPolicy> {
             .get_ava_single_uint32(Attribute::PrivilegeExpiry)
             .unwrap_or(MAXIMUM_AUTH_PRIVILEGE_EXPIRY);
 
-        let pw_min_length = val
-            .get_ava_single_uint32(Attribute::AuthPasswordMinimumLength)
-            .unwrap_or(PW_MFA_MIN_LENGTH);
+        let pw_min_length = val.get_ava_single_uint32(Attribute::AuthPasswordMinimumLength);
 
         let credential_policy = val
             .get_ava_single_credential_type(Attribute::CredentialTypeMinimum)
@@ -73,7 +76,8 @@ impl From<&EntrySealedCommitted> for Option<AccountPolicy> {
 pub(crate) struct ResolvedAccountPolicy {
     privilege_expiry: u32,
     authsession_expiry: u32,
-    pw_min_length: u32,
+    /// The largest value that a group sets, as stored. Use the method, which knows the limits.
+    pw_min_length: Option<u32>,
     pw_max_length: u32,
     credential_policy: CredentialType,
     webauthn_att_ca_list: Option<AttestationCaList>,
@@ -88,7 +92,7 @@ impl ResolvedAccountPolicy {
         ResolvedAccountPolicy {
             privilege_expiry: DEFAULT_AUTH_PRIVILEGE_EXPIRY,
             authsession_expiry: DEFAULT_AUTH_SESSION_EXPIRY,
-            pw_min_length: PW_MFA_MIN_LENGTH,
+            pw_min_length: None,
             pw_max_length: PW_MAX_LENGTH_NIST,
             credential_policy: CredentialType::Any,
             webauthn_att_ca_list: None,
@@ -106,7 +110,7 @@ impl ResolvedAccountPolicy {
         let mut accumulate = ResolvedAccountPolicy {
             privilege_expiry: MAXIMUM_AUTH_PRIVILEGE_EXPIRY,
             authsession_expiry: MAXIMUM_AUTH_SESSION_EXPIRY,
-            pw_min_length: PW_MFA_MIN_LENGTH,
+            pw_min_length: None,
             pw_max_length: PW_MAX_LENGTH_NIST,
             credential_policy: CredentialType::Any,
             webauthn_att_ca_list: None,
@@ -126,10 +130,8 @@ impl ResolvedAccountPolicy {
                 accumulate.authsession_expiry = acc_pol.authsession_expiry
             }
 
-            // Take larger pw min len
-            if acc_pol.pw_min_length > accumulate.pw_min_length {
-                accumulate.pw_min_length = acc_pol.pw_min_length
-            }
+            // Take larger pw min len. A group that sets none doesn't take part.
+            accumulate.pw_min_length = accumulate.pw_min_length.max(acc_pol.pw_min_length);
 
             // Take the greater credential type policy
             if acc_pol.credential_policy > accumulate.credential_policy {
@@ -173,14 +175,6 @@ impl ResolvedAccountPolicy {
             }
         });
 
-        // Per NIST, if a password can be used as a single factor authenticator,
-        // then we need to set the minimum length to a greater value.
-        if accumulate.credential_policy < CredentialType::Mfa
-            && accumulate.pw_min_length < PW_SFA_MIN_LENGTH_NIST
-        {
-            accumulate.pw_min_length = PW_SFA_MIN_LENGTH_NIST;
-        }
-
         accumulate
     }
 
@@ -192,12 +186,40 @@ impl ResolvedAccountPolicy {
         self.authsession_expiry
     }
 
+    /// Kubidm: the minimum length of a new password, in characters. It is the same for the account
+    /// password and the UNIX password. A value that a group sets counts, also below the defaults.
+    /// Older versions and upstream accept any number, so a stored value out of range is brought
+    /// into it here.
     pub(crate) fn pw_min_length(&self) -> u32 {
-        self.pw_min_length
+        match self.pw_min_length {
+            Some(length) => length.max(PW_MIN_LENGTH_FLOOR).min(self.pw_max_length),
+            // Per NIST, if a password can be used as a single factor authenticator,
+            // then we need to set the minimum length to a greater value.
+            None if self.credential_policy < CredentialType::Mfa => PW_SFA_MIN_LENGTH_NIST,
+            None => PW_MFA_MIN_LENGTH,
+        }
     }
 
-    pub(crate) fn pw_max_length(&self) -> u32 {
-        self.pw_max_length
+    /// Kubidm: check the length of a new password, in characters (graphemes) and not in bytes.
+    /// Every way to set a password uses this.
+    pub(crate) fn check_pw_length(&self, cleartext: &str) -> Result<(), PasswordFeedback> {
+        let pw_min_length = self.pw_min_length();
+        let pw_graphemes = utf8_len(cleartext);
+
+        if pw_graphemes < pw_min_length as usize {
+            Err(PasswordFeedback::TooShort(pw_min_length))
+        } else if pw_graphemes > self.pw_max_length as usize {
+            Err(PasswordFeedback::TooLong(self.pw_max_length))
+        } else if cleartext.len() > PW_MAX_LENGTH_CHECK {
+            // A character can have many bytes. Above this limit the password would be stored, but
+            // never accepted at sign in. The feedback only knows characters, so log the reason.
+            security_info!(
+                "refusing a password of more than {PW_MAX_LENGTH_CHECK} bytes, which sign in does not accept"
+            );
+            Err(PasswordFeedback::TooLong(self.pw_max_length))
+        } else {
+            Ok(())
+        }
     }
 
     pub(crate) fn credential_policy(&self) -> CredentialType {
@@ -225,8 +247,13 @@ impl ResolvedAccountPolicy {
 mod tests {
     use super::{AccountPolicy, CredentialType, ResolvedAccountPolicy};
     use crate::prelude::*;
-    use kubidm_lib_crypto::PW_SFA_MIN_LENGTH_NIST;
+    use kubidm_lib_crypto::{
+        PW_MAX_LENGTH_CHECK, PW_MAX_LENGTH_NIST, PW_MFA_MIN_LENGTH, PW_MIN_LENGTH_FLOOR,
+        PW_SFA_MIN_LENGTH_NIST,
+    };
+    use kubidm_proto::internal::PasswordFeedback;
     use webauthn_rs_core::proto::AttestationCaListBuilder;
+    use zxcvbn::{zxcvbn, Score};
 
     #[test]
     fn test_idm_account_policy_resolve() {
@@ -295,7 +322,7 @@ jAGGiQIwHFj+dJZYUJR786osByBelJYsVZd2GbHQu209b5RCmGQ21gpSAk9QZW4B
         let policy_a = AccountPolicy {
             privilege_expiry: 100,
             authsession_expiry: 100,
-            pw_min_length: 11,
+            pw_min_length: Some(11),
             credential_policy: CredentialType::Mfa,
             webauthn_att_ca_list: Some(att_ca_list_a),
             limit_search_max_filter_test: Some(10),
@@ -317,7 +344,7 @@ jAGGiQIwHFj+dJZYUJR786osByBelJYsVZd2GbHQu209b5RCmGQ21gpSAk9QZW4B
         let policy_b = AccountPolicy {
             privilege_expiry: 150,
             authsession_expiry: 50,
-            pw_min_length: 15,
+            pw_min_length: Some(15),
             credential_policy: CredentialType::Passkey,
             webauthn_att_ca_list: Some(att_ca_list_b),
             limit_search_max_filter_test: Some(5),
@@ -361,13 +388,124 @@ jAGGiQIwHFj+dJZYUJR786osByBelJYsVZd2GbHQu209b5RCmGQ21gpSAk9QZW4B
     #[test]
     fn test_resolved_account_policy_single_policy() {
         let policy = AccountPolicy {
-            pw_min_length: 12,
+            pw_min_length: Some(12),
             privilege_expiry: 3600,
             ..Default::default()
         };
         let resolved = ResolvedAccountPolicy::fold_from(vec![policy].into_iter());
         assert_eq!(resolved.pw_min_length(), 12);
         assert_eq!(resolved.privilege_expiry(), 3600);
+    }
+
+    fn resolve_lengths(
+        credential_policy: CredentialType,
+        groups: &[Option<u32>],
+    ) -> ResolvedAccountPolicy {
+        ResolvedAccountPolicy::fold_from(groups.iter().map(|pw_min_length| AccountPolicy {
+            credential_policy,
+            pw_min_length: *pw_min_length,
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn test_resolved_account_policy_pw_min_length_default() {
+        for (credential_policy, expect) in [
+            (CredentialType::Any, PW_SFA_MIN_LENGTH_NIST),
+            (CredentialType::External, PW_SFA_MIN_LENGTH_NIST),
+            (CredentialType::Mfa, PW_MFA_MIN_LENGTH),
+            (CredentialType::Passkey, PW_MFA_MIN_LENGTH),
+        ] {
+            for groups in [&[None][..], &[None, None]] {
+                let resolved = resolve_lengths(credential_policy, groups);
+                assert_eq!(resolved.pw_min_length(), expect, "{credential_policy:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_resolved_account_policy_pw_min_length_set() {
+        for credential_policy in [CredentialType::Any, CredentialType::Mfa] {
+            let cases: [(&[Option<u32>], u32); 13] = [
+                // Below and above both defaults.
+                (&[Some(9)], 9),
+                (&[Some(12)], 12),
+                (&[Some(20)], 20),
+                // The largest wins, in any order.
+                (&[Some(9), Some(12)], 12),
+                (&[Some(12), Some(9)], 12),
+                // A group that sets none doesn't take part.
+                (&[None, Some(9), None], 9),
+                // The limits, and beyond them.
+                (&[Some(0)], PW_MIN_LENGTH_FLOOR),
+                (&[Some(7)], PW_MIN_LENGTH_FLOOR),
+                (&[Some(8)], PW_MIN_LENGTH_FLOOR),
+                (&[Some(7), Some(9)], 9),
+                (&[Some(128)], PW_MAX_LENGTH_NIST),
+                (&[Some(200)], PW_MAX_LENGTH_NIST),
+                (&[Some(u32::MAX), Some(9)], PW_MAX_LENGTH_NIST),
+            ];
+            for (groups, expect) in cases {
+                assert_eq!(
+                    resolve_lengths(credential_policy, groups).pw_min_length(),
+                    expect,
+                    "{credential_policy:?} {groups:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_resolved_account_policy_check_pw_length() {
+        let max = PW_MAX_LENGTH_NIST as usize;
+        let default = resolve_lengths(CredentialType::Mfa, &[None]);
+        let nine = resolve_lengths(CredentialType::Any, &[Some(9)]);
+        // This one leaves a single length.
+        let longest = resolve_lengths(CredentialType::Any, &[Some(200)]);
+
+        for (policy, min) in [
+            (&default, PW_MFA_MIN_LENGTH),
+            (&nine, 9),
+            (&longest, PW_MAX_LENGTH_NIST),
+        ] {
+            // One byte, two bytes, and two code points with three bytes: one character each.
+            for character in ["a", "ž", "x\u{301}"] {
+                let check = |length| policy.check_pw_length(&character.repeat(length));
+                assert_eq!(
+                    check(min as usize - 1),
+                    Err(PasswordFeedback::TooShort(min))
+                );
+                assert_eq!(check(min as usize), Ok(()));
+                assert_eq!(check(max), Ok(()));
+                assert_eq!(
+                    check(max + 1),
+                    Err(PasswordFeedback::TooLong(PW_MAX_LENGTH_NIST))
+                );
+            }
+        }
+
+        // Few characters, but more bytes than a sign in accepts.
+        let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦";
+        let long = family.repeat(PW_MAX_LENGTH_CHECK / family.len() + 1);
+        assert_eq!(
+            default.check_pw_length(&long),
+            Err(PasswordFeedback::TooLong(PW_MAX_LENGTH_NIST))
+        );
+    }
+
+    /// The book has these numbers. The strength check asks for a score of 4.
+    #[test]
+    fn test_shortest_password_for_each_strength_score() {
+        for (password, score) in [
+            ("vq7Rk-", Score::One),
+            ("vq7Rk-2", Score::Two),
+            ("vq7Rk-2m", Score::Two),
+            ("vq7Rk-2mX", Score::Three),
+            ("vq7Rk-2mXz", Score::Three),
+            ("vq7Rk-2mXzL", Score::Four),
+        ] {
+            assert_eq!(zxcvbn(password, &[]).score(), score, "{password}");
+        }
     }
 
     #[test]

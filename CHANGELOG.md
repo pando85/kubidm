@@ -11,8 +11,51 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+**Check before upgrading:** a password minimum length that you set earlier can take effect now, and be shorter than what
+was in force. Until now a value below 15 was silently ignored if a password alone is enough to sign in, and one below 10
+always. For example, with 12 set and password-only sign-in, new passwords needed 15 characters and will need 12. The
+same goes for a migration from Kanidm. To list the groups that set a value (with `kanidm` in place of `kubidm` before a
+migration):
+
+```bash
+kubidm group list -D idm_admin -o json | jq -r '
+    .[] | select(.auth_password_minimum_length)
+    | "\(.spn[0]): \(.auth_password_minimum_length[0])"'
+```
+
+If you don't want such a value, take it away with
+`kubidm group account-policy reset-password-minimum-length <group name>`, or set the one that you want.
+
+Also, `kubidm person posix set-password` now accepts shorter UNIX passwords for accounts that need a second factor: 10
+characters by default, and no longer 15. If you want 15, set it. We recommend that for people who use a UNIX password on
+machines that can be reached from the internet, and where `allow-primary-cred-fallback` is enabled.
+
+In two cases this command asks for more than before:
+
+- It counts characters and no longer bytes. If a password alone is enough to sign in, a password with characters such as
+  `ñ` can now be too short: `contraseña-mía` has 14 characters but 16 bytes.
+- A value above 15 that a group sets now counts for this command too. It was ignored.
+
+Whoever may add members to a group can now also lower the minimum of a person, administrators included, with a group
+that sets a low value. Before, joining a group could only raise it. A value on `idm_all_persons` prevents that. See
+[Set a Lower Limit for All People](https://pando85.github.io/kubidm/master/accounts/account_policy.html#set-a-lower-limit-for-all-people).
+
+Tools that write the value, such as Kaniop, now get an error (HTTP 400) if they set one outside 8 to 128, on a new group
+or on one that has another value. Correct it in their configuration before the upgrade. Writing the value that a group
+already has is still accepted.
+
 ### Changed
 
+- The minimum password length can be configured in both directions. The value of
+  `kubidm group account-policy password-minimum-length` now also counts below the defaults, for the account password and
+  for the UNIX password. If several groups set one, the largest counts, and groups that set none don't take part.
+  Without a value the defaults stay: 10 characters with a second factor, and 15 if a password alone is enough. The value
+  can be from 8 to 128, others are refused. A stored value out of this range counts as 8 or 128. The strength check
+  still refuses practically every password with 10 characters or fewer. Existing passwords stay valid. See
+  [Setting Minimum Password Length](https://pando85.github.io/kubidm/master/accounts/account_policy.html#setting-minimum-password-length)
+- `kubidm person posix set-password` uses the same minimum length as the web interface and
+  `kubidm person credential update`: the one of the account policy. It always asked for 15, whatever the policy said. It
+  also counts characters now, not bytes. While servers run different versions, the server that sets the password decides
 - Replication: a server no longer rebuilds all its indexes each time it pulls changes. That took longer the more entries
   the database had, and other changes had to wait for it. Indexes are still rebuilt when the schema changes, on a
   refresh, and at start up if they are not those of this version
