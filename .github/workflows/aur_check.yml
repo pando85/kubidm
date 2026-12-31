@@ -1,17 +1,21 @@
 ---
 name: AUR packages
 
-# Builds and installs both AUR packages in Arch Linux on a pull request that changes them. It has no
-# secret and publishes nothing. It is not a required check. Only x86_64: there is no official Arch
-# Linux image for aarch64.
+# Builds and installs both AUR packages in Arch Linux on a pull request that changes them, and tests
+# the scripts that publish them. It has no secret and publishes nothing. It is not a required check.
+# Only x86_64: there is no official Arch Linux image for aarch64.
 "on":
   pull_request:
     paths:
       - ".github/workflows/aur_check.yml"
       - ".github/workflows/aur_publish.yml"
       - "platform/arch/**"
+      - "scripts/aur-known-hosts"
       - "scripts/aur-package.py"
+      - "scripts/aur-publish.sh"
+      - "scripts/aur-srcinfo.sh"
       - "scripts/test-aur-package.py"
+      - "scripts/test-aur-publish.py"
       - "scripts/package-cli-archive.sh"
       - "libs/profiles/release_linux.toml"
 
@@ -23,6 +27,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  publish:
+    name: Test the publish scripts
+    # The same runner as the publish workflow. A local repository stands in for the AUR.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Test the push to the AUR
+        run: python3 scripts/test-aur-publish.py
+
+      - name: Write .SRCINFO as the publish workflow does
+        run: |
+          set -euo pipefail
+          for package in kubidm-clients kubidm-clients-bin; do
+            dir="${RUNNER_TEMP}/${package}"
+            mkdir -p "${dir}"
+            # Stand-ins for the sources, so that nothing is downloaded.
+            touch "${dir}/kubidm-0.0.0.tar.gz" \
+              "${dir}/kubidm-0.0.0-x86_64-unknown-linux-gnu.tar.gz" \
+              "${dir}/kubidm-0.0.0-aarch64-unknown-linux-gnu.tar.gz"
+            python3 scripts/aur-package.py pkgbuild "${package}" v0.0.0 "${dir}"
+            scripts/aur-srcinfo.sh "${dir}"
+            cat "${dir}/.SRCINFO"
+            grep -qx "pkgbase = ${package}" "${dir}/.SRCINFO"
+            grep -qx $'\tpkgver = 0.0.0' "${dir}/.SRCINFO"
+          done
+
   build:
     name: Build the AUR packages
     runs-on: ubuntu-latest

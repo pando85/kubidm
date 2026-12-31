@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use kubidm_proto::constants::uri::OAUTH2_TOKEN_ENDPOINT;
 use kubidm_proto::oauth2::{AccessTokenRequest, AccessTokenResponse, GrantTypeReq};
+use kubidm_proto::v1::UatStatusState;
 use kubidmd_core::config::{AuditConfig, AuditJsonConfig, AuditWebhookConfig, Configuration};
 use kubidmd_testkit::{
     setup_async_test, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD,
@@ -223,6 +224,32 @@ async fn test_audit_events_reach_the_webhook_and_file_sinks() {
         .is_err());
     person_client.logout().await.expect("person logout");
 
+    // idm_admin ends another session of the person, once the server has recorded it.
+    let ended_client = rsclient.new_session().expect("person client");
+    ended_client
+        .auth_simple_password(PERSON, PERSON_PASSWORD)
+        .await
+        .expect("person login");
+    let mut ended_session = None;
+    for _ in 0..100 {
+        ended_session = rsclient
+            .idm_account_list_user_auth_token(PERSON)
+            .await
+            .expect("list the sessions")
+            .into_iter()
+            .find(|session| !matches!(session.state, UatStatusState::Revoked))
+            .map(|session| session.session_id);
+        if ended_session.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let ended_session = ended_session.expect("the session of the person");
+    rsclient
+        .idm_account_destroy_user_auth_token(PERSON, ended_session)
+        .await
+        .expect("end the session");
+
     // idm_admin adds the person to a group.
     rsclient
         .idm_group_create(GROUP, None)
@@ -324,6 +351,16 @@ async fn test_audit_events_reach_the_webhook_and_file_sinks() {
                 .any(|event| event["details"]["session_id"] == session_id),
             "{revoked:?}"
         );
+
+        // The other one says who ended whose session.
+        let ended = revoked
+            .iter()
+            .find(|event| event["details"]["session_id"] == ended_session.to_string())
+            .expect("session.revoked by idm_admin");
+        assert_eq!(ended["outcome"], "success");
+        assert_eq!(ended["actor"]["spn"], "idm_admin@localhost");
+        assert_eq!(ended["target"]["name"], person_spn);
+        assert_eq!(ended["target"]["uuid"], created["actor"]["uuid"]);
 
         // The password was set by idm_admin, through a credential update session.
         let changed = of(events, "credential.changed", &person_spn);
