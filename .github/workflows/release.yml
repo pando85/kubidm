@@ -124,11 +124,8 @@ jobs:
           set -euo pipefail
           mkdir -p dist
 
-          cli="kubidm-${VERSION}-${TARGET}"
-          mkdir -p "staging/${cli}"
-          install -m 0755 target/release/kubidm "staging/${cli}/kubidm"
-          cp LICENSE.md README.md "staging/${cli}/"
-          tar -C staging -czf "dist/${cli}.tar.gz" "${cli}"
+          # With the completions and a sample configuration, which the AUR package installs.
+          scripts/package-cli-archive.sh "${VERSION}" "${TARGET}" target/release dist
 
           # The release_linux profile serves the web UI from /usr/share/kubidm/ui/hpkg.
           daemon="kubidmd-${VERSION}-${TARGET}"

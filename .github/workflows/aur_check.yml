@@ -1,0 +1,116 @@
+---
+name: AUR packages
+
+# Builds and installs both AUR packages in Arch Linux on a pull request that changes them. It has no
+# secret and publishes nothing. It is not a required check. Only x86_64: there is no official Arch
+# Linux image for aarch64.
+"on":
+  pull_request:
+    paths:
+      - ".github/workflows/aur_check.yml"
+      - ".github/workflows/aur_publish.yml"
+      - "platform/arch/**"
+      - "scripts/aur-package.py"
+      - "scripts/test-aur-package.py"
+      - "scripts/package-cli-archive.sh"
+      - "libs/profiles/release_linux.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the AUR packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Not pinned: Arch Linux is a rolling release, and the users of the AUR have the newest packages.
+    container: archlinux:base-devel
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Install the tools
+        run: pacman -Syu --noconfirm --needed git github-cli namcap python sudo
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Test the generator
+        run: python scripts/test-aur-package.py
+
+      - name: Make a user for makepkg
+        run: |
+          useradd --create-home builder
+          echo 'builder ALL=(ALL) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
+          # The checkout belongs to another user than the one of the container.
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+
+      # The source is this commit, under the name of a release that does not exist.
+      - name: Build and install kubidm-clients
+        run: |
+          set -euo pipefail
+          dir=/tmp/head/kubidm-clients
+          mkdir -p "${dir}"
+          git archive --prefix=kubidm-0.0.0/ -o "${dir}/kubidm-0.0.0.tar.gz" HEAD
+          python scripts/aur-package.py pkgbuild kubidm-clients v0.0.0 "${dir}"
+          chown -R builder /tmp/head
+          runuser -l builder -c "cd ${dir} && makepkg --syncdeps --noconfirm && makepkg --printsrcinfo"
+          namcap "${dir}/PKGBUILD" "${dir}"/kubidm-clients-[0-9]*.pkg.tar.zst
+          pacman -U --noconfirm "${dir}"/kubidm-clients-[0-9]*.pkg.tar.zst
+          kubidm --help > /dev/null
+          kanidm --help > /dev/null
+          pacman -Qlq kubidm-clients | grep -v '/$' | LC_ALL=C sort > /tmp/installed
+          diff - /tmp/installed <<'FILES'
+          /usr/bin/kanidm
+          /usr/bin/kubidm
+          /usr/share/bash-completion/completions/kubidm
+          /usr/share/fish/vendor_completions.d/kubidm.fish
+          /usr/share/kubidm/config
+          /usr/share/licenses/kubidm-clients/LICENSE.md
+          /usr/share/zsh/site-functions/_kubidm
+          FILES
+
+      # With the archive that the Release workflow would make from that build.
+      - name: Build and install kubidm-clients-bin
+        run: |
+          set -euo pipefail
+          dir=/tmp/head/kubidm-clients-bin
+          scripts/package-cli-archive.sh 0.0.0 x86_64-unknown-linux-gnu \
+            /tmp/head/kubidm-clients/src/kubidm-0.0.0/target/release "${dir}"
+          # The PKGBUILD has a checksum for aarch64 too. Nothing builds that file here.
+          cp "${dir}/kubidm-0.0.0-x86_64-unknown-linux-gnu.tar.gz" \
+            "${dir}/kubidm-0.0.0-aarch64-unknown-linux-gnu.tar.gz"
+          python scripts/aur-package.py pkgbuild kubidm-clients-bin v0.0.0 "${dir}"
+          chown -R builder "${dir}"
+          pacman -R --noconfirm kubidm-clients
+          runuser -l builder -c "cd ${dir} && makepkg --syncdeps --noconfirm && makepkg --printsrcinfo"
+          namcap "${dir}/PKGBUILD" "${dir}"/kubidm-clients-bin-*.pkg.tar.zst
+          pacman -U --noconfirm "${dir}"/kubidm-clients-bin-*.pkg.tar.zst
+          kubidm --help > /dev/null
+          pacman -Qlq kubidm-clients-bin | grep -v '/$' | LC_ALL=C sort |
+            sed 's|licenses/kubidm-clients-bin/|licenses/kubidm-clients/|' | diff /tmp/installed -
+          pacman -R --noconfirm kubidm-clients-bin
+
+      # What the publish workflow would send to the AUR for the newest release, without sending it.
+      - name: Package the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --limit 1 \
+            --json tagName --jq '.[0].tagName')"
+          gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --limit 1000 --json tagName,isPrerelease |
+            python scripts/aur-package.py select "${tag}"
+          for package in kubidm-clients kubidm-clients-bin; do
+            python scripts/aur-package.py pkgbuild "${package}" "${tag}" "/tmp/release/${package}"
+          done
+          chown -R builder /tmp/release
+          runuser -l builder -c "cd /tmp/release/kubidm-clients && makepkg --verifysource && makepkg --printsrcinfo"
+          runuser -l builder -c "cd /tmp/release/kubidm-clients-bin && makepkg --noconfirm && makepkg --printsrcinfo"
+          pacman -U --noconfirm /tmp/release/kubidm-clients-bin/kubidm-clients-bin-*.pkg.tar.zst
+          kubidm --help > /dev/null
