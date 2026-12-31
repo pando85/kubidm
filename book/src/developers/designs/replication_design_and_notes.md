@@ -1019,6 +1019,35 @@ for any cid. This allows range requests to be made for efficient selection of wh
 
 After an incremental replication is applied, the RUV is updated to reflect the application of these differences.
 
+### Indexes After a Pull
+
+Kubidm differs from upstream here. Upstream reloads the schema on every pull, and a reload of the schema rebuilds all
+indexes at commit. So the cost of a pull with one changed entry grows with the size of the database.
+
+The schema is not replicated. It only depends on the domain level and the version of the server. So a pull changes the
+schema, and with it the set of indexes, only if it changes the domain level of the consumer:
+
+- The consumer has another domain level than its supplier, or the pull brings a domain entry with another level: the
+  schema is loaded and all indexes are rebuilt.
+- A refresh replaces all entries: all indexes are rebuilt.
+- Any other pull: the backend updates the indexes with each entry that it writes, as it does for a local change. What
+  depends on the pulled entries, such as access controls, keys and dynamic groups, is still reloaded.
+
+A new version of the server can index more attributes, or fewer, at the same domain level. Start up compares the index
+tables with the schema and rebuilds all of them if one is missing, or if there is one that the schema does not use. This
+is before replication starts.
+
+An index that misses an entry gives wrong search and access results without an error, and no pull repairs it later. So:
+
+- An upstream sync can bring the reload back in `consumer_apply_changes_v1` without a conflict. The tests in
+  `repl/tests/index_content.rs` fail then.
+- After each replication test with two servers, the indexes are compared with the entries before anything rebuilds them.
+  If that fails, fix the index update. Don't add a rebuild.
+- Start up compares only the names of the index tables. If a patch release changes how the keys of an index are made, it
+  must also rebuild all indexes once at start up. Otherwise the old keys stay.
+
+`kubidmd database reindex` rebuilds all indexes by hand.
+
 ## Lagging / Advanced Consumers
 
 Replication relies on each node periodically communicating for incremental updates. This is because of _deletes_. A
