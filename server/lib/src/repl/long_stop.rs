@@ -14,6 +14,7 @@
 
 use super::proto::{ReplAnchoredCidRange, ReplRefreshContext};
 use super::ruv::ReplicationUpdateVectorTransaction;
+use crate::be::BackendTransaction;
 use crate::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
