@@ -450,7 +450,7 @@ tool work on Debian 12 and 13 and on Ubuntu 24.04, 26.04 and 26.10. arm64 and ho
 | Item                                                                                                                     | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
 | The book points to Kanidm's packages, and no longer to package addresses that do not exist                               | ✅     | [#787](https://github.com/pando85/kubidm/pull/787) |
-| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ✅     |                                                    |
+| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ✅     | [#827](https://github.com/pando85/kubidm/pull/827) |
 
 The job starts a container with systemd and sshd for each version, on amd64 and arm64, and checks sign-in, groups, SSH
 keys, sudo, offline use and the command line tool. It then moves the host to our packages and back. It is not required,
@@ -482,7 +482,7 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 | The packages name the project owner as their maintainer, no longer an upstream developer                             | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
-| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ✅     |                                                    |
+| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ✅     | [#827](https://github.com/pando85/kubidm/pull/827) |
 | Package page of the book: how to add the repository, how to check the key, and how to move over                      | ✅     | [#801](https://github.com/pando85/kubidm/pull/801) |
 
 ## Won't do ❌
