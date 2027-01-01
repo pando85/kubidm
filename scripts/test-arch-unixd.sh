@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2153 # STATE, SERVER and others come from upgrade-test-lib.sh
+# shellcheck disable=SC2034,SC2153 # the sourced libraries read and set the variables
 # The AUR packages of the Unix integration against our server, on Arch Linux and on the architecture
 # of this machine. The host is a container with systemd and sshd.
 #
@@ -28,7 +28,6 @@ if [[ $# -ne 1 || ! -d "$1" ]]; then
 fi
 PACKAGES="$(cd "$1" && pwd)"
 
-# shellcheck disable=SC2034 # the variables before "source" are used in upgrade-test-lib.sh
 TEST_NAME=arch-unixd
 UPGRADE_DOMAIN=idm.packages.test
 NEW_SERVER_IMAGE="${SERVER_IMAGE:-ghcr.io/pando85/kubidmd:devel}"
