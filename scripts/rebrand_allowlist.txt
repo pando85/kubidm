@@ -157,3 +157,7 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 ^book/src/integrations/pam_and_nsswitch\.md$	pam_kanidm\.so
 ^book/src/integrations/pam_and_nsswitch\.md$	`kanidm`
 ^book/src/integrations/pam_and_nsswitch\.md$	(of|packages of) Kanidm( may)?
+^book/src/integrations/pam_and_nsswitch\.md$	kanidm-bin|pacman -R kanidm
+^book/src/integrations/pam_and_nsswitch\.md$	#go-back-to-the-package-of-kanidm
+^book/src/integrations/pam_and_nsswitch\.md$	\(kubidm\|kanidm\)
+^platform/arch/kubidm-unixd\.install$	/run/kanidm-unixd

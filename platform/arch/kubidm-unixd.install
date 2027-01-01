@@ -23,6 +23,13 @@ post_upgrade() {
     echo "      systemctl restart kubidm-unixd"
 }
 
+post_remove() {
+    # Made by our tmpfiles entry. The daemon of upstream Kanidm can't start while it is there.
+    if [[ "$(readlink /run/kanidm-unixd)" == /run/kubidm-unixd ]]; then
+        rm -f /run/kanidm-unixd
+    fi
+}
+
 pre_remove() {
     echo "==> If you remove this for good, take Kubidm out of /etc/pam.d and /etc/nsswitch.conf first:"
     echo "      $_book#undo-it-on-arch-linux"

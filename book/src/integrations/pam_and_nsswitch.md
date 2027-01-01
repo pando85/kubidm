@@ -402,8 +402,10 @@ change that file. This is the file of the package `pambase` with the lines for K
 can replace it. If you did, change it by hand:
 
 - Add the lines with `pam_localuser.so` and `pam_kubidm.so`.
-- Raise the number after `success=` in the two lines of `pam_systemd_home.so` and in the `auth` line of `pam_unix.so`.
-  These numbers count the lines to skip, so they must be exact.
+- Raise these numbers after `success=`. They count the lines to skip, so they must be exact:
+  - `pam_systemd_home.so`: from 2 to 4 in its `auth` line, and from 1 to 3 in its `account` line. Its `password` line
+    stays at 1.
+  - `pam_unix.so`: from 1 to 3 in its `auth` line.
 - In the `auth` line of `pam_unix.so`, change `default=bad` to `default=ignore`.
 
 <!-- arch-test: system-auth -->
@@ -447,6 +449,10 @@ session    optional                    pam_permit.so
 
 When an update of `pambase` changes this file, pacman keeps yours and writes the new one as
 `/etc/pam.d/system-auth.pacnew`. Merge them.
+
+The lines with `pam_faillock.so`, which the file of `pambase` has already, now count failed passwords of Kubidm accounts
+too. After 3 failures within 15 minutes, this host refuses the account for 10 minutes. `faillock --user <account name>`
+shows the failures, and `sudo faillock --user <account name> --reset` removes them.
 
 `su` has its own file, which does not use `system-auth`, so it does not take Kubidm accounts. `passwd` does not change
 the password of a Kubidm account: change it in Kubidm.
@@ -495,8 +501,11 @@ stay in use. Keep a root shell open until you have tested a sign-in.
    sudo systemctl disable --now kanidm-unixd kanidm-unixd-tasks
    ```
 
-2. [Install](#1-install) our package. pacman asks to remove the package of Kanidm: answer yes.
-3. pacman saves a configuration file that you changed, and that belonged to the removed package, with the ending
+2. If the package `kanidm` or `kanidm-bin` is installed, remove it: `sudo pacman -R kanidm` or
+   `sudo pacman -R kanidm-bin`. It only pulls in the other packages of Kanidm, and pacman can't replace one of them
+   while it is there.
+3. [Install](#1-install) our package. pacman asks to remove the package of Kanidm: answer yes.
+4. pacman saves a configuration file that you changed, and that belonged to the removed package, with the ending
    `.pacsave`. Move it back, and start the daemon:
 
    <!-- arch-test: move-after -->
@@ -517,15 +526,55 @@ one sign-in with it.
 
 ### Undo it on Arch Linux
 
-Put PAM and nsswitch back first, and remove the package last. Keep a root shell open.
+For a host that was set up with the steps above. If yours moved from the packages of Kanidm, you have no backups of PAM
+and nsswitch: [go back to the package of Kanidm](#go-back-to-the-package-of-kanidm) instead.
+
+PAM and nsswitch go back first, and the package goes last. Run the commands in a root shell (`sudo -i`). They put all of
+`/etc/pam.d` and `/etc/nsswitch.conf` back to how they were before steps 3 and 4, and each one runs only if the ones
+before it worked. If nothing changes at all, a backup is missing or already names the modules: then take the lines out
+by hand before you remove the package.
 
 <!-- arch-test: undo -->
 
 ```bash
-sudo cp -a /root/pam.d.backup/. /etc/pam.d/
-sudo cp /root/nsswitch.conf.backup /etc/nsswitch.conf
-sudo rm -f /etc/ssh/sshd_config.d/10-kubidm.conf /etc/sudoers.d/kubidm
-sudo systemctl try-reload-or-restart sshd
-sudo systemctl disable --now kubidm-unixd kubidm-unixd-tasks
-sudo pacman -R kubidm-unixd-clients-bin
+sudo test -f /root/pam.d.backup/system-auth -a -f /root/nsswitch.conf.backup &&
+! sudo grep -rqE 'pam_(kubidm|kanidm)' /root/pam.d.backup &&
+! sudo grep -qE '^(passwd|group):.*(kubidm|kanidm)' /root/nsswitch.conf.backup &&
+sudo cp -a /root/pam.d.backup/. /etc/pam.d/ &&
+sudo cp /root/nsswitch.conf.backup /etc/nsswitch.conf &&
+sudo rm -f /etc/ssh/sshd_config.d/10-kubidm.conf /etc/sudoers.d/kubidm &&
+sudo systemctl try-reload-or-restart sshd &&
+sudo systemctl disable --now kubidm-unixd kubidm-unixd-tasks &&
+sudo pacman -R "$(pacman -Qq | grep -xE 'kubidm-unixd-clients(-bin)?')"
 ```
+
+The last command removes the one of `kubidm-unixd-clients` and `kubidm-unixd-clients-bin` that is installed.
+
+### Go back to the package of Kanidm
+
+A host that moved still has the names of Kanidm everywhere, so the package of Kanidm can take over again. Keep a root
+shell open.
+
+1. Stop our daemons:
+
+   <!-- arch-test: back-before -->
+
+   ```bash
+   sudo systemctl disable --now kubidm-unixd kubidm-unixd-tasks
+   ```
+
+2. Install `kanidm-unixd-clients-bin` or `kanidm-unixd-clients` from the AUR. pacman asks to remove our package: answer
+   yes.
+3. Start the daemon of Kanidm:
+
+   <!-- arch-test: back-after -->
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now kanidm-unixd
+   ```
+
+If you changed `/etc/kanidm` for the move, the old files are in `/root/kanidm.backup`.
+
+To use neither, first take the lines with `pam_kanidm.so` out of `/etc/pam.d` and `kanidm` out of `nsswitch.conf`, and
+only then remove the package.

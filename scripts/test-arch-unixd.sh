@@ -42,7 +42,7 @@ source scripts/host-sign-in-lib.sh
 HOST_IMAGE="${RUN_ID}-host-image"
 BOOK=book/src/integrations/pam_and_nsswitch.md
 # The blocks of the book that have "<!-- arch-test: NAME -->" above them.
-BLOCKS=(configure start nsswitch backup system-auth sshd sudo move-before move-after undo)
+BLOCKS=(configure start nsswitch backup system-auth sshd sudo move-before move-after back-before back-after undo)
 # /etc/pam.d/system-auth of pambase 20260616, which the file in the book was made from.
 STOCK_SYSTEM_AUTH=2bb19ead55a7b9014d107eec63cc015426c39d93ddc8af3322649ff5f8b45d5b
 HOST_ENV+=(STOCK_SYSTEM_AUTH)
@@ -124,13 +124,9 @@ h_local_accounts() {
 
 h_local() {
     local out
-    if UNIX_PW=not-the-password h_ssh_password c1_local true; then
-        echo "c1_local signed in with a wrong password"
-        return 1
-    fi
-    echo "ok local account: a wrong password is refused"
     out="$(h_retry h_ssh_password c1_local 'id -un')"
     h_expect "local account: SSH with password" c1_local "${out}"
+    h_password_refused c1_local not-the-password "local account: a wrong password is refused"
     out="$(h_retry h_ssh_key c1_local 'id -un')"
     h_expect "local account: SSH with key" c1_local "${out}"
     out="$(h_retry h_sudo c1_local)"
@@ -147,20 +143,21 @@ h_local() {
 }
 
 h_local_without_daemon() {
-    local rc=0
+    # Not "h_local || ...": set -e is off in a function that is called like that.
+    trap 'systemctl start kubidm-unixd kubidm-unixd-tasks' EXIT
     systemctl stop kubidm-unixd-tasks kubidm-unixd
-    h_local || rc=$?
-    systemctl start kubidm-unixd kubidm-unixd-tasks
-    return "${rc}"
+    h_local
+    h_password_refused "c1_user@${DOMAIN}" not-the-password \
+        "without the daemons, a wrong password of a Kubidm account is refused"
 }
 
 # What is left when the package goes away and PAM still names the module.
 h_local_without_module() {
-    local rc=0 module=/usr/lib/security/pam_kubidm.so
+    local module=/usr/lib/security/pam_kubidm.so
+    # shellcheck disable=SC2064 # the path as it is now
+    trap "mv ${module}.away ${module}" EXIT
     mv "${module}" "${module}.away"
-    h_local || rc=$?
-    mv "${module}.away" "${module}"
-    return "${rc}"
+    h_local
 }
 
 # The command line tool and the Unix integration, which have to install side by side.
@@ -265,6 +262,30 @@ h_undo() {
     h_local
 }
 
+# On a moved host there are no backups of PAM and nsswitch: the block of the book must do nothing.
+h_undo_without_backup() {
+    local before
+    before="$(h_etc_sums)"
+    if h_book undo; then
+        echo "the block that undoes the setup ran without a backup"
+        return 1
+    fi
+    if ! diff <(echo "${before}") <(h_etc_sums); then
+        echo "the block that undoes the setup changed files of /etc without a backup"
+        return 1
+    fi
+    h_running kubidm-unixd kubidm-unixd-tasks
+    pacman -Q kubidm-unixd-clients
+}
+
+h_back_to_kanidm() {
+    h_book back-before
+    h_pacman_replace /home/builder/kanidm-bin/kanidm-unixd-clients-bin-[0-9]*.pkg.tar.zst
+    h_gone kubidm-unixd-clients
+    h_book back-after
+    h_running kanidm-unixd kanidm-unixd-tasks
+}
+
 h_install_kanidm() {
     local dir=/home/builder/kanidm-bin
     # --nodeps: it is one of several packages of this PKGBUILD, and pacman -U gets what it needs.
@@ -348,9 +369,6 @@ s_book() {
     substitute "${dir}/configure" posix_group c1_login
     substitute "${dir}/sudo" posix_group c1_sudo
     substitute "${dir}/undo" 'pacman -R ' 'pacman -R --noconfirm '
-    if ! compgen -G "${PACKAGES}/kubidm-unixd-clients-bin-*.pkg.tar.zst" >/dev/null; then
-        substitute "${dir}/undo" kubidm-unixd-clients-bin kubidm-unixd-clients
-    fi
 }
 
 s_images() {
@@ -430,5 +448,8 @@ check "our package: sign-in right after the move, from the cache of Kanidm's dae
 step "start the server" start_idm
 check "our package: the daemon reaches the server again" host h_reconnect
 check "our package: sign-in after the move" host h_checks kubidm online
+check "the block of the book that undoes the setup does nothing without backups" host h_undo_without_backup
+check "go back to Kanidm's package as the book says" host h_back_to_kanidm
+check "${K} again: sign-in" host h_checks kanidm online
 
 finish "Arch Linux packages on $(uname -m)"

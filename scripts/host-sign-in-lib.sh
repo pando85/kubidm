@@ -81,13 +81,24 @@ h_sudo() {
     printf '%s\n' "${UNIX_PW}" | h_ssh_key "$1" "sudo -S -k -p '' id -u"
 }
 
-# h_expect <what> <expected> <actual>
+# h_expect <what> <expected> <actual>. It exits: a return would go unseen wherever set -e is off,
+# such as in a function that is called as "f || ...".
 h_expect() {
     if [[ "$2" != "$3" ]]; then
         echo "MISMATCH $1: expected '$2' got '$3'"
-        return 1
+        exit 1
     fi
     echo "ok $1"
+}
+
+# h_password_refused <user> <password> <what>. Only says something after a sign-in that worked:
+# an sshd that is down refuses everybody.
+h_password_refused() {
+    if UNIX_PW="$2" h_ssh_password "$1" true; then
+        echo "$1 signed in: $3"
+        exit 1
+    fi
+    echo "ok $3"
 }
 
 # h_checks <kanidm|kubidm> <online|offline> [command line tools...]: whose daemon has to be
@@ -136,6 +147,11 @@ h_checks() {
     # shellcheck disable=SC2016 # HOME of the account, not of root
     out="$(h_retry h_ssh_password "${user}" 'id -un && test -w "$HOME" && echo home')"
     h_expect "SSH with password, and a home directory" "${user}"$'\n'home "${out}"
+    # Not before the sign-in above: without the server the first one has to work.
+    h_password_refused "${user}" not-the-password "a wrong password is refused"
+    h_password_refused "c1_nobody@${DOMAIN}" "${UNIX_PW}" "an unknown user is refused"
+    # The server takes no password for a second after a wrong one.
+    sleep 2
     out="$(h_retry h_ssh_key "${user}" 'id -un')"
     h_expect "SSH with key" "${user}" "${out}"
     out="$(h_retry h_sudo "${user}")"
@@ -143,11 +159,18 @@ h_checks() {
 
     if [[ "${mode}" == online ]]; then
         getent passwd c1_other >/dev/null
-        if h_ssh_password "${other}" true; then
-            echo "${other} signed in, but is in no group that may"
+        h_password_refused "${other}" "${UNIX_PW}" "an account outside of the login group is refused"
+        # It has a key that sshd gets, so it is the account phase that refuses.
+        out="$(h_retry runuser -u nobody -- "${daemon}_ssh_authorizedkeys" "${other}")"
+        if [[ "${out}" != *ssh-ed25519* ]]; then
+            echo "no SSH key of ${other}: ${out}"
             return 1
         fi
-        echo "ok an account outside of the login group is refused"
+        if h_ssh_key "${other}" true; then
+            echo "${other} signed in with its key, but is in no group that may"
+            return 1
+        fi
+        echo "ok an account outside of the login group is refused with its SSH key too"
         for cli in "$@"; do
             rm -rf /root/.cache/kanidm_tokens /root/.cache/kubidm_tokens
             "${cli}" login -D c1_user --password "${PRIMARY_PW}"
@@ -243,7 +266,9 @@ s_accounts() {
         adm group add-members "${name}" c1_user
     done
     ssh-keygen -q -t ed25519 -N '' -C packages-test -f "${WORK_DIR}/id"
-    adm person ssh add-publickey c1_user test "$(cat "${WORK_DIR}/id.pub")"
+    for name in c1_user c1_other; do
+        adm person ssh add-publickey "${name}" test "$(cat "${WORK_DIR}/id.pub")"
+    done
 }
 
 # Starts the host HOST from HOST_IMAGE.
