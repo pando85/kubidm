@@ -374,10 +374,13 @@ async fn test_repl_long_stop_clock_corrected_after_start(a: &QueryServer, b: &Qu
         c.qs,
         ahead + Duration::from_secs(1),
         BUSY,
-        vec![Modify::Present(
-            Attribute::Description,
-            Value::new_utf8s("changed with the wrong clock"),
-        )],
+        vec![
+            Modify::Purged(Attribute::Description),
+            Modify::Present(
+                Attribute::Description,
+                Value::new_utf8s("changed with the wrong clock"),
+            ),
+        ],
     )
     .await;
 
