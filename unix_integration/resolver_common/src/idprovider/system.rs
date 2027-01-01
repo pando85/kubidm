@@ -740,6 +740,11 @@ mod tests {
         ));
     }
 
+    async fn shadow_has_changed(provider: &SystemProvider) -> bool {
+        let inner = provider.current().await;
+        provider.shadow_has_changed(&inner)
+    }
+
     /// Old dates are noticed, but still used.
     #[tokio::test]
     async fn test_shadow_file_changes_alone() {
@@ -766,21 +771,21 @@ mod tests {
         provider
             .reload(vec![user("root", 0)], vec![shadow(None)], vec![])
             .await;
-        assert!(!provider.shadow_has_changed(&provider.current().await));
+        assert!(!shadow_has_changed(&provider).await);
         assert_eq!(provider.authorise(&root, now).await, Some(true));
 
         // Tools replace the file.
         let new = dir.path().join("shadow+");
         fs::write(&new, "root:!:20000:::::1:\n").expect("write");
         fs::rename(&new, &shadow_file).expect("rename");
-        assert!(provider.shadow_has_changed(&provider.current().await));
+        assert!(shadow_has_changed(&provider).await);
         assert_eq!(provider.authorise(&root, now).await, Some(true));
 
         // The tasks daemon sends the change.
         provider
             .reload(vec![user("root", 0)], vec![shadow(Some(now))], vec![])
             .await;
-        assert!(!provider.shadow_has_changed(&provider.current().await));
+        assert!(!shadow_has_changed(&provider).await);
         assert_eq!(provider.authorise(&root, now).await, Some(false));
     }
 
