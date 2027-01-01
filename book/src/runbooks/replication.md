@@ -228,7 +228,8 @@ What to do:
    The refusal then ends once the supplier has pulled.
 2. If the refusal goes on, or the log line changed to `this server has missed changes of another server for too long`,
    [check that the supplier is the outdated node](#which-node-is-outdated). Take it out of the load balancer.
-3. Look at what was changed on the supplier since it was cut off, and write it down. No other node gets these changes.
+3. Look at what was changed on the supplier since it was cut off, and write it down. Nodes that refuse it do not get
+   these changes.
 4. Refresh the supplier from this node, or from another good one, with steps 2 and 3 of [Fix](#fix). Don't refresh this
    node from the supplier: that brings deleted accounts back.
 5. Repeat the changes that you wrote down.
