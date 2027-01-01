@@ -279,9 +279,9 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 
 ### U3: admin console GA
 
-The admin console (`/ui/admin`) shows for everyone who can manage people, groups, OAuth2 clients or delegations, or may
-see the state of the server, and has only the pages that are of use to them. OAuth2 clients can be viewed, created and
-deleted there, and are changed with the command line tool.
+The admin console (`/ui/admin`) shows for everyone who can manage people, groups, OAuth2 clients, delegations or SCIM
+targets, or may see the state of the server, and has only the pages that are of use to them. OAuth2 clients can be
+viewed, created and deleted there, and are changed with the command line tool.
 
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
@@ -292,8 +292,8 @@ deleted there, and are changed with the command line tool.
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Delegation management                                 | ✅                                              | ✅     | [#802](https://github.com/pando85/kubidm/pull/802) |
-| SCIM target management: status, dry-run and reconcile | ✅                                              | ⏳     |                                                    |
-| Federation provider management and account linking    | ⚠️ federation CLI/SDK and account-linking first | ⏳     |                                                    |
+| SCIM target management: status, dry-run and reconcile | ✅                                              | ✅     | [#822](https://github.com/pando85/kubidm/pull/822) |
+| Federation provider management and account linking    | ✅ CLI and SDK for federation and account links | ⏳     |                                                    |
 
 The command line tool and the SDK for federation providers and account linking are done
 ([#764](https://github.com/pando85/kubidm/pull/764)), so the federation pages can start.
@@ -400,6 +400,7 @@ this.
 | `kubidmd approval-policy` help named `kubidm approval policy`; the real path is `kubidm system approval policy`                                                                                                                                                                                                                                                                   | ✅     | [#746](https://github.com/pando85/kubidm/pull/746) |
 | Security review: outbound SCIM, cap response body size and add a per-pass deadline                                                                                                                                                                                                                                                                                                | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Outbound SCIM: keep a bearer token that a target repeats out of the last error, logs and audit events                                                                                                                                                                                                                                                                             | ✅     | [#772](https://github.com/pando85/kubidm/pull/772) |
+| Outbound SCIM: **Switch off** also stops a run that has already started. The engine reads again whether the target is on, and not in a trial, before each operation. Until then the dialog says that a run goes on                                                                                                                                                                | ⏳     |                                                    |
 | Security review: redact `SecretValue` in the `Debug` output of `Value` (TRACE logs)                                                                                                                                                                                                                                                                                               | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Request log: no query values, reset tokens or passwords in the log or in traces                                                                                                                                                                                                                                                                                                   | ✅     | [#737](https://github.com/pando85/kubidm/pull/737) |
 | The `trace` log lines about creating and changing entries, and the `Debug` output of entries, filters and changes, don't show secrets. The names of the attributes stay                                                                                                                                                                                                           | ✅     | [#742](https://github.com/pando85/kubidm/pull/742) |

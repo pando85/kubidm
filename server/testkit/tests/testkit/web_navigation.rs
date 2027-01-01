@@ -296,11 +296,12 @@ async fn test_web_navigation_counts_decisions(rsclient: &KubidmClient) {
     }
 }
 
-const ADMIN_LISTS: [&str; 5] = [
+const ADMIN_LISTS: [&str; 6] = [
     "/ui/admin/persons",
     "/ui/admin/groups",
     "/ui/admin/oauth2",
     "/ui/admin/delegations",
+    "/ui/admin/scim_targets",
     "/ui/admin/server",
 ];
 
@@ -319,7 +320,7 @@ fn admin_lists(html: &str) -> Vec<&'static str> {
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_administration_follows_the_rights(rsclient: &KubidmClient) {
     let sessions = setup(rsclient).await;
-    let [people, groups, oauth2, delegations, server] = ADMIN_LISTS;
+    let [people, groups, oauth2, delegations, scim_targets, server] = ADMIN_LISTS;
 
     // The same session, which knows nothing of the change.
     let plain = &sessions[PLAIN];
@@ -331,11 +332,18 @@ async fn test_web_administration_follows_the_rights(rsclient: &KubidmClient) {
         ("domain_admins", &[server]),
         // They also set who manages a group.
         ("idm_access_control_admins", &[groups, delegations]),
+        ("idm_scim_provisioning_admins", &[scim_targets]),
         // Membership alone was enough once.
         ("idm_ui_enable_experimental_features", &[]),
     ] {
         // Not for the administrators of people and groups to give.
-        let giver = if ["domain_admins", "idm_access_control_admins"].contains(&role) {
+        let giver = if [
+            "domain_admins",
+            "idm_access_control_admins",
+            "idm_scim_provisioning_admins",
+        ]
+        .contains(&role)
+        {
             &admin
         } else {
             rsclient
@@ -420,6 +428,19 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
             .expect("Failed to get the client"),
     );
 
+    let admin = session(rsclient, ADMIN_TEST_USER, ADMIN_TEST_PASSWORD).await;
+    let address = "https://nav.example.com/scim/v2";
+    admin
+        .idm_scim_target_create("nav_target", &address.parse().expect("url"), None)
+        .await
+        .expect("Failed to create the target");
+    let target = uuid_of(
+        admin
+            .idm_scim_target_get("nav_target")
+            .await
+            .expect("Failed to get the target"),
+    );
+
     // Unlocked, so only the rights are missing.
     let plain = &sessions[PLAIN];
     let missing = [
@@ -428,12 +449,15 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
         format!("/ui/admin/group/{secret}/view"),
         format!("/ui/admin/group/{secret}/edit"),
         format!("/ui/admin/oauth2/{client}/view"),
+        format!("/ui/admin/scim_target/{target}/view"),
     ];
     for path in &missing {
         let (status, html) = answer(plain, path).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
         assert!(
-            !html.contains(REVIEWER) && !html.contains("nav_secret"),
+            ![REVIEWER, "nav_secret", "nav_target"]
+                .iter()
+                .any(|hidden| html.contains(hidden)),
             "{path}"
         );
     }
@@ -455,6 +479,7 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
         "/ui/admin/groups?q=nav_secre",
         "/ui/admin/oauth2",
         "/ui/admin/oauth2?q=nav_clien",
+        "/ui/admin/scim_targets",
         "/ui/admin/person/new",
         "/ui/admin/group/new",
         "/ui/admin/oauth2/new",
@@ -465,6 +490,7 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
             secret.as_str(),
             "nav_secret",
             "nav_client",
+            "nav_target",
             "/api/admin/",
         ] {
             assert!(!html.contains(hidden), "{path} {hidden}");

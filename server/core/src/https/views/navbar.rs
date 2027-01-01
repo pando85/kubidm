@@ -34,6 +34,9 @@ pub(crate) enum Page {
     Delegations,
     /// One delegation, by the group that has the rights.
     Delegation(String),
+    ScimTargets,
+    /// One system that gets people and groups from here, by name.
+    ScimTarget(String),
     /// The state of the server that answers.
     Server,
 }
@@ -70,6 +73,8 @@ impl Page {
             | Page::Client(_)
             | Page::Delegations
             | Page::Delegation(_)
+            | Page::ScimTargets
+            | Page::ScimTarget(_)
             | Page::Server => Section::Admin,
         }
     }
@@ -91,11 +96,13 @@ impl Page {
             Page::Groups => "Groups",
             Page::OAuth2 => "OAuth2",
             Page::Delegations => "Delegations",
+            Page::ScimTargets => "SCIM targets",
             Page::Server => "This server",
             Page::Person(name)
             | Page::Group(name)
             | Page::Client(name)
-            | Page::Delegation(name) => name,
+            | Page::Delegation(name)
+            | Page::ScimTarget(name) => name,
         }
     }
 
@@ -107,6 +114,7 @@ impl Page {
             | (Page::Group(_), Page::Groups)
             | (Page::Client(_), Page::OAuth2)
             | (Page::Delegation(_), Page::Delegations)
+            | (Page::ScimTarget(_), Page::ScimTargets)
             | (Page::Request, Page::Decisions)
             | (Page::Review, Page::Reviews) => Some("true"),
             _ => (self == list).then_some("page"),
@@ -118,7 +126,7 @@ impl Page {
         match self {
             Page::Person(name) => band.person(name),
             Page::Group(name) | Page::Delegation(name) => band.group(name),
-            Page::Client(name) => band.app(name, None),
+            Page::Client(name) | Page::ScimTarget(name) => band.app(name, None),
             Page::Credentials => band.text("Your ").strong("credentials"),
             Page::Profile => band.text("Your ").strong("profile"),
             Page::Access => band.text("Your ").strong("access"),
@@ -133,17 +141,19 @@ impl Page {
             | Page::Groups
             | Page::OAuth2
             | Page::Delegations
+            | Page::ScimTargets
             | Page::Server => band.strong(self.title().to_string()),
         }
     }
 }
 
 /// The lists of the administration, and the page of the server, in the order of the section menu.
-const ADMIN_PAGES: [(Page, &str); 5] = [
+const ADMIN_PAGES: [(Page, &str); 6] = [
     (Page::People, "/ui/admin/persons"),
     (Page::Groups, "/ui/admin/groups"),
     (Page::OAuth2, "/ui/admin/oauth2"),
     (Page::Delegations, "/ui/admin/delegations"),
+    (Page::ScimTargets, "/ui/admin/scim_targets"),
     (Page::Server, "/ui/admin/server"),
 ];
 
@@ -250,6 +260,7 @@ impl NavbarCtx {
             Page::Groups => self.admin.groups,
             Page::OAuth2 => self.admin.oauth2,
             Page::Delegations => self.admin.delegations,
+            Page::ScimTargets => self.admin.scim_targets,
             Page::Server => self.admin.server,
             _ => false,
         }
@@ -297,6 +308,7 @@ mod tests {
         groups: false,
         oauth2: false,
         delegations: false,
+        scim_targets: false,
         server: false,
     };
     const ALL: AdminPages = AdminPages {
@@ -304,6 +316,7 @@ mod tests {
         groups: true,
         oauth2: true,
         delegations: true,
+        scim_targets: true,
         server: true,
     };
 
@@ -446,6 +459,16 @@ mod tests {
                 Some(("true", "/ui/admin/delegations")),
             ),
             (
+                Page::ScimTargets,
+                ("true", "/ui/admin/persons"),
+                Some(("page", "/ui/admin/scim_targets")),
+            ),
+            (
+                Page::ScimTarget("wiki".to_string()),
+                ("true", "/ui/admin/persons"),
+                Some(("true", "/ui/admin/scim_targets")),
+            ),
+            (
                 Page::Server,
                 ("true", "/ui/admin/persons"),
                 Some(("page", "/ui/admin/server")),
@@ -478,6 +501,10 @@ mod tests {
             delegations: true,
             ..NONE
         };
+        let scim_targets = AdminPages {
+            scim_targets: true,
+            ..NONE
+        };
         let server = AdminPages {
             server: true,
             ..NONE
@@ -488,6 +515,7 @@ mod tests {
             (groups, "/ui/admin/groups"),
             (oauth2, "/ui/admin/oauth2"),
             (delegations, "/ui/admin/delegations"),
+            (scim_targets, "/ui/admin/scim_targets"),
             (server, "/ui/admin/server"),
         ] {
             let html = page(Page::Apps, admin, 0);
@@ -500,6 +528,7 @@ mod tests {
                 ">Groups<",
                 ">OAuth2<",
                 ">Delegations<",
+                ">SCIM targets<",
                 ">This server<",
             ]
             .into_iter()
@@ -518,6 +547,7 @@ mod tests {
             (Page::Person("ines".to_string()), ">People<"),
             (Page::OAuth2, ">OAuth2<"),
             (Page::Delegations, ">Delegations<"),
+            (Page::ScimTarget("wiki".to_string()), ">SCIM targets<"),
         ] {
             let html = page(at.clone(), NONE, 0);
             assert_eq!(lists(&html), [list], "{at:?}");
@@ -580,6 +610,7 @@ mod tests {
         for at in [
             Page::Person(EVIL.to_string()),
             Page::Group(EVIL.to_string()),
+            Page::ScimTarget(EVIL.to_string()),
         ] {
             let html = page(at, ALL, 0);
             assert!(!html.contains(EVIL));

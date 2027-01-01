@@ -84,6 +84,8 @@ struct TargetRuntime {
     reconciled_at: Option<Duration>,
     /// The reconcile request handled by the last full reconcile.
     reconcile_request: Option<Uuid>,
+    /// The reconcile request of the last pass, also of one that failed.
+    tried_request: Option<Uuid>,
     next_boundary: Option<Duration>,
     retry_at: Option<Duration>,
     backoff: Duration,
@@ -96,6 +98,7 @@ impl TargetRuntime {
             cursor: None,
             reconciled_at: None,
             reconcile_request: None,
+            tried_request: None,
             next_boundary: None,
             retry_at: None,
             backoff: BACKOFF_MIN,
@@ -114,10 +117,8 @@ impl TargetRuntime {
 
     fn due(&self, target: &ScimTargetConfig, cursor: &ScimChangeCursor, now: Duration) -> bool {
         if let Some(retry_at) = self.retry_at {
-            // Backing off: only a requested reconcile cuts the wait short.
-            return now >= retry_at
-                || (self.reconciled_at.is_some()
-                    && target.reconcile_request != self.reconcile_request);
+            // Backing off: only a requested reconcile cuts the wait short, and only once.
+            return now >= retry_at || target.reconcile_request != self.tried_request;
         }
         self.cursor.as_ref() != Some(cursor)
             || self.next_boundary.is_some_and(|boundary| now >= boundary)
@@ -146,6 +147,7 @@ impl TargetRuntime {
         full: bool,
         now: Duration,
     ) {
+        self.tried_request = target.reconcile_request;
         match &outcome.error {
             // Cut short, the target did not fail. The snapshot is complete: it was listed if
             // this was a full reconcile, and has what was applied since. Go on from it, once
@@ -430,7 +432,10 @@ impl ScimProvisioningEngine {
     async fn record_status(&self, target: &ScimTargetConfig, outcome: &PassOutcome, now: Duration) {
         let error = outcome.error.as_ref().map(ToString::to_string);
         let pending = u32::try_from(outcome.pending).unwrap_or(u32::MAX);
-        let changed = error != target.last_error || Some(pending) != target.pending;
+        // Also the first result since the target was switched, if it is the same as before: it is
+        // a new one.
+        let changed =
+            !target.has_result || error != target.last_error || Some(pending) != target.pending;
         let success_stale = outcome.error.is_none()
             && (outcome.applied > 0
                 || target.last_success.is_none_or(|last| {
@@ -443,6 +448,11 @@ impl ScimProvisioningEngine {
         }
         let result = async {
             let mut write = self.server_write.idms.proxy_write(now).await?;
+            // Somebody switched it during the run, or deleted it. This result is about the time
+            // before, and the switch causes another run.
+            if write.qs_write.scim_target_switched_at(target.uuid)? != target.switched_at {
+                return Ok(());
+            }
             write.qs_write.scim_target_record_status(
                 target.uuid,
                 outcome.error.is_none().then_some(now),
@@ -941,6 +951,8 @@ mod tests {
             last_success: None,
             last_error: None,
             pending: None,
+            switched_at: None,
+            has_result: false,
         }
     }
 
@@ -1153,6 +1165,50 @@ mod tests {
         };
         runtime.failed(now, &err);
         assert!(runtime.retry_at.expect("retry") - now >= Duration::from_secs(120));
+    }
+
+    /// Each request is worth one try. After that, a target that fails is left alone as long as it
+    /// asked for, and the full reconcile is still due then.
+    #[test]
+    fn a_requested_reconcile_that_fails_keeps_the_backoff() {
+        const RETRY_AFTER: Duration = Duration::from_secs(120);
+        let failed = || {
+            PassOutcome::failed(
+                BTreeMap::new(),
+                0,
+                ScimClientError {
+                    status: Some(503),
+                    retry_after: Some(RETRY_AFTER),
+                    message: String::new(),
+                },
+            )
+        };
+        let cursor = ScimChangeCursor::new();
+        // The second one was never reconciled.
+        for reconciled_at in [Some(Duration::from_secs(900)), None] {
+            let mut target = test_target();
+            let mut runtime = TargetRuntime::new(ScimTargetSnapshot::default());
+            runtime.cursor = Some(cursor.clone());
+            runtime.reconciled_at = reconciled_at;
+            let mut now = Duration::from_secs(1000);
+            runtime.finished(&target, &failed(), false, now);
+            assert!(!runtime.due(&target, &cursor, now + TICK));
+
+            for _ in 0..2 {
+                target.reconcile_request = Some(Uuid::new_v4());
+                now += TICK;
+                assert!(runtime.due(&target, &cursor, now));
+                assert!(runtime.full_reconcile_due(&target, now));
+                runtime.finished(&target, &failed(), true, now);
+                assert!(!runtime.due(&target, &cursor, now + TICK));
+                assert!(!runtime.due(&target, &cursor, now + RETRY_AFTER - TICK));
+            }
+
+            let retry_at = runtime.retry_at.expect("retry");
+            assert!(retry_at >= now + RETRY_AFTER);
+            assert!(runtime.due(&target, &cursor, retry_at));
+            assert!(runtime.full_reconcile_due(&target, retry_at));
+        }
     }
 
     #[test]

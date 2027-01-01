@@ -95,7 +95,7 @@ impl Setting {
 }
 
 /// "16 hours", in the largest unit that is exact.
-fn duration_words(seconds: u32) -> String {
+pub(super) fn duration_words(seconds: u32) -> String {
     match seconds {
         s if s >= 86_400 && s % 86_400 == 0 => count((s / 86_400) as usize, "day", "days"),
         s if s >= 3600 && s % 3600 == 0 => count((s / 3600) as usize, "hour", "hours"),

@@ -192,13 +192,14 @@ the time memberships are patched, whatever the nesting.
   its operations one at a time and stops at the first failure; what is left is reported as pending.
 - **Retries.** A failed run is retried with exponential backoff (1 s doubling up to 5 min, plus up to 50 % jitter).
   `Retry-After` (in seconds, up to an hour) is honoured when it asks for a longer wait. A requested reconcile cuts the
-  wait short. A `409 Conflict` on create triggers adoption by `externalId`; a `404` on update forgets the resource, and
-  the next run creates it again. `DELETE` of a resource that is already gone succeeds.
+  wait short, once per request. A `409 Conflict` on create triggers adoption by `externalId`; a `404` on update forgets
+  the resource, and the next run creates it again. `DELETE` of a resource that is already gone succeeds.
 - **Status.** After a run the engine writes `scim_target_last_success`, `scim_target_last_error` and
   `scim_target_pending` to the target entry with an internal modify: when the error or the pending count changed, when
-  the run sent something, or when the recorded success is more than a minute old. The write is itself a change that
-  moves the RUV; the run it causes finds nothing to send and writes nothing, so it settles.
-  `kubidm system scim-target status` shows the values.
+  the run sent something, when it is the first since the target was switched, or when the recorded success is more than
+  a minute old. If the target was switched during the run, its result is not written: it is about the time before. The
+  write is itself a change that moves the RUV; the run it causes finds nothing to send and writes nothing, so it
+  settles. `kubidm system scim-target status` shows the values.
 - **Metrics.** When the metrics endpoint is enabled (`online_backup.metrics_endpoint`, see
   [Backup and Restore](../../backup_and_restore.md)), `/metrics` on the provisioning node gains
   `kubidm_scim_target_operations_total{target,operation,result}` (`result` is `success`, `error` or `dry_run`),

@@ -75,6 +75,11 @@ already has is still accepted.
 - Administrators can end the sessions of another person, with `kubidm person session status` and `destroy`. Before, the
   server answered 404, because no built-in rule allowed it. The audit event `session.revoked` says who did it. See
   [Ending the Sessions of a Person](https://pando85.github.io/kubidm/master/accounts/authentication_and_credentials.html#ending-the-sessions-of-a-person)
+- Web interface: **Admin > SCIM targets** shows the members of `idm_scim_provisioning_admins` whether each target works,
+  its last error, and which people and groups it gets. A target can be switched on and off there, tried without sending
+  anything, and compared with Kubidm at once. Before it is switched on, the page says what is deactivated or deleted
+  there. **Admin > This server** links to the targets that need a look. See
+  [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
 
 ### Changed
 

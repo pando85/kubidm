@@ -48,6 +48,7 @@ fn partner(number: u32, state: ReplicationPartnerState) -> ReplicationPartnerSta
 
 fn target(name: &str) -> ScimTargetHealth {
     ScimTargetHealth {
+        uuid: Uuid::from_u128(0x2f32),
         name: name.to_string(),
         is_partly_hidden: false,
         enabled: Some(true),
@@ -55,6 +56,7 @@ fn target(name: &str) -> ScimTargetHealth {
         last_success: Some(now() - Duration::minutes(1)),
         last_error: None,
         pending: Some(0),
+        no_result_since: None,
         reconcile_interval: std::time::Duration::from_secs(3600),
     }
 }
@@ -390,6 +392,9 @@ fn scim_targets() {
     });
     assert!(page.contains("The error: HTTP 401") && page.contains("2 changes not sent yet"));
     assert!(page.contains("kubidm system scim-target status wiki"));
+    assert!(
+        page.contains("href=\"/ui/admin/scim_target/00000000-0000-0000-0000-000000002f32/view\"")
+    );
 
     // Nobody waits for a target that is off.
     let off = ScimTargetHealth {
@@ -409,6 +414,43 @@ fn scim_targets() {
             ..target("wiki")
         })
     };
+    // Just switched on: the error is of the time before, and it is not up to date either.
+    let switched = |minutes| ScimTargetHealth {
+        pending: None,
+        no_result_since: Some(now() - Duration::minutes(minutes)),
+        ..target("wiki")
+    };
+    let line_of = |target: ScimTargetHealth| {
+        let line = scim_line(&target, now());
+        (line.label.class, line.label.words)
+    };
+    for last_error in [None, Some("HTTP 401".to_string())] {
+        let starting = ScimTargetHealth {
+            last_error,
+            ..switched(1)
+        };
+        assert_eq!(line_of(starting.clone()), ("", "No result yet".to_string()));
+        assert!(state(starting).is_empty());
+    }
+    // That takes too long.
+    assert_eq!(state(switched(6))[0].0, Level::Warning);
+    let failing = ScimTargetHealth {
+        last_error: Some("HTTP 401".to_string()),
+        ..switched(6)
+    };
+    assert_eq!(state(failing)[0].0, Level::Bad);
+    // One that sends and never had a run may lack the configuration.
+    let first = ScimTargetHealth {
+        last_success: None,
+        ..switched(1)
+    };
+    assert_eq!(state(first.clone())[0].0, Level::Unknown);
+    let trial = ScimTargetHealth {
+        dry_run: true,
+        ..first
+    };
+    assert!(state(trial).is_empty());
+
     assert!(last_success(125).is_empty());
     assert_eq!(last_success(126)[0].0, Level::Warning);
 }

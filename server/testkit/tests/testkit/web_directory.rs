@@ -96,7 +96,7 @@ impl Visitor {
     }
 }
 
-async fn login(rsclient: &KubidmClient, id: &str, password: &str) -> Visitor {
+pub(crate) async fn login(rsclient: &KubidmClient, id: &str, password: &str) -> Visitor {
     let session = rsclient.new_session().expect("Failed to create a session");
     session
         .auth_simple_password(id, password)

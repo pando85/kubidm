@@ -32,6 +32,9 @@
 		(% if navbar_ctx.has_admin_page(&crate::https::views::navbar::Page::Delegations) %)
 		(% call entry(crate::https::views::navbar::Page::Delegations, "/ui/admin/delegations") %)(% endcall %)(% include "kit/icons/delegation.html" %)Delegations</a></li>
 		(% endif %)
+		(% if navbar_ctx.has_admin_page(&crate::https::views::navbar::Page::ScimTargets) %)
+		(% call entry(crate::https::views::navbar::Page::ScimTargets, "/ui/admin/scim_targets") %)(% endcall %)(% include "kit/icons/send.html" %)SCIM targets</a></li>
+		(% endif %)
 		(% if navbar_ctx.has_admin_page(&crate::https::views::navbar::Page::Server) %)
 		(% call entry(crate::https::views::navbar::Page::Server, "/ui/admin/server") %)(% endcall %)(% include "kit/icons/server.html" %)This server</a></li>
 		(% endif %)

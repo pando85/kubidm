@@ -231,6 +231,8 @@ pub(super) struct Refusal {
     pub(super) commands: Vec<String>,
     /// Offer to unlock in a new tab, so that what was entered here stays.
     pub(super) unlock: bool,
+    /// The page is out of date. This one has what is so now.
+    pub(super) reopen: Option<String>,
     /// The reason is ours. The person needs the id to ask about it.
     pub(super) show_id: bool,
 }
@@ -243,12 +245,18 @@ impl Refusal {
             next: None,
             commands: Vec::new(),
             unlock: false,
+            reopen: None,
             show_id: false,
         }
     }
 
     pub(super) fn next(mut self, next: impl Into<String>) -> Self {
         self.next = Some(next.into());
+        self
+    }
+
+    pub(super) fn reopen(mut self, path: String) -> Self {
+        self.reopen = Some(path);
         self
     }
 
@@ -636,6 +644,15 @@ pub(super) fn link_of(entry: &DirectoryRef) -> Option<String> {
         .entry
         .as_ref()
         .map(|(kind, _)| path_of(*kind, &entry.uuid))
+}
+
+/// The words at the start of a line.
+pub(super) fn capitalized(words: &str) -> String {
+    let mut letters = words.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
 }
 
 /// "3 groups", "1 group" or "no groups".

@@ -9,11 +9,13 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
+use super::switch::{has_result, switched_at};
 use crate::be::BackendTransaction;
 use crate::idm::account::Account;
 use crate::plugins::dyngroup::rule_refers_to_membership;
 use crate::plugins::memberof::time_bounded_grants_suppressed;
 use crate::prelude::*;
+use crate::repl::cid::Cid;
 use crate::repl::ruv::ReplicationUpdateVectorTransaction;
 use crate::server::approval::jit::jit_memberships;
 use kubidm_proto::constants::{
@@ -61,6 +63,10 @@ pub struct ScimTargetConfig {
     pub last_success: Option<OffsetDateTime>,
     pub last_error: Option<String>,
     pub pending: Option<u32>,
+    /// The last time it was switched on, off, or between a trial and sending.
+    pub switched_at: Option<Cid>,
+    /// The three values above are of a run after that.
+    pub has_result: bool,
 }
 
 impl ScimTargetConfig {
@@ -93,6 +99,8 @@ impl ScimTargetConfig {
                 .get_ava_single_utf8(Attribute::ScimTargetLastError)
                 .map(str::to_string),
             pending: entry.get_ava_single_uint32(Attribute::ScimTargetPending),
+            switched_at: switched_at(entry),
+            has_result: has_result(entry),
         })
     }
 }
@@ -554,6 +562,8 @@ mod tests {
             last_success: None,
             last_error: None,
             pending: None,
+            switched_at: None,
+            has_result: false,
         };
 
         let mut read = server.read().await.expect("read");
@@ -683,6 +693,8 @@ mod tests {
             last_success: None,
             last_error: None,
             pending: None,
+            switched_at: None,
+            has_result: false,
         };
 
         let mut read = server.read().await.expect("read");
