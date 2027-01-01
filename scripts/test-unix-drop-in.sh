@@ -11,6 +11,7 @@
 #     the upstream binary, PAM and NSS names resolve, and glibc binds the
 #     `_nss_kanidm_*` symbols for `passwd: kanidm`,
 #   - checks that the PAM module writes nothing to the standard output of sudo,
+#   - checks which local accounts pass the account phase of PAM, without and with the daemons,
 #   - purges kanidm-unixd, which must not delete the configuration in use,
 #   - installs kanidm-unixd again, which must find its unit names free,
 #   - switches once more on a host where the administrator diverted one of the files.
@@ -51,7 +52,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
-apt-get install -y -qq libpam-runtime binutils >/dev/null
+apt-get install -y -qq libpam-runtime binutils pamtester >/dev/null
 
 # State left behind by upstream Kanidm's packages.
 old=/tmp/kanidm-unixd
@@ -115,6 +116,82 @@ grep -q 'Unix socket stream setup error' /tmp/sudo.err || { cat /tmp/sudo.err; f
 cfg=$(/usr/sbin/kanidm_unixd --skip-root-check --configtest 2>&1 || true)
 grep -q '/etc/kanidm/unixd' <<<"$cfg" || { echo "$cfg"; fail "unixd did not read /etc/kanidm/unixd"; }
 grep -q 'posix_group' <<<"$cfg" || { echo "$cfg"; fail "pam_allowed_login_groups from [kanidm] was lost"; }
+
+# Local accounts that must not be used are refused in the account phase, which is the only one that
+# a sign-in with an SSH key has. All others pass, whatever their password is. In the stack of
+# Debian pam_unix comes first. In the other one our module decides alone.
+grep -q pam_kubidm /etc/pam.d/common-account || fail "common-account does not use pam_kubidm"
+echo '@include common-account' > /etc/pam.d/local-debian
+printf '%s\n' 'account sufficient pam_kubidm.so ignore_unknown_user' 'account required pam_deny.so' \
+    > /etc/pam.d/local-alone
+# The password of a new account is locked.
+for user in local-valid local-expired local-inactive local-late; do
+    useradd "$user"
+done
+# After the last date that the daemons can have.
+chage --expiredate 9999999 local-late
+usermod --expiredate 1970-01-02 local-expired
+chage --lastday 2020-01-01 --maxdays 30 --inactive 10 local-inactive
+
+passes() { pamtester "$1" "$2" acct_mgmt </dev/null >/tmp/pamtester.log 2>&1; }
+retry() {
+    for _ in $(seq 30); do
+        if "$@"; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
+check_local_accounts() {
+    local service user
+    for service in local-debian local-alone; do
+        for user in root local-valid local-late; do
+            passes "$service" "$user" || { cat /tmp/pamtester.log; fail "$1: $service refused $user"; }
+        done
+        for user in local-expired local-inactive; do
+            ! passes "$service" "$user" || fail "$1: $service accepted $user"
+        done
+    done
+    echo "ok local accounts, $1"
+}
+check_local_accounts "without the daemons"
+
+mkdir -p /run/kubidm-unixd /var/cache/kubidm-unixd /var/lib/kubidm-unixd
+printf '%s\n' "version = '2'" 'hsm_type = "soft"' > /tmp/unixd-local
+kubidm_unixd --skip-root-check --unixd-config /tmp/unixd-local </dev/null >>/tmp/unixd.log 2>&1 &
+unixd=$!
+retry test -S /run/kubidm-unixd/sock || { cat /tmp/unixd.log; fail "kubidm_unixd did not start"; }
+# Nobody is locked out as long as the daemon does not know the dates.
+for user in root local-valid local-late; do
+    passes local-alone "$user" || { cat /tmp/unixd.log; fail "$user was refused without kubidm_unixd_tasks"; }
+done
+retry grep -q 'has not sent its shadow entry' /tmp/unixd.log || { cat /tmp/unixd.log; fail "the daemon was not asked"; }
+
+kubidm_unixd_tasks </dev/null >/tmp/tasks.log 2>&1 &
+tasks=$!
+refused() { ! passes local-alone "$1"; }
+retry refused local-expired || { cat /tmp/unixd.log /tmp/tasks.log; fail "the daemon accepted local-expired"; }
+check_local_accounts "with the daemons"
+# It was the daemon that refused, not the module without it.
+retry grep -q 'Refusing a local account that has expired' /tmp/unixd.log || { cat /tmp/unixd.log; fail "the daemon did not refuse local-expired"; }
+
+# The daemon learns about a change.
+usermod --expiredate '' local-expired
+retry passes local-alone local-expired || { cat /tmp/unixd.log /tmp/tasks.log; fail "local-expired is still refused"; }
+
+# Without kubidm_unixd_tasks it can't, but it says so.
+kill "$tasks"
+wait "$tasks" || true
+: > /tmp/unixd.log
+usermod --expiredate 1970-01-02 local-valid
+passes local-alone local-valid || { cat /tmp/unixd.log; fail "local-valid was refused"; }
+retry grep -q 'has not sent the last change' /tmp/unixd.log || { cat /tmp/unixd.log; fail "no warning about old dates"; }
+
+kill "$unixd"
+wait "$unixd" || true
+rm -rf /run/kubidm-unixd
+for user in local-valid local-expired local-inactive local-late; do
+    userdel "$user"
+done
 
 # dpkg removed kanidm-unixd, but still knows its configuration files. Purging it
 # must not take them away from kubidm-unixd.

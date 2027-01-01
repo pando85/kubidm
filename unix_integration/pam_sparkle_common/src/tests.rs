@@ -419,6 +419,66 @@ fn pam_fallback_acct_mgmt_expired() {
     );
 }
 
+/// The account phase follows the dates of the shadow entry, also when the password is locked.
+#[test]
+fn pam_fallback_acct_mgmt_aging() {
+    let day = |day: i64| OffsetDateTime::UNIX_EPOCH + time::Duration::days(day);
+    let locked = EtcShadow {
+        name: "tobias".to_string(),
+        password: CryptPw::Invalid,
+        epoch_change_seconds: Some(day(100)),
+        ..Default::default()
+    };
+    let aged = EtcShadow {
+        days_max_password_age: Some(10),
+        days_inactivity_period: Some(5),
+        ..locked.clone()
+    };
+
+    for (shadow, test_time, expected) in [
+        (locked.clone(), day(20000), PamResultCode::PAM_SUCCESS),
+        (
+            EtcShadow {
+                epoch_expire_seconds: Some(day(200)),
+                ..locked.clone()
+            },
+            day(200),
+            PamResultCode::PAM_ACCT_EXPIRED,
+        ),
+        // The password must be changed, which this module can't do.
+        (
+            EtcShadow {
+                epoch_change_seconds: Some(day(0)),
+                ..locked
+            },
+            day(200),
+            PamResultCode::PAM_SUCCESS,
+        ),
+        (aged.clone(), day(114), PamResultCode::PAM_SUCCESS),
+        // It was not changed in time.
+        (aged, day(115), PamResultCode::PAM_AUTHTOK_EXPIRED),
+    ] {
+        let case = format!("{shadow:?} at {test_time}");
+        let mut req_opt = RequestOptions::fallback_fixture();
+        if let RequestOptions::Test {
+            shadow: entries, ..
+        } = &mut req_opt
+        {
+            *entries = vec![shadow];
+        }
+        let pamh = TestHandler::from(vec![
+            Event::ServiceInfo(PamServiceInfo::default()),
+            Event::Account("tobias"),
+        ]);
+
+        assert_eq!(
+            core::acct_mgmt(&pamh, &ModuleOptions::default(), req_opt, test_time),
+            expected,
+            "{case}"
+        );
+    }
+}
+
 #[test]
 fn pam_fallback_sm_open_session() {
     let req_opt = RequestOptions::fallback_fixture();

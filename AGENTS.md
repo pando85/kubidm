@@ -348,6 +348,14 @@ release) have to refuse each other instead, and converge once both nodes are upg
   Extending `upgrade_keeps` to a migration that can run on one replica alone is as bad: the change never replicates. The
   members and classes that built-in groups ship with are frozen per domain level (`shipped_groups_guard.rs`). See
   [Migrations and Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#migrations-and-change-identifiers)
+- Reading or changing the database in `QueryServer::new` before `LongStop::new`, or dropping `long_stop` from there,
+  from the commit of a refresh, the checked call from `apply_refresh`, or passing `None` instead of
+  `after_long_stop.then_some(..)` in `repl_task` (no test covers that line): a server that was off for over 7 days then
+  doesn't repair itself, or takes old content without the check, and deleted accounts come back. Calling
+  `set_no_own_changes` in more places than start work, `purge_recycled` and applied replication loses changes: anything
+  else must stop the repair. An upstream sync can revert this in `server/mod.rs`, `repl/consumer.rs` or
+  `server/core/src/repl/mod.rs` without a conflict. See
+  [Repair After a Long Stop](book/src/developers/designs/replication_design_and_notes.md#repair-after-a-long-stop)
 - Letting a tombstone or a live entry win by another rule than `is_purged_at` in `merge_state`, dropping the check for
   missing entries in `consumer_apply_changes_v1`, or letting it start an automatic refresh (#766): deleted accounts come
   back, revocations are lost, or a server can't start again. An upstream sync can revert this in `entry.rs` or
