@@ -75,6 +75,15 @@ already has is still accepted.
 - Administrators can end the sessions of another person, with `kubidm person session status` and `destroy`. Before, the
   server answered 404, because no built-in rule allowed it. The audit event `session.revoked` says who did it. See
   [Ending the Sessions of a Person](https://pando85.github.io/kubidm/master/accounts/authentication_and_credentials.html#ending-the-sessions-of-a-person)
+- The strength that new passwords need can be configured, for home servers: `password_minimum_strength` in `server.toml`
+  or `KUBIDM_PASSWORD_MINIMUM_STRENGTH`, with 2, 3 or 4. The default stays 4. It counts for account and UNIX passwords.
+  The minimum length, the refusal of names and the bad list don't change, and existing passwords stay valid. Use 3 or 4
+  if the server can be reached from the internet. If you have several servers, set the same value on all of them. See
+  [Password Quality](https://pando85.github.io/kubidm/master/accounts/account_policy.html#password-quality). Before you
+  go back to an older version, remove the line from `server.toml`: older versions don't start with it, and
+  `kubidmd database restore` refuses it too. The environment variable does no harm
+- `kubidm system pw-badlist upload --minimum-strength` for servers that ask for less than 4. Without it, passwords that
+  such a server accepts are left out of the upload
 - Web interface: **Admin > SCIM targets** shows the members of `idm_scim_provisioning_admins` whether each target works,
   its last error, and which people and groups it gets. A target can be switched on and off there, tried without sending
   anything, and compared with Kubidm at once. Before it is switched on, the page says what is deactivated or deleted
@@ -87,12 +96,18 @@ already has is still accepted.
   `kubidm group account-policy password-minimum-length` now also counts below the defaults, for the account password and
   for the UNIX password. If several groups set one, the largest counts, and groups that set none don't take part.
   Without a value the defaults stay: 10 characters with a second factor, and 15 if a password alone is enough. The value
-  can be from 8 to 128, others are refused. A stored value out of this range counts as 8 or 128. The strength check
-  still refuses practically every password with 10 characters or fewer. Existing passwords stay valid. See
+  can be from 8 to 128, others are refused. A stored value out of this range counts as 8 or 128. By default the strength
+  check still refuses practically every password with 10 characters or fewer. Existing passwords stay valid. See
   [Setting Minimum Password Length](https://pando85.github.io/kubidm/master/accounts/account_policy.html#setting-minimum-password-length)
 - `kubidm person posix set-password` uses the same minimum length as the web interface and
   `kubidm person credential update`: the one of the account policy. It always asked for 15, whatever the policy said. It
   also counts characters now, not bytes. While servers run different versions, the server that sets the password decides
+- `kubidm person posix set-password` says why a password is too weak, like the web interface. It said that the password
+  was on the bad list, also if it was not
+- `kubidm person posix set-password` refuses a password that has the name, the display name or the mail address of the
+  person in it, like the web interface
+- If `kubidmd` can't read `server.toml`, it prints the number of the line, the name of the setting and the reason. It no
+  longer prints the content of the file, which can have secrets
 - Replication: a server no longer rebuilds all its indexes each time it pulls changes. That took longer the more entries
   the database had, and other changes had to wait for it. Indexes are still rebuilt when the schema changes, on a
   refresh, and at start up if they are not those of this version

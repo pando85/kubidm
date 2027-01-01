@@ -29,6 +29,7 @@ use crate::{
             Oauth2ResourceServersWriteTransaction,
         },
         oauth2_client::OAuth2ClientProvider,
+        password_strength::check_pw_strength,
         radius::RadiusAccount,
         scim::SyncAccount,
         serviceaccount::ServiceAccount,
@@ -49,6 +50,7 @@ use concread::{
 };
 use kubidm_lib_crypto::CryptoPolicy;
 use kubidm_proto::{
+    config::PasswordMinimumStrength,
     internal::{
         ApiToken, CredentialStatus, PasswordFeedback, RadiusAuthToken, ScimSyncToken, UatPurpose,
         UserAuthToken,
@@ -66,7 +68,6 @@ use tokio::sync::{
 use tracing::trace;
 use url::Url;
 use webauthn_rs::prelude::{Webauthn, WebauthnBuilder};
-use zxcvbn::{zxcvbn, Score};
 
 #[cfg(test)]
 use crate::idm::event::PasswordChangeEvent;
@@ -100,6 +101,8 @@ pub struct IdmServer {
     qs: QueryServer,
     /// The configured crypto policy for the IDM server. Later this could be transactional and loaded from the db similar to access. But today it's just to allow dynamic pbkdf2rounds
     crypto_policy: CryptoPolicy,
+    /// Kubidm: the strength that new passwords need, from the configuration of this server.
+    password_minimum_strength: PasswordMinimumStrength,
     async_tx: UnboundedSender<DelayedAction>,
     /// [Webauthn] verifier/config
     webauthn: Webauthn,
@@ -153,6 +156,7 @@ pub struct IdmServerCredUpdateTransaction<'a> {
     pub(crate) webauthn: &'a Webauthn,
     pub(crate) cred_update_sessions: BptreeMapReadTxn<'a, Uuid, CredentialUpdateSessionMutex>,
     pub(crate) crypto_policy: &'a CryptoPolicy,
+    pub(crate) password_minimum_strength: PasswordMinimumStrength,
 }
 
 /// This contains read-only methods, like getting users, groups and other structured content.
@@ -169,6 +173,7 @@ pub struct IdmServerProxyWriteTransaction<'a> {
     pub(crate) cred_update_sessions: BptreeMapWriteTxn<'a, Uuid, CredentialUpdateSessionMutex>,
     pub(crate) sid: Sid,
     crypto_policy: &'a CryptoPolicy,
+    pub(crate) password_minimum_strength: PasswordMinimumStrength,
     webauthn: &'a Webauthn,
     pub(crate) oauth2rs: Oauth2ResourceServersWriteTransaction<'a>,
     pub(crate) applications: LdapApplicationsWriteTransaction<'a>,
@@ -264,6 +269,7 @@ impl IdmServer {
             cred_update_sessions: BptreeMap::new(),
             qs,
             crypto_policy,
+            password_minimum_strength: PasswordMinimumStrength::default(),
             async_tx,
             webauthn,
             oauth2rs: Arc::new(oauth2rs),
@@ -284,6 +290,12 @@ impl IdmServer {
         idm_write_txn.commit()?;
 
         Ok((idm_server, idm_server_delayed, idm_server_audit))
+    }
+
+    /// Kubidm: the strength that new passwords need on this server, if not the default.
+    pub fn with_password_minimum_strength(mut self, strength: PasswordMinimumStrength) -> Self {
+        self.password_minimum_strength = strength;
+        self
     }
 
     /// Start an auth txn
@@ -373,6 +385,7 @@ impl IdmServer {
             qs_write,
             sid,
             crypto_policy: &self.crypto_policy,
+            password_minimum_strength: self.password_minimum_strength,
             webauthn: &self.webauthn,
             oauth2rs: self.oauth2rs.write(),
             applications: self.applications.write(),
@@ -391,6 +404,7 @@ impl IdmServer {
             webauthn: &self.webauthn,
             cred_update_sessions: self.cred_update_sessions.read(),
             crypto_policy: &self.crypto_policy,
+            password_minimum_strength: self.password_minimum_strength,
         })
     }
 
@@ -2215,31 +2229,9 @@ impl IdmServerProxyWriteTransaction<'_> {
             .check_pw_length(cleartext)
             .map_err(|feedback| OperationError::PasswordQuality(vec![feedback]))?;
 
-        // does the password pass zxcvbn?
-
-        let entropy = zxcvbn(cleartext, related_inputs);
-
-        // Unix PW's are a single factor, so we enforce good pws
-        if entropy.score() < Score::Four {
-            // The password is too week as per:
-            // https://docs.rs/zxcvbn/2.0.0/zxcvbn/struct.Entropy.html
-            let feedback: zxcvbn::feedback::Feedback =
-                entropy.feedback().cloned().ok_or_else(|| {
-                    security_info!("zxcvbn returned no feedback when score < 3");
-                    // Return some generic feedback when the password is this bad.
-                    OperationError::PasswordQuality(vec![
-                        PasswordFeedback::UseAFewWordsAvoidCommonPhrases,
-                        PasswordFeedback::AddAnotherWordOrTwo,
-                        PasswordFeedback::NoNeedForSymbolsDigitsOrUppercaseLetters,
-                    ])
-                })?;
-
-            security_info!(?feedback, "pw quality feedback");
-
-            return Err(OperationError::PasswordQuality(vec![
-                PasswordFeedback::BadListed,
-            ]));
-        }
+        // is it without names, and does it pass zxcvbn?
+        check_pw_strength(cleartext, related_inputs, self.password_minimum_strength)
+            .map_err(OperationError::PasswordQuality)?;
 
         // check a password badlist to eliminate more content
         // we check the password as "lower case" to help eliminate possibilities
@@ -2832,6 +2824,7 @@ mod tests {
     use compact_jwt::{traits::JwsVerifiable, JwsCompact, JwsEs256Verifier, JwsVerifier};
     use kubidm_lib_crypto::CryptoPolicy;
     use kubidm_proto::{
+        config::PasswordMinimumStrength,
         internal::PasswordFeedback,
         v1::{AuthAllowed, AuthIssueSession, AuthMech},
     };
@@ -3759,6 +3752,97 @@ mod tests {
             )
             .expect("Failed to remove the policy");
         assert_unix_min_length(txn, &internal, UUID_ADMIN, 15, &PW_14, &PW_15);
+    }
+
+    /// Kubidm: the configured strength counts for a UNIX password that somebody else sets too, and a
+    /// weak password is not said to be on the bad list.
+    #[idm_test]
+    async fn test_idm_unix_password_minimum_strength(
+        idms: &IdmServer,
+        _idms_delayed: &IdmServerDelayed,
+    ) {
+        // With a score of 2, 3 and 4.
+        const PASSWORDS: [&str; 3] = ["vq7Rk-2m", "vq7Rk-2mX", "vq7Rk-2mXzL"];
+        // A score of 2.
+        const BADLISTED: &str = "hx4Wt-9b";
+        // Refused for the name, with every value. Without it the score would be 4.
+        const WITH_NAME: [&str; 2] = ["testperson1@example.com", "testperson1-7k!qz"];
+
+        for (password, score) in PASSWORDS.into_iter().zip(2u8..).chain([(BADLISTED, 2)]) {
+            assert_eq!(u8::from(zxcvbn::zxcvbn(password, &[]).score()), score);
+        }
+
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        create_posix_testperson(&mut idms_prox_write);
+        create_length_group(
+            &mut idms_prox_write,
+            "length_group",
+            Some(8),
+            UUID_TESTPERSON_1,
+        );
+        idms_prox_write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_SYSTEM_CONFIG,
+                &ModifyList::new_append(Attribute::BadlistPassword, Value::new_iutf8n(BADLISTED)),
+            )
+            .expect("Failed to change the bad list");
+        idms_prox_write.commit().expect("Failed to commit txn");
+
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        // Nothing is configured.
+        assert_eq!(
+            idms_prox_write.password_minimum_strength,
+            PasswordMinimumStrength::Four
+        );
+        for minimum in [
+            PasswordMinimumStrength::Four,
+            PasswordMinimumStrength::Three,
+            PasswordMinimumStrength::Two,
+        ] {
+            idms_prox_write.password_minimum_strength = minimum;
+            let mut set = |password: &str| {
+                let change = UnixPasswordChangeEvent::new_internal(UUID_TESTPERSON_1, password);
+                match idms_prox_write.set_unix_account_password(&change) {
+                    Ok(()) => Vec::new(),
+                    Err(OperationError::PasswordQuality(feedback)) => feedback,
+                    Err(err) => panic!("{err:?}"),
+                }
+            };
+            for (password, score) in PASSWORDS.into_iter().zip(2u8..) {
+                let feedback = set(password);
+                assert_eq!(
+                    feedback.is_empty(),
+                    score >= minimum.score(),
+                    "{password} {minimum}: {feedback:?}"
+                );
+                assert!(
+                    !feedback.contains(&PasswordFeedback::BadListed),
+                    "{password} {minimum}"
+                );
+            }
+            assert_eq!(set("vq7Rk-2"), vec![PasswordFeedback::TooShort(8)]);
+            for password in WITH_NAME {
+                assert_eq!(
+                    set(password),
+                    vec![
+                        PasswordFeedback::NamesAndSurnamesByThemselvesAreEasyToGuess,
+                        PasswordFeedback::AvoidDatesAndYearsThatAreAssociatedWithYou,
+                    ],
+                    "{password} {minimum}"
+                );
+            }
+            // zxcvbn knows the name too, also if it is written in another way.
+            assert!(!set("Testperson1").is_empty(), "{minimum}");
+            let feedback = set(BADLISTED);
+            assert_eq!(
+                feedback.contains(&PasswordFeedback::BadListed),
+                minimum == PasswordMinimumStrength::Two,
+                "{minimum}: {feedback:?}"
+            );
+            assert!(!feedback.is_empty(), "{minimum}");
+        }
     }
 
     #[idm_test]

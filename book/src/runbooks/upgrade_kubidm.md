@@ -79,6 +79,10 @@ The old version refuses a database that the new one has raised. It may not even 
 store data that the old one doesn't know, such as a credential reset link made after the upgrade from 1.13.0-rc.2. Then
 it does not start, and the log shows `unknown variant` and `SerdeJsonError`, not a word about a newer release.
 
+The old version also refuses a `server.toml` with an option that it doesn't know, for every command, also for
+`kubidmd database restore`. If you set `password_minimum_strength`, which is new after 1.13.0-rc.6, remove the line
+first. The variable `KUBIDM_PASSWORD_MINIMUM_STRENGTH` does no harm.
+
 The restore runs with the version you go back **to**, so that version decides which steps you need:
 
 | You go back to                          | Steps                                                               |

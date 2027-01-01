@@ -1505,7 +1505,7 @@ fn main() -> ExitCode {
         match ServerConfigUntagged::new(config_path) {
             Ok(c) => Some(c),
             Err(err) => {
-                eprintln!("ERROR: Configuration Parse Failure: {err:?}");
+                eprintln!("ERROR: Configuration Parse Failure: {err}");
                 return ExitCode::FAILURE;
             }
         }
@@ -2694,6 +2694,7 @@ mod tests {
             "KUBIDM_LOG_LEVEL",
             "KUBIDM_DOMAIN",
             "KUBIDM_BRANDING_LOGO",
+            "KUBIDM_PASSWORD_MINIMUM_STRENGTH",
             "KUBIDM_ONLINE_BACKUP_SCHEDULE",
         ] {
             assert!(top.contains(variable), "{top}");

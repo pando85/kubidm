@@ -2,8 +2,10 @@
 //! request posts what the forms of the page post.
 
 use kubidm_client::{ClientError, KubidmClient, StatusCode};
-use kubidm_proto::internal::{CredentialDetailType, OperationError, COOKIE_CU_SESSION_TOKEN};
-use kubidmd_core::config::ServerRole;
+use kubidm_proto::internal::{
+    CredentialDetailType, OperationError, PasswordFeedback, COOKIE_CU_SESSION_TOKEN,
+};
+use kubidmd_core::config::{PasswordMinimumStrength, ServerRole};
 use kubidmd_lib::credential::totp::{Totp, TotpAlgo, TotpDigits};
 use kubidmd_testkit::{
     ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD, IDM_ADMIN_TEST_USER,
@@ -502,6 +504,83 @@ async fn test_web_account_policy_and_locked_sessions(rsclient: &KubidmClient) {
     let refused = browser.post("/ui/reset/add_password", &form).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     refused.assert_has("toast");
+}
+
+/// The configured strength reaches the page, and `kubidm person posix set-password`.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica, password_minimum_strength = PasswordMinimumStrength::Three)]
+async fn test_web_account_password_minimum_strength(rsclient: &KubidmClient) {
+    // With a score of 2 and 3.
+    const TOO_WEAK: &str = "vq7Rk-2m";
+    const ENOUGH: &str = "vq7Rk-2mX";
+    // The name of the person is in it.
+    const WITH_NAME: &str = "testperson-7k!qz";
+
+    create_person(rsclient, "testperson", Some(PASSWORD)).await;
+    rsclient
+        .auth_simple_password(ADMIN_TEST_USER, ADMIN_TEST_PASSWORD)
+        .await
+        .expect("Failed to login");
+    rsclient
+        .group_account_policy_password_minimum_length_set("idm_all_persons", 8)
+        .await
+        .expect("Failed to set the policy");
+
+    let browser = Browser::signed_in(rsclient, "testperson", PASSWORD, true).await;
+    browser.get("/ui/update_credentials").await;
+    // The page checks while the person types. An accepted password shows no advice.
+    for (password, advice) in [
+        (TOO_WEAK, Some("Add another word or two.")),
+        (WITH_NAME, Some("Names and surnames by themselves")),
+        (ENOUGH, None),
+    ] {
+        let form = [("new_password", password), ("new_password_check", "")];
+        let check = browser.post("/ui/api/check_password_strength", &form).await;
+        if let Some(advice) = advice {
+            assert_eq!(check.status, StatusCode::UNPROCESSABLE_ENTITY, "{password}");
+            check.assert_has(advice);
+        } else {
+            assert_eq!(check.status, StatusCode::OK, "{password}");
+            check.assert_has_not(r#"<p class="k-err"><svg"#);
+            check.assert_has_not(r#"aria-invalid="true""#);
+        }
+    }
+    for path in ["/ui/reset/add_password", "/ui/reset/set_unixcred"] {
+        let form = |password| [("new_password", password), ("new_password_check", password)];
+        let refused = browser.post(path, &form(TOO_WEAK)).await;
+        assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+        refused.assert_has("Add another word or two.");
+        let set = browser.post(path, &form(ENOUGH)).await;
+        assert_eq!(set.status, StatusCode::OK, "{path}");
+        set.assert_has("<b>Not saved yet:</b>");
+    }
+
+    as_idm_admin(rsclient).await;
+    for (password, advice) in [
+        (TOO_WEAK, vec![PasswordFeedback::AddAnotherWordOrTwo]),
+        (
+            WITH_NAME,
+            vec![
+                PasswordFeedback::NamesAndSurnamesByThemselvesAreEasyToGuess,
+                PasswordFeedback::AvoidDatesAndYearsThatAreAssociatedWithYou,
+            ],
+        ),
+    ] {
+        let refused = rsclient
+            .idm_person_account_unix_cred_put("testperson", password)
+            .await;
+        assert!(
+            matches!(
+                &refused,
+                Err(ClientError::Http(_, Some(OperationError::PasswordQuality(feedback)), _))
+                    if *feedback == advice
+            ),
+            "{password}: {refused:?}"
+        );
+    }
+    rsclient
+        .idm_person_account_unix_cred_put("testperson", ENOUGH)
+        .await
+        .expect("Failed to set the UNIX password");
 }
 
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]

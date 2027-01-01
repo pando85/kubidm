@@ -1,4 +1,5 @@
 use clap::{builder::PossibleValue, Args, Subcommand, ValueEnum};
+use kubidm_proto::config::PasswordMinimumStrength;
 use kubidm_proto::constants::CLIENT_TOKEN_CACHE;
 use kubidm_proto::internal::ImageType;
 use kubidm_proto::scim_v1::{
@@ -1454,10 +1455,14 @@ pub enum PwBadlistOpt {
     #[clap[name = "upload"]]
     /// Upload an extra badlist, appending to the currently configured one.
     /// This badlist will be preprocessed to remove items that are already
-    /// caught by "zxcvbn" at the configured level.
+    /// caught by "zxcvbn", see `--minimum-strength`.
     Upload {
         #[clap(value_parser, required = true, num_args(1..))]
         paths: Vec<PathBuf>,
+        /// The password_minimum_strength of the servers: 2, 3 or 4. If they differ, the lowest.
+        /// Passwords with a lower score are not uploaded, because the servers refuse them anyway.
+        #[clap(long, default_value_t)]
+        minimum_strength: PasswordMinimumStrength,
         /// Perform a dry run and display the list that would have been uploaded instead.
         #[clap(short = 'n', long)]
         dryrun: bool,

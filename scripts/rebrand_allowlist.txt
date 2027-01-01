@@ -123,6 +123,7 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 ^(pykubidm/.*)$	pykanidm|KanidmClient(Config)?|openapi_client_from_kanidm_client|kanidm_openapi_(client|codegen)|kanidm_client|kanidm\.radius
 ^server/daemon/src/main\.rs$	kanidm_db|Kanidm
 ^server/testkit/tests/testkit/mod\.rs$	mod kanidm_compat
+^server/testkit/tests/testkit/server_config_test\.rs$	KANIDM_PASSWORD_MINIMUM_STRENGTH
 ^rlm_kanidm/.*$	Kanidm|kanidm\.radius|kanidm_radiusd
 ^(server/Dockerfile|tools/Dockerfile|rlm_kanidm/Dockerfile|\.github/copilot-instructions\.md)$	kanidm/(server|tools|radius)
 ^proto/src/scim_v1/synch\.rs$	kanidm-(ipa|ldap)-sync

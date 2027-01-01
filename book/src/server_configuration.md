@@ -57,6 +57,22 @@ This example is located in
 > You MUST set the "domain" name correctly, aligned with your "origin", else the server may refuse to start or some
 > features (e.g. WebAuthn, OAuth2) may not work correctly!
 
+### Password strength
+
+New passwords need a strength of 4, which means more than 10^10 guesses. On a home server you can ask for less with
+`password_minimum_strength`, or with the environment variable `KUBIDM_PASSWORD_MINIMUM_STRENGTH`:
+
+```toml
+password_minimum_strength = 3
+```
+
+The value can be 2, 3 or 4. With another one `kubidmd configtest` fails and the server doesn't start. Put the line
+before the first `[section]` of the file, or it is not read as this option. If the value is below 4, the server says so
+in its log when it starts. If you have several servers, set the same value on all of them, because it is not replicated.
+
+Read [Password Quality](accounts/account_policy.md#password-quality) before you change it: it explains what each value
+means, also if a backup is stolen, and has an example.
+
 ### Check the configuration is valid
 
 You should test your configuration is valid before you proceed. This defaults to using `-c /data/server.toml`. The

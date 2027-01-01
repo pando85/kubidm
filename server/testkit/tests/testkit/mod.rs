@@ -40,6 +40,7 @@ mod scim_openfga_test;
 mod scim_provisioning_test;
 mod scim_target_test;
 mod scim_test;
+mod server_config_test;
 mod server_status_test;
 mod service_account;
 mod sign_in_policy_test;

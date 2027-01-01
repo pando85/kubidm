@@ -63,7 +63,7 @@ use crate::{
         verify::{BackupVerifyJob, BackupVerifyRun},
     },
     branding::Branding,
-    config::{Configuration, OnlineBackup, ServerRole},
+    config::{Configuration, OnlineBackup, PasswordMinimumStrength, ServerRole},
     interval::{IntervalActor, ProtectionGate},
     repl::ReplicationServerHandles,
     server_status::ServerStatus,
@@ -224,6 +224,7 @@ async fn setup_qs_idms(
         curtime,
     )
     .await?;
+    let idms = idms.with_password_minimum_strength(config.password_minimum_strength);
 
     Ok((query_server, idms, idms_delayed, idms_audit))
 }
@@ -1339,6 +1340,18 @@ pub async fn create_server_core(
             return Err(());
         }
     };
+
+    // Kubidm: each server has its own value, so say what this one accepts.
+    if config.password_minimum_strength < PasswordMinimumStrength::default() {
+        info!(
+            "password_minimum_strength is {}: this server accepts new account and UNIX passwords \
+             that take more than 10^{} guesses. The default is {}, which asks for more than 10^{}",
+            config.password_minimum_strength,
+            config.password_minimum_strength.guesses_log10(),
+            PasswordMinimumStrength::default(),
+            PasswordMinimumStrength::default().guesses_log10(),
+        );
+    }
 
     // Kubidm: before anything is written, and also in a config test.
     let branding = match Branding::load(&config.branding) {
