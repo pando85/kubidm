@@ -1330,18 +1330,20 @@ impl Resolver {
         self.get_nssgroup(Id::Gid(gid)).await
     }
 
-    #[instrument(level = "debug", skip(self))]
+    #[instrument(level = "debug", skip(self, current_time))]
     pub async fn pam_account_allowed(
         &self,
         account_id: &str,
         pam_info: &PamServiceInfo,
+        current_time: OffsetDateTime,
     ) -> Result<Option<bool>, Error> {
-        let current_time = SystemTime::now();
         let id = Id::Name(account_id.to_string());
 
-        if let Some(answer) = self.system_provider.authorise(&id).await {
+        if let Some(answer) = self.system_provider.authorise(&id, current_time).await {
             return Ok(Some(answer));
         };
+
+        let current_time = SystemTime::now();
 
         // Not a system account, handle with the provider.
         let token = self.get_usertoken(&id, current_time).await?;
