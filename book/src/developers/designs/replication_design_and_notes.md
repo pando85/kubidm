@@ -1175,6 +1175,48 @@ What it does not cover:
 The tests are in `server/lib/src/repl/tests/trimmed_change_ids.rs`. When an upstream sync touches one of these
 functions, keep the behaviour described here, also if git reports no conflict.
 
+### Two Deletions of the Same Entry
+
+> **Invariant:** a purge deletes a tombstone once its change ID is trimmed, also if the RUV lists the entry at a later
+> change ID.
+
+Two servers can make a tombstone of the same deleted entry at different times, T1 and T2, before they pull from each
+other. Or one of them restores the entry at T2, because it doesn't know T1 yet. The tombstone with T1 is kept on every
+server, see [the rule for tombstones](#the-rule-for-tombstones). But the server that made the change at T2 has the entry
+in its RUV at T1 and at T2, because a merge takes nothing out of the RUV.
+
+#### What broke
+
+Once T1 was trimmed, a purge found the tombstone. The RUV still had the entry at T2, so a safety check stopped the whole
+purge with `ReplInvalidRUVState`. All purges of this server failed until T2 was trimmed too. In that time it deleted no
+other tombstones, and trimmed nothing.
+
+#### What a purge does now
+
+Before the check, `reap_tombstones` takes the tombstones that it deletes out of the lists of the later change IDs
+(`forget_entries` in `server/lib/src/repl/ruv.rs`). The check still runs after that. The change IDs, the ranges and
+`expired` stay as they are, also if a list is empty then. So the purge changes nothing in what other servers compare.
+
+The purge does not wait for T2. The lists are not stored: a restart builds them from the entries, and the tombstone only
+has T1. A purge that waits would give another result after a restart, and a tombstone without a change ID in the RUV is
+never deleted.
+
+#### Why T2 protects nothing
+
+What counts is T1, the change ID that the tombstone has after the merge:
+
+- A server that knows T1 has the tombstone, and purges it itself.
+- A server that doesn't know T1, and comes back after T1 was trimmed, has missed changes of the server that made T1. It
+  is refused or told to refresh because of that range, as described above. It doesn't matter whether it knows T2.
+
+So the limits are the same as for a tombstone that only one server made. One of them is narrow: a server was cut off but
+kept running, it has recent changes of the others, and it has written something since its last change of the server that
+made T1 got too old. Until its next purge, at most 10 minutes later, it leaves that range out when others pull from it.
+They refuse changes of an entry that they have deleted, but a deleted entry that was created on that server can come
+back.
+
+The tests are in `server/lib/src/repl/tests/purge_two_deletions.rs`.
+
 ### Repair After a Long Stop
 
 A server that was off for longer than `CHANGELOG_MAX_AGE` has missed deletions and revocations, and needs a refresh.
