@@ -126,6 +126,9 @@ already has is still accepted.
 - Debian and Ubuntu packages: to go back to the packages of upstream Kanidm on Debian 12 or Ubuntu 24.04, apt needs all
   four package names. The [package page](https://pando85.github.io/kubidm/master/packaging/ppa_packages.html) now gives
   the command
+- Hosts with `kubidm-unixd`: the PAM module wrote its error messages to the standard output of the program that loaded
+  it. While `kubidm-unixd` was stopped, a script that read the output of `sudo` got error lines in it, also for local
+  accounts. The messages now go to the standard error output
 
 ## [v1.13.0-rc.6] - 2026-12-31
 

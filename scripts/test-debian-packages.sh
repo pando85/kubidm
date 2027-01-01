@@ -251,6 +251,19 @@ h_reconnect() {
     h_running kanidm-unixd kanidm-unixd-tasks
 }
 
+# sudo opens a PAM session, and scripts read what it writes: also without the daemons.
+h_sudo_output_without_daemon() {
+    local out
+    if dpkg --compare-versions "$(dpkg-query -W -f '${Version}' libpam-kubidm)" lt 1.13.0~rc.7; then
+        echo "this version writes its errors to stdout: not covered"
+        return 0
+    fi
+    trap 'systemctl start kubidm-unixd kubidm-unixd-tasks' EXIT
+    systemctl stop kubidm-unixd-tasks kubidm-unixd
+    out="$(sudo -n echo the-output </dev/null)"
+    h_expect "stdout of sudo with the daemons stopped" the-output "${out}"
+}
+
 h_is_online() {
     local out
     out="$(kanidm-unix status 2>&1)"
@@ -523,6 +536,7 @@ check "Kubidm's packages: sign-in and command line tool" host h_checks kubidm on
 step "stop the server" stop_idm
 check "Kubidm's packages: sign-in when the server is lost while the daemon runs" host h_checks kubidm offline
 step "start the server" start_idm
+check "Kubidm's packages: sudo writes only what the command does" host h_sudo_output_without_daemon
 
 phase "3. Back to the packages of upstream Kanidm"
 check "back to Kanidm's packages" host h_back_to_kanidm

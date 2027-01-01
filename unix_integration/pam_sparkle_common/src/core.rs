@@ -259,9 +259,7 @@ pub fn sm_authenticate_connected<P: PamHandler>(
                 session_id,
             } => {
                 if let Err(err) = pamh.message(msg.as_str()) {
-                    if opts.debug {
-                        println!("Message prompt failed");
-                    }
+                    debug!("Message prompt failed");
                     return err;
                 }
 
