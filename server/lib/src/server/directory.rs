@@ -25,6 +25,7 @@ use time::OffsetDateTime;
 pub mod delegations;
 pub mod oauth2;
 pub mod rules;
+pub mod scim_targets;
 
 /// How many entries are asked for in one filter.
 const LOOKUP_CHUNK: usize = 32;

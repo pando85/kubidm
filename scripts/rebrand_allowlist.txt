@@ -57,6 +57,8 @@ kanidm[-_]hsm[-_]crypto
 # --- Genuine references to upstream -------------------------------------------
 # FreeBSD port lives in the upstream ports tree.
 ^book/src/packaging/freebsd_port\.md$	security/kanidm
+# The command that goes back to upstream Kanidm's packages names them.
+^book/src/packaging/ppa_packages\.md$	sudo apt-get install kanidm kanidm-unixd libpam-kanidm libnss-kanidm
 # Upstream's ldap3 client default is quoted in the example script.
 ^examples/kanidm-ldap-sync$	Kanidm ldap3 client
 # Fork attribution in the README.

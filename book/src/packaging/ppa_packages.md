@@ -66,10 +66,30 @@ Install the packages as above. They replace those of upstream Kanidm, and keep u
 cache of the host, so people can sign in right after the change. Keep a root session open until you have tested a
 sign-in.
 
-You can then purge the old packages and remove the package list of upstream Kanidm. To go back, install the packages of
-upstream Kanidm again: they replace those of Kubidm.
+You can then purge the old packages and remove the package list of upstream Kanidm.
 
 > [!WARNING]
 >
 > Purge the old packages only while `kubidm-unixd` is installed and working. Without it, a purge of the old daemon
 > package deletes the configuration that the host uses, and nobody can sign in with a Kubidm account.
+
+## Go back to the packages of upstream Kanidm
+
+They replace ours, and keep using the configuration of the host. Keep a root session open until you have tested a
+sign-in.
+
+1. Add the package list of upstream Kanidm again, if you removed it.
+2. Install all four packages. All four are named because apt of Debian 12 and Ubuntu 24.04 does not replace our PAM and
+   NSS packages otherwise. If apt asks about a configuration file, keep yours, which is the default.
+
+   ```bash
+   sudo apt-get update
+   sudo apt-get install kanidm kanidm-unixd libpam-kanidm libnss-kanidm
+   ```
+
+3. You can then remove our key and package list:
+
+   ```bash
+   sudo apt-get purge kubidm-archive-keyring
+   sudo rm /etc/apt/sources.list.d/kubidm.sources
+   ```

@@ -57,6 +57,7 @@ The metric families, all served by `/metrics`:
 | `kubidm_replication_peers`                                  |                                 | [Replication](replication.md)                             |
 | `kubidm_replication_peers_stale`                            |                                 | [Replication](replication.md)                             |
 | `kubidm_replication_peers_foreign`                          |                                 | [Replication](replication.md)                             |
+| `kubidm_replication_peers_refusing`                         |                                 | [Replication](replication.md#every-supplier-refuses)      |
 | `kubidm_maintenance_state`                                  | `state`                         | [Maintenance](maintenance.md)                             |
 | `kubidm_time_bounded_check_last_success_timestamp_seconds`  |                                 | [Node state metrics](#node-state-metrics)                 |
 | `kubidm_protecting_groups_missing`                          |                                 | [Node state metrics](#node-state-metrics)                 |
@@ -80,7 +81,11 @@ names a peer.
   `task_poll_interval`, 1 minute by default), those that are foreign or refuse to send their changes included.
 - `kubidm_replication_peers_foreign` counts the supplier peers that answered from another domain. They never recover on
   their own.
-- The three peer counts are missing when the node can't read its replication state, which it then reports as `failed`.
+- `kubidm_replication_peers_refusing` counts the supplier peers that refuse to send their changes, because one of the
+  two servers missed changes for too long. They never recover on their own. If it equals `kubidm_replication_peers`, the
+  node is probably out of date and still signs people in, see
+  [Every supplier refuses](replication.md#every-supplier-refuses). A peer that only can't be reached is not counted.
+- The four peer counts are missing when the node can't read its replication state, which it then reports as `failed`.
 - `kubidm_maintenance_state` has one series per `state`, as `/maintenance` names them: `serving`, `draining`, `fenced`,
   `maintenance`, `recovering` and `failed`. It is independent of the replication state.
 - `kubidm_time_bounded_check_last_success_timestamp_seconds` is the Unix time at which the node last succeeded in
@@ -183,6 +188,10 @@ For monitoring, prefer `/metrics`.
          - alert: KubidmReplicationDegraded
            expr: kubidm_replication_state{state="degraded"} == 1
            for: 10m
+         - alert: KubidmAllSuppliersRefuse
+           expr: >-
+             kubidm_replication_peers_refusing > 0
+             and kubidm_replication_peers_refusing == kubidm_replication_peers
          - alert: KubidmTimeBoundedCheckStale
            expr: >-
              time() - kubidm_time_bounded_check_last_success_timestamp_seconds > 60
@@ -218,10 +227,13 @@ For monitoring, prefer `/metrics`.
            for: 15m
    ```
 
-4. When an alert fires, follow the runbook of the table above. For `KubidmNotReady`, read the `message` of `/readyz`:
-   replication states go to [Replication](replication.md), maintenance states to [Maintenance](maintenance.md). For
-   `KubidmTimeBoundedCheckStale`, search the server log for `time bounded membership`: a
-   `DatabaseLockAcquisitionTimeout` points to an overloaded node, a failed commit to its disk.
+4. When an alert fires, follow the runbook of the table above. `KubidmAllSuppliersRefuse` means that a server signs
+   people in with old data, also people who were deleted elsewhere, and `/readyz` still answers 200: act on it at once,
+   see [Every supplier refuses](replication.md#every-supplier-refuses). For `KubidmNotReady`, read the `message` of
+   `/readyz`: replication states go to [Replication](replication.md), maintenance states to
+   [Maintenance](maintenance.md). For `KubidmTimeBoundedCheckStale`, search the server log for
+   `time bounded membership`: a `DatabaseLockAcquisitionTimeout` points to an overloaded node, a failed commit to its
+   disk.
 
 ## Verify recovery
 

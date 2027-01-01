@@ -1,8 +1,9 @@
 import { expect, test } from "../guide/playwright.mjs";
 import { administrators, createGroup, createPerson, PASSWORD, setCredentials } from "./seed.mjs";
+import { startTarget } from "./scim_mock.mjs";
 import { confirm, picture, ready, signIn, unlock } from "./steps.mjs";
 
-// The pages for people, groups, OAuth2 clients and the server as pictures, and the dialogs, which need a browser.
+// The pages for people, groups, OAuth2 clients, SCIM targets and the server as pictures, and the dialogs, which need a browser.
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const heading = (page) => page.locator("h1");
 
@@ -16,12 +17,12 @@ test.beforeEach(({ page }) => {
 test.afterEach(() => expect(pageErrors).toEqual([]));
 
 /** Open a dialog, take its picture, and leave it with the button that changes nothing. */
-async function lookAtDialog(page, opener, id, name) {
+async function lookAtDialog(page, opener, id, name, stay = "Keep") {
     await opener.click();
     const dialog = page.locator(id);
-    await expect(button(dialog, "Keep")).toBeFocused();
+    await expect(button(dialog, stay)).toBeFocused();
     await picture(page, name, { wholePage: false });
-    await button(dialog, "Keep").click();
+    await button(dialog, stay).click();
     await expect(dialog).toBeHidden();
 }
 
@@ -295,6 +296,175 @@ test("OAuth2 clients", async ({ page, request }) => {
     });
 });
 
+test("SCIM targets", async ({ page, request }) => {
+    test.setTimeout(420_000);
+    const { idmAdmin, admin } = await administrators(request);
+    for (const [name, displayname] of [
+        ["leena.koski", "Leena Koski"],
+        ["bruno.reyes", "Bruno Reyes"],
+        ["anouk.meijer", "Anouk Meijer"],
+    ]) {
+        await createPerson(idmAdmin, name, displayname);
+    }
+    const secret = await setCredentials(idmAdmin, "leena.koski");
+    await createGroup(idmAdmin, "wiki_accounts", { member: ["bruno.reyes", "anouk.meijer"] });
+    await createGroup(idmAdmin, "wiki_moderators", { member: ["bruno.reyes"] });
+    await admin.addMembers("idm_scim_provisioning_admins", ["leena.koski"]);
+    await signIn(page, "leena.koski", PASSWORD, secret);
+
+    const wiki = await startTarget();
+    const broken = await startTarget({
+        error: `The licence has <b>no seats</b> left. See https://example.com/ \u202eereh\u202c ${"W".repeat(140)}`,
+    });
+    const longName = "another_target_whose_name_is_much_longer_than_a_phone_is_wide";
+    const create = async (name, address) => {
+        await admin.post("/v1/scim_target", { attrs: { name: [name], scim_target_url: [address] } });
+        return `/ui/admin/scim_target/${await admin.uuid("scim_target", name)}/view`;
+    };
+    const set = (name, attr, value) => admin.post(`/v1/scim_target/${name}/_attr/${attr}`, [value]);
+    const setToken = (name) => admin.put(`/v1/scim_target/${name}/_bearer_token`, "browser-test-token");
+    /** The server with the targets works on its own. Open the page until it has the result. */
+    const until = (path, check) =>
+        expect(async () => {
+            await page.goto(path);
+            await check({ timeout: 1000 });
+        }).toPass({ timeout: 60_000 });
+
+    try {
+        await test.step("None yet", async () => {
+            await page.goto("/ui/apps");
+            await page.getByRole("link", { name: "Admin", exact: true }).first().click();
+            await expect(page).toHaveURL(/\/ui\/admin\/scim_targets$/);
+            await expect(heading(page)).toContainText("no SCIM targets");
+            await picture(page, "scim-targets-none");
+        });
+
+        const path = await create("company_wiki", wiki.address);
+        await set("company_wiki", "scim_target_scope_group", "wiki_accounts");
+        await set("company_wiki", "scim_target_group", "wiki_moderators");
+        let locked;
+
+        await test.step("Before unlocking, and without a token", async () => {
+            await page.goto("/ui/admin/scim_targets");
+            await page.getByRole("link", { name: "company_wiki" }).click();
+            await expect(heading(page)).toContainText("company_wiki is switched off");
+            await expect(page.getByText("first confirm that it's you")).toBeVisible();
+            await expect(button(page, "Start trial")).toHaveCount(0);
+            await expect(page.locator("#target-no-token")).toBeVisible();
+            await picture(page, "scim-target-locked");
+            await setToken("company_wiki");
+            locked = await page.context().cookies();
+            await unlock(page, PASSWORD, secret);
+            await page.goto(path);
+            await expect(page.locator("#target-no-token")).toHaveCount(0);
+            await picture(page, "scim-target-off");
+        });
+
+        await test.step("A trial sends nothing", async () => {
+            const answer = wiki.hold();
+            await button(page, "Start trial").click();
+            await expect(page.getByRole("status")).toContainText("company_wiki gets nothing");
+            await expect(heading(page)).toContainText("is in a trial");
+            await expect(page.locator("#target-waiting")).toHaveText("No result yet");
+            await picture(page, "scim-target-trial-started");
+            await lookAtDialog(
+                page,
+                button(page, "Switch on"),
+                "#onModal",
+                "scim-target-switch-on-no-result",
+                "Cancel",
+            );
+            answer();
+            // Two people, a group, and who is in it.
+            await until(path, (wait) => expect(page.locator("#target-waiting")).toContainText("4 changes", wait));
+            await picture(page, "scim-target-trial");
+            expect(wiki.reads()).toBeGreaterThan(0);
+            expect(wiki.writes()).toBe(0);
+        });
+
+        await test.step("Switch it on", async () => {
+            const dialog = page.locator("#onModal");
+            await expect(dialog).toContainText("The trial found 4 changes to send.");
+            await expect(dialog).toContainText("sent before are deactivated there");
+            await lookAtDialog(page, button(page, "Switch on"), "#onModal", "scim-target-switch-on", "Cancel");
+
+            // Somebody else makes it delete accounts while this page is open.
+            await set("company_wiki", "scim_target_deprovision_delete", "true");
+            await button(page, "Switch on").click();
+            await button(dialog, "Switch on").click();
+            await expect(dialog.getByRole("alert")).toContainText("Someone changed this target");
+            await picture(page, "scim-target-switch-on-changed", { wholePage: false });
+            await dialog.getByRole("link", { name: "Show it as it is now" }).click();
+            await expect(dialog).toBeHidden();
+            await expect(dialog).toContainText("sent before are deleted there");
+            await lookAtDialog(page, button(page, "Switch on"), "#onModal", "scim-target-switch-on-delete", "Cancel");
+
+            // As if the unlocked time had ended.
+            const unlocked = await page.context().cookies();
+            await button(page, "Switch on").click();
+            await page.context().addCookies(locked);
+            await button(dialog, "Switch on").click();
+            await expect(dialog.getByRole("alert")).toContainText("First confirm that it's you.");
+            await page.context().addCookies(unlocked);
+            await button(dialog, "Switch on").click();
+            await expect(page.getByRole("status")).toContainText("company_wiki is switched on");
+            await until(path, (wait) => expect(heading(page)).toContainText("is up to date", wait));
+            await picture(page, "scim-target");
+            expect(wiki.names()).toEqual(["anouk.meijer", "bruno.reyes", "wiki_moderators"]);
+        });
+
+        await test.step("Compare now", async () => {
+            await button(page, "Compare now").click();
+            await expect(page.getByRole("status")).toContainText("You asked for a full comparison");
+            await picture(page, "scim-target-asked");
+        });
+
+        await test.step("Several, and one that fails", async () => {
+            const failing = await create("payroll", broken.address);
+            await set("payroll", "scim_target_scope_group", "wiki_accounts");
+            await set("payroll", "scim_target_deprovision_delete", "true");
+            await setToken("payroll");
+            await set("payroll", "scim_target_enabled", "true");
+            const long = await create(
+                longName,
+                "https://user:not-for-a-page@long.example.com/scim/v2?key=not-for-a-page",
+            );
+            await until(failing, (wait) => expect(page.locator("#target-state")).toContainText("no seats", wait));
+            await expect(page.locator("#target-todo")).toContainText("doesn't get changes");
+            await picture(page, "scim-target-failing");
+            await page.goto(long);
+            expect(await page.content()).not.toContain("not-for-a-page");
+            await picture(page, "scim-target-long-name");
+            await page.goto("/ui/admin/scim_targets");
+            await expect(heading(page)).toContainText("3 SCIM targets");
+            await picture(page, "scim-targets");
+        });
+
+        await test.step("Switch it off", async () => {
+            await page.goto(path);
+            const off = page.locator("aside").getByRole("button", { name: "Switch off", exact: true });
+            await lookAtDialog(page, off, "#offModal", "scim-target-switch-off");
+            await off.click();
+            await button(page.locator("#offModal"), "Switch off").click();
+            await expect(page.getByRole("status")).toContainText("What it already has stays there.");
+            await expect(heading(page)).toContainText("company_wiki is switched off");
+            // Nothing was removed there.
+            expect(wiki.names()).toHaveLength(3);
+        });
+
+        await test.step("One that is gone", async () => {
+            // Also so that the page about the server, which comes next, has only its own targets.
+            for (const name of ["company_wiki", "payroll", longName]) await admin.delete(`/v1/scim_target/${name}`);
+            await page.goto(path);
+            await expect(heading(page)).toContainText("There is no SCIM target here");
+            await picture(page, "scim-target-missing");
+        });
+    } finally {
+        wiki.stop();
+        broken.stop();
+    }
+});
+
 test("This server", async ({ page, request }) => {
     const { idmAdmin, admin } = await administrators(request);
     await createPerson(idmAdmin, "otis.brandt", "Otis Brandt");
@@ -321,6 +491,7 @@ test("This server", async ({ page, request }) => {
 
         await page.goto("/ui/apps");
         await page.getByRole("link", { name: "Admin", exact: true }).first().click();
+        await page.getByRole("navigation", { name: "Section" }).getByRole("link", { name: "This server" }).click();
         await expect(page).toHaveURL(/\/ui\/admin\/server$/);
         await expect(heading(page)).toContainText(/this server/i);
         await expect(page.locator("#server-todos")).toContainText("team_chat");

@@ -24,6 +24,7 @@ const REPLICATION_STATE: &str = "kubidm_replication_state";
 const REPLICATION_PEERS: &str = "kubidm_replication_peers";
 const REPLICATION_PEERS_STALE: &str = "kubidm_replication_peers_stale";
 const REPLICATION_PEERS_FOREIGN: &str = "kubidm_replication_peers_foreign";
+const REPLICATION_PEERS_REFUSING: &str = "kubidm_replication_peers_refusing";
 const MAINTENANCE_STATE: &str = "kubidm_maintenance_state";
 const TIME_BOUNDED_CHECK_LAST_SUCCESS: &str =
     "kubidm_time_bounded_check_last_success_timestamp_seconds";
@@ -166,6 +167,12 @@ impl NodeMetrics {
                 REPLICATION_PEERS_FOREIGN,
                 "Supplier peers that answered from another domain and need an operator.",
                 &peers.foreign,
+            );
+            write_value(
+                &mut out,
+                REPLICATION_PEERS_REFUSING,
+                "Supplier peers that refuse to send their changes and need an operator.",
+                &peers.refusing,
             );
         }
         write_states(
@@ -324,6 +331,9 @@ kubidm_replication_peers_stale 0
 # HELP kubidm_replication_peers_foreign Supplier peers that answered from another domain and need an operator.
 # TYPE kubidm_replication_peers_foreign gauge
 kubidm_replication_peers_foreign 0
+# HELP kubidm_replication_peers_refusing Supplier peers that refuse to send their changes and need an operator.
+# TYPE kubidm_replication_peers_refusing gauge
+kubidm_replication_peers_refusing 0
 # HELP kubidm_maintenance_state 1 for the maintenance state of this node, 0 for the others.
 # TYPE kubidm_maintenance_state gauge
 kubidm_maintenance_state{state=\"serving\"} 1
@@ -388,27 +398,45 @@ kubidm_time_bounded_check_last_success_timestamp_seconds 0
                 REPLICATION_PEERS,
                 REPLICATION_PEERS_STALE,
                 REPLICATION_PEERS_FOREIGN,
+                REPLICATION_PEERS_REFUSING,
             ]
             .map(|name| sample(text, name).map(str::to_string))
         };
-        let expect = |values: [&str; 3]| values.map(|value| Some(value.to_string()));
+        let expect = |values: [&str; 4]| values.map(|value| Some(value.to_string()));
 
         let text = metrics.render_at(T0, MaintenanceState::Serving);
-        assert_eq!(count(&text), expect(["2", "0", "0"]), "{text}");
+        assert_eq!(count(&text), expect(["2", "0", "0", "0"]), "{text}");
 
         // One peer synced, the other went stale.
         metrics
             .tracker
             .notify_replication_incremental_success(PEER_1, T0 + STALE);
         let text = metrics.render_at(T0 + STALE, MaintenanceState::Serving);
-        assert_eq!(count(&text), expect(["2", "1", "0"]), "{text}");
+        assert_eq!(count(&text), expect(["2", "1", "0", "0"]), "{text}");
 
         // It answers from another domain: it is foreign, and still stale.
         metrics
             .tracker
             .notify_replication_domain_mismatch(PEER_2, T0 + STALE);
         let text = metrics.render_at(T0 + STALE, MaintenanceState::Serving);
-        assert_eq!(count(&text), expect(["2", "1", "1"]), "{text}");
+        assert_eq!(count(&text), expect(["2", "1", "1", "0"]), "{text}");
+
+        // Both are stale by now. It refuses, which replaces the other domain: one of two,
+        // then both.
+        let later = T0 + 2 * STALE;
+        metrics.tracker.notify_replication_refused(PEER_2, later);
+        let text = metrics.render_at(later, MaintenanceState::Serving);
+        assert_eq!(count(&text), expect(["2", "2", "0", "1"]), "{text}");
+        metrics.tracker.notify_replication_refused(PEER_1, later);
+        let text = metrics.render_at(later, MaintenanceState::Serving);
+        assert_eq!(count(&text), expect(["2", "2", "0", "2"]), "{text}");
+
+        // A good pull from one of them clears it.
+        metrics
+            .tracker
+            .notify_replication_incremental_success(PEER_1, later);
+        let text = metrics.render_at(later, MaintenanceState::Serving);
+        assert_eq!(count(&text), expect(["2", "1", "0", "1"]), "{text}");
 
         assert!(!text.contains("example.com"), "{text}");
         assert!(!text.contains("repl://"), "{text}");

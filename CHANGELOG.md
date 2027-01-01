@@ -84,6 +84,11 @@ already has is still accepted.
   `kubidmd database restore` refuses it too. The environment variable does no harm
 - `kubidm system pw-badlist upload --minimum-strength` for servers that ask for less than 4. Without it, passwords that
   such a server accepts are left out of the upload
+- Web interface: **Admin > SCIM targets** shows the members of `idm_scim_provisioning_admins` whether each target works,
+  its last error, and which people and groups it gets. A target can be switched on and off there, tried without sending
+  anything, and compared with Kubidm at once. Before it is switched on, the page says what is deactivated or deleted
+  there. **Admin > This server** links to the targets that need a look. See
+  [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
 
 ### Changed
 
@@ -106,6 +111,11 @@ already has is still accepted.
 - Replication: a server no longer rebuilds all its indexes each time it pulls changes. That took longer the more entries
   the database had, and other changes had to wait for it. Indexes are still rebuilt when the schema changes, on a
   refresh, and at start up if they are not those of this version
+- Replication: when every supplier of a server refuses to send it its changes, the server now says so loudly. It still
+  signs people in with its old data, also people who were deleted on other servers, and `/readyz` still answers 200. New
+  metric `kubidm_replication_peers_refusing`, `peers.refusing` in `/readyz`, another `message` there, and an error in
+  the log at once and then every 10 minutes. **Add an alert**, see
+  [Every supplier refuses](https://pando85.github.io/kubidm/master/runbooks/replication.html#every-supplier-refuses)
 
 ### Fixed
 
@@ -113,6 +123,9 @@ already has is still accepted.
   the clients of that group missed this one. If the group was then deleted, the client still referred to it. A pull from
   another server repaired the index, so this mostly affects single servers. The upgrade repairs the index. Kanidm has
   the same code
+- Debian and Ubuntu packages: to go back to the packages of upstream Kanidm on Debian 12 or Ubuntu 24.04, apt needs all
+  four package names. The [package page](https://pando85.github.io/kubidm/master/packaging/ppa_packages.html) now gives
+  the command
 
 ## [v1.13.0-rc.6] - 2026-12-31
 

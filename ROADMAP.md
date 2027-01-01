@@ -55,11 +55,7 @@ the book workflow builds it once the first stable release tag exists.
   credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter. The status
   APIs are done ([#796](https://github.com/pando85/kubidm/pull/796)), and no provider list is needed. The client
   credentials and the transmitter are skipped for now.
-- **Packages and release**
-  1. A CI job for Kanidm's Debian and Ubuntu packages against our server, then our own packages, see
-     [Debian and Ubuntu packages](#debian-and-ubuntu-packages).
-  2. A "stable" version of the book.
-  3. The login storm test on a quiet machine.
+- **Packages and release:** the login storm test on a quiet machine.
 
 ### Blocked by upstream releases
 
@@ -279,9 +275,9 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 
 ### U3: admin console GA
 
-The admin console (`/ui/admin`) shows for everyone who can manage people, groups, OAuth2 clients or delegations, or may
-see the state of the server, and has only the pages that are of use to them. OAuth2 clients can be viewed, created and
-deleted there, and are changed with the command line tool.
+The admin console (`/ui/admin`) shows for everyone who can manage people, groups, OAuth2 clients, delegations or SCIM
+targets, or may see the state of the server, and has only the pages that are of use to them. OAuth2 clients can be
+viewed, created and deleted there, and are changed with the command line tool.
 
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
@@ -292,8 +288,8 @@ deleted there, and are changed with the command line tool.
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Delegation management                                 | ✅                                              | ✅     | [#802](https://github.com/pando85/kubidm/pull/802) |
-| SCIM target management: status, dry-run and reconcile | ✅                                              | ⏳     |                                                    |
-| Federation provider management and account linking    | ⚠️ federation CLI/SDK and account-linking first | ⏳     |                                                    |
+| SCIM target management: status, dry-run and reconcile | ✅                                              | ✅     | [#822](https://github.com/pando85/kubidm/pull/822) |
+| Federation provider management and account linking    | ✅ CLI and SDK for federation and account links | ⏳     |                                                    |
 
 The command line tool and the SDK for federation providers and account linking are done
 ([#764](https://github.com/pando85/kubidm/pull/764)), so the federation pages can start.
@@ -401,6 +397,7 @@ this.
 | `kubidmd approval-policy` help named `kubidm approval policy`; the real path is `kubidm system approval policy`                                                                                                                                                                                                                                                                   | ✅     | [#746](https://github.com/pando85/kubidm/pull/746) |
 | Security review: outbound SCIM, cap response body size and add a per-pass deadline                                                                                                                                                                                                                                                                                                | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Outbound SCIM: keep a bearer token that a target repeats out of the last error, logs and audit events                                                                                                                                                                                                                                                                             | ✅     | [#772](https://github.com/pando85/kubidm/pull/772) |
+| Outbound SCIM: **Switch off** also stops a run that has already started. The engine reads again whether the target is on, and not in a trial, before each operation. Until then the dialog says that a run goes on                                                                                                                                                                | ⏳     |                                                    |
 | Security review: redact `SecretValue` in the `Debug` output of `Value` (TRACE logs)                                                                                                                                                                                                                                                                                               | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Request log: no query values, reset tokens or passwords in the log or in traces                                                                                                                                                                                                                                                                                                   | ✅     | [#737](https://github.com/pando85/kubidm/pull/737) |
 | The `trace` log lines about creating and changing entries, and the `Debug` output of entries, filters and changes, don't show secrets. The names of the attributes stay                                                                                                                                                                                                           | ✅     | [#742](https://github.com/pando85/kubidm/pull/742) |
@@ -442,7 +439,7 @@ this.
 | Open question: should the OpenFGA adapter's deactivate delete only the tuples it wrote? (recommended: yes)                                                                                                                                                                                                                                                                        | ✅     | [#682](https://github.com/pando85/kubidm/pull/682) |
 | Dynamic groups follow the membership that their rule names: access through a rule on `memberof` ends with the temporary membership, just-in-time access or removal that it depends on. Each start corrects the groups an older version left wrong                                                                                                                                 | ✅     | [#759](https://github.com/pando85/kubidm/pull/759) |
 | Replication status tracks failures per peer. With another supplier that works, the node stays `degraded` and `/readyz` answers 200                                                                                                                                                                                                                                                | ✅     | [#797](https://github.com/pando85/kubidm/pull/797) |
-| Open question: should a server that all of its two or more suppliers refuse answer 503? Today it is `degraded` with 200, and people who were deleted can sign in there. For 503: it is most likely the outdated one. Against: after a long split between sites, it can also be the only good one. With one supplier it has to stay 200, because both servers get the same refusal | ⏳     |                                                    |
+| Decided 2026-12-31: `/readyz` keeps answering 200 when every replication supplier refuses a server, with no setting for 503, as a server can not know alone whether it is the outdated one. It may sign in persons who were deleted elsewhere, so it says so loudly: the metric `kubidm_replication_peers_refusing`, the `/readyz` message, an error in the log and an alert rule | ✅     | [#823](https://github.com/pando85/kubidm/pull/823) |
 | CI: a pull request builds each container image once per architecture, and the drop-in tests run on those builds                                                                                                                                                                                                                                                                   | ✅     | [#768](https://github.com/pando85/kubidm/pull/768) |
 
 ### Debian and Ubuntu packages
@@ -457,11 +454,12 @@ tool work on Debian 12 and 13 and on Ubuntu 24.04, 26.04 and 26.10. arm64 and ho
 | Item                                                                                                                     | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
 | The book points to Kanidm's packages, and no longer to package addresses that do not exist                               | ✅     | [#787](https://github.com/pando85/kubidm/pull/787) |
-| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ⏳     |                                                    |
+| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ✅     | [#827](https://github.com/pando85/kubidm/pull/827) |
 
-The job starts a container with systemd and sshd for each version, and checks sign-in, groups, SSH keys, sudo, offline
-use and the command line tool. It is not required, because Kanidm's repository keeps only its newest packages, so a new
-Kanidm release can break it without a change of ours.
+The job starts a container with systemd and sshd for each version, on amd64 and arm64, and checks sign-in, groups, SSH
+keys, sudo, offline use and the command line tool. It then moves the host to our packages and back. It is not required,
+because Kanidm's repository keeps only its newest packages, so a new Kanidm release can break it without a change of
+ours.
 
 Two limits stay in this stage. Kanidm's command line tool has no commands for what only Kubidm has, and warns about the
 server version. Upstream also supports its Unix clients only up to one minor release behind the server.
@@ -488,7 +486,7 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 | The packages name the project owner as their maintainer, no longer an upstream developer                             | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
-| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |                                                    |
+| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ✅     | [#827](https://github.com/pando85/kubidm/pull/827) |
 | Package page of the book: how to add the repository, how to check the key, and how to move over                      | ✅     | [#801](https://github.com/pando85/kubidm/pull/801) |
 
 ## Won't do ❌
