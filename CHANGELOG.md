@@ -70,12 +70,18 @@ already has is still accepted.
   this is when it was issued and expires or that it was ended, who issued it, the ID of the credential, its scope, and
   over SCIM also the authentication type. They hold no secret
 - Hosts with `kubidm-unixd`: expired local accounts are refused in the account phase of PAM, as `pam_unix` does. This
-  matters for a sign-in without a password, such as with an SSH key, for `cron` and for `su` as root. It counts for
-  accounts past their expiry date (`usermod --expiredate`), and for accounts whose password has expired and was not
-  changed within its inactivity period (`chage --inactive`), also root. **Before you upgrade**, look at both with
-  `chage --list <account>` for local accounts that you still need. Locked passwords, accounts without a shadow entry and
-  passwords that have to be changed don't matter here. The dates come from `kubidm-unixd-tasks`: as long as it has not
-  sent them, `kubidm-unixd` lets the account pass and logs a warning
+  matters for a sign-in without a password, such as with an SSH key, for `cron` and for `su` as root:
+  - It counts for accounts past their expiry date, and for accounts whose password has expired and was not changed
+    within its inactivity period. Root is no exception
+  - **This includes accounts with a locked password that only use SSH keys.** If one of their dates has passed, they
+    could sign in until now, and can't after the upgrade
+  - **Before you upgrade**, run `chage -l <account>` for each local account that you need. If "Account expires" is in the
+    past, remove the date with `chage -E -1 <account>`. If "Password inactive" is in the past, `chage -M -1 <account>`
+    switches the password age off. To keep it, use `chage -I -1 <account>`, which removes only the inactivity period:
+    then the person is asked for a new password, which doesn't work for a locked one
+  - The dates come from `kubidm-unixd-tasks`. If it does not run, a change of the dates has no effect until it runs
+    again, and if it has not sent any since `kubidm-unixd` started, every local account passes. `kubidm-unixd` logs a
+    warning in both cases
 
 ### Added
 

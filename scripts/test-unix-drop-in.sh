@@ -115,9 +115,11 @@ echo '@include common-account' > /etc/pam.d/local-debian
 printf '%s\n' 'account sufficient pam_kubidm.so ignore_unknown_user' 'account required pam_deny.so' \
     > /etc/pam.d/local-alone
 # The password of a new account is locked.
-for user in local-valid local-expired local-inactive; do
+for user in local-valid local-expired local-inactive local-late; do
     useradd "$user"
 done
+# After the last date that the daemons can have.
+chage --expiredate 9999999 local-late
 usermod --expiredate 1970-01-02 local-expired
 chage --lastday 2020-01-01 --maxdays 30 --inactive 10 local-inactive
 
@@ -132,7 +134,7 @@ retry() {
 check_local_accounts() {
     local service user
     for service in local-debian local-alone; do
-        for user in root local-valid; do
+        for user in root local-valid local-late; do
             passes "$service" "$user" || { cat /tmp/pamtester.log; fail "$1: $service refused $user"; }
         done
         for user in local-expired local-inactive; do
@@ -145,14 +147,14 @@ check_local_accounts "without the daemons"
 
 mkdir -p /run/kubidm-unixd /var/cache/kubidm-unixd /var/lib/kubidm-unixd
 printf '%s\n' "version = '2'" 'hsm_type = "soft"' > /tmp/unixd-local
-kubidm_unixd --skip-root-check --unixd-config /tmp/unixd-local </dev/null >/tmp/unixd.log 2>&1 &
+kubidm_unixd --skip-root-check --unixd-config /tmp/unixd-local </dev/null >>/tmp/unixd.log 2>&1 &
 unixd=$!
 retry test -S /run/kubidm-unixd/sock || { cat /tmp/unixd.log; fail "kubidm_unixd did not start"; }
 # Nobody is locked out as long as the daemon does not know the dates.
-for user in root local-valid; do
+for user in root local-valid local-late; do
     passes local-alone "$user" || { cat /tmp/unixd.log; fail "$user was refused without kubidm_unixd_tasks"; }
 done
-grep -q 'has not sent its shadow entry' /tmp/unixd.log || { cat /tmp/unixd.log; fail "the daemon was not asked"; }
+retry grep -q 'has not sent its shadow entry' /tmp/unixd.log || { cat /tmp/unixd.log; fail "the daemon was not asked"; }
 
 kubidm_unixd_tasks </dev/null >/tmp/tasks.log 2>&1 &
 tasks=$!
@@ -160,16 +162,24 @@ refused() { ! passes local-alone "$1"; }
 retry refused local-expired || { cat /tmp/unixd.log /tmp/tasks.log; fail "the daemon accepted local-expired"; }
 check_local_accounts "with the daemons"
 # It was the daemon that refused, not the module without it.
-grep -q 'Refusing a local account that has expired' /tmp/unixd.log || { cat /tmp/unixd.log; fail "the daemon did not refuse local-expired"; }
+retry grep -q 'Refusing a local account that has expired' /tmp/unixd.log || { cat /tmp/unixd.log; fail "the daemon did not refuse local-expired"; }
 
 # The daemon learns about a change.
 usermod --expiredate '' local-expired
 retry passes local-alone local-expired || { cat /tmp/unixd.log /tmp/tasks.log; fail "local-expired is still refused"; }
 
-kill "$tasks" "$unixd"
-wait "$tasks" "$unixd" || true
+# Without kubidm_unixd_tasks it can't, but it says so.
+kill "$tasks"
+wait "$tasks" || true
+: > /tmp/unixd.log
+usermod --expiredate 1970-01-02 local-valid
+passes local-alone local-valid || { cat /tmp/unixd.log; fail "local-valid was refused"; }
+retry grep -q 'has not sent the last change' /tmp/unixd.log || { cat /tmp/unixd.log; fail "no warning about old dates"; }
+
+kill "$unixd"
+wait "$unixd" || true
 rm -rf /run/kubidm-unixd
-for user in local-valid local-expired local-inactive; do
+for user in local-valid local-expired local-inactive local-late; do
     userdel "$user"
 done
 

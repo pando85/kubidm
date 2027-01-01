@@ -23,7 +23,7 @@ use sketching::{
     tracing_forest::{self, traits::*, util::*},
 };
 use sparkle_unix_common::{
-    constants::{DEFAULT_CONFIG_PATH, SYSTEM_GROUP_PATH, SYSTEM_PASSWD_PATH},
+    constants::{DEFAULT_CONFIG_PATH, SYSTEM_GROUP_PATH, SYSTEM_PASSWD_PATH, SYSTEM_SHADOW_PATH},
     json_codec::JsonCodec,
     legacy,
     unix_config::{HsmType, UnixdConfig},
@@ -856,8 +856,11 @@ async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) 
     // The tasks daemon sends the local accounts with their passwords, but it may start later than us or
     // not at all. We must never take a Kubidm account for a local one, so read what we can ourselves,
     // before anybody can connect.
-    let system_provider =
-        system_provider.with_files(Path::new(SYSTEM_PASSWD_PATH), Path::new(SYSTEM_GROUP_PATH));
+    let system_provider = system_provider.with_files(
+        Path::new(SYSTEM_PASSWD_PATH),
+        Path::new(SYSTEM_GROUP_PATH),
+        Path::new(SYSTEM_SHADOW_PATH),
+    );
 
     info!("Started system provider");
 

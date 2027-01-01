@@ -39,6 +39,8 @@ pub struct SystemProviderInternal {
     shadow_enabled: bool,
     /// The accounts are newer than the passwords, which only the tasks daemon can read.
     shadow_outdated: bool,
+    /// What the file with the passwords was like when the tasks daemon last sent it.
+    shadow_stamp: Option<FileStamp>,
     shadow: HashMap<String, Arc<Shadow>>,
 }
 
@@ -305,6 +307,8 @@ impl FileStamp {
 struct LocalFiles {
     passwd: PathBuf,
     group: PathBuf,
+    /// We can't read this one, only see that it has changed.
+    shadow: PathBuf,
 }
 
 impl LocalFiles {
@@ -348,6 +352,7 @@ impl SystemProvider {
                 names: Default::default(),
                 shadow_enabled: Default::default(),
                 shadow_outdated: Default::default(),
+                shadow_stamp: None,
                 shadow: Default::default(),
             }),
             files: None,
@@ -356,10 +361,11 @@ impl SystemProvider {
 
     /// Read the local accounts and groups from these files, now and whenever they have changed. Only
     /// the passwords have to come from the tasks daemon, which may not be running.
-    pub fn with_files(self, passwd: &Path, group: &Path) -> Self {
+    pub fn with_files(self, passwd: &Path, group: &Path, shadow: &Path) -> Self {
         let files = LocalFiles {
             passwd: passwd.to_path_buf(),
             group: group.to_path_buf(),
+            shadow: shadow.to_path_buf(),
         };
         let mut inner = self.inner.into_inner();
         inner.refresh(&files);
@@ -393,6 +399,7 @@ impl SystemProvider {
         let (users, groups) = match &self.files {
             Some(files) => {
                 inner.files_stamp = Some(files.stamp());
+                inner.shadow_stamp = FileStamp::new(&files.shadow);
                 let (own_users, own_groups) = files.read();
                 (
                     if own_users.is_empty() {
@@ -463,6 +470,14 @@ impl SystemProvider {
         }
     }
 
+    /// The tasks daemon has not sent the last change of the passwords and dates. It needs some seconds
+    /// for it, so if this stays true then it is not running.
+    fn shadow_has_changed(&self, inner: &SystemProviderInternal) -> bool {
+        self.files
+            .as_ref()
+            .is_some_and(|files| inner.shadow_stamp != FileStamp::new(&files.shadow))
+    }
+
     /// Whether a local account may be used now, or None if it is not a local account.
     ///
     /// Our module can be the only one in the PAM stack, or its success can end the stack although
@@ -483,6 +498,11 @@ impl SystemProvider {
             }
             return Some(true);
         };
+
+        if self.shadow_has_changed(&inner) {
+            // The old dates still count: most changes are of other accounts.
+            warn!(%name, "Checking a local account with old dates, because kubidm-unixd-tasks has not sent the last change of the shadow file yet. If this stays, check that it is running.");
+        }
 
         match shadow.aging.validity(current_time) {
             AccountValidity::Valid => Some(true),
@@ -618,11 +638,13 @@ mod tests {
         let group = dir.path().join("group");
         fs::write(&passwd, PASSWD).expect("write");
         fs::write(&group, GROUP).expect("write");
+        let shadow_file = dir.path().join("shadow");
 
         // No tasks daemon.
-        let provider = SystemProvider::new()
-            .expect("provider")
-            .with_files(&passwd, &group);
+        let provider =
+            SystemProvider::new()
+                .expect("provider")
+                .with_files(&passwd, &group, &shadow_file);
         assert_eq!(names(&provider, 0).await, Some(vec!["root".to_string()]));
         assert_eq!(names(&provider, 1500).await, Some(vec![]));
 
@@ -678,9 +700,11 @@ mod tests {
         let group = dir.path().join("group");
         fs::write(&passwd, PASSWD).expect("write");
         fs::write(&group, GROUP).expect("write");
-        let provider = SystemProvider::new()
-            .expect("provider")
-            .with_files(&passwd, &group);
+        let shadow_file = dir.path().join("shadow");
+        let provider =
+            SystemProvider::new()
+                .expect("provider")
+                .with_files(&passwd, &group, &shadow_file);
 
         let shadow = |name: &str| EtcShadow {
             name: name.to_string(),
@@ -714,6 +738,50 @@ mod tests {
             provider.auth_init(&bob, now).await,
             SystemProviderAuthInit::CredentialsUnavailable
         ));
+    }
+
+    /// Old dates are noticed, but still used.
+    #[tokio::test]
+    async fn test_shadow_file_changes_alone() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let passwd = dir.path().join("passwd");
+        let group = dir.path().join("group");
+        let shadow_file = dir.path().join("shadow");
+        fs::write(&passwd, PASSWD).expect("write");
+        fs::write(&group, GROUP).expect("write");
+        fs::write(&shadow_file, "root:!:20000::::::\n").expect("write");
+        let provider =
+            SystemProvider::new()
+                .expect("provider")
+                .with_files(&passwd, &group, &shadow_file);
+
+        let root = Id::Name("root".to_string());
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(20000);
+        let shadow = |expire: Option<OffsetDateTime>| EtcShadow {
+            name: "root".to_string(),
+            epoch_expire_seconds: expire,
+            ..Default::default()
+        };
+
+        provider
+            .reload(vec![user("root", 0)], vec![shadow(None)], vec![])
+            .await;
+        assert!(!provider.shadow_has_changed(&provider.current().await));
+        assert_eq!(provider.authorise(&root, now).await, Some(true));
+
+        // Tools replace the file.
+        let new = dir.path().join("shadow+");
+        fs::write(&new, "root:!:20000:::::1:\n").expect("write");
+        fs::rename(&new, &shadow_file).expect("rename");
+        assert!(provider.shadow_has_changed(&provider.current().await));
+        assert_eq!(provider.authorise(&root, now).await, Some(true));
+
+        // The tasks daemon sends the change.
+        provider
+            .reload(vec![user("root", 0)], vec![shadow(Some(now))], vec![])
+            .await;
+        assert!(!provider.shadow_has_changed(&provider.current().await));
+        assert_eq!(provider.authorise(&root, now).await, Some(false));
     }
 
     #[tokio::test]

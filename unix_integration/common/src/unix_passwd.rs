@@ -120,6 +120,7 @@ impl CryptPw {
 }
 
 mod timestamp_days {
+    use super::add_days;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use time::OffsetDateTime;
 
@@ -136,16 +137,13 @@ mod timestamp_days {
             .serialize(serializer)
     }
 
-    /// Deserialize an `Option<OffsetDateTime>` from the days since epoch
+    /// Deserialize an `Option<OffsetDateTime>` from the days since epoch. A day after the last date
+    /// that we can have becomes that date.
     pub fn deserialize<'a, D: Deserializer<'a>>(
         deserializer: D,
     ) -> Result<Option<OffsetDateTime>, D::Error> {
-        Option::deserialize(deserializer)?
-            .map(|value| {
-                let difference = time::Duration::days(value);
-                Ok(OffsetDateTime::UNIX_EPOCH + difference)
-            })
-            .transpose()
+        let days = Option::<i64>::deserialize(deserializer)?;
+        Ok(days.map(|days| add_days(OffsetDateTime::UNIX_EPOCH, days)))
     }
 }
 
@@ -358,6 +356,8 @@ pub struct EtcMasterPasswd {
     pub shell: String,
 }
 
+// These are seconds, but the tasks daemon sends days to the resolver. So an account on FreeBSD expires
+// there at the start of that day in UTC, and not at the exact time.
 impl From<EtcMasterPasswd> for EtcShadow {
     fn from(etc_master_passwd: EtcMasterPasswd) -> Self {
         let EtcMasterPasswd {
@@ -687,7 +687,16 @@ admin_yescrypt:$y$j9T$LdJMENpBABJJ3hIHjB1Bi.$GFxnbKnR8WaEdBMGMctf6JGMs56hU5dYcy6
             ("19000:0:-1:7:5::", 20000, Valid),
             ("19000:0:10:7:-1::", 20000, PasswordChangeRequired),
             ("-1:0:10:7:5::", 20000, Valid),
-            // No number may stop the daemon.
+            // Dates that are too late for us. No number may stop a daemon or a sign-in.
+            ("19000:0:99999:7::2932896:", 20000, Valid),
+            ("19000:0:99999:7::2932897:", 20000, Valid),
+            ("19000:0:99999:7::9999999:", 20000, Valid),
+            ("19000:0:99999:7::9223372036854775807:", 20000, Valid),
+            ("19000:0:99999:7::-9223372036854775808:", 20000, Valid),
+            ("9999999:0:10:7:5::", 20000, Valid),
+            ("9223372036854775807:0:10:7:5::", 20000, Valid),
+            ("-9223372036854775808:0:10:7:5::", 20000, Valid),
+            ("9999999:0:10:7:5:20000:", 20000, Expired),
             (
                 "19000:9223372036854775807:9223372036854775807:9223372036854775807:9223372036854775807::",
                 20000,
@@ -701,6 +710,25 @@ admin_yescrypt:$y$j9T$LdJMENpBABJJ3hIHjB1Bi.$GFxnbKnR8WaEdBMGMctf6JGMs56hU5dYcy6
         ] {
             assert_eq!(validity(dates, day), expected, "{dates} on day {day}");
         }
+    }
+
+    /// The tasks daemon sends what it has read to the resolver, which has to read it again.
+    #[test]
+    fn test_late_dates_can_be_sent() {
+        let shadow =
+            parse_linux_etc_shadow(b"late:!:9999999:0:99999:7::9999999:\nbob:!:19000::::::\n")
+                .expect("Failed to parse shadow data");
+        assert_eq!(shadow.len(), 2);
+
+        let sent = serde_json::to_string(&shadow).expect("Failed to serialize");
+        let received: Vec<EtcShadow> = serde_json::from_str(&sent).expect("Failed to deserialize");
+        assert_eq!(received.len(), 2);
+        assert_eq!(
+            AccountAging::from(&received[0])
+                .validity(OffsetDateTime::UNIX_EPOCH + time::Duration::days(20000)),
+            AccountValidity::Valid
+        );
+        assert_eq!(received[1], shadow[1]);
     }
 
     const EXAMPLE_GROUP: &str = r#"root:x:0:
