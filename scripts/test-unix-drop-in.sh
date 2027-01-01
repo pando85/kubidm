@@ -76,6 +76,9 @@ dpkg -i /tmp/kanidm-unixd.deb >/dev/null
 config_sums=$(md5sum $configs)
 sed -i -E 's/^(passwd|group):(.*)$/\1:\2 kanidm/' /etc/nsswitch.conf
 
+# For a check below. apt refuses once the packages are in without tpm-udev.
+apt-get install -y -qq sudo >/dev/null
+
 # tpm-udev is not available in every release; it is only needed for TPM use.
 dpkg -i --force-depends /debs/*.deb >/dev/null
 
@@ -101,7 +104,6 @@ grep -q 'symbol=_nss_kanidm_getpwnam_r;.*libnss_kanidm\.so\.2' <<<"$lookups" \
 
 # sudo opens a PAM session, and scripts read what it writes. With no daemon the module has an error
 # to report, which must not be in there.
-apt-get install -y -qq sudo >/dev/null
 sudo -n echo the-output </dev/null >/tmp/sudo.out 2>/tmp/sudo.err || { cat /tmp/sudo.err; fail "sudo failed"; }
 [ "$(cat /tmp/sudo.out)" = the-output ] || { cat /tmp/sudo.out; fail "sudo wrote more than the command"; }
 grep -q 'Unix socket stream setup error' /tmp/sudo.err || { cat /tmp/sudo.err; fail "sudo did not run our module"; }
