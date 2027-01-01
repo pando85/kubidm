@@ -108,6 +108,13 @@ assets = [
     [ "../../examples/kanidm", "usr/share/kubidm-unixd/config", "444" ],
     [ "../../examples/unixd", "usr/share/kubidm-unixd/", "444" ],
     [ "../../examples/sshd-config.conf", "etc/ssh/sshd_config.d/10-kubidm.conf", "644"],
+    # Copied here by scripts/build-debian-packages.sh
+    [ "../../target/debian/completions/kubidm-unix.bash", "usr/share/bash-completion/completions/kubidm-unix", "644" ],
+    [ "../../target/debian/completions/_kubidm-unix", "usr/share/zsh/vendor-completions/_kubidm-unix", "644" ],
+    [ "../../target/debian/completions/kubidm-unix.fish", "usr/share/fish/vendor_completions.d/kubidm-unix.fish", "644" ],
+    [ "../../target/debian/completions/kubidm_ssh_authorizedkeys.bash", "usr/share/bash-completion/completions/kubidm_ssh_authorizedkeys", "644" ],
+    [ "../../target/debian/completions/_kubidm_ssh_authorizedkeys", "usr/share/zsh/vendor-completions/_kubidm_ssh_authorizedkeys", "644" ],
+    [ "../../target/debian/completions/kubidm_ssh_authorizedkeys.fish", "usr/share/fish/vendor_completions.d/kubidm_ssh_authorizedkeys.fish", "644" ],
 ]
 maintainer-scripts = "debian/"
 systemd-units = [

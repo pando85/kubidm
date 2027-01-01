@@ -79,10 +79,12 @@ class PublishTest(unittest.TestCase):
         command = ["git"] + (["--git-dir", str(self.root / repository)] if repository else []) + list(args)
         return subprocess.run(command, check=True, capture_output=True, text=True, env=self.environment).stdout
 
-    def publish(self, version, message, **environment):
+    def publish(self, version, message, install=None, **environment):
         package = self.root / "package"
         (package / "PKGBUILD").write_text(f"pkgver={version}\n", encoding="utf-8")
         (package / ".SRCINFO").write_text(f"\tpkgver = {version}\n", encoding="utf-8")
+        if install:
+            (package / "kubidm.install").write_text(install, encoding="utf-8")
         # Not a file of the AUR repository.
         (package / "kubidm.tar.gz").write_text("source", encoding="utf-8")
         secrets = {"AUR_USERNAME": "Packager", "AUR_EMAIL": "packager@example.com", "AUR_SSH_PRIVATE_KEY": KEY}
@@ -128,6 +130,16 @@ class PublishTest(unittest.TestCase):
         self.assertIn("Nothing to push", result.stdout)
         self.assertEqual(self.git("rev-parse", "master"), head)
         self.assertEqual([call["command"] for call in self.calls()], ["git-upload-pack"])
+
+    def test_install_file(self):
+        result = self.publish("1.0.0", "Update to v1.0.0", install="post_install() { :; }\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("ls-tree", "--name-only", "master").split(),
+                         [".SRCINFO", "PKGBUILD", "kubidm.install"])
+        # A change of that file alone is pushed too.
+        result = self.publish("1.0.0", "Update to v1.0.0", install="post_upgrade() { :; }\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("show", "master:kubidm.install"), "post_upgrade() { :; }\n")
 
     def test_connection(self):
         result = self.publish("1.0.0", "Update to v1.0.0")

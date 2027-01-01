@@ -4,10 +4,10 @@
     aur-package.py pkgbuild PACKAGE TAG DIR [--pkgrel N]
     aur-package.py select TAG < releases.json
 
-`pkgbuild` fills in platform/arch/PACKAGE/PKGBUILD.in for the release TAG and writes DIR/PKGBUILD. It
-takes the checksums from the sources of the package, which it downloads to DIR under the names that
-makepkg gives them. A file that is already there is used as it is, so CI can try files that no release
-has.
+`pkgbuild` fills in platform/arch/PACKAGE/PKGBUILD.in for the release TAG and writes DIR/PKGBUILD, and
+the .install file of the package next to it, if it has one. It takes the checksums from the sources of
+the package, which it downloads to DIR under the names that makepkg gives them. A file that is already
+there is used as it is, so CI can try files that no release has.
 
 `select` reads the releases, as `gh release list --json tagName,isPrerelease` prints them, and prints
 `publish=true` if the AUR has to get TAG, and `publish=false` if not. Release candidates go to the AUR
@@ -17,6 +17,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import sys
 import urllib.request
 from pathlib import Path
@@ -25,7 +26,9 @@ REPOSITORY = "https://github.com/pando85/kubidm"
 TEMPLATES = Path(__file__).resolve().parent.parent / "platform" / "arch"
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?")
 STAGES = {"alpha": 0, "beta": 1, "rc": 2, None: 3}
-PACKAGES = ("kubidm-clients", "kubidm-clients-bin")
+PACKAGES = ("kubidm-clients", "kubidm-clients-bin", "kubidm-unixd-clients", "kubidm-unixd-clients-bin")
+# The file of platform/arch that the PKGBUILD names in "install=".
+INSTALL_FILES = {"kubidm-unixd-clients": "kubidm-unixd.install", "kubidm-unixd-clients-bin": "kubidm-unixd.install"}
 
 
 def parse(tag):
@@ -61,13 +64,17 @@ def select(tag, releases):
 def sources(package, tag):
     """The placeholder, the file name for makepkg and the address of each source."""
     version = tag[1:]
-    if package == "kubidm-clients":
+    if package in ("kubidm-clients", "kubidm-unixd-clients"):
         return [("@SHA256@", f"kubidm-{pkgver(tag)}.tar.gz", f"{REPOSITORY}/archive/refs/tags/{tag}.tar.gz")]
-    files = []
-    for arch in ("x86_64", "aarch64"):
-        name = f"kubidm-{version}-{arch}-unknown-linux-gnu.tar.gz"
-        files.append((f"@SHA256_{arch.upper()}@", name, f"{REPOSITORY}/releases/download/{tag}/{name}"))
-    return files
+    if package == "kubidm-clients-bin":
+        names = [(f"@SHA256_{arch.upper()}@", f"kubidm-{version}-{arch}-unknown-linux-gnu.tar.gz")
+                 for arch in ("x86_64", "aarch64")]
+    else:
+        # The Debian packages of the release. The Release workflow writes "-" for the "~" in their names.
+        names = [(f"@SHA256_{key}_{arch.upper()}@", f"{deb}_{version}-1_{debarch}.deb")
+                 for arch, debarch in (("x86_64", "amd64"), ("aarch64", "arm64"))
+                 for key, deb in (("UNIXD", "kubidm-unixd"), ("PAM", "libpam-kubidm"), ("NSS", "libnss-kubidm"))]
+    return [(placeholder, name, f"{REPOSITORY}/releases/download/{tag}/{name}") for placeholder, name in names]
 
 
 def checksum(path, url):
@@ -98,6 +105,8 @@ def pkgbuild(package, tag, directory, pkgrel=1):
     if left:
         raise ValueError(f"nothing fills in {', '.join(left)}")
     (directory / "PKGBUILD").write_text(text, encoding="utf-8")
+    if package in INSTALL_FILES:
+        shutil.copyfile(TEMPLATES / INSTALL_FILES[package], directory / INSTALL_FILES[package])
 
 
 def main():

@@ -141,3 +141,19 @@ urn:ietf:params:scim:schemas:kanidm:(sync:1|1\.0):[a-z_0-9]*
 # The unit file in platform/linux, the container's admin socket and the database file of a migrated server.
 ^book/src/server_configuration\.md$	/data/kanidmd\.sock|`kanidmd\.service`|from Kanidm is usually `kanidm\.db`
 ^book/src/entry_management\.md$	Earlier versions, and Kanidm,
+
+# The AUR packages of the Unix integration have the files and names of upstream Kanidm.
+^(platform/arch/kubidm-unixd(-clients(-bin)?/PKGBUILD\.in|\.install)|\.github/workflows/aur_check\.yml)$	kanidm-unixd-clients
+^(platform/arch/kubidm-unixd(-clients(-bin)?/PKGBUILD\.in|\.install)|\.github/workflows/aur_check\.yml)$	\$\{program/kubidm/kanidm\}
+^(platform/arch/kubidm-unixd(-clients(-bin)?/PKGBUILD\.in|\.install)|\.github/workflows/aur_check\.yml)$	(lib)?(nss|pam)_kanidm\.so(\.2)?
+^(platform/arch/kubidm-unixd(-clients(-bin)?/PKGBUILD\.in|\.install)|\.github/workflows/aur_check\.yml)$	examples/kanidm(-safe-default)?
+^(platform/arch/kubidm-unixd(-clients(-bin)?/PKGBUILD\.in|\.install)|\.github/workflows/aur_check\.yml)$	/etc/kanidm/(unixd|config)
+^(platform/arch/kubidm-unixd(-clients(-bin)?/PKGBUILD\.in|\.install)|\.github/workflows/aur_check\.yml)$	/usr/bin/kanidm[-_][A-Za-z_-]+
+^(platform/arch/kubidm-unixd(-clients(-bin)?/PKGBUILD\.in|\.install)|\.github/workflows/aur_check\.yml)$	kanidm_unixd --help
+^book/src/integrations/pam_and_nsswitch\.md$	packages-of-upstream-kanidm
+^book/src/integrations/pam_and_nsswitch\.md$	kanidm-unixd(-tasks|-clients(-bin)?)?
+^book/src/integrations/pam_and_nsswitch\.md$	/etc/kanidm(/unixd|/config)?
+^book/src/integrations/pam_and_nsswitch\.md$	/root/kanidm\.backup
+^book/src/integrations/pam_and_nsswitch\.md$	pam_kanidm\.so
+^book/src/integrations/pam_and_nsswitch\.md$	`kanidm`
+^book/src/integrations/pam_and_nsswitch\.md$	(of|packages of) Kanidm( may)?

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Push DIR/PKGBUILD and DIR/.SRCINFO to the branch master of the AUR repository REMOTE, such as
+# Push DIR/PKGBUILD, DIR/.SRCINFO and DIR/*.install to the branch master of the AUR repository REMOTE, such as
 # ssh://aur@aur.archlinux.org/kubidm-clients.git. Nothing is pushed when nothing changed, and a push
 # never overwrites what the repository has.
 #
@@ -42,8 +42,17 @@ else
   git symbolic-ref HEAD refs/heads/master
 fi
 
-cp "${dir}/PKGBUILD" "${dir}/.SRCINFO" .
-git add --force PKGBUILD .SRCINFO
+files=(PKGBUILD .SRCINFO)
+# The files that "install=" of a PKGBUILD names.
+for file in "${dir}"/*.install; do
+  if [ -f "${file}" ]; then
+    files+=("$(basename "${file}")")
+  fi
+done
+for file in "${files[@]}"; do
+  cp "${dir}/${file}" .
+done
+git add --force "${files[@]}"
 if git diff --cached --quiet; then
   echo "The repository has these files already. Nothing to push."
   exit 0

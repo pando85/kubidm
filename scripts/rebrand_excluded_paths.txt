@@ -27,6 +27,8 @@
 ^\.github/workflows/kanidm-image-swap\.yml$
 ^scripts/test-debian-packages\.sh$
 ^\.github/workflows/debian_packages_weekly\.yml$
+^scripts/host-sign-in-lib\.sh$
+^scripts/test-arch-unixd\.sh$
 ^book/src/migrating-from-kanidm\.md$
 ^charts/kubidm/ci/kanidm-migration-values\.yaml$
 ^charts/kubidm/tests/kanidm_migration_test\.yaml$
