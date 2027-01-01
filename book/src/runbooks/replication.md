@@ -175,6 +175,8 @@ brings deleted accounts back.
   - If the supplier was away, refresh the supplier. This is also needed when it was away for almost exactly 7 days, even
     if nothing was missed: the node can't tell.
   - Don't refresh from a third node that also has this log. It has missed the same changes.
+- If the log of a node says `the supplier has missed changes of another server for too long`, the supplier is probably
+  the outdated one. See [The supplier has missed changes](#the-supplier-has-missed-changes). Alert on this text too.
 
 For up to 10 minutes after a node comes back from almost exactly 7 days, a healthy node that pulls from it can get
 `refresh_required`. With `automatic_refresh` the healthy node then loses the changes that only it has. To be safe, turn
@@ -198,6 +200,44 @@ Upgrade a node before you refresh it. An older node that was just refreshed can 
 
 A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
 first. Otherwise repeat the changes afterwards.
+
+### The supplier has missed changes
+
+A node that was cut off but kept running can look complete to the others for up to 10 minutes, after exactly 7 days.
+Without this check it would bring deleted accounts and ended sessions back. So a node refuses all changes from such a
+supplier, and changes nothing. The log has these lines:
+
+```text
+Unable to proceed with consumer incremental - the supplier has missed changes of another server for too long.
+The supplier can still have entries and sessions that were deleted on this server. [...]
+Consumer was not able to apply changes.
+```
+
+- **Which supplier:** `peer_url` in the last line is its address.
+- **Which server it has missed:** `s_uuid` in the first line. It can be the node that has this log. `supplier_has_until`
+  is the last change of that server that the supplier has, or `None`, and `needed_from` is what it needs at least.
+
+`/readyz` shows `degraded` if the node still gets changes from another supplier. If this is its only supplier, it shows
+`failed` with 503 after 5 minutes. It does not count in `kubidm_replication_peers_refusing`: this node refuses, and not
+the supplier. So `KubidmAllSuppliersRefuse` does not fire, and you need an alert on the log line. The refusal never
+starts an automatic refresh of this node.
+
+What to do:
+
+1. If a server joined or was refreshed in the last minutes, wait 15 minutes. The supplier may not have heard of it yet.
+   The refusal then ends once the supplier has pulled.
+2. If the refusal goes on, or the log line changed to `this server has missed changes of another server for too long`,
+   [check that the supplier is the outdated node](#which-node-is-outdated). Take it out of the load balancer.
+3. Look at what was changed on the supplier since it was cut off, and write it down. No other node gets these changes.
+4. Refresh the supplier from this node, or from another good one, with steps 2 and 3 of [Fix](#fix). Don't refresh this
+   node from the supplier: that brings deleted accounts back.
+5. Repeat the changes that you wrote down.
+
+There is one exception: no other node pulls from this node, so its `s_uuid` is unknown everywhere. Then the supplier can
+be the good one, and another server was away for almost exactly 7 days. Refresh this node from the supplier.
+
+The check only works on an upgraded node, and only if the supplier runs 1.13.0-rc.5 or later. **Upgrade every node.**
+One that is not upgraded still accepts such a supplier.
 
 ### The server does not repair itself
 

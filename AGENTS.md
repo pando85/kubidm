@@ -328,6 +328,11 @@ release) have to refuse each other instead, and converge once both nodes are upg
   bring them back elsewhere. The same goes for forgetting the last change ID of a server that a purge trimmed (`expired`
   in the RUV). An upstream sync can revert this in `repl/ruv.rs` or `repl/consumer.rs` without a conflict. See
   [Trimmed Change Identifiers](book/src/developers/designs/replication_design_and_notes.md#trimmed-change-identifiers)
+- Calling `incremental_validate_expired` without what the supplier knows (`known`), or no longer sending `known`: a
+  server that was cut off but kept running brings deleted entries back. Making that check stricter is as bad: it then
+  refuses healthy servers. An upstream sync can revert this in `repl/ruv.rs`, `repl/consumer.rs` or `repl/supplier.rs`
+  without a conflict. See
+  [A Supplier That Was Cut Off](book/src/developers/designs/replication_design_and_notes.md#a-supplier-that-was-cut-off)
 - Letting a replication merge that adds content keep a change ID that another replica has already seen: it silently
   loses logouts and key revocations (#708). An upstream sync can revert this in `entry.rs`, `repl/consumer.rs` or
   `valueset/session.rs` without a conflict. See
