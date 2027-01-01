@@ -23,6 +23,7 @@ curl -sk https://idm1.example.com:8443/readyz
 | `degraded`, `foreign` = 0                                          | A supplier had no successful sync for 4 × `task_poll_interval` (1 minute)          | Fix, step 1                                                        |
 | `degraded`, `message` says that peers refuse to send their changes | This node or the supplier was away for more than 7 days; never recovers on its own | [Away for more than 7 days](#a-node-was-away-for-more-than-7-days) |
 | `degraded`, `peers.refusing` = `peers.total`                       | Every supplier refuses; the node goes on signing people in with old data           | [Every supplier refuses](#every-supplier-refuses)                  |
+| `degraded`, `peers.outdated` > 0                                   | This node refuses the changes of a supplier that is probably out of date           | [Supplier missed changes](#the-supplier-has-missed-changes)        |
 | `degraded`, `foreign` > 0                                          | A supplier answered from another domain; never recovers on its own                 | Fix, steps 2-4                                                     |
 | `refresh_required`                                                 | Behind the supplier's changelog (offline > 7 days), or a domain mismatch           | Fix, steps 2-4                                                     |
 | `catching_up`                                                      | Fresh replica waiting for its first refresh from its `automatic_refresh` supplier  | Fix, step 1                                                        |
@@ -169,14 +170,15 @@ brings deleted accounts back.
   from that supplier. Only a node that was off can still repair itself, by a refresh from another supplier. In all other
   cases the repair is by hand. Alert on this text. `/readyz` shows `degraded` if the node still gets changes from
   another supplier. If this is its only supplier, it shows `failed` after 5 minutes and the node is not ready, also if
-  the node itself is the healthy one.
+  the node itself is the healthy one. It stays `degraded` if the log line of the next point came first.
   - If the node that has this log could not pull for more than 7 days, refresh this node. This also happens when only
     one direction was broken: the supplier could still pull from this node.
   - If the supplier was away, refresh the supplier. This is also needed when it was away for almost exactly 7 days, even
     if nothing was missed: the node can't tell.
   - Don't refresh from a third node that also has this log. It has missed the same changes.
 - If the log of a node says `the supplier has missed changes of another server for too long`, the supplier is probably
-  the outdated one. See [The supplier has missed changes](#the-supplier-has-missed-changes). Alert on this text too.
+  the outdated one. See [The supplier has missed changes](#the-supplier-has-missed-changes). The alert
+  `KubidmSupplierOutdated` covers it.
 
 For up to 10 minutes after a node comes back from almost exactly 7 days, a healthy node that pulls from it can get
 `refresh_required`. With `automatic_refresh` the healthy node then loses the changes that only it has. To be safe, turn
@@ -217,10 +219,16 @@ Consumer was not able to apply changes.
 - **Which server it has missed:** `s_uuid` in the first line. It can be the node that has this log. `supplier_has_until`
   is the last change of that server that the supplier has, or `None`, and `needed_from` is what it needs at least.
 
-`/readyz` shows `degraded` if the node still gets changes from another supplier. If this is its only supplier, it shows
-`failed` with 503 after 5 minutes. It does not count in `kubidm_replication_peers_refusing`: this node refuses, and not
-the supplier. So `KubidmAllSuppliersRefuse` does not fire, and you need an alert on the log line. The refusal never
-starts an automatic refresh of this node.
+`/readyz` shows `degraded` with 200, also if this is the only supplier: the node has the right content, and goes on
+working without the changes of the supplier. `peers.outdated` and `kubidm_replication_peers_outdated` count such
+suppliers, and [the alert](health_and_metrics.md#fix) `KubidmSupplierOutdated` fires after 5 minutes. They don't count
+in `kubidm_replication_peers_refusing`, because this node refuses, and not the supplier. So `KubidmAllSuppliersRefuse`
+does not fire. The refusal never starts an automatic refresh of this node.
+
+At most 10 minutes later the log line changes to `this server has missed changes of another server for too long`. The
+count and the alert stay. But they are only in memory: **if this node is restarted after that, it no longer knows which
+of the two is outdated.** The alert ends, and without another supplier the node shows `failed` with 503 after 5 minutes.
+So repair the supplier before you restart this node, and alert on both texts in the log too.
 
 What to do:
 

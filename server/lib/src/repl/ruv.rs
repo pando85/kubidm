@@ -749,6 +749,9 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
 
     /// Kubidm: the second part of `incremental_validate_expired`. A supplier that does not send
     /// `known` is accepted, as before.
+    ///
+    /// The error is not that of the first part: here we know that the supplier is the outdated one, so
+    /// this server stays in service, see `ReplicationStateTracker::notify_replication_not_applied`.
     fn incremental_validate_returned(
         &self,
         returned: &[Uuid],
@@ -773,7 +776,7 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
             Ok(())
         } else {
             error!("The supplier can still have entries and sessions that were deleted on this server. Its address is in the next error. Nothing was changed, and this server takes no changes from this supplier for now. If a server joined or was refreshed in the last minutes, this can end by itself. If it is still refused after 15 minutes, the supplier is probably outdated: refresh the supplier by hand with `kubidmd refresh-replication-consumer`, and never this server from it. A refresh loses all changes that only the refreshed server has. See https://pando85.github.io/kubidm/master/runbooks/replication.html#the-supplier-has-missed-changes");
-            Err(OperationError::ReplInvalidRUVState)
+            Err(OperationError::ReplSupplierOutdated)
         }
     }
 
@@ -1490,7 +1493,7 @@ mod tests {
                 let expect = if accepted {
                     Ok(())
                 } else {
-                    Err(OperationError::ReplInvalidRUVState)
+                    Err(OperationError::ReplSupplierOutdated)
                 };
                 assert_eq!(
                     txn.incremental_validate_expired(&complete, Some(&known), &trim_cid),

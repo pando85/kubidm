@@ -148,8 +148,9 @@ already has is still accepted.
   lost, and there is nothing to repair
 - Replication: a server that was cut off for 7 days but kept running could bring deleted accounts back, if another
   server pulled from it in the 10 minutes after that. Now the other server refuses its changes, and says in its log
-  which server must be refreshed. Upgrade every server: one that is not upgraded still accepts such changes. Alert on
-  the log text `the supplier has missed changes of another server for too long`, see
+  which server must be refreshed. Upgrade every server: one that is not upgraded still accepts such changes. The server
+  that refuses stays ready. The new metric `kubidm_replication_peers_outdated` counts such suppliers: add the alert
+  `KubidmSupplierOutdated`, see
   [The Supplier Has Missed Changes](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-supplier-has-missed-changes)
 
 ## [v1.13.0-rc.6] - 2026-12-31

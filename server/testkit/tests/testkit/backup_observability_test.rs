@@ -286,6 +286,7 @@ fn test_metrics_endpoint_reports_the_node_state() {
             ("kubidm_replication_peers", "", 1.0),
             ("kubidm_replication_peers_foreign", "", 0.0),
             ("kubidm_replication_peers_refusing", "", 0.0),
+            ("kubidm_replication_peers_outdated", "", 0.0),
             ("kubidm_maintenance_state", "state=\"serving\"", 1.0),
             ("kubidm_maintenance_state", "state=\"fenced\"", 0.0),
         ] {

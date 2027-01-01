@@ -10,6 +10,7 @@
 //! at the time it is read, so that a peer becomes stale even when no further replication
 //! event arrives.
 
+use kubidm_proto::internal::OperationError;
 use kubidm_proto::v1::ReplicationPartnerState;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -128,6 +129,10 @@ pub struct PeerInfo {
     /// `ReplicationStateTracker::notify_replication_refused`.
     #[serde(default)]
     pub refusing: bool,
+    /// Kubidm: whether the peer is stale because this node refuses its changes, as the peer
+    /// missed changes for too long, see `ReplicationStateTracker::notify_replication_not_applied`.
+    #[serde(default)]
+    pub outdated: bool,
 }
 
 /// Kubidm: a replication peer without its address.
@@ -159,6 +164,10 @@ pub struct PeerSummary {
     /// of them do, this node is probably out of date.
     #[serde(default)]
     pub refusing: usize,
+    /// Kubidm: peers whose changes this node refuses, because they missed changes for too long.
+    /// They are also counted as stale. They are out of date, and not this node.
+    #[serde(default)]
+    pub outdated: usize,
 }
 
 impl PeerSummary {
@@ -169,6 +178,7 @@ impl PeerSummary {
             stale: peers.iter().filter(|p| p.stale).count(),
             foreign: peers.iter().filter(|p| p.foreign_domain).count(),
             refusing: peers.iter().filter(|p| p.refusing).count(),
+            outdated: peers.iter().filter(|p| p.outdated).count(),
         }
     }
 }
@@ -288,6 +298,9 @@ struct PeerRecord {
     /// When the peer last was unwilling to supply its changes, unless it did later, see
     /// `ReplicationStateTracker::notify_replication_refused`.
     last_refusal: Option<u64>,
+    /// When this node last refused the changes of the peer because the peer is out of date, unless
+    /// something else happened later, see `ReplicationStateTracker::notify_replication_not_applied`.
+    last_outdated: Option<u64>,
     /// When the current run of failures to apply the changes of the peer started.
     apply_failing_since: Option<u64>,
     /// The most recent failure to apply the changes of the peer.
@@ -367,6 +380,20 @@ impl ReplicationTracking {
             && self.peer_stale(peer, now)
     }
 
+    /// Kubidm: whether the last changes of the peer were refused because it is out of date.
+    fn is_outdated(&self, peer: &PeerRecord, now: u64) -> bool {
+        self.is_recent(peer.last_outdated, now)
+    }
+
+    /// Kubidm: whether the peer is stale because it is out of date. Like for
+    /// [`Self::is_stale_refusing`], a later answer replaces this.
+    fn is_stale_outdated(&self, peer: &PeerRecord, now: u64) -> bool {
+        self.is_outdated(peer, now)
+            && !peer.refresh_required
+            && !peer.foreign_domain
+            && self.peer_stale(peer, now)
+    }
+
     /// Kubidm: whether every supplier peer refuses. A peer that only can't be reached does
     /// not, and a node without supplier peers is never refused.
     fn all_refusing(&self, now: u64) -> bool {
@@ -416,6 +443,7 @@ impl ReplicationTracking {
                 stale: self.peer_stale(peer, now),
                 foreign_domain: peer.foreign_domain,
                 refusing: self.is_stale_refusing(peer, now),
+                outdated: self.is_stale_outdated(peer, now),
             })
             .collect()
     }
@@ -432,7 +460,7 @@ impl ReplicationTracking {
             ReplicationPartnerState::InSync
         } else if peer.last_success.is_none() && self.is_recent(Some(self.started_at), now) {
             ReplicationPartnerState::Waiting
-        } else if peer.connected && self.apply_failing(peer, now) {
+        } else if peer.connected && (self.apply_failing(peer, now) || self.is_outdated(peer, now)) {
             ReplicationPartnerState::NotApplied
         } else if peer.connected {
             ReplicationPartnerState::Failing
@@ -454,6 +482,25 @@ impl ReplicationTracking {
             }
             peer.last_apply_failure = Some(now);
             peer.last_refusal = None;
+            peer.last_outdated = None;
+        }
+    }
+
+    /// Kubidm: the peer sent changes, and this node knew more about their servers than the peer.
+    /// So both are in the same domain, and this node holds its content, like in
+    /// `ReplicationStateTracker::notify_replication_refused`.
+    fn record_outdated(&mut self, peer_url: &str, now: u64) {
+        self.synced = true;
+        self.sync_evidence = true;
+        self.last_failure = Some(now);
+        if let Some(peer) = self.peers.get_mut(peer_url) {
+            peer.connected = true;
+            peer.last_outdated = Some(now);
+            peer.last_refusal = None;
+            peer.apply_failing_since = None;
+            peer.last_apply_failure = None;
+            peer.refresh_required = false;
+            peer.foreign_domain = false;
         }
     }
 
@@ -465,6 +512,7 @@ impl ReplicationTracking {
             peer.connected = true;
             peer.last_success = Some(now);
             peer.last_refusal = None;
+            peer.last_outdated = None;
             peer.apply_failing_since = None;
             peer.last_apply_failure = None;
             peer.refresh_required = false;
@@ -481,13 +529,15 @@ impl ReplicationTracking {
 
     /// Whether this node shares its domain with a supplier other than `peer_url`: it holds the
     /// domain's content, and another supplier synced within the stale window, or was unwilling
-    /// to supply its changes. That is only answered to a node of the same domain.
+    /// to supply its changes, or is out of date. That only happens in the same domain.
     fn synced_with_other_peer(&self, peer_url: &str, now: u64) -> bool {
         self.synced
             && self.peers.iter().any(|(url, peer)| {
                 url != peer_url
                     && !peer.foreign_domain
-                    && (self.is_recent(peer.last_success, now) || self.is_refusing(peer, now))
+                    && (self.is_recent(peer.last_success, now)
+                        || self.is_refusing(peer, now)
+                        || self.is_outdated(peer, now))
             })
     }
 }
@@ -655,6 +705,34 @@ impl ReplicationStateTracker {
         self.with_replication(|tracking| tracking.record_apply_failure(peer_url, now));
     }
 
+    /// Kubidm: this node did not apply the changes of a supplier peer, because of `err`.
+    ///
+    /// Most errors are failures of this node, see [`Self::notify_replication_apply_failure`]. But
+    /// with `ReplSupplierOutdated` it refused them, because the peer missed changes for too long.
+    /// That is no reason to take this node out of service, also if it has no other peer: the peer
+    /// goes stale, and the node is `degraded`. It never asks for a refresh of this node.
+    ///
+    /// At most 10 minutes later the next purge of the peer trims more, and this node refuses the
+    /// same changes with `ReplInvalidRUVState`. So that error means the same after the first one, for
+    /// as long as no sync with the peer succeeded. Without the first one it is a failure.
+    pub fn notify_replication_not_applied(&self, peer_url: &str, err: &OperationError, now: u64) {
+        self.with_replication(|tracking| {
+            let is_outdated = match err {
+                OperationError::ReplSupplierOutdated => true,
+                OperationError::ReplInvalidRUVState => tracking
+                    .peers
+                    .get(peer_url)
+                    .is_some_and(|peer| peer.last_outdated.is_some()),
+                _ => false,
+            };
+            if is_outdated {
+                tracking.record_outdated(peer_url, now);
+            } else {
+                tracking.record_apply_failure(peer_url, now);
+            }
+        });
+    }
+
     /// An incremental sync with a supplier peer succeeded: this node has all the changes that
     /// the peer had just before `now`.
     pub fn notify_replication_incremental_success(&self, peer_url: &str, now: u64) {
@@ -681,6 +759,7 @@ impl ReplicationStateTracker {
             if let Some(peer) = tracking.peers.get_mut(peer_url) {
                 peer.connected = true;
                 peer.last_refusal = Some(now);
+                peer.last_outdated = None;
                 peer.apply_failing_since = None;
                 peer.last_apply_failure = None;
                 peer.refresh_required = false;
@@ -749,6 +828,7 @@ impl ReplicationStateTracker {
         self.with_peer(peer_url, |peer| {
             peer.connected = true;
             peer.refresh_required = true;
+            peer.last_outdated = None;
         });
     }
 
@@ -779,6 +859,7 @@ impl ReplicationStateTracker {
             if let Some(peer) = tracking.peers.get_mut(peer_url) {
                 peer.connected = true;
                 peer.foreign_domain = peer_is_foreign;
+                peer.last_outdated = None;
                 if peer_is_foreign {
                     // The peer may have asked for a refresh just before, while this node was
                     // refreshed from another one. Nothing will refresh from a foreign peer,
@@ -928,6 +1009,8 @@ impl ReplicationStateTracker {
         let foreign = peers.map(|peers| peers.foreign).unwrap_or_default();
         // Nor do those that are unwilling to supply their changes.
         let refusing = peers.map(|peers| peers.refusing).unwrap_or_default();
+        // Kubidm: nor do those whose changes this node refuses.
+        let outdated = peers.map(|peers| peers.outdated).unwrap_or_default();
         let total = peers.map(|peers| peers.total).unwrap_or_default();
         let message = match serving_ready {
             ServingReadiness::Ready if foreign > 0 => {
@@ -946,6 +1029,10 @@ impl ReplicationStateTracker {
             ServingReadiness::Ready if refusing > 0 => format!(
                 "Degraded: {refusing} peer(s) refuse to send their changes; operator action \
                  required"
+            ),
+            ServingReadiness::Ready if outdated > 0 => format!(
+                "Degraded: this server refuses the changes of {outdated} peer(s) that are probably \
+                 out of date; operator action required, check which server is out of date first"
             ),
             ServingReadiness::Ready => "Ready to serve traffic".to_string(),
             ServingReadiness::NotReady => {
@@ -1353,6 +1440,7 @@ mod tests {
                 stale: 1,
                 foreign: 0,
                 refusing: 0,
+                outdated: 0,
             })
         );
         assert_eq!(tracker.get_last_replication_failure(), Some(now));
@@ -1540,6 +1628,7 @@ mod tests {
                 stale: 0,
                 foreign: 0,
                 refusing: 0,
+                outdated: 0,
             })
         );
 
@@ -1660,6 +1749,7 @@ mod tests {
                 stale: 1,
                 foreign: 1,
                 refusing: 0,
+                outdated: 0,
             })
         );
 
@@ -1757,6 +1847,7 @@ mod tests {
                 stale: 1,
                 foreign: 1,
                 refusing: 0,
+                outdated: 0,
             })
         );
 
@@ -1863,6 +1954,7 @@ mod tests {
                 stale: 1,
                 foreign: 1,
                 refusing: 0,
+                outdated: 0,
             })
         );
         assert_eq!(
@@ -1894,6 +1986,7 @@ mod tests {
                 stale: 1,
                 foreign: 0,
                 refusing: 0,
+                outdated: 0,
             }
         );
     }
@@ -2323,6 +2416,148 @@ mod tests {
             tracker.get_partners(T0 + 2 + STALE).expect("partners")[0].state,
             ReplicationPartnerState::Behind
         );
+    }
+
+    /// This node refuses the changes of its only peer, because the peer is out of date. The node stays
+    /// in service, for as long as that lasts, and nobody is told to refresh it.
+    #[test]
+    fn test_an_outdated_peer_does_not_stop_the_service() {
+        use OperationError::{ReplInvalidRUVState, ReplSupplierOutdated};
+        let tracker = replicated(&[PEER_1], true);
+        let outdated = |now| tracker.get_peers(now).expect("peers")[0].outdated;
+        tracker.notify_replication_incremental_success(PEER_1, T0);
+        tracker.notify_replication_not_applied(PEER_1, &ReplSupplierOutdated, T0 + 10);
+        // A false refusal can end soon.
+        assert_eq!(
+            tracker.get_replication_state(T0 + 10),
+            ReplicationState::Healthy
+        );
+        assert!(!outdated(T0 + 10));
+
+        // The error changes with the next purge of the peer.
+        let changed = T0 + 2 * FAILED;
+        for now in (T0 + 20..=T0 + 4 * FAILED).step_by(10) {
+            let err = if now < changed {
+                ReplSupplierOutdated
+            } else {
+                ReplInvalidRUVState
+            };
+            tracker.notify_replication_not_applied(PEER_1, &err, now);
+            assert_eq!(
+                tracker.compute_serving_readiness(now),
+                ServingReadiness::Ready
+            );
+            if now >= T0 + STALE {
+                let status = tracker.build_readiness_status(now);
+                assert_eq!(status.replication_state, ReplicationState::Degraded);
+                assert_eq!(
+                    status.peers,
+                    Some(PeerSummary {
+                        total: 1,
+                        healthy: 0,
+                        stale: 1,
+                        foreign: 0,
+                        refusing: 0,
+                        outdated: 1,
+                    })
+                );
+                assert_eq!(
+                    status.message,
+                    "Degraded: this server refuses the changes of 1 peer(s) that are probably out \
+                     of date; operator action required, check which server is out of date first"
+                );
+            }
+        }
+        let now = T0 + 4 * FAILED;
+        assert_eq!(
+            tracker.get_partners(now).expect("partners")[0].state,
+            ReplicationPartnerState::NotApplied
+        );
+        // This is not about a peer that refuses.
+        assert_eq!(refusals(&tracker, now).2, None);
+
+        tracker.notify_replication_incremental_success(PEER_1, now + 1);
+        assert!(!outdated(now + 1));
+        assert_state(
+            &tracker,
+            now + 1,
+            ReplicationState::Healthy,
+            ServingReadiness::Ready,
+        );
+
+        // After that, the other error is a failure of this node again.
+        tracker.notify_replication_not_applied(PEER_1, &ReplInvalidRUVState, now + 10);
+        assert!(!outdated(now + 1 + STALE));
+    }
+
+    /// Real failures to apply changes still stop the service, also after such a refusal.
+    #[test]
+    fn test_other_errors_still_fail_replication() {
+        for (first, then) in [
+            (
+                OperationError::ReplInvalidRUVState,
+                OperationError::ReplInvalidRUVState,
+            ),
+            (
+                OperationError::InvalidEntryState,
+                OperationError::InvalidEntryState,
+            ),
+            (
+                OperationError::ReplSupplierOutdated,
+                OperationError::InvalidEntryState,
+            ),
+        ] {
+            let tracker = replicated(&[PEER_1], true);
+            tracker.notify_replication_not_applied(PEER_1, &first, T0);
+            for now in (T0 + 10..=T0 + 10 + FAILED).step_by(10) {
+                tracker.notify_replication_not_applied(PEER_1, &then, now);
+            }
+            let end = T0 + 10 + FAILED;
+            assert_state(
+                &tracker,
+                end,
+                ReplicationState::Failed,
+                ServingReadiness::NotReady,
+            );
+            assert_eq!(
+                tracker
+                    .build_readiness_status(end)
+                    .peers
+                    .expect("peers")
+                    .outdated,
+                0
+            );
+        }
+    }
+
+    /// The server that created the domain was started again, and its only peer is out of date. It
+    /// does not wait for the peer to be in service.
+    #[test]
+    fn test_an_outdated_peer_protects_the_content() {
+        let tracker = replicated(&[PEER_1, PEER_2], false);
+        assert_eq!(
+            tracker.compute_serving_readiness(T0),
+            ServingReadiness::NotReady
+        );
+        tracker.notify_replication_not_applied(
+            PEER_1,
+            &OperationError::ReplSupplierOutdated,
+            T0 + 1,
+        );
+        assert_eq!(
+            tracker.compute_serving_readiness(T0 + 1),
+            ServingReadiness::Ready
+        );
+        assert!(!tracker.notify_replication_domain_mismatch(PEER_2, T0 + 2));
+
+        // The same without `automatic_refresh`.
+        let tracker = replicated_with(&[PEER_1, PEER_2], false, false);
+        tracker.notify_replication_not_applied(
+            PEER_1,
+            &OperationError::ReplSupplierOutdated,
+            T0 + 1,
+        );
+        assert!(!tracker.notify_replication_domain_mismatch(PEER_2, T0 + 2));
     }
 
     /// The failures of one peer are not ended or continued by those of another.

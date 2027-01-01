@@ -1232,7 +1232,7 @@ async fn test_repl_trimmed_ids_back_in_time_with_new_server(a: &QueryServer, t: 
     let before = ranges(a.qs).await;
     assert_eq!(
         world.pull(t, a).await,
-        Pull::Failed(OperationError::ReplInvalidRUVState),
+        Pull::Failed(OperationError::ReplSupplierOutdated),
         "{}",
         world.report()
     );
@@ -1314,6 +1314,71 @@ async fn test_repl_trimmed_ids_removed_server_one_way(a: &QueryServer, s: &Query
     assert!(!ranges(s.qs).await.contains_key(&n_uuid));
     assert_eq!(world.pull(a, s).await, Pull::Applied, "{}", world.report());
     assert!(ranges(s.qs).await.contains_key(&n_uuid));
+    world.purge_at_end(&[a, s]).await;
+}
+
+/// S only pulls from A, and nobody pulls from S, so A never knows S. T is back just in time, and S gets
+/// its changes from A. S can't tell this from a supplier that has trimmed S. This false refusal does
+/// not end by itself: the next purge of A drops the change of T that S knew.
+#[qs_pair_test]
+async fn test_repl_trimmed_ids_back_in_time_one_way(a: &QueryServer, s: &QueryServer) {
+    let t = crate::testkit::setup_test(Default::default()).await;
+    let (a, s, t) = (node("A", a), node("S", s), node("T", &t));
+    let mut world = World::new(&[a, s, t], &[]).await;
+    let s_uuid = repl_server_uuid(s.qs, world.ct).await;
+    let t_uuid = repl_server_uuid(t.qs, world.ct).await;
+    for _ in 0..CHANGELOG_MAX_AGE / PURGE_FREQUENCY + 2 {
+        let ct = world.advance(PURGE_FREQUENCY);
+        for server in [a, s, t] {
+            purge(server.qs, ct).await;
+        }
+        assert_pulls(&[(t, a), (a, t), (a, s)], ct).await;
+    }
+    assert!(!ranges(a.qs).await.contains_key(&s_uuid));
+
+    // The last change of T that A and S know, and a later change of A that T knows.
+    let t_last = world.ct;
+    let ct = world.advance(PURGE_FREQUENCY / 2);
+    purge(a.qs, ct).await;
+    assert_pulls(&[(a, t), (a, s)], ct).await;
+    let trimmed = t_last + Duration::from_secs(CHANGELOG_MAX_AGE + 1);
+    while world.ct + Duration::from_secs(PURGE_FREQUENCY) < trimmed {
+        let ct = world.advance(PURGE_FREQUENCY);
+        for server in [a, s, t] {
+            purge(server.qs, ct).await;
+        }
+        assert_pulls(&[(a, s)], ct).await;
+    }
+    world.ct = trimmed;
+    for server in [a, s] {
+        purge(server.qs, trimmed).await;
+        assert!(!ranges(server.qs).await.contains_key(&t_uuid));
+    }
+
+    // A takes the changes of T, and S does not.
+    assert_eq!(world.pull(t, a).await, Pull::Applied, "{}", world.report());
+    assert_eq!(
+        world.pull(a, s).await,
+        Pull::Failed(OperationError::ReplSupplierOutdated),
+        "{}",
+        world.report()
+    );
+    let ct = world.advance(PURGE_FREQUENCY);
+    for server in [a, s, t] {
+        purge(server.qs, ct).await;
+    }
+    assert_eq!(
+        world.pull(a, s).await,
+        Pull::Failed(OperationError::ReplInvalidRUVState),
+        "{}",
+        world.report()
+    );
+
+    // A refresh repairs it.
+    let ct = world.advance(1);
+    refresh(a.qs, s.qs, ct).await.expect("Failed to refresh S");
+    world.change_busy(a).await;
+    assert_eq!(world.pull(a, s).await, Pull::Applied, "{}", world.report());
     world.purge_at_end(&[a, s]).await;
 }
 
@@ -1413,17 +1478,24 @@ async fn test_repl_trimmed_ids_supplier_missed_deletion(a: &QueryServer, b: &Que
         world.report()
     );
 
-    let refused = Pull::Failed(OperationError::ReplInvalidRUVState);
-    assert_eq!(world.pull(c, a).await, refused, "{}", world.report());
+    let outdated = Pull::Failed(OperationError::ReplSupplierOutdated);
+    assert_eq!(world.pull(c, a).await, outdated, "{}", world.report());
     assert_eq!(ranges(a.qs).await, before);
     assert_eq!(entry_state(a.qs, DELETED_LAST).await, "absent");
 
     // A still gets the changes of B. C does not take a part of the changes of A, so it is not
     // repaired by a pull.
+    let refused = Pull::Failed(OperationError::ReplInvalidRUVState);
     world.change_busy(b).await;
     assert_eq!(world.pull(b, a).await, Pull::Applied);
     assert_eq!(world.pull(a, c).await, refused, "{}", world.report());
+    assert_eq!(world.pull(c, a).await, outdated, "{}", world.report());
+
+    // The next purge of C drops its last change that A knew. Then A refuses it as before.
+    let ct = world.advance(1);
+    purge(c.qs, ct).await;
     assert_eq!(world.pull(c, a).await, refused, "{}", world.report());
+    assert_eq!(entry_state(a.qs, DELETED_LAST).await, "absent");
 
     // B could not pull from A either.
     for server in [b, c] {

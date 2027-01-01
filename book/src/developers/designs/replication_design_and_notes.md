@@ -1175,7 +1175,7 @@ can be outdated. Example, with A as the consumer:
 
 This works until the next purge of C, at most 10 minutes later. Nothing in the ranges shows it, because a supplier
 leaves out servers that it doesn't know. But `known` does. So `incremental_validate_expired` also refuses the pull with
-`ReplInvalidRUVState` if all of this is true:
+`ReplSupplierOutdated` if all of this is true:
 
 - A range comes from zero, and its server is in `expired`.
 - That range has a change that is newer than the last one that we knew.
@@ -1186,8 +1186,15 @@ leaves out servers that it doesn't know. But `known` does. So `incremental_valid
 If `known` reaches the start of all our ranges, the supplier has missed nothing that we have trimmed. Everything else is
 still in our RUV, and wins when it is merged.
 
-Like above, this is an error, so it can't start an automatic refresh. The status counts it as a failure to apply
-changes, and not as a supplier that refuses.
+Like above, this is an error, so it can't start an automatic refresh. But it has its own error, because here this server
+is the healthy one. Otherwise it would answer 503 after 5 minutes if it has no other supplier, because another server is
+out of date. So `notify_replication_not_applied` in `server/lib/src/status.rs` doesn't count it as a failure to apply
+changes: the supplier is stale and `outdated`, and this server is `degraded` and ready.
+
+After the next purge of the supplier, its oldest change is newer than the last one that we knew, and the first rule
+refuses it with `ReplInvalidRUVState`. Coming from the same supplier after `ReplSupplierOutdated`, this counts the same.
+This is only remembered in memory, until a sync with the supplier succeeds or it answers something else. Without it,
+`ReplInvalidRUVState` stays a failure, as either of the two can be the outdated one.
 
 These cases are healthy, and must go on without an error:
 
@@ -1210,8 +1217,9 @@ What this check does not cover:
 - A false refusal: a server comes back just within 7 days, and another one has joined in the last minutes. The one that
   is back does not know the new one yet. This ends once it has pulled. If its purge comes first, the rule above refuses
   it, and it must be refreshed.
-- Another false refusal: a server that only pulls, so that nobody knows it, gets the changes of a server that is back
-  just within 7 days from a third one. It must be refreshed.
+- Another false refusal: nobody pulls from this server, so its supplier never knows it. If a third server comes back
+  just within 7 days, this server gets its changes through the supplier, and refuses them. The supplier takes them. This
+  doesn't end by itself: this server must be refreshed.
 
 #### What the trimmed ranges do not cover
 
