@@ -75,10 +75,10 @@ already has is still accepted.
     within its inactivity period. Root is no exception
   - **This includes accounts with a locked password that only use SSH keys.** If one of their dates has passed, they
     could sign in until now, and can't after the upgrade
-  - **Before you upgrade**, run `chage -l <account>` for each local account that you need. If "Account expires" is in the
-    past, remove the date with `chage -E -1 <account>`. If "Password inactive" is in the past, `chage -M -1 <account>`
-    switches the password age off. To keep it, use `chage -I -1 <account>`, which removes only the inactivity period:
-    then the person is asked for a new password, which doesn't work for a locked one
+  - **Before you upgrade**, run `chage -l <account>` for each local account that you need. If "Account expires" is in
+    the past, remove the date with `chage -E -1 <account>`. If "Password inactive" is in the past,
+    `chage -M -1 <account>` switches the password age off. To keep it, use `chage -I -1 <account>`, which removes only
+    the inactivity period: then the person is asked for a new password, which doesn't work for a locked one
   - The dates come from `kubidm-unixd-tasks`. If it does not run, a change of the dates has no effect until it runs
     again, and if it has not sent any since `kubidm-unixd` started, every local account passes. `kubidm-unixd` logs a
     warning in both cases
