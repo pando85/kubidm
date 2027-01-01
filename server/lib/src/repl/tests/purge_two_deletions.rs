@@ -110,6 +110,18 @@ async fn make_tombstone(world: &World, server: &QueryServer) -> Cid {
         .expect("The tombstone is not in the RUV")
 }
 
+/// Restore `DELETED` on this server. This is the change id.
+async fn restore_deleted(server: &QueryServer, ct: Duration) -> Cid {
+    assert_eq!(entry_state(server, DELETED).await, "recycled");
+    let mut txn = server.write(ct).await.unwrap();
+    let cid = *txn.get_txn_cid();
+    txn.internal_revive_uuid(DELETED)
+        .expect("Failed to restore");
+    txn.commit().expect("Failed to commit");
+    assert_eq!(entry_state(server, DELETED).await, "live");
+    cid
+}
+
 /// Purge and replicate all the time, until the next purge trims `first`, but not `second`.
 /// `cut_off` only purges.
 async fn run_until_due(
@@ -364,37 +376,50 @@ async fn test_repl_purge_two_tombstones_third_server(a: &QueryServer, b: &QueryS
     world.purge_at_end(&[a, b]).await;
 }
 
+/// What a server that was cut off has of `DELETED`.
+#[derive(Clone, Copy, PartialEq)]
+enum OnC {
+    /// A live copy that it restored itself. It knows neither the change of A nor the one of B.
+    OwnCopy,
+    /// The live copy that B restored. It knows the change of B, but not the tombstone of A.
+    CopyOfB,
+    /// The tombstone of B. It does not know the one of A.
+    TombstoneOfB,
+}
+
 /// C was cut off, and A and B have purged the tombstone. C has recent changes of B, so only the
 /// range of A shows that it has missed something. C must not take changes of A or B, and they must
 /// not take any of C.
-async fn cut_off_server(a: &QueryServer, b: &QueryServer, knows_second: bool) {
+async fn cut_off_server(a: &QueryServer, b: &QueryServer, on_c: OnC) {
     let c = crate::testkit::setup_test(Default::default()).await;
     let (a, b, c) = (node("A", a), node("B", b), node("C", &c));
     let mut world = World::new(&[a, b, c], &[]).await;
     recycle(&mut world, &[a.qs, b.qs, c.qs], &[DELETED]).await;
     let first = make_tombstone(&world, a.qs).await;
 
-    // Before B makes its tombstone, C pulls from B, and restores the entry.
+    // Before the change of B, C pulls from B, and restores the entry.
     let before_second = first.ts + Duration::from_secs(GAP);
-    if !knows_second {
+    if on_c == OnC::OwnCopy {
         world.advance(GAP / 2);
         world.change_busy(b).await;
         assert_eq!(world.pull(b, c).await, Pull::Applied);
         let ct = world.advance(1);
-        repl_qs_write(c.qs, ct, |txn| {
-            txn.internal_revive_uuid(DELETED)
-                .expect("Failed to restore");
-        })
-        .await;
+        restore_deleted(c.qs, ct).await;
     }
     world.ct = before_second;
-    let second = make_tombstone(&world, b.qs).await;
-    if knows_second {
+    let second = match on_c {
+        OnC::CopyOfB => restore_deleted(b.qs, world.ct).await,
+        OnC::OwnCopy | OnC::TombstoneOfB => make_tombstone(&world, b.qs).await,
+    };
+    if on_c != OnC::OwnCopy {
         assert_eq!(world.pull(b, c).await, Pull::Applied);
         assert_eq!(listed(c.qs, DELETED).await.pop(), Some(second));
     }
-    let on_c = if knows_second { "tombstone" } else { "live" };
-    assert_eq!(entry_state(c.qs, DELETED).await, on_c);
+    let state_on_c = match on_c {
+        OnC::OwnCopy | OnC::CopyOfB => "live",
+        OnC::TombstoneOfB => "tombstone",
+    };
+    assert_eq!(entry_state(c.qs, DELETED).await, state_on_c);
 
     // C is cut off.
     assert_eq!(world.pull(a, b).await, Pull::Applied);
@@ -413,7 +438,7 @@ async fn cut_off_server(a: &QueryServer, b: &QueryServer, knows_second: bool) {
             world.report()
         );
     }
-    for (server, state) in [(a, "absent"), (b, "absent"), (c, on_c)] {
+    for (server, state) in [(a, "absent"), (b, "absent"), (c, state_on_c)] {
         assert_eq!(entry_state(server.qs, DELETED).await, state);
     }
 
@@ -427,11 +452,17 @@ async fn cut_off_server(a: &QueryServer, b: &QueryServer, knows_second: bool) {
 /// C never heard of either deletion, and has a live copy of the entry.
 #[qs_pair_test]
 async fn test_repl_purge_two_tombstones_both_unknown(a: &QueryServer, b: &QueryServer) {
-    cut_off_server(a, b, false).await;
+    cut_off_server(a, b, OnC::OwnCopy).await;
 }
 
 /// C only got the tombstone of B.
 #[qs_pair_test]
 async fn test_repl_purge_two_tombstones_earlier_one_unknown(a: &QueryServer, b: &QueryServer) {
-    cut_off_server(a, b, true).await;
+    cut_off_server(a, b, OnC::TombstoneOfB).await;
+}
+
+/// B restored the entry, and C only got that.
+#[qs_pair_test]
+async fn test_repl_purge_tombstone_restored_copy_elsewhere(a: &QueryServer, b: &QueryServer) {
+    cut_off_server(a, b, OnC::CopyOfB).await;
 }

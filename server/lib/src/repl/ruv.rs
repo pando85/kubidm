@@ -1194,7 +1194,10 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
             .collect();
 
         for cid in listed {
-            debug!(?cid, "a purged tombstone has a later change id in the RUV");
+            info!(
+                ?cid,
+                "Purging a tombstone that also has this later change. Two servers deleted or changed the entry at different times."
+            );
             if let Some(idl) = self.data.get_mut(&cid) {
                 let kept = (idl as &IDLBitRange).andnot(ids);
                 *idl = kept;

@@ -1193,27 +1193,37 @@ other tombstones, and trimmed nothing.
 
 #### What a purge does now
 
-Before the check, `reap_tombstones` takes the tombstones that it deletes out of the lists of the later change IDs
-(`forget_entries` in `server/lib/src/repl/ruv.rs`). The check still runs after that. The change IDs, the ranges and
-`expired` stay as they are, also if a list is empty then. So the purge changes nothing in what other servers compare.
+First `reap_tombstones` takes the tombstones that it deletes out of the lists of the later change IDs (`forget_entries`
+in `server/lib/src/repl/ruv.rs`), and logs each of these change IDs. The change IDs, the ranges and `expired` stay as
+they are, also if a list is empty then. So the purge changes nothing in what other servers compare.
+
+The old check stays in the code, but can't fail after this step. It only finds out if an upstream sync loses the step.
+What keeps an entry from being deleted too early is that the step and the purge only take tombstones that are older than
+the trimmed change ID. The other check, for tombstones that are left over without a change ID, works as before.
 
 The purge does not wait for T2. The lists are not stored: a restart builds them from the entries, and the tombstone only
 has T1. A purge that waits would give another result after a restart, and a tombstone without a change ID in the RUV is
 never deleted.
 
-#### Why T2 protects nothing
+#### Why T2 gives no protection of its own
 
 What counts is T1, the change ID that the tombstone has after the merge:
 
 - A server that knows T1 has the tombstone, and purges it itself.
 - A server that doesn't know T1, and comes back after T1 was trimmed, has missed changes of the server that made T1. It
-  is refused or told to refresh because of that range, as described above. It doesn't matter whether it knows T2.
+  is refused or told to refresh because of that range, as described above, if the supplier still has the range. It
+  doesn't matter whether it knows T2.
 
-So the limits are the same as for a tombstone that only one server made. One of them is narrow: a server was cut off but
-kept running, it has recent changes of the others, and it has written something since its last change of the server that
-made T1 got too old. Until its next purge, at most 10 minutes later, it leaves that range out when others pull from it.
-They refuse changes of an entry that they have deleted, but a deleted entry that was created on that server can come
-back.
+So the limits are the same as for a tombstone that only one server made, and the same as after a restart. In two cases a
+server can miss the deletion without being refused:
+
+- The server that made T1 is gone for good. Example: D pulls from B before B knows T1, and has a live copy. B pulls T1,
+  then A stops for ever, and D is cut off. About 7 days later B has dropped the range of A, but still overlaps with D.
+  So D gets the changes of B, and keeps its live copy.
+- A server was cut off but kept running, it has recent changes of the others, and it has written something since its
+  last change of the server that made T1 got too old. Until its next purge, at most 10 minutes later, it leaves that
+  range out when others pull from it. They refuse changes of an entry that they have deleted, but a deleted entry that
+  was created on that server can come back.
 
 The tests are in `server/lib/src/repl/tests/purge_two_deletions.rs`.
 
