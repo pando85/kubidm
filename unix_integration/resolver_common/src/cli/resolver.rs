@@ -345,13 +345,19 @@ async fn handle_client(
                 ClientRequest::PamAccountAllowed {
                     account_id,
                     info
-                } => cachelayer
-                    .pam_account_allowed(account_id.as_str(), &info)
-                    .await
-                    .map(ClientResponse::PamStatus)
-                    .unwrap_or(ClientResponse::Error(
-                        OperationError::KU005ErrorCheckingAccount,
-                    )),
+                } => {
+                    #[allow(clippy::disallowed_methods)]
+                    // Allowed as this is the time check for the remainder of the function and check.
+                    let current_time = OffsetDateTime::now_utc();
+
+                    cachelayer
+                        .pam_account_allowed(account_id.as_str(), &info, current_time)
+                        .await
+                        .map(ClientResponse::PamStatus)
+                        .unwrap_or(ClientResponse::Error(
+                            OperationError::KU005ErrorCheckingAccount,
+                        ))
+                }
                 ClientRequest::PamAccountBeginSession {
                     account_id,
                     info

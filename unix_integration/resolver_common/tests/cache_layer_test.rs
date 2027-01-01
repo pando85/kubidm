@@ -883,6 +883,8 @@ async fn test_cache_account_password() {
 
 #[tokio::test]
 async fn test_cache_account_pam_allowed() {
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
     let (cachelayer, async_refresh_rx, adminclient) = setup_test(fixture(test_fixture)).await;
     cachelayer.mark_next_check_now(SystemTime::now()).await;
 
@@ -890,7 +892,7 @@ async fn test_cache_account_pam_allowed() {
 
     // Should fail
     let a1 = cachelayer
-        .pam_account_allowed("testaccount1", &pam_info)
+        .pam_account_allowed("testaccount1", &pam_info, current_time)
         .await
         .expect("failed to authenticate");
     assert_eq!(a1, Some(false));
@@ -909,7 +911,7 @@ async fn test_cache_account_pam_allowed() {
 
     // Should pass
     let a2 = cachelayer
-        .pam_account_allowed("testaccount1", &pam_info)
+        .pam_account_allowed("testaccount1", &pam_info, current_time)
         .await
         .expect("failed to authenticate");
     assert_eq!(a2, Some(true));
@@ -927,7 +929,7 @@ async fn test_cache_account_pam_nonexist() {
     let pam_info = PamServiceInfo::default();
 
     let a1 = cachelayer
-        .pam_account_allowed("NO_SUCH_ACCOUNT", &pam_info)
+        .pam_account_allowed("NO_SUCH_ACCOUNT", &pam_info, current_time)
         .await
         .expect("failed to authenticate");
     assert!(a1.is_none());
@@ -941,7 +943,7 @@ async fn test_cache_account_pam_nonexist() {
     cachelayer.mark_offline().await;
 
     let a1 = cachelayer
-        .pam_account_allowed("NO_SUCH_ACCOUNT", &pam_info)
+        .pam_account_allowed("NO_SUCH_ACCOUNT", &pam_info, current_time)
         .await
         .expect("failed to authenticate");
     assert!(a1.is_none());
@@ -999,7 +1001,7 @@ async fn test_cache_account_expiry() {
 
     // Pam account allowed should be denied.
     let a3 = cachelayer
-        .pam_account_allowed("testaccount1", &pam_info)
+        .pam_account_allowed("testaccount1", &pam_info, current_time)
         .await
         .expect("failed to authenticate");
     assert_eq!(a3, Some(false));
@@ -1022,7 +1024,7 @@ async fn test_cache_account_expiry() {
 
     // Pam account allowed should be denied.
     let a5 = cachelayer
-        .pam_account_allowed("testaccount1", &pam_info)
+        .pam_account_allowed("testaccount1", &pam_info, current_time)
         .await
         .expect("failed to authenticate");
     assert_eq!(a5, Some(false));
@@ -1422,25 +1424,33 @@ async fn test_cache_authenticate_system_account() {
         .expect("failed to authenticate");
     assert_eq!(a1, Some(false));
 
-    // due to how posix auth works, session and authorisation are simpler, and should
-    // always just return "true".
+    // The password plays no part in the authorisation.
     let a1 = cachelayer
-        .pam_account_allowed("testaccount1", &pam_info)
+        .pam_account_allowed("testaccount1", &pam_info, current_time)
         .await
         .expect("failed to authorise");
     assert_eq!(a1, Some(true));
 
     let a1 = cachelayer
-        .pam_account_allowed("testaccount2", &pam_info)
+        .pam_account_allowed("testaccount2", &pam_info, current_time)
         .await
         .expect("failed to authorise");
     assert_eq!(a1, Some(true));
 
     let a1 = cachelayer
-        .pam_account_allowed(&yescrypted_username, &pam_info)
+        .pam_account_allowed(&yescrypted_username, &pam_info, current_time)
         .await
         .expect("failed to authorise");
     assert_eq!(a1, Some(true));
+
+    // An account that has expired is refused here too: a sign-in with an SSH key only comes here.
+    for account_id in ["testaccount1", "testaccount2", yescrypted_username.as_str()] {
+        let a1 = cachelayer
+            .pam_account_allowed(account_id, &pam_info, expire_time)
+            .await
+            .expect("failed to authorise");
+        assert_eq!(a1, Some(false), "{account_id}");
+    }
 
     // Should we make home dirs?
     let a1 = cachelayer
@@ -1732,7 +1742,7 @@ async fn sign_in(cachelayer: &Resolver, account_id: &str) -> SignIn {
             .iter()
             .any(|user| user.gecos == "Posix Demo Account"),
         allowed: cachelayer
-            .pam_account_allowed(account_id, &pam_info)
+            .pam_account_allowed(account_id, &pam_info, current_time)
             .await
             .unwrap(),
         home: cachelayer
@@ -1747,6 +1757,8 @@ async fn sign_in(cachelayer: &Resolver, account_id: &str) -> SignIn {
 
 #[tokio::test]
 async fn test_local_uid_refused() {
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
     let (cachelayer, _async_refresh_rx, adminclient) = setup_test(fixture(test_fixture)).await;
     setup_sign_in(&cachelayer, &adminclient).await;
 
@@ -1771,7 +1783,7 @@ async fn test_local_uid_refused() {
     assert_eq!(user.name, "localaccount");
     assert_eq!(
         cachelayer
-            .pam_account_allowed("localaccount", &PamServiceInfo::default())
+            .pam_account_allowed("localaccount", &PamServiceInfo::default(), current_time)
             .await
             .unwrap(),
         Some(true)
@@ -2429,8 +2441,10 @@ async fn setup_cached_password() -> (Resolver, KubidmClient, NetworkControl) {
 }
 
 async fn is_allowed(cachelayer: &Resolver) -> Option<bool> {
+    #[allow(clippy::disallowed_methods)]
+    let current_time = OffsetDateTime::now_utc();
     cachelayer
-        .pam_account_allowed("testaccount1", &PamServiceInfo::default())
+        .pam_account_allowed("testaccount1", &PamServiceInfo::default(), current_time)
         .await
         .unwrap()
 }
