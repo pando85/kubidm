@@ -109,7 +109,12 @@ database file with the backup directory and the WAL directory still in place. Fo
    | 3         | Restored, but the abandoned history could not be recorded in the archive nor handed to the server           | Step 5, then take a backup at once (step 6)                                 |
    | 4         | Restored; the archive could not be updated (S3 down), the server records the abandoned history at its start | Step 5. Do not restore again                                                |
 
-5. Start the server and check its log for `WAL ARCHIVE HOLE`:
+5. In a replicated deployment, set the `[replication."repl://..."]` sections to `allow-pull` first if the restored
+   content is more than 7 days old. This also goes for a copy or snapshot of the data volume. Otherwise the server can
+   replace the restored content with the content of another server, see
+   [Restoring Old Content](../backup_and_restore.md#restoring-old-content-in-a-replicated-deployment).
+
+   Start the server and check its log for `WAL ARCHIVE HOLE`:
 
    ```bash
    systemctl start kubidmd

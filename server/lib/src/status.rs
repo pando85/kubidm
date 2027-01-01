@@ -690,24 +690,34 @@ impl ReplicationStateTracker {
         });
         match report.flatten() {
             Some(1) => error!(
-                "The only replication supplier of this server refuses to send its changes, and \
-                 nothing repairs this by itself. One of the two servers is out of date. If it is \
-                 this one, it still signs people in with old data, also people who were deleted \
-                 on the other server. Find out which of the two is outdated, stop sending people \
-                 to it, and refresh it from the other with `kubidmd \
-                 refresh-replication-consumer`. See \
+                "The only replication supplier of this server refuses to send its changes. This \
+                 does not end by itself, unless this server was off for more than 7 days and \
+                 refreshes itself with `automatic_refresh`: then the log says how that went. One \
+                 of the two servers is out of date. If it is this one, it still signs people in \
+                 with old data, also people who were deleted on the other server. Find out which \
+                 of the two is outdated, stop sending people to it, and refresh it from the other \
+                 with `kubidmd refresh-replication-consumer`. See \
                  https://pando85.github.io/kubidm/master/runbooks/replication.html#every-supplier-refuses"
             ),
             Some(total) => error!(
-                "All {total} replication suppliers of this server refuse to send their changes, \
-                 and nothing repairs this by itself. This server is probably out of date. It \
-                 still signs people in with old data, also people who were deleted on the other \
-                 servers. Stop sending people to it, check that it is the outdated one, and \
-                 refresh it from a good server with `kubidmd refresh-replication-consumer`. See \
+                "All {total} replication suppliers of this server refuse to send their changes. \
+                 This does not end by itself, unless this server was off for more than 7 days and \
+                 refreshes itself with `automatic_refresh`: then the log says how that went. This \
+                 server is probably out of date. It still signs people in with old data, also \
+                 people who were deleted on the other servers. Stop sending people to it, check \
+                 that it is the outdated one, and refresh it from a good server with `kubidmd \
+                 refresh-replication-consumer`. See \
                  https://pando85.github.io/kubidm/master/runbooks/replication.html#every-supplier-refuses"
             ),
             None => {}
         }
+    }
+
+    /// Kubidm: this node did not need the refresh that this supplier peer asked for, because it was
+    /// refreshed from another one in the meantime. So this must not keep it out of service until
+    /// the next pull from the peer.
+    pub fn notify_replication_refresh_not_needed(&self, peer_url: &str) {
+        self.with_peer(peer_url, |peer| peer.refresh_required = false);
     }
 
     /// Whether this node knows what happened on the other servers, so that a write based on
@@ -2193,6 +2203,57 @@ mod tests {
         tracker.notify_replication_refresh_success(PEER_1, now);
         let (refusing, _, reported) = refusals(&tracker, now);
         assert_eq!((refusing, reported), (1, None));
+    }
+
+    /// This server was off for too long, and was told to refresh. The supplier then didn't pass the
+    /// check, so nothing was changed. The node is not out of service for that, as it would not be
+    /// after its first purge, when the supplier refuses.
+    #[test]
+    fn test_a_refused_repair_does_not_stop_the_service() {
+        let tracker = replicated(&[PEER_1], true);
+        tracker.notify_replication_refresh_required(PEER_1);
+        tracker.notify_replication_refresh_started();
+        assert_state(
+            &tracker,
+            T0 + 1,
+            ReplicationState::Refreshing,
+            ServingReadiness::NotReady,
+        );
+
+        tracker.notify_replication_refresh_abandoned();
+        tracker.notify_replication_refused(PEER_1, T0 + 2);
+        assert_eq!(
+            tracker.compute_serving_readiness(T0 + 2),
+            ServingReadiness::Ready
+        );
+        assert_state(
+            &tracker,
+            T0 + STALE,
+            ReplicationState::Degraded,
+            ServingReadiness::Ready,
+        );
+    }
+
+    /// The answer of the second supplier was from before the refresh from the first one.
+    #[test]
+    fn test_a_refresh_that_is_not_needed_does_not_stop_the_service() {
+        let tracker = replicated(&[PEER_1, PEER_2], true);
+        tracker.notify_replication_refresh_required(PEER_1);
+        tracker.notify_replication_refresh_started();
+        tracker.notify_replication_refresh_success(PEER_1, T0 + 1);
+        tracker.notify_replication_refresh_required(PEER_2);
+        assert_eq!(
+            tracker.compute_serving_readiness(T0 + 1),
+            ServingReadiness::NotReady
+        );
+
+        tracker.notify_replication_refresh_started();
+        tracker.notify_replication_refresh_abandoned();
+        tracker.notify_replication_refresh_not_needed(PEER_2);
+        assert_eq!(
+            tracker.compute_serving_readiness(T0 + 2),
+            ServingReadiness::Ready
+        );
     }
 
     /// A peer that can't be reached does not refuse.

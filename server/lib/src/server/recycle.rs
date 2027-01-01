@@ -46,6 +46,10 @@ impl QueryServerWriteTransaction<'_> {
             return Ok(0);
         }
 
+        // Kubidm: this is not a new decision, the entries were deleted long ago. Every server does it
+        // in its own transaction.
+        self.set_no_own_changes();
+
         // Modify them to strip all avas except uuid
         let tombstone_cand: Result<Vec<_>, _> = rc
             .iter()

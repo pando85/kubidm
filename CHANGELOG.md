@@ -116,6 +116,22 @@ already has is still accepted.
   metric `kubidm_replication_peers_refusing`, `peers.refusing` in `/readyz`, another `message` there, and an error in
   the log at once and then every 10 minutes. **Add an alert**, see
   [Every supplier refuses](https://pando85.github.io/kubidm/master/runbooks/replication.html#every-supplier-refuses)
+- Replication: a server that was off for more than 7 days now refreshes itself, if a supplier has `automatic_refresh`.
+  Before, this only worked until its first purge, right after the start. Then every supplier refused it, and the repair
+  was by hand
+  - The supplier must have every change that the server knew when it stopped, and must have been running all the time.
+    This is now also checked before the first purge. If anything is in doubt, nothing is changed, and the log says why.
+    See
+    [The server does not repair itself](https://pando85.github.io/kubidm/master/runbooks/replication.html#the-server-does-not-repair-itself)
+  - **Keep such a server out of the load balancer until it is repaired.** After the first change on it, and a login is
+    one, it doesn't refresh itself any more, because the change would be lost. The same goes for `kubidmd configtest`
+    before the start. Then refresh it by hand
+  - It asks each supplier 4 times at most. A supplier that runs Kanidm, or a release candidate before 1.13.0-rc.4, is
+    always refused, as it doesn't send all that the check needs
+  - A server that is started on a backup or a copy of the data volume of more than 7 days ago can refresh itself too, as
+    before. To keep the restored content, use
+    [`allow-pull`](https://pando85.github.io/kubidm/master/backup_and_restore.html#restoring-old-content-in-a-replicated-deployment)
+  - A server without `automatic_refresh`, or one that was running but cut off, works as before
 
 ### Fixed
 
