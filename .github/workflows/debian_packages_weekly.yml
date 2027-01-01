@@ -1,0 +1,53 @@
+---
+name: Debian packages weekly
+
+# The published packages against the server of master: Kanidm's, the move to ours and the way
+# back. See scripts/test-debian-packages.sh. Not a required check: Kanidm's repository keeps only
+# its newest releases, so one of them can break this without a change of ours.
+"on":
+  schedule:
+    - cron: "43 4 * * 1"
+  workflow_dispatch:
+  # So that a change of the test is tried before it is on master.
+  pull_request:
+    paths:
+      - ".github/workflows/debian_packages_weekly.yml"
+      - "scripts/test-debian-packages.sh"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: debian-packages-weekly-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Packages on ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        image:
+          ["debian:bookworm", "debian:trixie", "ubuntu:24.04", "ubuntu:26.04"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test Kanidm's packages, the move to ours and the way back
+        env:
+          HOST_BASE_IMAGE: ${{ matrix.image }}
+          ARTIFACT_DIR: ${{ runner.temp }}/debian-packages
+        run: ./scripts/test-debian-packages.sh "${HOST_BASE_IMAGE}"
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          # An artifact name can't hold the ":" of an image name.
+          name: debian-packages-logs-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/debian-packages
+          if-no-files-found: warn
+          retention-days: 14

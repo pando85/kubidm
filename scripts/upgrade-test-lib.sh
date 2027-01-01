@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # What the upgrade tests share: the versions to test, containers, checks and the summary.
-# Sourced by test-upgrade-from-release.sh and upgrade-test-nodes-lib.sh. The caller sets
-# TEST_NAME first.
+# Sourced by test-upgrade-from-release.sh, upgrade-test-nodes-lib.sh and
+# test-debian-packages.sh. The caller sets TEST_NAME first.
 #
 # The functions act on the server in SERVER, with its volume in VOL and its published port in
 # HTTPS_PORT.
@@ -200,7 +200,7 @@ on_error() {
     exec 1>&3 2>&4
     echo
     echo "${C_RED}FAIL: setup step '${CURRENT_STEP}' (line ${line}: ${cmd})${C_RST}"
-    echo "The baseline with ${OLD_VERSION} could not be established: nothing was upgraded."
+    echo "${SETUP_FAILED_NOTE:-The baseline with ${OLD_VERSION} could not be established: nothing was upgraded.}"
     echo "--- last lines of setup.log ---"
     tail -n 60 "${SETUP_LOG}" || true
     dump_container_logs
@@ -215,6 +215,10 @@ trap 'on_error "${LINENO}" "${BASH_COMMAND}"' ERR
 cleanup() {
     local rc=$?
     set +e
+    # A test can define this to collect more or to remove what this does not know.
+    if declare -F before_cleanup >/dev/null; then
+        before_cleanup
+    fi
     dump_container_logs
     if [[ "${KEEP_ENV}" == "1" ]]; then
         log "KEEP_ENV=1: leaving containers (label ${LABEL}), volumes, network ${NET} and ${WORK_DIR}"
@@ -409,8 +413,12 @@ finish() {
     local title="$1" f
     phase "Summary"
     {
-        echo "old: ${OLD_SERVER_IMAGE} (level ${OLD_LEVEL})"
-        echo "new: ${NEW_SERVER_IMAGE} (level ${NEW_LEVEL})"
+        if [[ -n "${SUMMARY_HEADER:-}" ]]; then
+            echo "${SUMMARY_HEADER}"
+        else
+            echo "old: ${OLD_SERVER_IMAGE} (level ${OLD_LEVEL})"
+            echo "new: ${NEW_SERVER_IMAGE} (level ${NEW_LEVEL})"
+        fi
         echo "passed=${PASSES} failed=${FAILS} skipped=${SKIPS}"
         awk -F'\t' '{ printf "%-5s %s\n", $1, $2 }' "${RESULTS_FILE}"
     } | tee "${ARTIFACT_DIR}/summary.txt"

@@ -108,6 +108,9 @@ already has is still accepted.
   the clients of that group missed this one. If the group was then deleted, the client still referred to it. A pull from
   another server repaired the index, so this mostly affects single servers. The upgrade repairs the index. Kanidm has
   the same code
+- Debian and Ubuntu packages: to go back to the packages of upstream Kanidm on Debian 12 or Ubuntu 24.04, apt needs all
+  four package names. The [package page](https://pando85.github.io/kubidm/master/packaging/ppa_packages.html) now gives
+  the command
 
 ## [v1.13.0-rc.6] - 2026-12-31
 
