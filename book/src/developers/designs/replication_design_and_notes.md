@@ -1145,9 +1145,13 @@ So `trim_up_to` keeps the last change ID of a server whose range it drops, in th
 
 - `incremental_validate_expired` runs before a pull changes anything. If a range from zero belongs to a server in
   `expired`, and the oldest change of that range is newer than the last one we knew, the pull fails with
-  `ReplInvalidRUVState`. If the supplier still has the change that we knew last, nothing is missing.
+  `ReplChangesMissed`. If the supplier still has the change that we knew last, nothing is missing.
 - The result is an error, not "refresh required". The ranges don't tell which of the two servers was away, and
   `automatic_refresh` could replace the right content with the old one. An operator has to choose.
+- `ReplChangesMissed` and `ReplSupplierOutdated` (below) are errors of their own, because this server stays in service.
+  Otherwise a healthy server with one supplier would answer 503 after 5 minutes, because the other one is out of date.
+  `notify_replication_not_applied` in `server/lib/src/status.rs` counts the supplier as `rejected`, and the server is
+  `degraded` and ready. Every other error, `ReplInvalidRUVState` included, is still a failure to apply changes.
 - The ID has no entries, and it is not a range. It is never supplied by a pull, and not part of any comparison between
   two servers. A server that is accepted again leaves `expired`.
 - A refresh does send it, as a range with one ID (`expired_ruv_range`). The content of the supplier can miss the
@@ -1186,15 +1190,8 @@ leaves out servers that it doesn't know. But `known` does. So `incremental_valid
 If `known` reaches the start of all our ranges, the supplier has missed nothing that we have trimmed. Everything else is
 still in our RUV, and wins when it is merged.
 
-Like above, this is an error, so it can't start an automatic refresh. But it has its own error, because here this server
-is the healthy one. Otherwise it would answer 503 after 5 minutes if it has no other supplier, because another server is
-out of date. So `notify_replication_not_applied` in `server/lib/src/status.rs` doesn't count it as a failure to apply
-changes: the supplier is stale and `outdated`, and this server is `degraded` and ready.
-
-After the next purge of the supplier, its oldest change is newer than the last one that we knew, and the first rule
-refuses it with `ReplInvalidRUVState`. Coming from the same supplier after `ReplSupplierOutdated`, this counts the same.
-This is only remembered in memory, until a sync with the supplier succeeds or it answers something else. Without it,
-`ReplInvalidRUVState` stays a failure, as either of the two can be the outdated one.
+Like above, this is an error, so it can't start an automatic refresh. After the next purge of the supplier, its oldest
+change is newer than the last one that we knew, and the first rule refuses it with `ReplChangesMissed`.
 
 These cases are healthy, and must go on without an error:
 

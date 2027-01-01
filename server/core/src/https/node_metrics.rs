@@ -25,7 +25,7 @@ const REPLICATION_PEERS: &str = "kubidm_replication_peers";
 const REPLICATION_PEERS_STALE: &str = "kubidm_replication_peers_stale";
 const REPLICATION_PEERS_FOREIGN: &str = "kubidm_replication_peers_foreign";
 const REPLICATION_PEERS_REFUSING: &str = "kubidm_replication_peers_refusing";
-const REPLICATION_PEERS_OUTDATED: &str = "kubidm_replication_peers_outdated";
+const REPLICATION_PEERS_REJECTED: &str = "kubidm_replication_peers_rejected";
 const MAINTENANCE_STATE: &str = "kubidm_maintenance_state";
 const TIME_BOUNDED_CHECK_LAST_SUCCESS: &str =
     "kubidm_time_bounded_check_last_success_timestamp_seconds";
@@ -177,9 +177,9 @@ impl NodeMetrics {
             );
             write_value(
                 &mut out,
-                REPLICATION_PEERS_OUTDATED,
-                "Supplier peers that are out of date, so this node refuses their changes.",
-                &peers.outdated,
+                REPLICATION_PEERS_REJECTED,
+                "Supplier peers whose changes this node refuses, because one of the two missed changes for too long.",
+                &peers.rejected,
             );
         }
         write_states(
@@ -341,9 +341,9 @@ kubidm_replication_peers_foreign 0
 # HELP kubidm_replication_peers_refusing Supplier peers that refuse to send their changes and need an operator.
 # TYPE kubidm_replication_peers_refusing gauge
 kubidm_replication_peers_refusing 0
-# HELP kubidm_replication_peers_outdated Supplier peers that are out of date, so this node refuses their changes.
-# TYPE kubidm_replication_peers_outdated gauge
-kubidm_replication_peers_outdated 0
+# HELP kubidm_replication_peers_rejected Supplier peers whose changes this node refuses, because one of the two missed changes for too long.
+# TYPE kubidm_replication_peers_rejected gauge
+kubidm_replication_peers_rejected 0
 # HELP kubidm_maintenance_state 1 for the maintenance state of this node, 0 for the others.
 # TYPE kubidm_maintenance_state gauge
 kubidm_maintenance_state{state=\"serving\"} 1
@@ -387,15 +387,18 @@ kubidm_time_bounded_check_last_success_timestamp_seconds 0
         assert_replication_state(&metrics, T0 + STALE, "degraded");
 
         // Nor is one whose changes are refused.
-        let metrics = replica(true, true);
-        for now in (T0..=T0 + 2 * FAILED).step_by(20) {
-            metrics.tracker.notify_replication_not_applied(
-                PEER_1,
-                &OperationError::ReplSupplierOutdated,
-                now,
-            );
+        for err in [
+            OperationError::ReplSupplierOutdated,
+            OperationError::ReplChangesMissed,
+        ] {
+            let metrics = replica(true, true);
+            for now in (T0..=T0 + 2 * FAILED).step_by(20) {
+                metrics
+                    .tracker
+                    .notify_replication_not_applied(PEER_1, &err, now);
+            }
+            assert_replication_state(&metrics, T0 + 2 * FAILED, "degraded");
         }
-        assert_replication_state(&metrics, T0 + 2 * FAILED, "degraded");
     }
 
     #[test]
@@ -420,7 +423,7 @@ kubidm_time_bounded_check_last_success_timestamp_seconds 0
                 REPLICATION_PEERS_STALE,
                 REPLICATION_PEERS_FOREIGN,
                 REPLICATION_PEERS_REFUSING,
-                REPLICATION_PEERS_OUTDATED,
+                REPLICATION_PEERS_REJECTED,
             ]
             .map(|name| sample(text, name).map(str::to_string))
         };

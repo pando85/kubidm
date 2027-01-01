@@ -889,7 +889,7 @@ async fn test_repl_trimmed_ids_one_way_two_servers(a: &QueryServer, _b: &QuerySe
         world
     };
 
-    let refused = Pull::Failed(OperationError::ReplInvalidRUVState);
+    let refused = Pull::Failed(OperationError::ReplChangesMissed);
     let before = ranges(&b).await;
     assert_eq!(world.pull(a, node("B", &b)).await, refused);
     assert_eq!(ranges(&b).await, before);
@@ -930,7 +930,7 @@ async fn test_repl_trimmed_ids_one_way_three_servers(a: &QueryServer, b: &QueryS
     world.note_content("after the pull of B", &[a, b]).await;
     assert_eq!(
         from_a,
-        Pull::Failed(OperationError::ReplInvalidRUVState),
+        Pull::Failed(OperationError::ReplChangesMissed),
         "{}",
         world.report()
     );
@@ -959,7 +959,7 @@ async fn test_repl_trimmed_ids_refresh_during_outage(a: &QueryServer, d: &QueryS
     let after_restart = world.pull(a, e).await;
     world.note_content("refused", &[a, d, e]).await;
 
-    let refused = Pull::Failed(OperationError::ReplInvalidRUVState);
+    let refused = Pull::Failed(OperationError::ReplChangesMissed);
     assert_eq!(after_refresh, refused, "{}", world.report());
     assert_eq!(after_restart, refused, "{}", world.report());
 }
@@ -1001,7 +1001,7 @@ async fn test_repl_trimmed_ids_returned_at_the_limit(a: &QueryServer, t: &QueryS
     assert_eq!(
         (a_from_t, d_from_a, d_from_t),
         (
-            Pull::Failed(OperationError::ReplInvalidRUVState),
+            Pull::Failed(OperationError::ReplChangesMissed),
             Pull::Applied,
             Pull::RefreshRequired
         ),
@@ -1014,7 +1014,7 @@ async fn test_repl_trimmed_ids_returned_at_the_limit(a: &QueryServer, t: &QueryS
     purge(d.qs, ct).await;
     assert_eq!(
         world.pull(t, d).await,
-        Pull::Failed(OperationError::ReplInvalidRUVState)
+        Pull::Failed(OperationError::ReplChangesMissed)
     );
 }
 
@@ -1369,12 +1369,12 @@ async fn test_repl_trimmed_ids_back_in_time_one_way(a: &QueryServer, s: &QuerySe
     }
     assert_eq!(
         world.pull(a, s).await,
-        Pull::Failed(OperationError::ReplInvalidRUVState),
+        Pull::Failed(OperationError::ReplChangesMissed),
         "{}",
         world.report()
     );
 
-    // A refresh repairs it.
+    // Only a refresh repairs it. It discards what was changed on S.
     let ct = world.advance(1);
     refresh(a.qs, s.qs, ct).await.expect("Failed to refresh S");
     world.change_busy(a).await;
@@ -1485,13 +1485,13 @@ async fn test_repl_trimmed_ids_supplier_missed_deletion(a: &QueryServer, b: &Que
 
     // A still gets the changes of B. C does not take a part of the changes of A, so it is not
     // repaired by a pull.
-    let refused = Pull::Failed(OperationError::ReplInvalidRUVState);
+    let refused = Pull::Failed(OperationError::ReplChangesMissed);
     world.change_busy(b).await;
     assert_eq!(world.pull(b, a).await, Pull::Applied);
     assert_eq!(world.pull(a, c).await, refused, "{}", world.report());
     assert_eq!(world.pull(c, a).await, outdated, "{}", world.report());
 
-    // The next purge of C drops its last change that A knew. Then A refuses it as before.
+    // The next purge of C drops its last change that A knew. Then the other rule refuses it.
     let ct = world.advance(1);
     purge(c.qs, ct).await;
     assert_eq!(world.pull(c, a).await, refused, "{}", world.report());

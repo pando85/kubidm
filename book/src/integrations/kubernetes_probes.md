@@ -58,7 +58,7 @@ is `null` when replication is not configured. The peers counted are the _supplie
 | `peers.healthy`  | Supplier peers whose last connection succeeded and that are not stale                                                                                                                       |
 | `peers.stale`    | Supplier peers with no successful sync within the stale window (see below)                                                                                                                  |
 | `peers.foreign`  | Supplier peers held back by the [domain mismatch guard](#the-domain-mismatch-guard): they answered from another domain and this node will not be refreshed from them. Also counted as stale |
-| `peers.outdated` | Supplier peers whose changes this node refuses, as they [missed changes](../runbooks/replication.md#the-supplier-has-missed-changes) for too long. Also counted as stale                    |
+| `peers.rejected` | Supplier peers whose changes this node refuses, because [one of the two is out of date](../runbooks/replication.md#this-node-refuses-a-supplier). Also counted as stale                     |
 
 An unreachable peer and a peer in another domain both make the node `degraded`, but only the first recovers on its own.
 When `peers.foreign` is not zero the `message` says so, for example on a node that is still ready:
@@ -566,9 +566,9 @@ The `/readyz` endpoint exposes state that can be monitored by polling the endpoi
 4. **Every Supplier Refuses:** Alert immediately when `peers.refusing` is greater than `0` and equals `peers.total`: the
    node is ready but probably out of date. See
    [Every supplier refuses](../runbooks/replication.md#every-supplier-refuses).
-5. **A Supplier Is Out of Date:** Alert when `peers.outdated` is greater than `0` for more than 5 minutes: the node is
-   ready, but refuses the changes of a supplier that can still have deleted accounts. See
-   [The supplier has missed changes](../runbooks/replication.md#the-supplier-has-missed-changes).
+5. **A Supplier Is Rejected:** Alert when `peers.rejected` is greater than `0` for more than 5 minutes: the node is
+   ready, but it refuses the changes of a supplier, because one of the two is out of date. See
+   [This node refuses a supplier](../runbooks/replication.md#this-node-refuses-a-supplier).
 6. **Refresh Required:** Alert when `replication_state` is `refresh_required` for more than 10 minutes
 7. **Fresh Replica Not Synced:** Alert when `replication_state` is `catching_up` for more than 15 minutes
 8. **Database Unhealthy:** Alert immediately when `database_health` is `unhealthy`

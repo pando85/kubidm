@@ -58,7 +58,7 @@ The metric families, all served by `/metrics`:
 | `kubidm_replication_peers_stale`                            |                                 | [Replication](replication.md)                             |
 | `kubidm_replication_peers_foreign`                          |                                 | [Replication](replication.md)                             |
 | `kubidm_replication_peers_refusing`                         |                                 | [Replication](replication.md#every-supplier-refuses)      |
-| `kubidm_replication_peers_outdated`                         |                                 | [Replication](replication.md)                             |
+| `kubidm_replication_peers_rejected`                         |                                 | [Replication](replication.md)                             |
 | `kubidm_maintenance_state`                                  | `state`                         | [Maintenance](maintenance.md)                             |
 | `kubidm_time_bounded_check_last_success_timestamp_seconds`  |                                 | [Node state metrics](#node-state-metrics)                 |
 | `kubidm_protecting_groups_missing`                          |                                 | [Node state metrics](#node-state-metrics)                 |
@@ -79,17 +79,16 @@ names a peer.
 - `kubidm_replication_peers` counts the supplier peers, the nodes this node pulls from. It is 0 without replication, and
   on a node that others only pull from.
 - `kubidm_replication_peers_stale` counts the supplier peers with no successful sync within the stale window (4 ×
-  `task_poll_interval`, 1 minute by default), those that are foreign, outdated or refuse to send their changes included.
+  `task_poll_interval`, 1 minute by default), those that are foreign, rejected or refuse to send their changes included.
 - `kubidm_replication_peers_foreign` counts the supplier peers that answered from another domain. They never recover on
   their own.
 - `kubidm_replication_peers_refusing` counts the supplier peers that refuse to send their changes, because one of the
   two servers missed changes for too long. They never recover on their own. If it equals `kubidm_replication_peers`, the
   node is probably out of date and still signs people in, see
   [Every supplier refuses](replication.md#every-supplier-refuses). A peer that only can't be reached is not counted.
-- `kubidm_replication_peers_outdated` counts the supplier peers whose changes this node refuses, because they missed
-  changes of another server for too long. Most likely the peer must be refreshed, and not this node, see
-  [The supplier has missed changes](replication.md#the-supplier-has-missed-changes). The node stays ready. A restart of
-  this node can set the count back to 0 although nothing was repaired.
+- `kubidm_replication_peers_rejected` counts the supplier peers whose changes this node refuses, because one of the two
+  servers missed changes for too long. Either of them can be the one that is out of date, see
+  [This node refuses a supplier](replication.md#this-node-refuses-a-supplier). The node stays ready.
 - The five peer counts are missing when the node can't read its replication state, which it then reports as `failed`.
 - `kubidm_maintenance_state` has one series per `state`, as `/maintenance` names them: `serving`, `draining`, `fenced`,
   `maintenance`, `recovering` and `failed`. It is independent of the replication state.
@@ -197,8 +196,8 @@ For monitoring, prefer `/metrics`.
            expr: >-
              kubidm_replication_peers_refusing > 0
              and kubidm_replication_peers_refusing == kubidm_replication_peers
-         - alert: KubidmSupplierOutdated
-           expr: kubidm_replication_peers_outdated > 0
+         - alert: KubidmSupplierRejected
+           expr: kubidm_replication_peers_rejected > 0
            for: 5m
          - alert: KubidmTimeBoundedCheckStale
            expr: >-
@@ -237,11 +236,11 @@ For monitoring, prefer `/metrics`.
 
 4. When an alert fires, follow the runbook of the table above. `KubidmAllSuppliersRefuse` means that a server signs
    people in with old data, also people who were deleted elsewhere, and `/readyz` still answers 200: act on it at once,
-   see [Every supplier refuses](replication.md#every-supplier-refuses). `KubidmSupplierOutdated` is about another
-   server: a supplier of this node can still have accounts and sessions that were deleted, see
-   [The supplier has missed changes](replication.md#the-supplier-has-missed-changes). For `KubidmNotReady`, read the
-   `message` of `/readyz`: replication states go to [Replication](replication.md), maintenance states to
-   [Maintenance](maintenance.md). For `KubidmTimeBoundedCheckStale`, search the server log for
+   see [Every supplier refuses](replication.md#every-supplier-refuses). `KubidmSupplierRejected` means that this server
+   or one of its suppliers is out of date, and can still have accounts and sessions that were deleted. Find out which
+   one before you refresh any, see [This node refuses a supplier](replication.md#this-node-refuses-a-supplier). For
+   `KubidmNotReady`, read the `message` of `/readyz`: replication states go to [Replication](replication.md),
+   maintenance states to [Maintenance](maintenance.md). For `KubidmTimeBoundedCheckStale`, search the server log for
    `time bounded membership`: a `DatabaseLockAcquisitionTimeout` points to an overloaded node, a failed commit to its
    disk.
 

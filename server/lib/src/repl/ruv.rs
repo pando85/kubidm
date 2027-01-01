@@ -696,6 +696,8 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
     ///
     /// This is an error, and never "refresh required". The ranges don't tell which of the two was
     /// away, and an automatic refresh could replace the right content with the old one.
+    /// It has its own error, because this server stays in service, see
+    /// `ReplicationStateTracker::notify_replication_not_applied`.
     ///
     /// If nothing is missing in that range, the supplier can still be outdated: it was cut off, but
     /// kept running, and its purge dropped the range of a server that it missed. Then it sends
@@ -743,15 +745,14 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
             self.incremental_validate_returned(&returned, known, trim_cid)
         } else {
             error!("Deletions, logouts and revocations may be missing, and the supplier no longer has them. Nothing was changed, and this server takes no more changes from this supplier until one of them is refreshed by hand with `kubidmd refresh-replication-consumer`. If this server could not pull for more than 7 days, refresh this server. If the supplier was away, refresh the supplier. A refresh loses all changes that only the refreshed server has. So first let the other servers pull from it, and check that they did.");
-            Err(OperationError::ReplInvalidRUVState)
+            Err(OperationError::ReplChangesMissed)
         }
     }
 
     /// Kubidm: the second part of `incremental_validate_expired`. A supplier that does not send
     /// `known` is accepted, as before.
     ///
-    /// The error is not that of the first part: here we know that the supplier is the outdated one, so
-    /// this server stays in service, see `ReplicationStateTracker::notify_replication_not_applied`.
+    /// The error is not that of the first part, as here the supplier is most likely the outdated one.
     fn incremental_validate_returned(
         &self,
         returned: &[Uuid],
@@ -1471,7 +1472,7 @@ mod tests {
             let mut txn = ruv.write();
             assert_eq!(
                 txn.incremental_validate_expired(&supply(a_last.ts + sec), None, &trim_cid),
-                Err(OperationError::ReplInvalidRUVState)
+                Err(OperationError::ReplChangesMissed)
             );
             // Nothing is missing if the supplier still has the change.
             let complete = supply(a_last.ts);
