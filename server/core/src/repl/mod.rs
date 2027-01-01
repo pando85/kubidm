@@ -895,7 +895,7 @@ async fn repl_run_consumer_inner(
         }) {
             Ok(state) => state,
             Err(err) => {
-                error!(?err, "Consumer was not able to apply changes.");
+                error!(?err, %peer_url, "Consumer was not able to apply changes.");
                 tracker.notify_replication_apply_failure(peer_url, now_secs());
                 return None;
             }
