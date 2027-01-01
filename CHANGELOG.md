@@ -11,6 +11,39 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+**Check before upgrading:** a password minimum length that you set earlier can take effect now, and be shorter than what
+was in force. Until now a value below 15 was silently ignored if a password alone is enough to sign in, and one below 10
+always. For example, with 12 set and password-only sign-in, new passwords needed 15 characters and will need 12. The
+same goes for a migration from Kanidm. To list the groups that set a value (with `kanidm` in place of `kubidm` before a
+migration):
+
+```bash
+kubidm group list -D idm_admin -o json | jq -r '
+    .[] | select(.auth_password_minimum_length)
+    | "\(.spn[0]): \(.auth_password_minimum_length[0])"'
+```
+
+If you don't want such a value, take it away with
+`kubidm group account-policy reset-password-minimum-length <group name>`, or set the one that you want.
+
+Also, `kubidm person posix set-password` now accepts shorter UNIX passwords for accounts that need a second factor: 10
+characters by default, and no longer 15. If you want 15, set it. We recommend that for people who use a UNIX password on
+machines that can be reached from the internet, and where `allow-primary-cred-fallback` is enabled.
+
+In two cases this command asks for more than before:
+
+- It counts characters and no longer bytes. If a password alone is enough to sign in, a password with characters such as
+  `ñ` can now be too short: `contraseña-mía` has 14 characters but 16 bytes.
+- A value above 15 that a group sets now counts for this command too. It was ignored.
+
+Whoever may add members to a group can now also lower the minimum of a person, administrators included, with a group
+that sets a low value. Before, joining a group could only raise it. A value on `idm_all_persons` prevents that. See
+[Set a Lower Limit for All People](https://pando85.github.io/kubidm/master/accounts/account_policy.html#set-a-lower-limit-for-all-people).
+
+Tools that write the value, such as Kaniop, now get an error (HTTP 400) if they set one outside 8 to 128, on a new group
+or on one that has another value. Correct it in their configuration before the upgrade. Writing the value that a group
+already has is still accepted.
+
 **Behaviour changes operators must know:**
 
 - Whoever may reset the credentials of a person can now also see and end their sessions: members of `idm_people_admins`,
@@ -42,9 +75,39 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 - Administrators can end the sessions of another person, with `kubidm person session status` and `destroy`. Before, the
   server answered 404, because no built-in rule allowed it. The audit event `session.revoked` says who did it. See
   [Ending the Sessions of a Person](https://pando85.github.io/kubidm/master/accounts/authentication_and_credentials.html#ending-the-sessions-of-a-person)
+- The strength that new passwords need can be configured, for home servers: `password_minimum_strength` in `server.toml`
+  or `KUBIDM_PASSWORD_MINIMUM_STRENGTH`, with 2, 3 or 4. The default stays 4. It counts for account and UNIX passwords.
+  The minimum length, the refusal of names and the bad list don't change, and existing passwords stay valid. Use 3 or 4
+  if the server can be reached from the internet. If you have several servers, set the same value on all of them. See
+  [Password Quality](https://pando85.github.io/kubidm/master/accounts/account_policy.html#password-quality). Before you
+  go back to an older version, remove the line from `server.toml`: older versions don't start with it, and
+  `kubidmd database restore` refuses it too. The environment variable does no harm
+- `kubidm system pw-badlist upload --minimum-strength` for servers that ask for less than 4. Without it, passwords that
+  such a server accepts are left out of the upload
+- Web interface: **Admin > SCIM targets** shows the members of `idm_scim_provisioning_admins` whether each target works,
+  its last error, and which people and groups it gets. A target can be switched on and off there, tried without sending
+  anything, and compared with Kubidm at once. Before it is switched on, the page says what is deactivated or deleted
+  there. **Admin > This server** links to the targets that need a look. See
+  [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
 
 ### Changed
 
+- The minimum password length can be configured in both directions. The value of
+  `kubidm group account-policy password-minimum-length` now also counts below the defaults, for the account password and
+  for the UNIX password. If several groups set one, the largest counts, and groups that set none don't take part.
+  Without a value the defaults stay: 10 characters with a second factor, and 15 if a password alone is enough. The value
+  can be from 8 to 128, others are refused. A stored value out of this range counts as 8 or 128. By default the strength
+  check still refuses practically every password with 10 characters or fewer. Existing passwords stay valid. See
+  [Setting Minimum Password Length](https://pando85.github.io/kubidm/master/accounts/account_policy.html#setting-minimum-password-length)
+- `kubidm person posix set-password` uses the same minimum length as the web interface and
+  `kubidm person credential update`: the one of the account policy. It always asked for 15, whatever the policy said. It
+  also counts characters now, not bytes. While servers run different versions, the server that sets the password decides
+- `kubidm person posix set-password` says why a password is too weak, like the web interface. It said that the password
+  was on the bad list, also if it was not
+- `kubidm person posix set-password` refuses a password that has the name, the display name or the mail address of the
+  person in it, like the web interface
+- If `kubidmd` can't read `server.toml`, it prints the number of the line, the name of the setting and the reason. It no
+  longer prints the content of the file, which can have secrets
 - Replication: a server no longer rebuilds all its indexes each time it pulls changes. That took longer the more entries
   the database had, and other changes had to wait for it. Indexes are still rebuilt when the schema changes, on a
   refresh, and at start up if they are not those of this version
@@ -76,6 +139,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   the clients of that group missed this one. If the group was then deleted, the client still referred to it. A pull from
   another server repaired the index, so this mostly affects single servers. The upgrade repairs the index. Kanidm has
   the same code
+- Debian and Ubuntu packages: to go back to the packages of upstream Kanidm on Debian 12 or Ubuntu 24.04, apt needs all
+  four package names. The [package page](https://pando85.github.io/kubidm/master/packaging/ppa_packages.html) now gives
+  the command
 
 ## [v1.13.0-rc.6] - 2026-12-31
 

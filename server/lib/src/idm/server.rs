@@ -7,6 +7,7 @@ use crate::{
     credential::{softlock::CredSoftLock, Credential},
     idm::{
         account::Account,
+        accountpolicy::ResolvedAccountPolicy,
         application::{
             LdapApplications, LdapApplicationsReadTransaction, LdapApplicationsWriteTransaction,
         },
@@ -28,6 +29,7 @@ use crate::{
             Oauth2ResourceServersWriteTransaction,
         },
         oauth2_client::OAuth2ClientProvider,
+        password_strength::check_pw_strength,
         radius::RadiusAccount,
         scim::SyncAccount,
         serviceaccount::ServiceAccount,
@@ -46,8 +48,9 @@ use concread::{
     cowcell::CowCellReadTxn,
     hashmap::{HashMap, HashMapReadTxn, HashMapWriteTxn},
 };
-use kubidm_lib_crypto::{CryptoPolicy, PW_MAX_LENGTH_NIST, PW_SFA_MIN_LENGTH_NIST};
+use kubidm_lib_crypto::CryptoPolicy;
 use kubidm_proto::{
+    config::PasswordMinimumStrength,
     internal::{
         ApiToken, CredentialStatus, PasswordFeedback, RadiusAuthToken, ScimSyncToken, UatPurpose,
         UserAuthToken,
@@ -65,7 +68,6 @@ use tokio::sync::{
 use tracing::trace;
 use url::Url;
 use webauthn_rs::prelude::{Webauthn, WebauthnBuilder};
-use zxcvbn::{zxcvbn, Score};
 
 #[cfg(test)]
 use crate::idm::event::PasswordChangeEvent;
@@ -99,6 +101,8 @@ pub struct IdmServer {
     qs: QueryServer,
     /// The configured crypto policy for the IDM server. Later this could be transactional and loaded from the db similar to access. But today it's just to allow dynamic pbkdf2rounds
     crypto_policy: CryptoPolicy,
+    /// Kubidm: the strength that new passwords need, from the configuration of this server.
+    password_minimum_strength: PasswordMinimumStrength,
     async_tx: UnboundedSender<DelayedAction>,
     /// [Webauthn] verifier/config
     webauthn: Webauthn,
@@ -152,6 +156,7 @@ pub struct IdmServerCredUpdateTransaction<'a> {
     pub(crate) webauthn: &'a Webauthn,
     pub(crate) cred_update_sessions: BptreeMapReadTxn<'a, Uuid, CredentialUpdateSessionMutex>,
     pub(crate) crypto_policy: &'a CryptoPolicy,
+    pub(crate) password_minimum_strength: PasswordMinimumStrength,
 }
 
 /// This contains read-only methods, like getting users, groups and other structured content.
@@ -168,6 +173,7 @@ pub struct IdmServerProxyWriteTransaction<'a> {
     pub(crate) cred_update_sessions: BptreeMapWriteTxn<'a, Uuid, CredentialUpdateSessionMutex>,
     pub(crate) sid: Sid,
     crypto_policy: &'a CryptoPolicy,
+    pub(crate) password_minimum_strength: PasswordMinimumStrength,
     webauthn: &'a Webauthn,
     pub(crate) oauth2rs: Oauth2ResourceServersWriteTransaction<'a>,
     pub(crate) applications: LdapApplicationsWriteTransaction<'a>,
@@ -263,6 +269,7 @@ impl IdmServer {
             cred_update_sessions: BptreeMap::new(),
             qs,
             crypto_policy,
+            password_minimum_strength: PasswordMinimumStrength::default(),
             async_tx,
             webauthn,
             oauth2rs: Arc::new(oauth2rs),
@@ -283,6 +290,12 @@ impl IdmServer {
         idm_write_txn.commit()?;
 
         Ok((idm_server, idm_server_delayed, idm_server_audit))
+    }
+
+    /// Kubidm: the strength that new passwords need on this server, if not the default.
+    pub fn with_password_minimum_strength(mut self, strength: PasswordMinimumStrength) -> Self {
+        self.password_minimum_strength = strength;
+        self
     }
 
     /// Start an auth txn
@@ -377,6 +390,7 @@ impl IdmServer {
             qs_write,
             sid,
             crypto_policy: &self.crypto_policy,
+            password_minimum_strength: self.password_minimum_strength,
             webauthn: &self.webauthn,
             oauth2rs: self.oauth2rs.write(),
             applications: self.applications.write(),
@@ -395,6 +409,7 @@ impl IdmServer {
             webauthn: &self.webauthn,
             cred_update_sessions: self.cred_update_sessions.read(),
             crypto_policy: &self.crypto_policy,
+            password_minimum_strength: self.password_minimum_strength,
         })
     }
 
@@ -2210,45 +2225,18 @@ impl IdmServerProxyWriteTransaction<'_> {
     fn check_password_quality(
         &mut self,
         cleartext: &str,
+        resolved_account_policy: &ResolvedAccountPolicy,
         related_inputs: &[&str],
     ) -> Result<(), OperationError> {
         // password strength and badlisting is always global, rather than per-pw-policy.
         // pw-policy as check on the account is about requirements for mfa for example.
-        if cleartext.len() < PW_SFA_MIN_LENGTH_NIST as usize {
-            return Err(OperationError::PasswordQuality(vec![
-                PasswordFeedback::TooShort(PW_SFA_MIN_LENGTH_NIST),
-            ]));
-        } else if cleartext.len() > PW_MAX_LENGTH_NIST as usize {
-            return Err(OperationError::PasswordQuality(vec![
-                PasswordFeedback::TooLong(PW_MAX_LENGTH_NIST),
-            ]));
-        };
+        resolved_account_policy
+            .check_pw_length(cleartext)
+            .map_err(|feedback| OperationError::PasswordQuality(vec![feedback]))?;
 
-        // does the password pass zxcvbn?
-
-        let entropy = zxcvbn(cleartext, related_inputs);
-
-        // Unix PW's are a single factor, so we enforce good pws
-        if entropy.score() < Score::Four {
-            // The password is too week as per:
-            // https://docs.rs/zxcvbn/2.0.0/zxcvbn/struct.Entropy.html
-            let feedback: zxcvbn::feedback::Feedback =
-                entropy.feedback().cloned().ok_or_else(|| {
-                    security_info!("zxcvbn returned no feedback when score < 3");
-                    // Return some generic feedback when the password is this bad.
-                    OperationError::PasswordQuality(vec![
-                        PasswordFeedback::UseAFewWordsAvoidCommonPhrases,
-                        PasswordFeedback::AddAnotherWordOrTwo,
-                        PasswordFeedback::NoNeedForSymbolsDigitsOrUppercaseLetters,
-                    ])
-                })?;
-
-            security_info!(?feedback, "pw quality feedback");
-
-            return Err(OperationError::PasswordQuality(vec![
-                PasswordFeedback::BadListed,
-            ]));
-        }
+        // is it without names, and does it pass zxcvbn?
+        check_pw_strength(cleartext, related_inputs, self.password_minimum_strength)
+            .map_err(OperationError::PasswordQuality)?;
 
         // check a password badlist to eliminate more content
         // we check the password as "lower case" to help eliminate possibilities
@@ -2350,12 +2338,12 @@ impl IdmServerProxyWriteTransaction<'_> {
         pce: &UnixPasswordChangeEvent,
     ) -> Result<(), OperationError> {
         // Get the account
-        let account = self
+        let (account, resolved_account_policy) = self
             .qs_write
             .internal_search_uuid(pce.target)
             .and_then(|account_entry| {
                 // Assert the account is unix and valid.
-                Account::try_from_entry_rw(&account_entry, &mut self.qs_write)
+                Account::try_from_entry_with_policy(&account_entry, &mut self.qs_write)
             })
             .map_err(|e| {
                 admin_error!("Failed to start set unix account password {:?}", e);
@@ -2413,11 +2401,15 @@ impl IdmServerProxyWriteTransaction<'_> {
         // If we got here, then pre-apply succeeded, and that means access control
         // passed. Now we can do the extra checks.
 
-        self.check_password_quality(pce.cleartext.as_str(), account.related_inputs().as_slice())
-            .map_err(|e| {
-                admin_error!(?e, "Failed to checked password quality");
-                e
-            })?;
+        self.check_password_quality(
+            pce.cleartext.as_str(),
+            &resolved_account_policy,
+            account.related_inputs().as_slice(),
+        )
+        .map_err(|e| {
+            admin_error!(?e, "Failed to checked password quality");
+            e
+        })?;
 
         // And actually really apply it now.
         self.qs_write.modify_apply(mp).map_err(|e| {
@@ -2824,16 +2816,23 @@ mod tests {
                 RegenerateRadiusSecretEvent, UnixGroupTokenEvent, UnixPasswordChangeEvent,
                 UnixUserAuthEvent, UnixUserTokenEvent,
             },
-            server::{IdmServer, IdmServerTransaction, Token, UnixAuthResult},
+            server::{
+                IdmServer, IdmServerProxyWriteTransaction, IdmServerTransaction, Token,
+                UnixAuthResult,
+            },
         },
         modify::{Modify, ModifyList},
         prelude::*,
         server::keys::KeyProvidersTransaction,
-        value::{AuthType, SessionState},
+        value::{AuthType, CredentialType, SessionState},
     };
     use compact_jwt::{traits::JwsVerifiable, JwsCompact, JwsEs256Verifier, JwsVerifier};
     use kubidm_lib_crypto::CryptoPolicy;
-    use kubidm_proto::v1::{AuthAllowed, AuthIssueSession, AuthMech};
+    use kubidm_proto::{
+        config::PasswordMinimumStrength,
+        internal::PasswordFeedback,
+        v1::{AuthAllowed, AuthIssueSession, AuthMech},
+    };
     use time::OffsetDateTime;
     use uuid::Uuid;
 
@@ -3394,6 +3393,461 @@ mod tests {
 
         assert_eq!(tok_g.name, "admin");
         assert_eq!(tok_g.spn, "admin@example.com");
+    }
+
+    // 9, 11, 12, 14 and 15 characters. The second ones have more bytes. With 10 characters the
+    // strength check always refuses.
+    const PW_9: [&str; 2] = ["vq7Rk-2mX", "žqřwčvšmů"];
+    const PW_11: [&str; 2] = ["vq7Rk-2mXzL", "žqřwčvšmůkď"];
+    const PW_12: [&str; 2] = ["vq7Rk-2mXzLp", "žqřwčvšmůkďj"];
+    const PW_14: [&str; 2] = ["vq7Rk-2mXzLpT9", "žqřwčvšmůkďjťg"];
+    const PW_15: [&str; 2] = ["vq7Rk-2mXzLpT9w", "žqřwčvšmůkďjťgň"];
+
+    fn create_posix_testperson(txn: &mut IdmServerProxyWriteTransaction<'_>) {
+        txn.qs_write
+            .internal_create(vec![entry_init!(
+                (Attribute::Class, EntryClass::Object.to_value()),
+                (Attribute::Class, EntryClass::Account.to_value()),
+                (Attribute::Class, EntryClass::Person.to_value()),
+                (Attribute::Class, EntryClass::PosixAccount.to_value()),
+                (Attribute::Name, Value::new_iname("testperson1")),
+                (Attribute::Uuid, Value::Uuid(UUID_TESTPERSON_1)),
+                (Attribute::DisplayName, Value::new_utf8s("testperson1"))
+            )])
+            .expect("Failed to create the person");
+    }
+
+    /// Create a group with an account policy that sets a minimum length, if any.
+    fn create_length_group(
+        txn: &mut IdmServerProxyWriteTransaction<'_>,
+        name: &str,
+        length: Option<u32>,
+        member: Uuid,
+    ) -> Uuid {
+        let uuid = Uuid::new_v4();
+        let mut group = entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (Attribute::Class, EntryClass::Group.to_value()),
+            (Attribute::Name, Value::new_iname(name)),
+            (Attribute::Uuid, Value::Uuid(uuid)),
+            (Attribute::Member, Value::ReferN(member))
+        );
+        if let Some(length) = length {
+            group.add_ava(Attribute::Class, EntryClass::AccountPolicy.to_value());
+            group.add_ava(Attribute::AuthPasswordMinimumLength, Value::Uint32(length));
+        }
+        txn.qs_write
+            .internal_create(vec![group])
+            .expect("Failed to create the group");
+        uuid
+    }
+
+    /// Set the UNIX password of `target` as `ident`. The passwords in `short` must be refused for
+    /// being shorter than `min`, and those in `enough` accepted.
+    fn assert_unix_min_length(
+        txn: &mut IdmServerProxyWriteTransaction<'_>,
+        ident: &Identity,
+        target: Uuid,
+        min: u32,
+        short: &[&str],
+        enough: &[&str],
+    ) {
+        let mut set = |pw: &str| {
+            let mut change = UnixPasswordChangeEvent::new_internal(target, pw);
+            change.ident = ident.clone();
+            txn.set_unix_account_password(&change)
+        };
+        for &pw in short {
+            // Comparing the errors themselves would not look at the length.
+            let result = set(pw);
+            assert!(
+                matches!(&result, Err(OperationError::PasswordQuality(details))
+                    if *details == vec![PasswordFeedback::TooShort(min)]),
+                "{pw} {min}: {result:?}"
+            );
+        }
+        for &pw in enough {
+            assert_eq!(set(pw), Ok(()), "{pw} {min}");
+        }
+    }
+
+    /// Kubidm: the account policy decides the minimum length of a UNIX password here too, and
+    /// characters are counted, not bytes.
+    #[idm_test]
+    async fn test_idm_unix_password_min_length(idms: &IdmServer, _idms_delayed: &IdmServerDelayed) {
+        let mut idms_prox_write = idms.proxy_write(duration_from_epoch_now()).await.unwrap();
+        create_posix_testperson(&mut idms_prox_write);
+
+        let mut check = |policy: Option<ModifyList<ModifyInvalid>>,
+                         min: u32,
+                         short: &[&str],
+                         enough: &[&str]| {
+            if let Some(policy) = policy {
+                idms_prox_write
+                    .qs_write
+                    .internal_modify_uuid(UUID_IDM_ALL_PERSONS, &policy)
+                    .expect("Failed to change the policy");
+            }
+            assert_unix_min_length(
+                &mut idms_prox_write,
+                &Identity::from_internal(),
+                UUID_TESTPERSON_1,
+                min,
+                short,
+                enough,
+            );
+        };
+
+        // The default if the account needs a second factor, if only passkeys are allowed for the
+        // account, and if a password alone is enough.
+        check(None, 10, &PW_9, &PW_11);
+        check(
+            Some(ModifyList::new_purge_and_set(
+                Attribute::CredentialTypeMinimum,
+                CredentialType::Passkey.into(),
+            )),
+            10,
+            &PW_9,
+            &PW_11,
+        );
+        check(
+            Some(ModifyList::new_purge(Attribute::CredentialTypeMinimum)),
+            15,
+            &PW_14,
+            &PW_15,
+        );
+        let length = |length| {
+            Some(ModifyList::new_purge_and_set(
+                Attribute::AuthPasswordMinimumLength,
+                Value::Uint32(length),
+            ))
+        };
+        check(length(12), 12, &PW_11, &PW_12);
+        check(length(20), 20, &PW_15, &[]);
+    }
+
+    /// Kubidm: the largest value of all groups of the account counts, also of nested ones.
+    #[idm_test]
+    async fn test_idm_unix_password_min_length_groups(
+        idms: &IdmServer,
+        _idms_delayed: &IdmServerDelayed,
+    ) {
+        let mut idms_prox_write = idms.proxy_write(duration_from_epoch_now()).await.unwrap();
+        let txn = &mut idms_prox_write;
+        create_posix_testperson(txn);
+        let internal = Identity::from_internal();
+
+        // Not 10, the default of the person. The strength check asks for 11 anyway.
+        create_length_group(txn, "direct_group", Some(8), UUID_TESTPERSON_1);
+        assert_unix_min_length(txn, &internal, UUID_TESTPERSON_1, 8, &["vq7Rk-2"], &PW_11);
+
+        // The person is only in the inner group, which sets none.
+        let inner = create_length_group(txn, "inner_group", None, UUID_TESTPERSON_1);
+        create_length_group(txn, "outer_group", Some(12), inner);
+        assert_unix_min_length(txn, &internal, UUID_TESTPERSON_1, 12, &PW_11, &PW_12);
+    }
+
+    /// Kubidm: the policy of the account that gets the password counts, not that of the account
+    /// that sets it.
+    #[idm_test]
+    async fn test_idm_unix_password_min_length_of_target(
+        idms: &IdmServer,
+        _idms_delayed: &IdmServerDelayed,
+    ) {
+        let mut idms_prox_write = idms.proxy_write(duration_from_epoch_now()).await.unwrap();
+        let txn = &mut idms_prox_write;
+        create_posix_testperson(txn);
+
+        let target_group = create_length_group(txn, "target_group", Some(11), UUID_TESTPERSON_1);
+        let caller_group = create_length_group(txn, "caller_group", Some(20), UUID_IDM_ADMIN);
+        let caller = txn
+            .qs_write
+            .internal_search_uuid(UUID_IDM_ADMIN)
+            .map(Identity::from_impersonate_entry_readwrite)
+            .expect("Failed to find idm_admin");
+        assert!(caller.is_memberof(caller_group));
+        assert_unix_min_length(txn, &caller, UUID_TESTPERSON_1, 11, &PW_9, &PW_11);
+
+        // And the other way round.
+        for (group, length) in [(target_group, 20), (caller_group, 11)] {
+            txn.qs_write
+                .internal_modify_uuid(
+                    group,
+                    &ModifyList::new_purge_and_set(
+                        Attribute::AuthPasswordMinimumLength,
+                        Value::Uint32(length),
+                    ),
+                )
+                .expect("Failed to change the policy");
+        }
+        assert_unix_min_length(
+            txn,
+            &caller,
+            UUID_TESTPERSON_1,
+            20,
+            &PW_15,
+            &[TEST_PASSWORD],
+        );
+    }
+
+    /// Kubidm: the steps of "Set a Lower Limit for All People" in the book, as the roles that run
+    /// them, and what they prevent.
+    #[idm_test]
+    async fn test_idm_unix_password_min_length_lower_limit(
+        idms: &IdmServer,
+        _idms_delayed: &IdmServerDelayed,
+    ) {
+        const PW_7: &str = "vq7Rk-2";
+
+        fn modify_as(
+            txn: &mut IdmServerProxyWriteTransaction<'_>,
+            ident: &Identity,
+            target: Uuid,
+            modlist: ModifyList<ModifyInvalid>,
+        ) -> Result<(), OperationError> {
+            txn.qs_write.modify(&ModifyEvent::new_impersonate_identity(
+                ident.clone(),
+                filter!(f_eq(Attribute::Uuid, PartialValue::Uuid(target))),
+                modlist,
+            ))
+        }
+
+        fn person_in(
+            txn: &mut IdmServerProxyWriteTransaction<'_>,
+            name: &str,
+            group: Uuid,
+        ) -> Identity {
+            let uuid = Uuid::new_v4();
+            txn.qs_write
+                .internal_create(vec![entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (Attribute::Class, EntryClass::Account.to_value()),
+                    (Attribute::Class, EntryClass::Person.to_value()),
+                    (Attribute::Name, Value::new_iname(name)),
+                    (Attribute::Uuid, Value::Uuid(uuid)),
+                    (Attribute::DisplayName, Value::new_utf8s(name))
+                )])
+                .expect("Failed to create the person");
+            add_member(txn, group, uuid);
+            txn.qs_write
+                .internal_search_uuid(uuid)
+                .map(Identity::from_impersonate_entry_readwrite)
+                .expect("Failed to find the person")
+        }
+
+        fn add_member(txn: &mut IdmServerProxyWriteTransaction<'_>, group: Uuid, member: Uuid) {
+            txn.qs_write
+                .internal_modify_uuid(
+                    group,
+                    &ModifyList::new_append(Attribute::Member, Value::ReferN(member)),
+                )
+                .expect("Failed to add the member");
+        }
+
+        let length = |length| {
+            ModifyList::new_purge_and_set(
+                Attribute::AuthPasswordMinimumLength,
+                Value::Uint32(length),
+            )
+        };
+        let enable = || ModifyList::new_append(Attribute::Class, EntryClass::AccountPolicy.into());
+
+        let mut idms_prox_write = idms.proxy_write(duration_from_epoch_now()).await.unwrap();
+        let txn = &mut idms_prox_write;
+        let internal = Identity::from_internal();
+        let policy_admin = person_in(txn, "policy_admin", UUID_IDM_ACCOUNT_POLICY_ADMINS);
+        let group_admin = person_in(txn, "group_admin", UUID_IDM_GROUP_ADMINS);
+        // The target is an administrator.
+        create_posix_testperson(txn);
+        add_member(txn, UUID_IDM_SERVICE_DESK, UUID_TESTPERSON_1);
+
+        // A group with a low value, for others.
+        let low_group = Uuid::new_v4();
+        txn.qs_write
+            .create(&CreateEvent::new_impersonate_identity(
+                group_admin.clone(),
+                vec![entry_init!(
+                    (Attribute::Class, EntryClass::Object.to_value()),
+                    (Attribute::Class, EntryClass::Group.to_value()),
+                    (Attribute::Name, Value::new_iname("low_group")),
+                    (Attribute::Uuid, Value::Uuid(low_group))
+                )],
+            ))
+            .expect("Failed to create the group");
+        assert_eq!(modify_as(txn, &policy_admin, low_group, enable()), Ok(()));
+        assert_eq!(modify_as(txn, &policy_admin, low_group, length(8)), Ok(()));
+
+        // The group administrator lowers the minimum of the target with it.
+        assert_unix_min_length(txn, &internal, UUID_TESTPERSON_1, 10, &PW_9, &[]);
+        let join = ModifyList::new_append(Attribute::Member, Value::ReferN(UUID_TESTPERSON_1));
+        assert_eq!(modify_as(txn, &group_admin, low_group, join), Ok(()));
+        assert_unix_min_length(txn, &internal, UUID_TESTPERSON_1, 8, &[PW_7], &[]);
+
+        // The limit of the book, with a second factor.
+        assert_eq!(
+            modify_as(txn, &policy_admin, UUID_IDM_ALL_PERSONS, length(10)),
+            Ok(())
+        );
+        assert_unix_min_length(txn, &internal, UUID_TESTPERSON_1, 10, &PW_9, &PW_11);
+
+        // And if a password alone is enough.
+        for modlist in [
+            ModifyList::new_purge_and_set(
+                Attribute::CredentialTypeMinimum,
+                CredentialType::Any.into(),
+            ),
+            length(15),
+        ] {
+            assert_eq!(
+                modify_as(txn, &policy_admin, UUID_IDM_ALL_PERSONS, modlist),
+                Ok(())
+            );
+        }
+        assert_unix_min_length(txn, &internal, UUID_TESTPERSON_1, 15, &PW_14, &PW_15);
+
+        // The group administrator can neither change the limit nor take the target out.
+        for modlist in [
+            length(8),
+            ModifyList::new_purge(Attribute::AuthPasswordMinimumLength),
+            ModifyList::new_remove(Attribute::DynMember, PartialValue::Refer(UUID_TESTPERSON_1)),
+        ] {
+            assert_eq!(
+                modify_as(txn, &group_admin, UUID_IDM_ALL_PERSONS, modlist),
+                Err(OperationError::AccessDenied)
+            );
+        }
+        assert_unix_min_length(txn, &internal, UUID_TESTPERSON_1, 15, &PW_14, &[]);
+
+        // Why the book doesn't tell to set it on the group of all administrators.
+        for modlist in [enable(), length(15)] {
+            assert_eq!(
+                modify_as(txn, &policy_admin, UUID_IDM_HIGH_PRIVILEGE, modlist),
+                Err(OperationError::AccessDenied)
+            );
+        }
+    }
+
+    /// Kubidm: 15 is asked for if no group of the account has an account policy.
+    #[idm_test]
+    async fn test_idm_unix_password_min_length_no_policy(
+        idms: &IdmServer,
+        _idms_delayed: &IdmServerDelayed,
+    ) {
+        let mut idms_prox_write = idms.proxy_write(duration_from_epoch_now()).await.unwrap();
+        let txn = &mut idms_prox_write;
+        txn.qs_write
+            .internal_modify_uuid(
+                UUID_ADMIN,
+                &ModifyList::new_list(vec![
+                    Modify::Present(Attribute::Class, EntryClass::PosixAccount.into()),
+                    Modify::Present(Attribute::GidNumber, Value::new_uint32(2001)),
+                ]),
+            )
+            .expect("Failed to extend admin");
+        // The only account policy that service accounts have by default. It sets no length.
+        let internal = Identity::from_internal();
+        assert_unix_min_length(txn, &internal, UUID_ADMIN, 15, &PW_14, &PW_15);
+        txn.qs_write
+            .internal_modify_uuid(
+                UUID_IDM_ALL_ACCOUNTS,
+                &ModifyList::new_remove(
+                    Attribute::Class,
+                    EntryClass::AccountPolicy.to_partialvalue(),
+                ),
+            )
+            .expect("Failed to remove the policy");
+        assert_unix_min_length(txn, &internal, UUID_ADMIN, 15, &PW_14, &PW_15);
+    }
+
+    /// Kubidm: the configured strength counts for a UNIX password that somebody else sets too, and a
+    /// weak password is not said to be on the bad list.
+    #[idm_test]
+    async fn test_idm_unix_password_minimum_strength(
+        idms: &IdmServer,
+        _idms_delayed: &IdmServerDelayed,
+    ) {
+        // With a score of 2, 3 and 4.
+        const PASSWORDS: [&str; 3] = ["vq7Rk-2m", "vq7Rk-2mX", "vq7Rk-2mXzL"];
+        // A score of 2.
+        const BADLISTED: &str = "hx4Wt-9b";
+        // Refused for the name, with every value. Without it the score would be 4.
+        const WITH_NAME: [&str; 2] = ["testperson1@example.com", "testperson1-7k!qz"];
+
+        for (password, score) in PASSWORDS.into_iter().zip(2u8..).chain([(BADLISTED, 2)]) {
+            assert_eq!(u8::from(zxcvbn::zxcvbn(password, &[]).score()), score);
+        }
+
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        create_posix_testperson(&mut idms_prox_write);
+        create_length_group(
+            &mut idms_prox_write,
+            "length_group",
+            Some(8),
+            UUID_TESTPERSON_1,
+        );
+        idms_prox_write
+            .qs_write
+            .internal_modify_uuid(
+                UUID_SYSTEM_CONFIG,
+                &ModifyList::new_append(Attribute::BadlistPassword, Value::new_iutf8n(BADLISTED)),
+            )
+            .expect("Failed to change the bad list");
+        idms_prox_write.commit().expect("Failed to commit txn");
+
+        let mut idms_prox_write = idms.proxy_write(ct).await.unwrap();
+        // Nothing is configured.
+        assert_eq!(
+            idms_prox_write.password_minimum_strength,
+            PasswordMinimumStrength::Four
+        );
+        for minimum in [
+            PasswordMinimumStrength::Four,
+            PasswordMinimumStrength::Three,
+            PasswordMinimumStrength::Two,
+        ] {
+            idms_prox_write.password_minimum_strength = minimum;
+            let mut set = |password: &str| {
+                let change = UnixPasswordChangeEvent::new_internal(UUID_TESTPERSON_1, password);
+                match idms_prox_write.set_unix_account_password(&change) {
+                    Ok(()) => Vec::new(),
+                    Err(OperationError::PasswordQuality(feedback)) => feedback,
+                    Err(err) => panic!("{err:?}"),
+                }
+            };
+            for (password, score) in PASSWORDS.into_iter().zip(2u8..) {
+                let feedback = set(password);
+                assert_eq!(
+                    feedback.is_empty(),
+                    score >= minimum.score(),
+                    "{password} {minimum}: {feedback:?}"
+                );
+                assert!(
+                    !feedback.contains(&PasswordFeedback::BadListed),
+                    "{password} {minimum}"
+                );
+            }
+            assert_eq!(set("vq7Rk-2"), vec![PasswordFeedback::TooShort(8)]);
+            for password in WITH_NAME {
+                assert_eq!(
+                    set(password),
+                    vec![
+                        PasswordFeedback::NamesAndSurnamesByThemselvesAreEasyToGuess,
+                        PasswordFeedback::AvoidDatesAndYearsThatAreAssociatedWithYou,
+                    ],
+                    "{password} {minimum}"
+                );
+            }
+            // zxcvbn knows the name too, also if it is written in another way.
+            assert!(!set("Testperson1").is_empty(), "{minimum}");
+            let feedback = set(BADLISTED);
+            assert_eq!(
+                feedback.contains(&PasswordFeedback::BadListed),
+                minimum == PasswordMinimumStrength::Two,
+                "{minimum}: {feedback:?}"
+            );
+            assert!(!feedback.is_empty(), "{minimum}");
+        }
     }
 
     #[idm_test]

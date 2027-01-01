@@ -34,6 +34,7 @@ use kubidmd_lib::{
         serviceaccount::{DestroyApiTokenEvent, GenerateApiTokenEvent},
     },
     modify::{Modify, ModifyInvalid, ModifyList},
+    server::scim_provisioning::{ScimTargetSwitch, ScimTargetSwitched},
     value::{OauthClaimMapJoin, PartialValue, Value},
 };
 
@@ -955,6 +956,34 @@ impl QueryServerWriteV1 {
             .qs_write
             .scim_target_set_bearer_token(&ident, target_uuid, token.as_deref())
             .and_then(|_| idms_prox_write.commit())
+    }
+
+    /// Switch an outbound SCIM provisioning target on, to a trial or off, if it still is as the page
+    /// of the caller said. Otherwise nothing changes.
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub(crate) async fn handle_scim_target_switch(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        target: Uuid,
+        switch: ScimTargetSwitch,
+        eventid: Uuid,
+    ) -> Result<ScimTargetSwitched, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let switched = idms_prox_write
+            .qs_write
+            .scim_target_switch(&ident, target, &switch)?;
+        if switched == ScimTargetSwitched::Done {
+            idms_prox_write.commit()?;
+        }
+        Ok(switched)
     }
 
     #[instrument(

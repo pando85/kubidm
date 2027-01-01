@@ -33,7 +33,9 @@ The minimum security strength of credentials that may be assigned to this accoun
 
 ### Password Minimum Length
 
-The minimum length for passwords (if they are allowed).
+The minimum length for new passwords (if they are allowed), from 8 to 128 characters. It counts for the password of the
+account and for the [UNIX password](posix_accounts_and_groups.md#setting-a-unix-password). See
+[Setting Minimum Password Length](#setting-minimum-password-length) for the defaults.
 
 ### Privilege Expiry
 
@@ -49,13 +51,14 @@ To generate this list you should [use `fido-mds-tool`](#setting-webauthn-attesta
 ## Policy Resolution
 
 When an account is affected by multiple policies, the strictest component from each policy is applied. This can mean
-that two policies interact and make their combination stricter than their parts.
+that two policies interact and make their combination stricter than their parts. A policy that doesn't set a value
+doesn't take part in it.
 
 | value                        | ordering                     |
 | ---------------------------- | ---------------------------- |
 | auth-expiry                  | smallest value               |
 | credential-type-minimum      | largest value                |
-| password-minimum-length      | largest value                |
+| password-minimum-length      | largest value that is set    |
 | privilege-expiry             | smallest value               |
 | webauthn-attestation-ca-list | intersection of equal values |
 
@@ -123,11 +126,76 @@ The password-minimum-length value defines the character length of passwords that
 tunables for passwords in account policy. Other settings such as complexity, symbols, numbers and so on, have been
 proven to not matter in any real world attacks.
 
-To set this value:
+If no group of the account sets a value, the minimum depends on `credential-type-minimum`. It is the same for the
+password of the account and for its UNIX password:
+
+| `credential-type-minimum`                    | default minimum |
+| -------------------------------------------- | --------------- |
+| `any`: a password alone is enough to sign in | 15              |
+| `mfa` or stronger                            | 10              |
+
+[NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html) asks for 15 characters if a password alone is enough,
+and for at least 8 with a second factor.
+
+To set another value for all people, or for the members of a group:
 
 ```shell
 kubidm group account-policy password-minimum-length <group name> <length>
-kubidm group account-policy password-minimum-length my_admin_group 12
+kubidm group account-policy password-minimum-length idm_all_persons 12
+```
+
+- The value replaces both defaults, also if it is lower. To go back to them, use
+  `kubidm group account-policy reset-password-minimum-length <group name>`.
+- If several groups of an account set a value, the largest one counts. A group that sets none doesn't take part, so to
+  lower the minimum for some people, no other group of theirs may set a higher one.
+- Whoever may add members to a group with a value can change the minimum of any person, administrators included. These
+  are the members of `idm_group_admins` and the entry manager of the group. A low value goes below the default if no
+  other group of the person sets a higher one. A [lower limit for all people](#set-a-lower-limit-for-all-people)
+  prevents that.
+- The value can be from 8 to 128. Others are refused. If one is already stored, by an older version or a migration file,
+  8 counts for a lower value, and 128 for a higher one.
+- Only new passwords are checked. Existing ones stay valid.
+- A character is what you see as one, also if it takes several bytes, such as `ñ`.
+- The [quality check](#password-quality) always applies too, and by default it refuses practically every password with
+  fewer than 11 characters. So a value below 11, and the default of 10, are 11 in practice, unless you also
+  [ask for less strength](#ask-for-less-strength).
+
+We recommend to require a second factor or passkeys (`credential-type-minimum`), and to keep the defaults. **Set 15
+where a password alone lets somebody in, although the default is 10:**
+
+- for people who use a UNIX password on machines that can be reached from the internet, because it has no second factor,
+- where the [primary credential fallback](#setting-primary-credential-fallback) is enabled, because the password of the
+  account is then enough to log in to LDAP and to servers.
+
+If 15 is too much, 12 is a compromise. We advise against less, because the password is then all that an attacker has to
+guess.
+
+#### Set a Lower Limit for All People
+
+A value on `idm_all_persons` is a lower limit for all people, administrators included. Nobody can be taken out of this
+group, and the largest value counts, so any other group can then only raise the minimum. By default, only members of
+`idm_account_policy_admins` can change the value.
+
+The value replaces both defaults, so set the one that is in force now. That is 10 if `idm_all_persons` asks for `mfa` or
+stronger, as it does by default, and 15 if you changed that to `any`:
+
+```shell
+kubidm group account-policy password-minimum-length idm_all_persons 10
+```
+
+- To ask more of some people, set a higher value on a group of theirs. This is not a lower limit: whoever may change the
+  members of that group can take them out again.
+- `idm_high_privilege` can't have an account policy.
+- Service accounts are not in `idm_all_persons`, so this doesn't cover their UNIX passwords.
+
+#### List the Groups That Set a Value
+
+To see which groups set a value (this needs [jq](https://jqlang.org/)):
+
+```bash
+kubidm group list -D idm_admin -o json | jq -r '
+    .[] | select(.auth_password_minimum_length)
+    | "\(.spn[0]): \(.auth_password_minimum_length[0])"'
 ```
 
 ### Setting Maximum Privilege Time
@@ -237,6 +305,65 @@ passwords, dates, reverse words and more.
 
 This library can not be disabled - all passwords in Kubidm must pass this check.
 
+zxcvbn estimates how many guesses a password takes, and gives it a score from 0 to 4. Kubidm asks for a score of 4,
+unless the [server configuration](#ask-for-less-strength) says 2 or 3. For a random password zxcvbn counts a factor of
+ten per character, which is on the low side. So the length decides which score a password can reach at best:
+
+| score       | guesses         | shortest random password | time to guess it, at 10,000 guesses a second |
+| ----------- | --------------- | ------------------------ | -------------------------------------------- |
+| 4 (default) | more than 10^10 | 11 characters            | about 12 days                                |
+| 3           | more than 10^8  | 9 characters             | about 3 hours                                |
+| 2           | more than 10^6  | 7 characters             | about 2 minutes                              |
+
+A password with words, names, dates or patterns needs to be longer for the same score.
+
+The time counts for somebody who has a copy of the database, for example a stolen backup. The passwords in it are stored
+as slow hashes, for which zxcvbn assumes 10,000 guesses a second. The time is for the weakest password that is accepted:
+better ones take longer, and somebody with a lot of hardware is faster. On the sign-in page nobody can guess that fast,
+because the server locks an account for a while after wrong passwords.
+
+#### Ask for Less Strength
+
+A password with a score of 4 can be too much to ask on a home server. `password_minimum_strength` in `server.toml`, or
+the environment variable `KUBIDM_PASSWORD_MINIMUM_STRENGTH`, sets the score that a new password needs at least:
+
+- **4** is the default, and right for every server that more than a few people use. A password also holds for some time
+  if a backup is stolen, long enough to notice it and change the passwords.
+- **3** is enough against guessing on the sign-in page. If a backup is stolen, expect that weak passwords are found on
+  the same day.
+- **2** only stops the passwords that are tried first. `Summer2026!` is accepted, and the built-in
+  [bad list](#password-badlisting) doesn't stop it. If a backup is stolen, consider all passwords as known. Use it only
+  for a server that can't be reached from the internet.
+
+**Use 3 or 4 if the server can be reached from the internet**, and encrypt the backups if you use less than 4. See
+[Client-side backup encryption](../backup_and_restore.md#client-side-backup-encryption).
+
+- The value counts for the password of the account and for the UNIX password, for everybody on this server.
+- It can be 2, 3 or 4. With another value the server doesn't start.
+- The minimum length, the refusal of names and the [bad list](#password-badlisting) don't change.
+- Only new passwords are checked. Existing ones stay valid, also if you raise the value later.
+- It is not replicated. If you have several servers, set it to the same value on all of them: the server that sets a
+  password decides.
+
+##### Example for a Home Server
+
+This accepts passwords with 9 characters or more and a score of 3, and asks for a second factor. In `server.toml`,
+before the first line with a `[section]`:
+
+```toml
+password_minimum_strength = 3
+```
+
+Restart the server. Then set the account policy for all people:
+
+```bash
+kubidm group account-policy credential-type-minimum idm_all_persons mfa
+kubidm group account-policy password-minimum-length idm_all_persons 9
+```
+
+A UNIX password never has a second factor. If people use one to log in to machines that can be reached from the
+internet, keep a [larger minimum length](#setting-minimum-password-length) for them.
+
 ### Password Badlisting
 
 This is the process of configuring a list of passwords to exclude from being able to be used. This is especially useful
@@ -267,6 +394,22 @@ kubidm system pw-badlist upload "path/to/badlist" [...]
 Multiple bad lists can be listed and uploaded at once. These are preprocessed to identify and remove passwords that
 zxcvbn and our password rules would already have eliminated. That helps to make the bad list more efficient to operate
 over at run time.
+
+If your servers [ask for less strength](#ask-for-less-strength), say so, or passwords that they accept are left out of
+the upload. Upload lists again that you uploaded before you changed the value:
+
+```bash
+kubidm system pw-badlist upload --minimum-strength 2 "path/to/badlist"
+```
+
+The preconfigured bad list was made for higher values and is no help with 2: it has none of the passwords that 2 lets
+through and 3 refuses, such as `Summer2026!`. So with this value we recommend to upload a list of your own. Keep it
+short, for example the most common passwords and the name of your company with a year. The upload is one request, and
+the whole list is stored in one entry that is replicated to every server.
+
+**The bad list also counts at sign-in.** Somebody whose password is on it can't sign in with it any more, although it is
+the right one, and needs a [credential reset](authentication_and_credentials.md#resetting-person-account-credentials)
+for a new one.
 
 ### Password Rotation
 

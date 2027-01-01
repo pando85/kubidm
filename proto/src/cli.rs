@@ -190,6 +190,15 @@ pub struct KubidmdCli {
     )]
     pub scim_provisioning_node: Option<bool>,
 
+    // Kubidm: the strength of new passwords. After the other settings, because they can be given by
+    // position.
+    #[clap(
+        global = true,
+        env = "KUBIDM_PASSWORD_MINIMUM_STRENGTH",
+        help = "The strength that new account and UNIX passwords need at least: 2, 3 or 4 (default)"
+    )]
+    pub password_minimum_strength: Option<crate::config::PasswordMinimumStrength>,
+
     #[clap(
         global = true,
         env = "KUBIDM_ONLINE_BACKUP_SCHEDULE",
@@ -236,6 +245,7 @@ mod tests {
             online_backup_versions: None,
             online_backup_schedule: None,
             scim_provisioning_node: None,
+            password_minimum_strength: None,
         }
     }
 

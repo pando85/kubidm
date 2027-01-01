@@ -25,6 +25,8 @@
 ^server/testkit/tests/testkit/kanidm_compat\.rs$
 ^scripts/test-kanidm-image-swap\.sh$
 ^\.github/workflows/kanidm-image-swap\.yml$
+^scripts/test-debian-packages\.sh$
+^\.github/workflows/debian_packages_weekly\.yml$
 ^book/src/migrating-from-kanidm\.md$
 ^charts/kubidm/ci/kanidm-migration-values\.yaml$
 ^charts/kubidm/tests/kanidm_migration_test\.yaml$

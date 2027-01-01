@@ -35,6 +35,7 @@ pub(crate) mod max_grant_duration;
 pub(crate) mod memberof;
 mod namehistory;
 mod oauth2;
+mod password_min_length;
 pub(crate) mod privilege_mark;
 mod refint;
 pub(crate) mod session;
@@ -276,6 +277,7 @@ impl Plugins {
         approval_gate::ApprovalGate::pre_create_transform(qs, cand, ce)?;
         valuedeny::ValueDeny::pre_create_transform(qs, cand, ce)?;
         max_grant_duration::MaxGrantDuration::pre_create_transform(qs, cand, ce)?;
+        password_min_length::PasswordMinLength::pre_create_transform(qs, cand, ce)?;
         signin_policy::SignInPolicy::pre_create_transform(qs, cand, ce)?;
         dyngroup_admin::DynGroupAdmin::pre_create_transform(qs, cand, ce)?;
         federation_link::FederationLink::pre_create_transform(qs, cand, ce)?;
@@ -337,6 +339,7 @@ impl Plugins {
         approval_gate::ApprovalGate::pre_modify(qs, pre_cand, cand, me)?;
         valuedeny::ValueDeny::pre_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_modify(qs, pre_cand, cand, me)?;
+        password_min_length::PasswordMinLength::pre_modify(qs, pre_cand, cand, me)?;
         signin_policy::SignInPolicy::pre_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::pre_modify(qs, pre_cand, cand, me)?;
         federation_link::FederationLink::pre_modify(qs, pre_cand, cand, me)?;
@@ -386,6 +389,7 @@ impl Plugins {
         approval_gate::ApprovalGate::pre_batch_modify(qs, pre_cand, cand, me)?;
         valuedeny::ValueDeny::pre_batch_modify(qs, pre_cand, cand, me)?;
         max_grant_duration::MaxGrantDuration::pre_batch_modify(qs, pre_cand, cand, me)?;
+        password_min_length::PasswordMinLength::pre_batch_modify(qs, pre_cand, cand, me)?;
         signin_policy::SignInPolicy::pre_batch_modify(qs, pre_cand, cand, me)?;
         dyngroup_admin::DynGroupAdmin::pre_batch_modify(qs, pre_cand, cand, me)?;
         federation_link::FederationLink::pre_batch_modify(qs, pre_cand, cand, me)?;

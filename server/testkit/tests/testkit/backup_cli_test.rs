@@ -31,7 +31,7 @@ use super::pitr_test::{
 };
 
 /// The `kubidmd` binary of this workspace, built once per test run.
-fn kubidmd_binary() -> &'static Path {
+pub(super) fn kubidmd_binary() -> &'static Path {
     static KUBIDMD: OnceLock<PathBuf> = OnceLock::new();
     KUBIDMD.get_or_init(|| {
         escargot::CargoBuild::new()

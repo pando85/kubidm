@@ -7,7 +7,8 @@ people who left are not deactivated there.
 
 - `KubidmScimTargetDown` (`kubidm_scim_target_up == 0`) or `KubidmScimTargetStale` (`kubidm_scim_target_pending > 0`
   with an old `kubidm_scim_target_last_success_timestamp_seconds`) fires.
-- `kubidm system scim-target status <name>` shows a last error, or pending changes that do not go down.
+- `kubidm system scim-target status <name>`, or the target in **Admin > SCIM targets** of the web interface, shows a
+  last error, or pending changes that do not go down.
 - The application behind the target reports missing or outdated accounts.
 
 ## Check

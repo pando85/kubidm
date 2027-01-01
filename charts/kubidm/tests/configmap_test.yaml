@@ -39,6 +39,15 @@ tests:
           path: data["server.toml"]
           pattern: 'origin = "https://idm.example.com"\n\nthread_count = 4\n\n\[http_client_address_info\]\nx-forward-for = \["10.0.0.0/8"\]\n\n\[online_backup\]\n'
 
+  - it: takes the password strength of the README from config.extra
+    set:
+      config.extra: |
+        password_minimum_strength = 3
+    asserts:
+      - matchRegex:
+          path: data["server.toml"]
+          pattern: 'origin = "https://idm.example.com"\n\npassword_minimum_strength = 3\n\n\[online_backup\]\n'
+
   - it: renders the LDAPS listener, origin, database filesystem type and log level
     set:
       domain: idm.example.org

@@ -109,6 +109,16 @@ origin = "https://idm.example.com"
 #   OR
 # http_server_versions = "2"
 
+#   The strength that new account and UNIX passwords need at least,
+#   as a zxcvbn score: 2, 3 or 4. The server doesn't start with
+#   another value. With 4 a password takes more than 10^10 guesses,
+#   with 3 more than 10^8 and with 2 more than 10^6. Use 3 or 4 if
+#   the server can be reached from the internet, and the same value
+#   on every server of a replicated topology.
+#   Can also be set with KUBIDM_PASSWORD_MINIMUM_STRENGTH.
+#   Defaults to 4.
+# password_minimum_strength = 4
+
 #   HTTPS requests can be reverse proxied by a loadbalancer.
 #   To preserve the original IP of the caller, these systems
 #   will often add a header such as "Forwarded" or

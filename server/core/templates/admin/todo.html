@@ -1,0 +1,11 @@
+/* A `todo`: something to look at, and what to do about it. */
+<div class="k-note (( todo.level.class() ))">
+	(%- if todo.level.class() == "unknown" -%)(% include "kit/icons/info.html" %)(%- else -%)(% include "kit/icons/alert.html" %)(%- endif -%)
+	<div class="k-min0">
+		<h3>(( todo.what ))</h3>
+		<p>(( todo.next ))</p>
+		(% if let Some(command) = &todo.command %)<pre class="k-command" tabindex="0"><code>(( command ))</code></pre>(% endif %)
+		(% if let Some(target) = &todo.target %)<p><a href="(( target ))">Open this target</a></p>(% endif %)
+		<p><a href="(( todo.guide.address() ))" rel="noreferrer">(( todo.guide.title() ))</a></p>
+	</div>
+</div>

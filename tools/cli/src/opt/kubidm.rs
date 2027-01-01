@@ -1,4 +1,5 @@
 use clap::{builder::PossibleValue, Args, Subcommand, ValueEnum};
+use kubidm_proto::config::PasswordMinimumStrength;
 use kubidm_proto::constants::CLIENT_TOKEN_CACHE;
 use kubidm_proto::internal::ImageType;
 use kubidm_proto::scim_v1::{
@@ -248,7 +249,8 @@ pub enum GroupAccountPolicyOpt {
         #[clap(value_enum)]
         value: AccountPolicyCredentialType,
     },
-    /// Set the minimum character length of passwords for accounts.
+    /// Set the minimum character length of new passwords, from 8 to 128. It counts for account and
+    /// UNIX passwords. If several groups of an account set one, the largest counts.
     #[clap(name = "password-minimum-length")]
     PasswordMinimumLength { name: String, length: u32 },
 
@@ -287,7 +289,8 @@ pub enum GroupAccountPolicyOpt {
     /// Reset the maximum time for session expiry to its default value
     #[clap(name = "reset-auth-expiry")]
     ResetAuthSessionExpiry { name: String },
-    /// Reset the minimum character length of passwords to its default value.
+    /// Reset the minimum character length of passwords to its default value: 10 if the account
+    /// needs a second factor, otherwise 15.
     #[clap(name = "reset-password-minimum-length")]
     ResetPasswordMinimumLength { name: String },
     /// Reset the maximum time for privilege session expiry to its default value.
@@ -1452,10 +1455,14 @@ pub enum PwBadlistOpt {
     #[clap[name = "upload"]]
     /// Upload an extra badlist, appending to the currently configured one.
     /// This badlist will be preprocessed to remove items that are already
-    /// caught by "zxcvbn" at the configured level.
+    /// caught by "zxcvbn", see `--minimum-strength`.
     Upload {
         #[clap(value_parser, required = true, num_args(1..))]
         paths: Vec<PathBuf>,
+        /// The password_minimum_strength of the servers: 2, 3 or 4. If they differ, the lowest.
+        /// Passwords with a lower score are not uploaded, because the servers refuse them anyway.
+        #[clap(long, default_value_t)]
+        minimum_strength: PasswordMinimumStrength,
         /// Perform a dry run and display the list that would have been uploaded instead.
         #[clap(short = 'n', long)]
         dryrun: bool,

@@ -12,6 +12,7 @@
 mod desired;
 mod health;
 mod plan;
+mod switch;
 
 pub use desired::{
     ScimBearerToken, ScimChangeCursor, ScimDesiredState, ScimGroupState, ScimTargetConfig,
@@ -21,6 +22,8 @@ pub use health::ScimTargetHealth;
 pub use plan::{
     plan, ScimOperation, ScimProvisionedGroup, ScimProvisionedUser, ScimTargetSnapshot,
 };
+pub(crate) use switch::settings_id;
+pub use switch::{ScimTargetSwitch, ScimTargetSwitched};
 
 use crate::prelude::*;
 

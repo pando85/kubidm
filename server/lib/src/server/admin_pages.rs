@@ -42,6 +42,8 @@ pub struct AdminPages {
     pub oauth2: bool,
     /// Rights that groups have over the members of others, see [`crate::server::delegation`].
     pub delegations: bool,
+    /// Other systems that get people and groups, see [`crate::server::scim_provisioning`].
+    pub scim_targets: bool,
     /// The state of the server, see [`crate::server::operate`].
     pub server: bool,
 }
@@ -51,6 +53,7 @@ enum AdminKind {
     People,
     Groups,
     OAuth2,
+    ScimTargets,
 }
 
 /// Classes that an entry of any of these kinds can have.
@@ -67,6 +70,7 @@ impl AdminKind {
             AdminKind::People => EntryClass::Person,
             AdminKind::Groups => EntryClass::Group,
             AdminKind::OAuth2 => EntryClass::OAuth2ResourceServer,
+            AdminKind::ScimTargets => EntryClass::ScimProvisioningTarget,
         }
     }
 
@@ -76,7 +80,7 @@ impl AdminKind {
             AdminKind::People | AdminKind::OAuth2 => {
                 &[Attribute::Class, Attribute::Name, Attribute::DisplayName]
             }
-            AdminKind::Groups => &[Attribute::Class, Attribute::Name],
+            AdminKind::Groups | AdminKind::ScimTargets => &[Attribute::Class, Attribute::Name],
         }
     }
 
@@ -111,6 +115,7 @@ impl AdminKind {
                 EntryClass::OAuth2ResourceServerBasic,
                 EntryClass::OAuth2ResourceServerPublic,
             ],
+            AdminKind::ScimTargets => &[],
         }
     }
 
@@ -172,6 +177,7 @@ impl QueryServerReadTransaction<'_> {
             groups: offers(AdminKind::Groups)?,
             oauth2: offers(AdminKind::OAuth2)?,
             delegations: may_administer_delegations(ident),
+            scim_targets: offers(AdminKind::ScimTargets)?,
             server: self.may_operate_server(ident)?,
         })
     }
@@ -280,6 +286,7 @@ mod tests {
         groups: false,
         oauth2: false,
         delegations: false,
+        scim_targets: false,
         server: false,
     };
     const PEOPLE: AdminPages = AdminPages {
@@ -300,7 +307,17 @@ mod tests {
         groups: true,
         oauth2: true,
         delegations: false,
+        scim_targets: false,
         server: false,
+    };
+    /// Of a rule that says nothing about the kind of entry.
+    const ANY_ENTRY: AdminPages = AdminPages {
+        scim_targets: true,
+        ..ALL
+    };
+    const SCIM_TARGETS: AdminPages = AdminPages {
+        scim_targets: true,
+        ..NOBODY
     };
     const SERVER: AdminPages = AdminPages {
         server: true,
@@ -419,6 +436,7 @@ mod tests {
             pages(server, UUID_ADMIN).await,
             AdminPages {
                 delegations: true,
+                scim_targets: true,
                 server: true,
                 ..GROUPS
             }
@@ -439,6 +457,7 @@ mod tests {
                 },
             ),
             (UUID_IDM_OAUTH2_ADMINS, OAUTH2),
+            (UUID_IDM_SCIM_PROVISIONING_ADMINS, SCIM_TARGETS),
             // They only read others.
             (UUID_IDM_PEOPLE_PII_READ, NOBODY),
             (UUID_IDM_ACCOUNT_MAIL_READ, NOBODY),
@@ -581,7 +600,7 @@ mod tests {
                 ))),
                 &list[..],
                 mail.clone(),
-                ALL,
+                ANY_ENTRY,
             ),
             (
                 "one person",
@@ -591,7 +610,7 @@ mod tests {
                 ),
                 &list[..],
                 mail.clone(),
-                ALL,
+                ANY_ENTRY,
             ),
             (
                 "people or clients",
@@ -665,7 +684,12 @@ mod tests {
     #[qs_test]
     async fn test_admin_pages_know_the_classes_of_builtin_entries(server: &QueryServer) {
         let mut txn = server.read().await.expect("txn");
-        for kind in [AdminKind::People, AdminKind::Groups, AdminKind::OAuth2] {
+        for kind in [
+            AdminKind::People,
+            AdminKind::Groups,
+            AdminKind::OAuth2,
+            AdminKind::ScimTargets,
+        ] {
             for entry in txn
                 .internal_search(filter!(f_eq(Attribute::Class, kind.class().into())))
                 .expect("search")
@@ -710,7 +734,19 @@ mod tests {
             Attribute::OAuth2RsOriginLanding,
             Value::new_url_s("https://client.example.com").expect("url"),
         );
-        txn.internal_create(vec![client]).expect("create");
+        let target = entry_init!(
+            (Attribute::Class, EntryClass::Object.to_value()),
+            (
+                Attribute::Class,
+                EntryClass::ScimProvisioningTarget.to_value()
+            ),
+            (Attribute::Name, Value::new_iname("target")),
+            (
+                Attribute::ScimTargetUrl,
+                Value::new_url_s("https://target.example.com/scim/v2").expect("url")
+            )
+        );
+        txn.internal_create(vec![client, target]).expect("create");
         let roles: Vec<Uuid> = txn
             .internal_search(filter!(f_eq(Attribute::Class, EntryClass::Group.into())))
             .expect("groups")
@@ -745,6 +781,7 @@ mod tests {
                     (AdminKind::People, shown.people),
                     (AdminKind::Groups, shown.groups),
                     (AdminKind::OAuth2, shown.oauth2),
+                    (AdminKind::ScimTargets, shown.scim_targets),
                 ] {
                     let entries = txn
                         .internal_search(filter!(f_eq(Attribute::Class, kind.class().into())))

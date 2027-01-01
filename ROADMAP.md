@@ -55,11 +55,7 @@ the book workflow builds it once the first stable release tag exists.
   credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter. The status
   APIs are done ([#796](https://github.com/pando85/kubidm/pull/796)), and no provider list is needed. The client
   credentials and the transmitter are skipped for now.
-- **Packages and release**
-  1. A CI job for Kanidm's Debian and Ubuntu packages against our server, then our own packages, see
-     [Debian and Ubuntu packages](#debian-and-ubuntu-packages).
-  2. A "stable" version of the book.
-  3. The login storm test on a quiet machine.
+- **Packages and release:** the login storm test on a quiet machine.
 
 ### Blocked by upstream releases
 
@@ -279,9 +275,9 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 
 ### U3: admin console GA
 
-The admin console (`/ui/admin`) shows for everyone who can manage people, groups, OAuth2 clients or delegations, or may
-see the state of the server, and has only the pages that are of use to them. OAuth2 clients can be viewed, created and
-deleted there, and are changed with the command line tool.
+The admin console (`/ui/admin`) shows for everyone who can manage people, groups, OAuth2 clients, delegations or SCIM
+targets, or may see the state of the server, and has only the pages that are of use to them. OAuth2 clients can be
+viewed, created and deleted there, and are changed with the command line tool.
 
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
@@ -292,8 +288,8 @@ deleted there, and are changed with the command line tool.
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Delegation management                                 | ✅                                              | ✅     | [#802](https://github.com/pando85/kubidm/pull/802) |
-| SCIM target management: status, dry-run and reconcile | ✅                                              | ⏳     |                                                    |
-| Federation provider management and account linking    | ⚠️ federation CLI/SDK and account-linking first | ⏳     |                                                    |
+| SCIM target management: status, dry-run and reconcile | ✅                                              | ✅     | [#822](https://github.com/pando85/kubidm/pull/822) |
+| Federation provider management and account linking    | ✅ CLI and SDK for federation and account links | ⏳     |                                                    |
 
 The command line tool and the SDK for federation providers and account linking are done
 ([#764](https://github.com/pando85/kubidm/pull/764)), so the federation pages can start.
@@ -344,6 +340,7 @@ this.
 | CI: `javascript_lint` is a required check; the oauth2-tester manifest no longer breaks Renovate lock file maintenance                                                                                                                                                                                                                                                             | ✅     | [#701](https://github.com/pando85/kubidm/pull/701) |
 | Debian and Ubuntu packages in two stages, see [below](#debian-and-ubuntu-packages)                                                                                                                                                                                                                                                                                                | ⏳     |                                                    |
 | Arch Linux: `kubidm-clients` and `kubidm-clients-bin` (the command line tool) in the AUR, published after each release                                                                                                                                                                                                                                                            | ✅     | [#815](https://github.com/pando85/kubidm/pull/815) |
+| Arch Linux: `kubidm-unixd-clients` and `kubidm-unixd-clients-bin` in the AUR, with the Unix daemon and the PAM and NSS modules. They never change the PAM files or `nsswitch.conf`; CI checks sign-in, sudo and offline use on Arch first                                                                                                                                         | ⏳     |                                                    |
 | Release v1.13.0-rc.1: tag, GitHub pre-release with notes, and amd64 + arm64 images `ghcr.io/pando85/{kubidmd,kubidm,kubidm-tools,radius}:1.13.0-rc.1`; `1.13` and `latest` not moved                                                                                                                                                                                              | ✅     | [#694](https://github.com/pando85/kubidm/pull/694) |
 | Release v1.13.0-rc.2: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.2`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#738](https://github.com/pando85/kubidm/pull/738) |
 | Release v1.13.0-rc.3: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.3`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#751](https://github.com/pando85/kubidm/pull/751) |
@@ -382,6 +379,8 @@ this.
 | Before stable 1.13.0: a session ends on every server when its credential is removed, also if it started on another server before the change arrived; same code upstream                                                                                                                                                                                                           | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Administrators can end the sessions of another person: whoever may reset their credentials, so not for high privilege accounts. The person page of the web interface does not have it yet                                                                                                                                                                                         | ✅     | [#824](https://github.com/pando85/kubidm/pull/824) |
 | Before stable 1.13.0: stricter merge of API tokens that change on two servers at the same time; same code upstream                                                                                                                                                                                                                                                                | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
+| The minimum password length can be set below the defaults too, from 8 to 128, for account and UNIX passwords                                                                                                                                                                                                                                                                      | ✅     | [#826](https://github.com/pando85/kubidm/pull/826) |
+| The strength that new passwords need can be set to 2, 3 or 4 in the server configuration, for home servers                                                                                                                                                                                                                                                                        | ✅     | [#828](https://github.com/pando85/kubidm/pull/828) |
 | Replication: a pull rebuilds all indexes only if the schema changes with it, so its cost no longer grows with the size of the database                                                                                                                                                                                                                                            | ✅     | [#817](https://github.com/pando85/kubidm/pull/817) |
 | Before stable 1.13.0: a server that could not pull from another one for over 7 days refuses its changes, instead of missing deletions silently                                                                                                                                                                                                                                    | ✅     | [#770](https://github.com/pando85/kubidm/pull/770) |
 | Before stable 1.13.0: access that is taken away does not stay on other servers when a nested group also changed, or after a name conflict; same code upstream                                                                                                                                                                                                                     | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
@@ -399,6 +398,7 @@ this.
 | `kubidmd approval-policy` help named `kubidm approval policy`; the real path is `kubidm system approval policy`                                                                                                                                                                                                                                                                   | ✅     | [#746](https://github.com/pando85/kubidm/pull/746) |
 | Security review: outbound SCIM, cap response body size and add a per-pass deadline                                                                                                                                                                                                                                                                                                | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Outbound SCIM: keep a bearer token that a target repeats out of the last error, logs and audit events                                                                                                                                                                                                                                                                             | ✅     | [#772](https://github.com/pando85/kubidm/pull/772) |
+| Outbound SCIM: **Switch off** also stops a run that has already started. The engine reads again whether the target is on, and not in a trial, before each operation. Until then the dialog says that a run goes on                                                                                                                                                                | ⏳     |                                                    |
 | Security review: redact `SecretValue` in the `Debug` output of `Value` (TRACE logs)                                                                                                                                                                                                                                                                                               | ✅     | [#712](https://github.com/pando85/kubidm/pull/712) |
 | Request log: no query values, reset tokens or passwords in the log or in traces                                                                                                                                                                                                                                                                                                   | ✅     | [#737](https://github.com/pando85/kubidm/pull/737) |
 | The `trace` log lines about creating and changing entries, and the `Debug` output of entries, filters and changes, don't show secrets. The names of the attributes stay                                                                                                                                                                                                           | ✅     | [#742](https://github.com/pando85/kubidm/pull/742) |
@@ -455,11 +455,12 @@ tool work on Debian 12 and 13 and on Ubuntu 24.04, 26.04 and 26.10. arm64 and ho
 | Item                                                                                                                     | Status | PR                                                 |
 | ------------------------------------------------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
 | The book points to Kanidm's packages, and no longer to package addresses that do not exist                               | ✅     | [#787](https://github.com/pando85/kubidm/pull/787) |
-| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ⏳     |                                                    |
+| Weekly CI job, not required: Kanidm's published packages against our server, on Debian 12 and 13, Ubuntu 24.04 and 26.04 | ✅     | [#827](https://github.com/pando85/kubidm/pull/827) |
 
-The job starts a container with systemd and sshd for each version, and checks sign-in, groups, SSH keys, sudo, offline
-use and the command line tool. It is not required, because Kanidm's repository keeps only its newest packages, so a new
-Kanidm release can break it without a change of ours.
+The job starts a container with systemd and sshd for each version, on amd64 and arm64, and checks sign-in, groups, SSH
+keys, sudo, offline use and the command line tool. It then moves the host to our packages and back. It is not required,
+because Kanidm's repository keeps only its newest packages, so a new Kanidm release can break it without a change of
+ours.
 
 Two limits stay in this stage. Kanidm's command line tool has no commands for what only Kubidm has, and warns about the
 server version. Upstream also supports its Unix clients only up to one minor release behind the server.
@@ -486,7 +487,7 @@ Debian 12 and 13, Ubuntu 24.04 and 26.04 and the latest Ubuntu release, on amd64
 | The packages name the project owner as their maintainer, no longer an upstream developer                             | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | Project owner: create the signing key, keep an offline copy, and store it as a secret that only release tags can use | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
 | Release workflow: build, sign and attach the repository. Book deployment: add it to the site                         | ✅     | [#793](https://github.com/pando85/kubidm/pull/793) |
-| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ⏳     |                                                    |
+| The job of stage 1 also installs our packages, moves a host over from Kanidm's packages and back, and covers arm64   | ✅     | [#827](https://github.com/pando85/kubidm/pull/827) |
 | Package page of the book: how to add the repository, how to check the key, and how to move over                      | ✅     | [#801](https://github.com/pando85/kubidm/pull/801) |
 
 ## Won't do ❌

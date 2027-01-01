@@ -20,6 +20,7 @@ pub(crate) mod people;
 pub(crate) mod persons;
 mod rule;
 pub(crate) mod rule_form;
+pub(crate) mod scim_target;
 pub(crate) mod server;
 mod shared;
 pub(super) use shared::Pager;
@@ -41,6 +42,8 @@ pub fn admin_router() -> Router<ServerState> {
         .route("/delegations", get(delegation::list))
         .route("/delegation/new", get(delegation_new::new))
         .route("/delegation/{delegation_uuid}/view", get(delegation::view))
+        .route("/scim_targets", get(scim_target::list))
+        .route("/scim_target/{target_uuid}/view", get(scim_target::view))
         .route("/server", get(server::view));
     let guarded_router = Router::new().layer(HxRequestGuardLayer::new("/ui"));
 
@@ -70,6 +73,19 @@ pub fn admin_api_router() -> Router<ServerState> {
         )
         .route("/delegation/create", post(delegation_new::create))
         .route("/delegation/{delegation_uuid}/end", post(delegation::end))
+        .route("/scim_target/{target_uuid}/trial", post(scim_target::trial))
+        .route(
+            "/scim_target/{target_uuid}/enable",
+            post(scim_target::enable),
+        )
+        .route(
+            "/scim_target/{target_uuid}/disable",
+            post(scim_target::disable),
+        )
+        .route(
+            "/scim_target/{target_uuid}/reconcile",
+            post(scim_target::reconcile),
+        )
         .route("/oauth2/create", post(oauth2_new::create))
         .route("/oauth2/{client_uuid}/secret", post(oauth2::secret))
         .route("/oauth2/{client_uuid}/remove", post(oauth2::delete))

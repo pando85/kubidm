@@ -1,13 +1,17 @@
-//! Kubidm: people, groups and OAuth2 clients for the pages of the web interface.
+//! Kubidm: people, groups, OAuth2 clients and SCIM targets for the pages of the web interface.
 
 use super::QueryServerReadV1;
 use kubidm_proto::internal::OperationError;
 use kubidmd_lib::{
     idm::server::IdmServerTransaction,
     prelude::*,
-    server::directory::{
-        oauth2::OAuth2ClientDetail, rules::DirectoryRule, DirectoryKind, DirectoryPage,
-        DirectoryPosition, DirectoryRecord, DirectoryRef, DirectoryRow,
+    server::{
+        directory::{
+            oauth2::OAuth2ClientDetail, rules::DirectoryRule, scim_targets::DirectoryScimTarget,
+            DirectoryKind, DirectoryPage, DirectoryPosition, DirectoryRecord, DirectoryRef,
+            DirectoryRow,
+        },
+        scim_provisioning::ScimTargetHealth,
     },
 };
 use time::OffsetDateTime;
@@ -30,6 +34,14 @@ pub(crate) struct DirectoryClient {
     pub(crate) client: OAuth2ClientDetail,
     /// Missing if the list is too long for the limits of the session.
     pub(crate) position: Option<DirectoryPosition>,
+}
+
+/// The systems that get people and groups from here.
+pub(crate) struct DirectoryScimTargets {
+    /// Those that the reader may see, by name.
+    pub(crate) targets: Vec<ScimTargetHealth>,
+    pub(crate) may_create: bool,
+    pub(crate) now: OffsetDateTime,
 }
 
 impl QueryServerReadV1 {
@@ -199,6 +211,42 @@ impl QueryServerReadV1 {
         idms_prox_read
             .qs_read
             .directory_oauth2_client_secret(&ident, uuid)
+    }
+
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_scim_targets(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+    ) -> Result<DirectoryScimTargets, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let qs = &mut idms_prox_read.qs_read;
+        Ok(DirectoryScimTargets {
+            targets: qs.scim_target_health(&ident)?,
+            may_create: qs.directory_may_create_scim_target(&ident),
+            now: OffsetDateTime::UNIX_EPOCH + ct,
+        })
+    }
+
+    /// The target, and the time to compare its last run with.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_scim_target(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        uuid: Uuid,
+    ) -> Result<(DirectoryScimTarget, OffsetDateTime), OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let target = idms_prox_read.qs_read.directory_scim_target(&ident, uuid)?;
+        Ok((target, OffsetDateTime::UNIX_EPOCH + ct))
     }
 
     /// The entry with this name, SPN or UUID, for a change that then checks what the reader may do.

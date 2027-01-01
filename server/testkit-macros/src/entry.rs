@@ -19,6 +19,7 @@ const ALLOWED_ATTRIBUTES: &[&str] = &[
     "repl_config",
     "scim_provisioning_node",
     "branding",
+    "password_minimum_strength",
 ];
 
 #[derive(Default)]
