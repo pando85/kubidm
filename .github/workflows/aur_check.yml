@@ -196,6 +196,8 @@ jobs:
           /usr/share/zsh/site-functions/_kubidm-unix
           /usr/share/zsh/site-functions/_kubidm_ssh_authorizedkeys
           FILES
+          # The next step installs kubidm-clients-bin, which conflicts with it.
+          pacman -R --noconfirm kubidm-clients
 
       # What the publish workflow would send to the AUR for the newest release, without sending it.
       - name: Package the newest release
