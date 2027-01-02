@@ -102,17 +102,6 @@
         '/.*/',
       ],
     },
-    {
-      description: 'Ignore aliased dependencies in patches that must stay on old versions',
-      matchFileNames: [
-        'patches/**',
-      ],
-      matchPackageNames: [
-        'http-body',
-        'http',
-      ],
-      enabled: false,
-    },
     // Automerge rules. Each waits 3 days after the release and merges only through GitHub
     // auto-merge behind the required checks. 0.x minor bumps (0.2 -> 0.3) are included on
     // purpose: the required checks catch their breaking changes. Majors and the
@@ -284,18 +273,6 @@
       groupName: 'upstream kanidm test images',
       groupSlug: 'kanidm-test-images',
       automerge: false,
-    },
-    {
-      description: 'Manually review dependencies in vendored patches',
-      matchFileNames: ['patches/**'],
-      automerge: false,
-    },
-    {
-      description: 'Do not refresh vendored Cargo lockfiles',
-      matchManagers: ['cargo'],
-      matchFileNames: ['patches/**'],
-      matchUpdateTypes: ['lockFileMaintenance'],
-      enabled: false,
     },
   ],
 }

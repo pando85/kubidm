@@ -402,8 +402,8 @@ identifier is public information: it tells an operator which key a backup needs.
 segment, `list-backups` for every local and S3 backup, `verify-backup` and `verify-s3` show it, and it is named in every
 error about a key that could not be obtained or does not fit.
 
-When a `key_identifier` is configured, a restore refuses an artifact whose header names a different one before trying to
-decrypt it. Without a configured identifier the key is simply tried.
+A key with a configured `key_identifier` is never tried on an artifact whose header names a different one. Without a
+configured identifier the key is simply tried. This holds for the current key and for [previous keys](#previous-keys).
 
 #### Naming and Storage
 
@@ -443,9 +443,10 @@ What is and is not encrypted:
 
 `restore`, `verify-backup`, `restore-s3`, `verify-s3` and `recover` decrypt transparently: they read the
 `[online_backup.encryption]` section of the configuration they are given, obtain the secret from its key source and open
-the artifact with it. A cold restore on a fresh host therefore needs the server configuration file and the secret it
-names: the passphrase (in `KUBIDM_BACKUP_PASSPHRASE` or in the `passphrase_file`), the key file, or access to the key
-endpoint. Nothing from the old host's database or data directory is required.
+the artifact with it, or with one of the [previous keys](#previous-keys) if it was made before the key was changed. A
+cold restore on a fresh host therefore needs the server configuration file and the secret it names: the passphrase (in
+`KUBIDM_BACKUP_PASSPHRASE` or in the `passphrase_file`), the key file, or access to the key endpoint. Nothing from the
+old host's database or data directory is required.
 
 ```bash
 docker stop <container name>
@@ -459,11 +460,11 @@ docker start <container name>
 The commands fail with a clear message, and leave the target database untouched, when the artifact is encrypted and
 encryption is not enabled in the configuration, when the secret can not be obtained, when the configured
 `key_identifier` differs from the one in the artifact, or when the secret does not decrypt it. Each message names the
-key identifier recorded in the artifact. With encryption enabled, `restore`, `restore-s3` and `recover` also refuse a
-plain backup: the encryption key does not protect its integrity, so whoever can write to the backup location could
-otherwise have a restore load content of their choosing. To restore a plain backup made before encryption was enabled,
-pass `--allow-unencrypted`, and only for a backup whose origin you trust. Backup verification still opens plain backups,
-with a warning.
+key identifier recorded in the artifact. With previous keys, it also says what happened with each configured key. With
+encryption enabled, `restore`, `restore-s3` and `recover` also refuse a plain backup: the encryption key does not
+protect its integrity, so whoever can write to the backup location could otherwise have a restore load content of their
+choosing. To restore a plain backup made before encryption was enabled, pass `--allow-unencrypted`, and only for a
+backup whose origin you trust. Backup verification still opens plain backups, with a warning.
 
 A deployment that has turned encryption on keeps its secret outside of the backups it protects. Store the passphrase or
 key file in a password manager or secret store that survives the loss of the server, and test a restore from it.
@@ -471,10 +472,59 @@ key file in a password manager or secret store that survives the loss of the ser
 #### Key Rotation
 
 Changing the secret only affects the backups made from then on. Every existing artifact stays encrypted with the key it
-was written with and needs that key to be restored; its key identifier says which. When rotating, keep the previous
-secret for as long as backups made with it are retained, and give each key its own `key_identifier` so that
-`list-backups` and the error messages tell the two apart. To restore an artifact made with a previous key, point the
-configuration at that secret (and its identifier, if one was configured) for the duration of the restore.
+was written with and needs that key to be restored; its key identifier says which. When rotating, move the old key to
+the [previous keys](#previous-keys), and give each key its own `key_identifier` so that `list-backups` and the error
+messages tell them apart. The steps are in the [key rotation runbook](runbooks/backup_key_rotation.md).
+
+#### Previous Keys
+
+`[[online_backup.encryption.previous_keys]]` lists the keys that were used before. They only read: `restore`,
+`restore-s3`, `verify-backup`, `verify-s3`, the scheduled verification and `recover` open an artifact with the key that
+fits, so a point-in-time recovery also works if the key was changed once or several times between the base backup and
+the target. New backups and WAL segments are always encrypted with the key of `[online_backup.encryption]`.
+
+```toml
+[online_backup.encryption]
+enabled = true
+key_source = "Passphrase"
+passphrase_file = "/etc/kubidmd/backup-passphrase.2027"
+key_identifier = "prod-2027"
+
+[[online_backup.encryption.previous_keys]]
+key_source = "Passphrase"
+passphrase_file = "/etc/kubidmd/backup-passphrase.2026"
+key_identifier = "prod-2026"
+
+[[online_backup.encryption.previous_keys]]
+key_source = { File = { path = "/etc/kubidmd/backup.key.2025" } }
+```
+
+- **Options.** `key_source`, `passphrase_file` and `key_identifier` are the ones of the [key sources](#key-sources).
+  Write the `key_identifier` that the key had while it was in use, and leave it out if it had none. The passphrase of a
+  previous key always comes from a `passphrase_file`: the environment variable `KUBIDM_BACKUP_PASSPHRASE` is only for
+  the current key.
+- **How long to keep a key.** As long as any backup or WAL segment that needs it is kept, in any location: the local
+  directory, S3, every region, and the copies you keep elsewhere. For the WAL archive this is at least `retention_days`
+  and the age of the oldest base backup. Then remove it, and destroy the secret if nothing else needs it.
+- **Which key an artifact needs.** `list-backups` shows the key identifier of every backup and `pitr-list` the one of
+  every WAL segment, both also with `--region`. Two passphrases without a `key_identifier` are both called `passphrase`.
+  Then all keys without an identifier are tried, and the one that opens the artifact is used.
+- **A key that is missing.** A previous key is only read when an artifact may need it. If one is missing or its options
+  are wrong, the server starts and makes its backups as usual. The start and `kubidmd configtest` log a warning. They
+  don't ask a key endpoint. A restore or recovery that needs the key fails, changes nothing, and names the keys that it
+  tried. A scheduled verification that needs it reports that it could not run, not that the backup is bad. While a key
+  can't be read, a damaged backup looks the same as one that needs this key.
+- **What does not change.** A previous key doesn't make a plain or modified artifact acceptable, and it never opens the
+  [seal of the manifest](#the-sealed-manifest).
+- **After a leak.** Who has an old secret and can write to the backup location can make a backup that opens with it.
+  `recover` notices it as long as the current key didn't leak too, see [The Sealed Manifest](#the-sealed-manifest), but
+  `restore`, `restore-s3` and the verifications take the backup that you name. So remove a key that leaked as soon as
+  you no longer need its backups.
+- **Older versions.** A server older than this setting ignores it, without a warning. It starts, makes its backups with
+  the current key, and can only restore what that key opens.
+
+Every key that is tried costs one key derivation. WAL segments of the same server run share theirs, so this only matters
+with many keys without an identifier.
 
 #### Encrypted Backups and Replication
 
@@ -491,7 +541,7 @@ differing `.enc` copy is repaired from the primary like a plain one, without the
 a region's copy with the `[online_backup.encryption]` section of the configuration they are given, exactly as for the
 primary. Recovering from a replica therefore needs the same secret as recovering from the primary; keep it available
 independently of the primary region. Key rotation applies to replicas as well: a replicated backup keeps needing the key
-it was written with.
+it was written with, so a [previous key](#previous-keys) has to stay as long as a region keeps such a backup.
 
 ### Point-in-Time Recovery
 
@@ -766,7 +816,9 @@ docker start <container name>
   skipped because they are in the base backup already, after the target, or abandoned. `Entries` is the number of
   entries they write or remove: only the last state of each entry is written. It reads, decrypts and checks every
   segment the recovery would replay, so it also proves that the archive up to the target is intact and that the
-  configured key opens it.
+  configured keys open it. It doesn't decrypt the base backup: check that one with `verify-backup` or `verify-s3`. It
+  says so if the manifest has no checksum of the base backup, because the recovery may then need
+  `--allow-previous-key-base`, see [The Sealed Manifest](#the-sealed-manifest).
 - `--region <name>` recovers from a replication region's copy, see
   [The WAL Archive and Replication](#the-wal-archive-and-replication).
 
@@ -847,15 +899,16 @@ nothing, when a segment is encrypted and encryption is not enabled, when the key
 not open the segment, naming the key identifier the segment needs. A segment the manifest records as encrypted must be
 an encrypted container, so a plain object can not be swapped in for it, and an encrypted segment must have been sealed
 under the segment id it is stored as, so another segment can not be swapped in either. Base backups are encrypted by the
-same setting, so one secret recovers both. Key rotation works as for backups: keep every previous secret for as long as
-segments or base backups written with it are retained, which is at least `retention_days` and the age of the oldest base
-backup.
+same setting, so one secret recovers both.
 
-A recovery decrypts with that one key, so take an online backup right after rotating the key. Until then, a point in
-time after the rotation needs the previous key for the base backup and the new key for the segments archived since, and
-`recover` refuses such a target before it changes anything, naming both keys and the targets each of them can recover:
-points before the rotation with the previous key, and points from the first base backup taken with the new key on with
-the new key.
+After a key rotation, a target between the rotation and the next base backup needs several keys: the one of the base
+backup and the ones of the segments since. `recover` takes them from `[online_backup.encryption]` and its
+[previous keys](#previous-keys), however often the key was changed. Keep every previous key there as long as segments or
+base backups written with it are retained, which is at least `retention_days` and the age of the oldest base backup. If
+a key is not configured, `recover` refuses the target before it changes anything. It names the keys, and the targets
+that each of them can recover alone: points before the rotation with the old key, and points from the first base backup
+taken with the new key on with the new key. An online backup right after a rotation keeps that window short, should the
+old secret get lost.
 
 #### The Sealed Manifest
 
@@ -875,6 +928,29 @@ after a key rotation, and notices a manifest that lost its seal.
   does for plain backups and segments: use it only for an archive you trust, such as one written by a server older than
   1.13.0-rc.2. The recovery then seals the manifest. On the host that wrote the manifest, a recovery with the previous
   key also works without the flag.
+- **The backups and segments themselves** are in the manifest with their SHA-256. `recover` refuses a base backup or
+  segment with another content, whatever flag is set. This protects only as long as the manifest itself is authentic.
+  With `--allow-unencrypted` its seal is not checked, and whoever changed a backup can have changed its SHA-256 in the
+  manifest too. `--dry-run` checks the segments and a local base backup. A base backup in S3 is only checked when it is
+  downloaded for the recovery.
+- **Base backups of older versions.** Up to 1.13.0-rc.7 the manifest had no SHA-256 of base backups. Such a base backup
+  works as before if the current key opens it. If only a previous key opens it, `recover` refuses it, because somebody
+  with that key could have replaced it. If you know that nobody did, use `--allow-previous-key-base`. The seal of the
+  manifest is still checked, and plain backups and segments are still refused. `pitr-list` shows `no checksum` for such
+  a base backup. To need the flag less often, take an online backup after the upgrade and before you change the key.
+  That helps for targets after this backup. Earlier targets need an older base backup, and so the flag. With base
+  backups in S3, wait for the scheduled online backup: a manual one is [never a base](#manual-backups-as-recovery-bases)
+  there. The same applies to base backups from before you went back to an older version for a while, because that
+  version removes the SHA-256 when it writes the manifest.
+- **[Previous keys](#previous-keys) don't open the seal**, so that an old key that leaked can't decide what a recovery
+  restores, as long as it is not the current key of the configuration that you recover with. The server seals the
+  manifest with its current key each time it changes the archive. If you recover on another host, and the key was
+  changed after the server changed its archive for the last time, `recover` refuses the manifest. Then make the key that
+  the server used last the current one for this recovery, and list the others as previous keys. **Never do this with a
+  key that may have leaked**, unless you know that nobody changed the archive: `recover` then accepts a manifest that
+  somebody sealed with the leaked key. The recovery seals the manifest with that old key again. Start the server on the
+  same host with the same WAL directory and the new key as the current one: it recognises the manifest, and seals it
+  with the new key at its next change of the archive, such as an online backup.
 - **The manifest of a region** that is not authentic is never merged into the primary's. It is written again from it.
 - **After going back to a version that does not seal the manifest** (1.13.0-rc.1) and upgrading again, the server
   refuses the manifest that the older version wrote. Delete `pitr-manifest.sealed.json` from the WAL directory to accept
@@ -959,11 +1035,12 @@ This goes for `kubidmd database restore`, `restore-s3` and `recover`, and also i
 Every combination is supported. Things to keep in mind when combining them:
 
 - **One secret for everything.** Backups, base backups and WAL segments are encrypted with the same configured key. A
-  cold recovery on a new host needs the `server.toml` and that secret, nothing from the old host. Replicas need the same
-  secret: keep it available independently of the primary region.
+  cold recovery on a new host needs the `server.toml` and that secret, nothing from the old host. After a key rotation,
+  it also needs the [previous keys](#previous-keys) of what it reads. Replicas need the same secrets: keep them
+  available independently of the primary region.
 - **Verification.** `verify-backup` and `verify-s3 [--region]` prove that a (base) backup restores, decrypting it with
-  the configured key; `recover --dry-run [--region]` proves that the WAL segments up to a target are intact and decrypt.
-  Together they verify a point-in-time recovery without touching the database.
+  the configured keys; `recover --dry-run [--region]` proves that the WAL segments up to a target are intact and
+  decrypt. Together they verify a point-in-time recovery without touching the database.
 - **Disaster recovery from a region.** With S3 backups, replication and PITR, a region holds the encrypted base backups,
   the encrypted segments and the manifest. `recover --region <name> --target-time ...` alone rebuilds the database as of
   any recoverable point; `restore-s3 --region <name>` restores a single backup.

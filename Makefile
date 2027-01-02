@@ -264,7 +264,6 @@ doc/find: ## Find all markdown files for docs
 	@find . -type f  \
 		-not -path './target/*' \
 		-not -path './docs/*' \
-		-not -path './patches/*' \
 		-not -path '*/node_modules/*' \
 		-not -path '*/.venv/*' -not -path './vendor/*'\
 		-not -path '*/.*/*' \

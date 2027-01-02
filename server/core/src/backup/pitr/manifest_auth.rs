@@ -13,6 +13,14 @@
 //!
 //! An older manifest put back with its seal is not recognised as older: only the versions
 //! or the object lock of a bucket protect from that.
+//!
+//! The `previous_keys` of the configuration never open a seal. They are there for the backups
+//! and segments made with them, and the server seals the manifest again with the current key
+//! each time it changes the archive. The manifest holds the SHA-256 of every segment and base
+//! backup, and recovery refuses another content. So a key that was replaced because it leaked
+//! does not decide what a recovery restores. Releases up to 1.13.0-rc.7 recorded no checksum
+//! of a base backup: one that only a previous key opens is then refused, unless the operator
+//! trusts it.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -297,7 +305,7 @@ mod tests {
     use super::super::test_util::{base, fast_encryption, segment};
     use super::super::{BaseLocation, PitrLocation};
     use super::*;
-    use kubidm_proto::backup::WalArchiveConfig;
+    use kubidm_proto::backup::{PreviousBackupKey, WalArchiveConfig};
     use kubidmd_lib::repl::wal::segment_file_name;
     use std::path::Path;
     use uuid::Uuid;
@@ -382,13 +390,17 @@ mod tests {
             ManifestState::Authentic
         ));
 
-        // A segment less, or a field this version does not know: refused on every host.
+        // A segment less, a field this version does not know, or another checksum of a base
+        // backup: refused on every host.
         for edit in [
             |fields: &mut serde_json::Map<String, Value>| {
                 fields["segments"].as_array_mut().unwrap().pop();
             },
             |fields: &mut serde_json::Map<String, Value>| {
                 fields.insert("extra".to_string(), Value::Bool(true));
+            },
+            |fields: &mut serde_json::Map<String, Value>| {
+                fields["base_backups"][0]["checksum_sha256"] = Value::String("00".to_string());
             },
         ] {
             server.save(&store, &mut written, NOW).await.unwrap();
@@ -459,6 +471,20 @@ mod tests {
             state(&elsewhere, &store).await,
             ManifestState::Rejected(PitrError::Encryption(_))
         ));
+        // The old key does not count as a previous key either: it may have been replaced
+        // because it leaked.
+        let mut with_previous = host(dir.path(), "other", Some("two"));
+        with_previous.encryption.previous_keys = vec![PreviousBackupKey {
+            passphrase_file: Some(dir.path().join("one.pass")),
+            key_identifier: settings.encryption.key_identifier.clone(),
+            ..PreviousBackupKey::default()
+        }];
+        let with_previous = ManifestAuth::new(&with_previous);
+        assert!(matches!(
+            state(&with_previous, &store).await,
+            ManifestState::Rejected(PitrError::Encryption(_))
+        ));
+        assert!(with_previous.load(&store, false).await.is_err());
         rotated.save(&store, &mut kept, NOW).await.unwrap();
         assert!(matches!(
             state(&elsewhere, &store).await,

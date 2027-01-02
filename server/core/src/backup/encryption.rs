@@ -41,6 +41,11 @@
 //! segments of one session cost one derivation to open. The binding of a segment to its id
 //! does not depend on the key: a segment of the same session stored under another id is
 //! still refused.
+//!
+//! After a key rotation, the artifacts made before it still need the key they were sealed
+//! with. A [`BackupDecryptor`] opens an artifact with the current key or with one of the
+//! `previous_keys` of the configuration. Only readers of backups and WAL segments use it:
+//! everything that writes, and the seal of the PITR manifest, knows the current key alone.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -48,7 +53,7 @@ use std::fmt;
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -57,8 +62,9 @@ use crypto_glue::aes256gcm::{Aead, AeadInOut, Aes256Gcm, Aes256GcmNonce, KeyInit
 use crypto_glue::traits::Zeroizing;
 use kubidm_proto::backup::{
     redact_key_endpoint, BackupArtifactIdentity, BackupCompression, BackupEncryptionConfig,
-    BackupEncryptionHeader, EncryptionKeySource, KeyDerivationParams, BACKUP_ENCRYPTION_KEY_LEN,
-    BACKUP_ENCRYPTION_MAGIC, BACKUP_ENCRYPTION_NONCE_LEN, BACKUP_ENCRYPTION_SALT_LEN,
+    BackupEncryptionHeader, EncryptionKeySource, KeyDerivationParams, PreviousBackupKey,
+    BACKUP_ENCRYPTION_KEY_LEN, BACKUP_ENCRYPTION_MAGIC, BACKUP_ENCRYPTION_NONCE_LEN,
+    BACKUP_ENCRYPTION_SALT_LEN,
 };
 use rand::Rng;
 use reqwest::Client;
@@ -122,7 +128,7 @@ const MAX_KEY_ENDPOINT_BODY: usize = 64 * 1024;
 /// Largest encryption header accepted, in bytes. A real header is a few hundred bytes.
 pub(crate) const MAX_HEADER_LEN: usize = 64 * 1024;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum BackupEncryptionError {
     /// The data does not start with the encrypted backup magic.
     InvalidMagic,
@@ -140,6 +146,15 @@ pub enum BackupEncryptionError {
     KeyIdentifierMismatch {
         artifact_key: String,
         configured_key: String,
+    },
+    /// Neither the current key nor one of the `previous_keys` opens the artifact.
+    NoConfiguredKey {
+        artifact_key: String,
+        /// What happened with each configured key.
+        keys: Vec<String>,
+        /// Whether a key that may be the right one could not be read, so that nothing is
+        /// known about the artifact itself.
+        unavailable: bool,
     },
     /// The artifact was sealed as something else than what it is opened as, for example an
     /// older backup copied under the name of a newer one.
@@ -188,6 +203,32 @@ impl fmt::Display for BackupEncryptionError {
                 "the artifact was encrypted with key '{artifact_key}' but the configured \
                  key_identifier is '{configured_key}'"
             ),
+            BackupEncryptionError::NoConfiguredKey {
+                artifact_key,
+                keys,
+                unavailable,
+            } => {
+                write!(
+                    f,
+                    "the artifact was encrypted with key '{artifact_key}' and no configured key \
+                     opens it: {}. ",
+                    keys.join("; ")
+                )?;
+                if *unavailable {
+                    write!(
+                        f,
+                        "Make the key that could not be read available again. If it is not the \
+                         key of this artifact, the artifact was damaged or modified"
+                    )
+                } else {
+                    write!(
+                        f,
+                        "Add the key that encrypted it to \
+                         [[online_backup.encryption.previous_keys]]; if it is there, the \
+                         artifact was modified"
+                    )
+                }
+            }
             BackupEncryptionError::ArtifactMismatch { expected, recorded } => write!(
                 f,
                 "the artifact holds {recorded} but was opened as {expected}; it was copied or \
@@ -315,6 +356,9 @@ pub fn validate_key_derivation_params(params: &KeyDerivationParams) -> Result<()
 /// parameters are within bounds, the options fit the key source, and when encryption is
 /// enabled the key source is resolvable right now (the passphrase or key file exists and
 /// is readable, the endpoint URL parses). Disabled encryption is always accepted.
+///
+/// The `previous_keys` are not checked here: they are needed to read old artifacts, and must
+/// never stop the server or its backups. See [`previous_key_problems`].
 pub fn validate_encryption_config(config: &BackupEncryptionConfig) -> Result<(), String> {
     if !config.enabled {
         return Ok(());
@@ -347,6 +391,75 @@ pub fn validate_encryption_config(config: &BackupEncryptionConfig) -> Result<(),
             read_key_file(Path::new(path)).map(|_| ())
         }
         EncryptionKeySource::HttpEndpoint { url } => validate_key_endpoint(url).map(|_| ()),
+    }
+}
+
+/// Why the `previous_keys` of `config` can not open the artifacts they are there for, one
+/// text for each key with a problem. Like [`validate_encryption_config`], without any
+/// network access. The server and its configuration test log them as warnings, once logging
+/// runs.
+pub fn previous_key_problems(config: &BackupEncryptionConfig) -> Vec<String> {
+    if !config.enabled {
+        return if config.previous_keys.is_empty() {
+            Vec::new()
+        } else {
+            vec![
+                "previous_keys are not used because backup encryption is not enabled; encrypted \
+                 backups can not be restored"
+                    .to_string(),
+            ]
+        };
+    }
+    config
+        .previous_keys
+        .iter()
+        .enumerate()
+        .filter_map(|(index, key)| {
+            check_previous_key(key).err().map(|err| {
+                format!(
+                    "previous_keys[{index}] can not be used: {err}. The server and its new \
+                     backups do not need it, but backups and WAL segments encrypted with it can \
+                     not be restored"
+                )
+            })
+        })
+        .collect()
+}
+
+fn check_previous_key(key: &PreviousBackupKey) -> Result<(), String> {
+    if let Some(id) = &key.key_identifier {
+        validate_key_identifier(id)?;
+    }
+    check_previous_key_options(key)?;
+    match &key.key_source {
+        EncryptionKeySource::Passphrase => {
+            if let Some(path) = &key.passphrase_file {
+                warn_on_insecure_permissions(path, "passphrase_file");
+            }
+            resolve_passphrase_from(key.passphrase_file.as_deref(), || None).map(|_| ())
+        }
+        EncryptionKeySource::File { path } => {
+            warn_on_insecure_permissions(Path::new(path), "key file");
+            read_key_file(Path::new(path)).map(|_| ())
+        }
+        EncryptionKeySource::HttpEndpoint { url } => validate_key_endpoint(url).map(|_| ()),
+    }
+}
+
+/// `passphrase_file` is required for a passphrase and refused for every other source. The
+/// [`PASSPHRASE_ENV`] environment variable is the current passphrase, so it is never taken
+/// for a previous one.
+fn check_previous_key_options(key: &PreviousBackupKey) -> Result<(), String> {
+    match (&key.key_source, &key.passphrase_file) {
+        (EncryptionKeySource::Passphrase, None) => Err(format!(
+            "key_source is \"Passphrase\" but passphrase_file is not configured; \
+             {PASSPHRASE_ENV} is only read for the current key"
+        )),
+        (EncryptionKeySource::Passphrase, Some(_)) | (_, None) => Ok(()),
+        (source, Some(_)) => Err(format!(
+            "passphrase_file is only used with key_source = \"Passphrase\", the configured \
+             key_source is {source}"
+        )),
     }
 }
 
@@ -699,6 +812,13 @@ impl BackupEncryptor {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Whether this key opened, or sealed in a session, an artifact with the salt and the
+    /// parameters of `header`.
+    fn has_derived(&self, header: &BackupEncryptionHeader) -> bool {
+        let input = derivation_input(&header.salt, &header.key_derivation);
+        self.derived().keys.contains_key(&input)
+    }
+
     /// The number of keys kept for decryption.
     #[cfg(test)]
     pub(crate) fn cached_keys(&self) -> usize {
@@ -838,21 +958,7 @@ impl BackupEncryptor {
             }
         }
 
-        if !expected.accepts(&header.artifact) {
-            return Err(BackupEncryptionError::ArtifactMismatch {
-                expected: expected.clone(),
-                recorded: header.artifact,
-            });
-        }
-
-        validate_key_derivation_params(&header.key_derivation)
-            .map_err(BackupEncryptionError::KeyDerivationFailed)?;
-        if header.salt.len() != BACKUP_ENCRYPTION_SALT_LEN {
-            return Err(BackupEncryptionError::InvalidSaltLength);
-        }
-        if header.nonce.len() != BACKUP_ENCRYPTION_NONCE_LEN {
-            return Err(BackupEncryptionError::InvalidNonceLength);
-        }
+        check_header(&header, expected)?;
 
         // A key derived for an earlier artifact with the same salt and parameters (one of
         // the same session) is used again rather than derived anew.
@@ -886,6 +992,261 @@ impl BackupEncryptor {
 
         Ok((plaintext, header))
     }
+}
+
+/// The checks of a header that need no key: it is the one of the artifact `expected`, and
+/// its parameters are within the bounds this server accepts.
+fn check_header(
+    header: &BackupEncryptionHeader,
+    expected: &BackupArtifactIdentity,
+) -> Result<(), BackupEncryptionError> {
+    if !expected.accepts(&header.artifact) {
+        return Err(BackupEncryptionError::ArtifactMismatch {
+            expected: expected.clone(),
+            recorded: header.artifact.clone(),
+        });
+    }
+    validate_key_derivation_params(&header.key_derivation)
+        .map_err(BackupEncryptionError::KeyDerivationFailed)?;
+    if header.salt.len() != BACKUP_ENCRYPTION_SALT_LEN {
+        return Err(BackupEncryptionError::InvalidSaltLength);
+    }
+    if header.nonce.len() != BACKUP_ENCRYPTION_NONCE_LEN {
+        return Err(BackupEncryptionError::InvalidNonceLength);
+    }
+    Ok(())
+}
+
+/// Opens artifacts with the current key of a configuration or one of its `previous_keys`.
+/// It never encrypts anything.
+///
+/// A previous key is only read when an artifact may need it, so one that is missing does not
+/// matter to an artifact that another key opens. Clones share the keys that were read and
+/// derived.
+#[derive(Clone, Debug)]
+pub struct BackupDecryptor {
+    /// The current key, then the previous ones in the order of the configuration.
+    keys: Arc<[ReadKey]>,
+}
+
+/// An artifact that a [`BackupDecryptor`] opened.
+pub(crate) struct Decrypted {
+    pub plaintext: Vec<u8>,
+    pub header: BackupEncryptionHeader,
+    /// Whether one of the previous keys opened it, and not the current one.
+    pub previous_key: bool,
+}
+
+/// One key of a [`BackupDecryptor`].
+#[derive(Debug)]
+struct ReadKey {
+    /// How an error names the key.
+    label: String,
+    /// The configuration of this key alone.
+    config: BackupEncryptionConfig,
+    /// Why the options of a previous key are wrong.
+    options: Result<(), String>,
+    /// The key, once it was read.
+    loaded: OnceLock<BackupEncryptor>,
+    /// Why the key could not be read. It is not tried again for the next artifact, as a key
+    /// endpoint that is down costs [`KEY_ENDPOINT_TIMEOUT`] each time. This lasts as long as
+    /// the decryptor: one opened backup, or the segments of one recovery.
+    failure: OnceLock<BackupEncryptionError>,
+}
+
+impl ReadKey {
+    fn current(key: BackupEncryptor) -> Self {
+        Self {
+            label: format!("the current key '{}'", key.key_identifier),
+            config: key.config.clone(),
+            options: Ok(()),
+            loaded: OnceLock::from(key),
+            failure: OnceLock::new(),
+        }
+    }
+
+    fn previous(index: usize, key: &PreviousBackupKey, current: &BackupEncryptionConfig) -> Self {
+        Self {
+            label: match &key.key_identifier {
+                Some(id) => format!("previous_keys[{index}] '{id}'"),
+                None => format!("previous_keys[{index}] (no key_identifier)"),
+            },
+            config: BackupEncryptionConfig {
+                enabled: true,
+                key_source: key.key_source.clone(),
+                // Not used to open an artifact, whose header has the parameters.
+                key_derivation: current.key_derivation.clone(),
+                key_identifier: key.key_identifier.clone(),
+                passphrase_file: key.passphrase_file.clone(),
+                previous_keys: Vec::new(),
+            },
+            options: check_previous_key_options(key),
+            loaded: OnceLock::new(),
+            failure: OnceLock::new(),
+        }
+    }
+
+    /// When to try this key on an artifact with `header`, lowest first, None when its
+    /// configured identifier is another one. An identifier is no proof: two passphrases
+    /// without one are both called [`PASSPHRASE_KEY_IDENTIFIER`]. Every wrong try costs an
+    /// Argon2id derivation, so a key that opened an artifact of the same session is first.
+    fn rank(&self, header: &BackupEncryptionHeader) -> Option<u8> {
+        let configured = self.config.key_identifier.as_deref();
+        if configured.is_some_and(|id| id != header.key_identifier) {
+            return None;
+        }
+        let loaded = self.loaded.get();
+        if loaded.is_some_and(|key| key.has_derived(header)) {
+            return Some(0);
+        }
+        let name = configured
+            .or(loaded.map(BackupEncryptor::key_identifier))
+            .or(match self.config.key_source {
+                EncryptionKeySource::Passphrase => Some(PASSPHRASE_KEY_IDENTIFIER),
+                _ => None,
+            });
+        Some(if name == Some(header.key_identifier.as_str()) {
+            1
+        } else {
+            2
+        })
+    }
+
+    async fn load(&self) -> Result<BackupEncryptor, BackupEncryptionError> {
+        if let Some(key) = self.loaded.get() {
+            return Ok(key.clone());
+        }
+        if let Some(err) = self.failure.get() {
+            return Err(err.clone());
+        }
+        match self.read().await {
+            Ok(key) => Ok(self.loaded.get_or_init(|| key).clone()),
+            Err(err) => Err(self.failure.get_or_init(|| err).clone()),
+        }
+    }
+
+    async fn read(&self) -> Result<BackupEncryptor, BackupEncryptionError> {
+        self.options
+            .clone()
+            .map_err(BackupEncryptionError::InvalidConfiguration)?;
+        info!("Reading the backup encryption key {}", self.label);
+        Box::pin(BackupEncryptor::from_config(&self.config))
+            .await?
+            .ok_or_else(|| {
+                BackupEncryptionError::KeySourceError("encryption is not enabled".to_string())
+            })
+    }
+}
+
+impl BackupDecryptor {
+    /// Resolve the current key of an enabled configuration, None when encryption is not
+    /// enabled. The `previous_keys` are not read yet.
+    pub async fn from_config(
+        config: &BackupEncryptionConfig,
+    ) -> Result<Option<Self>, BackupEncryptionError> {
+        Ok(BackupEncryptor::from_config(config)
+            .await?
+            .map(|current| Self::new(current, &config.previous_keys)))
+    }
+
+    fn new(current: BackupEncryptor, previous_keys: &[PreviousBackupKey]) -> Self {
+        let previous: Vec<ReadKey> = previous_keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| ReadKey::previous(index, key, &current.config))
+            .collect();
+        Self {
+            keys: std::iter::once(ReadKey::current(current))
+                .chain(previous)
+                .collect(),
+        }
+    }
+
+    /// Open an encrypted container as the artifact `expected`, see
+    /// [`BackupEncryptor::decrypt`], with the configured key that fits. The identifier in
+    /// the header only tells which keys to try and in which order: the authenticated
+    /// decryption decides. The CPU bound work runs on the blocking thread pool.
+    pub async fn decrypt(
+        &self,
+        data: Vec<u8>,
+        expected: BackupArtifactIdentity,
+    ) -> Result<(Vec<u8>, BackupEncryptionHeader), BackupEncryptionError> {
+        self.open(data, expected)
+            .await
+            .map(|opened| (opened.plaintext, opened.header))
+    }
+
+    /// [`Self::decrypt`], and whether the current key was the one that fits.
+    pub(crate) async fn open(
+        &self,
+        data: Vec<u8>,
+        expected: BackupArtifactIdentity,
+    ) -> Result<Decrypted, BackupEncryptionError> {
+        let artifact = Arc::new((data, expected));
+        if let [current] = &*self.keys {
+            let (plaintext, header) = open_with(current.load().await?, artifact).await?;
+            return Ok(Decrypted {
+                plaintext,
+                header,
+                previous_key: false,
+            });
+        }
+
+        let (header, _) = read_encryption_header(&artifact.0)?;
+        check_header(&header, &artifact.1)?;
+
+        let mut candidates = Vec::new();
+        let mut outcomes = Vec::new();
+        for (index, key) in self.keys.iter().enumerate() {
+            match key.rank(&header) {
+                Some(rank) => candidates.push((rank, index, key)),
+                None => outcomes.push(format!("{} has another identifier", key.label)),
+            }
+        }
+        // Stable: among equals the current key is first.
+        candidates.sort_by_key(|(rank, _, _)| *rank);
+
+        let mut unavailable = false;
+        for (_, index, key) in candidates {
+            let loaded = match key.load().await {
+                Ok(loaded) => loaded,
+                Err(err) => {
+                    unavailable = true;
+                    outcomes.push(format!("{} could not be read: {err}", key.label));
+                    continue;
+                }
+            };
+            match open_with(loaded, artifact.clone()).await {
+                Err(BackupEncryptionError::DecryptionFailed { .. }) => {
+                    outcomes.push(format!("{} does not open it", key.label));
+                }
+                result => {
+                    return result.map(|(plaintext, header)| Decrypted {
+                        plaintext,
+                        header,
+                        previous_key: index > 0,
+                    })
+                }
+            }
+        }
+        Err(BackupEncryptionError::NoConfiguredKey {
+            artifact_key: header.key_identifier,
+            keys: outcomes,
+            unavailable,
+        })
+    }
+}
+
+/// [`BackupEncryptor::decrypt`] on the blocking thread pool.
+async fn open_with(
+    key: BackupEncryptor,
+    artifact: Arc<(Vec<u8>, BackupArtifactIdentity)>,
+) -> Result<(Vec<u8>, BackupEncryptionHeader), BackupEncryptionError> {
+    tokio::task::spawn_blocking(move || key.decrypt(&artifact.0, &artifact.1))
+        .await
+        .map_err(|err| {
+            BackupEncryptionError::KeyDerivationFailed(format!("the decryption task failed: {err}"))
+        })?
 }
 
 /// Derive the AES-256 key from key material and a salt with Argon2id.
@@ -964,6 +1325,7 @@ mod tests {
             key_derivation: test_kdf(),
             key_identifier: key_identifier.map(str::to_string),
             passphrase_file: None,
+            previous_keys: Vec::new(),
         }
     }
 
@@ -2218,6 +2580,425 @@ mod tests {
                 assert!(!text.contains("s3cret"), "{text}");
             }
         }
+    }
+
+    /// A previous passphrase that is in `file`.
+    fn previous(file: &Path, key_identifier: Option<&str>) -> PreviousBackupKey {
+        PreviousBackupKey {
+            key_source: EncryptionKeySource::Passphrase,
+            key_identifier: key_identifier.map(str::to_string),
+            passphrase_file: Some(file.to_path_buf()),
+        }
+    }
+
+    /// Write `passphrase` to a file under `dir` and return its path.
+    fn passphrase_file(dir: &Path, passphrase: &str) -> PathBuf {
+        let path = dir.join(format!("{passphrase}.pass"));
+        std::fs::write(&path, format!("{passphrase}\n")).unwrap();
+        path
+    }
+
+    /// `sealed_by` seals "content" as [`backup_id`].
+    fn sealed(sealed_by: &BackupEncryptor) -> Vec<u8> {
+        sealed_by
+            .encrypt(b"content", BackupCompression::NoCompression, &backup_id())
+            .unwrap()
+    }
+
+    /// Every artifact opens with the key that sealed it, whatever the keys are called: two
+    /// passphrases without an identifier have the same name, and so may two keys with one.
+    #[tokio::test]
+    async fn test_previous_keys_open_what_they_sealed() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |passphrase: &str| passphrase_file(dir.path(), passphrase);
+        let key_path = dir.path().join("old.key");
+        std::fs::write(&key_path, b"key file bytes").unwrap();
+        let decryptor = BackupDecryptor::new(
+            encryptor(b"current-pw", Some("2027")),
+            &[
+                previous(&file("unnamed-pw-b"), None),
+                previous(&file("unnamed-pw-a"), None),
+                previous(&file("named-pw"), Some("2025")),
+                previous(&file("same-name-pw"), Some("2027")),
+                PreviousBackupKey {
+                    key_source: EncryptionKeySource::File {
+                        path: key_path.to_string_lossy().into_owned(),
+                    },
+                    ..PreviousBackupKey::default()
+                },
+            ],
+        );
+
+        for sealed_by in [
+            encryptor(b"current-pw", Some("2027")),
+            encryptor(b"unnamed-pw-a", None),
+            encryptor(b"unnamed-pw-b", None),
+            encryptor(b"named-pw", Some("2025")),
+            encryptor(b"same-name-pw", Some("2027")),
+            key_file_encryptor(b"key file bytes"),
+            // The identifier was removed from the configuration of this key later.
+            encryptor(b"unnamed-pw-a", Some("2024")),
+        ] {
+            let (plaintext, header) = decryptor
+                .decrypt(sealed(&sealed_by), backup_id())
+                .await
+                .unwrap_or_else(|err| panic!("{sealed_by:?}: {err}"));
+            assert_eq!(plaintext, b"content");
+            assert_eq!(header.key_identifier, sealed_by.key_identifier());
+        }
+
+        // A key that is not configured. The error says what was tried, and shows no secret.
+        let err = decryptor
+            .decrypt(sealed(&encryptor(b"lost-pw", None)), backup_id())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                BackupEncryptionError::NoConfiguredKey {
+                    artifact_key,
+                    keys,
+                    unavailable: false,
+                } if artifact_key == PASSPHRASE_KEY_IDENTIFIER && keys.len() == 6
+            ),
+            "{err:?}"
+        );
+        for text in [err.to_string(), format!("{err:?}")] {
+            for expected in [
+                "the current key '2027' has another identifier",
+                "previous_keys[0] (no key_identifier) does not open it",
+                "previous_keys[2] '2025' has another identifier",
+            ] {
+                assert!(text.contains(expected), "{text}");
+            }
+            for secret in ["current-pw", "unnamed-pw", "named-pw", "key file bytes"] {
+                assert!(!text.contains(secret), "{text}");
+            }
+        }
+        assert!(
+            err.to_string()
+                .contains("[[online_backup.encryption.previous_keys]]"),
+            "{err}"
+        );
+    }
+
+    /// Without previous keys, the errors are the ones of the only key.
+    #[tokio::test]
+    async fn test_decryptor_with_a_single_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = BackupEncryptionConfig {
+            passphrase_file: Some(passphrase_file(dir.path(), "current")),
+            ..config(Some("2027"))
+        };
+        let decryptor = BackupDecryptor::from_config(&config)
+            .await
+            .unwrap()
+            .expect("enabled");
+        let current = encryptor(b"current", Some("2027"));
+        assert!(decryptor
+            .decrypt(sealed(&current), backup_id())
+            .await
+            .is_ok());
+        assert!(matches!(
+            decryptor
+                .decrypt(sealed(&encryptor(b"other", Some("2027"))), backup_id())
+                .await,
+            Err(BackupEncryptionError::DecryptionFailed { .. })
+        ));
+        assert!(matches!(
+            decryptor
+                .decrypt(sealed(&encryptor(b"other", Some("2026"))), backup_id())
+                .await,
+            Err(BackupEncryptionError::KeyIdentifierMismatch { .. })
+        ));
+        let disabled = BackupEncryptionConfig {
+            enabled: false,
+            ..config
+        };
+        assert!(BackupDecryptor::from_config(&disabled)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    /// A previous key is read when an artifact may need it, and not before: one that is
+    /// missing only matters to the artifacts that no other key opens.
+    #[tokio::test]
+    async fn test_previous_key_is_only_read_when_it_is_needed() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("old.pass");
+        let config = BackupEncryptionConfig {
+            passphrase_file: Some(passphrase_file(dir.path(), "current")),
+            previous_keys: vec![
+                previous(&missing, None),
+                previous(&passphrase_file(dir.path(), "older"), None),
+            ],
+            ..config(None)
+        };
+        // New artifacts need the current key alone.
+        let current = BackupEncryptor::from_config(&config)
+            .await
+            .unwrap()
+            .expect("enabled");
+        let decryptor = BackupDecryptor::from_config(&config)
+            .await
+            .unwrap()
+            .expect("enabled");
+        assert!(decryptor
+            .decrypt(sealed(&current), backup_id())
+            .await
+            .is_ok());
+        assert!(decryptor.keys[1..]
+            .iter()
+            .all(|key| key.loaded.get().is_none()));
+
+        // The missing key is tried, and the next one opens the artifact.
+        assert!(decryptor
+            .decrypt(sealed(&encryptor(b"older", None)), backup_id())
+            .await
+            .is_ok());
+
+        // Needed: the error names the file.
+        let old = sealed(&encryptor(b"old", None));
+        let err = decryptor
+            .decrypt(old.clone(), backup_id())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                BackupEncryptionError::NoConfiguredKey {
+                    unavailable: true,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        let text = err.to_string();
+        assert!(
+            text.contains("previous_keys[0]")
+                && text.contains("could not be read")
+                && text.contains(&missing.display().to_string()),
+            "{text}"
+        );
+
+        // The damage to a backup of the current key can't be told from that.
+        let mut damaged = sealed(&current);
+        *damaged.last_mut().unwrap() ^= 1;
+        let err = decryptor.decrypt(damaged, backup_id()).await.unwrap_err();
+        assert!(err.to_string().contains("damaged or modified"), "{err}");
+
+        // The key is read once, whether that worked or not. The next command, and the next
+        // run of a server, tries again.
+        std::fs::write(&missing, "old\n").unwrap();
+        assert!(decryptor.decrypt(old.clone(), backup_id()).await.is_err());
+        let decryptor = BackupDecryptor::from_config(&config)
+            .await
+            .unwrap()
+            .expect("enabled");
+        assert!(decryptor.decrypt(old.clone(), backup_id()).await.is_ok());
+        std::fs::remove_file(&missing).unwrap();
+        assert!(decryptor.decrypt(old, backup_id()).await.is_ok());
+    }
+
+    /// The environment variable holds the current passphrase. A previous one needs a file.
+    #[tokio::test]
+    async fn test_previous_passphrase_is_never_read_from_the_environment() {
+        let without_file = PreviousBackupKey::default();
+        let err = check_previous_key(&without_file).unwrap_err();
+        assert!(err.contains(PASSPHRASE_ENV), "{err}");
+
+        let decryptor = BackupDecryptor::new(encryptor(b"current", None), &[without_file]);
+        let err = decryptor
+            .decrypt(sealed(&encryptor(b"old", None)), backup_id())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("passphrase_file is not configured") && err.contains(PASSPHRASE_ENV),
+            "{err}"
+        );
+    }
+
+    /// The segments of a session of a previous key cost one derivation, not one for each
+    /// key and segment.
+    #[tokio::test]
+    async fn test_previous_key_of_a_session_is_tried_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let decryptor = BackupDecryptor::new(
+            encryptor(b"current", None),
+            &[previous(&passphrase_file(dir.path(), "old"), None)],
+        );
+        let old = encryptor(b"old", None);
+        for name in ["s1", "s2", "s3"] {
+            let id = BackupArtifactIdentity::wal_segment(name);
+            let segment = old
+                .encrypt_in_session(b"records", BackupCompression::NoCompression, &id)
+                .unwrap();
+            let (header, _) = read_encryption_header(&segment).unwrap();
+            let ranks: Vec<Option<u8>> =
+                decryptor.keys.iter().map(|key| key.rank(&header)).collect();
+            let expected = if name == "s1" { Some(1) } else { Some(0) };
+            assert_eq!(ranks, [Some(1), expected], "{name}");
+            let (plaintext, _) = decryptor.decrypt(segment, id).await.unwrap();
+            assert_eq!(plaintext, b"records");
+        }
+        let cached: Vec<usize> = decryptor
+            .keys
+            .iter()
+            .map(|key| key.loaded.get().map_or(0, BackupEncryptor::cached_keys))
+            .collect();
+        assert_eq!(cached, [0, 1]);
+    }
+
+    /// More keys do not mean fewer checks.
+    #[tokio::test]
+    async fn test_previous_keys_do_not_weaken_the_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let decryptor = BackupDecryptor::new(
+            encryptor(b"current", None),
+            &[previous(&passphrase_file(dir.path(), "old"), None)],
+        );
+        let artifact = sealed(&encryptor(b"old", None));
+
+        // Not encrypted at all.
+        assert!(matches!(
+            decryptor
+                .decrypt(b"{\"entries\": []} and more".to_vec(), backup_id())
+                .await,
+            Err(BackupEncryptionError::InvalidMagic)
+        ));
+
+        // Another artifact under this name.
+        assert!(matches!(
+            decryptor
+                .decrypt(
+                    artifact.clone(),
+                    BackupArtifactIdentity::Backup {
+                        taken_at: Some("2026-12-01T00:00:00Z".to_string()),
+                    },
+                )
+                .await,
+            Err(BackupEncryptionError::ArtifactMismatch { .. })
+        ));
+
+        // A modified ciphertext and a modified header.
+        let mut modified = artifact.clone();
+        *modified.last_mut().unwrap() ^= 1;
+        let (mut header, start) = read_encryption_header(&artifact).unwrap();
+        header.compressed = !header.compressed;
+        for data in [modified, rebuild(&header, &artifact[start..])] {
+            let err = decryptor.decrypt(data, backup_id()).await.unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    BackupEncryptionError::NoConfiguredKey {
+                        unavailable: false,
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+            assert!(err.to_string().contains("was modified"), "{err}");
+        }
+
+        // Parameters beyond the bounds, before a key is read.
+        header.key_derivation.m_cost = MAX_KDF_M_COST + 1;
+        assert!(matches!(
+            decryptor
+                .decrypt(rebuild(&header, &artifact[start..]), backup_id())
+                .await,
+            Err(BackupEncryptionError::KeyDerivationFailed(_))
+        ));
+    }
+
+    /// Whatever is wrong with a previous key, the configuration is accepted: the server and
+    /// its new backups do not need it.
+    #[test]
+    fn test_problems_of_previous_keys_are_not_fatal() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = passphrase_file(dir.path(), "good");
+        let empty = dir.path().join("empty.pass");
+        std::fs::write(&empty, "\n").unwrap();
+        let missing = dir.path().join("missing");
+        let with_source = |key_source: EncryptionKeySource| PreviousBackupKey {
+            key_source,
+            ..PreviousBackupKey::default()
+        };
+        let endpoint = |url: &str| {
+            with_source(EncryptionKeySource::HttpEndpoint {
+                url: url.to_string(),
+            })
+        };
+        let missing_path = missing.display().to_string();
+
+        for (key, problem) in [
+            (previous(&good, None), None),
+            (previous(&good, Some("2026")), None),
+            (endpoint("https://keys.example.com/s3cret"), None),
+            (previous(&missing, None), Some(missing_path.as_str())),
+            (previous(&empty, None), Some("is empty")),
+            (previous(&good, Some(" ")), Some("key_identifier")),
+            (PreviousBackupKey::default(), Some(PASSPHRASE_ENV)),
+            (
+                with_source(EncryptionKeySource::File {
+                    path: missing_path.clone(),
+                }),
+                Some(missing_path.as_str()),
+            ),
+            (
+                endpoint("http://keys.example.com/s3cret"),
+                Some("must use https"),
+            ),
+            (
+                PreviousBackupKey {
+                    passphrase_file: Some(good.clone()),
+                    ..endpoint("https://keys.example.com/s3cret")
+                },
+                Some("passphrase_file is only used"),
+            ),
+        ] {
+            let config = BackupEncryptionConfig {
+                passphrase_file: Some(good.clone()),
+                previous_keys: vec![key],
+                ..config(None)
+            };
+            assert_eq!(validate_encryption_config(&config), Ok(()), "{config}");
+            let problems = previous_key_problems(&config);
+            match problem {
+                None => assert!(problems.is_empty(), "{problems:?}"),
+                Some(problem) => {
+                    assert_eq!(problems.len(), 1, "{problems:?}");
+                    assert!(
+                        problems[0].starts_with("previous_keys[0]")
+                            && problems[0].contains(problem)
+                            && !problems[0].contains("s3cret"),
+                        "{problems:?}"
+                    );
+                }
+            }
+
+            // Encryption that is turned off uses no key, which is worth a word too.
+            let disabled = BackupEncryptionConfig {
+                enabled: false,
+                ..config
+            };
+            assert_eq!(validate_encryption_config(&disabled), Ok(()));
+            let problems = previous_key_problems(&disabled);
+            assert!(
+                problems.len() == 1 && problems[0].contains("not enabled"),
+                "{problems:?}"
+            );
+        }
+        assert!(previous_key_problems(&BackupEncryptionConfig::default()).is_empty());
+
+        // The current key is still required.
+        assert!(validate_encryption_config(&BackupEncryptionConfig {
+            passphrase_file: Some(missing),
+            previous_keys: vec![previous(&good, None)],
+            ..config(None)
+        })
+        .is_err());
     }
 
     #[test]

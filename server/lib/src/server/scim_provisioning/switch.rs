@@ -4,6 +4,7 @@
 //! Both use the change identifiers that every entry has. Replication keeps them, so the answer is
 //! the same on every server, and nothing more has to be stored.
 
+use super::ScimTargetConfig;
 use crate::prelude::*;
 use crate::repl::cid::Cid;
 use crypto_glue::{s256::Sha256, traits::Digest};
@@ -77,6 +78,26 @@ pub enum ScimTargetSwitched {
     HasOtherSettings,
 }
 
+impl QueryServerReadTransaction<'_> {
+    /// Whether `target` still is on and not in a trial, and nobody switched it since it was read.
+    /// Who switched it off and on again can have changed the settings between the two.
+    pub fn scim_target_still_sends(
+        &mut self,
+        target: &ScimTargetConfig,
+    ) -> Result<bool, OperationError> {
+        let entry = match self.internal_search_uuid(target.uuid) {
+            Ok(entry) => entry,
+            Err(OperationError::NoMatchingEntries) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        // The time alone is not enough: an older switch of another server can arrive later.
+        let is_on = |attr: Attribute| entry.get_ava_single_bool(attr).unwrap_or(false);
+        Ok(is_on(Attribute::ScimTargetEnabled)
+            && !is_on(Attribute::ScimTargetDryRun)
+            && switched_at(&entry) == target.switched_at)
+    }
+}
+
 impl QueryServerWriteTransaction<'_> {
     /// Switch `target` as `ident`, if it still is as the page said. For any other answer than
     /// [`ScimTargetSwitched::Done`], the caller must not commit: only who may switch the target
@@ -144,6 +165,7 @@ impl QueryServerWriteTransaction<'_> {
 mod tests {
     use super::*;
     use crate::server::scim_provisioning::ScimTargetHealth;
+    use std::collections::BTreeSet;
 
     const TARGET: Uuid = Uuid::from_u128(0x2f32_0000_0000_4000_8000_0000_0000_0001);
     const STAFF: Uuid = Uuid::from_u128(0x2f32_0000_0000_4000_8000_0000_0000_0002);
@@ -264,6 +286,107 @@ mod tests {
             assert_eq!(target.pending, Some(pending));
             assert_eq!(target.no_result_since, None);
         }
+    }
+
+    async fn config(server: &QueryServer) -> ScimTargetConfig {
+        let mut txn = server.read().await.expect("txn");
+        let mut targets = txn.scim_provisioning_targets().expect("targets");
+        targets.pop().expect("target")
+    }
+
+    async fn still_sends(server: &QueryServer, target: &ScimTargetConfig) -> bool {
+        let mut txn = server.read().await.expect("txn");
+        txn.scim_target_still_sends(target).expect("still sends")
+    }
+
+    /// A switch after the engine found the target due.
+    #[qs_test]
+    async fn test_scim_desired_states_have_the_last_switch(server: &QueryServer) {
+        let mut ct = duration_from_epoch_now();
+        let mut next = || {
+            ct += SECOND;
+            ct
+        };
+        setup(server, next()).await;
+        switch(server, next(), ScimTargetSwitch::Trial).await;
+        let seen = config(server).await;
+        assert!(seen.dry_run);
+        let due = BTreeSet::from([seen.uuid]);
+
+        let on = ScimTargetSwitch::On {
+            settings_id: id_of_settings(server).await,
+        };
+        assert_eq!(switch(server, next(), on).await, ScimTargetSwitched::Done);
+        let now = next();
+        let mut txn = server.read().await.expect("txn");
+        let (cursor, desired) = txn
+            .scim_provisioning_desired_states(&due, now)
+            .expect("desired");
+        assert_eq!(cursor, txn.scim_provisioning_cursor().expect("cursor"));
+        assert_eq!(desired.len(), 1);
+        let (target, _) = &desired[0];
+        assert!(!target.dry_run);
+        assert!(txn.scim_target_still_sends(target).expect("still sends"));
+        // Only what is due.
+        let (_, desired) = txn
+            .scim_provisioning_desired_states(&BTreeSet::new(), now)
+            .expect("desired");
+        assert!(desired.is_empty());
+        drop(txn);
+
+        switch(server, next(), ScimTargetSwitch::Off).await;
+        let mut txn = server.read().await.expect("txn");
+        let (_, desired) = txn
+            .scim_provisioning_desired_states(&due, next())
+            .expect("desired");
+        assert!(desired.is_empty());
+    }
+
+    #[qs_test]
+    async fn test_scim_target_still_sends(server: &QueryServer) {
+        let mut ct = duration_from_epoch_now();
+        let mut next = || {
+            ct += SECOND;
+            ct
+        };
+        setup(server, next()).await;
+        assert!(!still_sends(server, &config(server).await).await);
+
+        // As the command line tool does it. The page starts no trial of a target that sends.
+        for (attr, value) in [
+            (Attribute::ScimTargetEnabled, false),
+            (Attribute::ScimTargetDryRun, true),
+        ] {
+            let on = ScimTargetSwitch::On {
+                settings_id: id_of_settings(server).await,
+            };
+            let switched = switch(server, next(), on.clone()).await;
+            assert_eq!(switched, ScimTargetSwitched::Done);
+            let target = config(server).await;
+            assert!(still_sends(server, &target).await);
+            // Its own result does not stop it.
+            write(server, next(), |txn| {
+                txn.scim_target_record_status(TARGET, None, Some("HTTP 503"), 3)
+            })
+            .await;
+            assert!(still_sends(server, &target).await);
+
+            let change = ModifyList::new_purge_and_set(attr, Value::Bool(value));
+            write(server, next(), |txn| {
+                txn.internal_modify_uuid(TARGET, &change)
+            })
+            .await;
+            assert!(!still_sends(server, &target).await);
+            assert!(!still_sends(server, &config(server).await).await);
+            // On again, the run from before does not go on. The next one does.
+            assert_eq!(switch(server, next(), on).await, ScimTargetSwitched::Done);
+            assert!(!still_sends(server, &target).await);
+            assert!(still_sends(server, &config(server).await).await);
+        }
+
+        let target = config(server).await;
+        write(server, next(), |txn| txn.internal_delete_uuid(TARGET)).await;
+        assert!(!still_sends(server, &target).await);
     }
 
     #[qs_test]

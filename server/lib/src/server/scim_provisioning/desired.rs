@@ -139,6 +139,9 @@ pub struct ScimDesiredState {
 /// It moves on every replicated change on any node.
 pub type ScimChangeCursor = BTreeMap<Uuid, Duration>;
 
+/// Targets with what each should hold, and the cursor that all of it reflects.
+pub type ScimDesiredStates = (ScimChangeCursor, Vec<(ScimTargetConfig, ScimDesiredState)>);
+
 fn odt_to_duration(odt: OffsetDateTime) -> Option<Duration> {
     let secs = (odt - OffsetDateTime::UNIX_EPOCH).whole_seconds();
     let nanos = (odt - OffsetDateTime::UNIX_EPOCH).subsec_nanoseconds();
@@ -281,6 +284,25 @@ impl QueryServerReadTransaction<'_> {
             }
         }
         Ok(())
+    }
+
+    /// What each of the `due` targets should hold at `now` (since the epoch). Their configuration
+    /// is read here too: with an older one, a switch that the cursor already has would go unnoticed
+    /// until the next change. A target that is off or deleted by now is left out.
+    pub fn scim_provisioning_desired_states(
+        &mut self,
+        due: &BTreeSet<Uuid>,
+        now: Duration,
+    ) -> Result<ScimDesiredStates, OperationError> {
+        let cursor = self.scim_provisioning_cursor()?;
+        let mut desired = Vec::with_capacity(due.len());
+        for target in self.scim_provisioning_targets()? {
+            if target.enabled && due.contains(&target.uuid) {
+                let state = self.scim_provisioning_desired_state(&target, now)?;
+                desired.push((target, state));
+            }
+        }
+        Ok((cursor, desired))
     }
 
     /// What `target` should hold at `now` (since the epoch).

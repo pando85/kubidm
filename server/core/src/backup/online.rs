@@ -18,6 +18,7 @@ use kubidmd_lib::be::BackupStructuralReport;
 use kubidmd_lib::prelude::duration_from_epoch_now;
 use tracing::instrument;
 
+use super::artifact::artifact_checksum;
 use super::metrics::{BackupDestination, BackupMetrics};
 use super::pitr::{BaseLocation, PitrArchive};
 use super::retention::prune_s3_backups;
@@ -113,7 +114,7 @@ impl OnlineBackupJob {
             }
         };
 
-        let (key, timestamp, artifact, encryptor) = match self.produce(server).await {
+        let (key, timestamp, artifact, checksum, encryptor) = match self.produce(server).await {
             Ok(produced) => produced,
             Err(err) => {
                 let now = duration_from_epoch_now();
@@ -147,7 +148,9 @@ impl OnlineBackupJob {
                         .backup_succeeded(&destination, duration_from_epoch_now());
                     if let Some(archive) = &self.pitr_archive {
                         archive
-                            .register_base_backup_logged(target, &key, &timestamp, &report)
+                            .register_base_backup_logged(
+                                target, &key, &timestamp, &checksum, &report,
+                            )
                             .await;
                     }
                 }
@@ -172,11 +175,11 @@ impl OnlineBackupJob {
     }
 
     /// Take the snapshot and seal it into the artifact every target stores. Returns its
-    /// name, its timestamp, the artifact and the key it was encrypted with.
+    /// name, its timestamp, the artifact, its SHA-256 and the key it was encrypted with.
     async fn produce(
         &self,
         server: &'static QueryServerReadV1,
-    ) -> Result<(String, String, Bytes, Option<BackupEncryptor>), OperationError> {
+    ) -> Result<(String, String, Bytes, String, Option<BackupEncryptor>), OperationError> {
         #[allow(clippy::disallowed_methods)]
         // Allowed as this timestamp is only used for the backup name.
         let now = time::OffsetDateTime::now_utc();
@@ -208,7 +211,12 @@ impl OnlineBackupJob {
             OperationError::CryptographyError
         })?;
 
-        Ok((key, timestamp, artifact, encryptor))
+        let checksum = artifact_checksum(artifact.clone()).await.map_err(|err| {
+            error!(%err, "Online backup failed to compute the checksum of the backup");
+            OperationError::InvalidState
+        })?;
+
+        Ok((key, timestamp, artifact, checksum, encryptor))
     }
 
     /// Write the artifact to `dir` as `key`, verify it and apply the retention.

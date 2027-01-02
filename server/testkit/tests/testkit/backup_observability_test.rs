@@ -212,6 +212,7 @@ fn encryption(workdir: &Path) -> BackupEncryptionConfig {
         },
         key_identifier: Some("observability-e2e".to_string()),
         passphrase_file: Some(passphrase_file),
+        previous_keys: Vec::new(),
     }
 }
 

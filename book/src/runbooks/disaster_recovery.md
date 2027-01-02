@@ -23,8 +23,9 @@ What the rebuild needs, none of it from the old host:
 | WAL archive (for point-in-time recovery)    | `[online_backup.wal_archive.s3]` or `[online_backup.s3]`, or an off-host copy of the WAL directory |
 
 A WAL archive without S3 lives in the WAL directory next to the database and is lost with the host: only the base
-backups that were copied off the host are left, and changes after the newest of them are lost. Keep `domain` and
-`origin` unchanged, or passkeys and OAuth2 clients stop working.
+backups that were copied off the host are left, and changes after the newest of them are lost. If the backup encryption
+key was changed, bring its [previous keys](../backup_and_restore.md#previous-keys) too. Keep `domain` and `origin`
+unchanged, or passkeys and OAuth2 clients stop working.
 
 ## Fix
 
@@ -42,10 +43,11 @@ backups that were copied off the host are left, and changes after the newest of 
    kubidmd database recover -c /etc/kubidmd/server.toml --latest --dry-run
    ```
 
-   The dry run proves that the secret opens every artifact it needs. When the primary bucket is gone too, add
+   The dry run proves that the secret opens every WAL segment it needs. When the primary bucket is gone too, add
    `--region <name>` to read a replication region's copy. When it refuses a plain backup or segment written before
    encryption was enabled, or a manifest that is [not sealed](../backup_and_restore.md#the-sealed-manifest) with the
-   configured key, add `--allow-unencrypted` to the dry run and to step 4, if you trust the archive.
+   configured key, add `--allow-unencrypted` to the dry run and to step 4, if you trust the archive. When it notes that
+   the manifest has no checksum of the base backup, step 4 may need `--allow-previous-key-base`, see the same section.
 
 4. Rebuild the database:
 

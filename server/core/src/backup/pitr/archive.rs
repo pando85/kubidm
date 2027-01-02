@@ -871,10 +871,18 @@ impl PitrArchive {
         location: &BaseLocation,
         key: &str,
         timestamp: &str,
+        checksum_sha256: &str,
         report: &BackupStructuralReport,
     ) -> Result<(), PitrError> {
-        self.register_base_backup_at(duration_from_epoch_now(), location, key, timestamp, report)
-            .await
+        self.register_base_backup_at(
+            duration_from_epoch_now(),
+            location,
+            key,
+            timestamp,
+            checksum_sha256,
+            report,
+        )
+        .await
     }
 
     /// [`Self::register_base_backup`] at `now`, the clock everything the registration
@@ -885,6 +893,7 @@ impl PitrArchive {
         location: &BaseLocation,
         key: &str,
         timestamp: &str,
+        checksum_sha256: &str,
         report: &BackupStructuralReport,
     ) -> Result<(), PitrError> {
         if location != &self.settings.bases {
@@ -940,6 +949,7 @@ impl PitrArchive {
             watermark_ts,
             server_version,
             server_uuid: report.db_s_uuid,
+            checksum_sha256: Some(checksum_sha256.to_string()),
         });
         self.auth.save(store, &mut manifest, now).await?;
         if !events.is_empty() {
@@ -970,10 +980,11 @@ impl PitrArchive {
         location: &BaseLocation,
         key: &str,
         timestamp: &str,
+        checksum_sha256: &str,
         report: &BackupStructuralReport,
     ) {
         if let Err(err) = self
-            .register_base_backup(location, key, timestamp, report)
+            .register_base_backup(location, key, timestamp, checksum_sha256, report)
             .await
         {
             error!(
@@ -1550,6 +1561,7 @@ mod tests {
                 &bases,
                 key,
                 "2024-01-01T00:00:00Z",
+                BASE_CHECKSUM,
                 &report(1000, server),
             )
             .await
@@ -1560,6 +1572,7 @@ mod tests {
                 &BaseLocation::Local(dir.path().join("elsewhere")),
                 "ignored.json",
                 "t",
+                BASE_CHECKSUM,
                 &report(1000, server),
             )
             .await
@@ -1579,6 +1592,7 @@ mod tests {
                     &bases,
                     "other.json",
                     "t",
+                    BASE_CHECKSUM,
                     &report(1000, Uuid::new_v4())
                 )
                 .await,
@@ -1777,6 +1791,7 @@ mod tests {
                 &BaseLocation::Local(backup_dir),
                 key,
                 "t",
+                BASE_CHECKSUM,
                 &report(1000, server),
             )
             .await
@@ -1889,6 +1904,7 @@ mod tests {
                 &bases,
                 key1,
                 "t",
+                BASE_CHECKSUM,
                 &report(1000, old_uuid),
             )
             .await
@@ -1961,6 +1977,7 @@ mod tests {
                 &bases,
                 key2,
                 "t",
+                BASE_CHECKSUM,
                 &report(1250, new_uuid),
             )
             .await
@@ -2034,6 +2051,7 @@ mod tests {
                 &settings.bases,
                 key,
                 "t",
+                BASE_CHECKSUM,
                 &report(1000, u1),
             )
             .await
@@ -2306,6 +2324,7 @@ mod tests {
                 &settings.bases,
                 key,
                 "t",
+                BASE_CHECKSUM,
                 &report(1000, restored_uuid),
             )
             .await
@@ -2435,6 +2454,7 @@ mod tests {
                 &settings.bases,
                 key,
                 "t",
+                BASE_CHECKSUM,
                 &report(1000, server),
             )
             .await
@@ -2522,6 +2542,7 @@ mod tests {
                 &bases,
                 key,
                 "t",
+                BASE_CHECKSUM,
                 &report(1000, server),
             )
             .await
@@ -2588,6 +2609,7 @@ mod tests {
                 &bases,
                 key2,
                 "t",
+                BASE_CHECKSUM,
                 &report(1250, server),
             )
             .await

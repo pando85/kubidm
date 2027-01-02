@@ -333,9 +333,9 @@ fn the_forms_say_what_the_page_showed() {
             expected
         );
     }
-    // A run that has started is not stopped.
+    // A run that has started stops too.
     let page = html(managed(health("wiki")));
-    assert!(page.contains("A run that has already started goes on"));
+    assert!(page.contains("a run that has already started stops"));
 }
 
 /// Switching on also removes. It says so whether there was a trial or not.

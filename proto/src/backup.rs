@@ -264,6 +264,7 @@ fn test_backup_encryption_config_default() {
     assert_eq!(config.key_source, EncryptionKeySource::Passphrase);
     assert!(config.key_identifier.is_none());
     assert!(config.passphrase_file.is_none());
+    assert!(config.previous_keys.is_empty());
 }
 
 #[test]
@@ -276,6 +277,11 @@ fn test_backup_encryption_config_serialization() {
         key_derivation: KeyDerivationParams::default(),
         key_identifier: Some("key-123".to_string()),
         passphrase_file: None,
+        previous_keys: vec![PreviousBackupKey {
+            key_source: EncryptionKeySource::Passphrase,
+            key_identifier: Some("key-122".to_string()),
+            passphrase_file: Some(PathBuf::from("/path/to/old")),
+        }],
     };
 
     let json = serde_json::to_string(&config).unwrap();
@@ -295,9 +301,25 @@ fn test_backup_encryption_config_display() {
         key_derivation: KeyDerivationParams::default(),
         key_identifier: None,
         passphrase_file: None,
+        previous_keys: vec![PreviousBackupKey {
+            key_source: EncryptionKeySource::HttpEndpoint {
+                url: "https://user:hunter2@keys.example.com/old?token=s3cret".to_string(),
+            },
+            key_identifier: Some("key-1".to_string()),
+            passphrase_file: None,
+        }],
     };
     assert!(config.to_string().contains("enabled: true"));
     assert!(config.to_string().contains("key_source: passphrase"));
+    // The URL of a key endpoint can carry a token.
+    for shown in [config.to_string(), format!("{config:?}")] {
+        assert!(shown.contains("key-1"), "{shown}");
+        assert!(shown.contains("keys.example.com"), "{shown}");
+        assert!(
+            !shown.contains("hunter2") && !shown.contains("s3cret"),
+            "{shown}"
+        );
+    }
 }
 
 #[test]
@@ -1059,6 +1081,36 @@ pub struct BackupEncryptionConfig {
     /// `KUBIDM_BACKUP_PASSPHRASE` environment variable. Trailing whitespace is ignored.
     #[serde(default)]
     pub passphrase_file: Option<PathBuf>,
+    /// Keys that were used before this one. They only open the backups and WAL segments made
+    /// with them, and never encrypt anything.
+    #[serde(default)]
+    pub previous_keys: Vec<PreviousBackupKey>,
+}
+
+/// A key of `[[online_backup.encryption.previous_keys]]`: where to read a secret that
+/// `[online_backup.encryption]` named before the key was changed.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PreviousBackupKey {
+    #[serde(default)]
+    pub key_source: EncryptionKeySource,
+    /// The `key_identifier` this key had. Without one the key is tried on every artifact
+    /// that no other key opens.
+    #[serde(default)]
+    pub key_identifier: Option<String>,
+    /// Required with `key_source = "Passphrase"`: the `KUBIDM_BACKUP_PASSPHRASE` environment
+    /// variable is only read for the current key.
+    #[serde(default)]
+    pub passphrase_file: Option<PathBuf>,
+}
+
+impl Display for PreviousBackupKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "PreviousBackupKey {{ key_source: {}, passphrase_file: {:?}, key_identifier: {:?} }}",
+            self.key_source, self.passphrase_file, self.key_identifier
+        )
+    }
 }
 
 impl Default for BackupEncryptionConfig {
@@ -1069,6 +1121,7 @@ impl Default for BackupEncryptionConfig {
             key_derivation: KeyDerivationParams::default(),
             key_identifier: None,
             passphrase_file: None,
+            previous_keys: Vec::new(),
         }
     }
 }
@@ -1077,9 +1130,14 @@ impl Display for BackupEncryptionConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "BackupEncryptionConfig {{ enabled: {}, key_source: {}, passphrase_file: {:?}, key_identifier: {:?}, key_derivation: {} }}",
+            "BackupEncryptionConfig {{ enabled: {}, key_source: {}, passphrase_file: {:?}, key_identifier: {:?}, key_derivation: {}, previous_keys: [",
             self.enabled, self.key_source, self.passphrase_file, self.key_identifier, self.key_derivation
-        )
+        )?;
+        for (index, key) in self.previous_keys.iter().enumerate() {
+            let separator = if index == 0 { "" } else { ", " };
+            write!(f, "{separator}{key}")?;
+        }
+        write!(f, "] }}")
     }
 }
 
@@ -1500,6 +1558,10 @@ pub struct PitrBaseBackup {
     /// recorded; such a base never replays across a [`PitrServerUuidChange`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_uuid: Option<Uuid>,
+    /// SHA-256 (hex) of the stored backup, encrypted when it is. Recovery refuses a backup
+    /// with another content. None for a base indexed before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksum_sha256: Option<String>,
 }
 
 /// The server of an archive took a new identity at `at_ts`: a replication refresh replaced
@@ -2054,6 +2116,7 @@ mod wal_tests {
             watermark_ts: Duration::from_secs(watermark),
             server_version: "test".to_string(),
             server_uuid: None,
+            checksum_sha256: None,
         }
     }
 
@@ -2215,6 +2278,38 @@ mod wal_tests {
             .validate()
             .unwrap_err()
             .contains("segment_size_bytes must be at most"));
+    }
+
+    /// Releases up to 1.13.0-rc.7 wrote no checksum of a base, and have to read one.
+    #[test]
+    fn test_pitr_base_backup_checksum_is_optional() {
+        let older = base("backup-1", 10);
+        let text = serde_json::to_string(&older).unwrap();
+        assert!(!text.contains("checksum"), "{text}");
+        assert_eq!(
+            serde_json::from_str::<PitrBaseBackup>(&text).unwrap(),
+            older
+        );
+
+        let newer = PitrBaseBackup {
+            checksum_sha256: Some("abc".to_string()),
+            ..older
+        };
+        let text = serde_json::to_string(&newer).unwrap();
+        assert_eq!(
+            serde_json::from_str::<PitrBaseBackup>(&text).unwrap(),
+            newer
+        );
+
+        // The fields of the older releases.
+        #[derive(Deserialize)]
+        struct OlderBase {
+            key: String,
+            #[serde(default)]
+            server_uuid: Option<Uuid>,
+        }
+        let read: OlderBase = serde_json::from_str(&text).unwrap();
+        assert_eq!((read.key.as_str(), read.server_uuid), ("backup-1", None));
     }
 
     #[test]

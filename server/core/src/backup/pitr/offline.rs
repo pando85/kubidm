@@ -137,13 +137,14 @@ pub enum ManualBase {
     NotConfigured,
 }
 
-/// After a manual backup was written and verified at `path`: when WAL archiving is
-/// configured and the backup is one recovery can find (in the local base backup directory,
-/// under a backup name), hand it over as a base with the watermark of `report`, see the
-/// module documentation. Otherwise say why it is not one.
+/// After a manual backup with the SHA-256 `checksum_sha256` was written and verified at
+/// `path`: when WAL archiving is configured and the backup is one recovery can find (in the
+/// local base backup directory, under a backup name), hand it over as a base with the
+/// watermark of `report`, see the module documentation. Otherwise say why it is not one.
 pub async fn note_manual_backup(
     config: &Configuration,
     path: &Path,
+    checksum_sha256: &str,
     report: &BackupStructuralReport,
 ) -> Result<ManualBase, PitrError> {
     let Some(settings) = PitrSettings::from_config(config)? else {
@@ -180,7 +181,7 @@ pub async fn note_manual_backup(
             base_dir.display()
         )));
     }
-    let base = manual_base(key, report)?;
+    let base = manual_base(key, checksum_sha256, report)?;
     let watermark = format_ts_rfc3339(base.watermark_ts);
     let local_dir = settings.local_dir.clone();
     blocking(move || hand_over_base(&local_dir, &base)).await?;
@@ -201,7 +202,11 @@ fn same_directory(a: &Path, b: &Path) -> bool {
 }
 
 /// The base record of the manual backup `key` whose content `report` describes.
-fn manual_base(key: &str, report: &BackupStructuralReport) -> Result<PitrBaseBackup, PitrError> {
+fn manual_base(
+    key: &str,
+    checksum_sha256: &str,
+    report: &BackupStructuralReport,
+) -> Result<PitrBaseBackup, PitrError> {
     let watermark_ts = report
         .db_ts_max
         .ok_or_else(|| PitrError::Manifest(format!("backup {key} records no CID watermark")))?;
@@ -215,6 +220,7 @@ fn manual_base(key: &str, report: &BackupStructuralReport) -> Result<PitrBaseBac
         watermark_ts,
         server_version,
         server_uuid: report.db_s_uuid,
+        checksum_sha256: Some(checksum_sha256.to_string()),
     })
 }
 
@@ -551,13 +557,13 @@ mod tests {
         let elsewhere = dir.path().join(key);
         fs::write(&elsewhere, b"backup").unwrap();
         assert!(matches!(
-            note_manual_backup(&config, &elsewhere, &report(500, server)).await,
+            note_manual_backup(&config, &elsewhere, BASE_CHECKSUM, &report(500, server)).await,
             Ok(ManualBase::NotABase(reason)) if reason.contains("base backup directory")
         ));
         let unnamed = base_dir.join("before-upgrade.json.gz");
         fs::write(&unnamed, b"backup").unwrap();
         assert!(matches!(
-            note_manual_backup(&config, &unnamed, &report(500, server)).await,
+            note_manual_backup(&config, &unnamed, BASE_CHECKSUM, &report(500, server)).await,
             Ok(ManualBase::NotABase(reason)) if reason.contains("backup name")
         ));
         assert!(read_handed_over_bases(&settings.local_dir).is_empty());
@@ -566,6 +572,7 @@ mod tests {
             note_manual_backup(
                 &Configuration::new_for_test(),
                 &base_dir.join(key),
+                BASE_CHECKSUM,
                 &report(500, server)
             )
             .await
@@ -577,7 +584,7 @@ mod tests {
         // base with the watermark of its content.
         let through_dot = base_dir.join(".").join(key);
         assert_eq!(
-            note_manual_backup(&config, &through_dot, &report(500, server))
+            note_manual_backup(&config, &through_dot, BASE_CHECKSUM, &report(500, server))
                 .await
                 .unwrap(),
             ManualBase::HandedOver {
@@ -589,6 +596,10 @@ mod tests {
         assert_eq!(handed_over[0].1.key, key);
         assert_eq!(handed_over[0].1.watermark_ts, Duration::from_secs(500));
         assert_eq!(handed_over[0].1.server_uuid, Some(server));
+        assert_eq!(
+            handed_over[0].1.checksum_sha256.as_deref(),
+            Some(BASE_CHECKSUM)
+        );
         assert_eq!(handed_over[0].1.timestamp, "2026-10-10T10:00:00.000000000Z");
 
         // The archive of the server adopts it; one of another server is refused, and one
