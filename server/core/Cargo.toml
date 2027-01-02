@@ -72,7 +72,7 @@ sketching = { workspace = true }
 sshkeys = { workspace = true }
 sshkey-attest = { workspace = true }
 tempfile = { workspace = true }
-time = { workspace = true, features = ["serde", "std", "local-offset"] }
+time = { workspace = true, features = ["serde", "std", "local-offset", "parsing"] }
 tokio = { workspace = true, features = ["net", "sync", "io-util", "macros"] }
 tokio-rustls = { workspace = true }
 tokio-util = { workspace = true, features = ["codec"] }

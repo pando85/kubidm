@@ -1,0 +1,16 @@
+/* A `field` that takes a length of time: a number and its unit. */
+	<div class="k-field">
+		<label class="form-label" for="(( field.id ))">(( field.label ))</label>
+		<div class="k-condition">
+			<input class="form-control(% if field.error.is_some() %) is-invalid(% endif %)" id="(( field.id ))" name="(( field.id ))" type="text" inputmode="numeric" autocomplete="off"
+				aria-describedby="(% if field.error.is_some() %)(( field.id ))-err (% endif %)(( field.id ))-help"(% if field.error.is_some() %) aria-invalid="true" autofocus(% endif %)
+				value="(( field.number ))">
+			<select class="form-select" name="(( field.id ))_unit" aria-label="Unit">
+				(% for (unit, is_chosen) in field.units() %)
+				<option value="(( unit ))"(% if is_chosen %) selected(% endif %)>(( unit ))</option>
+				(% endfor %)
+			</select>
+		</div>
+		(% if let Some(error) = field.error %)<p class="k-err" id="(( field.id ))-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
+		<p class="k-help" id="(( field.id ))-help">(( field.help ))</p>
+	</div>

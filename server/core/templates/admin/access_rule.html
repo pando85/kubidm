@@ -1,0 +1,71 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(( page.rule().name ))(% endblock %)
+
+(% block main %)
+(% let rule = page.rule() %)
+<main id="main" class="k-stack" hx-history="false">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/access_rules">Access rules</a></li><li class="breadcrumb-item active" aria-current="page">(( rule.name ))</li></ol></nav>
+	(% if page.is_saved() %)
+	<div class="k-note ok">
+		(% include "kit/icons/check.html" %)
+		<div class="k-min0" role="status"><p>The conditions were saved. If someone changed them on another server at the same time, the servers merge the two changes: look again in a few minutes.</p></div>
+	</div>
+	(% endif %)
+	<section>
+		<div class="k-head"><div><h2>Who may do what</h2></div></div>
+		<div class="k-card"><dl class="k-facts" id="rule-rights">
+			<div><dt>For</dt><dd id="rule-receivers">
+				(%- for group in page.receivers() -%)<div>Members of (% include "admin/delegation_group.html" %)</div>(%- endfor -%)
+				(%- if rule.receiver_entry_managers -%)<div>Whoever manages the entry</div>(%- else if page.receivers().is_empty() -%)<span class="k-muted">Nobody</span>(%- endif -%)
+			</dd></div>
+			<div><dt>About</dt><dd id="rule-target">(% if let Some(target) = page.target() %)(( target ))(% else if rule.target.is_some() %)The entries that match the filter below(% else %)<span class="k-muted">Nothing</span>(% endif %)</dd></div>
+			(% for right in page.rights() %)
+			<div><dt>(( right.label ))</dt><dd>
+				(%- if right.is_long() -%)
+				<details class="k-more"><summary>(( right.count() ))</summary><ul class="k-names">(% for name in &right.names %)<li>(( name ))</li>(% endfor %)</ul></details>
+				(%- else -%)(( right.listed() ))(%- endif -%)
+				(%- if let Some(note) = right.note -%)<span class="k-muted">(( note ))</span>(%- endif -%)
+			</dd></div>
+			(% endfor %)
+		</dl></div>
+	</section>
+	<section>
+		<div class="k-head"><div><h2>When it applies</h2></div></div>
+		<div class="k-card"><dl class="k-facts" id="rule-conditions">
+			<div><dt>State</dt><dd>(% let label = page.state() %)(% include "kit/state.html" %)</dd></div>
+			(% for line in page.conditions() %)
+			<div><dt>(( line.label ))</dt><dd>(( line.after ))</dd></div>
+			(% endfor %)
+		</dl></div>
+	</section>
+	(% if rule.is_protected() %)
+	<div class="k-note" id="rule-protected">
+		(% include "kit/icons/lock.html" %)
+		<div class="k-min0"><p>This rule can't have conditions. It lets administrators change access rules. With a condition, nobody may be able to take it off again.</p></div>
+	</div>
+	(% else if page.can_change() %)
+	(% let draft = &page.draft %)
+	<section>
+		<div class="k-head"><div><h2>Change when it applies</h2><p>The next step says what your change does. Nothing is saved before that.</p></div></div>
+		<div class="k-card k-pad k-narrow">(% include "admin/access_rule_form.html" %)</div>
+	</section>
+	(% else if page.is_locked() %)
+	(% include "admin/locked.html" %)
+	(% else %)
+	<div class="k-note">
+		(% include "kit/icons/info.html" %)
+		<div class="k-min0"><p>Your account has no right to change when this rule applies. The members of idm_access_control_admins do.</p></div>
+	</div>
+	(% endif %)
+	<section>
+		<div class="k-head"><div><h2>Details</h2></div></div>
+		<div class="k-card"><dl class="k-facts">
+			<div><dt>Name</dt><dd>(( rule.name ))</dd></div>
+			(% if let Some(description) = &rule.description %)<div><dt>Description</dt><dd>(( description ))</dd></div>(% endif %)
+			(% if let Some(target) = &rule.target %)<div><dt>Filter</dt><dd><span class="k-mono">(( target ))</span></dd></div>(% endif %)
+			<div><dt>UUID</dt><dd><span class="k-mono k-id">(( rule.uuid ))</span></dd></div>
+		</dl></div>
+	</section>
+</main>
+(% endblock %)

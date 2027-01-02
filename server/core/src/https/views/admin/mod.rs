@@ -8,11 +8,13 @@ use axum_htmx::HxRequestGuardLayer;
 
 // Kubidm: the pages are our own, in place of upstream's `persons`, `groups` and `oauth2`. The
 // addresses of the lists are the same.
+pub(crate) mod access_rule;
 pub(crate) mod delegation;
 pub(crate) mod delegation_new;
 #[cfg(test)]
 mod example;
 pub(crate) mod group;
+mod length;
 mod membership;
 pub(crate) mod oauth2;
 pub(crate) mod oauth2_new;
@@ -42,6 +44,8 @@ pub fn admin_router() -> Router<ServerState> {
         .route("/delegations", get(delegation::list))
         .route("/delegation/new", get(delegation_new::new))
         .route("/delegation/{delegation_uuid}/view", get(delegation::view))
+        .route("/access_rules", get(access_rule::list))
+        .route("/access_rule/{rule_uuid}/view", get(access_rule::view))
         .route("/scim_targets", get(scim_target::list))
         .route("/scim_target/{target_uuid}/view", get(scim_target::view))
         .route("/server", get(server::view));
@@ -73,6 +77,10 @@ pub fn admin_api_router() -> Router<ServerState> {
         )
         .route("/delegation/create", post(delegation_new::create))
         .route("/delegation/{delegation_uuid}/end", post(delegation::end))
+        .route(
+            "/access_rule/{rule_uuid}/conditions",
+            post(access_rule::conditions),
+        )
         .route("/scim_target/{target_uuid}/trial", post(scim_target::trial))
         .route(
             "/scim_target/{target_uuid}/enable",

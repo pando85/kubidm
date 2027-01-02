@@ -1,0 +1,15 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)Access rule not found(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	(% if may_see_more_unlocked %)(% include "admin/locked_reading.html" %)(% endif %)
+	<div class="k-card k-empty">
+		(% include "kit/icons/search.html" %)
+		<h2>It may have been deleted</h2>
+		<p>Or your account has no right to see it. A rule of a delegation is on the page of the delegation. Look at the address too: it could be wrong.</p>
+		<a class="btn btn-secondary" href="/ui/admin/access_rules">Show the access rules you can see</a>
+	</div>
+</main>
+(% endblock %)

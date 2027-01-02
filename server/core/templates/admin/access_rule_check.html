@@ -1,0 +1,22 @@
+/* What a change does, in the place of admin/access_rule_form.html. Only this form can save it. */
+<form hx-post="/ui/api/admin/access_rule/(( check.uuid ))/conditions" hx-swap="outerHTML" hx-sync="this:drop">
+	(% for (name, value) in check.values() %)
+	<input type="hidden" name="(( name ))" value="(( value ))">
+	(% endfor %)
+	<h3 tabindex="-1" autofocus id="check-title">Look at this before you save</h3>
+	<p id="check-effect"><b>(( check.effect ))</b></p>
+	(% if !check.warnings.is_empty() %)
+	<div class="k-note wait mb-3" id="check-warnings">
+		(% include "kit/icons/alert.html" %)
+		<div class="k-min0">(% for warning in &check.warnings %)<p>(( warning ))</p>(% endfor %)</div>
+	</div>
+	(% endif %)
+	<dl class="k-facts" id="check-lines">
+		(% for line in &check.lines %)
+		<div><dt>(( line.label ))</dt><dd>(% if let Some(before) = &line.before %)<b>(( line.after ))</b><small>Now: (( before ))</small>(% else %)(( line.after ))<small>Stays as it is</small>(% endif %)</dd></div>
+		(% endfor %)
+	</dl>
+	(% for note in &check.notes %)<p class="k-small k-muted mt-2 mb-0">(( note ))</p>(% endfor %)
+	<div id="form-refusal" class="k-refusal" role="alert"></div>
+	<div class="k-actions mt-4"><button type="submit" class="btn btn-primary" name="step" value="save">Save</button><button type="submit" class="btn btn-secondary" name="step" value="back">Back</button></div>
+</form>
