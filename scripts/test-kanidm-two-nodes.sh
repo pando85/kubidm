@@ -5,7 +5,9 @@
 #   1. Baseline: two Kanidm servers A and B that pull from each other, with persons (password,
 #      TOTP and backup codes, unix password, SSH keys, RADIUS), nested groups, a delegated
 #      administrator, policies, service accounts with API tokens, OAuth2 clients with signed-in
-#      users, sessions and deleted persons. Fatal on failure.
+#      users, sessions and deleted persons. Also an own access rule, a disabled built-in rule,
+#      members added to and removed from built-in groups, groups that are members of each other,
+#      a deleted group and a restored one. Fatal on failure.
 #   2. The documented steps (book/src/migrating-from-kanidm.md#replicated-deployments): stop both
 #      and back them up, start B with the Kubidm image, make changes on B, then start A with the
 #      Kubidm image. Nothing may be lost: not an entry, not a value, not a login, session or
@@ -300,6 +302,92 @@ v_rights() {
         "$(status_as "${STATE}/plain.$1" -X PUT -d '["Changed"]' "${ORIGIN}/v1/person/upg_person/_attr/displayname")"
 }
 
+# ----------------------------------------------------------------------------
+# Access rules, built-in groups and groups of groups
+# ----------------------------------------------------------------------------
+# A new session of `admin`, a system administrator: who may read every group and access rule.
+system_login() {
+    login admin password "$(password "$(cat "${STATE}/admin.pw")")"
+}
+
+# A request that must be refused. The server says 404 if the account can't even see the entry.
+expect_refused() {
+    # expect_refused <what> <token-file> <curl arguments...>
+    local what="$1" status
+    shift
+    status="$(status_as "$@")"
+    if [[ ! "${status}" =~ ^40[34]$ ]]; then
+        echo "MISMATCH ${what}: expected 403 or 404, got ${status}"
+        return 1
+    fi
+    echo "ok ${what}: ${status}"
+}
+
+# The upg_ names in a list of an entry, without the domain.
+names() {
+    # names <person|group> <name> <attribute>
+    get_entry "$1" "$2" | jq -r --arg a "$3" \
+        '[(.attrs[$a] // [])[] | split("@")[0] | select(startswith("upg_"))] | sort | join(" ")'
+}
+
+# The rule is for upg_loop_b and its scope are the members of upg_ruled_scope. It grants reading
+# and changing their description.
+v_own_rule() {
+    # v_own_rule <node>
+    local ruled="${STATE}/ruled.$1" plain="${STATE}/not-ruled.$1" group="${ORIGIN}/v1/group"
+    login upg_ruled password "$(password "${PW}")" >"${ruled}"
+    expect_eq "$1: the own access rule grants: a group in its scope" 200 \
+        "$(status_as "${ruled}" -X PUT -d '["Ruled"]' "${group}/upg_ruled_group/_attr/description")"
+    expect_refused "$1: not a group outside of it" "${ruled}" -X PUT -d '["Ruled"]' \
+        "${group}/upg_unruled_group/_attr/description"
+    expect_refused "$1: not another attribute" "${ruled}" -X PUT -d '["upg_ruled"]' \
+        "${group}/upg_ruled_group/_attr/member"
+    login upg_person password "$(password "${PW}")" >"${plain}"
+    expect_refused "$1: not a person whom the rule is not for" "${plain}" -X PUT -d '["Hacked"]' \
+        "${group}/upg_ruled_group/_attr/description"
+}
+
+v_disabled_rule() {
+    # v_disabled_rule <node>
+    local sysadmin="${STATE}/system.$1" out
+    system_login >"${sysadmin}"
+    expect_refused "$1: what the disabled idm_acp_domain_admin granted" "${sysadmin}" -X PUT -d '["Renamed"]' \
+        "${ORIGIN}/v1/domain/_attr/domain_display_name"
+    out="$(as "${sysadmin}" -d '{"filter":{"eq":["name","idm_acp_domain_admin"]}}' "${ORIGIN}/v1/raw/search")"
+    expect_eq "$1: idm_acp_domain_admin is disabled" '["false"]' "$(jq -c '.entries[0].attrs.acp_enable' <<<"${out}")"
+}
+
+# upg_desk was added to idm_service_desk, upg_vips to idm_high_privilege, and upg_former_vips was
+# added to it and removed again. The service desk may not touch who is in idm_high_privilege.
+v_builtin_groups() {
+    # v_builtin_groups <node>
+    local sysadmin="${STATE}/system.$1" desk="${STATE}/desk.$1" person="${ORIGIN}/v1/person"
+    local expiry='["2099-01-01T00:00:00Z"]'
+    system_login >"${sysadmin}"
+    expect_eq "$1: own groups in idm_high_privilege" upg_vips \
+        "$(ADMIN="$(cat "${sysadmin}")" names group idm_high_privilege member)"
+    login upg_desk password "$(password "${PW}")" >"${desk}"
+    expect_eq "$1: the service desk changes a person who left idm_high_privilege" 200 \
+        "$(status_as "${desk}" -X PUT -d "${expiry}" "${person}/upg_former_vip/_attr/account_expire")"
+    expect_refused "$1: but not one who is in it" "${desk}" -X PUT -d "${expiry}" \
+        "${person}/upg_vip/_attr/account_expire"
+}
+
+# upg_loop_a, upg_loop_b and upg_loop_c are members of each other, and upg_ruled is in the first
+# one. upg_ruled was also in upg_gone, which is deleted, and in upg_back, which is restored.
+v_groups() {
+    # v_groups <node>
+    local group loop="upg_loop_a upg_loop_b upg_loop_c"
+    admin_login
+    expect_eq "$1: groups of upg_ruled" "upg_back upg_back_holder ${loop}" "$(names person upg_ruled memberof)"
+    for group in ${loop}; do
+        expect_eq "$1: groups of ${group}, itself included" "${loop}" "$(names group "${group}" memberof)"
+    done
+    expect_eq "$1: members of the restored upg_back" upg_ruled "$(names group upg_back member)"
+    expect_eq "$1: deleted group upg_gone" null "$(get_entry group upg_gone | jq -c .)"
+    expect_eq "$1: members of upg_gone_holder" "" "$(names group upg_gone_holder member)"
+}
+
 access() {
     # access <node> <run>
     node "$1"
@@ -308,6 +396,10 @@ access() {
     v_unix "$1"
     v_rights "$1"
     v_oauth2 "$1" "$2"
+    v_own_rule "$1"
+    v_disabled_rule "$1"
+    v_builtin_groups "$1"
+    v_groups "$1"
 }
 
 # ----------------------------------------------------------------------------
@@ -502,6 +594,21 @@ refresh_logged() {
     echo "ok node $1 logged a successful refresh"
 }
 
+# Restores the group that was deleted with Kanidm.
+v_revive_group() {
+    # v_revive_group <node>
+    local sysadmin="${STATE}/system.$1"
+    node "$1"
+    system_login >"${sysadmin}"
+    as "${sysadmin}" -X POST "${ORIGIN}/v1/recycle_bin/$(cat "${STATE}/gone-id")/_revive"
+    admin_login
+    expect_eq "$1: members of the restored upg_gone" upg_ruled "$(names group upg_gone member)"
+    expect_eq "$1: members of upg_gone_holder" upg_gone "$(names group upg_gone_holder member)"
+    expect_eq "$1: groups of upg_ruled" \
+        "upg_back upg_back_holder upg_gone upg_gone_holder upg_loop_a upg_loop_b upg_loop_c" \
+        "$(names person upg_ruled memberof)"
+}
+
 # Members of a built-in group: idm_unix_admins, whose entry each server writes again when it
 # starts with a new version.
 member_added() {
@@ -523,13 +630,39 @@ is_member() {
     node "$1"
     admin_login
     expect_eq "$1: $2 in idm_unix_admins" "$3" "$(get_entry group idm_unix_admins |
-        jq --arg m "$2@${DOMAIN}" '.attrs.member | any(.[]; . == $m)')"
+        jq --arg m "$2@${DOMAIN}" '(.attrs.member // []) | any(.[]; . == $m)')"
 }
 
 members_are() {
     # members_are <member> <true or false>: on both servers
     wait_until "${ARRIVE_TIMEOUT}" is_member a "$@"
     wait_until "${ARRIVE_TIMEOUT}" is_member b "$@"
+}
+
+# idm_admins is a default member of idm_unix_admins. The migration adds it again, see "Default
+# members of built-in groups" in the migration guide. That is documented behaviour, as is this:
+remove_default_member() {
+    member_removed a idm_admins
+    members_are idm_admins false
+}
+
+# A release candidate or devel build repeats the migration of its domain level at every start, and
+# adds the default member again each time. A stable release does not.
+default_member_after_restart() {
+    local version added=false
+    version="$(docker run --rm --label "${LABEL}" "${NEW_SERVER_IMAGE}" "${DAEMON}" version | awk '{ print $2 }')"
+    [[ -n "${version}" ]]
+    echo "version of ${NEW_SERVER_IMAGE}: ${version}"
+    [[ "${version}" != *-* ]] || added=true
+    members_are idm_admins "${added}"
+}
+
+v_disabled_rules() {
+    local n
+    for n in a b; do
+        node "${n}"
+        v_disabled_rule "${n}"
+    done
 }
 
 pull_refused() {
@@ -594,7 +727,7 @@ s_seed_people() {
     ADMIN_FILE="${STATE}/${SERVER}.admin"
     # Persons need MFA by default.
     admin_api -X PUT -d '["any"]' "${ORIGIN}/v1/group/idm_all_persons/_attr/credential_type_minimum"
-    for tag in person admin expired trashed "${TAGS[@]/#/del_}" "${TAGS[@]/#/pw_}"; do
+    for tag in person admin expired trashed ruled desk vip former_vip "${TAGS[@]/#/del_}" "${TAGS[@]/#/pw_}"; do
         new_person "upg_${tag}"
     done
     admin_api -X PUT -d '["Upgrade Person"]' "${ORIGIN}/v1/person/upg_person/_attr/legalname"
@@ -643,6 +776,121 @@ s_seed_groups() {
     for tag in "${TAGS[@]}"; do
         new_service_account "upg_svc_${tag}"
         new_api_token "${tag}" false
+    done
+}
+
+# Kanidm's API refuses a receiver and a target for an access rule, and any change of a built-in
+# rule. So the own rule is created without both, and s_rules_into_database does the rest.
+s_seed_rules() {
+    local sysadmin="${STATE}/sysadmin-seed" rule group id
+    node a
+    admin_login
+    system_login >"${sysadmin}"
+
+    new_group upg_loop_a upg_ruled
+    new_group upg_loop_c upg_loop_a
+    new_group upg_loop_b upg_loop_c
+    admin_api -d '["upg_loop_b"]' "${ORIGIN}/v1/group/upg_loop_a/_attr/member"
+    new_group upg_ruled_group
+    new_group upg_ruled_scope upg_ruled_group
+    new_group upg_unruled_group
+
+    rule="$(jq -cn '{class: ["access_control_profile", "access_control_search", "access_control_modify"],
+        name: ["upg_rule"], description: ["Descriptions of the ruled groups"],
+        acp_search_attr: ["class", "name", "uuid", "description"],
+        acp_modify_presentattr: ["description"], acp_modify_removedattr: ["description"]}')"
+    expect_refused "a receiver for an own rule, with the API of Kanidm" "${sysadmin}" -d "$(jq -cn --argjson r "${rule}" \
+        '{entries: [{attrs: ($r | .class += ["access_control_receiver_group"] | .acp_receiver_group = ["upg_loop_b"])}]}')" \
+        "${ORIGIN}/v1/raw/create"
+    as "${sysadmin}" -d "$(jq -cn --argjson r "${rule}" '{entries: [{attrs: $r}]}')" "${ORIGIN}/v1/raw/create"
+
+    # The built-in rule that gets disabled grants this.
+    as "${sysadmin}" -X PUT -d '["Upgrade Test"]' "${ORIGIN}/v1/domain/_attr/domain_display_name"
+    expect_refused "disabling a built-in rule, with the API of Kanidm" "${sysadmin}" -d \
+        '{"filter":{"eq":["name","idm_acp_domain_admin"]},"modlist":{"mods":[{"present":["acp_enable","false"]}]}}' \
+        "${ORIGIN}/v1/raw/modify"
+
+    new_group upg_vips upg_vip
+    new_group upg_former_vips upg_former_vip
+    admin_api -d '["upg_desk"]' "${ORIGIN}/v1/group/idm_service_desk/_attr/member"
+    as "${sysadmin}" -d '["upg_vips","upg_former_vips"]' "${ORIGIN}/v1/group/idm_high_privilege/_attr/member"
+    as "${sysadmin}" -X DELETE -d '["upg_former_vips"]' "${ORIGIN}/v1/group/idm_high_privilege/_attr/member"
+    # A default member, see remove_default_member.
+    member_removed a idm_admins
+
+    for group in upg_gone upg_back; do
+        new_group "${group}" upg_ruled
+        new_group "${group}_holder" "${group}"
+    done
+    get_entry group upg_gone | jq -er '.attrs.uuid[0]' >"${STATE}/gone-id"
+    id="$(get_entry group upg_back | jq -er '.attrs.uuid[0]')"
+    admin_api -X DELETE "${ORIGIN}/v1/group/upg_gone"
+    admin_api -X DELETE "${ORIGIN}/v1/group/upg_back"
+    as "${sysadmin}" -X POST "${ORIGIN}/v1/recycle_bin/${id}/_revive"
+}
+
+# Gives upg_rule its receiver and scope, and disables idm_acp_domain_admin, in a backup.
+edit_backup() {
+    # edit_backup <backup> <uuid of the receiver group> <uuid of the group of the scope>
+    python3 - "$@" <<'PY'
+import json, sys
+
+path, receiver, scope = sys.argv[1:]
+with open(path) as f:
+    backup = json.load(f)
+
+
+def change(name, attributes):
+    for entry in backup["entries"]:
+        stored = entry["ent"]["V3"]
+        named = stored["attrs"].get("name", {})
+        if any(name == value or (isinstance(value, list) and name in value) for value in named.values()):
+            changes = stored["changestate"]["V1Live"]["changes"]
+            for attr, content in attributes(stored["attrs"]).items():
+                stored["attrs"][attr] = content
+                # An attribute replicates with its change ID: that of the classes will do.
+                changes[attr] = changes["class"]
+            return
+    sys.exit(f"no entry {name} in the backup")
+
+
+def rule(attrs):
+    ((syntax, classes),) = attrs["class"].items()
+    target = {"and": [{"eq": ["class", "group"]}, {"eq": ["memberof", scope]}]}
+    return {
+        "class": {syntax: classes + ["access_control_receiver_group", "access_control_target_scope"]},
+        "acp_receiver_group": {"RF": [receiver]},
+        "acp_targetscope": {"JF": [json.dumps(target)]},
+    }
+
+
+change("upg_rule", rule)
+change("idm_acp_domain_admin", lambda attrs: {"acp_enable": {"BO": [False]}})
+with open(path, "w") as f:
+    json.dump(backup, f)
+PY
+}
+
+# Both nodes get the same change, each in its own backup, so that they stay the same.
+s_rules_into_database() {
+    local n receiver scope
+    node a
+    admin_login
+    receiver="$(get_entry group upg_loop_b | jq -er '.attrs.uuid[0]')"
+    scope="$(get_entry group upg_ruled_scope | jq -er '.attrs.uuid[0]')"
+    stop_node a
+    stop_node b
+    for n in a b; do
+        node "${n}"
+        dump "${OLD_SERVER_IMAGE}" "rules-${n}"
+        edit_backup "${STATE}/rules-${n}.json" "${receiver}" "${scope}"
+        chmod 644 "${STATE}/rules-${n}.json"
+        put_file "${STATE}/rules-${n}.json" /data/rules.json
+        offline "${OLD_SERVER_IMAGE}" database restore /data/rules.json 2>&1 | tee "${STATE}/restore.log"
+        grep -q 'Restore Success' "${STATE}/restore.log"
+    done
+    for n in a b; do
+        start_node "${n}" old-rules "${OLD_SERVER_IMAGE}"
     done
 }
 
@@ -720,9 +968,12 @@ step "create volumes, network, configuration and certificates" s_create_nodes
 step "start both servers, B refreshes itself from A" start_replicating
 step "seed persons and credentials on A" s_seed_people
 step "seed groups, policies, service account and API tokens on A" s_seed_groups
+step "seed own access rule, built-in groups and groups of groups on A" s_seed_rules
 step "seed OAuth2 clients on A" s_seed_oauth2
 step "seed sessions and signed-in users on A" s_seed_sessions
 step "the seed is on both servers" s_seed_arrives
+step "restore both with the receiver and scope of the own rule, and a disabled built-in rule" s_rules_into_database
+step "a removed default member stays removed with Kanidm, also after a restart" members_are idm_admins false
 step "changes replicate in both directions" s_baseline_replicates
 step "every login, token and right works on both servers, and the refused ones are refused" s_baseline_access
 
@@ -738,17 +989,29 @@ start_node_checked "B: Kubidm starts on the data of Kanidm" b kubidm "${NEW_SERV
 check_up b "B: every entry and value of the Kanidm backup is there" v_nothing_lost b
 check_up b "B: every login, token and right works, and the refused ones are refused" access b first
 check_up b "B: the changes made with Kanidm are there" all_changes b
+check_up b "B: the removed default member of idm_unix_admins is back" \
+    wait_until "${ARRIVE_TIMEOUT}" is_member b idm_admins true
 check_up b "between: changes on B while A is down" change b between
 check_up b "between: a group leaves the built-in idm_unix_admins on B" member_removed b upg_former_admins
 start_node_checked "A: Kubidm starts on the data of Kanidm" a kubidm "${NEW_SERVER_IMAGE}"
 check_up "a b" "both: every change, also the ones in between, is on both servers" all_changes "a b"
 check_up "a b" "both: the group that left idm_unix_admins did not come back" members_are upg_former_admins false
+check_up "a b" "both: the default member of idm_unix_admins is back" members_are idm_admins true
 check_up a "A: every login, token and right works, and the refused ones are refused" access a second-a
 check_up b "B: they still do" access b second-b
 check_up "a b" "both: a change on A arrives on B" change_arrives a new-a
 check_up "a b" "both: a change on B arrives on A" change_arrives b new-b
 check_up "a b" "both: ready, replication is healthy" healthy "a b"
 check_up "a b" "both: the same content" v_same_content
+check_up "a b" "both: the default member can be removed again" remove_default_member
+stop_node a
+stop_node b
+start_node_checked "restart: A with Kubidm again" a kubidm-again "${NEW_SERVER_IMAGE}"
+start_node_checked "restart: B with Kubidm again" b kubidm-again "${NEW_SERVER_IMAGE}"
+check_up "a b" "restarted: the removed default member, as the guide says for this version" default_member_after_restart
+check_up "a b" "restarted: the disabled rule is still disabled" v_disabled_rules
+check_up "a b" "restarted: ready, replication is healthy" healthy "a b"
+check_up "a b" "restarted: the same content" v_same_content
 
 phase "3. The documented way out: refresh A from B"
 check_up "a b" "A refreshes itself" v_refresh_documented a
@@ -757,6 +1020,7 @@ check_up "a b" "after it: every login, token and right works on A" access a refr
 check_up "a b" "after it: a change on A arrives on B" change_arrives a refreshed-a
 check_up "a b" "after it: a change on B arrives on A" change_arrives b refreshed-b
 check_up "a b" "a person deleted with Kanidm can be restored" v_revive b
+check_up "a b" "a group deleted with Kanidm can be restored, with its members" v_revive_group b
 check_up "a b" "after it: the same content" v_same_content
 stop_node a
 stop_node b

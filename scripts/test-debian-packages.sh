@@ -272,6 +272,7 @@ h_ssh_key_refused() {
 s_images() {
     s_pull_images &
     local pull=$!
+    ensure_image "${HOST_BASE_IMAGE}"
     # The host: a minimal systemd with sshd. The base image forbids to start services.
     docker build -t "${HOST_IMAGE}" - <<EOF
 FROM ${HOST_BASE_IMAGE}

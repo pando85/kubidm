@@ -97,6 +97,9 @@ port_forward() {
 
 # Upstream kanidm CLI from the tools image, against a port-forwarded server.
 TOKENS="${WORK_DIR}/tokens"
+# shellcheck source=scripts/container-pull-lib.sh disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/container-pull-lib.sh"
+ensure_image "${KANIDM_TOOLS_IMAGE}"
 kanidm_cli() {
     local url="$1"
     shift

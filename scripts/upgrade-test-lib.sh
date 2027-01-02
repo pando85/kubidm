@@ -11,6 +11,8 @@ set -Eeuo pipefail
 # error handler must still reach the console.
 exec 3>&1 4>&2
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# shellcheck source=scripts/container-pull-lib.sh disable=SC1091
+source scripts/container-pull-lib.sh
 
 # ----------------------------------------------------------------------------
 # CONFIG: everything can be overridden through the environment
@@ -257,9 +259,6 @@ expect_same_file() {
 # ----------------------------------------------------------------------------
 # Docker / client helpers
 # ----------------------------------------------------------------------------
-ensure_image() {
-    docker image inspect "$1" >/dev/null 2>&1 || docker pull -q "$1"
-}
 
 # HTTPS client on the host, reaching the published port with the real origin URL.
 api() {

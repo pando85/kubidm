@@ -467,6 +467,7 @@ s_book() {
 s_images() {
     s_pull_images &
     local pull=$!
+    ensure_image archlinux:base-devel
     docker build -t "${HOST_IMAGE}" - <<EOF
 FROM archlinux:base-devel
 RUN pacman -Syu --noconfirm --needed curl git openssh sshpass sudo \\
