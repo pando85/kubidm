@@ -38,7 +38,7 @@ goal.
 The lists can go on at the same time. Within a list, the order counts. The "stable" version of the book needs no work:
 the book workflow builds it once the first stable release tag exists.
 
-- **Migration from Kanidm**
+- **Migration from Kanidm** (done: item 1, in [#846](https://github.com/pando85/kubidm/pull/846))
   1. Test with richer Kanidm data: nested groups, own access rules, changed built-in groups, deleted entries.
 - **Replication** (done: items 1, 3 and 4, and the status per peer of item 2, in
   [#791](https://github.com/pando85/kubidm/pull/791), [#796](https://github.com/pando85/kubidm/pull/796),
