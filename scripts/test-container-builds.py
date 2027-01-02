@@ -154,6 +154,30 @@ class ContainerBuildsTest(unittest.TestCase):
             conditions(reusable)["container_push"],
         )
 
+    def test_a_manual_run_replaces_no_push(self):
+        # In one group, a newer run cancels the one that waits.
+        self.assertIn(
+            "\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}"
+            "${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}\n",
+            self.tests,
+        )
+
+    def test_an_older_run_of_master_does_not_publish_again(self):
+        reusable = (WORKFLOWS / "reusable_container_build.yml").read_text()
+        push = reusable.split("\n  container_push:\n", 1)[1]
+        self.assertIn(
+            "        id: newer\n"
+            "        if: github.ref == 'refs/heads/master' && github.run_attempt > 1\n",
+            push,
+        )
+        for step in ["Download artifact", "Push, sign and attest image"]:
+            with self.subTest(step=step):
+                self.assertIn(
+                    f"      - name: {step}\n"
+                    "        if: steps.newer.outputs.found != 'true'\n",
+                    push,
+                )
+
     def test_a_different_build_is_seen(self):
         call = f"    {REUSABLE}\n    with:\n      container_name: a\n      docker_file: b\n"
         plain = build(calls(call)["a"])

@@ -26,8 +26,9 @@ permissions:
 
 # PR and branch runs cancel superseded runs. On master a running run is never cancelled, and a
 # newer push replaces any run still queued, so only the newest master commit waits.
+# A manual run publishes nothing, so it has a group of its own and replaces no push.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
