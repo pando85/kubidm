@@ -181,7 +181,7 @@ impl SignInPolicySettings {
     fn values(&self) -> [(Attribute, Vec<Value>); 8] {
         let refers = |uuids: &BTreeSet<Uuid>| uuids.iter().copied().map(Value::ReferN).collect();
         let texts =
-            |texts: &BTreeSet<String>| texts.iter().map(|text| Value::new_iutf8(text)).collect();
+            |texts: &BTreeSet<String>| texts.iter().map(|text| Value::new_iutf8n(text)).collect();
         [
             (Attribute::Name, vec![Value::new_iname(&self.name)]),
             (

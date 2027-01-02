@@ -324,7 +324,7 @@ mod tests {
             )
         );
         for attr in reads {
-            acp.add_ava(Attribute::AcpSearchAttr, Value::new_iutf8(attr.as_str()));
+            acp.add_ava(Attribute::AcpSearchAttr, Value::new_iutf8n(attr.as_str()));
         }
         acp
     }
@@ -492,7 +492,7 @@ mod tests {
             sees_rules,
             &ModifyList::new_append(
                 Attribute::AcpSearchAttr,
-                Value::new_iutf8(Attribute::AcpTimeRestrictionEnd.as_str()),
+                Value::new_iutf8n(Attribute::AcpTimeRestrictionEnd.as_str()),
             ),
         )
         .expect("modify");
@@ -516,7 +516,7 @@ mod tests {
             Modify::Purged(Attribute::AcpTimeRestrictionEnd),
             Modify::Present(
                 Attribute::AcpSearchAttr,
-                Value::new_iutf8(Attribute::Description.as_str()),
+                Value::new_iutf8n(Attribute::Description.as_str()),
             ),
             Modify::Present(Attribute::AcpEnable, Value::Bool(false)),
         ] {
@@ -637,7 +637,7 @@ mod tests {
             RULE,
             &ModifyList::new_append(
                 Attribute::AcpSearchAttr,
-                Value::new_iutf8(Attribute::Description.as_str()),
+                Value::new_iutf8n(Attribute::Description.as_str()),
             ),
         )
         .expect("modify");

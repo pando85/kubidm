@@ -40,7 +40,7 @@ fn client(name: &str, uuid: Uuid) -> EntryInitNew {
         ),
         (
             Attribute::OAuth2RsOrigin,
-            Value::new_url_s("https://app.example.com/cb").expect("url")
+            Value::new_urln_s("https://app.example.com/cb").expect("url")
         )
     )
 }
@@ -358,7 +358,7 @@ async fn test_sign_in_policies_for_others(server: &QueryServer) {
             )
         );
         for attr in attrs {
-            acp.add_ava(Attribute::AcpSearchAttr, Value::new_iutf8(attr.as_str()));
+            acp.add_ava(Attribute::AcpSearchAttr, Value::new_iutf8n(attr.as_str()));
         }
         acp
     };
@@ -380,7 +380,7 @@ async fn test_sign_in_policies_for_others(server: &QueryServer) {
             SEES_POLICIES,
             &ModifyList::new_append(
                 Attribute::AcpSearchAttr,
-                Value::new_iutf8(Attribute::SignInPolicySourceCidr.as_str()),
+                Value::new_iutf8n(Attribute::SignInPolicySourceCidr.as_str()),
             ),
         )
     })
