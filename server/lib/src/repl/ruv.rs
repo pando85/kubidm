@@ -9,7 +9,7 @@ use std::{
 
 use concread::bptree::{BptreeMap, BptreeMapReadSnapshot, BptreeMapReadTxn, BptreeMapWriteTxn};
 
-use idlset::v2::IDLBitRange;
+use idlset::{v2::IDLBitRange, AndNot};
 
 use crate::{
     prelude::*,
@@ -1177,6 +1177,34 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
         Ok(idl)
     }
 
+    /// Kubidm: take entries that are about to be deleted for good out of the list of each change id.
+    ///
+    /// The change ids and the ranges stay, also if a list is empty after this. Another server needs
+    /// them to see whether it has missed something. The lists are not stored: a restart builds them
+    /// from the entries, so it gives the same result.
+    ///
+    /// Only for tombstones that `can_delete` at the change id that this transaction has trimmed up
+    /// to. See "Two Deletions of the Same Entry" in replication_design_and_notes.md.
+    pub(crate) fn forget_entries(&mut self, ids: &IDLBitRange) {
+        let listed: Vec<Cid> = self
+            .data
+            .iter()
+            .filter(|(_, idl)| !(*idl & ids).is_empty())
+            .map(|(cid, _)| *cid)
+            .collect();
+
+        for cid in listed {
+            info!(
+                ?cid,
+                "Purging a tombstone that also has this later change. Two servers deleted or changed the entry at different times."
+            );
+            if let Some(idl) = self.data.get_mut(&cid) {
+                let kept = (idl as &IDLBitRange).andnot(ids);
+                *idl = kept;
+            }
+        }
+    }
+
     /// Kubidm: the changes in `expired` that have to be written to the db. When a range is trimmed,
     /// `removed` has all of its changes, also the last one. What is added is written after that.
     fn expired_added(&self) -> Vec<Cid> {
@@ -1281,6 +1309,51 @@ mod tests {
     const UUID_A: uuid::Uuid = uuid::uuid!("13b530b0-efdd-4934-8fb7-9c35c8aab79e");
     const UUID_B: uuid::Uuid = uuid::uuid!("16327cf8-6a34-4a17-982c-b2eaa6d02d00");
     const UUID_C: uuid::Uuid = uuid::uuid!("2ed717e3-15be-41e6-b966-10a1f6d7ea1c");
+
+    /// Kubidm: only the entries leave the lists. All change ids and ranges stay.
+    #[test]
+    fn test_ruv_forget_entries() {
+        let sec = Duration::from_secs(1);
+        let first = Cid::new(UUID_A, sec);
+        let second = Cid::new(UUID_B, sec * 2);
+        let third = Cid::new(UUID_A, sec * 3);
+        let list = |ids: &[u64]| ids.iter().copied().collect::<IDLBitRange>();
+
+        // Long enough lists are compressed.
+        let many: IDLBitRange = (1..2000).collect();
+        let many_kept: IDLBitRange = (1..2000).filter(|id| *id != 5 && *id != 700).collect();
+
+        let ruv = ReplicationUpdateVector::default();
+        let mut txn = ruv.write();
+        for (cid, ids) in [
+            (&first, list(&[1, 5, 9])),
+            (&second, list(&[5])),
+            (&third, many.clone()),
+        ] {
+            txn.insert_change(cid, ids).expect("Failed to insert");
+        }
+        txn.commit();
+        let ranges = ruv.read().current_ruv_range();
+
+        // A transaction that is aborted changes nothing.
+        let mut txn = ruv.write();
+        txn.forget_entries(&list(&[5, 700, 5000]));
+        drop(txn);
+        assert_eq!(ruv.read().ruv_snapshot().get(&third), Some(&many));
+
+        let mut txn = ruv.write();
+        txn.forget_entries(&list(&[5, 700, 5000]));
+        assert_eq!(txn.added().count(), 0);
+        assert_eq!(txn.removed().count(), 0);
+        txn.commit();
+
+        let txn = ruv.read();
+        let snapshot = txn.ruv_snapshot();
+        assert_eq!(snapshot.get(&first), Some(&list(&[1, 9])));
+        assert_eq!(snapshot.get(&second), Some(&list(&[])));
+        assert_eq!(snapshot.get(&third), Some(&many_kept));
+        assert_eq!(txn.current_ruv_range(), ranges);
+    }
 
     /// Kubidm: the last change of a server stays known after its range was trimmed: in memory, in
     /// the db, in a backup and after a restart.

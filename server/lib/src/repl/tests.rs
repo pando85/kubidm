@@ -30,6 +30,7 @@ mod index_content;
 mod jit_access;
 mod long_stop;
 mod migration_change_ids;
+mod purge_two_deletions;
 mod receiver_conflict;
 mod restore_protections;
 mod schema_conflict;

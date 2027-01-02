@@ -155,6 +155,10 @@ already has is still accepted.
 - Debian and Ubuntu packages: to go back to the packages of upstream Kanidm on Debian 12 or Ubuntu 24.04, apt needs all
   four package names. The [package page](https://pando85.github.io/kubidm/master/packaging/ppa_packages.html) now gives
   the command
+- Replication: if two servers each emptied the same deleted entry from their recycle bin before they pulled from each
+  other, or one of them restored it in that time, the purge of one of them failed later with `ReplInvalidRUVState`. Then
+  it deleted no old entries at all, for as long as the two changes were apart. Now it deletes them at once. Nothing was
+  lost, and there is nothing to repair
 
 ## [v1.13.0-rc.6] - 2026-12-31
 

@@ -1910,6 +1910,15 @@ impl<'a> BackendWriteTransaction<'a> {
             .into_iter()
             .partition(|e| e.get_changestate().can_delete(trim_cid));
 
+        // Assert the id's exist on the entry.
+        let id_list: IDLBitRange = tombstones.iter().map(|e| e.get_id()).collect();
+
+        // Kubidm: if two servers made a tombstone of the same entry, the earlier change id wins. The
+        // RUV of the server with the later one still lists the entry there. Upstream fails then, at
+        // the second check below. What counts for the others is the earlier one, as if there were no
+        // other. See "Two Deletions of the Same Entry" in replication_design_and_notes.md.
+        self.get_ruv().forget_entries(&id_list);
+
         let ruv_idls = self.get_ruv().ruv_idls();
 
         // Assert that anything leftover still either is *alive* OR is a tombstone
@@ -1926,11 +1935,11 @@ impl<'a> BackendWriteTransaction<'a> {
         // Now setup to reap_tombstones the tombstones. Remember, in the post cleanup, it's could
         // now have been trimmed to a point we can purge them!
 
-        // Assert the id's exist on the entry.
-        let id_list: IDLBitRange = tombstones.iter().map(|e| e.get_id()).collect();
-
         // Ensure nothing here exists in the RUV index, else it means
         // we didn't trim properly, or some other state violation has occurred.
+        //
+        // Kubidm: this can't fail as long as forget_entries runs first. It stays from upstream, to
+        // find out if that step gets lost.
         if !((&ruv_idls & &id_list).is_empty()) {
             admin_error!("RUV still contains entries that are going to be removed.");
             return Err(OperationError::ReplInvalidRUVState);
