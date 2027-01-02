@@ -282,7 +282,7 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 
 | Item                                                                                                                                                                                            | Backend                                                            | Status | PR                                                 |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------ | -------------------------------------------------- |
-| "Sign in with {IdP}" buttons on the login page. No token format or field changed                                                                                                                | ✅ federation has a CLI and SDK. No public provider list is needed | ✅     |                                                    |
+| "Sign in with {IdP}" buttons on the login page. No token format or field changed                                                                                                                | ✅ federation has a CLI and SDK. No public provider list is needed | ✅     | [#852](https://github.com/pando85/kubidm/pull/852) |
 | Approvals inbox: approve or reject with a comment, plus a "my requests" view                                                                                                                    | ✅ (#683)                                                          | ✅     | [#730](https://github.com/pando85/kubidm/pull/730) |
 | "My access" page: my groups, time-bounded expiry and pending requests                                                                                                                           | ✅                                                                 | ✅     | [#758](https://github.com/pando85/kubidm/pull/758) |
 | Sign-in policy denied page with the reason, in general words (#668 only logged it). When a policy needs a stronger or more recent sign-in, the page says so and offers "Sign in with a passkey" | ✅                                                                 | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
@@ -304,7 +304,7 @@ viewed, created and deleted there, and are changed with the command line tool.
 | Dynamic-group rule editor                             | ✅ through raw create and generic attributes    | ✅     | [#794](https://github.com/pando85/kubidm/pull/794) |
 | Delegation management                                 | ✅                                              | ✅     | [#802](https://github.com/pando85/kubidm/pull/802) |
 | SCIM target management: status, dry-run and reconcile | ✅                                              | ✅     | [#822](https://github.com/pando85/kubidm/pull/822) |
-| Federation provider management and account linking    | ✅ CLI and SDK for federation and account links | ✅     |                                                    |
+| Federation provider management and account linking    | ✅ CLI and SDK for federation and account links | ✅     | [#852](https://github.com/pando85/kubidm/pull/852) |
 
 The command line tool and the SDK for federation providers and account linking are done
 ([#764](https://github.com/pando85/kubidm/pull/764)), and the federation pages and the sign-in buttons use the same
