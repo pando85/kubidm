@@ -171,6 +171,8 @@ already has is still accepted.
 
 ### Fixed
 
+- Backups to S3: an `endpoint` that has a path but no `/` at the end, such as `https://example.com/storage/v1/s3`, now
+  works. Before, the name of the bucket was added without a `/` in between. This comes with an update of the AWS SDK
 - Hosts with `kubidm-unixd`: the PAM module wrote its error messages to the standard output of the program that loaded
   it. While `kubidm-unixd` was stopped, a script that read the output of `sudo` got error lines in it, also for local
   accounts. The messages now go to the standard error output
