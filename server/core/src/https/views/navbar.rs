@@ -168,6 +168,9 @@ pub(crate) struct NavbarCtx {
     pub(crate) decisions: usize,
     /// How many of them are access reviews.
     pub(crate) reviews: usize,
+    /// The session can change something, perhaps after confirming that it is them. If not, it stays
+    /// one that can only read, and a page must not offer to unlock it.
+    pub(crate) can_unlock: bool,
 }
 
 impl NavbarCtx {
@@ -195,14 +198,15 @@ impl NavbarCtx {
         open: Option<&OpenDecisions>,
     ) -> NavbarCtx {
         // Every page with a navigation has a valid session. Without one, show the least.
-        let spn = client_auth_info
+        let (spn, can_unlock) = client_auth_info
             .pre_validated_session_metadata()
-            .map(|session| session.spn.clone())
+            .map(|session| (session.spn.clone(), session.privileges_possible()))
             .unwrap_or_default();
         let admin = open.map(|open| open.admin).unwrap_or_default();
         let decisions = open.map_or(0, OpenDecisions::count);
         NavbarCtx {
             reviews: open.map_or(0, |open| open.reviews.len()),
+            can_unlock,
             ..Self::from_parts(domain_info, admin, &spn, page, decisions)
         }
     }
@@ -221,6 +225,7 @@ impl NavbarCtx {
             admin,
             decisions,
             reviews: 0,
+            can_unlock: true,
         }
     }
 

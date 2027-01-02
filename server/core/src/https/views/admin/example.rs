@@ -69,3 +69,19 @@ pub(super) fn navbar(page: Page) -> NavbarCtx {
     let domain_info = DomainInfo::new_test().read();
     NavbarCtx::from_parts(&domain_info, Default::default(), "ines.varga", page, 0)
 }
+
+/// The navigation of a session that can only read, whatever its account may do.
+pub(super) fn read_only_navbar(page: Page) -> NavbarCtx {
+    NavbarCtx {
+        can_unlock: false,
+        ..navbar(page)
+    }
+}
+
+/// The page says that the session can only read, and has neither a way to unlock nor actions.
+pub(super) fn assert_read_only(html: &str) {
+    assert!(html.contains("<b>Read only.</b>"), "{html}");
+    for absent in ["/ui/unlock", "first confirm that", "hx-post"] {
+        assert!(!html.contains(absent), "{absent} {html}");
+    }
+}

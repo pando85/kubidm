@@ -1,5 +1,7 @@
 use super::*;
-use crate::https::views::admin::example::{navbar, reference, EVIL};
+use crate::https::views::admin::example::{
+    assert_read_only, navbar, read_only_navbar, reference, EVIL,
+};
 use kubidm_proto::{attribute::Attribute, internal::Filter};
 use kubidmd_lib::server::directory::{rules::DirectoryRule, DirectoryKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -226,4 +228,16 @@ fn words_of_the_list() {
         assert!(page.contains(words), "{words}");
         assert_eq!(page.contains("There are no delegations"), delegations == 0);
     }
+}
+
+/// Another system signed them in, and the session can't be unlocked.
+#[test]
+fn a_session_that_can_only_read_has_no_way_to_unlock() {
+    let view = DelegationView {
+        navbar_ctx: read_only_navbar(Page::Delegations),
+        delegation: Delegation::from(delegation(DelegationTemplate::Helpdesk)),
+        privileged: false,
+        done: None,
+    };
+    assert_read_only(&view.render().expect("render"));
 }
