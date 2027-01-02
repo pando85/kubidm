@@ -63,6 +63,20 @@
 	<button type="submit" class="btn btn-primary">Continue</button>
 	(% endif %)
 </form>
+(% if !providers.is_empty() %)
+/* In its own form, so that the Enter key in the field above never leads to a provider. */
+<div class="k-card k-choices">
+	<form id="login-providers" action="/ui/login/provider" method="post">
+		(% for provider in providers %)
+		<button type="submit" name="provider" value="(( provider.uuid ))" class="k-choice">
+			(% include "kit/icons/out.html" %)
+			<span class="k-min0"><b>Sign in with (( provider.display_name ))</b></span>
+			(% include "kit/icons/right.html" %)
+		</button>
+		(% endfor %)
+	</form>
+</div>
+(% endif %)
 (% if display_ctx.domain_info.allow_account_recovery() || display_ctx.domain_info.allow_account_signup() %)
 <ul class="k-alt">
 	(% if display_ctx.domain_info.allow_account_recovery() %)

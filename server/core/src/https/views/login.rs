@@ -36,6 +36,7 @@ use kubidmd_lib::{
     idm::{
         authentication::{AuthCredential, AuthExternal, AuthState, AuthStep, ReauthRequest},
         event::AuthResult,
+        provider_sign_in::SignInProvider,
     },
     prelude::{OperationError, *},
     value::CredentialType,
@@ -62,6 +63,10 @@ struct SessionContext {
 
     #[serde(rename = "a", default, skip_serializing_if = "Option::is_none")]
     after_auth_loc: Option<String>,
+
+    // Kubidm: the sign-in began with the button of a provider, so there is no username.
+    #[serde(rename = "b", default, skip_serializing_if = "std::ops::Not::not")]
+    by_provider: bool,
 
     // Kubidm: this step was chosen from a list. It stays out of the cookie.
     #[serde(skip)]
@@ -124,6 +129,8 @@ pub(super) struct LoginView {
     pub(super) display_ctx: LoginDisplayCtx,
     pub(super) username: String,
     pub(super) remember_me: bool,
+    // Kubidm: the buttons of outside identity providers, see `LoginView::new`.
+    pub(super) providers: Vec<SignInProvider>,
 }
 
 pub struct Mech<'a> {
@@ -188,12 +195,12 @@ struct LoginWebauthnView {
 
 #[derive(Template, WebTemplate)]
 #[template(path = "login_denied.html")]
-struct LoginDeniedView {
-    display_ctx: LoginDisplayCtx,
-    reason: String,
-    operation_id: Uuid,
+pub(super) struct LoginDeniedView {
+    pub(super) display_ctx: LoginDisplayCtx,
+    pub(super) reason: String,
+    pub(super) operation_id: Uuid,
     // Kubidm: someone who confirms who they are stays signed in when that fails.
-    signed_in: bool,
+    pub(super) signed_in: bool,
 }
 
 impl LoginMechView<'_> {
@@ -360,6 +367,7 @@ pub async fn view_reauth_get(
                         totp: None,
                         remember_me: false,
                         after_auth_loc: Some(return_location.to_string()),
+                        by_provider: false,
                         chosen: false,
                     };
 
@@ -404,11 +412,7 @@ pub async fn view_reauth_get(
 
             (
                 jar,
-                LoginView {
-                    display_ctx,
-                    username,
-                    remember_me,
-                },
+                LoginView::new(&state, display_ctx, username, remember_me),
             )
                 .into_response()
         }
@@ -422,6 +426,7 @@ pub async fn view_reauth_get(
 }
 
 pub fn view_oauth2_get(
+    state: &ServerState,
     jar: CookieJar,
     display_ctx: LoginDisplayCtx,
     login_hint: Option<String>,
@@ -439,11 +444,7 @@ pub fn view_oauth2_get(
 
     (
         jar,
-        LoginView {
-            display_ctx,
-            username,
-            remember_me,
-        },
+        LoginView::new(state, display_ctx, username, remember_me),
     )
         .into_response()
 }
@@ -513,11 +514,7 @@ pub async fn view_index_get(
 
             (
                 jar,
-                LoginView {
-                    display_ctx,
-                    username,
-                    remember_me,
-                },
+                LoginView::new(&state, display_ctx, username, remember_me),
             )
                 .into_response()
         }
@@ -587,6 +584,7 @@ pub async fn view_login_begin_post(
         totp,
         remember_me,
         after_auth_loc: None,
+        by_provider: false,
         chosen: false,
     };
 
@@ -625,12 +623,7 @@ pub async fn view_login_begin_post(
         Err(err_code) => match err_code {
             OperationError::NoMatchingEntries => {
                 display_ctx.error = Some(LoginError::InvalidUsername);
-                LoginView {
-                    display_ctx,
-                    username,
-                    remember_me,
-                }
-                .into_response()
+                LoginView::new(&state, display_ctx, username, remember_me).into_response()
             }
             _ => UnrecoverableErrorView {
                 err_code,
@@ -707,6 +700,7 @@ pub async fn view_login_mech_choose_post(
         }
         // Kubidm: this server does not know the pending sign-in.
         Err(OperationError::InvalidSessionState) => sign_in_gone(
+            &state,
             display_ctx,
             session_context,
             &client_auth_info,
@@ -934,10 +928,98 @@ pub async fn view_login_seckey_post(
     }
 }
 
+/// Kubidm: the button of an outside identity provider.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LoginProviderForm {
+    provider: Uuid,
+}
+
+/// Kubidm: go to a provider without a username, see `provider_sign_in.rs` in `kubidmd_lib`. Nobody
+/// is known until the provider has answered, so nothing here or on the way there names an account.
+pub async fn view_login_provider_post(
+    State(state): State<ServerState>,
+    Extension(kopid): Extension<KOpId>,
+    VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
+    DomainInfo(domain_info): DomainInfo,
+    jar: CookieJar,
+    Form(LoginProviderForm { provider }): Form<LoginProviderForm>,
+) -> Response {
+    let inter = state
+        .qe_r_ref
+        .handle_auth(
+            None,
+            AuthStep::InitProvider {
+                provider,
+                issue: AuthIssueSession::Cookie,
+            },
+            kopid.eventid,
+            client_auth_info.clone(),
+        )
+        .await;
+
+    let result = match inter {
+        Ok(ar) => {
+            let display_ctx = LoginDisplayCtx {
+                domain_info: domain_info.clone(),
+                oauth2: None,
+                reauth: None,
+                error: None,
+            };
+            // Nothing of the form goes into the context. So the place to go to after this sign-in is
+            // never an address that somebody sent.
+            view_login_step(
+                state,
+                kopid.clone(),
+                jar,
+                ar,
+                client_auth_info,
+                SessionContext {
+                    by_provider: true,
+                    ..Default::default()
+                },
+                display_ctx,
+            )
+            .await
+        }
+        Err(err_code) => Err(err_code),
+    };
+
+    result.unwrap_or_else(|err_code| {
+        UnrecoverableErrorView {
+            err_code,
+            operation_id: kopid.eventid,
+            domain_info,
+        }
+        .into_response()
+    })
+}
+
+// Kubidm: a provider can answer with an `error` and no code, and say which one it is in `iss`.
 #[derive(Deserialize)]
 pub struct Oauth2AuthorisationResponse {
-    code: String,
+    code: Option<String>,
     state: Option<String>,
+    error: Option<String>,
+    iss: Option<String>,
+}
+
+impl From<Oauth2AuthorisationResponse> for AuthCredential {
+    fn from(response: Oauth2AuthorisationResponse) -> Self {
+        let Oauth2AuthorisationResponse {
+            code,
+            state,
+            error,
+            iss,
+        } = response;
+        match (error, code) {
+            (None, Some(code)) => Self::OAuth2AuthorisationResponse { code, state, iss },
+            // An answer with neither of them is as good as an error.
+            (error, _) => Self::OAuth2AuthorisationRefused {
+                error: error.unwrap_or_default(),
+                state,
+            },
+        }
+    }
 }
 
 pub async fn view_login_oauth2_landing(
@@ -946,15 +1028,33 @@ pub async fn view_login_oauth2_landing(
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
     DomainInfo(domain_info): DomainInfo,
     jar: CookieJar,
-    Query(Oauth2AuthorisationResponse { code, state }): Query<Oauth2AuthorisationResponse>,
+    Query(response): Query<Oauth2AuthorisationResponse>,
 ) -> Response {
-    let auth_cred = AuthCredential::OAuth2AuthorisationResponse { code, state };
+    // Kubidm: a browser without the cookie of a sign-in did not start one here.
+    if cookies::get_signed::<SessionContext>(&app_state, &jar, COOKIE_AUTH_SESSION_ID)
+        .is_none_or(|session_context| session_context.id.is_none())
+    {
+        let display_ctx = LoginDisplayCtx {
+            domain_info,
+            oauth2: None,
+            reauth: None,
+            error: None,
+        };
+        return sign_in_gone(
+            &app_state,
+            display_ctx,
+            SessionContext::default(),
+            &client_auth_info,
+            kopid.eventid,
+        );
+    }
+
     credential_step(
         app_state,
         kopid,
         jar,
         client_auth_info,
-        auth_cred,
+        response.into(),
         domain_info,
         false,
     )
@@ -965,6 +1065,7 @@ pub async fn view_login_oauth2_landing(
 /// a while, but we can't tell that this is the cause, so the page does not claim it. Offer to start
 /// again.
 fn sign_in_gone(
+    state: &ServerState,
     mut display_ctx: LoginDisplayCtx,
     session_context: SessionContext,
     client_auth_info: &ClientAuthInfo,
@@ -982,11 +1083,12 @@ fn sign_in_gone(
         .into_response();
     }
     display_ctx.error = Some(LoginError::Gone);
-    LoginView {
+    LoginView::new(
+        state,
         display_ctx,
-        username: session_context.username,
-        remember_me: session_context.remember_me,
-    }
+        session_context.username,
+        session_context.remember_me,
+    )
     .into_response()
 }
 
@@ -1047,6 +1149,7 @@ async fn credential_step(
         }
         // Kubidm: this server does not know the pending sign-in.
         Err(OperationError::InvalidSessionState) => sign_in_gone(
+            &state,
             display_ctx,
             session_context,
             &client_auth_info,
@@ -1260,6 +1363,10 @@ async fn view_login_step(
 
                         authorisation_url.set_query(Some(&encoded));
 
+                        // Kubidm: the button of a provider starts here, without a step before it.
+                        jar = add_session_cookie(&state, jar, &session_context)?;
+                        jar = keep_app_request(&state, jar);
+
                         let res = Redirect::to(authorisation_url.as_str()).into_response();
                         break res;
                     }
@@ -1387,6 +1494,9 @@ async fn view_login_step(
                             );
                             username_cookie.make_permanent();
                             jar.add(username_cookie)
+                        } else if session_context.by_provider {
+                            // Kubidm: nobody typed a username, so the remembered one stays.
+                            jar
                         } else {
                             cookies::destroy(jar, COOKIE_USERNAME, &state)
                         };
@@ -1424,6 +1534,19 @@ async fn view_login_step(
     };
 
     Ok((jar, response).into_response())
+}
+
+/// Kubidm: a browser doesn't send a strict cookie when another site sends the person back. Without
+/// this the application that waits for the sign-in is forgotten at the provider. The request itself
+/// is no secret, and it is signed: `/ui/oauth2` takes the same one from any site.
+fn keep_app_request(state: &ServerState, jar: CookieJar) -> CookieJar {
+    let Some(request) = cookies::get_unsigned(&jar, COOKIE_OAUTH2_REQ).map(str::to_string) else {
+        return jar;
+    };
+    let mut cookie = cookies::make_unsigned(state, COOKIE_OAUTH2_REQ, request);
+    cookie.set_same_site(SameSite::Lax);
+    cookie.set_max_age(time::Duration::minutes(15));
+    jar.add(cookie)
 }
 
 fn add_session_cookie(

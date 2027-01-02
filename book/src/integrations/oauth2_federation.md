@@ -88,7 +88,9 @@ began:
 - the account became high privilege (see below).
 
 The `state` returned by the IdP must be the one Kubidm sent, and the `id_token` must carry the `nonce` of the login
-session and the federation's client id as audience. Otherwise the login is denied.
+session and the federation's client id as audience. If the IdP also returns its issuer (`iss`,
+[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), it must be the configured `oauth2_issuer` (a trailing `/` is
+ignored). Otherwise the login is denied.
 
 ### Invalid federations
 
@@ -179,14 +181,15 @@ kubidm system federation list --name admin
 kubidm system federation get google --name admin
 kubidm system federation set google scope openid email --name admin
 kubidm system federation set google description "Staff accounts" --name admin
+kubidm system federation set google display-name "Google" --name admin
 kubidm system federation set-client-secret google --name admin
 kubidm system federation delete google --name admin
 ```
 
 `set` replaces every value of one setting: `client-id`, `issuer`, `authorisation-endpoint`, `token-endpoint`,
-`jwks-uri`, `token-introspect-endpoint`, `scope` or `description`. With no value it clears the setting. A change that
-would leave the federation invalid is refused, so to move from introspection to the `id_token`, set `jwks-uri` first and
-then clear `token-introspect-endpoint`.
+`jwks-uri`, `token-introspect-endpoint`, `scope`, `display-name` or `description`. With no value it clears the setting.
+A change that would leave the federation invalid is refused, so to move from introspection to the `id_token`, set
+`jwks-uri` first and then clear `token-introspect-endpoint`.
 
 `delete` asks for confirmation. A federation can't be deleted while accounts are linked to it: unlink them first.
 
@@ -198,6 +201,39 @@ because these administrators may not see that. The client secret can be replaced
 
 If somebody else changed the provider while you had the form open, nothing is saved. Open it again to see the current
 values.
+
+## Sign-in buttons
+
+A federation with a display name has the button **Sign in with ...** on the login page:
+
+```bash
+kubidm system federation set google display-name "Google" --name admin
+```
+
+Everybody who can open the login page sees this name. Without a display name there is no button, and the accounts that
+are linked sign in by typing their username first, as before. That way works with a button as well. To remove the
+button, clear the name: `kubidm system federation set google display-name`.
+
+Who uses the button types no username. Kubidm asks the IdP first, verifies the answer as in every other federation
+login, and only then looks for the account:
+
+- **Exactly one account must be linked** with this federation and this subject. Otherwise the login is denied. Nobody is
+  created or linked by signing in.
+- **The same rules apply as for every login**: the valid time of the account, its account policy, the sign-in policies,
+  and [no high privilege accounts](#high-privilege-accounts).
+- **The page doesn't say why it refused** somebody whom the IdP knows: not linked, linked twice, expired and high
+  privilege look the same. The [audit event](../audit_events.md) `auth.failed` has the reason. If no single account is
+  linked, it also has the subject, which you need to link the person.
+
+A login with a button must be finished within 5 minutes, in the same browser, and on the same server. Kubidm keeps it
+only in memory, so with several servers the load balancer must send a browser always to the same one, and a restart ends
+it. The person then sees that the sign-in is gone, and can start again.
+
+One server keeps up to 4096 of these logins that are not finished. If there are more, the oldest one of the client
+address with the most is dropped. So one client can't keep the others out. Behind a reverse proxy this needs the address
+of the client: set [`http_client_address_info`](../server_configuration.md), or all clients count as one.
+
+There are no buttons where a page asks for a stronger sign-in, or for a confirmation that it is you.
 
 ## Linking an account
 
@@ -251,6 +287,7 @@ High privilege accounts can't be linked, see [High privilege accounts](#high-pri
 | `oauth2_jwks_uri`                  | see (1)  | JWKS of the IdP (https, or loopback http)        |
 | `oauth2_token_introspect_endpoint` | see (1)  | Introspection endpoint (https, or loopback http) |
 | `oauth2_request_scopes`            | no       | Scopes requested from the IdP                    |
+| `oauth2_display_name`              | no       | Name on the [sign-in button](#sign-in-buttons)   |
 | `oauth2_link_policy`               | no       | `manual` only                                    |
 | `description`                      | no       | Free text                                        |
 
@@ -264,7 +301,6 @@ login. They are reserved for future features. Setting them changes nothing, so d
 called):
 
 - `oauth2_email_domain`
-- `oauth2_display_name`
 - `oauth2_userinfo_endpoint`
 - `oauth2_federation_id`
 - `oauth2_link_local_account` (on the `oauth2_linked_account` class)

@@ -77,7 +77,8 @@ impl OAuth2SubjectVerifier {
 
 /// A loaded `OAuth2Client` (upstream) or `OAuth2Federation` (Kubidm) provider.
 ///
-/// Kubidm: `userinfo_endpoint`, `display_name`, `email_domains` and `federation_id` are
+/// Kubidm: a provider with a `display_name` has a button on the login page, see
+/// [`super::provider_sign_in`]. `userinfo_endpoint`, `email_domains` and `federation_id` are
 /// reserved. They are stored and loaded but not used by the login flow, which trusts the
 /// signed `id_token` (with `jwks_uri` and `issuer`) or the RFC 7662 introspection of the
 /// access token, against a pre-linked account. `link_policy` is always `Manual`, and

@@ -148,6 +148,7 @@ fn the_sign_in_page_says_what_is_needed() {
             },
             username: "ines.varga".to_string(),
             remember_me: false,
+            providers: Vec::new(),
         }
         .render()
         .expect("Failed to render")

@@ -1,4 +1,5 @@
 use crate::{
+    idm::authsession::VerifiedSubject,
     prelude::{OperationError, Url, Uuid},
     server::identity::Source,
 };
@@ -29,6 +30,12 @@ pub enum AuthStep {
     },
     Begin(AuthMech),
     Cred(AuthCredential),
+    /// Kubidm: sign in with the button of an outside identity provider. The account is not known
+    /// yet. There is no such step in the API: only the login page starts one.
+    InitProvider {
+        provider: Uuid,
+        issue: AuthIssueSession,
+    },
 }
 
 impl From<ProtoAuthStep> for AuthStep {
@@ -134,7 +141,17 @@ pub enum AuthCredential {
     OAuth2AuthorisationResponse {
         code: String,
         state: Option<String>,
+        /// Kubidm: the provider that the answer is from, if it says so (RFC 9207).
+        iss: Option<String>,
     },
+    /// Kubidm: the provider sent the person back with an `error` in place of a code.
+    OAuth2AuthorisationRefused {
+        error: String,
+        state: Option<String>,
+    },
+    /// Kubidm: the provider already said who it is, see [`AuthStep::InitProvider`]. This ends the
+    /// session of the account that is linked with this subject.
+    OAuth2VerifiedSubject(Box<VerifiedSubject>),
     OAuth2AccessTokenResponse {
         response: AccessTokenResponse,
     },
@@ -172,6 +189,10 @@ impl fmt::Debug for AuthCredential {
             AuthCredential::OAuth2AuthorisationResponse { .. } => {
                 write!(fmt, "OAuth2AuthorisationResponse{{..}}")
             }
+            AuthCredential::OAuth2AuthorisationRefused { .. } => {
+                write!(fmt, "OAuth2AuthorisationRefused{{..}}")
+            }
+            AuthCredential::OAuth2VerifiedSubject(_) => write!(fmt, "OAuth2VerifiedSubject(_)"),
             AuthCredential::OAuth2AccessTokenResponse { .. } => {
                 write!(fmt, "OAuth2AccessTokenResponse{{..}}")
             }

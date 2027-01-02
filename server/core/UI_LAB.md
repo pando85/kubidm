@@ -270,9 +270,10 @@ With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show bo
 `SignInCause` in `server/lib/src/idm/signin_policy/cause.rs`, which has no networks, times or names. Keep it like that,
 and never put the cause into a redirect: the application reads those.
 
-With the UI Lab enabled, `/ui/_lab/sign_in_denied/{cause}` shows the page for `rules`, `account`, `time`, `network`,
-`pending`, `stronger`, `passkey`, `approved-passkey` and `recent`. `tests/ui/sign_in_denied.e2e.mjs` takes a picture of
-each, in the CI artifact `web-ui-pictures-…`.
+With the UI Lab enabled, `/ui/_lab/provider_refused` shows the page for someone whose provider knows them, but who has
+no account here. `/ui/_lab/sign_in_denied/{cause}` shows the page for `rules`, `account`, `time`, `network`, `pending`,
+`stronger`, `passkey`, `approved-passkey` and `recent`. `tests/ui/sign_in_denied.e2e.mjs` takes a picture of each, in
+the CI artifact `web-ui-pictures-…`.
 
 ## Navigation
 
@@ -385,6 +386,7 @@ sign-in it is, and which ways out there are. The templates are `login*.html`, an
 | ------------------------ | ------------------------------------------------------------------------------- |
 | `greeting()`             | the sentence of the first page: `login_heading`, unless an application waits    |
 | `login.html`             | the username form, and `login_notice` above it                                  |
+| `#login-providers`       | "Sign in with ...", a button for each identity provider that has a display name |
 | `kit/signin_other.html`  | "Use another method", only for someone who has seen the list of methods         |
 | `kit/signin_who.html`    | "Change account", or the way back for someone who is signed in and confirms it  |
 | `kit/signin_script.html` | `static/signin.js`: the states of the passkey page, and Show/Hide for passwords |

@@ -30,6 +30,7 @@ use crate::{
         },
         oauth2_client::OAuth2ClientProvider,
         password_strength::check_pw_strength,
+        provider_sign_in::PendingSignIns,
         radius::RadiusAccount,
         scim::SyncAccount,
         serviceaccount::ServiceAccount,
@@ -111,7 +112,9 @@ pub struct IdmServer {
 
     /// OAuth2ClientProviders
     origin: Url,
-    oauth2_client_providers: HashMap<Uuid, OAuth2ClientProvider>,
+    pub(super) oauth2_client_providers: HashMap<Uuid, OAuth2ClientProvider>,
+    /// Kubidm: people who are at an outside identity provider, to sign in with its button.
+    pub(super) pending_sign_ins: PendingSignIns,
 }
 
 /// What the check of a UNIX password says.
@@ -139,6 +142,7 @@ pub struct IdmServerAuthTransaction<'a> {
     pub(crate) sessions: &'a BptreeMap<Uuid, AuthSessionMutex>,
     pub(crate) softlocks: &'a HashMap<Uuid, CredSoftLockMutex>,
     pub(crate) oauth2_client_providers: HashMapReadTxn<'a, Uuid, OAuth2ClientProvider>,
+    pub(crate) pending_sign_ins: &'a PendingSignIns,
 
     pub qs_read: QueryServerReadTransaction<'a>,
     /// Thread/Server ID
@@ -276,6 +280,7 @@ impl IdmServer {
             applications: Arc::new(applications),
             origin: origin.clone(),
             oauth2_client_providers: HashMap::new(),
+            pending_sign_ins: PendingSignIns::default(),
         };
         let idm_server_delayed = IdmServerDelayed { async_rx };
         let idm_server_audit = IdmServerAudit { audit_rx };
@@ -317,6 +322,7 @@ impl IdmServer {
             webauthn: &self.webauthn,
             applications: self.applications.read(),
             oauth2_client_providers: self.oauth2_client_providers.read(),
+            pending_sign_ins: &self.pending_sign_ins,
         })
     }
 
@@ -1382,7 +1388,7 @@ impl IdmServerAuthTransaction<'_> {
     /// Kubidm: audit the success of `auth_session`: `auth.succeeded`, then
     /// `session.created` for a new session or `session.privilege_elevated` for a
     /// reauthentication.
-    fn audit_auth_success(&self, auth_session: &AuthSession, ct: Duration) {
+    pub(super) fn audit_auth_success(&self, auth_session: &AuthSession, ct: Duration) {
         let Some(issued) = auth_session.issued() else {
             return;
         };
@@ -1442,6 +1448,8 @@ impl IdmServerAuthTransaction<'_> {
         session_write.split_off_lt(&split_at);
         // expired will now be dropped, and can't be used by future sessions.
         session_write.commit();
+        // Kubidm: the same time limit as for auth sessions.
+        self.pending_sign_ins.expire(ct);
     }
 
     /// Kubidm: whether this step belongs to a login of the anonymous account: a first step
@@ -1457,6 +1465,9 @@ impl IdmServerAuthTransaction<'_> {
             }
             AuthEventStep::Begin(mech) => mech.sessionid,
             AuthEventStep::Cred(cred) => cred.sessionid,
+            // Nobody is known yet. The anonymous account has no link with a provider. The later
+            // steps are not in `sessions`, which says the same.
+            AuthEventStep::InitProvider(_) => return false,
         };
         let auth_session_ref = self.sessions.read().get(&sessionid).cloned();
         if let Some(auth_session_ref) = auth_session_ref {
@@ -1683,6 +1694,18 @@ impl IdmServerAuthTransaction<'_> {
                 // lperf_segment!("idm::server::auth<Creds>", || {
                 // let _session_ticket = self.session_ticket.acquire().await;
 
+                // Kubidm: a sign-in that started with the button of a provider has no auth session
+                // until the provider has said who it is.
+                if let Some(pending) = self.pending_sign_ins.take(creds.sessionid, ct) {
+                    return self.continue_provider_sign_in(
+                        pending,
+                        creds.sessionid,
+                        &creds.cred,
+                        ct,
+                        client_auth_info,
+                    );
+                }
+
                 let session_read = self.sessions.read();
                 // Do we have a session?
                 let auth_session_ref = session_read
@@ -1814,6 +1837,9 @@ impl IdmServerAuthTransaction<'_> {
                     state: aus,
                 })
             } // End AuthEventStep::Cred
+            AuthEventStep::InitProvider(init) => {
+                self.start_provider_sign_in(init, ct, &client_auth_info)
+            }
         }
     }
 

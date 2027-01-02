@@ -219,6 +219,8 @@ pub(super) fn stronger_sign_in(
             display_ctx,
             username,
             remember_me,
+            // A sign-in through a provider is never strong enough for this.
+            providers: Vec::new(),
         },
     )
         .into_response()

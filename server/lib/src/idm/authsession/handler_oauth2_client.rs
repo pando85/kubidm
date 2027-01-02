@@ -1,6 +1,6 @@
 use super::{
     CredState, BAD_AUTH_TYPE_MSG, BAD_OAUTH2_CSRF_STATE_MSG, BAD_OAUTH2_ID_TOKEN_MSG,
-    BAD_OAUTH2_SESSION_MSG, BAD_OAUTH2_SUBJECT_MSG,
+    BAD_OAUTH2_ISSUER_MSG, BAD_OAUTH2_SESSION_MSG, BAD_OAUTH2_SUBJECT_MSG, OAUTH2_REFUSED_MSG,
 };
 use crate::{
     idm::{
@@ -43,8 +43,22 @@ enum SessionState {
         access_expires_at: Duration,
         access_token: String,
         refresh_token: Option<String>,
+        /// Kubidm: the subject of the `id_token`, if there was one. The access token has to
+        /// belong to the same.
+        id_token_sub: Option<String>,
     },
     Finished,
+    /// Kubidm: as `Finished`, of a login that began without an account. The provider said who it
+    /// is, and [`ProviderSignIn`] takes it from here.
+    Identified(Box<VerifiedSubject>),
+}
+
+/// Kubidm: the account that a login was started for, as the provider knows it.
+#[derive(Clone)]
+struct LinkedUser {
+    user_id: String,
+    user_sub: String,
+    cred_id: Uuid,
 }
 
 #[derive(Clone)]
@@ -54,9 +68,9 @@ pub struct CredHandlerOAuth2Client {
     provider_name: String,
 
     // The users ID as the remote trust provider knows them.
-    user_id: String,
-    user_sub: String,
-    user_cred_id: Uuid,
+    // Kubidm: `None` if the login started with the button of the provider. Then nobody is known
+    // until the provider has answered, and this handler alone never reports a success.
+    user: Option<LinkedUser>,
 
     user_sub_verifier: OAuth2SubjectVerifier,
 
@@ -80,7 +94,7 @@ impl fmt::Debug for CredHandlerOAuth2Client {
         f.debug_struct("CredHandlerOauth2Trust")
             .field("provider_id", &self.provider_id)
             .field("provider_name", &self.provider_name)
-            .field("user_id", &self.user_id)
+            .field("user_id", &self.user.as_ref().map(|user| &user.user_id))
             .field("client_id", &self.client_id)
             .field("authorisation_endpoint", &self.authorisation_endpoint)
             .field("token_endpoint", &self.token_endpoint)
@@ -93,6 +107,17 @@ impl CredHandlerOAuth2Client {
         client_provider: &OAuth2ClientProvider,
         client_user_cred: &OAuth2AccountCredential,
     ) -> Self {
+        Self::for_user(
+            client_provider,
+            Some(LinkedUser {
+                user_id: client_user_cred.user_id.to_string(),
+                user_sub: client_user_cred.user_sub.to_string(),
+                cred_id: client_user_cred.cred_id,
+            }),
+        )
+    }
+
+    fn for_user(client_provider: &OAuth2ClientProvider, user: Option<LinkedUser>) -> Self {
         let pkce_secret = PkceS256Secret::default();
         let csrf_state = utils::password_from_random();
         let nonce = utils::password_from_random();
@@ -110,9 +135,7 @@ impl CredHandlerOAuth2Client {
             provider_id: client_provider.uuid,
             provider_name: client_provider.name.clone(),
             request_scopes,
-            user_id: client_user_cred.user_id.to_string(),
-            user_sub: client_user_cred.user_sub.to_string(),
-            user_cred_id: client_user_cred.cred_id,
+            user,
             client_id: client_provider.client_id.clone(),
             client_basic_secret: client_provider.client_basic_secret.clone(),
             client_redirect_url: client_provider.client_redirect_uri.clone(),
@@ -136,8 +159,15 @@ impl CredHandlerOAuth2Client {
     /// Kubidm: whether `link` is still the account link this login was started with.
     pub(super) fn is_same_link(&self, link: &OAuth2AccountCredential) -> bool {
         link.provider == self.provider_id
-            && link.user_sub == self.user_sub
-            && link.cred_id == self.user_cred_id
+            && self
+                .user
+                .as_ref()
+                .is_some_and(|user| link.user_sub == user.user_sub && link.cred_id == user.cred_id)
+    }
+
+    /// Kubidm: the subject that the provider has to name, if it is known.
+    fn user_sub(&self) -> Option<&str> {
+        self.user.as_ref().map(|user| user.user_sub.as_str())
     }
 
     pub fn start_auth_request(&self) -> (Url, AuthorisationRequest) {
@@ -156,7 +186,7 @@ impl CredHandlerOAuth2Client {
                 // Kubidm: bind the id_token to this auth session.
                 nonce: self.uses_id_token().then(|| self.nonce.clone()),
                 oidc_ext: AuthorisationRequestOidc {
-                    login_hint: Some(self.user_id.clone()),
+                    login_hint: self.user.as_ref().map(|user| user.user_id.clone()),
                     ..Default::default()
                 },
                 max_age: None,
@@ -169,8 +199,19 @@ impl CredHandlerOAuth2Client {
 
     pub fn validate(&mut self, cred: &AuthCredential, current_time: Duration) -> CredState {
         let (next_state, response) = match (self.session_state.clone(), cred) {
-            (SessionState::Init, AuthCredential::OAuth2AuthorisationResponse { code, state }) => {
-                self.validate_authorisation_response(code, state.as_deref())
+            (
+                SessionState::Init,
+                AuthCredential::OAuth2AuthorisationResponse { code, state, iss },
+            ) => self.validate_authorisation_response(code, state.as_deref(), iss.as_deref()),
+
+            // Kubidm: the provider sent the person back without a code.
+            (SessionState::Init, AuthCredential::OAuth2AuthorisationRefused { error, state }) => {
+                self.validate_authorisation_refused(error, state.as_deref())
+            }
+
+            // Kubidm: the person was at the provider before this session began.
+            (SessionState::Init, AuthCredential::OAuth2VerifiedSubject(subject)) => {
+                self.accept_verified_subject(subject)
             }
 
             (
@@ -202,6 +243,7 @@ impl CredHandlerOAuth2Client {
                     access_token,
                     refresh_token,
                     access_expires_at,
+                    id_token_sub,
                 },
                 AuthCredential::OAuth2AccessTokenIntrospectResponse { response },
             ) => self.validate_access_token_introspection_response(
@@ -209,6 +251,7 @@ impl CredHandlerOAuth2Client {
                 access_token,
                 refresh_token,
                 access_expires_at,
+                id_token_sub.as_deref(),
                 current_time,
             ),
             _ => (SessionState::Finished, CredState::Denied(BAD_AUTH_TYPE_MSG)),
@@ -222,16 +265,30 @@ impl CredHandlerOAuth2Client {
         &self,
         code: &str,
         state: Option<&str>,
+        iss: Option<&str>,
     ) -> (SessionState, CredState) {
         // Validate our csrf state
 
-        let csrf_valid = state.map(|s| s == self.csrf_state).unwrap_or_default();
+        let csrf_valid = self.is_our_state(state);
 
         if !csrf_valid {
             return (
                 SessionState::Finished,
                 CredState::Denied(BAD_OAUTH2_CSRF_STATE_MSG),
             );
+        }
+
+        // Kubidm: all providers send people back to the same address. If the answer says which one
+        // it comes from (RFC 9207), it must be this one: another provider could have sent the person
+        // on, to get the code of this one.
+        if let (Some(iss), Some(issuer)) = (iss, &self.issuer) {
+            if iss.trim_end_matches('/') != issuer.as_str().trim_end_matches('/') {
+                error!(provider = %self.provider_name, "the authorisation response is from a different issuer, refusing to proceed");
+                return (
+                    SessionState::Finished,
+                    CredState::Denied(BAD_OAUTH2_ISSUER_MSG),
+                );
+            }
         }
 
         let code_verifier = Some(self.pkce_secret.verifier().to_string());
@@ -255,6 +312,46 @@ impl CredHandlerOAuth2Client {
         )
     }
 
+    fn is_our_state(&self, state: Option<&str>) -> bool {
+        state.is_some_and(|state| state == self.csrf_state)
+    }
+
+    /// Kubidm: the provider answered with an `error`. It counts only with our `state`, as a code.
+    fn validate_authorisation_refused(
+        &self,
+        error: &str,
+        state: Option<&str>,
+    ) -> (SessionState, CredState) {
+        let reason = if self.is_our_state(state) {
+            // `?`: this is text from outside, so a line break in it stays one line in the log.
+            let error: String = error.chars().take(64).collect();
+            security_info!(provider = %self.provider_name, ?error, "the provider refused the login");
+            OAUTH2_REFUSED_MSG
+        } else {
+            BAD_OAUTH2_CSRF_STATE_MSG
+        };
+        (SessionState::Finished, CredState::Denied(reason))
+    }
+
+    /// Kubidm: finish the login of an account, when the provider has already said who it is. It
+    /// must be this provider, and the subject this account is linked with.
+    fn accept_verified_subject(&self, verified: &VerifiedSubject) -> (SessionState, CredState) {
+        if verified.provider_id != self.provider_id
+            || self.user_sub() != Some(verified.subject.as_str())
+        {
+            return (
+                SessionState::Finished,
+                CredState::Denied(BAD_OAUTH2_SUBJECT_MSG),
+            );
+        }
+        self.success(
+            &verified.subject,
+            verified.access_token.clone(),
+            verified.refresh_token.clone(),
+            verified.access_expires_at,
+        )
+    }
+
     fn validate_access_token_response(
         &self,
         response: &AccessTokenResponse,
@@ -275,6 +372,7 @@ impl CredHandlerOAuth2Client {
                     response.access_token.clone(),
                     response.refresh_token.clone(),
                     access_expires_at,
+                    None,
                 ),
             // Kubidm: verify the id_token first. Its signature needs the JWKS, which
             // the caller fetches.
@@ -328,6 +426,7 @@ impl CredHandlerOAuth2Client {
         access_token: String,
         refresh_token: Option<String>,
         access_expires_at: Duration,
+        id_token_sub: Option<String>,
     ) -> (SessionState, CredState) {
         let request = AccessTokenIntrospectRequest::from(access_token.clone());
 
@@ -336,6 +435,7 @@ impl CredHandlerOAuth2Client {
                 access_token,
                 refresh_token,
                 access_expires_at,
+                id_token_sub,
             },
             CredState::External(AuthExternal::OAuth2AccessTokenIntrospectionRequest {
                 introspection_url: endpoint.clone(),
@@ -373,11 +473,11 @@ impl CredHandlerOAuth2Client {
             issuer,
             client_id: &self.client_id,
             nonce: &self.nonce,
-            subject: &self.user_sub,
+            subject: self.user_sub(),
         };
 
-        let denied = match verify_id_token(&id_token, keys, &expect, current_time) {
-            Ok(_) => None,
+        let verified = match verify_id_token(&id_token, keys, &expect, current_time) {
+            Ok(subject) => Ok(subject),
             Err(IdTokenError::UnknownKey) if !jwks_refreshed => {
                 debug!(provider = %self.provider_name, "id_token key not in the JWKS, refreshing it");
                 return (
@@ -395,24 +495,27 @@ impl CredHandlerOAuth2Client {
                     }),
                 );
             }
-            Err(IdTokenError::UnknownKey) => Some((
+            Err(IdTokenError::UnknownKey) => Err((
                 "is signed by a key that is not in the JWKS",
                 BAD_OAUTH2_ID_TOKEN_MSG,
             )),
             Err(IdTokenError::Signature) => {
-                Some(("has an invalid signature", BAD_OAUTH2_ID_TOKEN_MSG))
+                Err(("has an invalid signature", BAD_OAUTH2_ID_TOKEN_MSG))
             }
-            Err(IdTokenError::Claims(reason)) => Some((reason, BAD_OAUTH2_ID_TOKEN_MSG)),
-            Err(IdTokenError::Subject) => Some((
-                "has a different subject than expected",
+            Err(IdTokenError::Claims(reason)) => Err((reason, BAD_OAUTH2_ID_TOKEN_MSG)),
+            Err(IdTokenError::Subject) => Err((
+                "has no subject, or a different one than expected",
                 BAD_OAUTH2_SUBJECT_MSG,
             )),
         };
 
-        if let Some((reason, msg)) = denied {
-            error!(provider = %self.provider_name, "id_token {reason}, refusing to proceed");
-            return (SessionState::Finished, CredState::Denied(msg));
-        }
+        let subject = match verified {
+            Ok(subject) => subject,
+            Err((reason, msg)) => {
+                error!(provider = %self.provider_name, "id_token {reason}, refusing to proceed");
+                return (SessionState::Finished, CredState::Denied(msg));
+            }
+        };
 
         // Both verifiers are configured: the access token must pass introspection too.
         if let Some(endpoint) = introspection_endpoint {
@@ -421,21 +524,39 @@ impl CredHandlerOAuth2Client {
                 access_token,
                 refresh_token,
                 access_expires_at,
+                Some(subject),
             );
         }
 
-        self.success(access_token, refresh_token, access_expires_at)
+        self.success(&subject, access_token, refresh_token, access_expires_at)
     }
 
+    /// Kubidm: `subject` is who the provider says it is, which was verified.
     fn success(
         &self,
+        subject: &str,
         access_token: String,
         refresh_token: Option<String>,
         access_expires_at: Duration,
     ) -> (SessionState, CredState) {
+        // Kubidm: nobody knows yet whose login this is. [`ProviderSignIn`] takes the subject out of
+        // the state. For anybody else this is a denial, never a success.
+        let Some(user) = &self.user else {
+            return (
+                SessionState::Identified(Box::new(VerifiedSubject {
+                    provider_id: self.provider_id,
+                    subject: subject.to_string(),
+                    access_token,
+                    refresh_token,
+                    access_expires_at,
+                })),
+                CredState::Denied(BAD_AUTH_TYPE_MSG),
+            );
+        };
+
         // What is the credential id here? The provider id?
         // How do we make sure that session plugin doesn't kill us?
-        let cred_id = self.user_cred_id;
+        let cred_id = user.cred_id;
 
         // We need a way to bubble up extra session metadata now.
         // Need to pass up the expiry, token, refresh token.
@@ -461,6 +582,7 @@ impl CredHandlerOAuth2Client {
         access_token: String,
         refresh_token: Option<String>,
         access_expires_at: Duration,
+        id_token_sub: Option<&str>,
         current_time: Duration,
     ) -> (SessionState, CredState) {
         // Process the response!!!
@@ -490,25 +612,30 @@ impl CredHandlerOAuth2Client {
             );
         }
 
-        if let Some(response_sub) = response.sub.as_deref() {
-            if response_sub == self.user_sub {
-                // It's all good!
-            } else {
-                error!("access token introspection returned a different subject than expected, refusing to proceed with authentication.");
-                return (
-                    SessionState::Finished,
-                    CredState::Denied(BAD_OAUTH2_SUBJECT_MSG),
-                );
-            }
-        } else {
+        // Kubidm: an empty subject names nobody.
+        let Some(response_sub) = response.sub.as_deref().filter(|sub| !sub.is_empty()) else {
             warn!("access token introspection has no subject field, unable to proceed with authentication.");
+            return (
+                SessionState::Finished,
+                CredState::Denied(BAD_OAUTH2_SUBJECT_MSG),
+            );
+        };
+
+        // Kubidm: the subject of the linked account. If the account is not known yet, the one of
+        // the id_token, if there was one: both tokens have to belong to the same person.
+        if self
+            .user_sub()
+            .or(id_token_sub)
+            .is_some_and(|expected| expected != response_sub)
+        {
+            error!("access token introspection returned a different subject than expected, refusing to proceed with authentication.");
             return (
                 SessionState::Finished,
                 CredState::Denied(BAD_OAUTH2_SUBJECT_MSG),
             );
         }
 
-        self.success(access_token, refresh_token, access_expires_at)
+        self.success(response_sub, access_token, refresh_token, access_expires_at)
     }
 
     /// Kubidm: check the optional claims of an introspection response. Each is only
@@ -544,6 +671,86 @@ impl CredHandlerOAuth2Client {
     }
 }
 
+/// Kubidm: what a provider said about the person that it sent back, after its answer was verified.
+/// Only this module can make one, so nothing else can claim that somebody signed in.
+#[derive(Clone)]
+pub struct VerifiedSubject {
+    provider_id: Uuid,
+    subject: String,
+    access_token: String,
+    refresh_token: Option<String>,
+    access_expires_at: Duration,
+}
+
+impl VerifiedSubject {
+    /// Who it is, in the words of the provider (`sub`).
+    pub(crate) fn subject(&self) -> &str {
+        &self.subject
+    }
+}
+
+/// Kubidm: a login that started with the button of a provider, so nobody knows yet whose it is. The
+/// requests to the provider and the checks of its answers are those of a login that started with a
+/// username, see [`CredHandlerOAuth2Client`]. It ends with the subject instead of a session.
+#[derive(Debug, Clone)]
+pub(crate) struct ProviderSignIn {
+    handler: CredHandlerOAuth2Client,
+}
+
+// As `CredState`.
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum ProviderSignInStep {
+    External(AuthExternal),
+    Denied(&'static str),
+    Verified(Box<VerifiedSubject>),
+}
+
+impl ProviderSignIn {
+    pub(crate) fn new(provider: &OAuth2ClientProvider) -> Self {
+        ProviderSignIn {
+            handler: CredHandlerOAuth2Client::for_user(provider, None),
+        }
+    }
+
+    pub(crate) fn provider_id(&self) -> Uuid {
+        self.handler.provider_id
+    }
+
+    pub(crate) fn provider_name(&self) -> &str {
+        &self.handler.provider_name
+    }
+
+    /// Where to send the browser. The request has no `login_hint`.
+    pub(crate) fn start(&self) -> AuthExternal {
+        let (authorisation_url, request) = self.handler.start_auth_request();
+        AuthExternal::OAuth2AuthorisationRequest {
+            authorisation_url,
+            request,
+        }
+    }
+
+    pub(crate) fn validate(
+        &mut self,
+        cred: &AuthCredential,
+        current_time: Duration,
+    ) -> ProviderSignInStep {
+        let step = self.handler.validate(cred, current_time);
+        let state = std::mem::replace(&mut self.handler.session_state, SessionState::Finished);
+        match (step, state) {
+            (_, SessionState::Identified(subject)) => ProviderSignInStep::Verified(subject),
+            (CredState::External(request), state) => {
+                self.handler.session_state = state;
+                ProviderSignInStep::External(request)
+            }
+            (CredState::Denied(reason), _) => ProviderSignInStep::Denied(reason),
+            // The handler has no account, so it can't say either.
+            (CredState::Success { .. } | CredState::Continue(_), _) => {
+                ProviderSignInStep::Denied(BAD_AUTH_TYPE_MSG)
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -554,7 +761,7 @@ mod tests {
     /// The time the introspection response is validated at, in seconds since the epoch.
     const NOW: u64 = 1_800_000_000;
 
-    fn handler(issuer: Option<&str>) -> CredHandlerOAuth2Client {
+    fn provider(issuer: Option<&str>) -> OAuth2ClientProvider {
         let mut provider = OAuth2ClientProvider::new_test(
             CLIENT_ID,
             "https://idp.example.com",
@@ -562,6 +769,11 @@ mod tests {
             "https://idp.example.com/introspect",
         );
         provider.issuer = issuer.map(|iss| Url::parse(iss).expect("invalid test issuer"));
+        provider
+    }
+
+    fn handler(issuer: Option<&str>) -> CredHandlerOAuth2Client {
+        let provider = provider(issuer);
         let cred = OAuth2AccountCredential {
             provider: provider.uuid,
             cred_id: Uuid::new_v4(),
@@ -594,6 +806,7 @@ mod tests {
             "access_token".to_string(),
             None,
             Duration::from_secs(NOW + 300),
+            None,
             Duration::from_secs(NOW),
         );
         assert!(matches!(state, SessionState::Finished));
@@ -659,11 +872,213 @@ mod tests {
         };
         assert_denied(&handler, &response, BAD_OAUTH2_SUBJECT_MSG);
 
-        let response = OAuth2ClientIntrospectResponse {
-            sub: None,
-            ..valid_response()
+        for sub in [None, Some(String::new())] {
+            let response = OAuth2ClientIntrospectResponse {
+                sub,
+                ..valid_response()
+            };
+            assert_denied(&handler, &response, BAD_OAUTH2_SUBJECT_MSG);
+        }
+    }
+
+    fn code(state: &str, iss: Option<&str>) -> AuthCredential {
+        AuthCredential::OAuth2AuthorisationResponse {
+            code: "code".to_string(),
+            state: Some(state.to_string()),
+            iss: iss.map(str::to_string),
+        }
+    }
+
+    /// RFC 9207: a code of another provider is not sent to this one.
+    #[test]
+    fn test_oauth2_client_authorisation_response_issuer() {
+        let now = Duration::from_secs(NOW);
+        for (configured, sent) in [
+            (Some(ISSUER), Some(ISSUER)),
+            (Some(ISSUER), Some("https://idp.example.com/realms/main/")),
+            // Most providers don't send it.
+            (Some(ISSUER), None),
+            (None, Some("https://anything.example.com")),
+        ] {
+            let mut handler = handler(configured);
+            let answer = code(&handler.csrf_state, sent);
+            assert!(
+                matches!(
+                    handler.validate(&answer, now),
+                    CredState::External(AuthExternal::OAuth2AccessTokenRequest { .. })
+                ),
+                "{sent:?} must be accepted for {configured:?}"
+            );
+        }
+
+        for sent in ["https://evil.example.com", "https://idp.example.com", ""] {
+            let mut handler = handler(Some(ISSUER));
+            let answer = code(&handler.csrf_state, Some(sent));
+            assert!(
+                matches!(
+                    handler.validate(&answer, now),
+                    CredState::Denied(BAD_OAUTH2_ISSUER_MSG)
+                ),
+                "{sent:?} must be denied"
+            );
+            assert!(matches!(handler.session_state, SessionState::Finished));
+        }
+    }
+
+    /// An error of the provider ends the login, and only says so with our state.
+    #[test]
+    fn test_oauth2_client_authorisation_refused() {
+        let now = Duration::from_secs(NOW);
+        let our_state = handler(Some(ISSUER));
+        for (state, msg) in [
+            (Some(our_state.csrf_state.clone()), OAUTH2_REFUSED_MSG),
+            (Some("other".to_string()), BAD_OAUTH2_CSRF_STATE_MSG),
+            (None, BAD_OAUTH2_CSRF_STATE_MSG),
+        ] {
+            let mut handler = our_state.clone();
+            let answer = AuthCredential::OAuth2AuthorisationRefused {
+                error: "access_denied".to_string(),
+                state,
+            };
+            assert!(matches!(handler.validate(&answer, now), CredState::Denied(m) if m == msg));
+            assert!(matches!(handler.session_state, SessionState::Finished));
+        }
+    }
+
+    fn token_response() -> AuthCredential {
+        AuthCredential::OAuth2AccessTokenResponse {
+            response: AccessTokenResponse {
+                access_token: "access_token".to_string(),
+                token_type: kubidm_proto::oauth2::AccessTokenType::Bearer,
+                issued_token_type: None,
+                expires_in: 300,
+                refresh_token: Some("refresh_token".to_string()),
+                scope: BTreeSet::new(),
+                id_token: None,
+            },
+        }
+    }
+
+    /// A sign-in without an account, up to what the provider says about the access token.
+    fn provider_sign_in(
+        provider: &OAuth2ClientProvider,
+        response: OAuth2ClientIntrospectResponse,
+    ) -> ProviderSignInStep {
+        let now = Duration::from_secs(NOW);
+        let mut sign_in = ProviderSignIn::new(provider);
+        let AuthExternal::OAuth2AuthorisationRequest { request, .. } = sign_in.start() else {
+            panic!("no authorisation request");
         };
-        assert_denied(&handler, &response, BAD_OAUTH2_SUBJECT_MSG);
+        assert_eq!(request.oidc_ext.login_hint, None);
+        let state = request.state.expect("state");
+        assert!(matches!(
+            sign_in.validate(&code(&state, None), now),
+            ProviderSignInStep::External(AuthExternal::OAuth2AccessTokenRequest { .. })
+        ));
+        assert!(matches!(
+            sign_in.validate(&token_response(), now),
+            ProviderSignInStep::External(
+                AuthExternal::OAuth2AccessTokenIntrospectionRequest { .. }
+            )
+        ));
+        let response = AuthCredential::OAuth2AccessTokenIntrospectResponse { response };
+        let step = sign_in.validate(&response, now);
+        // Whatever it was, nothing can follow.
+        assert!(matches!(
+            sign_in.validate(&response, now),
+            ProviderSignInStep::Denied(BAD_AUTH_TYPE_MSG)
+        ));
+        step
+    }
+
+    #[test]
+    fn test_oauth2_client_provider_sign_in() {
+        let provider = provider(Some(ISSUER));
+        let ProviderSignInStep::Verified(subject) = provider_sign_in(&provider, valid_response())
+        else {
+            panic!("not verified");
+        };
+        assert_eq!(subject.subject(), USER_SUB);
+
+        for (response, msg) in [
+            (
+                OAuth2ClientIntrospectResponse {
+                    active: false,
+                    ..valid_response()
+                },
+                BAD_OAUTH2_SESSION_MSG,
+            ),
+            (
+                OAuth2ClientIntrospectResponse {
+                    client_id: Some("another_client".to_string()),
+                    ..valid_response()
+                },
+                BAD_OAUTH2_SESSION_MSG,
+            ),
+            (
+                OAuth2ClientIntrospectResponse {
+                    sub: None,
+                    ..valid_response()
+                },
+                BAD_OAUTH2_SUBJECT_MSG,
+            ),
+            (
+                OAuth2ClientIntrospectResponse {
+                    sub: Some(String::new()),
+                    ..valid_response()
+                },
+                BAD_OAUTH2_SUBJECT_MSG,
+            ),
+        ] {
+            assert!(
+                matches!(provider_sign_in(&provider, response), ProviderSignInStep::Denied(m) if m == msg)
+            );
+        }
+    }
+
+    /// The session of an account takes a verified subject only from its own provider, and only the
+    /// one that the account is linked with.
+    #[test]
+    fn test_oauth2_client_accepts_verified_subject() {
+        let now = Duration::from_secs(NOW);
+        let provider = provider(Some(ISSUER));
+        let link = |user_sub: &str| OAuth2AccountCredential {
+            provider: provider.uuid,
+            cred_id: Uuid::new_v4(),
+            user_id: "user".to_string(),
+            user_sub: user_sub.to_string(),
+        };
+        let ProviderSignInStep::Verified(subject) = provider_sign_in(&provider, valid_response())
+        else {
+            panic!("not verified");
+        };
+        let verified = AuthCredential::OAuth2VerifiedSubject(subject);
+
+        let cred = link(USER_SUB);
+        let mut handler = CredHandlerOAuth2Client::new(&provider, &cred);
+        assert!(matches!(
+            handler.validate(&verified, now),
+            CredState::Success { auth_type: AuthType::OAuth2Trust, cred_id, .. }
+                if cred_id == cred.cred_id
+        ));
+        // Once.
+        assert!(matches!(
+            handler.validate(&verified, now),
+            CredState::Denied(BAD_AUTH_TYPE_MSG)
+        ));
+
+        for mut handler in [
+            CredHandlerOAuth2Client::new(&provider, &link("another_subject")),
+            // The same subject at another provider.
+            self::handler(Some(ISSUER)),
+            // No account at all.
+            CredHandlerOAuth2Client::for_user(&provider, None),
+        ] {
+            assert!(matches!(
+                handler.validate(&verified, now),
+                CredState::Denied(BAD_OAUTH2_SUBJECT_MSG)
+            ));
+        }
     }
 
     #[test]
@@ -752,6 +1167,7 @@ mod tests {
             "access_token".to_string(),
             None,
             Duration::from_secs(1_300),
+            None,
             Duration::from_secs(999),
         );
         assert!(matches!(cred_state, CredState::Success { .. }));
@@ -777,6 +1193,17 @@ mod tests {
 
         /// A handler for an id_token federation, optionally also with introspection.
         fn handler(introspection: bool) -> CredHandlerOAuth2Client {
+            let provider = provider(introspection);
+            let cred = OAuth2AccountCredential {
+                provider: provider.uuid,
+                cred_id: Uuid::new_v4(),
+                user_id: "user".to_string(),
+                user_sub: SUBJECT.to_string(),
+            };
+            CredHandlerOAuth2Client::new(&provider, &cred)
+        }
+
+        fn provider(introspection: bool) -> OAuth2ClientProvider {
             let mut provider = OAuth2ClientProvider::new_test(
                 CLIENT_ID,
                 "https://idp.example.com",
@@ -791,13 +1218,7 @@ mod tests {
                 introspection_endpoint: introspection
                     .then(|| Url::parse(INTROSPECT_URL).expect("invalid test url")),
             };
-            let cred = OAuth2AccountCredential {
-                provider: provider.uuid,
-                cred_id: Uuid::new_v4(),
-                user_id: "user".to_string(),
-                user_sub: SUBJECT.to_string(),
-            };
-            CredHandlerOAuth2Client::new(&provider, &cred)
+            provider
         }
 
         fn token_response(id_token: Option<String>) -> AccessTokenResponse {
@@ -821,6 +1242,7 @@ mod tests {
             let cred = AuthCredential::OAuth2AuthorisationResponse {
                 code: "code".to_string(),
                 state: Some(state),
+                iss: None,
             };
             assert!(matches!(
                 handler.validate(&cred, now()),
@@ -1043,6 +1465,51 @@ mod tests {
                 jwks(&mut handler, vec![signer.jwk()]),
                 CredState::Denied(BAD_OAUTH2_ID_TOKEN_MSG)
             ));
+        }
+
+        /// Without an account, the id_token says who it is. With introspection too, both have to
+        /// name the same person.
+        #[test]
+        fn test_oauth2_client_id_token_provider_sign_in() {
+            let signer = Signer::es256("key");
+            for (introspection, expected) in [
+                (None, Ok(SUBJECT)),
+                (Some(SUBJECT), Ok(SUBJECT)),
+                (Some("attacker"), Err(BAD_OAUTH2_SUBJECT_MSG)),
+            ] {
+                let mut sign_in = ProviderSignIn::new(&provider(introspection.is_some()));
+                let id_token = signer.sign_with_kid(&claims(&sign_in.handler));
+                assert!(is_jwks_request(
+                    &submit_id_token(&mut sign_in.handler, Some(id_token)),
+                    false
+                ));
+                let keys = AuthCredential::OAuth2JwksResponse {
+                    keys: vec![signer.jwk()],
+                };
+                let mut step = sign_in.validate(&keys, now());
+                if let Some(sub) = introspection {
+                    assert!(matches!(
+                        step,
+                        ProviderSignInStep::External(
+                            AuthExternal::OAuth2AccessTokenIntrospectionRequest { .. }
+                        )
+                    ));
+                    let response = AuthCredential::OAuth2AccessTokenIntrospectResponse {
+                        response: OAuth2ClientIntrospectResponse {
+                            active: true,
+                            sub: Some(sub.to_string()),
+                            ..Default::default()
+                        },
+                    };
+                    step = sign_in.validate(&response, now());
+                }
+                let result = match &step {
+                    ProviderSignInStep::Verified(subject) => Ok(subject.subject()),
+                    ProviderSignInStep::Denied(reason) => Err(*reason),
+                    ProviderSignInStep::External(_) => panic!("not finished"),
+                };
+                assert_eq!(result, expected);
+            }
         }
 
         /// The longest flow: an unknown key, a JWKS refresh that has it, then

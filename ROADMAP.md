@@ -52,8 +52,8 @@ the book workflow builds it once the first stable release tag exists.
   3. `kubidmd database verify` also checks indirect memberships.
   4. The purge that can fail with `ReplInvalidRUVState`.
 - **Web interface** ([U2](#u2-end-user-essentials), [U3](#u3-admin-console-ga),
-  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): done are the dashboard and delegations. Then SCIM
-  targets, access rule conditions, sign-in policies, federation providers, and last the "Sign in with" buttons.
+  [U4](#u4-operations-dashboard-read-only), [U5](#u5-policy-editors)): done are the dashboard, delegations, SCIM
+  targets, access rule conditions, sign-in policies, federation providers, and the "Sign in with" buttons.
 - **Server:** administrators can end the sessions of another person on the person page (the API and the CLI can), the
   [status APIs and the provider list](#backend-prerequisites-for-the-ui) that these pages need, OAuth2 client
   credentials for outbound SCIM, recovery across several key rotations, and the Shared Signals transmitter. The status
@@ -282,7 +282,7 @@ thing that it explains. Nothing in the UI may depend on it, and it only fades fo
 
 | Item                                                                                                                                                                                            | Backend                                                            | Status | PR                                                 |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------ | -------------------------------------------------- |
-| "Sign in with {IdP}" buttons on the login page. After upstream token rework if the login-flow change needs a new token format or field                                                          | ✅ federation has a CLI and SDK. No public provider list is needed | ⏳     |                                                    |
+| "Sign in with {IdP}" buttons on the login page. No token format or field changed                                                                                                                | ✅ federation has a CLI and SDK. No public provider list is needed | ✅     |                                                    |
 | Approvals inbox: approve or reject with a comment, plus a "my requests" view                                                                                                                    | ✅ (#683)                                                          | ✅     | [#730](https://github.com/pando85/kubidm/pull/730) |
 | "My access" page: my groups, time-bounded expiry and pending requests                                                                                                                           | ✅                                                                 | ✅     | [#758](https://github.com/pando85/kubidm/pull/758) |
 | Sign-in policy denied page with the reason, in general words (#668 only logged it). When a policy needs a stronger or more recent sign-in, the page says so and offers "Sign in with a passkey" | ✅                                                                 | ✅     | [#754](https://github.com/pando85/kubidm/pull/754) |
@@ -307,7 +307,8 @@ viewed, created and deleted there, and are changed with the command line tool.
 | Federation provider management and account linking    | ✅ CLI and SDK for federation and account links | ✅     |                                                    |
 
 The command line tool and the SDK for federation providers and account linking are done
-([#764](https://github.com/pando85/kubidm/pull/764)), so the federation pages can start.
+([#764](https://github.com/pando85/kubidm/pull/764)), and the federation pages and the sign-in buttons use the same
+entries.
 
 An access control profile can need an unlocked session also to read (`acp_require_reauth`, `acp_reauth_max_age`). Then
 the lists and the pages for a record that isn't there offer to unlock. They don't say whether that shows more. No

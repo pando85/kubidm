@@ -1,6 +1,7 @@
 use super::{
     band::Band,
     constants::Urls,
+    login::{LoginDeniedView, LoginDisplayCtx},
     navbar::{NavbarCtx, Page},
     signin_policy::SignInDeniedView,
 };
@@ -9,7 +10,9 @@ use askama::Template;
 use askama_web::WebTemplate;
 use axum::{extract::Path, http::StatusCode};
 use kubidmd_lib::{
-    idm::signin_policy::SignInCause, prelude::Uuid, server::admin_pages::AdminPages,
+    idm::{provider_sign_in::PROVIDER_SIGN_IN_REFUSED, signin_policy::SignInCause},
+    prelude::Uuid,
+    server::admin_pages::AdminPages,
     value::CredentialType,
 };
 
@@ -102,6 +105,24 @@ pub(super) async fn view_sign_in_denied_get(
         cause,
         request_url: Some(Urls::Apps.to_string()),
     })
+}
+
+/// The page of someone who signed in with their provider, and has no account here to open. A real
+/// one needs a provider that answers.
+pub(super) async fn view_provider_refused_get(
+    DomainInfo(domain_info): DomainInfo,
+) -> LoginDeniedView {
+    LoginDeniedView {
+        display_ctx: LoginDisplayCtx {
+            domain_info,
+            oauth2: None,
+            reauth: None,
+            error: None,
+        },
+        reason: PROVIDER_SIGN_IN_REFUSED.to_string(),
+        operation_id: Uuid::nil(),
+        signed_in: false,
+    }
 }
 
 #[cfg(test)]

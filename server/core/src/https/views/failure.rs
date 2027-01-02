@@ -13,6 +13,7 @@ use axum::{
 };
 use axum_htmx::HX_REQUEST;
 use kubidm_proto::internal::OperationError;
+use kubidmd_lib::idm::provider_sign_in::PROVIDER_SIGN_IN_REFUSED;
 use uuid::Uuid;
 
 impl UnrecoverableErrorView {
@@ -78,6 +79,15 @@ impl Denial {
             | "password is in badlist" => (
                 "What you signed in with is no longer allowed for this account.",
                 "Ask your administrator for a link to set up something new.",
+            ),
+            // One text for every account that the provider can't open, so that it tells nothing.
+            PROVIDER_SIGN_IN_REFUSED => (
+                "You can't sign in with that service here.",
+                "Start again with your username, or ask your administrator.",
+            ),
+            "oauth2 provider refused the login" => (
+                "The other service did not sign you in.",
+                "Start again, or choose another way to sign in.",
             ),
             "oauth2 session expired" => ("Signing in took too long.", "Start again."),
             SIGN_IN_GONE => (
@@ -238,6 +248,15 @@ mod tests {
         assert_eq!(known.what, "The password or the code was wrong.");
         // The same text whichever of the two was wrong.
         assert_eq!(known.what, Denial::new("incorrect password").what);
+
+        // Nothing about the account: not that there is none, or why it may not sign in.
+        let provider = Denial::new(PROVIDER_SIGN_IN_REFUSED);
+        assert_eq!(provider.what, "You can't sign in with that service here.");
+        for word in ["account", "linked", "expired"] {
+            assert!(!format!("{} {}", provider.what, provider.next).contains(word));
+        }
+        let refused = Denial::new("oauth2 provider refused the login");
+        assert_eq!(refused.what, "The other service did not sign you in.");
 
         let unknown = Denial::new(EVIL);
         assert_eq!(unknown.what, format!("Reason: {EVIL}"));

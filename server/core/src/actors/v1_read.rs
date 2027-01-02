@@ -33,6 +33,7 @@ use kubidmd_lib::{
             AuthorisationRequestContext, AuthoriseReject, AuthoriseResponse, JwkKeySet,
             Oauth2Error, Oauth2Rfc8414MetadataResponse, OidcDiscoveryResponse, OidcToken,
         },
+        provider_sign_in::SignInProvider,
         server::{DomainInfoRead, IdmServerTransaction, UnixAuthResult},
         serviceaccount::ListApiTokenEvent,
     },
@@ -1531,6 +1532,11 @@ impl QueryServerReadV1 {
             )),
         };
         Some(res)
+    }
+
+    /// Kubidm: the providers that have a button on the login page.
+    pub fn sign_in_providers(&self) -> Vec<SignInProvider> {
+        self.idms.sign_in_providers()
     }
 
     pub fn domain_info_read(&self) -> DomainInfoRead {

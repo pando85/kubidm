@@ -41,7 +41,7 @@ pub(crate) enum IdTokenError {
     Signature,
     /// The token is valid but one of its claims is not acceptable.
     Claims(&'static str),
-    /// The token is valid but for a different subject than the linked account.
+    /// The token is valid but has no subject, or another one than the linked account.
     Subject,
 }
 
@@ -50,7 +50,9 @@ pub(crate) struct IdTokenExpectations<'a> {
     pub(crate) issuer: &'a Url,
     pub(crate) client_id: &'a str,
     pub(crate) nonce: &'a str,
-    pub(crate) subject: &'a str,
+    /// The subject of the linked account. `None` if the login started without an account: then the
+    /// token says who it is.
+    pub(crate) subject: Option<&'a str>,
 }
 
 /// Parse an id_token, and reject it unless it is signed with an allowed algorithm.
@@ -66,13 +68,14 @@ pub(crate) fn parse_id_token(id_token: &str) -> Result<JwsCompact, &'static str>
     }
 }
 
-/// Verify the signature of `id_token` with one of `keys`, then check its claims.
+/// Verify the signature of `id_token` with one of `keys`, then check its claims. Returns the
+/// subject.
 pub(crate) fn verify_id_token(
     id_token: &JwsCompact,
     keys: &[Jwk],
     expect: &IdTokenExpectations<'_>,
     current_time: Duration,
-) -> Result<OAuth2ClientIdTokenClaims, IdTokenError> {
+) -> Result<String, IdTokenError> {
     let verified = verify_signature(id_token, keys)?;
 
     let claims: OAuth2ClientIdTokenClaims = verified.from_json().map_err(|err| {
@@ -81,7 +84,13 @@ pub(crate) fn verify_id_token(
     })?;
 
     check_claims(&claims, expect, current_time)?;
-    Ok(claims)
+
+    // An empty subject names nobody.
+    claims
+        .sub
+        .filter(|sub| !sub.is_empty())
+        .filter(|sub| expect.subject.is_none_or(|expected| expected == sub))
+        .ok_or(IdTokenError::Subject)
 }
 
 fn verify_signature(id_token: &JwsCompact, keys: &[Jwk]) -> Result<Jws, IdTokenError> {
@@ -161,7 +170,8 @@ fn strip_one_slash(value: &str) -> &str {
     value.strip_suffix('/').unwrap_or(value)
 }
 
-/// Check the claims of a verified id_token, per OpenID Connect Core 1.0 section 3.1.3.7.
+/// Check the claims of a verified id_token, per OpenID Connect Core 1.0 section 3.1.3.7, except for
+/// the subject.
 fn check_claims(
     claims: &OAuth2ClientIdTokenClaims,
     expect: &IdTokenExpectations<'_>,
@@ -218,10 +228,6 @@ fn check_claims(
 
     if claims.nonce.as_deref() != Some(expect.nonce) {
         return Err(IdTokenError::Claims("has a different nonce"));
-    }
-
-    if claims.sub.as_deref() != Some(expect.subject) {
-        return Err(IdTokenError::Subject);
     }
 
     Ok(())
@@ -357,7 +363,7 @@ mod tests {
         Url::parse(ISSUER).expect("invalid issuer")
     }
 
-    fn verify(id_token: &str, keys: &[Jwk]) -> Result<OAuth2ClientIdTokenClaims, IdTokenError> {
+    fn verify(id_token: &str, keys: &[Jwk]) -> Result<String, IdTokenError> {
         verify_with_issuer(id_token, keys, &issuer())
     }
 
@@ -365,13 +371,13 @@ mod tests {
         id_token: &str,
         keys: &[Jwk],
         issuer: &Url,
-    ) -> Result<OAuth2ClientIdTokenClaims, IdTokenError> {
+    ) -> Result<String, IdTokenError> {
         let id_token = parse_id_token(id_token).map_err(IdTokenError::Claims)?;
         let expect = IdTokenExpectations {
             issuer,
             client_id: CLIENT_ID,
             nonce: NONCE,
-            subject: SUBJECT,
+            subject: Some(SUBJECT),
         };
         verify_id_token(&id_token, keys, &expect, Duration::from_secs(NOW))
     }
@@ -405,12 +411,39 @@ mod tests {
         (token, jwk)
     }
 
+    /// A login without an account learns the subject from the token. It still needs one.
+    #[test]
+    fn test_id_token_unknown_subject() {
+        let signer = Signer::es256("key");
+        let verify_sub = |sub: serde_json::Value| {
+            let token = signer.sign_with_kid(&claims_with(&json!({ "sub": sub })));
+            let id_token = parse_id_token(&token).map_err(IdTokenError::Claims)?;
+            let issuer = issuer();
+            let expect = IdTokenExpectations {
+                issuer: &issuer,
+                client_id: CLIENT_ID,
+                nonce: NONCE,
+                subject: None,
+            };
+            verify_id_token(
+                &id_token,
+                &[signer.jwk()],
+                &expect,
+                Duration::from_secs(NOW),
+            )
+        };
+        assert_eq!(verify_sub(json!("anybody")), Ok("anybody".to_string()));
+        for sub in [json!(""), json!(null)] {
+            assert_eq!(verify_sub(sub), Err(IdTokenError::Subject));
+        }
+    }
+
     #[test]
     fn test_id_token_valid_es256_and_rs256() {
         for signer in [Signer::es256("ec-key"), Signer::rs256("rsa-key")] {
             let token = signer.sign_with_kid(&valid_claims());
-            let claims = verify(&token, &[signer.jwk()]).expect("must be accepted");
-            assert_eq!(claims.sub.as_deref(), Some(SUBJECT));
+            let subject = verify(&token, &[signer.jwk()]).expect("must be accepted");
+            assert_eq!(subject, SUBJECT);
         }
     }
 
@@ -801,7 +834,7 @@ mod tests {
             issuer: &issuer,
             client_id: CLIENT_ID,
             nonce: NONCE,
-            subject: SUBJECT,
+            subject: Some(SUBJECT),
         };
         verify_id_token(
             &id_token,

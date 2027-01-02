@@ -92,6 +92,11 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             "/login/begin",
             post(login::view_login_begin_post).get(|| async { Redirect::to("/ui") }),
         )
+        // Kubidm: the button of an outside identity provider.
+        .route(
+            "/login/provider",
+            post(login::view_login_provider_post).get(|| async { Redirect::to("/ui") }),
+        )
         .route(
             "/login/mech_choose",
             post(login::view_login_mech_choose_post).get(|| async { Redirect::to("/ui") }),
@@ -204,6 +209,10 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             .route(
                 "/_lab/sign_in_denied/{cause}",
                 get(ui_lab::view_sign_in_denied_get),
+            )
+            .route(
+                "/_lab/provider_refused",
+                get(ui_lab::view_provider_refused_get),
             )
     } else {
         unguarded_router
