@@ -48,11 +48,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Changed
 
-- Sign-in through an outside identity provider: if the answer names an issuer (`iss`) of another one of your providers,
-  the sign-in is now refused, also for an `OAuth2Client` provider that was set up in Kanidm. Such a provider can't have
-  an `oauth2_issuer` to compare the name with, and before, it was not checked. So a bad provider could pass off the
-  answer of another one as its own, and sign in as somebody else. Providers from Kanidm go on working, and you don't
-  have to change them. See
+- Sign-in through an outside identity provider: an `OAuth2Client` provider that was set up in Kanidm can't have an
+  `oauth2_issuer`, so the issuer (`iss`) in its answer was not checked. A bad provider could pass off the answer of
+  another one as its own, and sign in as somebody else. Now the sign-in is refused if the issuer is the one of another
+  provider that you have set up, unless both sign people in on the same host. Any other issuer is accepted, with a
+  warning in the log. Providers from Kanidm go on working, and you don't have to change them. See
   [Changes during a login](https://pando85.github.io/kubidm/master/integrations/oauth2_federation.html#changes-during-a-login)
 - Login page: a page of another website can no longer begin a sign-in in your browser, neither with a button nor with a
   username. Another host below your domain counts as another website too. Links to the login page still work

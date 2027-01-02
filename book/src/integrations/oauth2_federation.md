@@ -94,9 +94,15 @@ ignored). Otherwise the login is denied. Many IdPs don't return their issuer, se
 [Security considerations](#security-considerations).
 
 A federation always has an `oauth2_issuer`. An upstream `OAuth2Client` provider can't have one. Its login is denied only
-if the returned issuer belongs to another one of your IdPs: it has the scheme, host and port of that IdP's issuer or
-authorisation endpoint, and not those of the provider's own authorisation endpoint. Any other issuer is accepted, with a
-warning in the log. Add the IdP as a federation to have its issuer checked exactly.
+if the returned issuer belongs to another one of your IdPs:
+
+- It is the `oauth2_issuer` of that IdP (one trailing `/` is ignored). If that IdP has none, the scheme, host and port
+  of its authorisation endpoint count.
+- The scheme, host and port of the provider's own authorisation endpoint differ from those of the returned issuer, and
+  from those of the other IdP's authorisation endpoint.
+
+Any other issuer is accepted, with a warning in the log. Add the IdP as a federation to have its issuer checked exactly.
+Until you link the accounts to the federation, they go on signing in through the old provider.
 
 ### Invalid federations
 
@@ -147,8 +153,9 @@ administrator account.
   already, and get hold of the answer that was meant for Kubidm. With it, it can log in as the account that is linked
   there. Kubidm notices this if that other IdP returns its issuer (`iss`, see
   [Changes during a login](#changes-during-a-login)). If it doesn't, nothing stops it. If the bad IdP is an upstream
-  `OAuth2Client` provider, two more cases are not noticed: the returned issuer is on a host that Kubidm doesn't know
-  from your other IdPs, or both IdPs are on the same host. Only add IdPs that you trust with all linked accounts.
+  `OAuth2Client` provider, two more cases are not noticed: the returned issuer is not one that Kubidm knows from your
+  other IdPs, or both IdPs have their authorisation endpoint on the same host. Only add IdPs that you trust with all
+  linked accounts.
 
 ## Managing federations
 

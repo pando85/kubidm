@@ -190,20 +190,26 @@ impl CredHandlerOAuth2Client {
             return false;
         }
 
-        // Two providers can be on one host, such as two realms. Then we can't tell them apart.
-        // The issuer itself has the origin of the issuer, so the origin is enough to compare.
+        // Two providers can have one login host: two realms, or the same provider that was added again
+        // as a federation. Then we can't tell them apart. The issuer can be on a host that is shared
+        // too, so if it is known, only the whole issuer counts.
+        let own_origin = self.authorisation_endpoint.origin();
         let other = Url::parse(iss)
-            .map(|iss| iss.origin())
             .ok()
-            .filter(|origin| *origin != self.authorisation_endpoint.origin())
-            .and_then(|origin| {
+            .filter(|iss| iss.origin() != own_origin)
+            .and_then(|iss| {
                 providers.find(|provider| {
+                    let origin = provider.authorisation_endpoint.origin();
                     provider.uuid != self.provider_id
-                        && (provider.authorisation_endpoint.origin() == origin
-                            || provider
-                                .issuer
-                                .as_ref()
-                                .is_some_and(|issuer| issuer.origin() == origin))
+                        && origin != own_origin
+                        && match &provider.issuer {
+                            Some(issuer) => {
+                                let [iss, issuer] = [iss.as_str(), issuer.as_str()]
+                                    .map(|url| url.strip_suffix('/').unwrap_or(url));
+                                iss == issuer
+                            }
+                            None => iss.origin() == origin,
+                        }
                 })
             });
 
@@ -1016,17 +1022,26 @@ mod tests {
     /// refused, with a username and with the button.
     #[test]
     fn test_oauth2_client_answer_of_another_provider() {
-        // All of it is on https://idp.example.com.
+        let other_provider = |domain: &str, issuer: Option<&str>| {
+            let mut provider =
+                OAuth2ClientProvider::new_test("other_client_id", domain, ["openid"], domain);
+            provider.issuer = issuer.map(|iss| Url::parse(iss).expect("url"));
+            provider
+        };
+        // It signs people in at https://idp.example.com.
         let own = provider(None);
-        let same_host = provider(Some("https://idp.example.com/realms/other"));
-        let mut other = OAuth2ClientProvider::new_test(
-            "other_client_id",
-            "https://login.example.org",
-            ["openid"],
-            "https://login.example.org/introspect",
-        );
-        other.issuer = Some(Url::parse("https://accounts.example.org/main").expect("url"));
-        let all = [own.clone(), same_host, other];
+        let all = [
+            own.clone(),
+            // Another realm there, and the same provider again as a federation. Its issuer is on
+            // another host.
+            provider(Some("https://idp.example.com/realms/other")),
+            provider(Some("https://issuer.example.com/main")),
+            other_provider(
+                "https://login.example.org",
+                Some("https://accounts.example.org/main"),
+            ),
+            other_provider("https://old.example.net", None),
+        ];
 
         let with_username = handler_of(&own);
         let with_button = ProviderSignIn::new(&own);
@@ -1045,9 +1060,10 @@ mod tests {
         for sent in [
             "https://accounts.example.org/main",
             "https://accounts.example.org/main/",
-            "https://accounts.example.org/another",
-            "https://login.example.org",
-            "https://LOGIN.example.org:443/",
+            "https://ACCOUNTS.example.org:443/main",
+            // This one has no issuer, so its login host counts.
+            "https://old.example.net",
+            "https://old.example.net/main",
         ] {
             assert!(check(Some(sent), &all), "{sent}");
             // It is unknown if there is no other provider.
@@ -1058,11 +1074,17 @@ mod tests {
             // Its own host, also if another provider is there too.
             Some(ISSUER),
             Some("https://idp.example.com/realms/other"),
+            // The same provider, which was added again as a federation.
+            Some("https://issuer.example.com/main"),
+            // Another tenant on the host of an issuer that we know.
+            Some("https://accounts.example.org/own"),
+            // That provider has another issuer.
+            Some("https://login.example.org"),
             // Nobody knows these.
             Some("https://unknown.example.net"),
-            Some("https://login.example.org:8443"),
-            Some("http://login.example.org"),
-            Some("https://login.example.org.example.net"),
+            Some("https://old.example.net:8443"),
+            Some("http://old.example.net"),
+            Some("https://old.example.net.example.com"),
             Some("not an address"),
             Some(""),
         ] {
@@ -1070,7 +1092,7 @@ mod tests {
         }
 
         // These are for `validate`, which refuses both.
-        let sent = Some("https://login.example.org");
+        let sent = Some("https://accounts.example.org/main");
         let not_ours = code("other", sent);
         assert!(!with_username.is_answer_of_another(&not_ours, all.iter()));
         let with_issuer = handler(Some(ISSUER));
