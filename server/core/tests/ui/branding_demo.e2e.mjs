@@ -16,9 +16,9 @@ const APPS = [
     ["letterbox", "Letterbox", "mail", "everyday", "mill_staff"],
     ["shift_rota", "Shift Rota", "rota", "everyday", "mill_staff"],
     ["mill_handbook", "Mill Handbook", "handbook", "everyday", "mill_staff"],
-    ["stockroom", "Stockroom", "stock", "production", "press_floor"],
-    ["press_floor", "Press Floor", "press", "production", "press_floor"],
-    ["ink_recipes", "Ink Recipes", "ink", "production", "press_floor"],
+    ["stockroom", "Stockroom", "stock", "production", "press_hall"],
+    ["press_floor", "Press Floor", "press", "production", "press_hall"],
+    ["ink_recipes", "Ink Recipes", "ink", "production", "press_hall"],
     ["order_ledger", "Order Ledger", "orders", "office", "accounts"],
     ["payslips", "Payslips", "pay", "office", "mill_staff"],
     ["wages_admin", "Wages Admin", "wages", "office", "wages_office"],
@@ -34,7 +34,7 @@ const PEOPLE = [
 ];
 const GROUPS = [
     ["mill_staff", "Everyone who works at the mill.", PEOPLE.map(([name]) => name)],
-    ["press_floor", "Runs the presses and mixes the ink.", ["wren.halloway", "callum.strand", "yuki.amberley"]],
+    ["press_hall", "Runs the presses and mixes the ink.", ["wren.halloway", "callum.strand", "yuki.amberley"]],
     ["bindery", "Folds, sews and binds the books.", ["anouk.desrosiers", "tobias.fennimore"]],
     ["accounts", "Orders, invoices and payments.", ["marisol.quintero", "wren.halloway"]],
     ["wages_office", "Pays the wages.", ["marisol.quintero"]],
