@@ -1517,6 +1517,7 @@ fn sdk_self_federation(rsclient: &KubidmClient, client_secret: &str) -> Oauth2Fe
         jwks_uri: None,
         token_introspect_endpoint: Some(rsclient.make_url(OAUTH2_TOKEN_INTROSPECT_ENDPOINT)),
         request_scopes: vec!["openid".to_string(), "email".to_string()],
+        display_name: None,
         description: Some("Self".to_string()),
     }
 }
