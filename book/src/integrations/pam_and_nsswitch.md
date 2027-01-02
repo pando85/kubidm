@@ -433,7 +433,7 @@ auth       required                    pam_faillock.so      authsucc
 # A local account is for pam_unix alone. Kubidm decides for its own accounts.
 account    [success=1 default=ignore]  pam_localuser.so
 account    [success=2 ignore=ignore module_unknown=ignore default=die]  pam_kubidm.so  ignore_unknown_user
-# Does nothing. It keeps the line above "pam_localuser" right if the pam_kubidm line is gone.
+# Always ignored. pam_localuser skips this line if the pam_kubidm line is missing.
 account    [default=ignore]            pam_deny.so
 account    required                    pam_unix.so
 account    optional                    pam_permit.so
@@ -452,6 +452,9 @@ session    optional                    pam_permit.so
 
 **To take Kubidm out again, put the whole file back. Never delete or comment out single lines of it.** The lines skip
 each other by number, so a file with lines missing can allow what it should refuse.
+
+With this file, a wrong password of a local account or of root ends as "permission denied". So `login` on the console
+does not ask again after it, but starts over.
 
 When an update of `pambase` changes this file, pacman keeps yours and writes the new one as
 `/etc/pam.d/system-auth.pacnew`. Merge them.
@@ -587,7 +590,9 @@ To use neither, [put the PAM file of pambase back](#put-the-pam-file-of-pambase-
 ### Put the PAM file of pambase back
 
 For a host without a usable backup. Don't take the lines of the modules out of `system-auth` by hand: put the whole file
-of the package `pambase` back. In a root shell (`sudo -i`):
+of the package `pambase` back. This replaces your file, and keeps a copy of it as `/root/system-auth.replaced`. What you
+changed in it yourself, such as a second factor, is not in the new file: add it there again. In a root shell
+(`sudo -i`):
 
 <!-- arch-test: pambase -->
 
@@ -596,6 +601,7 @@ sudo pacman -Sw --noconfirm pambase &&
 package="$(pacman -Sp pambase)" &&
 bsdtar -xOf "${package#file://}" etc/pam.d/system-auth | sudo tee /root/system-auth.pambase >/dev/null &&
 sudo test -s /root/system-auth.pambase &&
+sudo cp -a --backup=numbered /etc/pam.d/system-auth /root/system-auth.replaced &&
 sudo install -m 644 /root/system-auth.pambase /etc/pam.d/system-auth
 ```
 
