@@ -1040,7 +1040,7 @@ mod tests {
             ("no condition", vec![create(person(), &list, &[])], false),
             (
                 "locked",
-                vec![create(person(), &list, &[locked.clone()])],
+                vec![create(person(), &list, std::slice::from_ref(&locked))],
                 true,
             ),
             (
@@ -1055,19 +1055,23 @@ mod tests {
             ),
             (
                 "only the reader",
-                vec![create(ProtoFilter::SelfUuid, &list, &[locked.clone()])],
+                vec![create(
+                    ProtoFilter::SelfUuid,
+                    &list,
+                    std::slice::from_ref(&locked),
+                )],
                 false,
             ),
             (
                 "not enough for the list",
-                vec![create(person(), &list[..2], &[locked.clone()])],
+                vec![create(person(), &list[..2], std::slice::from_ref(&locked))],
                 false,
             ),
             (
                 "enough together",
                 vec![
                     create(person(), &list[..2], &[]),
-                    create(person(), &list[2..], &[locked.clone()]),
+                    create(person(), &list[2..], std::slice::from_ref(&locked)),
                 ],
                 true,
             ),
@@ -1075,7 +1079,7 @@ mod tests {
                 "the same without a condition",
                 vec![
                     create(person(), &list, &[]),
-                    create(person(), &list, &[locked.clone()]),
+                    create(person(), &list, std::slice::from_ref(&locked)),
                 ],
                 false,
             ),
