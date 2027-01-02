@@ -198,11 +198,10 @@ bytes = "^1.11.1"
 cidr = "0.3.2"
 clap = { version = "4.6.0", features = ["derive", "env"] }
 clap_complete = "^4.6.5"
-# Forced by saffron/cron
 chrono = "^0.4.45"
 compact_jwt = "^0.6.0"
 concread = "^0.5.10"
-cron = "0.17.0"
+cron = "0.18.0"
 crossbeam = "0.8.4"
 crypto-glue = "^0.2.1"
 csv = "1.4.0"
@@ -231,6 +230,7 @@ image = { version = "0.25.9", default-features = false, features = [
     "webp",
 ] }
 itertools = "0.16.0"
+jiff = { version = "^1.1.1", default-features = false, features = ["std"] }
 jsonschema = "0.68.0"
 ldap3_client = "^0.9.0"
 ldap3_proto = { version = "^0.9.0", features = ["serde"] }

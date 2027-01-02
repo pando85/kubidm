@@ -23,7 +23,7 @@ use crate::backup::metrics::{
     BackupDestination, BackupMetrics, DestinationSnapshot, VerificationSnapshot,
 };
 use crate::config::Configuration;
-use crate::interval::parse_backup_schedule;
+use crate::interval::{next_after, parse_backup_schedule};
 
 /// How long after its scheduled time a backup or a verification may end before it is overdue.
 const SCHEDULE_GRACE: Duration = Duration::from_secs(60 * 60);
@@ -48,7 +48,7 @@ fn to_chrono(unix: Duration) -> Option<DateTime<Utc>> {
 
 /// The first time of `schedule` after `unix`, None if there is no other.
 fn next_run(schedule: &Schedule, unix: Duration) -> Option<Duration> {
-    let next = schedule.after(&to_chrono(unix)?).next()?;
+    let next = next_after(schedule, to_chrono(unix)?)?;
     u64::try_from(next.timestamp())
         .ok()
         .map(Duration::from_secs)

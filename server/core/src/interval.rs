@@ -5,6 +5,7 @@ use std::{fs, future::Future, path::Path, str::FromStr, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use cron::Schedule;
+use jiff::{tz::TimeZone, Timestamp};
 
 use tokio::{
     sync::broadcast,
@@ -506,7 +507,7 @@ pub(crate) fn parse_backup_schedule(expr: &str) -> Result<Schedule, String> {
              @weekly, @monthly or @yearly"
         )
     })?;
-    if schedule.upcoming(Utc).next().is_none() {
+    if schedule.upcoming(TimeZone::UTC).next().is_none() {
         return Err(format!("'{expr}' will not match any date"));
     }
     Ok(schedule)
@@ -552,7 +553,18 @@ fn next_backup_time(
     last_run: Option<DateTime<Utc>>,
 ) -> Option<DateTime<Utc>> {
     let from = last_run.map_or(now, |last_run| last_run.max(now));
-    schedule.after(&from).next()
+    next_after(schedule, from)
+}
+
+/// The first time of `schedule` after `after`, in UTC. The cron crate works with jiff times,
+/// the server with chrono ones.
+pub(crate) fn next_after(schedule: &Schedule, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    // Schedules run on whole seconds, so the fraction of `after` changes nothing.
+    let after = Timestamp::from_second(after.timestamp()).ok()?;
+    let next = schedule
+        .after(after.to_zoned_datetime(TimeZone::UTC))
+        .next()?;
+    DateTime::from_timestamp(next.timestamp().as_second(), 0)
 }
 
 /// How long to wait from `now` until `next_time`: zero when it is already past.
@@ -811,6 +823,63 @@ mod tests {
         assert!(err.contains("valid formats"), "{err}");
         let err = parse_backup_schedule("0 0 0 1 1 * 2001").expect_err("in the past");
         assert!(err.contains("will not match any date"), "{err}");
+    }
+
+    /// The next run of every kind of expression an operator may have in `server.toml`.
+    #[test]
+    fn backup_schedules_run_at_the_expected_times() {
+        let utc = |year, month, day, hour, minute, second| {
+            Utc.with_ymd_and_hms(year, month, day, hour, minute, second)
+                .single()
+                .expect("valid time")
+        };
+        // A Thursday.
+        let now = utc(2026, 1, 1, 10, 0, 0);
+
+        for (expr, expected) in [
+            ("@hourly", utc(2026, 1, 1, 11, 0, 0)),
+            ("@daily", utc(2026, 1, 2, 0, 0, 0)),
+            ("@weekly", utc(2026, 1, 4, 0, 0, 0)),
+            ("@monthly", utc(2026, 2, 1, 0, 0, 0)),
+            ("@yearly", utc(2027, 1, 1, 0, 0, 0)),
+            // Five fields: minute, hour, day of month, month, day of week.
+            ("00 22 * * *", utc(2026, 1, 1, 22, 0, 0)),
+            ("03 */6 * * *", utc(2026, 1, 1, 12, 3, 0)),
+            ("0 0 29 2 *", utc(2028, 2, 29, 0, 0, 0)),
+            // The day of week counts from 1, which is Sunday, to 7.
+            ("0 3 * * 1", utc(2026, 1, 4, 3, 0, 0)),
+            ("0 3 * * 7", utc(2026, 1, 3, 3, 0, 0)),
+            ("0 3 * * Mon", utc(2026, 1, 5, 3, 0, 0)),
+            ("0 3 * * Mon-Fri", utc(2026, 1, 2, 3, 0, 0)),
+            ("0 3 * * Sat,Sun", utc(2026, 1, 3, 3, 0, 0)),
+            // A day of month and a day of week must both match.
+            ("0 3 4 * Mon", utc(2026, 5, 4, 3, 0, 0)),
+            // Six fields start with the second, a seventh is the year.
+            ("30 15 4 * * *", utc(2026, 1, 2, 4, 15, 30)),
+            ("3 2 1 * * Mon *", utc(2026, 1, 5, 1, 2, 3)),
+            ("1 2 3 5 12 * 2027", utc(2027, 12, 5, 3, 2, 1)),
+        ] {
+            let schedule = parse_backup_schedule(expr).expect(expr);
+            assert_eq!(
+                next_backup_time(&schedule, now, None),
+                Some(expected),
+                "{expr}"
+            );
+        }
+
+        // Sunday is not 0.
+        for expr in ["0 3 * * 0", "0 3 * * 8", "*/0 * * * *", "0 3 * *"] {
+            assert!(parse_backup_schedule(expr).is_err(), "{expr}");
+        }
+
+        // A time is after `now` by any fraction of a second, never equal to it.
+        let schedule = parse_backup_schedule("00 22 * * *").expect("schedule");
+        let half = chrono::Duration::milliseconds(500);
+        let due = utc(2026, 1, 1, 22, 0, 0);
+        assert_eq!(next_after(&schedule, due - half), Some(due));
+        let tomorrow = utc(2026, 1, 2, 22, 0, 0);
+        assert_eq!(next_after(&schedule, due), Some(tomorrow));
+        assert_eq!(next_after(&schedule, due + half), Some(tomorrow));
     }
 
     #[test]

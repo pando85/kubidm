@@ -108,8 +108,7 @@ When unsure, check what the fork's HEAD uses: `git grep -n '<name>' HEAD -- '*.r
   `idm/oauth2_client.rs`.
 - **S3 backup / PITR**: `server/core/src/backup/` (directory), `proto/src/backup.rs`, `config.rs` S3
   and WAL config, `interval.rs` scheduling, `DbCommands::Recover` / `PitrList` in
-  `server/daemon/src/main.rs`, deps `aws-config`, `aws-credential-types`, `aws-sdk-s3`, and the
-  `patches/aws-runtime-1.7.2` workspace exclude.
+  `server/daemon/src/main.rs`, deps `aws-config`, `aws-credential-types`, `aws-sdk-s3`.
 - **ServerRole**: `proto/src/config.rs` (`pub use kubidm_proto::config::ServerRole` in
   `server/core/src/config.rs`; upstream has its own local `ServerRole` enum, drop upstream's copy).
 - **proto**: `proto/src/internal/authorization.rs` re-exported from `internal/mod.rs`.
@@ -278,9 +277,8 @@ Rules that made this work:
 
 - **Import-block conflicts** (from upstream "Fmt" commits): take upstream's nested `use a::{b, c}`
   layout and add the fork's extra items back into it.
-- **Cargo.toml**: upstream's version as base; rename internal crate keys to kubidm; keep fork deps
-  and the aws patch exclude; keep newer fork versions; check every `[workspace] members` path exists
-  and no key is duplicated.
+- **Cargo.toml**: upstream's version as base; rename internal crate keys to kubidm; keep fork deps;
+  keep newer fork versions; check every `[workspace] members` path exists and no key is duplicated.
 - **Cargo.lock / pykubidm/uv.lock** (see "Lockfiles" right below): start from MASTER's lock, never
   from upstream's, and never run a broad update.
 - **Files with large fork additions** (uuids.rs, access/mod.rs, v1.rs, config.rs, daemon
@@ -425,8 +423,7 @@ and record the exact result of each for the PR body.
 
 ```bash
 cargo fmt --check                                              # CI: clippy.yml "fmt" job
-cargo clippy --quiet --lib --bins --examples                   # exactly what CI's clippy job runs
-cargo clippy --workspace --all-targets --keep-going            # stricter pass: new findings fail the gate, pre-existing ones (notes below) do not
+cargo clippy --quiet --all-targets -- -D warnings              # exactly what CI's clippy job runs
 cargo check --locked --workspace --all-targets                 # --locked as CI: also proves the lock is in sync
 cargo test -p kubidmd_lib -- kubidm_                           # fork guard tests (schema extras, builtin entries, ...)
 grep -oE 'uuid!\("[0-9a-f-]+"\)' server/lib/src/constants/uuids.rs | sort | uniq -d   # UUID duplicates: must print nothing
@@ -448,11 +445,8 @@ entry is a genuine upstream-name case from the must-stay list.
 
 #### Further checks
 
-- Clippy notes: default features (CI runs `--lib --bins --examples`, with no `--all-features`).
-  `--all-features` needs FreeRADIUS and SELinux headers and fails locally. Pre-existing clippy items
-  on master as of 2026-10: dead-code field in `libs/profiles`, `assert_eq!(body, true)` in
-  `server/testkit/tests/testkit/health_endpoints.rs`. Use `--keep-going` so one of them does not hide
-  others.
+- Clippy notes: default features (CI has no `--all-features`). `--all-features` needs FreeRADIUS
+  and SELinux headers and fails locally. Add `--keep-going` to see the findings of all crates at once.
 - `cargo test --workspace --no-fail-fast`. See "Build environment" below before running it.
 - `uvx codespell` with the Makefile's arguments if `codespell` is not installed.
 - `make doc/format` flags ~136 pre-existing files; only check the markdown files the merge touched
@@ -471,8 +465,11 @@ git status -s; git diff --cached --stat origin/master | tail -n 40     # no unex
 git commit -m "sync: merge upstream kanidm/kanidm master (YYYY-MM-DD)"   # pre-commit hook runs cargo fmt --check
 git push -u origin sync/upstream-YYYY-MM-DD
 gh pr create --draft --base master --title "sync: merge upstream kanidm/kanidm master (YYYY-MM-DD)" --body-file /tmp/pr.md   # body file outside the repo
-gh pr checks <n> --watch    # ~1.5h on this repo's runners; rust_build_next (beta/nightly) is continue-on-error
+gh pr checks <n> --watch    # ~1.5h on this repo's runners
 ```
+
+A sync PR does not build with beta and nightly Rust: `rust_build_next` is in
+`.github/workflows/release_checks.yml`, which runs weekly, by hand and on release pull requests.
 
 Always open the PR as DRAFT. After pushing, WAIT for the PR's CI inside the run's time budget (the
 routine has 240 min; CI takes ~1.5h): `gh pr checks <n> --watch`, and read the logs of every failure
@@ -530,7 +527,7 @@ merge commit.
 - [ ] Preflight done (toolchain and system deps present, or PR is draft with "local verification not
       possible: <reason>" first in the body)
 - [ ] All hard gates passed and are listed in the body with their real results: `cargo fmt --check`,
-      both clippy runs, `cargo check --locked --workspace --all-targets`,
+      clippy, `cargo check --locked --workspace --all-targets`,
       `cargo test -p kubidmd_lib -- kubidm_`, UUID check, `check_rebrand.sh`,
       `check_forbidden_patterns.sh`; also `cargo test --workspace` and codespell where the
       environment allows
