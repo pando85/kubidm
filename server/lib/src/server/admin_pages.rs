@@ -831,8 +831,14 @@ mod tests {
     async fn setup_condition(server: &QueryServer, ct: Duration, attr: Attribute, value: Value) {
         let mut txn = server.write(ct).await.expect("txn");
         setup(&mut txn);
-        let list = [Attribute::Class, Attribute::Name, Attribute::DisplayName];
-        let mut acp = profile(PROFILE, class_is(EntryClass::Person), &list, None);
+        // The list needs all but the last, which the page of one person searches for.
+        let reads = [
+            Attribute::Class,
+            Attribute::Name,
+            Attribute::DisplayName,
+            Attribute::Uuid,
+        ];
+        let mut acp = profile(PROFILE, class_is(EntryClass::Person), &reads, None);
         acp.add_ava(attr, value);
         txn.internal_create(vec![acp]).expect("create");
         txn.commit().expect("commit");
