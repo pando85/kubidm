@@ -47,6 +47,11 @@ applies, so restricting a built-in profile can take rights away but never add th
 built-in profiles can grant the same right: restrict all of them. For example, both `idm_acp_group_read` and
 `idm_acp_group_entry_managed_by_modify` let access control admins read the names of groups.
 
+If a profile that lets somebody read needs a re-authenticated session, the admin pages of the web interface offer to
+unlock: above the lists of people, groups, OAuth2 clients and SCIM targets, and on the page for a record that isn't
+there. The offer depends on the profiles only, so it doesn't say whether there is more to see. It can also show if there
+is nothing more.
+
 ### Manage the Conditions with the CLI
 
 The commands call an access control profile an access rule. `list` and `show` need no re-authentication. A change needs

@@ -102,6 +102,10 @@ already has is still accepted.
   anything, and compared with Kubidm at once. Before it is switched on, the page says what is deactivated or deleted
   there. **Admin > This server** links to the targets that need a look. See
   [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
+- Web interface: if an access rule lets somebody read only after they confirmed that it is them, the admin pages now
+  offer to unlock. Before, the lists were empty and said to ask an administrator. The offer doesn't say whether there is
+  more to see. No built-in rule is like this, unless you
+  [set a condition](https://pando85.github.io/kubidm/master/access_control/intro.html#step-up-and-time-restrictions-on-access-control-profiles)
 
 ### Changed
 
@@ -171,6 +175,8 @@ already has is still accepted.
   an alert on 503 no longer covers this. The new metric `kubidm_replication_peers_rejected` counts such suppliers: **add
   the alert `KubidmSupplierRejected`**, and find out which server is outdated before you refresh one, see
   [This Node Refuses a Supplier](https://pando85.github.io/kubidm/master/runbooks/replication.html#this-node-refuses-a-supplier)
+- Web interface: after unlocking, you only get back to a page of this server. With a prepared link, another site could
+  send you to an address of its own after you confirmed that it is you. It got no credentials and no session
 
 ## [v1.13.0-rc.6] - 2026-12-31
 
