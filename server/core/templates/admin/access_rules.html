@@ -15,14 +15,15 @@
 	(% if may_see_more_unlocked %)(% include "admin/locked_reading.html" %)(% endif %)
 	<div class="k-card">
 		(% if !rows.is_empty() %)
-		<table class="table k-table-stack">
+		<table class="table k-table-stack k-long-names">
 			<caption class="visually-hidden">Access rules</caption>
 			<thead><tr><th scope="col">Name</th><th scope="col">For</th><th scope="col">When</th></tr></thead>
 			<tbody id="access-rules">
 				(% for row in rows %)
 				(% let label = &row.state %)
+				/* The names are long. If one must break, then after an underscore. */
 				<tr>
-					<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/list.html" %)</span><div class="k-min0">(% if let Some(path) = &row.path %)<a class="k-cover" href="(( path ))">(( row.name ))</a>(% else %)(( row.name ))(% endif %)</div></div></td>
+					<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/list.html" %)</span><div class="k-min0">(% if let Some(path) = &row.path %)<a class="k-cover" href="(( path ))">(% endif %)(% for part in row.name.split_inclusive("_") %)(( part ))(% if !loop.last %)<wbr>(% endif %)(% endfor %)(% if row.path.is_some() %)</a>(% endif %)</div></div></td>
 					<td><span class="k-only-stacked">For: </span>(( row.who ))</td>
 					<td>(% include "kit/state.html" %)(% for condition in &row.conditions %)<div class="k-small">(( condition ))</div>(% endfor %)</td>
 				</tr>

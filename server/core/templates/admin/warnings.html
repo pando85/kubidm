@@ -1,0 +1,2 @@
+/* `warnings` in a note: a list if there are several, so that each one can be told from the next. */
+(% if warnings.len() > 1 %)<ul class="k-warnings">(% for warning in warnings %)<li>(( warning ))</li>(% endfor %)</ul>(% else %)(% for warning in warnings %)<p>(( warning ))</p>(% endfor %)(% endif %)

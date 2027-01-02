@@ -155,7 +155,10 @@ fn who_could_not_sign_in_is_said_before() {
     assert!(has(&detail, "This server sees you at 192.0.2.7"));
     assert!(has(&detail, "http_client_address_info"));
     assert!(has(&detail, "It is 22 December 2026, 15:04 UTC now"));
-    assert!(html(detail.clone()).contains(r#"id="enforce-warnings""#));
+    let page = html(detail.clone());
+    assert!(page.contains(r#"id="enforce-warnings""#));
+    // Each one has a bullet.
+    assert!(page.contains(r#"<ul class="k-warnings"><li>You are in one of these groups"#));
 
     detail.shown.settings.groups.clear();
     assert!(has(&detail, "This is for everyone, and for you too."));
