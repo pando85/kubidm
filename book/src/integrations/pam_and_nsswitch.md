@@ -401,11 +401,12 @@ On Arch Linux, `sshd`, `sudo`, the console and the display managers all use `/et
 change that file. This is the file of the package `pambase` with the lines for Kubidm. If you never changed yours, you
 can replace it. If you did, change it by hand:
 
-- Add the lines with `pam_localuser.so`, `pam_kubidm.so` and `pam_deny.so`, in the same places.
+- Add the lines with `pam_localuser.so` and `pam_kubidm.so`, in the same places, and the line with `pam_deny.so` of the
+  `account` part.
 - Raise these numbers after `success=`. They count the lines to skip, so they must be exact:
-  - `pam_systemd_home.so`: from 2 to 5 in its `auth` line, and from 1 to 4 in its `account` line. Its `password` line
+  - `pam_systemd_home.so`: from 2 to 4 in its `auth` line, and from 1 to 4 in its `account` line. Its `password` line
     stays at 1.
-  - `pam_unix.so`: from 1 to 4 in its `auth` line.
+  - `pam_unix.so`: from 1 to 3 in its `auth` line.
 - In the `auth` line of `pam_unix.so`, change `default=bad` to `default=ignore`.
 
 <!-- arch-test: system-auth -->
@@ -416,13 +417,11 @@ can replace it. If you did, change it by hand:
 auth       required                    pam_faillock.so      preauth
 # Optionally use requisite above if you do not want to prompt for the password
 # on locked accounts.
--auth      [success=5 default=ignore]  pam_systemd_home.so
-auth       [success=4 default=ignore]  pam_unix.so          try_first_pass nullok
-# A local account never signs in through Kubidm.
-auth       [success=1 default=ignore]  pam_localuser.so
-auth       [success=2 default=ignore]  pam_kubidm.so        ignore_unknown_user use_first_pass
-# Does nothing. It keeps the line above "pam_localuser" right if the pam_kubidm line is gone.
-auth       [default=ignore]            pam_deny.so
+-auth      [success=4 default=ignore]  pam_systemd_home.so
+auth       [success=3 default=ignore]  pam_unix.so          try_first_pass nullok
+# Refuses a local account whose password pam_unix has refused, whatever comes later.
+auth       [success=bad default=ignore] pam_localuser.so
+auth       [success=1 default=ignore]  pam_kubidm.so        ignore_unknown_user use_first_pass
 auth       [default=die]               pam_faillock.so      authfail
 auth       optional                    pam_permit.so
 auth       required                    pam_env.so
@@ -434,7 +433,7 @@ auth       required                    pam_faillock.so      authsucc
 # A local account is for pam_unix alone. Kubidm decides for its own accounts.
 account    [success=1 default=ignore]  pam_localuser.so
 account    [success=2 ignore=ignore module_unknown=ignore default=die]  pam_kubidm.so  ignore_unknown_user
-# Does nothing, like the one above.
+# Does nothing. It keeps the line above "pam_localuser" right if the pam_kubidm line is gone.
 account    [default=ignore]            pam_deny.so
 account    required                    pam_unix.so
 account    optional                    pam_permit.so

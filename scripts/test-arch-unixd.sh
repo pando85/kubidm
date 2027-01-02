@@ -123,7 +123,8 @@ h_local_accounts() {
     h_local
 }
 
-# Local accounts and root: a wrong password is never enough, and the right one still works.
+# h_local [without-expired]. Local accounts and root: a wrong password is never enough, and the
+# right one still works.
 h_local() {
     local user out
     for user in c1_local root; do
@@ -140,6 +141,9 @@ h_local() {
         exit 1
     fi
     echo "ok local account: sudo refuses a wrong password"
+    if [[ "${1:-}" == without-expired ]]; then
+        return 0
+    fi
     if h_ssh_key c1_expired true; then
         echo "c1_expired signed in with its key, but the account has expired"
         return 1
@@ -169,25 +173,72 @@ h_local_without_module() {
     h_local
 }
 
-# h_without_each_line <running|stopped>, the daemons: every line that the book adds to the file of
-# pambase, each one removed on its own.
+# The old password of a local account stays refused, also when kubidm-unixd-tasks is not running.
+h_old_password() {
+    local user=c1_old out
+    trap 'systemctl start kubidm-unixd kubidm-unixd-tasks; faillock --reset' EXIT
+    useradd --create-home "${user}"
+    printf '%s:%s\n' "${user}" "${UNIX_PW}" | chpasswd
+    systemctl restart kubidm-unixd-tasks
+    sleep 5
+    h_retry h_ssh_password "${user}" true
+
+    systemctl stop kubidm-unixd-tasks
+    h_expect "kubidm-unixd runs on" active "$(systemctl is-active kubidm-unixd)"
+    passwd -l "${user}"
+    h_password_refused "${user}" "${UNIX_PW}" "after passwd -l, the old password is refused"
+
+    passwd -u "${user}"
+    systemctl start kubidm-unixd-tasks
+    sleep 5
+    out="$(h_retry h_ssh_password "${user}" 'id -un')"
+    h_expect "${user}: SSH after passwd -u" "${user}" "${out}"
+
+    systemctl stop kubidm-unixd-tasks
+    printf '%s:new-%s\n' "${user}" "${UNIX_PW}" | chpasswd
+    h_password_refused "${user}" "${UNIX_PW}" "after a password change, the old password is refused"
+    out="$(UNIX_PW="new-${UNIX_PW}" h_retry h_ssh_password "${user}" 'id -un')"
+    h_expect "${user}: SSH with the new password" "${user}" "${out}"
+}
+
+# h_without_each_line <running|stopped>, the daemons: the lines that the book adds to the file of
+# pambase, removed one at a time, two neighbours at a time, and all those of "auth" at once.
 h_without_each_line() {
-    local file=/etc/pam.d/system-auth copy=/tmp/system-auth.book n lines
+    local file=/etc/pam.d/system-auth copy=/tmp/system-auth.book added='pam_(kubidm|localuser|deny)\.so'
+    local lines auth i removals removal n script expired
     cp "${file}" "${copy}"
     # shellcheck disable=SC2064 # the paths as they are now
     trap "cp ${copy} ${file}; systemctl start kubidm-unixd kubidm-unixd-tasks" EXIT
     if [[ "$1" == stopped ]]; then
         systemctl stop kubidm-unixd-tasks kubidm-unixd
     fi
-    lines="$(grep -nE '^-?(auth|account|password|session) .*pam_(kubidm|localuser|deny)\.so' "${copy}" | cut -d: -f1)"
-    if [[ "$(wc -w <<<"${lines}")" != 7 ]]; then
-        echo "expected 7 lines that the book adds, found these line numbers: ${lines}"
+    mapfile -t lines < <(grep -nE "^-?(auth|account|password|session) .*${added}" "${copy}" | cut -d: -f1)
+    if [[ "${#lines[@]}" != 6 ]]; then
+        echo "expected 6 lines that the book adds, found these line numbers: ${lines[*]}"
         return 1
     fi
-    for n in ${lines}; do
-        echo "ok without line ${n}: $(sed -n "${n}p" "${copy}")"
-        sed "${n}d" "${copy}" >"${file}"
-        h_local
+    auth="$(grep -nE "^auth .*${added}" "${copy}" | cut -d: -f1 | xargs)"
+    removals=("${lines[@]}")
+    for ((i = 0; i + 1 < ${#lines[@]}; i++)); do
+        removals+=("${lines[i]} ${lines[i + 1]}")
+    done
+    removals+=("${auth}")
+
+    for removal in "${removals[@]}"; do
+        script=""
+        echo "ok without these lines:"
+        for n in ${removal}; do
+            sed -n "${n}p" "${copy}"
+            script+="${n}d;"
+        done
+        sed "${script}" "${copy}" >"${file}"
+        # Without both the pam_kubidm and the pam_deny line of "account", "pam_localuser" skips
+        # pam_unix, and an expired local account gets in. The book says never to remove lines.
+        expired=""
+        if ! grep -qE '^account .*pam_(kubidm|deny)\.so' "${file}"; then
+            expired=without-expired
+        fi
+        h_local "${expired}"
         h_password_refused "c1_user@${DOMAIN}" not-the-password "a wrong password of a Kubidm account is refused"
         h_password_refused "c1_other@${DOMAIN}" "${UNIX_PW}" "an account outside of the login group is refused"
         # Those refusals count, and would lock the accounts for the checks that follow.
@@ -461,8 +512,9 @@ check "local accounts with the server stopped" host h_local
 step "start the server" start_idm
 check "local accounts with the daemons stopped" host h_local_without_daemon
 check "local accounts without the PAM module" host h_local_without_module
-check "with any one line of the book removed" host h_without_each_line running
-check "with any one line of the book removed and the daemons stopped" host h_without_each_line stopped
+check "the old password of a local account, without kubidm-unixd-tasks" host h_old_password
+check "with lines of the book removed" host h_without_each_line running
+check "with lines of the book removed and the daemons stopped" host h_without_each_line stopped
 
 if compgen -G "${PACKAGES}/kubidm-unixd-clients-bin-*.pkg.tar.zst" >/dev/null; then
     phase "2. The binaries of the release"
