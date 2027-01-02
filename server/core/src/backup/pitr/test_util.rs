@@ -73,6 +73,7 @@ pub(super) fn fast_encryption(passphrase_file: &Path) -> BackupEncryptionConfig 
         },
         key_identifier: Some("unit-wal-key".to_string()),
         passphrase_file: Some(passphrase_file.to_path_buf()),
+        previous_keys: Vec::new(),
     }
 }
 

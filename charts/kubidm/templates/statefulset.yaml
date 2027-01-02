@@ -155,6 +155,11 @@ spec:
             - name: backup-encryption
               mountPath: /backup-encryption
               readOnly: true
+            {{- if $encryption.previousKeys }}
+            - name: backup-encryption-previous
+              mountPath: /backup-encryption-previous
+              readOnly: true
+            {{- end }}
             {{- end }}
             {{- if $brandingImages.existingConfigMap }}
             - name: branding
@@ -199,6 +204,21 @@ spec:
             items:
               - key: {{ $encryption.secret.key }}
                 path: secret
+        {{- with $encryption.previousKeys }}
+        - name: backup-encryption-previous
+          projected:
+            defaultMode: 0440
+            sources:
+              {{- /* Only old backups need these: a Secret that is gone must not stop the server. */}}
+              {{- range $index, $previous := . }}
+              - secret:
+                  name: {{ $previous.secret.name }}
+                  optional: true
+                  items:
+                    - key: {{ $previous.secret.key | default "passphrase" }}
+                      path: {{ $index | quote }}
+              {{- end }}
+        {{- end }}
         {{- end }}
         {{- with $brandingImages.existingConfigMap }}
         - name: branding

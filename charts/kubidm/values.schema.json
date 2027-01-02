@@ -3,6 +3,33 @@
   "title": "Kubidm Helm chart values",
   "type": "object",
   "properties": {
+    "config": {
+      "type": "object",
+      "properties": {
+        "onlineBackup": {
+          "type": "object",
+          "properties": {
+            "encryption": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "previousKeys": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "$ref": "#/definitions/previousBackupKey"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "branding": {
       "type": [
         "object",
@@ -85,6 +112,40 @@
     }
   },
   "definitions": {
+    "previousBackupKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "secret"
+      ],
+      "properties": {
+        "secret": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "key": {
+              "type": "string"
+            }
+          }
+        },
+        "type": {
+          "enum": [
+            "passphrase",
+            "key"
+          ]
+        },
+        "keyIdentifier": {
+          "type": "string"
+        }
+      }
+    },
     "brandingColor": {
       "type": "string",
       "pattern": "^(#[0-9A-Fa-f]{6})?$"

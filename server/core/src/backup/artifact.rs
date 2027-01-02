@@ -2,7 +2,7 @@
 //!
 //! Every reader of a backup (restore, verification, the post-write check) goes through
 //! [`open_backup_bytes`] or [`open_backup_file`]: the encrypted container is recognised by
-//! its magic first, decrypted with the key the configuration names, and only the plaintext
+//! its magic first, decrypted with a key the configuration names, and only the plaintext
 //! is handed to the compression detection and the parser. Every writer goes through
 //! [`seal_backup_async`], which leaves a plain backup untouched and encrypts it otherwise.
 //!
@@ -21,8 +21,8 @@ use kubidm_proto::backup::{
 };
 
 use super::encryption::{
-    is_encrypted_artifact, read_encryption_header, BackupEncryptionError, BackupEncryptor,
-    MAX_HEADER_LEN,
+    is_encrypted_artifact, read_encryption_header, BackupDecryptor, BackupEncryptionError,
+    BackupEncryptor, MAX_HEADER_LEN,
 };
 use super::retention::backup_name_timestamp;
 
@@ -66,7 +66,8 @@ pub enum BackupOpenError {
     /// The artifact is encrypted but backup encryption is not enabled, so there is no key
     /// to open it with.
     EncryptedWithoutKey { key_identifier: String },
-    /// The artifact is encrypted and the configured key could not be obtained.
+    /// The artifact is encrypted and the current key, or a previous one that may be the key
+    /// of the artifact, could not be obtained.
     KeyUnavailable {
         key_identifier: String,
         source: BackupEncryptionError,
@@ -98,8 +99,8 @@ impl fmt::Display for BackupOpenError {
                 source,
             } => write!(
                 f,
-                "the backup is encrypted with key '{key_identifier}' and the configured key \
-                 could not be obtained: {source}"
+                "the backup is encrypted with key '{key_identifier}' and a configured key could \
+                 not be obtained: {source}"
             ),
             BackupOpenError::NotEncrypted => write!(
                 f,
@@ -203,7 +204,12 @@ pub fn open_backup_bytes(
     let (plaintext, header) = encryptor
         .decrypt(&data, &backup_identity(name))
         .map_err(BackupOpenError::Decrypt)?;
-    Ok(OpenedBackup {
+    Ok(opened_encrypted(plaintext, header))
+}
+
+/// The decrypted content of an encrypted artifact with `header`.
+fn opened_encrypted(plaintext: Vec<u8>, header: BackupEncryptionHeader) -> OpenedBackup {
+    OpenedBackup {
         reader: Box::new(Cursor::new(plaintext)),
         compression: if header.compressed {
             BackupCompression::Gzip
@@ -211,7 +217,7 @@ pub fn open_backup_bytes(
             BackupCompression::NoCompression
         },
         encryption: Some(header),
-    })
+    }
 }
 
 /// A plain artifact must not carry the encrypted suffix, see
@@ -299,15 +305,14 @@ pub(crate) fn backup_file_key_identifier(path: &Path) -> Result<Option<String>, 
     }
 }
 
-/// Read the rest of an encrypted artifact behind its `head` and decrypt it.
-fn open_encrypted_rest(
+/// The whole encrypted artifact: its `head` and the rest of `file` behind it.
+fn read_encrypted_rest(
     path: &Path,
     mut file: File,
-    mut data: Vec<u8>,
-    encryptor: &BackupEncryptor,
-) -> Result<OpenedBackup, BackupOpenError> {
-    file.read_to_end(&mut data).map_err(io_error(path))?;
-    open_backup_bytes(data, path, Some(encryptor), false)
+    mut head: Vec<u8>,
+) -> Result<Vec<u8>, BackupOpenError> {
+    file.read_to_end(&mut head).map_err(io_error(path))?;
+    Ok(head)
 }
 
 /// Open the artifact stored at `path`. A plain artifact is streamed from the file, an
@@ -319,7 +324,10 @@ pub fn open_backup_file(
     match read_artifact_head(path)? {
         ArtifactHead::Plain(opened) => Ok(opened),
         ArtifactHead::Encrypted { file, head, header } => match encryptor {
-            Some(encryptor) => open_encrypted_rest(path, file, head, encryptor),
+            Some(encryptor) => {
+                let data = read_encrypted_rest(path, file, head)?;
+                open_backup_bytes(data, path, Some(encryptor), false)
+            }
             None => Err(BackupOpenError::EncryptedWithoutKey {
                 key_identifier: header.key_identifier,
             }),
@@ -327,13 +335,14 @@ pub fn open_backup_file(
     }
 }
 
-/// The key an encrypted artifact at `path` needs, resolved from `encryption` only when the
-/// artifact is actually encrypted, then [`open_backup_file`]. This is the entry point of
-/// the restore and verification commands, which hold a configuration rather than a key.
+/// Like [`open_backup_file`], with the key an encrypted artifact at `path` needs: the current
+/// key of `encryption` or one of its previous keys, see [`BackupDecryptor`]. This is the entry
+/// point of the restore and verification commands, which hold a configuration rather than a
+/// key. No key is read for a plain artifact.
 ///
-/// The file is opened once. Only its header is read before the key is resolved, so a key
-/// that can not be obtained is reported without reading the artifact. The file is read,
-/// and an encrypted artifact decrypted, on the blocking thread pool so that neither the
+/// The file is opened once. Only its header is read before the current key is resolved, so
+/// that one that can not be obtained is reported without reading the artifact. The file is
+/// read, and an encrypted artifact decrypted, on the blocking thread pool so that neither the
 /// I/O nor the Argon2id key derivation and decryption stall the async runtime.
 ///
 /// A plain artifact opens even when encryption is enabled, with a warning: this is what
@@ -385,9 +394,9 @@ async fn open_backup_file_checked(
         ArtifactHead::Encrypted { file, head, header } => (file, head, header),
     };
 
-    let encryptor = match encryption {
+    let decryptor = match encryption {
         Some(config) if config.enabled => {
-            BackupEncryptor::from_config(config)
+            BackupDecryptor::from_config(config)
                 .await
                 .map_err(|source| BackupOpenError::KeyUnavailable {
                     key_identifier: header.key_identifier.clone(),
@@ -396,17 +405,28 @@ async fn open_backup_file_checked(
         }
         _ => None,
     };
-    let Some(encryptor) = encryptor else {
+    let Some(decryptor) = decryptor else {
         return Err(BackupOpenError::EncryptedWithoutKey {
             key_identifier: header.key_identifier,
         });
     };
 
     let owned_path = path.to_path_buf();
-    off_runtime(path, move || {
-        open_encrypted_rest(&owned_path, file, head, &encryptor)
-    })
-    .await
+    let data = off_runtime(path, move || read_encrypted_rest(&owned_path, file, head)).await?;
+    let (plaintext, header) = decryptor
+        .decrypt(data, backup_identity(path))
+        .await
+        .map_err(|err| match err {
+            // The missing key may be the right one, so this says nothing about the artifact.
+            BackupEncryptionError::NoConfiguredKey {
+                unavailable: true, ..
+            } => BackupOpenError::KeyUnavailable {
+                key_identifier: header.key_identifier,
+                source: err,
+            },
+            err => BackupOpenError::Decrypt(err),
+        })?;
+    Ok(opened_encrypted(plaintext, header))
 }
 
 /// Run blocking work on an artifact at `path` on the blocking thread pool.
@@ -429,7 +449,7 @@ mod tests {
 
     use flate2::write::GzEncoder;
     use flate2::Compression;
-    use kubidm_proto::backup::EncryptionKeySource;
+    use kubidm_proto::backup::{EncryptionKeySource, PreviousBackupKey};
 
     use super::*;
     use crate::backup::encryption::{test_encryptor, test_kdf};
@@ -441,6 +461,7 @@ mod tests {
             key_derivation: test_kdf(),
             key_identifier: None,
             passphrase_file: passphrase_file.map(Path::to_path_buf),
+            previous_keys: Vec::new(),
         }
     }
 
@@ -760,6 +781,85 @@ mod tests {
         assert!(open_backup_file_with_config(&plain, Some(&enabled))
             .await
             .is_ok());
+    }
+
+    /// A backup made before the key was changed opens with the previous key. Nothing else is
+    /// accepted because of it.
+    #[tokio::test]
+    async fn test_restore_with_a_previous_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let current_path = dir.path().join("current");
+        std::fs::write(&current_path, "current\n").unwrap();
+        let old_path = dir.path().join("old");
+        std::fs::write(&old_path, "old\n").unwrap();
+        let encryption = BackupEncryptionConfig {
+            previous_keys: vec![PreviousBackupKey {
+                passphrase_file: Some(old_path.clone()),
+                ..PreviousBackupKey::default()
+            }],
+            ..config(Some(&current_path))
+        };
+        let open = |name: &'static str| {
+            let path = dir.path().join(name);
+            let encryption = encryption.clone();
+            async move { open_backup_file_for_restore(&path, Some(&encryption), false).await }
+        };
+
+        let old = "backup-2026-01-01T00:00:00Z.json.gz.enc";
+        let sealed = encryptor(b"old")
+            .encrypt(
+                &gzip(b"{\"old\": true}"),
+                BackupCompression::Gzip,
+                &backup_identity(Path::new(old)),
+            )
+            .unwrap();
+        std::fs::write(dir.path().join(old), &sealed).unwrap();
+        let opened = open(old).await.unwrap();
+        assert_eq!(opened.compression, BackupCompression::Gzip);
+        assert_eq!(read_all(opened.reader), gzip(b"{\"old\": true}"));
+
+        // The old backup under the name of a newer one.
+        let newer = "backup-2026-10-01T00:00:00Z.json.gz.enc";
+        std::fs::write(dir.path().join(newer), &sealed).unwrap();
+        assert!(matches!(
+            open(newer).await,
+            Err(BackupOpenError::Decrypt(
+                BackupEncryptionError::ArtifactMismatch { .. }
+            ))
+        ));
+
+        // A plain backup, also under the name of an encrypted one.
+        let plain = "backup-2026-10-02T00:00:00Z.json";
+        let named_encrypted = "backup-2026-10-02T00:00:00Z.json.enc";
+        for name in [plain, named_encrypted] {
+            std::fs::write(dir.path().join(name), b"{}").unwrap();
+        }
+        assert!(matches!(
+            open(plain).await,
+            Err(BackupOpenError::NotEncrypted)
+        ));
+        assert!(matches!(
+            open(named_encrypted).await,
+            Err(BackupOpenError::PlainUnderEncryptedName { .. })
+        ));
+
+        // A previous key that can not be read says nothing about the backup, unlike a key
+        // that does not open it.
+        std::fs::remove_file(&old_path).unwrap();
+        match open(old).await {
+            Err(err @ BackupOpenError::KeyUnavailable { .. }) => {
+                let err = err.to_string();
+                assert!(err.contains(&old_path.display().to_string()), "{err}");
+            }
+            other => panic!("expected KeyUnavailable, got {other:?}"),
+        }
+        std::fs::write(&old_path, "another\n").unwrap();
+        assert!(matches!(
+            open(old).await,
+            Err(BackupOpenError::Decrypt(
+                BackupEncryptionError::NoConfiguredKey { .. }
+            ))
+        ));
     }
 
     #[test]

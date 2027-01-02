@@ -108,6 +108,14 @@ already has is still accepted.
   there. **Admin > This server** links to the targets that need a look. See
   [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
 
+- Backups: after a change of the encryption key, the old ones can stay in the configuration as
+  `[[online_backup.encryption.previous_keys]]`. Restores, verifications and point-in-time recovery then open old backups
+  with them, also if the key was changed several times between the base backup and the target. Before, `recover` refused
+  that. New backups always use the current key. An old key that is missing only logs a warning until a restore needs it.
+  Keep each one as long as a backup or WAL segment that needs it. Older versions ignore the setting. In the Helm chart
+  it is `config.onlineBackup.encryption.previousKeys`. See
+  [Previous Keys](https://pando85.github.io/kubidm/master/backup_and_restore.html#previous-keys)
+
 ### Changed
 
 - The minimum password length can be configured in both directions. The value of

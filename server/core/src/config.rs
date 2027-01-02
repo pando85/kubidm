@@ -1604,7 +1604,7 @@ mod tests {
     use super::*;
     use cidr::{IpCidr, Ipv4Cidr, Ipv6Cidr};
     use kubidm_proto::backup::{
-        EncryptionKeySource, ReplicationRegionConfig, S3ServerSideEncryption,
+        EncryptionKeySource, PreviousBackupKey, ReplicationRegionConfig, S3ServerSideEncryption,
     };
     use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -2102,6 +2102,60 @@ m_cost = 1024
 "
         );
         assert!(build_from_toml(&weak_kdf).is_none());
+    }
+
+    #[test]
+    fn online_backup_previous_encryption_keys_never_stop_the_server() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let passphrase_file = dir.path().join("passphrase");
+        std::fs::write(&passphrase_file, "correct horse battery staple\n").expect("write");
+        let missing = dir.path().join("missing");
+        let toml = |current: &Path| {
+            format!(
+                "{BASE_V2_CONFIG}
+[online_backup.encryption]
+enabled = true
+key_source = \"Passphrase\"
+passphrase_file = {current:?}
+key_identifier = \"prod-2027\"
+
+[[online_backup.encryption.previous_keys]]
+key_source = \"Passphrase\"
+passphrase_file = {missing:?}
+key_identifier = \"prod-2026\"
+
+[[online_backup.encryption.previous_keys]]
+key_source = {{ File = {{ path = {missing:?} }} }}
+
+[[online_backup.encryption.previous_keys]]
+"
+            )
+        };
+
+        // None of the previous keys can be read, and the last one has no passphrase file.
+        let config = build_from_toml(&toml(&passphrase_file)).expect("accepted");
+        let encryption = config.online_backup.expect("online backup").encryption;
+        assert_eq!(encryption.key_identifier.as_deref(), Some("prod-2027"));
+        assert_eq!(
+            encryption.previous_keys,
+            vec![
+                PreviousBackupKey {
+                    key_source: EncryptionKeySource::Passphrase,
+                    key_identifier: Some("prod-2026".to_string()),
+                    passphrase_file: Some(missing.clone()),
+                },
+                PreviousBackupKey {
+                    key_source: EncryptionKeySource::File {
+                        path: missing.to_string_lossy().into_owned(),
+                    },
+                    ..PreviousBackupKey::default()
+                },
+                PreviousBackupKey::default(),
+            ]
+        );
+
+        // They do not make up for the current key.
+        assert!(build_from_toml(&toml(&missing)).is_none());
     }
 
     #[test]

@@ -16,8 +16,8 @@ use sha2::{Digest, Sha256};
 use super::manifest_auth::StoredManifest;
 use super::{blocking, BaseLocation, PitrError, PitrLocation};
 use crate::backup::{
-    is_backup_artifact_name, is_encrypted_artifact, read_encryption_header, BackupEncryptor,
-    S3BackupError, S3ClientWrapper,
+    is_backup_artifact_name, is_encrypted_artifact, read_encryption_header, BackupDecryptor,
+    BackupEncryptor, S3BackupError, S3ClientWrapper,
 };
 
 /// A base backup fetched for recovery. The S3 variant is removed when dropped.
@@ -341,13 +341,14 @@ impl PitrStore {
     }
 }
 
-/// The backup encryption key recovery decrypts segments with, obtained from the configured
-/// key source the first time an encrypted segment needs it, so that recovering a plain
-/// archive never touches the key source. With encryption enabled, a plain segment is
-/// refused unless `allow_unencrypted` is set, because it is not authenticated.
+/// The backup encryption keys recovery decrypts segments with: the current one is obtained
+/// from its source the first time a segment is encrypted, and a previous one the first time
+/// a segment may need it, so that recovering a plain archive never touches a key source.
+/// With encryption enabled, a plain segment is refused unless `allow_unencrypted` is set,
+/// because it is not authenticated.
 pub(super) struct SegmentKeys<'a> {
     config: &'a BackupEncryptionConfig,
-    encryptor: Option<BackupEncryptor>,
+    decryptor: Option<BackupDecryptor>,
     allow_unencrypted: bool,
 }
 
@@ -355,7 +356,7 @@ impl<'a> SegmentKeys<'a> {
     pub(super) fn new(config: &'a BackupEncryptionConfig, allow_unencrypted: bool) -> Self {
         Self {
             config,
-            encryptor: None,
+            decryptor: None,
             allow_unencrypted,
         }
     }
@@ -364,9 +365,9 @@ impl<'a> SegmentKeys<'a> {
         &mut self,
         segment: &WalSegment,
         key_identifier: &str,
-    ) -> Result<BackupEncryptor, PitrError> {
-        if let Some(encryptor) = &self.encryptor {
-            return Ok(encryptor.clone());
+    ) -> Result<BackupDecryptor, PitrError> {
+        if let Some(decryptor) = &self.decryptor {
+            return Ok(decryptor.clone());
         }
         if !self.config.enabled {
             return Err(PitrError::Encryption(format!(
@@ -376,7 +377,7 @@ impl<'a> SegmentKeys<'a> {
                 segment.segment_id
             )));
         }
-        let encryptor = BackupEncryptor::from_config(self.config)
+        let decryptor = BackupDecryptor::from_config(self.config)
             .await
             .map_err(|err| {
                 PitrError::Encryption(format!(
@@ -386,8 +387,8 @@ impl<'a> SegmentKeys<'a> {
                 ))
             })?
             .ok_or_else(|| PitrError::Encryption("backup encryption is not enabled".to_string()))?;
-        self.encryptor = Some(encryptor.clone());
-        Ok(encryptor)
+        self.decryptor = Some(decryptor.clone());
+        Ok(decryptor)
     }
 }
 
@@ -425,17 +426,15 @@ async fn open_segment(
             segment.segment_id
         ))
     })?;
-    let encryptor = keys.get(segment, &header.key_identifier).await?;
-    let segment_id = segment.segment_id.clone();
-    blocking(move || {
-        encryptor
-            .decrypt(&data, &BackupArtifactIdentity::wal_segment(&segment_id))
-            .map(|(plaintext, _)| plaintext)
-            .map_err(|err| {
-                PitrError::Encryption(format!("unable to decrypt segment {segment_id}: {err}"))
-            })
-    })
-    .await
+    let decryptor = keys.get(segment, &header.key_identifier).await?;
+    let segment_id = &segment.segment_id;
+    decryptor
+        .decrypt(data, BackupArtifactIdentity::wal_segment(segment_id))
+        .await
+        .map(|(plaintext, _)| plaintext)
+        .map_err(|err| {
+            PitrError::Encryption(format!("unable to decrypt segment {segment_id}: {err}"))
+        })
 }
 
 /// Refuse a manifest that names a segment or a base backup by something else than the

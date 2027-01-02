@@ -158,6 +158,7 @@ fn key_source_encryption(key_source: EncryptionKeySource) -> BackupEncryptionCon
         },
         key_identifier: None,
         passphrase_file: None,
+        previous_keys: Vec::new(),
     }
 }
 
@@ -554,9 +555,9 @@ fn test_key_rotation_under_a_running_server() {
         .await;
 
         // Between the rotation and the first backup under B, the base was sealed with A and
-        // the segments after it with B, and a recovery decrypts with one key. Whichever key
-        // is configured, the plan is refused before anything is read or changed, naming
-        // both keys, and so is its dry run.
+        // the segments after it with B, and the other key is not one of the previous keys.
+        // Whichever key is configured, the plan is refused before anything is read or
+        // changed, naming both keys, and so is its dry run.
         for (name, encryption) in [("window-a.db", &key_a), ("window-b.db", &key_b)] {
             for dry_run in [true, false] {
                 let outcome = pitr_recover_server_core(

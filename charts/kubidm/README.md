@@ -85,6 +85,9 @@ config:
       secret:
         name: kubidm-backup-encryption # create it yourself, and keep a copy outside the cluster
         key: passphrase
+      previousKeys: # keys used before, only to read the backups made with them
+        - secret:
+            name: kubidm-backup-encryption-2026
 ```
 
 Without `credentials.existingSecret` the AWS SDK default chain is used (for example IRSA). Without `tokenSecret.name`,
@@ -93,9 +96,12 @@ path, unless `metrics.allowUnauthenticatedIngress` is `true`. A Service of type 
 `/metrics` too, and is not checked.
 
 `encryption` mounts the Secret at `/backup-encryption` and encrypts the backups and the WAL archive. Without that Secret
-no backup can be restored. With `type: key` the Secret holds key material instead of a passphrase. Other backup settings
-(WAL archive, replication of the bucket, key endpoints, key derivation) go in `config.extra` as `[online_backup.*]`
-tables; an `[online_backup.encryption]` table there keeps working and replaces `encryption`. See the
+no backup can be restored. With `type: key` the Secret holds key material instead of a passphrase. To change the key,
+set the new Secret and move the old one to `previousKeys`, with the `keyIdentifier` and `type` it had. Keep it there as
+long as a backup or WAL segment that needs it is kept. Previous keys are mounted at `/backup-encryption-previous`; a
+Secret that is missing does not stop the pod, but the backups made with it can't be restored. Other backup settings (WAL
+archive, replication of the bucket, key endpoints, key derivation) go in `config.extra` as `[online_backup.*]` tables;
+an `[online_backup.encryption]` table there keeps working and replaces `encryption`. See the
 [backup chapter](https://pando85.github.io/kubidm/master/backup_and_restore.html).
 
 ## Branding

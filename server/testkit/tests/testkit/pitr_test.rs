@@ -18,8 +18,8 @@ use aws_sdk_s3::Client as SdkClient;
 use kubidm_client::KubidmClient;
 use kubidm_proto::backup::{
     is_encrypted_backup_name, BackupCompression, BackupEncryptionConfig, EncryptionKeySource,
-    KeyDerivationParams, PitrManifest, ReplicationConfig, ReplicationRegionConfig, S3Config,
-    WalArchiveConfig, WalJournalMode, PITR_MANIFEST_KEY,
+    KeyDerivationParams, PitrManifest, PreviousBackupKey, ReplicationConfig,
+    ReplicationRegionConfig, S3Config, WalArchiveConfig, WalJournalMode, PITR_MANIFEST_KEY,
 };
 use kubidmd_core::backup::pitr::{
     check_wal_replication, pitr_list_server_core, pitr_recover_server_core, PitrArchive, PitrError,
@@ -1158,6 +1158,7 @@ fn pitr_encryption(dir: &Path) -> BackupEncryptionConfig {
         },
         key_identifier: Some(PITR_KEY_ID.to_string()),
         passphrase_file: Some(passphrase_file),
+        previous_keys: Vec::new(),
     }
 }
 
@@ -1284,6 +1285,136 @@ fn test_pitr_local_encrypted_base_and_wal_recover() {
             .await
             .expect("The operator accepted the changed manifest");
     });
+}
+
+/// The passphrase is changed twice between the base backup and the target, each time with a
+/// restart of the server. The first two have no identifier, so both are called the same.
+#[test]
+fn test_pitr_recovers_across_two_key_rotations() {
+    const USER_FIRST_KEY: &str = "pitr_user_first_key";
+    const USER_SECOND_KEY: &str = "pitr_user_second_key";
+    const THIRD_KEY_ID: &str = "pitr-third-key";
+
+    run(Box::pin(async {
+        let workdir = tempfile::tempdir().expect("Failed to create workdir");
+        let backup_dir = workdir.path().join("backups");
+        let wal_dir = workdir.path().join("wal");
+        std::fs::create_dir(&backup_dir).expect("Failed to create backup directory");
+        let passphrase_file = |name: &str| workdir.path().join(format!("{name}.passphrase"));
+        for name in ["first", "second", "third"] {
+            std::fs::write(
+                passphrase_file(name),
+                format!("the {name} passphrase of this test\n"),
+            )
+            .expect("Failed to write a passphrase");
+        }
+        let with_keys = |db: &str, current: &str, previous: &[&str]| {
+            let encryption = BackupEncryptionConfig {
+                key_identifier: (current == "third").then(|| THIRD_KEY_ID.to_string()),
+                passphrase_file: Some(passphrase_file(current)),
+                previous_keys: previous
+                    .iter()
+                    .map(|name| PreviousBackupKey {
+                        passphrase_file: Some(passphrase_file(name)),
+                        ..PreviousBackupKey::default()
+                    })
+                    .collect(),
+                ..pitr_encryption(workdir.path())
+            };
+            with_encryption(
+                pitr_config(&workdir.path().join(db), &backup_dir, &wal_dir, None),
+                &encryption,
+            )
+        };
+
+        // The base backup and some history under the first key.
+        let mut env = boxed(|| setup_async_test(with_keys("source.db", "first", &[]))).await;
+        boxed(|| populate(&env)).await;
+        env.core_handle
+            .trigger_configured_online_backup()
+            .await
+            .expect("Online backup failed");
+        env.rsclient
+            .idm_person_account_create(USER_FIRST_KEY, "First key")
+            .await
+            .expect("Failed to create the person under the first key");
+        env.core_handle.shutdown().await;
+
+        // More history under the second key, without another base backup.
+        let mut env =
+            boxed(|| setup_async_test(with_keys("source.db", "second", &["first"]))).await;
+        login_put_admin_idm_admins(&env.rsclient).await;
+        env.rsclient
+            .idm_person_account_create(USER_SECOND_KEY, "Second key")
+            .await
+            .expect("Failed to create the person under the second key");
+        env.core_handle.shutdown().await;
+
+        // And under the third. A previous key that is not there does not matter to a server
+        // that archives its history.
+        let env =
+            boxed(|| setup_async_test(with_keys("source.db", "third", &["second", "gone"]))).await;
+        login_put_admin_idm_admins(&env.rsclient).await;
+        let target = RecoveryTargetSpec::Time(boxed(|| write_history(env)).await);
+
+        let manifest = read_manifest(&wal_dir.join(PITR_MANIFEST_KEY));
+        for name in ["passphrase", THIRD_KEY_ID] {
+            assert!(
+                manifest
+                    .segments
+                    .iter()
+                    .any(|segment| segment.encryption_key.as_deref() == Some(name)),
+                "No segment is sealed with key {name}: {:?}",
+                manifest.segments
+            );
+        }
+
+        // A key that is missing in the configuration, known by its name or only by trying,
+        // and one whose file is missing: each is refused with a message that says what to
+        // do, and no database is created.
+        let missing_file = passphrase_file("gone").display().to_string();
+        for (previous, expected) in [
+            (&[][..], ["more than one encryption key", "previous_keys]]"]),
+            (
+                &["first"][..],
+                ["no configured key opens", "previous_keys]]"],
+            ),
+            (
+                &["second"][..],
+                ["no configured key opens", "previous_keys]]"],
+            ),
+            (
+                &["second", "gone"][..],
+                ["could not be read", missing_file.as_str()],
+            ),
+        ] {
+            let config = with_keys("refused.db", "third", previous);
+            let refused =
+                boxed(|| pitr_recover_server_core(&config, &target, false, None, false)).await;
+            assert!(
+                matches!(
+                    &refused,
+                    Err(PitrError::Encryption(msg))
+                        if expected.iter().all(|text| msg.contains(*text))
+                ),
+                "{previous:?}: {refused:?}"
+            );
+            assert!(!workdir.path().join("refused.db").exists());
+        }
+
+        // With every key the plan needs, in any order.
+        let recovered = with_keys("recovered.db", "third", &["first", "second"]);
+        let dry = boxed(|| pitr_recover_server_core(&recovered, &target, true, None, false)).await;
+        assert!(dry.is_ok(), "{dry:?}");
+        boxed(|| pitr_recover_server_core(&recovered, &target, false, None, false))
+            .await
+            .expect("Recovery across two key rotations failed");
+        let mut env = boxed(|| assert_state_at_target(recovered)).await;
+        for name in [USER_FIRST_KEY, USER_SECOND_KEY] {
+            assert!(person_exists(&env.rsclient, name).await, "{name}");
+        }
+        env.core_handle.shutdown().await;
+    }));
 }
 
 /// The keys of the WAL segments among `keys`.

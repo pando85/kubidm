@@ -328,6 +328,7 @@ compression = "gzip"
 #   tell which key an artifact needs. Defaults to a fingerprint of a key file or key
 #   endpoint, and to "passphrase" for a passphrase.
 # key_identifier = "prod-2026"
+#   Keys that were used before are in [[online_backup.encryption.previous_keys]] below.
 #   Argon2id parameters of the key derivation (memory in KiB, iterations, parallelism).
 #   The defaults are 19 MiB, 2 and 1; m_cost must be between 8192 and 1048576, t_cost and
 #   p_cost between 1 and 16, and m_cost * t_cost at most 4194304.
@@ -335,6 +336,17 @@ compression = "gzip"
 # m_cost = 19456
 # t_cost = 2
 # p_cost = 1
+#
+#   Keys that were used before, one section each, newest first. They only open old backups
+#   and WAL segments; new ones always use the key above. Write the key_identifier that the
+#   key had, and leave it out if it had none. A previous passphrase needs a passphrase_file:
+#   KUBIDM_BACKUP_PASSPHRASE is only for the current key. Keep a key here as long as any
+#   backup or segment that needs it is kept. A key that can not be read is only a warning at
+#   the start.
+# [[online_backup.encryption.previous_keys]]
+# key_source = "Passphrase"
+# passphrase_file = "/etc/kubidmd/backup-passphrase.2025"
+# key_identifier = "prod-2025"
 #
 #   Point-in-time recovery (optional)
 #   Archive every committed write so that `kubidmd database recover` can rebuild the

@@ -23,8 +23,9 @@ What the rebuild needs, none of it from the old host:
 | WAL archive (for point-in-time recovery)    | `[online_backup.wal_archive.s3]` or `[online_backup.s3]`, or an off-host copy of the WAL directory |
 
 A WAL archive without S3 lives in the WAL directory next to the database and is lost with the host: only the base
-backups that were copied off the host are left, and changes after the newest of them are lost. Keep `domain` and
-`origin` unchanged, or passkeys and OAuth2 clients stop working.
+backups that were copied off the host are left, and changes after the newest of them are lost. If the backup encryption
+key was changed, bring its [previous keys](../backup_and_restore.md#previous-keys) too. Keep `domain` and `origin`
+unchanged, or passkeys and OAuth2 clients stop working.
 
 ## Fix
 
