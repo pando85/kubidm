@@ -47,9 +47,9 @@ from an older release candidate, read its steps as well.
   sudo chage -l <account>
   ```
 
-  - If "Account expires" is in the past, remove the date: `sudo chage -E -1 <account>`.
-  - If "Password inactive" is in the past, switch the password age off: `sudo chage -M -1 <account>`. Use this for an
-    account with a locked password, such as one with only SSH keys. `chage -I -1` is not enough there.
+  - If "Account expires" is today or in the past, remove the date: `sudo chage -E -1 <account>`.
+  - If "Password inactive" is today or in the past, switch the password age off: `sudo chage -M -1 <account>`. Use this
+    for an account with a locked password, such as one with only SSH keys. `chage -I -1` is not enough there.
 
 - **Then update the Unix packages on every host**, and restart both services:
   `sudo systemctl restart kubidm-unixd kubidm-unixd-tasks`. An upgrade of the server does not fix the hosts.
@@ -60,7 +60,7 @@ from an older release candidate, read its steps as well.
 - **Upgrade every server in the same window.** Replication between different pre-releases is not supported, and a server
   that is not upgraded does not have the fixes.
 - **Check the minimum password lengths that you set.** A value below the defaults was ignored until now, and counts
-  after the upgrade. This lists the groups that set one:
+  after the upgrade. New passwords can then be shorter than before. This lists the groups that set one:
 
   ```bash
   kubidm group list -D idm_admin -o json | jq -r '
@@ -68,10 +68,16 @@ from an older release candidate, read its steps as well.
       | "\(.spn[0]): \(.auth_password_minimum_length[0])"'
   ```
 
-  Tools that write a value outside 8 to 128, such as Kaniop, now get an error (HTTP 400).
+  - To remove a value: `kubidm group account-policy reset-password-minimum-length <group name>`.
+  - UNIX passwords of accounts that need a second factor now need 10 characters by default, no longer 15.
+  - Whoever may add members to a group with a low value can now also lower a person's minimum. A value on
+    `idm_all_persons` prevents that, see [a lower limit for all people].
+  - Tools that write a value outside 8 to 128, such as Kaniop, now get an error (HTTP 400). Writing the value that a
+    group already has is still accepted.
 - **More people can end sessions.** Members of `idm_people_admins`, `idm_service_desk` and `idm_people_on_boarding` can
-  see and end the sessions of the people whose credentials they may reset. Ending the session of another account now
-  needs a privileged session, also for automation: a read-only API token is refused.
+  see and end the sessions of the people whose credentials they may reset. Sessions of members of `idm_high_privilege`
+  are excluded. Ending the session of another account now needs a privileged session, also for automation: a read-only
+  API token is refused.
 - **Update your monitoring.** Add the alerts `KubidmAllSuppliersRefuse` and `KubidmSupplierRejected`, see
   [every supplier refuses] and [a node refuses a supplier]. `/readyz` no longer answers 503 for a supplier that is
   refused because one of the two servers missed changes.
@@ -121,8 +127,8 @@ These affect 1.13.0-rc.1 to 1.13.0-rc.6.
   off. Refresh every server that was cut off for more than 7 days, also if no other server refuses it.
 - The web interface can't end the sessions of another person yet. To create a SCIM target, or to change its address,
   token or groups, use the command line tool.
-- The other limitations are the same as in 1.13.0-rc.5, see below, except for the SCIM targets and the repair of a
-  server that was off.
+- The other limitations are the same as in 1.13.0-rc.5, see below, except for delegations, the SCIM targets and the
+  repair of a server that was off.
 
 ## 2026-12-31 - Kubidm 1.13.0-rc.6
 
@@ -748,6 +754,7 @@ releases up to 1.12, see the [Kanidm release notes](https://github.com/kanidm/ka
 [remove default members again]: https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#remove-default-members-again
 [password quality]: https://pando85.github.io/kubidm/master/accounts/account_policy.html#password-quality
 [minimum password length]: https://pando85.github.io/kubidm/master/accounts/account_policy.html#setting-minimum-password-length
+[a lower limit for all people]: https://pando85.github.io/kubidm/master/accounts/account_policy.html#set-a-lower-limit-for-all-people
 [ending the sessions of a person]: https://pando85.github.io/kubidm/master/accounts/authentication_and_credentials.html#ending-the-sessions-of-a-person
 [every supplier refuses]: https://pando85.github.io/kubidm/master/runbooks/replication.html#every-supplier-refuses
 [a node refuses a supplier]: https://pando85.github.io/kubidm/master/runbooks/replication.html#this-node-refuses-a-supplier

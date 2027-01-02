@@ -18,7 +18,7 @@ on each host too, and then restart `kubidm-unixd` and `kubidm-unixd-tasks`. Ther
 minimum password lengths that you set, and the dates of local accounts on hosts with `kubidm-unixd`, both below. Like
 every release candidate, this one adds the default members of built-in groups again at every start: see
 [Remove default members again](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#remove-default-members-again).
-The Kubidm extension level stays at 8. To go back, stop the server and restore the backup with 1.13.0-rc.6. If you set
+The Kubidm extension level stays at 8. To go back, stop every server and restore the backup with 1.13.0-rc.6. If you set
 `password_minimum_strength`, remove it from `server.toml` first. See
 [Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back). If you come from an older
 release candidate, read the sections below too. To migrate from Kanidm 1.12, see
@@ -86,10 +86,10 @@ already has is still accepted.
   matters for a sign-in without a password, such as with an SSH key, for `cron` and for `su` as root:
   - It counts for accounts past their expiry date, and for accounts whose password has expired and was not changed
     within its inactivity period. Root is no exception
-  - **This includes accounts with a locked password that only use SSH keys.** If one of their dates has passed, they
-    could sign in until now, and can't after the upgrade
-  - **Before you upgrade**, run `chage -l <account>` for each local account that you need. If "Account expires" is in
-    the past, remove the date with `chage -E -1 <account>`. If "Password inactive" is in the past,
+  - **This includes accounts with a locked password that only use SSH keys.** If one of their dates is today or has
+    passed, they could sign in until now, and can't after the upgrade
+  - **Before you upgrade**, run `chage -l <account>` for each local account that you need. If "Account expires" is today
+    or in the past, remove the date with `chage -E -1 <account>`. If "Password inactive" is today or in the past,
     `chage -M -1 <account>` switches the password age off. To keep it, use `chage -I -1 <account>`, which removes only
     the inactivity period: then the person is asked for a new password, which doesn't work for a locked one
   - In programs that run as root, `pam_kubidm` reads the dates itself, so a change counts at once. In others they come
