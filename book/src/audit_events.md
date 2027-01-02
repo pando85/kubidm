@@ -203,6 +203,11 @@ sink's data accordingly.
 `application_password`, `api_token` and `unix_password`. `auth_strength` is `none`, `single_factor`, `multi_factor`,
 `phishing_resistant` or `phishing_resistant_hardware`.
 
+If somebody comes back from an identity provider with a
+[sign-in button](integrations/oauth2_federation.md#sign-in-buttons) and no single account is linked, nobody is known.
+Then `auth.failed` has no `actor`, `target` is the provider, and `details.extra.subject` is the subject at the provider.
+The server never creates or links an account for it.
+
 Entry, group and account events report the changes made by users and administrators, not the server's own internal
 writes. The [design](developers/designs/audit_events.md#catalogue) lists the `details.action` values and the reporting
 rules.

@@ -1,0 +1,36 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(% if let Some((name, _)) = &provider %)Change (( name ))(% else %)Add an identity provider(% endif %)(% endblock %)
+
+(% block head %)
+<script
+	src="/pkg/account.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack" hx-history="false">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/providers">Identity providers</a></li>(% if let Some((name, path)) = &provider %)<li class="breadcrumb-item"><a href="(( path ))">(( name ))</a></li>(% endif %)<li class="breadcrumb-item active" aria-current="page">(( title ))</li></ol></nav>
+	(% if !is_allowed %)
+	<div class="k-note">
+		(% include "kit/icons/info.html" %)
+		<div class="k-min0"><p>Your account has no right to do this. The members of idm_oauth2_client_admins do.</p></div>
+	</div>
+	(% else if !can_write %)
+	(% include "admin/locked.html" %)
+	(% else %)
+	(% if provider.is_none() %)
+	<div class="k-note wait">
+		(% include "kit/icons/alert.html" %)
+		<div class="k-min0"><p><b>Only add a provider that you trust</b></p><p>This server believes what it says about who signs in. So whoever runs it can sign in as the people who are linked to it. They may also trick people who are linked to your other providers, and sign in as them. This server only notices that if the other provider names itself in its answers, and many don't.</p></div>
+	</div>
+	(% endif %)
+	<section class="k-card k-pad k-narrow">
+		<h2>At the provider</h2>
+		<p class="k-small k-muted mt-1">Register this server there as an app, with this redirect address. Then you get a client ID and a client secret.</p>
+		(% include "admin/redirect_address.html" %)
+	</section>
+	<div class="k-card k-pad k-narrow">(% include "admin/provider_form.html" %)</div>
+	(% endif %)
+</main>
+(% endblock %)

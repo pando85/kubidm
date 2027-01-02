@@ -88,9 +88,20 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             "/login/seckey",
             post(login::view_login_seckey_post).get(|| async { Redirect::to("/ui") }),
         )
+        // Kubidm: no other site may begin a sign-in. This is only for the POST: applications send
+        // people to the login page with a GET.
         .route(
             "/login/begin",
-            post(login::view_login_begin_post).get(|| async { Redirect::to("/ui") }),
+            post(login::view_login_begin_post)
+                .route_layer(from_fn(guard::not_from_another_site))
+                .get(|| async { Redirect::to("/ui") }),
+        )
+        // Kubidm: the button of an outside identity provider.
+        .route(
+            "/login/provider",
+            post(login::view_login_provider_post)
+                .route_layer(from_fn(guard::not_from_another_site))
+                .get(|| async { Redirect::to("/ui") }),
         )
         .route(
             "/login/mech_choose",
@@ -204,6 +215,10 @@ pub fn view_router(state: ServerState) -> Router<ServerState> {
             .route(
                 "/_lab/sign_in_denied/{cause}",
                 get(ui_lab::view_sign_in_denied_get),
+            )
+            .route(
+                "/_lab/provider_refused",
+                get(ui_lab::view_provider_refused_get),
             )
     } else {
         unguarded_router

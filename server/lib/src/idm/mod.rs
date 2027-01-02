@@ -25,6 +25,7 @@ pub(crate) mod oauth2_client_id_token;
 #[cfg(test)]
 mod oauth2_parent_tests;
 pub(crate) mod password_strength;
+pub mod provider_sign_in;
 pub(crate) mod radius;
 pub(crate) mod reauth;
 pub mod scim;

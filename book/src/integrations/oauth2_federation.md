@@ -88,7 +88,21 @@ began:
 - the account became high privilege (see below).
 
 The `state` returned by the IdP must be the one Kubidm sent, and the `id_token` must carry the `nonce` of the login
-session and the federation's client id as audience. Otherwise the login is denied.
+session and the federation's client id as audience. If the IdP also returns its issuer (`iss`,
+[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207)), it must be the configured `oauth2_issuer` (a trailing `/` is
+ignored). Otherwise the login is denied. Many IdPs don't return their issuer, see
+[Security considerations](#security-considerations).
+
+A federation always has an `oauth2_issuer`. An upstream `OAuth2Client` provider can't have one. Its login is denied only
+if the returned issuer belongs to another one of your IdPs:
+
+- It is the `oauth2_issuer` of that IdP (one trailing `/` is ignored). If that IdP has none, the scheme, host and port
+  of its authorisation endpoint count.
+- The scheme, host and port of the provider's own authorisation endpoint differ from those of the returned issuer, and
+  from those of the other IdP's authorisation endpoint.
+
+Any other issuer is accepted, with a warning in the log. Add the IdP as a federation to have its issuer checked exactly.
+Until you link the accounts to the federation, they go on signing in through the old provider.
 
 ### Invalid federations
 
@@ -134,6 +148,14 @@ administrator account.
   sign an `id_token` for any subject, with the same effect.
 - **The IdP is trusted for the linked accounts.** Anyone who can obtain an access token (or an `id_token` for this
   client) for a linked subject from the IdP can log in as the linked account.
+- **A bad IdP also endangers the accounts of your other IdPs.** All IdPs send people back to the same redirect URL. So
+  an IdP can send somebody who wants to log in with it on to another one of your IdPs, where they may be logged in
+  already, and get hold of the answer that was meant for Kubidm. With it, it can log in as the account that is linked
+  there. Kubidm notices this if that other IdP returns its issuer (`iss`, see
+  [Changes during a login](#changes-during-a-login)). If it doesn't, nothing stops it. If the bad IdP is an upstream
+  `OAuth2Client` provider, two more cases are not noticed: the returned issuer is not one that Kubidm knows from your
+  other IdPs, or both IdPs have their authorisation endpoint on the same host. Only add IdPs that you trust with all
+  linked accounts.
 
 ## Managing federations
 
@@ -179,16 +201,61 @@ kubidm system federation list --name admin
 kubidm system federation get google --name admin
 kubidm system federation set google scope openid email --name admin
 kubidm system federation set google description "Staff accounts" --name admin
+kubidm system federation set google display-name "Google" --name admin
 kubidm system federation set-client-secret google --name admin
 kubidm system federation delete google --name admin
 ```
 
 `set` replaces every value of one setting: `client-id`, `issuer`, `authorisation-endpoint`, `token-endpoint`,
-`jwks-uri`, `token-introspect-endpoint`, `scope` or `description`. With no value it clears the setting. A change that
-would leave the federation invalid is refused, so to move from introspection to the `id_token`, set `jwks-uri` first and
-then clear `token-introspect-endpoint`.
+`jwks-uri`, `token-introspect-endpoint`, `scope`, `display-name` or `description`. With no value it clears the setting.
+A change that would leave the federation invalid is refused, so to move from introspection to the `id_token`, set
+`jwks-uri` first and then clear `token-introspect-endpoint`.
 
 `delete` asks for confirmation. A federation can't be deleted while accounts are linked to it: unlink them first.
+
+### In the web interface
+
+The same can be done under **Admin > Identity providers**, which shows for members of `idm_oauth2_client_admins`. The
+page of a provider also has the redirect URL to register there, and says how many people are linked. It doesn't say who,
+because these administrators may not see that. The client secret can be replaced there, but is never shown.
+
+If somebody else changed the provider while you had the form open, nothing is saved. Open it again to see the current
+values.
+
+## Sign-in buttons
+
+A federation with a display name has the button **Sign in with ...** on the login page:
+
+```bash
+kubidm system federation set google display-name "Google" --name admin
+```
+
+Everybody who can open the login page sees this name. Without a display name there is no button, and the accounts that
+are linked sign in by typing their username first, as before. That way works with a button as well. To remove the
+button, clear the name: `kubidm system federation set google display-name`.
+
+Who uses the button types no username. Kubidm asks the IdP first, verifies the answer as in every other federation
+login, and only then looks for the account:
+
+- **Exactly one account must be linked** with this federation and this subject. Otherwise the login is denied. Nobody is
+  created or linked by signing in.
+- **The same rules apply as for every login**: the valid time of the account, its account policy, the sign-in policies,
+  and [no high privilege accounts](#high-privilege-accounts).
+- **The page doesn't say why it refused** somebody whom the IdP knows: not linked, linked twice, expired and high
+  privilege look the same. The [audit event](../audit_events.md) `auth.failed` has the reason. If no single account is
+  linked, it also has the subject, which you need to link the person.
+
+A login with a button must be finished within 5 minutes, in the same browser, and on the same server. Kubidm keeps it
+only in memory, so with several servers the load balancer must send a browser always to the same one, and a restart ends
+it. The person then sees that the sign-in is gone, and can start again.
+
+One server keeps up to 4096 of these logins that are not finished. If there are more, the oldest one of the client
+address with the most is dropped. All IPv6 addresses of a /48 network count as one. So a client can't keep the others
+out from one network. Behind a reverse proxy this needs the address of the client: set
+[`http_client_address_info`](../server_configuration.md). Without it all clients count as one network, and one of them
+can disturb the logins with a button of everybody else. Logging in with a username is not affected.
+
+There are no buttons where a page asks for a stronger sign-in, or for a confirmation that it is you.
 
 ## Linking an account
 
@@ -207,6 +274,10 @@ kubidm person federation unlink alice --name idm_admin
 
 An existing link is never replaced. To change the federation or the subject, unlink first. `--subject` and
 `--login-name` are kept as typed, and may not start or end with whitespace or contain control characters.
+
+The same can be done in the web interface, on the page of a person under **Admin > People**, in the part **Signs in
+through**. Opening that page needs the right to read people, so `idm_oauth2_account_admins` alone isn't enough. The
+members of `idm_admins` have both. The web page also refuses a subject that another person is already linked with.
 
 `unlink` asks for confirmation, and also ends the sessions that were started through the link. It knows the link it
 showed by its credential ID (`oauth2_account_credential_uuid`), which `link` makes new each time: if the person was
@@ -238,6 +309,7 @@ High privilege accounts can't be linked, see [High privilege accounts](#high-pri
 | `oauth2_jwks_uri`                  | see (1)  | JWKS of the IdP (https, or loopback http)        |
 | `oauth2_token_introspect_endpoint` | see (1)  | Introspection endpoint (https, or loopback http) |
 | `oauth2_request_scopes`            | no       | Scopes requested from the IdP                    |
+| `oauth2_display_name`              | no       | Name on the [sign-in button](#sign-in-buttons)   |
 | `oauth2_link_policy`               | no       | `manual` only                                    |
 | `description`                      | no       | Free text                                        |
 
@@ -251,7 +323,6 @@ login. They are reserved for future features. Setting them changes nothing, so d
 called):
 
 - `oauth2_email_domain`
-- `oauth2_display_name`
 - `oauth2_userinfo_endpoint`
 - `oauth2_federation_id`
 - `oauth2_link_local_account` (on the `oauth2_linked_account` class)

@@ -270,9 +270,10 @@ With the UI Lab enabled, `/ui/_lab/band_slim` and `/ui/_lab/band_facing` show bo
 `SignInCause` in `server/lib/src/idm/signin_policy/cause.rs`, which has no networks, times or names. Keep it like that,
 and never put the cause into a redirect: the application reads those.
 
-With the UI Lab enabled, `/ui/_lab/sign_in_denied/{cause}` shows the page for `rules`, `account`, `time`, `network`,
-`pending`, `stronger`, `passkey`, `approved-passkey` and `recent`. `tests/ui/sign_in_denied.e2e.mjs` takes a picture of
-each, in the CI artifact `web-ui-pictures-…`.
+With the UI Lab enabled, `/ui/_lab/provider_refused` shows the page for someone whose provider knows them, but who has
+no account here. `/ui/_lab/sign_in_denied/{cause}` shows the page for `rules`, `account`, `time`, `network`, `pending`,
+`stronger`, `passkey`, `approved-passkey` and `recent`. `tests/ui/sign_in_denied.e2e.mjs` takes a picture of each, in
+the CI artifact `web-ui-pictures-…`.
 
 ## Navigation
 
@@ -368,6 +369,11 @@ keeps what the profile page uses of upstream's file.
   transaction that writes, and refuses if it is no longer the same. Send only what differs: a value that is written
   again gets a new change ID, and can undo a change on another server.
 - **Pictures** of these pages are made by `tests/ui/policies_and_rules.e2e.mjs`.
+- **Identity providers.** `provider.rs` has the list, the page and its dialogs, and `provider_form.rs` the form for a
+  new one and for a change. The client secret never comes back from the server, also not after an error in another
+  field. `directory/federations.rs` of the library only counts the people who are linked, because the reader may not see
+  them. How a person is linked is in `people.rs` and `admin/person_sign_in.html`. Pictures:
+  `tests/ui/providers.e2e.mjs`.
 - The writes in `admin_api_router` need the header `HX-Request`, which a form on another site can't set.
   `own_pages_only` checks it: `HxRequestGuardLayer` of `axum_htmx` runs the handler before it refuses.
 
@@ -380,6 +386,7 @@ sign-in it is, and which ways out there are. The templates are `login*.html`, an
 | ------------------------ | ------------------------------------------------------------------------------- |
 | `greeting()`             | the sentence of the first page: `login_heading`, unless an application waits    |
 | `login.html`             | the username form, and `login_notice` above it                                  |
+| `#login-providers`       | "Sign in with ...", a button for each identity provider that has a display name |
 | `kit/signin_other.html`  | "Use another method", only for someone who has seen the list of methods         |
 | `kit/signin_who.html`    | "Change account", or the way back for someone who is signed in and confirms it  |
 | `kit/signin_script.html` | `static/signin.js`: the states of the passkey page, and Show/Hide for passwords |

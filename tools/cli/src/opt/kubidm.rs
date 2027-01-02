@@ -1793,6 +1793,8 @@ pub enum FederationField {
     TokenIntrospectEndpoint,
     /// The scopes requested from the provider.
     Scope,
+    /// The name on the "Sign in with" button of the login page. Without one there is no button.
+    DisplayName,
     /// A description of the federation.
     Description,
 }
@@ -1823,6 +1825,9 @@ pub struct FederationCreateOpt {
     /// A scope to request from the provider. May be repeated.
     #[clap(long = "scope")]
     pub scopes: Vec<String>,
+    /// The name on the "Sign in with" button of the login page. Without one there is no button.
+    #[clap(long)]
+    pub display_name: Option<String>,
     #[clap(long)]
     pub description: Option<String>,
     /// Read the client secret from this file instead of prompting for it

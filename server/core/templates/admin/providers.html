@@ -1,0 +1,59 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)Identity providers(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	(% if done == Some(Done::Deleted) %)
+	(% let done_words = "The identity provider was deleted." %)
+	(% include "admin/done.html" %)
+	(% endif %)
+	<p class="k-muted mb-0">People can sign in here with an account that they have somewhere else, such as at another company. Each of them has to be linked to that account first, on their own page under People.</p>
+	<div class="k-bar">
+		<form class="k-find" role="search" method="get" action="/ui/admin/providers">
+			(% include "kit/icons/search.html" %)
+			<label class="visually-hidden" for="provider-search">Find an identity provider</label>
+			<input class="form-control form-control-sm" id="provider-search" type="search" name="q" placeholder="Name or address" autocomplete="off" value="(( query ))">
+		</form>
+		(% if may_create %)<div class="k-end"><a class="btn btn-primary btn-sm" href="/ui/admin/provider/new">(% include "kit/icons/plus.html" %)Add identity provider</a></div>(% endif %)
+	</div>
+	(% if may_see_more_unlocked %)(% include "admin/locked_reading.html" %)(% endif %)
+	<div class="k-card">
+		(% if !rows.is_empty() %)
+		<table class="table k-table-stack">
+			<caption class="visually-hidden">Identity providers</caption>
+			<thead><tr><th scope="col">Name</th><th scope="col">Address</th><th scope="col">Button on the sign-in page</th><th scope="col">Linked</th></tr></thead>
+			<tbody id="identity-providers">
+				(% for row in rows %)
+				<tr>
+					<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/key.html" %)</span><div class="k-min0"><a class="k-cover" href="(( row.path ))">(( row.name ))</a></div></div></td>
+					<td><span class="k-only-stacked">Address: </span>(( row.host ))</td>
+					<td><span class="k-only-stacked">Button: </span>(% if let Some(button) = &row.button %)(( button ))(% else %)<span class="k-muted">None</span>(% endif %)</td>
+					<td><span class="k-only-stacked">Linked: </span>(( row.people ))</td>
+				</tr>
+				(% endfor %)
+			</tbody>
+		</table>
+		(% else if !query.is_empty() %)
+		<div class="k-empty">
+			(% include "kit/icons/search.html" %)
+			<h2>No identity provider matches “(( query ))”</h2>
+			<p>We looked at names, descriptions and issuers.</p>
+			<a class="btn btn-secondary" href="/ui/admin/providers">Show all identity providers</a>
+		</div>
+		(% else if may_create %)
+		<div class="k-empty">
+			(% include "kit/icons/key.html" %)
+			<h2>There are no identity providers that you can see</h2>
+			<p>Everyone signs in with the credentials that they have here.</p>
+		</div>
+		(% else %)
+		<div class="k-empty">
+			(% include "kit/icons/key.html" %)
+			<h2>There are no identity providers that you can see</h2>
+			<p>(% if may_see_more_unlocked %)Your account has no right to read them, or an access rule hides them until you unlock.(% else %)Your account or this session has no right to read them. Ask an administrator if you need it.(% endif %)</p>
+		</div>
+		(% endif %)
+	</div>
+</main>
+(% endblock %)

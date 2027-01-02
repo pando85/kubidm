@@ -5,7 +5,9 @@ use kubidm_proto::{
         OAUTH2_AUTHORISE, OAUTH2_AUTHORISE_PERMIT, OAUTH2_TOKEN_ENDPOINT,
         OAUTH2_TOKEN_INTROSPECT_ENDPOINT,
     },
-    internal::{Filter, Modify, ModifyList, OperationError, PluginError, SchemaError},
+    internal::{
+        Filter, Modify, ModifyList, OperationError, PluginError, SchemaError, COOKIE_OAUTH2_REQ,
+    },
     oauth2::AuthorisationResponse,
     v1::Entry,
 };
@@ -1075,17 +1077,22 @@ async fn setup_self_federation(rsclient: &KubidmClient, verifier: SelfIdpVerifie
     idp_user_uuid
 }
 
-/// Create a local account, linked by an admin to the IdP side user with `user_sub`.
-async fn create_linked_account(rsclient: &KubidmClient, name: &str, user_sub: &str) {
-    login_admin(rsclient).await;
-    let federation_uuid = get_federation_idp(rsclient, SELF_IDP_FEDERATION_NAME)
+/// The uuid of the self federation, read as admin.
+async fn self_federation_uuid(rsclient: &KubidmClient) -> String {
+    get_federation_idp(rsclient, SELF_IDP_FEDERATION_NAME)
         .await
         .expect("Failed to get the self federation")
         .attrs
         .get("uuid")
         .and_then(|u| u.first())
         .cloned()
-        .expect("federation has no uuid");
+        .expect("federation has no uuid")
+}
+
+/// Create a local account, linked by an admin to the IdP side user with `user_sub`.
+async fn create_linked_account(rsclient: &KubidmClient, name: &str, user_sub: &str) {
+    login_admin(rsclient).await;
+    let federation_uuid = self_federation_uuid(rsclient).await;
 
     rsclient
         .idm_person_account_create(name, name)
@@ -1139,12 +1146,26 @@ async fn self_federation_login(
     verifier: SelfIdpVerifier,
 ) -> (reqwest::Client, reqwest::Response) {
     let (browser, landing_url) = self_federation_authorise(rsclient, local_user, verifier).await;
-    let response = browser
-        .get(landing_url)
+    let response = browse(&browser, landing_url).await;
+    (browser, response)
+}
+
+/// A client that keeps cookies as a browser does, and never follows redirects.
+fn new_browser() -> reqwest::Client {
+    reqwest::Client::builder()
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .expect("Failed to create client.")
+}
+
+async fn browse(browser: &reqwest::Client, url: Url) -> reqwest::Response {
+    browser
+        .get(url)
         .send()
         .await
-        .expect("Failed to send the landing request");
-    (browser, response)
+        .expect("Failed to open the page")
 }
 
 /// The first half of [self_federation_login]: begin the login and authorise it at the
@@ -1155,12 +1176,7 @@ async fn self_federation_authorise(
     local_user: &str,
     verifier: SelfIdpVerifier,
 ) -> (reqwest::Client, Url) {
-    let browser = reqwest::Client::builder()
-        .cookie_store(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .no_proxy()
-        .build()
-        .expect("Failed to create client.");
+    let browser = new_browser();
 
     // The only credential of the local account is the federation, so it is selected
     // and the browser is sent to the upstream authorisation endpoint.
@@ -1176,6 +1192,18 @@ async fn self_federation_authorise(
         response.status()
     );
     let authorise_url = Url::parse(&location(&response)).expect("Invalid authorise url");
+    let landing_url = self_idp_authorise(rsclient, &authorise_url, verifier).await;
+    (browser, landing_url)
+}
+
+/// What the IdP does when the browser opens `authorise_url`: `SELF_IDP_USER` signs in and
+/// consents. Returns the landing url it redirects to. `rsclient` is left authenticated as
+/// `SELF_IDP_USER`.
+async fn self_idp_authorise(
+    rsclient: &KubidmClient,
+    authorise_url: &Url,
+    verifier: SelfIdpVerifier,
+) -> Url {
     assert_eq!(authorise_url.path(), "/ui/oauth2");
     let authorise_query: Vec<(String, String)> = authorise_url
         .query_pairs()
@@ -1233,7 +1261,7 @@ async fn self_federation_authorise(
     let landing_url = Url::parse(&location(&response)).expect("Invalid landing url");
     assert_eq!(landing_url.path(), "/ui/login/oauth2_landing");
 
-    (browser, landing_url)
+    landing_url
 }
 
 /// The landing `response` is the login denied page, which says `reason`, and the browser has
@@ -1503,6 +1531,355 @@ async fn test_oauth2_federation_login_account_relinked(rsclient: &KubidmClient) 
 }
 
 // =========================================
+// Kubidm: the "Sign in with ..." buttons of the login page, where nobody types a username.
+
+/// What the page says to everybody whom the provider knows and who is not let in.
+const BUTTON_REFUSED: &str = "sign in with that service here.";
+/// What the login page says if this browser has no such sign-in (any more).
+const SIGN_IN_GONE: &str = "We could not continue this sign-in.";
+
+/// Give the self federation a button. Returns its uuid.
+async fn add_button(rsclient: &KubidmClient) -> String {
+    login_admin(rsclient).await;
+    rsclient
+        .idm_oauth2_federation_set_attr(
+            SELF_IDP_FEDERATION_NAME,
+            "oauth2_display_name",
+            &["Example Corp"],
+        )
+        .await
+        .expect("Failed to set the display name");
+    self_federation_uuid(rsclient).await
+}
+
+async fn press_button(
+    rsclient: &KubidmClient,
+    browser: &reqwest::Client,
+    provider: &str,
+) -> reqwest::Response {
+    browser
+        .post(rsclient.make_url("/ui/login/provider"))
+        .form(&[("provider", provider)])
+        .send()
+        .await
+        .expect("Failed to press the button")
+}
+
+/// Press the button and sign in at the IdP. Returns the landing url, which the browser has not
+/// opened yet.
+async fn button_authorise(
+    rsclient: &KubidmClient,
+    browser: &reqwest::Client,
+    provider: &str,
+    verifier: SelfIdpVerifier,
+) -> Url {
+    let response = press_button(rsclient, browser, provider).await;
+    assert!(
+        response.status().is_redirection(),
+        "expected a redirect to the IdP, got {}",
+        response.status()
+    );
+    let authorise_url = Url::parse(&location(&response)).expect("Invalid authorise url");
+    assert!(
+        authorise_url.query_pairs().all(|(k, _)| k != "login_hint"),
+        "nobody is known yet"
+    );
+    self_idp_authorise(rsclient, &authorise_url, verifier).await
+}
+
+/// A whole sign-in with the button, in a new browser.
+async fn button_sign_in(
+    rsclient: &KubidmClient,
+    provider: &str,
+    verifier: SelfIdpVerifier,
+) -> (reqwest::Client, reqwest::Response) {
+    let browser = new_browser();
+    let landing_url = button_authorise(rsclient, &browser, provider, verifier).await;
+    let response = browse(&browser, landing_url).await;
+    (browser, response)
+}
+
+async fn assert_signed_in(
+    rsclient: &KubidmClient,
+    browser: &reqwest::Client,
+    response: reqwest::Response,
+) {
+    assert!(
+        response.status().is_redirection(),
+        "expected a successful login redirect, got {}: {}",
+        response.status(),
+        response.text().await.unwrap_or_default()
+    );
+    assert_eq!(location(&response), "/ui/apps");
+    let response = browse(browser, rsclient.make_url("/ui/apps")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+/// Kubidm: a provider has a button only if it has a display name, and with it the one person who
+/// is linked signs in.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_button_sign_in(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::IdTokenAndIntrospection;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    create_linked_account(rsclient, "fed_button_user", &idp_user_uuid).await;
+
+    let login_page = || async {
+        browse(&new_browser(), rsclient.make_url("/ui/login"))
+            .await
+            .text()
+            .await
+            .expect("Failed to read the login page")
+    };
+    assert!(!login_page().await.contains("/ui/login/provider"));
+    login_admin(rsclient).await;
+    let provider = self_federation_uuid(rsclient).await;
+    let browser = new_browser();
+    let response = press_button(rsclient, &browser, &provider).await;
+    assert_login_denied(
+        rsclient,
+        &browser,
+        response,
+        "oauth2 provider is no longer available",
+    )
+    .await;
+
+    assert_eq!(add_button(rsclient).await, provider);
+    let page = login_page().await;
+    assert!(page.contains("Sign in with Example Corp"), "{page}");
+    assert!(page.contains(&format!(r#"value="{provider}""#)), "{page}");
+
+    let (browser, response) = button_sign_in(rsclient, &provider, verifier).await;
+    assert_signed_in(rsclient, &browser, response).await;
+
+    // Without the button, a sign-in that began with it ends as well.
+    let browser = new_browser();
+    let landing_url = button_authorise(rsclient, &browser, &provider, verifier).await;
+    login_admin(rsclient).await;
+    rsclient
+        .idm_oauth2_federation_set_attr(SELF_IDP_FEDERATION_NAME, "oauth2_display_name", &[])
+        .await
+        .expect("Failed to clear the display name");
+    let response = browse(&browser, landing_url).await;
+    assert_login_denied(
+        rsclient,
+        &browser,
+        response,
+        "oauth2 provider is no longer available",
+    )
+    .await;
+}
+
+/// Kubidm: a page of another site can't begin a sign-in, neither with a button nor with a username.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_begun_by_another_site(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::IdToken;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    create_linked_account(rsclient, "fed_site_user", &idp_user_uuid).await;
+    let provider = add_button(rsclient).await;
+
+    for (path, field, value) in [
+        ("/ui/login/provider", "provider", provider.as_str()),
+        ("/ui/login/begin", "username", "fed_site_user"),
+    ] {
+        let post = async |site: Option<&str>| {
+            let mut request = new_browser()
+                .post(rsclient.make_url(path))
+                .form(&[(field, value)]);
+            if let Some(site) = site {
+                request = request.header("sec-fetch-site", site);
+            }
+            request.send().await.expect("Failed to send the form")
+        };
+        for site in ["cross-site", "same-site"] {
+            let response = post(Some(site)).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path} {site}");
+            assert!(response.headers().get("set-cookie").is_none(), "{path}");
+        }
+        // Old browsers don't send the header. Both lead to the provider.
+        for site in [Some("same-origin"), Some("none"), None] {
+            let response = post(site).await;
+            assert!(response.status().is_redirection(), "{path} {site:?}");
+            let to = Url::parse(&location(&response)).expect("Invalid authorise url");
+            assert!(to.query_pairs().any(|(k, _)| k == "state"), "{path}");
+        }
+
+        // Whoever follows a link to the address, or reloads it, still gets to the login page.
+        let response = new_browser()
+            .get(rsclient.make_url(path))
+            .header("sec-fetch-site", "cross-site")
+            .send()
+            .await
+            .expect("Failed to open the address");
+        assert!(response.status().is_redirection(), "{path}");
+    }
+}
+
+/// Kubidm: everybody who is not let in sees the same page, whatever the reason is.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_button_refusals(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::IdToken;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    let provider = add_button(rsclient).await;
+    let assert_refused = || async {
+        let (browser, response) = button_sign_in(rsclient, &provider, verifier).await;
+        assert_login_denied(rsclient, &browser, response, BUTTON_REFUSED).await;
+    };
+
+    // Nobody is linked, or somebody with another subject. No account is created.
+    create_linked_account(
+        rsclient,
+        "fed_other_user",
+        &uuid::Uuid::new_v4().to_string(),
+    )
+    .await;
+    assert_refused().await;
+
+    create_linked_account(rsclient, "fed_first_user", &idp_user_uuid).await;
+    let (browser, response) = button_sign_in(rsclient, &provider, verifier).await;
+    assert_signed_in(rsclient, &browser, response).await;
+
+    login_idm_admin(rsclient).await;
+    rsclient
+        .idm_person_account_set_attr(
+            "fed_first_user",
+            "account_expire",
+            &["2000-01-01T00:00:00Z"],
+        )
+        .await
+        .expect("Failed to expire the account");
+    assert_refused().await;
+
+    // Two accounts with this link: neither is chosen, although only one of them is valid.
+    create_linked_account(rsclient, "fed_second_user", &idp_user_uuid).await;
+    assert_refused().await;
+
+    // One account again, but a high privilege one.
+    login_idm_admin(rsclient).await;
+    rsclient
+        .idm_person_account_federation_unlink("fed_first_user", None)
+        .await
+        .expect("Failed to unlink the account");
+    let (browser, response) = button_sign_in(rsclient, &provider, verifier).await;
+    assert_signed_in(rsclient, &browser, response).await;
+    login_admin(rsclient).await;
+    rsclient
+        .idm_group_add_members("idm_high_privilege", &["fed_second_user"])
+        .await
+        .expect("Failed to make the account high privilege");
+    assert_refused().await;
+}
+
+/// Kubidm: the `state` of a sign-in works once, and only in the browser that began it.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_button_state(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::Introspection;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    let provider = add_button(rsclient).await;
+
+    // Refused, because nobody is linked yet. The same answer doesn't work later.
+    let browser = new_browser();
+    let landing_url = button_authorise(rsclient, &browser, &provider, verifier).await;
+    let response = browse(&browser, landing_url.clone()).await;
+    assert_login_denied(rsclient, &browser, response, BUTTON_REFUSED).await;
+    create_linked_account(rsclient, "fed_state_user", &idp_user_uuid).await;
+    let response = browse(&browser, landing_url).await;
+    assert_login_denied(rsclient, &browser, response, SIGN_IN_GONE).await;
+
+    let browser = new_browser();
+    let landing_url = button_authorise(rsclient, &browser, &provider, verifier).await;
+
+    // Another browser, which began no sign-in.
+    let stranger = new_browser();
+    let response = browse(&stranger, landing_url.clone()).await;
+    assert_login_denied(rsclient, &stranger, response, SIGN_IN_GONE).await;
+
+    // And one that has its own.
+    let response = press_button(rsclient, &stranger, &provider).await;
+    assert!(response.status().is_redirection());
+    let response = browse(&stranger, landing_url.clone()).await;
+    assert_login_denied(
+        rsclient,
+        &stranger,
+        response,
+        "Reason: invalid oauth2 csrf state",
+    )
+    .await;
+
+    // None of that ended the sign-in of the first browser.
+    let response = browse(&browser, landing_url).await;
+    assert_signed_in(rsclient, &browser, response).await;
+}
+
+/// Kubidm: the provider says no, with an `error` and no code.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_button_provider_error(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::IdToken;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    create_linked_account(rsclient, "fed_error_user", &idp_user_uuid).await;
+    let provider = add_button(rsclient).await;
+
+    let browser = new_browser();
+    let response = press_button(rsclient, &browser, &provider).await;
+    let authorise_url = Url::parse(&location(&response)).expect("Invalid authorise url");
+    let state = authorise_url
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .map(|(_, v)| v.to_string())
+        .expect("no state");
+    let mut landing_url = rsclient.make_url("/ui/login/oauth2_landing");
+    landing_url
+        .query_pairs_mut()
+        .append_pair("error", "access_denied")
+        .append_pair("error_description", "<b>no</b>")
+        .append_pair("state", &state);
+    let response = browse(&browser, landing_url).await;
+    assert_login_denied(
+        rsclient,
+        &browser,
+        response,
+        "The other service did not sign you in.",
+    )
+    .await;
+}
+
+/// Kubidm: the application that sent the person to the login page is opened after the sign-in. A
+/// browser only sends its request along when it comes back from the provider if the cookie is lax.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_button_application_waits(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::Introspection;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    create_linked_account(rsclient, "fed_app_user", &idp_user_uuid).await;
+    let provider = add_button(rsclient).await;
+
+    // The request to the IdP is also a good request of an application of this server.
+    let browser = new_browser();
+    let response = press_button(rsclient, &browser, &provider).await;
+    let app_url = Url::parse(&location(&response)).expect("Invalid authorise url");
+    let page = browse(&browser, app_url)
+        .await
+        .text()
+        .await
+        .expect("Failed to read the login page");
+    assert!(page.contains("Sign in with Example Corp"), "{page}");
+
+    let response = press_button(rsclient, &browser, &provider).await;
+    let kept = response
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|cookie| cookie.to_str().ok())
+        .find(|cookie| cookie.starts_with(&format!("{COOKIE_OAUTH2_REQ}=")))
+        .expect("the request of the application is not kept");
+    assert!(kept.contains("SameSite=Lax"), "{kept}");
+
+    let authorise_url = Url::parse(&location(&response)).expect("Invalid authorise url");
+    let landing_url = self_idp_authorise(rsclient, &authorise_url, verifier).await;
+    let response = browse(&browser, landing_url).await;
+    assert!(response.status().is_redirection());
+    assert_eq!(location(&response), "/ui/oauth2/resume");
+}
+
+// =========================================
 // Kubidm: the client SDK that `kubidm system federation` and `kubidm person federation` use.
 
 /// The self federation as an SDK request, verified by introspection.
@@ -1517,6 +1894,7 @@ fn sdk_self_federation(rsclient: &KubidmClient, client_secret: &str) -> Oauth2Fe
         jwks_uri: None,
         token_introspect_endpoint: Some(rsclient.make_url(OAUTH2_TOKEN_INTROSPECT_ENDPOINT)),
         request_scopes: vec!["openid".to_string(), "email".to_string()],
+        display_name: None,
         description: Some("Self".to_string()),
     }
 }

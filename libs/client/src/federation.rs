@@ -15,7 +15,7 @@ use kubidm_proto::constants::{
     ATTR_CLASS, ATTR_DESCRIPTION, ATTR_NAME, ATTR_OAUTH2_ACCOUNT_CREDENTIAL_UUID,
     ATTR_OAUTH2_ACCOUNT_PROVIDER, ATTR_OAUTH2_ACCOUNT_UNIQUE_USER_ID,
     ATTR_OAUTH2_ACCOUNT_UNIQUE_USER_SUB, ATTR_OAUTH2_AUTHORISATION_ENDPOINT, ATTR_OAUTH2_CLIENT_ID,
-    ATTR_OAUTH2_CLIENT_SECRET, ATTR_OAUTH2_ISSUER, ATTR_OAUTH2_JWKS_URI,
+    ATTR_OAUTH2_CLIENT_SECRET, ATTR_OAUTH2_DISPLAY_NAME, ATTR_OAUTH2_ISSUER, ATTR_OAUTH2_JWKS_URI,
     ATTR_OAUTH2_REQUEST_SCOPES, ATTR_OAUTH2_TOKEN_ENDPOINT, ATTR_OAUTH2_TOKEN_INTROSPECT_ENDPOINT,
     ATTR_SPN, ATTR_UUID, ENTRYCLASS_OAUTH2_ACCOUNT, ENTRYCLASS_OAUTH2_FEDERATION,
     ENTRYCLASS_PERSON,
@@ -44,6 +44,8 @@ pub struct Oauth2Federation {
     pub jwks_uri: Option<Url>,
     pub token_introspect_endpoint: Option<Url>,
     pub request_scopes: Vec<String>,
+    /// The name on the "Sign in with" button of the login page. Without one there is no button.
+    pub display_name: Option<String>,
     pub description: Option<String>,
 }
 
@@ -65,6 +67,7 @@ impl fmt::Debug for Oauth2Federation {
                 &self.token_introspect_endpoint.as_ref().map(Url::as_str),
             )
             .field("request_scopes", &self.request_scopes)
+            .field("display_name", &self.display_name)
             .field("description", &self.description)
             .finish()
     }
@@ -93,6 +96,7 @@ impl Oauth2Federation {
                 ATTR_OAUTH2_TOKEN_INTROSPECT_ENDPOINT,
                 self.token_introspect_endpoint.as_ref().map(Url::as_str),
             ),
+            (ATTR_OAUTH2_DISPLAY_NAME, self.display_name.as_deref()),
             (ATTR_DESCRIPTION, self.description.as_deref()),
         ];
         attrs.extend(
@@ -295,6 +299,7 @@ mod tests {
             jwks_uri: None,
             token_introspect_endpoint: None,
             request_scopes: Vec::new(),
+            display_name: None,
             description: None,
         };
         for debug in [format!("{federation:?}"), format!("{federation:#?}")] {

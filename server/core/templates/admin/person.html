@@ -28,6 +28,7 @@
 		</div>
 	</div>
 	(% endif %)
+	(% if done == Some(Done::Saved) %)(% let done_words = "Saved." %)(% include "admin/done.html" %)(% endif %)
 	(% if page.is_locked() %)(% include "admin/locked.html" %)(% endif %)
 	<div class="(% if page.has_aside() %)k-with-aside(% else %)k-stack(% endif %)">
 		<div class="k-stack">
@@ -52,6 +53,7 @@
 			</section>
 			<div id="groups-status" class="visually-hidden" role="status"></div>
 			(% endif %)
+			(% if page.sign_in.is_some() %)(% include "admin/person_sign_in.html" %)(% endif %)
 		</div>
 		(% if page.has_aside() %)
 		<aside class="k-stack" aria-label="Actions">
@@ -105,6 +107,7 @@
 		</div>
 	</div>
 	(% endif %)
+	(% include "admin/person_link_dialogs.html" %)
 	(% if page.can_delete() %)
 	<div class="modal fade" id="deleteModal" tabindex="-1" role="alertdialog" aria-labelledby="delete-title" aria-describedby="delete-text" aria-hidden="true">
 		<div class="modal-dialog modal-dialog-centered">

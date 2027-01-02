@@ -1,5 +1,5 @@
-//! Kubidm: people, groups, OAuth2 clients, SCIM targets, access rules and sign-in policies for the
-//! pages of the web interface.
+//! Kubidm: people, groups, OAuth2 clients, outside identity providers, SCIM targets, access rules and
+//! sign-in policies for the pages of the web interface.
 
 use super::QueryServerReadV1;
 use kubidm_proto::internal::OperationError;
@@ -9,6 +9,7 @@ use kubidmd_lib::{
     server::{
         directory::{
             access_rules::{DirectoryAccessRuleDetail, DirectoryAccessRuleList},
+            federations::{DirectoryFederation, DirectoryFederationDetail, DirectoryPersonLink},
             oauth2::OAuth2ClientDetail,
             rules::DirectoryRule,
             scim_targets::DirectoryScimTarget,
@@ -32,6 +33,9 @@ pub(crate) struct DirectoryDetail {
     pub(crate) members: Option<DirectoryPage<DirectoryRef>>,
     /// On the page of a person: there is a group that the reader may add someone to.
     pub(crate) may_add_to_groups: bool,
+    /// On the page of a person: the identity provider that signs them in. Missing if the reader can't
+    /// see that.
+    pub(crate) sign_in: Option<DirectoryPersonLink>,
     /// Of a dynamic group.
     pub(crate) rule: Option<DirectoryRule>,
     pub(crate) now: OffsetDateTime,
@@ -67,6 +71,15 @@ pub(crate) struct DirectoryAccessRules {
 pub(crate) struct DirectorySignInPolicies {
     /// Those that the reader may see, by name.
     pub(crate) policies: Vec<DirectorySignInPolicy>,
+    pub(crate) may_create: bool,
+    /// See [`DirectoryPage::may_see_more_unlocked`].
+    pub(crate) may_see_more_unlocked: bool,
+}
+
+/// The identity providers that sign people in to this server.
+pub(crate) struct DirectoryFederations {
+    /// Those that the reader may see, by name.
+    pub(crate) federations: Vec<DirectoryFederation>,
     pub(crate) may_create: bool,
     /// See [`DirectoryPage::may_see_more_unlocked`].
     pub(crate) may_see_more_unlocked: bool,
@@ -158,6 +171,11 @@ impl QueryServerReadV1 {
             .transpose()?;
         let may_add_to_groups =
             kind == DirectoryKind::People && qs.directory_may_add_to_groups(&ident)?;
+        let sign_in = if kind == DirectoryKind::People {
+            qs.directory_person_link(&ident, uuid)?
+        } else {
+            None
+        };
         let rule = if kind == DirectoryKind::Groups && record.dynamic {
             qs.directory_rule(&ident, uuid)?
         } else {
@@ -168,6 +186,7 @@ impl QueryServerReadV1 {
             position,
             members,
             may_add_to_groups,
+            sign_in,
             rule,
             now: OffsetDateTime::UNIX_EPOCH + ct,
         })
@@ -297,6 +316,40 @@ impl QueryServerReadV1 {
             .inspect_err(|err| error!(?err, "Invalid identity"))?;
         let target = idms_prox_read.qs_read.directory_scim_target(&ident, uuid)?;
         Ok((target, OffsetDateTime::UNIX_EPOCH + ct))
+    }
+
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_federations(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+    ) -> Result<DirectoryFederations, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let qs = &mut idms_prox_read.qs_read;
+        Ok(DirectoryFederations {
+            federations: qs.directory_federations(&ident)?,
+            may_create: qs.directory_may_create_federation(&ident),
+            may_see_more_unlocked: qs.federations_may_see_more_unlocked(&ident),
+        })
+    }
+
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_federation(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        uuid: Uuid,
+    ) -> Result<DirectoryFederationDetail, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        idms_prox_read.qs_read.directory_federation(&ident, uuid)
     }
 
     #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]

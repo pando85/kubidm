@@ -1,0 +1,53 @@
+/* The dialogs of `admin/person_sign_in.html`. */
+(% if page.can_link() %)
+<div class="modal fade" id="linkModal" tabindex="-1" role="dialog" aria-labelledby="link-title" aria-describedby="link-text" aria-hidden="true">
+	<div class="modal-dialog modal-dialog-centered">
+		<form class="modal-content" hx-post="/ui/api/admin/person/(( person.row.uuid ))/link" hx-target="#link-refusal" hx-sync="this:drop">
+			<div class="modal-header"><h2 id="link-title">Link (( name )) to a provider</h2></div>
+			<div class="modal-body">
+				<p class="mb-0" id="link-text">Whoever has this account at the provider can sign in here as (( name )).</p>
+				<div class="k-field">
+					<label class="form-label" for="link-provider">Identity provider</label>
+					<select class="form-select" id="link-provider" name="provider" required autofocus>
+						(% if page.targets().len() > 1 %)<option value="">Choose one</option>(% endif %)
+						(% for target in page.targets() %)<option value="(( target.uuid ))">(( target.name ))</option>(% endfor %)
+					</select>
+				</div>
+				<div class="k-field">
+					<label class="form-label" for="link-login-name">Username at the provider</label>
+					<input class="form-control" id="link-login-name" name="login_name" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="link-login-name-help">
+					<p class="k-help" id="link-login-name-help">What (( name )) types there, often an email address. The provider can fill it in for them.</p>
+				</div>
+				<div class="k-field">
+					<label class="form-label" for="link-subject">ID at the provider</label>
+					<input class="form-control" id="link-subject" name="subject" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="link-subject-help">
+					<p class="k-help" id="link-subject-help">The “sub” that the provider sends for (( name )). It is not the email address. Look at the user in the admin pages of the provider, where it is often called user ID or subject, or ask who runs the provider.</p>
+				</div>
+				<div id="link-refusal" class="k-refusal" role="alert"></div>
+			</div>
+			<div class="modal-footer">
+				<button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+				<button type="submit" class="btn btn-primary">Link</button>
+			</div>
+		</form>
+	</div>
+</div>
+(% endif %)
+(% if page.can_unlink() %)(% if let Some(link) = page.link() %)
+<div class="modal fade" id="unlinkModal" tabindex="-1" role="alertdialog" aria-labelledby="unlink-title" aria-describedby="unlink-text" aria-hidden="true">
+	<div class="modal-dialog modal-dialog-centered">
+		<form class="modal-content" hx-post="/ui/api/admin/person/(( person.row.uuid ))/unlink" hx-target="#unlink-refusal" hx-sync="this:drop">
+			<input type="hidden" name="link" value="(( link.id ))">
+			<div class="modal-header"><h2 id="unlink-title">Unlink (( name )) from (( link.provider_name ))?</h2></div>
+			<div class="modal-body">
+				<p class="mb-0" id="unlink-text">They can't sign in through it any more, and the sessions that they started that way end. Without other credentials on this server, they can't sign in at all until they get a reset link.</p>
+				<div id="unlink-refusal" class="k-refusal" role="alert"></div>
+			</div>
+			<div class="modal-footer">
+				<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Keep</button>
+				<button type="submit" class="btn btn-danger">Unlink</button>
+			</div>
+		</form>
+	</div>
+</div>
+(% endif %)(% endif %)

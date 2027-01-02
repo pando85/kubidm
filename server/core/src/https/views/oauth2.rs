@@ -298,7 +298,7 @@ async fn oauth2_auth_req(
                         return stronger_sign_in(new_jar, display_ctx, minimum, &client_auth_info);
                     }
 
-                    super::login::view_oauth2_get(new_jar, display_ctx, login_hint)
+                    super::login::view_oauth2_get(&state, new_jar, display_ctx, login_hint)
                 }
                 Err(err_code) => (
                     jar,

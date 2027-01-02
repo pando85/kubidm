@@ -39,6 +39,9 @@ use webauthn_rs::prelude::{
 
 mod handler_oauth2_client;
 
+pub use self::handler_oauth2_client::VerifiedSubject;
+pub(crate) use self::handler_oauth2_client::{ProviderSignIn, ProviderSignInStep};
+
 // Each CredHandler takes one or more credentials and determines if the
 // handlers requirements can be 100% fulfilled. This is where MFA or other
 // auth policies would exist, but each credHandler has to be a whole
@@ -59,9 +62,13 @@ const BAD_OAUTH2_SESSION_MSG: &str = "oauth2 session expired";
 // Kubidm: the federation's id_token is missing or invalid.
 const BAD_OAUTH2_ID_TOKEN_MSG: &str = "invalid oauth2 id token";
 // Kubidm: the federation was deleted (or became invalid) during the login.
-const BAD_OAUTH2_PROVIDER_MSG: &str = "oauth2 provider is no longer available";
+pub(crate) const BAD_OAUTH2_PROVIDER_MSG: &str = "oauth2 provider is no longer available";
+// Kubidm: the answer came from another federation than the one that was asked.
+pub(crate) const BAD_OAUTH2_ISSUER_MSG: &str = "oauth2 answer of a different provider";
+// Kubidm: the federation sent the person back with an error.
+const OAUTH2_REFUSED_MSG: &str = "oauth2 provider refused the login";
 // Kubidm: the account's link to the federation was removed or changed during the login.
-const BAD_OAUTH2_LINK_MSG: &str = "oauth2 account link changed";
+pub(crate) const BAD_OAUTH2_LINK_MSG: &str = "oauth2 account link changed";
 // Kubidm: high privilege accounts must sign in with local credentials, never through a
 // federation, even when they were linked to one before they became high privilege.
 pub(crate) const HIGH_PRIVILEGE_OAUTH2_TRUST_MSG: &str =
@@ -1896,6 +1903,21 @@ impl AuthSession {
             Some(link) if handler.is_same_link(link) => None,
             _ => Some(BAD_OAUTH2_LINK_MSG),
         }
+    }
+
+    /// Kubidm: why the login must be denied if the answer comes from another one of `providers`.
+    /// Like [`Self::oauth2_trust_revalidate`], this is asked before each step.
+    pub(crate) fn oauth2_answer_of_another<'b>(
+        &self,
+        cred: &AuthCredential,
+        providers: impl Iterator<Item = &'b OAuth2ClientProvider>,
+    ) -> Option<&'static str> {
+        let AuthSessionState::InProgress(CredHandler::OAuth2Trust { handler }) = &self.state else {
+            return None;
+        };
+        handler
+            .is_answer_of_another(cred, providers)
+            .then_some(BAD_OAUTH2_ISSUER_MSG)
     }
 
     /// End the session, defaulting to a denied.
@@ -3900,6 +3922,7 @@ mod tests {
                     // This value doesn't matter, OAuth2 treats it as opaque.
                     code: "abcdefg1234".into(),
                     state: auth_req.state.clone(),
+                    iss: None,
                 },
                 current_time,
                 &async_tx,

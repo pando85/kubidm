@@ -31,6 +31,9 @@ pub(crate) enum Page {
     OAuth2,
     /// One OAuth2 client, by its display name.
     Client(String),
+    Providers,
+    /// One outside identity provider, by name.
+    Provider(String),
     SignInPolicies,
     /// What a sign-in to some apps needs, by the name of the policy.
     SignInPolicy(String),
@@ -77,6 +80,8 @@ impl Page {
             | Page::Group(_)
             | Page::OAuth2
             | Page::Client(_)
+            | Page::Providers
+            | Page::Provider(_)
             | Page::SignInPolicies
             | Page::SignInPolicy(_)
             | Page::Delegations
@@ -105,6 +110,7 @@ impl Page {
             Page::People => "People",
             Page::Groups => "Groups",
             Page::OAuth2 => "OAuth2",
+            Page::Providers => "Identity providers",
             Page::SignInPolicies => "Sign-in policies",
             Page::Delegations => "Delegations",
             Page::AccessRules => "Access rules",
@@ -113,6 +119,7 @@ impl Page {
             Page::Person(name)
             | Page::Group(name)
             | Page::Client(name)
+            | Page::Provider(name)
             | Page::SignInPolicy(name)
             | Page::Delegation(name)
             | Page::AccessRule(name)
@@ -127,6 +134,7 @@ impl Page {
             (Page::Person(_), Page::People)
             | (Page::Group(_), Page::Groups)
             | (Page::Client(_), Page::OAuth2)
+            | (Page::Provider(_), Page::Providers)
             | (Page::SignInPolicy(_), Page::SignInPolicies)
             | (Page::Delegation(_), Page::Delegations)
             | (Page::AccessRule(_), Page::AccessRules)
@@ -148,7 +156,9 @@ impl Page {
             Page::Access => band.text("Your ").strong("access"),
             Page::EnrolDevice => band.text("Add ").strong("another device"),
             Page::Radius => band.text("Your ").strong("Wi-Fi password"),
-            Page::SignInPolicy(name) | Page::AccessRule(name) => band.strong(name.clone()),
+            Page::Provider(name) | Page::SignInPolicy(name) | Page::AccessRule(name) => {
+                band.strong(name.clone())
+            }
             Page::Apps
             | Page::Decisions
             | Page::Request
@@ -157,6 +167,7 @@ impl Page {
             | Page::People
             | Page::Groups
             | Page::OAuth2
+            | Page::Providers
             | Page::SignInPolicies
             | Page::Delegations
             | Page::AccessRules
@@ -167,10 +178,11 @@ impl Page {
 }
 
 /// The lists of the administration, and the page of the server, in the order of the section menu.
-const ADMIN_PAGES: [(Page, &str); 8] = [
+const ADMIN_PAGES: [(Page, &str); 9] = [
     (Page::People, "/ui/admin/persons"),
     (Page::Groups, "/ui/admin/groups"),
     (Page::OAuth2, "/ui/admin/oauth2"),
+    (Page::Providers, "/ui/admin/providers"),
     (Page::SignInPolicies, "/ui/admin/sign_in_policies"),
     (Page::Delegations, "/ui/admin/delegations"),
     (Page::AccessRules, "/ui/admin/access_rules"),
@@ -285,6 +297,7 @@ impl NavbarCtx {
             Page::People => self.admin.people,
             Page::Groups => self.admin.groups,
             Page::OAuth2 => self.admin.oauth2,
+            Page::Providers => self.admin.providers,
             Page::SignInPolicies => self.admin.sign_in_policies,
             Page::Delegations => self.admin.delegations,
             Page::AccessRules => self.admin.access_rules,
@@ -335,6 +348,7 @@ mod tests {
         people: false,
         groups: false,
         oauth2: false,
+        providers: false,
         delegations: false,
         scim_targets: false,
         access_rules: false,
@@ -345,6 +359,7 @@ mod tests {
         people: true,
         groups: true,
         oauth2: true,
+        providers: true,
         delegations: true,
         scim_targets: true,
         access_rules: true,
@@ -481,6 +496,16 @@ mod tests {
                 Some(("true", "/ui/admin/oauth2")),
             ),
             (
+                Page::Providers,
+                ("true", "/ui/admin/persons"),
+                Some(("page", "/ui/admin/providers")),
+            ),
+            (
+                Page::Provider("partner".to_string()),
+                ("true", "/ui/admin/persons"),
+                Some(("true", "/ui/admin/providers")),
+            ),
+            (
                 Page::SignInPolicies,
                 ("true", "/ui/admin/persons"),
                 Some(("page", "/ui/admin/sign_in_policies")),
@@ -549,6 +574,10 @@ mod tests {
             oauth2: true,
             ..NONE
         };
+        let providers = AdminPages {
+            providers: true,
+            ..NONE
+        };
         let delegations = AdminPages {
             delegations: true,
             ..NONE
@@ -574,6 +603,7 @@ mod tests {
             (ALL, "/ui/admin/persons"),
             (groups, "/ui/admin/groups"),
             (oauth2, "/ui/admin/oauth2"),
+            (providers, "/ui/admin/providers"),
             (delegations, "/ui/admin/delegations"),
             (scim_targets, "/ui/admin/scim_targets"),
             (access_rules, "/ui/admin/access_rules"),
@@ -589,6 +619,7 @@ mod tests {
                 ">People<",
                 ">Groups<",
                 ">OAuth2<",
+                ">Identity providers<",
                 ">Sign-in policies<",
                 ">Delegations<",
                 ">Access rules<",
@@ -610,6 +641,10 @@ mod tests {
             (Page::People, ">People<"),
             (Page::Person("ines".to_string()), ">People<"),
             (Page::OAuth2, ">OAuth2<"),
+            (
+                Page::Provider("partner".to_string()),
+                ">Identity providers<",
+            ),
             (Page::Delegations, ">Delegations<"),
             (Page::ScimTarget("wiki".to_string()), ">SCIM targets<"),
             (Page::AccessRules, ">Access rules<"),
@@ -682,6 +717,7 @@ mod tests {
             Page::ScimTarget(EVIL.to_string()),
             Page::AccessRule(EVIL.to_string()),
             Page::SignInPolicy(EVIL.to_string()),
+            Page::Provider(EVIL.to_string()),
         ] {
             let html = page(at, ALL, 0);
             assert!(!html.contains(EVIL));

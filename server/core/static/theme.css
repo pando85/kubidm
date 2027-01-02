@@ -992,6 +992,13 @@ a.k-state:hover {
 .k-note p + p {
   margin-top: 0.125rem;
 }
+.k-warnings {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.k-warnings li + li {
+  margin-top: 0.375rem;
+}
 .k-note a {
   color: inherit;
   font-weight: 600;
@@ -1420,6 +1427,9 @@ tr:has(.k-pick:not([data-saved="remove"]) input[value="remove"]:checked)
 .k-table-stack:not(.k-table-pair) th:first-child {
   width: 36%;
 }
+.k-table-stack.k-long-names th:first-child {
+  width: 46%;
+}
 
 .k-savebar {
   position: sticky;
@@ -1827,6 +1837,11 @@ body {
 }
 .k-field + .k-field {
   margin-top: 1.25rem;
+}
+/* The first field after a heading inside a form, or after the sentence below that heading. */
+form > h2.mt-4 + .k-field,
+form > h2.mt-4 + p + .k-field {
+  margin-top: 1rem;
 }
 .k-pad {
   padding: 1.25rem;

@@ -14,7 +14,7 @@ use kubidm_proto::constants::{
     ATTR_CLASS, ATTR_DESCRIPTION, ATTR_NAME, ATTR_OAUTH2_ACCOUNT_CREDENTIAL_UUID,
     ATTR_OAUTH2_ACCOUNT_PROVIDER, ATTR_OAUTH2_ACCOUNT_UNIQUE_USER_ID,
     ATTR_OAUTH2_ACCOUNT_UNIQUE_USER_SUB, ATTR_OAUTH2_AUTHORISATION_ENDPOINT, ATTR_OAUTH2_CLIENT_ID,
-    ATTR_OAUTH2_CLIENT_SECRET, ATTR_OAUTH2_ISSUER, ATTR_OAUTH2_JWKS_URI,
+    ATTR_OAUTH2_CLIENT_SECRET, ATTR_OAUTH2_DISPLAY_NAME, ATTR_OAUTH2_ISSUER, ATTR_OAUTH2_JWKS_URI,
     ATTR_OAUTH2_REQUEST_SCOPES, ATTR_OAUTH2_TOKEN_ENDPOINT, ATTR_OAUTH2_TOKEN_INTROSPECT_ENDPOINT,
     ATTR_SPN, ATTR_UUID, ENTRYCLASS_OAUTH2_ACCOUNT,
 };
@@ -34,6 +34,7 @@ impl FederationField {
             FederationField::JwksUri => ATTR_OAUTH2_JWKS_URI,
             FederationField::TokenIntrospectEndpoint => ATTR_OAUTH2_TOKEN_INTROSPECT_ENDPOINT,
             FederationField::Scope => ATTR_OAUTH2_REQUEST_SCOPES,
+            FederationField::DisplayName => ATTR_OAUTH2_DISPLAY_NAME,
             FederationField::Description => ATTR_DESCRIPTION,
         }
     }
@@ -51,6 +52,7 @@ impl FederationCreateOpt {
             jwks_uri: self.jwks_uri.clone(),
             token_introspect_endpoint: self.token_introspect_endpoint.clone(),
             request_scopes: self.scopes.clone(),
+            display_name: self.display_name.clone(),
             description: self.description.clone(),
         }
     }
@@ -621,6 +623,14 @@ mod tests {
                 assert!(federation.jwks_uri.is_some());
                 assert!(federation.token_introspect_endpoint.is_none());
                 assert!(create.client_secret_file.is_none());
+                assert!(federation.display_name.is_none());
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        match parse_system(&create_with(&["--display-name", "Example Corp"])).expect("parse") {
+            FederationOpt::Create(create) => {
+                let federation = create.federation("secret".to_string());
+                assert_eq!(federation.display_name.as_deref(), Some("Example Corp"));
             }
             other => panic!("parsed as {other:?}"),
         }
@@ -658,6 +668,13 @@ mod tests {
             FederationOpt::Set { field, values, .. } => {
                 assert_eq!(field, FederationField::Scope);
                 assert_eq!(values, ["openid", "email"]);
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+        match parse_system(&["set", "idp", "display-name", "Example Corp"]).expect("parse") {
+            FederationOpt::Set { field, values, .. } => {
+                assert_eq!(field.attribute(), "oauth2_display_name");
+                assert_eq!(values, ["Example Corp"]);
             }
             other => panic!("parsed as {other:?}"),
         }

@@ -281,6 +281,8 @@ fn the_list_has_rules_with_conditions_first() {
     for expected in [
         "<b>2 access rules</b> say who may do what",
         "One of them has conditions.",
+        // A long name can break after an underscore.
+        ">helpdesk_<wbr>names</a>",
         "/ui/admin/access_rule/00000000-0000-0000-0000-000000003a01/view",
         "helpdesk",
     ] {
@@ -308,7 +310,7 @@ fn a_rule_that_the_server_cannot_read_does_not_hide_the_others() {
     for expected in [
         "<b>2 access rules</b> say who may do what",
         "The server can&#39;t read one of them.",
-        "helpdesk_names",
+        "helpdesk_<wbr>names",
         "broken_",
         "Not readable",
         "Its log says which one.",
@@ -685,12 +687,19 @@ fn a_change_that_can_lock_people_out_has_a_check() {
     assert!(page.contains("people who signed in through another identity provider"));
     assert!(!page.contains("for everyone"), "{page}");
     assert!(!page.contains("for you too"), "{page}");
+    // Only several have bullets.
+    assert!(!page.contains(r#"class="k-warnings""#), "{page}");
 
     let mine = DirectoryAccessRuleDetail {
         is_for_reader: true,
         ..plain()
     };
-    assert!(check(mine, &session).contains("for you too"));
+    let page = check(mine, &session);
+    assert!(
+        page.contains(r#"<ul class="k-warnings"><li>This rule is for you too."#),
+        "{page}"
+    );
+    assert!(page.contains("</li><li>Sessions that can only read never meet this"));
 
     for group in [UUID_IDM_ALL_ACCOUNTS, UUID_IDM_ALL_PERSONS] {
         let mut everyone = plain();

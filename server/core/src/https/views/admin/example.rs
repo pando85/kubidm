@@ -5,6 +5,7 @@ use kubidmd_lib::{
     prelude::Uuid,
     server::{
         directory::{
+            federations::{DirectoryFederation, DirectoryFederationDetail, FederationSettings},
             sign_in_policies::{
                 DirectorySignInPolicy, DirectorySignInPolicyDetail, SignInPolicySettings,
             },
@@ -16,6 +17,7 @@ use kubidmd_lib::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use time::{Date, Month, OffsetDateTime, Time};
+use url::Url;
 
 pub(super) const EVIL: &str = r#""><script>alert(1)</script>"#;
 
@@ -104,6 +106,36 @@ pub(super) fn sign_in_policy(report_only: bool) -> DirectorySignInPolicyDetail {
         delete_now: true,
         reader_address: Some([10, 1, 2, 3].into()),
         reader_groups: BTreeSet::new(),
+    }
+}
+
+/// A provider for somebody who may change it, in an unlocked session.
+pub(super) fn identity_provider(linked: usize) -> DirectoryFederationDetail {
+    let url = |path: &str| Url::parse(&format!("https://idp.example.com{path}")).ok();
+    DirectoryFederationDetail {
+        shown: DirectoryFederation {
+            uuid: Uuid::from_u128(0x3a61),
+            settings: FederationSettings {
+                name: "example_idp".to_string(),
+                display_name: Some("Example".to_string()),
+                description: Some("For the people of Example".to_string()),
+                client_id: "kubidm-at-example".to_string(),
+                issuer: url(""),
+                authorisation_endpoint: url("/authorize"),
+                token_endpoint: url("/token"),
+                introspection_endpoint: None,
+                jwks_uri: url("/keys"),
+                scopes: texts(&["email", "openid"]),
+            },
+            linked,
+        },
+        seen: "5ee6".to_string(),
+        may_change: true,
+        change_now: true,
+        may_replace_secret: true,
+        replace_secret_now: true,
+        may_delete: true,
+        delete_now: true,
     }
 }
 

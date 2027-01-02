@@ -36,6 +36,9 @@ use kubidmd_lib::{
     modify::{Modify, ModifyInvalid, ModifyList},
     server::directory::{
         access_rules::AccessRuleChanged,
+        federations::{
+            FederationChange, FederationChanged, FederationSettings, LinkChange, LinkChanged,
+        },
         sign_in_policies::{SignInPolicyChange, SignInPolicyChanged, SignInPolicySettings},
     },
     server::scim_provisioning::{ScimTargetSwitch, ScimTargetSwitched},
@@ -1067,6 +1070,87 @@ impl QueryServerWriteV1 {
             .qs_write
             .sign_in_policy_change(&ident, policy, seen, &change)?;
         if changed == SignInPolicyChanged::Done {
+            idms_prox_write.commit()?;
+        }
+        Ok(changed)
+    }
+
+    /// Add an outside identity provider.
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub(crate) async fn handle_federation_create(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        settings: FederationSettings,
+        client_secret: &str,
+        eventid: Uuid,
+    ) -> Result<Uuid, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let uuid = idms_prox_write
+            .qs_write
+            .federation_create(&ident, &settings, client_secret)?;
+        idms_prox_write.commit()?;
+        Ok(uuid)
+    }
+
+    /// Change or delete an outside identity provider, if it still is as the page of the caller said.
+    /// Otherwise nothing changes.
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub(crate) async fn handle_federation_change(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        federation: Uuid,
+        seen: &str,
+        change: FederationChange,
+        eventid: Uuid,
+    ) -> Result<FederationChanged, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let changed = idms_prox_write
+            .qs_write
+            .federation_change(&ident, federation, seen, &change)?;
+        if changed == FederationChanged::Done {
+            idms_prox_write.commit()?;
+        }
+        Ok(changed)
+    }
+
+    /// Link a person to an outside identity provider, or unlink them.
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub(crate) async fn handle_person_link_change(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        person: Uuid,
+        change: LinkChange,
+        eventid: Uuid,
+    ) -> Result<LinkChanged, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let changed = idms_prox_write
+            .qs_write
+            .person_link_change(&ident, person, &change)?;
+        if changed == LinkChanged::Done {
             idms_prox_write.commit()?;
         }
         Ok(changed)

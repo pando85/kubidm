@@ -1,0 +1,26 @@
+<form hx-post="(( draft.target() ))" hx-swap="outerHTML" hx-sync="this:drop">
+	<input type="hidden" name="seen" value="(( draft.form.seen ))">
+	(% for field in draft.name_fields() %)(% include "admin/text_field.html" %)(% endfor %)
+	<h2 class="mt-4">What the provider gave you</h2>
+	(% let field = draft.client_id_field() %)
+	(% include "admin/text_field.html" %)
+	(% if draft.is_new() %)
+	/* The secret never comes back from the server. The browser keeps the field with what was typed,
+	   unless the secret is what was wrong. */
+	(% let secret_error = draft.secret_error() %)
+	<div class="k-field">
+		<label class="form-label" for="client_secret">Client secret</label>
+		<input class="form-control(% if secret_error.is_some() %) is-invalid(% endif %)" id="client_secret" name="client_secret" type="password" autocomplete="new-password" required
+			aria-describedby="(% if secret_error.is_some() %)client_secret-err (% endif %)client_secret-help"(% if secret_error.is_some() %) aria-invalid="true" autofocus(% else %) hx-preserve="true"(% endif %)>
+		(% if let Some(error) = secret_error %)<p class="k-err" id="client_secret-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
+		<p class="k-help" id="client_secret-help">Nobody can read it here later. You can replace it.</p>
+	</div>
+	(% endif %)
+	<h2 class="mt-4">Addresses</h2>
+	<p class="k-small k-muted mb-0">Most providers have a document with them. Its address is the issuer with /.well-known/openid-configuration at the end.</p>
+	(% for field in draft.address_fields() %)(% include "admin/text_field.html" %)(% endfor %)
+	(% let field = draft.scopes_field() %)
+	(% include "admin/list_field.html" %)
+	<div id="form-refusal" class="k-refusal" role="alert"></div>
+	<div class="k-actions mt-4"><button type="submit" class="btn btn-primary">(% if draft.is_new() %)Add identity provider(% else %)Save(% endif %)</button><a class="btn btn-secondary" href="(( draft.cancel() ))">Cancel</a></div>
+</form>

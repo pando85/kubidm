@@ -89,7 +89,7 @@
 						(% if !action.warnings.is_empty() %)
 						<div class="k-note wait" id="(( action.id ))-warnings">
 							(% include "kit/icons/alert.html" %)
-							<div class="k-min0">(% for warning in &action.warnings %)<p>(( warning ))</p>(% endfor %)</div>
+							<div class="k-min0">(% let warnings = &action.warnings %)(% include "admin/warnings.html" %)</div>
 						</div>
 						(% endif %)
 					</div>

@@ -158,7 +158,8 @@ jobs:
           # The SCIM to OpenFGA adapter tests fail instead of skipping without OpenFGA.
           KUBIDM_TEST_OPENFGA_REQUIRED: "1"
           KUBIDM_TEST_OPENFGA_URL: http://127.0.0.1:8089
-        run: cargo test
+        # One run shows the failures of every crate, not only those of the first one.
+        run: cargo test --no-fail-fast
       - name: "Check disk space at the end"
         if: steps.changes.outputs.docs_only != 'true'
         run: du -shc *

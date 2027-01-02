@@ -57,6 +57,7 @@ mod web_delegations;
 mod web_directory;
 mod web_directory_rules;
 mod web_failure;
+mod web_identity_providers;
 mod web_navigation;
 mod web_requests;
 mod web_reviews;

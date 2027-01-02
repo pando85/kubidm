@@ -30,7 +30,13 @@ use kubidm_proto::{
 use kubidmd_lib::{
     constants::EntryClass,
     prelude::Uuid,
-    server::directory::{DirectoryKind, DirectoryRecord, DirectoryRef},
+    server::directory::{
+        federations::{
+            DirectoryLink, DirectoryLinkTarget, DirectoryPersonLink, LinkChange, LinkChanged,
+            NewLink,
+        },
+        DirectoryKind, DirectoryRecord, DirectoryRef,
+    },
 };
 use serde::Deserialize;
 use std::{collections::BTreeMap, time::Duration};
@@ -81,6 +87,8 @@ struct PersonPage {
     privileged: bool,
     /// There is a group that the reader may add someone to.
     may_add_to_groups: bool,
+    /// The outside identity provider that they are linked to. `None` if the reader can't see links.
+    sign_in: Option<DirectoryPersonLink>,
     now: OffsetDateTime,
 }
 
@@ -97,6 +105,7 @@ impl PersonPage {
                 person: detail.record,
                 privileged: visit.privileged,
                 may_add_to_groups: detail.may_add_to_groups,
+                sign_in: detail.sign_in,
                 now: detail.now,
             },
             neighbours: detail.position.map(|at| Neighbours::new(KIND, at)),
@@ -146,7 +155,50 @@ impl PersonPage {
     /// Something could be done, but not before confirming that it is them.
     fn is_locked(&self) -> bool {
         !self.privileged
-            && (self.may_delete() || self.may_join() || self.person.rights.reset_credentials)
+            && (self.may_delete()
+                || self.may_join()
+                || self.may_link()
+                || self.may_unlink()
+                || self.person.rights.reset_credentials)
+    }
+
+    fn link(&self) -> Option<&DirectoryLink> {
+        self.sign_in.as_ref()?.link.as_ref()
+    }
+
+    /// The server refuses to link a high privilege account, also if an access rule allows it.
+    fn may_link(&self) -> bool {
+        !self.person.high_privilege && self.sign_in.as_ref().is_some_and(|it| it.may_link)
+    }
+
+    fn may_unlink(&self) -> bool {
+        self.sign_in.as_ref().is_some_and(|it| it.may_unlink)
+    }
+
+    /// The providers to choose from, if the reader can link the person to one now.
+    fn targets(&self) -> &[DirectoryLinkTarget] {
+        match &self.sign_in {
+            Some(it) if self.privileged && self.may_link() && it.link_now => &it.targets,
+            _ => &[],
+        }
+    }
+
+    fn can_link(&self) -> bool {
+        !self.targets().is_empty()
+    }
+
+    /// They could link the person, but there is nothing to link to.
+    fn has_no_provider(&self) -> bool {
+        self.privileged
+            && self.may_link()
+            && self
+                .sign_in
+                .as_ref()
+                .is_some_and(|it| it.link_now && it.targets.is_empty())
+    }
+
+    fn can_unlink(&self) -> bool {
+        self.privileged && self.sign_in.as_ref().is_some_and(|it| it.unlink_now)
     }
 
     /// The first day on which a membership can end, for a date field.
@@ -371,6 +423,112 @@ pub(crate) async fn reset_link(visit: Visit, Path(uuid): Path<Uuid>) -> Result<R
         ),
         Err(err) => visit.refuse(PLACE, Refusal::from_error(&err)),
     })
+}
+
+fn link_refusal(err: &OperationError) -> Refusal {
+    match err {
+        // The server only gives this reason in words, see `plugins::federation_link`.
+        OperationError::InvalidAttribute(message) if message.contains("is high privilege") => {
+            Refusal::new(StatusCode::FORBIDDEN, HIGH_PRIVILEGE_NO_LINK)
+        }
+        OperationError::SchemaViolation(SchemaError::InvalidAttributeSyntax(_)) => Refusal::new(
+            StatusCode::BAD_REQUEST,
+            "Enter a username and an ID without special characters.",
+        ),
+        err => Refusal::from_error(err),
+    }
+}
+
+const HIGH_PRIVILEGE_NO_LINK: &str =
+    "This account has high privilege, so it can't be linked. It only signs in with credentials of this server.";
+
+async fn change_link(visit: Visit, uuid: Uuid, change: LinkChange, place: &str) -> Response {
+    // The server refuses it too, but can't say that only the confirmation is missing.
+    if !visit.privileged {
+        return visit.refuse_locked(place);
+    }
+    let page = format!("{}?done=saved", path_of(KIND, &uuid));
+    let changed = visit
+        .state
+        .qe_w_ref
+        .handle_person_link_change(visit.auth.clone(), uuid, change, visit.kopid.eventid)
+        .await;
+    let refusal = match changed {
+        Ok(LinkChanged::Done) => return go_to(page),
+        Ok(LinkChanged::Conflict) => Refusal::new(
+            StatusCode::CONFLICT,
+            "Someone changed this link in the meantime. Nothing was saved.",
+        )
+        .next("Look at it as it is now, and decide again.")
+        .reopen(path_of(KIND, &uuid)),
+        Ok(LinkChanged::UnknownProvider) => Refusal::new(
+            StatusCode::NOT_FOUND,
+            "This identity provider is not there any more.",
+        )
+        .next("Open this page again and choose another one."),
+        Ok(LinkChanged::SubjectTaken) => Refusal::new(
+            StatusCode::CONFLICT,
+            "Somebody else is already linked to this ID.",
+        )
+        .next("Check the ID. If two people are linked to the same account, the sign-in button refuses both."),
+        Err(err) => link_refusal(&err),
+    };
+    visit.refuse(place, refusal)
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default)]
+pub(crate) struct LinkForm {
+    provider: String,
+    login_name: String,
+    subject: String,
+}
+
+impl LinkForm {
+    fn entered(&self) -> Result<NewLink, &'static str> {
+        let provider =
+            Uuid::try_parse(self.provider.trim()).map_err(|_| "Choose an identity provider.")?;
+        let login_name = self.login_name.trim().to_string();
+        if login_name.is_empty() {
+            return Err("Enter the username at the provider.");
+        }
+        let subject = self.subject.trim().to_string();
+        if subject.is_empty() {
+            return Err("Enter the ID at the provider.");
+        }
+        Ok(NewLink {
+            provider,
+            login_name,
+            subject,
+        })
+    }
+}
+
+/// Link the person to an outside identity provider. This never replaces a link.
+pub(crate) async fn link(
+    visit: Visit,
+    Path(uuid): Path<Uuid>,
+    Form(form): Form<LinkForm>,
+) -> Response {
+    const PLACE: &str = "link-refusal";
+    match form.entered() {
+        Ok(new) => change_link(visit, uuid, LinkChange::Link(new), PLACE).await,
+        Err(words) => visit.refuse(PLACE, Refusal::new(StatusCode::BAD_REQUEST, words)),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct UnlinkForm {
+    /// The [`DirectoryLink::id`] that the page showed.
+    link: Uuid,
+}
+
+pub(crate) async fn unlink(
+    visit: Visit,
+    Path(uuid): Path<Uuid>,
+    Form(form): Form<UnlinkForm>,
+) -> Response {
+    change_link(visit, uuid, LinkChange::Unlink(form.link), "unlink-refusal").await
 }
 
 #[derive(Template, WebTemplate)]

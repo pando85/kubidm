@@ -92,10 +92,23 @@ fn mech(name: AuthMech, first: bool) -> Mech<'static> {
 }
 
 fn login_page(display_ctx: LoginDisplayCtx, username: &str) -> String {
+    login_page_with(display_ctx, username, &[])
+}
+
+/// The page with the button of each of these providers.
+fn login_page_with(display_ctx: LoginDisplayCtx, username: &str, names: &[&str]) -> String {
     LoginView {
         display_ctx,
         username: username.to_string(),
         remember_me: true,
+        providers: names
+            .iter()
+            .zip(1..)
+            .map(|(name, number)| SignInProvider {
+                uuid: Uuid::from_u128(number),
+                display_name: name.to_string(),
+            })
+            .collect(),
     }
     .render()
     .expect("Failed to render")
@@ -133,6 +146,64 @@ fn every_page_has_one_heading_and_one_form() {
         // Nothing of the guided mode is left, whatever the setting.
         assert!(!html.contains("data-guide"), "{action}");
         assert!(!html.contains("crab"), "{action}");
+    }
+}
+
+#[test]
+fn username_page_has_a_button_for_each_provider() {
+    let none = login_page(ctx(), "");
+    assert!(!none.contains("/ui/login/provider"));
+    assert!(!none.contains("k-choice"));
+
+    let html = login_page_with(ctx(), "", &["Example Corp", EVIL]);
+    assert!(html.contains("<b>Sign in with Example Corp</b>"));
+    assert!(!html.contains(EVIL));
+    for number in 1..=2 {
+        let provider = Uuid::from_u128(number);
+        let button = format!(r#"<button type="submit" name="provider" value="{provider}""#);
+        assert_eq!(html.matches(&button).count(), 1, "{html}");
+    }
+    // They are not in the form of the username: the Enter key there must not lead to a provider.
+    let username_form = html
+        .split_once(r#"action="/ui/login/begin""#)
+        .and_then(|(_, after)| after.split_once("</form>"))
+        .map(|(form, after)| (form, after.contains(r#"action="/ui/login/provider""#)))
+        .expect("No form");
+    assert!(!username_form.0.contains("provider"));
+    assert!(username_form.1);
+    let focused = html.split_whitespace().filter(|w| *w == "autofocus");
+    assert_eq!(focused.count(), 1);
+}
+
+#[test]
+fn answers_of_a_provider() {
+    let answer = |query: &str| -> AuthCredential {
+        serde_urlencoded::from_str::<Oauth2AuthorisationResponse>(query)
+            .expect("Not read")
+            .into()
+    };
+    assert!(matches!(
+        answer("code=c&state=s&iss=https%3A%2F%2Fidp.example.com&session_state=x"),
+        AuthCredential::OAuth2AuthorisationResponse { code, state: Some(state), iss: Some(iss) }
+            if code == "c" && state == "s" && iss == "https://idp.example.com"
+    ));
+    // An empty error is none.
+    assert!(matches!(
+        answer("error=&code=c&state=s"),
+        AuthCredential::OAuth2AuthorisationResponse { code, state: Some(state), iss: None }
+            if code == "c" && state == "s"
+    ));
+    assert!(matches!(
+        answer("error=access_denied&error_description=No&state=s"),
+        AuthCredential::OAuth2AuthorisationRefused { error, state: Some(state) }
+            if error == "access_denied" && state == "s"
+    ));
+    // An error is never taken for a success.
+    for query in ["error=x&code=c&state=s", "error=&state=s", "state=s", ""] {
+        assert!(matches!(
+            answer(query),
+            AuthCredential::OAuth2AuthorisationRefused { .. }
+        ));
     }
 }
 
@@ -326,7 +397,12 @@ async fn a_sign_in_that_is_gone_starts_again() {
         ..Default::default()
     };
     let client = ClientAuthInfo::new(Source::Internal, None, None, None, None);
+    let provider = SignInProvider {
+        uuid: Uuid::from_u128(1),
+        display_name: "Example".to_string(),
+    };
     let html = page(sign_in_gone(
+        || vec![provider],
         ctx(),
         session_context,
         &client,
@@ -336,6 +412,7 @@ async fn a_sign_in_that_is_gone_starts_again() {
     assert!(html.contains("We could not continue this sign-in."));
     assert_has(&html, "username", &[r#"value="ines.varga""#]);
     assert_has(&html, "remember_me_check", &["checked"]);
+    assert!(html.contains("Sign in with Example"));
 }
 
 #[test]

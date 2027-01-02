@@ -278,6 +278,13 @@ pub struct AuthEventStepInit {
     pub privileged: bool,
 }
 
+/// Kubidm: see [`AuthStep::InitProvider`].
+#[derive(Debug)]
+pub struct AuthEventStepInitProvider {
+    pub provider: Uuid,
+    pub issue: AuthIssueSession,
+}
+
 #[derive(Debug)]
 pub struct AuthEventStepCred {
     pub sessionid: Uuid,
@@ -295,6 +302,7 @@ pub enum AuthEventStep {
     Init(AuthEventStepInit),
     Begin(AuthEventStepMech),
     Cred(AuthEventStepCred),
+    InitProvider(AuthEventStepInitProvider),
 }
 
 impl AuthEventStep {
@@ -339,6 +347,12 @@ impl AuthEventStep {
                     "session id not present in cred to 'cred' step".to_string(),
                 )),
             },
+            AuthStep::InitProvider { provider, issue } => {
+                Ok(AuthEventStep::InitProvider(AuthEventStepInitProvider {
+                    provider,
+                    issue,
+                }))
+            }
         }
     }
 

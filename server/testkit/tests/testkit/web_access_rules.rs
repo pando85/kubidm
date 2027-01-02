@@ -64,7 +64,7 @@ async fn test_web_access_rule_conditions(rsclient: &KubidmClient) {
     // Without the right, it is not there.
     plain.unlock().await;
     let list = plain.page(LIST).await;
-    assert!(list.contains("no access rules") && !list.contains(RULE));
+    assert!(list.contains("no access rules") && !list.contains(&view));
     let hidden = plain.open(&view).await;
     assert_eq!(hidden.status, StatusCode::NOT_FOUND);
     assert!(!hidden.html.contains(RULE));
@@ -72,10 +72,12 @@ async fn test_web_access_rule_conditions(rsclient: &KubidmClient) {
     assert_eq!(refused.status, StatusCode::NOT_FOUND);
     assert!(!refused.html.contains(RULE));
 
+    let protected_uuid = get(&admin, PROTECTED).await.uuid;
+    let protected_view = format!("/ui/admin/access_rule/{protected_uuid}/view");
     let list = boss.page(LIST).await;
-    assert!(list.contains(&view) && list.contains(PROTECTED));
+    assert!(list.contains(&view) && list.contains(&protected_view));
     let list = boss.page(&format!("{LIST}?q=GROUP_READ")).await;
-    assert!(list.contains(&view) && !list.contains(PROTECTED));
+    assert!(list.contains(&view) && !list.contains(&protected_view));
     let page = boss.page(&view).await;
     assert!(page.contains("applies, without conditions"));
     assert!(page.contains("href=\"/ui/unlock\"") && !page.contains("hx-post"));

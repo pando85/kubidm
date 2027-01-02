@@ -22,6 +22,16 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
   policies. The page of an OAuth2 client lists its policies. A new policy only reports until you enforce it, and before
   that the page says who can't sign in any more, as far as the server can know. See
   [Managing policies](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#managing-policies)
+- Web interface: **Admin > Identity providers** lets the members of `idm_oauth2_client_admins` add, change and delete
+  outside identity providers, and replace their client secret. The page of a person has the new part **Signs in
+  through**, where those who may link accounts do so. See
+  [OAuth2 Federation](https://pando85.github.io/kubidm/master/integrations/oauth2_federation.html#in-the-web-interface)
+- Login page: **Sign in with ...** buttons for outside identity providers. People who are linked with one sign in
+  without typing their username. A provider only has a button if it has a display name. **If you set
+  `oauth2_display_name` before, when it did nothing, that provider has a public button after the update, and everybody
+  sees the name.** Add a button with `kubidm system federation set <name> display-name "<text>"`, or in the web
+  interface. The same command without a text removes the button. See
+  [Sign-in buttons](https://pando85.github.io/kubidm/master/integrations/oauth2_federation.html#sign-in-buttons)
 - Backups: after a change of the encryption key, the old ones can stay in the configuration as
   `[[online_backup.encryption.previous_keys]]`. Restores, verifications and point-in-time recovery then open old backups
   with them, also if the key was changed several times between the base backup and the target. Before, `recover` refused
@@ -38,6 +48,14 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Changed
 
+- Sign-in through an outside identity provider: an `OAuth2Client` provider that was set up in Kanidm can't have an
+  `oauth2_issuer`, so the issuer (`iss`) in its answer was not checked. A bad provider could pass off the answer of
+  another one as its own, and sign in as somebody else. Now the sign-in is refused if the issuer is the one of another
+  provider that you have set up, unless both sign people in on the same host. Any other issuer is accepted, with a
+  warning in the log. Providers from Kanidm go on working, and you don't have to change them. See
+  [Changes during a login](https://pando85.github.io/kubidm/master/integrations/oauth2_federation.html#changes-during-a-login)
+- Login page: a page of another website can no longer begin a sign-in in your browser, neither with a button nor with a
+  username. Another host below your domain counts as another website too. Links to the login page still work
 - Outbound SCIM: switching a target off, or to a trial, also stops a run that has already started. Before, it went on
   for 10 minutes or longer. Only the change that is being sent at that moment can still arrive, and the next run after
   switching on does the rest. See
@@ -45,6 +63,11 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Fixed
 
+- Sign-in through an outside identity provider: an application that waits for the sign-in is opened afterwards. Before,
+  the browser forgot it on the way, and the page with your applications came up
+- Sign-in through an outside identity provider: if the provider refuses, or the sign-in is over when you come back, the
+  page says so and offers to start again. Before, it was a general error. An answer that names another issuer (`iss`)
+  than the `oauth2_issuer` of the provider is now refused
 - Backups to S3: an `endpoint` that has a path but no `/` at the end, such as `https://example.com/storage/v1/s3`, now
   works. Before, the name of the bucket was added without a `/` in between. This comes with an update of the AWS SDK
 - Web interface: the admin pages no longer offer to unlock in a session that can never be unlocked, for example after
