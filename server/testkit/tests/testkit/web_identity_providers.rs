@@ -11,6 +11,8 @@ const NEW: &str = "/ui/admin/provider/new";
 const CREATE: &str = "/provider/create";
 const PROVIDER: &str = "web_partner";
 const SECRET: &str = "web-secret-that-nobody-sees";
+/// Not only the name: the dialog to unlink is `unlinkModal`.
+const LINK_DIALOG: &str = "id=\"linkModal\"";
 
 /// The value of a hidden field.
 fn hidden<'a>(page: &'a str, name: &str) -> &'a str {
@@ -276,7 +278,7 @@ async fn test_web_identity_provider_link(rsclient: &KubidmClient) {
 
     // First confirm that it is them.
     let page = linker.page(ana).await;
-    assert!(page.contains("Signs in through") && !page.contains("linkModal"));
+    assert!(page.contains("Signs in through") && !page.contains(LINK_DIALOG));
     let locked = linker.post(link_ana, &to).await;
     assert_eq!(locked.status, StatusCode::FORBIDDEN);
     assert!(locked.html.contains("First confirm that it"));
@@ -287,7 +289,7 @@ async fn test_web_identity_provider_link(rsclient: &KubidmClient) {
     );
     let page = linker.page(ana).await;
     assert!(page.contains(&format!("<option value=\"{provider}\">{PROVIDER}</option>")));
-    assert!(!people_admin.page(ana).await.contains("linkModal"));
+    assert!(!people_admin.page(ana).await.contains(LINK_DIALOG));
     let refused = people_admin.post(link_ana, &to).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.html);
 
@@ -317,7 +319,7 @@ async fn test_web_identity_provider_link(rsclient: &KubidmClient) {
         assert!(page.contains(words), "{words}");
     }
     // They can't open the provider, so there is no link to it.
-    assert!(!page.contains(view) && !page.contains("linkModal"));
+    assert!(!page.contains(view) && !page.contains(LINK_DIALOG));
     assert_eq!(linker.open(view).await.status, StatusCode::NOT_FOUND);
 
     // A link is never replaced, and an account of the provider is only one person here.
@@ -336,7 +338,7 @@ async fn test_web_identity_provider_link(rsclient: &KubidmClient) {
     let refused = linker.post(&format!("/person/{high}/link"), &other).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.html);
     let page = linker.page(&format!("/ui/admin/person/{high}/view")).await;
-    assert!(!page.contains("linkModal"));
+    assert!(!page.contains(LINK_DIALOG));
 
     // The provider says how many people are linked, and can't be deleted before they are not.
     let page = boss.page(view).await;

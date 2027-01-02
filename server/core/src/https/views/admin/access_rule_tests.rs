@@ -688,7 +688,7 @@ fn a_change_that_can_lock_people_out_has_a_check() {
     assert!(!page.contains("for everyone"), "{page}");
     assert!(!page.contains("for you too"), "{page}");
     // Only several have bullets.
-    assert!(!page.contains("k-warnings"), "{page}");
+    assert!(!page.contains(r#"class="k-warnings""#), "{page}");
 
     let mine = DirectoryAccessRuleDetail {
         is_for_reader: true,
