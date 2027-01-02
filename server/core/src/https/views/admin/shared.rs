@@ -468,8 +468,12 @@ impl ListQuery {
 /// nothing of it is used as it is but the path of one of these pages. A list keeps what was searched
 /// for and the page.
 pub(in crate::https::views) fn unlock_return_path(from: &Url) -> Option<String> {
-    let path = from.path();
     let profile: &str = Urls::Profile.as_ref();
+    let path = match from.path() {
+        // The changes that somebody is about to save are not in the address.
+        "/ui/profile/diff" => profile,
+        path => path,
+    };
     // None of these pages changes anything when it is opened.
     if (path != profile && !path.starts_with("/ui/admin/")) || path.len() > RETURN_MAX {
         return None;

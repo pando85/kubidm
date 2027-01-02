@@ -487,11 +487,36 @@ fn unlocking_only_returns_to_a_page_of_this_server() {
             "/ui/admin/scim_targets",
         ),
         ("/ui/profile?q=ivo", "/ui/profile"),
+        ("/ui/profile/diff", "/ui/profile"),
+        ("/ui/profile/diff?q=ivo", "/ui/profile"),
     ] {
         // The path alone, and it is one of ours, whoever sends it.
         for origin in ["https://idm.example.com:8443", "https://evil.example.com"] {
             assert_eq!(back(Some(&format!("{origin}{from}"))), path, "{from}");
         }
+    }
+    // Every page with a link to unlock.
+    for path in [
+        "/ui/profile",
+        "/ui/admin/persons",
+        "/ui/admin/person/new",
+        "/ui/admin/person/1/view",
+        "/ui/admin/groups",
+        "/ui/admin/group/new",
+        "/ui/admin/group/new/rule",
+        "/ui/admin/group/1/rule",
+        "/ui/admin/group/1/view",
+        "/ui/admin/group/1/edit",
+        "/ui/admin/oauth2",
+        "/ui/admin/oauth2/new",
+        "/ui/admin/oauth2/1/view",
+        "/ui/admin/delegation/new",
+        "/ui/admin/delegation/1/view",
+        "/ui/admin/scim_targets",
+        "/ui/admin/scim_target/1/view",
+    ] {
+        let referer = format!("https://idm.example.com{path}");
+        assert_eq!(back(Some(&referer)), path);
     }
     // It has to fit into a cookie.
     let long = "a".repeat(5000);
@@ -517,6 +542,7 @@ fn unlocking_only_returns_to_a_page_of_this_server() {
         "https://idm.example.com/ui/oauth2/resume",
         "https://idm.example.com/ui/reset?token=x",
         "https://idm.example.com/ui/profile/",
+        "https://idm.example.com/ui/profile/diff/x",
         "https://idm.example.com/ui/administrator",
         "https://idm.example.com/",
         "https://idm.example.com/v1/auth",
