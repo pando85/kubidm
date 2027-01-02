@@ -352,11 +352,16 @@ mod tests {
         setup(server, next()).await;
         assert!(!still_sends(server, &config(server).await).await);
 
-        for other in [ScimTargetSwitch::Off, ScimTargetSwitch::Trial] {
+        // As the command line tool does it. The page starts no trial of a target that sends.
+        for (attr, value) in [
+            (Attribute::ScimTargetEnabled, false),
+            (Attribute::ScimTargetDryRun, true),
+        ] {
             let on = ScimTargetSwitch::On {
                 settings_id: id_of_settings(server).await,
             };
-            switch(server, next(), on.clone()).await;
+            let switched = switch(server, next(), on.clone()).await;
+            assert_eq!(switched, ScimTargetSwitched::Done);
             let target = config(server).await;
             assert!(still_sends(server, &target).await);
             // Its own result does not stop it.
@@ -366,11 +371,15 @@ mod tests {
             .await;
             assert!(still_sends(server, &target).await);
 
-            switch(server, next(), other).await;
+            let change = ModifyList::new_purge_and_set(attr, Value::Bool(value));
+            write(server, next(), |txn| {
+                txn.internal_modify_uuid(TARGET, &change)
+            })
+            .await;
             assert!(!still_sends(server, &target).await);
             assert!(!still_sends(server, &config(server).await).await);
             // On again, the run from before does not go on. The next one does.
-            switch(server, next(), on).await;
+            assert_eq!(switch(server, next(), on).await, ScimTargetSwitched::Done);
             assert!(!still_sends(server, &target).await);
             assert!(still_sends(server, &config(server).await).await);
         }
