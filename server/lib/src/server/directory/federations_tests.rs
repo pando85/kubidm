@@ -392,7 +392,8 @@ async fn test_federation_link_and_unlink(server: &QueryServer) {
         let all = txn
             .directory_federations(&provider_admin)
             .expect("providers");
-        assert_eq!(all, [detail_now.shown.clone()]);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all.first(), Some(&detail_now.shown));
     }
 
     // Only the link that the page showed is taken away.

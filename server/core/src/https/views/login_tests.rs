@@ -397,7 +397,12 @@ async fn a_sign_in_that_is_gone_starts_again() {
         ..Default::default()
     };
     let client = ClientAuthInfo::new(Source::Internal, None, None, None, None);
+    let provider = SignInProvider {
+        uuid: Uuid::from_u128(1),
+        display_name: "Example".to_string(),
+    };
     let html = page(sign_in_gone(
+        || vec![provider],
         ctx(),
         session_context,
         &client,
@@ -407,6 +412,7 @@ async fn a_sign_in_that_is_gone_starts_again() {
     assert!(html.contains("We could not continue this sign-in."));
     assert_has(&html, "username", &[r#"value="ines.varga""#]);
     assert_has(&html, "remember_me_check", &["checked"]);
+    assert!(html.contains("Sign in with Example"));
 }
 
 #[test]

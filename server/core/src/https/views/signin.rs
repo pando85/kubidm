@@ -8,7 +8,7 @@ use super::{
 use crate::https::ServerState;
 use axum_extra::extract::cookie::CookieJar;
 use kubidm_proto::{internal::COOKIE_OAUTH2_REQ, v1::AuthMech};
-use kubidmd_lib::prelude::ClientAuthInfo;
+use kubidmd_lib::{idm::provider_sign_in::SignInProvider, prelude::ClientAuthInfo};
 use std::borrow::Cow;
 
 /// What a step asks for.
@@ -169,16 +169,24 @@ impl LoginView {
         username: String,
         remember_me: bool,
     ) -> Self {
+        let providers = || state.qe_r_ref.sign_in_providers();
+        Self::with_providers(providers, display_ctx, username, remember_me)
+    }
+
+    /// The same, for the providers that the caller gives. They are only asked for if the page may have
+    /// buttons.
+    pub(super) fn with_providers(
+        providers: impl FnOnce() -> Vec<SignInProvider>,
+        display_ctx: LoginDisplayCtx,
+        username: String,
+        remember_me: bool,
+    ) -> Self {
         // These pages may not send a form to another site, see the routes in `mod.rs`.
         let stays_here = matches!(
             &display_ctx.reauth,
             Some(reauth) if !matches!(reauth.purpose, ReauthPurpose::OAuth2 { .. })
         );
-        let providers = if stays_here {
-            Vec::new()
-        } else {
-            state.qe_r_ref.sign_in_providers()
-        };
+        let providers = if stays_here { Vec::new() } else { providers() };
         LoginView {
             display_ctx,
             username,

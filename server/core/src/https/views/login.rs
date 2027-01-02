@@ -700,7 +700,7 @@ pub async fn view_login_mech_choose_post(
         }
         // Kubidm: this server does not know the pending sign-in.
         Err(OperationError::InvalidSessionState) => sign_in_gone(
-            &state,
+            || state.qe_r_ref.sign_in_providers(),
             display_ctx,
             session_context,
             &client_auth_info,
@@ -1043,7 +1043,7 @@ pub async fn view_login_oauth2_landing(
             error: None,
         };
         return sign_in_gone(
-            &app_state,
+            || app_state.qe_r_ref.sign_in_providers(),
             display_ctx,
             SessionContext::default(),
             &client_auth_info,
@@ -1067,7 +1067,7 @@ pub async fn view_login_oauth2_landing(
 /// a while, but we can't tell that this is the cause, so the page does not claim it. Offer to start
 /// again.
 fn sign_in_gone(
-    state: &ServerState,
+    providers: impl FnOnce() -> Vec<SignInProvider>,
     mut display_ctx: LoginDisplayCtx,
     session_context: SessionContext,
     client_auth_info: &ClientAuthInfo,
@@ -1085,8 +1085,8 @@ fn sign_in_gone(
         .into_response();
     }
     display_ctx.error = Some(LoginError::Gone);
-    LoginView::new(
-        state,
+    LoginView::with_providers(
+        providers,
         display_ctx,
         session_context.username,
         session_context.remember_me,
@@ -1151,7 +1151,7 @@ async fn credential_step(
         }
         // Kubidm: this server does not know the pending sign-in.
         Err(OperationError::InvalidSessionState) => sign_in_gone(
-            &state,
+            || state.qe_r_ref.sign_in_providers(),
             display_ctx,
             session_context,
             &client_auth_info,
