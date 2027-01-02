@@ -7,6 +7,27 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
+## [Unreleased]
+
+Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+
+### Added
+
+- Web interface: **Admin > Access rules** shows the members of `idm_access_control_admins` who may do what, and when
+  each rule applies. Its conditions can be changed there: a confirmation that it is you, how recent, and from when until
+  when. Before saving, the page says whether the rule gives more or less access than now, and whether you lose something
+  yourself. See
+  [Manage the Conditions in the Web Interface](https://pando85.github.io/kubidm/master/access_control/intro.html#manage-the-conditions-in-the-web-interface)
+- Web interface: **Admin > Sign-in policies** lets the members of `idm_oauth2_admins` add, change and delete sign-in
+  policies. The page of an OAuth2 client lists its policies. A new policy only reports until you enforce it, and before
+  that the page says who can't sign in any more, as far as the server can know. See
+  [Managing policies](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#managing-policies)
+
+### Fixed
+
+- Web interface: the admin pages no longer offer to unlock in a session that can never be unlocked, for example after
+  signing in with an external identity provider. The button led to an error. They now say that the session is read only
+
 ## [v1.13.0-rc.7] - 2027-01-02
 
 Seventh Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
@@ -120,15 +141,6 @@ already has is still accepted.
   anything, and compared with Kubidm at once. Before it is switched on, the page says what is deactivated or deleted
   there. **Admin > This server** links to the targets that need a look. See
   [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
-- Web interface: **Admin > Access rules** shows the members of `idm_access_control_admins` who may do what, and when
-  each rule applies. Its conditions can be changed there: a confirmation that it is you, how recent, and from when until
-  when. Before saving, the page says whether the rule gives more or less access than now, and whether you lose something
-  yourself. See
-  [Manage the Conditions in the Web Interface](https://pando85.github.io/kubidm/master/access_control/intro.html#manage-the-conditions-in-the-web-interface)
-- Web interface: **Admin > Sign-in policies** lets the members of `idm_oauth2_admins` add, change and delete sign-in
-  policies. The page of an OAuth2 client lists its policies. A new policy only reports until you enforce it, and before
-  that the page says who can't sign in any more, as far as the server can know. See
-  [Managing policies](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#managing-policies)
 - Web interface: if an access rule lets somebody read only after they confirmed that it is them, the admin pages now
   offer to unlock. Before, the lists were empty and said to ask an administrator. The offer doesn't say whether there is
   more to see. No built-in rule is like this, unless you
@@ -212,8 +224,6 @@ already has is still accepted.
 - Web interface: after unlocking, you only get back to a page of this server that offers to unlock. With a prepared
   link, another site could send you to an address of its own after you confirmed that it is you, or sign you out. It got
   no credentials and no session. If you come from a list, it now keeps your search
-- Web interface: the admin pages no longer offer to unlock in a session that can never be unlocked, for example after
-  signing in with an external identity provider. The button led to an error. They now say that the session is read only
 
 ## [v1.13.0-rc.6] - 2026-12-31
 
