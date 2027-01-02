@@ -1210,13 +1210,21 @@ What this check does not cover:
 - An older consumer stays unprotected until it is upgraded. And a supplier that doesn't send `known` is accepted as
   before: upstream's servers, and Kubidm before 1.13.0-rc.5.
 - The server that deleted the entry is gone for good, and we have trimmed it too. Then it is in none of our ranges.
-- The supplier has an old entry of a third server, which has made no other change since the last one that we knew.
-- A false refusal: a server comes back just within 7 days, and another one has joined in the last minutes. The one that
-  is back does not know the new one yet. This ends once it has pulled. If its purge comes first, the rule above refuses
-  it, and it must be refreshed.
-- Another false refusal: nobody pulls from this server, so its supplier never knows it. If a third server comes back
-  just within 7 days, this server gets its changes through the supplier, and refuses them. The supplier takes them. This
-  doesn't end by itself: this server must be refreshed.
+- The entry was created on a fourth server, and the last change of that server is one that we knew. If the range of the
+  supplier is still one of ours, nothing new comes from zero, so nothing is compared. This looks the same as a server
+  that was removed, see above. The deleted entry comes back.
+- The refusal can end although the supplier was not repaired. D has not trimmed C yet, takes the changes of C, and
+  passes the range of C on to A. Then A accepts C again. The deleted entry does not come back on A: D doesn't send it,
+  and C only sends later changes of it, which A refuses because the entry is missing. But it stays live on C until C is
+  refreshed.
+- A false refusal: a server comes back just within 7 days, and another one has joined or was refreshed since it was cut
+  off. The one that is back does not know the new one yet. This ends once it has pulled. If its purge comes first, the
+  rule above refuses it, and it must be refreshed.
+- Another false refusal: the supplier never gets our changes, or those of another server that we know. Examples are a
+  server that only pulls, and two replicas that pull from each other and from a primary that pulls from neither. If a
+  third server comes back just within 7 days, the supplier takes its changes, and these servers refuse them. This
+  doesn't end by itself: each of them must be refreshed from the supplier, which loses the changes that were made only
+  on them.
 
 #### What the trimmed ranges do not cover
 

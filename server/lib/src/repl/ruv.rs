@@ -776,7 +776,7 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
         if valid {
             Ok(())
         } else {
-            error!("The supplier can still have entries and sessions that were deleted on this server. Its address is in the next error. Nothing was changed, and this server takes no changes from this supplier for now. If a server joined or was refreshed in the last minutes, this can end by itself. If it is still refused after 15 minutes, the supplier is probably outdated: refresh the supplier by hand with `kubidmd refresh-replication-consumer`, and never this server from it. A refresh loses all changes that only the refreshed server has. See https://pando85.github.io/kubidm/master/runbooks/replication.html#the-supplier-has-missed-changes");
+            error!("The supplier can still have entries and sessions that were deleted on this server. Its address is in the next error. Nothing was changed, and this server takes no changes from this supplier for now. Most likely the supplier was cut off for too long. But it can also be the good one, if it never gets the changes of this server, or if another server joined or was refreshed since the supplier was cut off. So find out first which of the two is outdated: refreshing the wrong one loses its changes and can bring deleted entries back. See https://pando85.github.io/kubidm/master/runbooks/replication.html#the-supplier-has-missed-changes");
             Err(OperationError::ReplSupplierOutdated)
         }
     }

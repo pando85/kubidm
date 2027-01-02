@@ -213,7 +213,8 @@ Refreshing the wrong node loses its newer changes and brings deleted accounts ba
 
 1. Read the log of this node. `peer_url` is the address of the supplier, and the line before it says why it is refused:
    - `the supplier has missed changes of another server for too long`: most likely the supplier is outdated. Go on with
-     [The supplier has missed changes](#the-supplier-has-missed-changes).
+     [The supplier has missed changes](#the-supplier-has-missed-changes). But it can be this node, if
+     [the supplier never gets its changes](#the-supplier-never-gets-the-changes-of-this-node).
    - `this server has missed changes of another server for too long`: this doesn't tell which of the two it is. If the
      line above was in the log before it, for the same supplier, it is most likely the supplier.
 2. If this node could not pull for more than 7 days, this node is the outdated one. This also happens when only one
@@ -245,23 +246,43 @@ state and the alert are the same for both lines, see [This node refuses a suppli
 
 What to do:
 
-1. If a server joined or was refreshed in the last minutes, wait 15 minutes. The supplier may not have heard of it yet.
-   The refusal then ends once the supplier has pulled.
-2. If the refusal goes on, or the log line changed to `this server has missed changes of another server for too long`,
-   [check that the supplier is the outdated node](#which-node-is-outdated). Take it out of the load balancer.
-3. Look at what was changed on the supplier since it was cut off, and write it down. Nodes that refuse it do not get
+1. If each `s_uuid` is a node that joined or was refreshed since the supplier was cut off, the supplier may be fine, and
+   only not know that node yet. Wait 15 minutes. If the supplier has pulled and the refusal has ended, there is nothing
+   else to do. If the log line changed to `this server has missed changes of another server for too long`, the purge of
+   the supplier came first: the supplier must be refreshed, go on with step 3.
+2. If the supplier never gets the changes of this node, or those of another node that this one knows, stop here and go
+   to [that case](#the-supplier-never-gets-the-changes-of-this-node). Then the supplier can be the good node.
+3. [Check that the supplier is the outdated node](#which-node-is-outdated). Take it out of the load balancer.
+4. Look at what was changed on the supplier since it was cut off, and write it down. Nodes that refuse it do not get
    these changes.
-4. Refresh the supplier from this node, or from another good one, with steps 2 and 3 of [Fix](#fix). Don't refresh this
-   node from the supplier: that brings deleted accounts back.
-5. Repeat the changes that you wrote down.
+5. Refresh the supplier from this node, or from another good one, with steps 2 and 3 of [Fix](#fix). Don't refresh this
+   node from the supplier, except in [the case of step 2](#the-supplier-never-gets-the-changes-of-this-node): that
+   brings deleted accounts back.
+6. Repeat the changes that you wrote down.
 
-There is one exception: no other node pulls from this node, so its `s_uuid` is unknown everywhere. Then the supplier can
-be the good one, and another server was away for almost exactly 7 days. Refresh this node from the supplier. That
-deletes all changes that were made on this node itself, such as logouts, and no other node has them. So look at them
-first, and repeat them afterwards.
+**If the refusal ended without a refresh, and not as in step 1, refresh the supplier all the same.** Another node can
+have taken the changes of the supplier and passed them on. Then this node accepts the supplier again, but the supplier
+still has the deleted accounts and ended sessions.
 
 The check only works on an upgraded node, and only if the supplier runs 1.13.0-rc.5 or later. **Upgrade every node.**
 One that is not upgraded still accepts such a supplier.
+
+#### The supplier never gets the changes of this node
+
+This is the case if this node only pulls, and no other node pulls from it. It is also the case for two replicas that
+pull from each other and from the same supplier, if the supplier pulls from neither of them. The supplier can't know
+these nodes, so each `s_uuid` in the log is one of them.
+
+Then the supplier can be the good node. Another server was away for almost exactly 7 days, the supplier took its
+changes, and this node can't tell that from a supplier that was cut off. This does not end by itself.
+
+1. [Check that the supplier was not cut off](#which-node-is-outdated). If it was, go on with step 3 of
+   [the list above](#the-supplier-has-missed-changes).
+2. Look at what was changed on this node, and write it down. A refresh deletes all changes that were made on this node
+   itself, such as logouts, and the supplier does not have them.
+3. Refresh this node from the supplier, with steps 2 and 3 of [Fix](#fix). If there are two such replicas, both refuse
+   the supplier. **Refresh both from the supplier.** That also deletes what they only had from each other.
+4. Repeat the changes that you wrote down.
 
 ### The server does not repair itself
 
