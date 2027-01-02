@@ -76,11 +76,12 @@ mod sign_in_policy;
 mod sync_account;
 mod system;
 
-pub use access_rule::{
-    AccessRule, AccessRuleConditionError, AccessRuleConditions, AccessRuleCreateGrant,
-    AccessRuleEffect, AccessRuleError, AccessRuleGrants, AccessRuleModifyGrant, AccessRuleState,
-};
+pub use access_rule::AccessRuleError;
 pub use federation::Oauth2Federation;
+pub use kubidm_proto::access_rule::{
+    AccessRule, AccessRuleConditionError, AccessRuleConditions, AccessRuleCreateGrant,
+    AccessRuleEffect, AccessRuleGrants, AccessRuleModifyGrant, AccessRuleState,
+};
 
 const EXPECT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
