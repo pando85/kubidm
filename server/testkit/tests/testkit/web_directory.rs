@@ -1105,6 +1105,9 @@ async fn test_web_directory_offers_to_unlock(rsclient: &KubidmClient) {
             .expect("Failed to set the condition");
     }
 
+    // Until the session is recorded, it can't be unlocked, so there is no offer.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
     // The list has nobody else, and offers to unlock. It does not say that there is somebody.
     let html = reader.page(PEOPLE).await;
     assert!(html.contains(OFFER) && html.contains(UNLOCK));

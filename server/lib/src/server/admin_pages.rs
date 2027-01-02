@@ -26,8 +26,8 @@
 //!
 //! A site can set that an access control profile only lets somebody read in an unlocked session.
 //! Until then the lists leave out what it is about, and [`may_see_more_unlocked`] tells the pages to
-//! offer to unlock. It knows nothing but the profiles. So the offer never says that there is an
-//! entry that the reader can't see, and is the same if there is none.
+//! offer to unlock. It knows nothing but the profiles and the session of the reader. So the offer
+//! never says that there is an entry that the reader can't see, and is the same if there is none.
 //!
 //! [`may_see_more_unlocked`]: QueryServerReadTransaction::directory_may_see_more_unlocked
 
@@ -35,6 +35,7 @@ use crate::prelude::*;
 use crate::schema::SchemaTransaction;
 use crate::server::access::profiles::{AccessControlProfile, AccessControlReceiver};
 use crate::server::access::{Access, AccessControlsTransaction, AccessEffectivePermission};
+use crate::server::authorization::can_elevate;
 use crate::server::delegation::may_administer_delegations;
 use crate::server::directory::{allows, DirectoryKind};
 use std::collections::BTreeSet;
@@ -213,7 +214,9 @@ impl QueryServerReadTransaction<'_> {
     }
 
     fn may_see_more_unlocked(&self, ident: &Identity, kind: AdminKind) -> bool {
-        if ident.get_user_entry().is_none() {
+        // Some sessions stay as they are: of an external identity provider, a token or a generated
+        // password.
+        if !can_elevate(ident) {
             return false;
         }
         let access = self.get_accesscontrols();
@@ -355,7 +358,9 @@ impl QueryServerReadTransaction<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::value::{AuthType, Session, SessionExtMetadata, SessionState};
     use kubidm_proto::internal::Filter as ProtoFilter;
+    use std::sync::Arc;
     use time::OffsetDateTime;
 
     const NOBODY: AdminPages = AdminPages {
@@ -756,10 +761,53 @@ mod tests {
         assert_eq!(pages(server, READER).await, NOBODY);
     }
 
+    /// Somebody with a session of this kind, which can only read now.
+    fn session(
+        txn: &mut QueryServerReadTransaction<'_>,
+        uuid: Uuid,
+        scope: SessionScope,
+    ) -> Identity {
+        let stored = txn.internal_search_uuid(uuid).expect("entry");
+        let mut entry = person("with_a_session", uuid);
+        for group in stored
+            .get_ava_refer(Attribute::MemberOf)
+            .into_iter()
+            .flatten()
+        {
+            entry.add_ava(Attribute::MemberOf, Value::ReferN(*group));
+        }
+        let session_id = Uuid::new_v4();
+        entry.add_ava(
+            Attribute::UserAuthTokenSession,
+            Value::Session(
+                session_id,
+                Session {
+                    label: "test".to_string(),
+                    state: SessionState::NeverExpires,
+                    issued_at: OffsetDateTime::UNIX_EPOCH,
+                    issued_by: IdentityId::User(uuid),
+                    cred_id: Uuid::new_v4(),
+                    scope,
+                    type_: AuthType::Passkey,
+                    ext_metadata: SessionExtMetadata::None,
+                },
+            ),
+        );
+        Identity::new(
+            IdentType::User(IdentUser {
+                entry: Arc::new(entry.into_sealed_committed()),
+            }),
+            Source::Internal,
+            session_id,
+            AccessScope::ReadOnly,
+            Limits::unlimited(),
+            None,
+        )
+    }
+
     /// The reader after signing in, when nothing is unlocked.
     fn locked(txn: &mut QueryServerReadTransaction<'_>) -> Identity {
-        let entry = txn.internal_search_uuid(READER).expect("entry");
-        Identity::from_impersonate_entry_readonly(entry)
+        session(txn, READER, SessionScope::PrivilegeCapable)
     }
 
     async fn offers(server: &QueryServer, kind: AdminKind) -> bool {
@@ -822,11 +870,51 @@ mod tests {
         assert!(!txn.directory_may_see_more_unlocked(&unlocked, people));
 
         // The profile is not for them.
-        let entry = txn.internal_search_uuid(OTHER).expect("entry");
-        let other = Identity::from_impersonate_entry_readonly(entry);
+        let other = session(&mut txn, OTHER, SessionScope::PrivilegeCapable);
         assert!(!txn.directory_may_see_more_unlocked(&other, people));
         // Nobody who can confirm anything.
         assert!(!txn.directory_may_see_more_unlocked(&Identity::from_internal(), people));
+    }
+
+    /// Unlocking would fail for these sessions.
+    #[qs_test]
+    async fn test_unlocking_is_not_possible(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let people = DirectoryKind::People;
+        setup_condition(server, ct, Attribute::AcpReauthMaxAge, Value::Uint32(300)).await;
+        let mut txn = server.read().await.expect("txn");
+        let now = txn.get_accesscontrols().get_curtime();
+        let too_old = now - time::Duration::seconds(301);
+
+        let ident = locked(&mut txn);
+        assert!(txn.directory_may_see_more_unlocked(&ident, people));
+
+        // A read-only API token. It is not one of the sessions, although there is one that can.
+        let mut token = ident.clone();
+        token.session_id = Uuid::new_v4();
+        // Signed in with an external identity provider.
+        let external = session(&mut txn, READER, SessionScope::ReadOnly);
+        // Signed in with a generated password: always unlocked, but too old for the profile.
+        let generated = session(&mut txn, READER, SessionScope::ReadWrite);
+        let generated_old = generated.project_reauthenticated(too_old);
+        for (what, ident) in [
+            ("token", token),
+            ("external", external),
+            ("generated password", generated_old),
+        ] {
+            assert!(!sees_other(&mut txn, &ident), "{what}");
+            assert!(
+                !txn.directory_may_see_more_unlocked(&ident, people),
+                "{what}"
+            );
+            let list = txn.directory_list(&ident, people, "", 1, 50).expect("list");
+            assert!(!list.may_see_more_unlocked, "{what}");
+        }
+        // While it is new, it sees all.
+        assert!(sees_other(
+            &mut txn,
+            &generated.project_reauthenticated(now)
+        ));
     }
 
     /// The offer must not tell that there is somebody else.
