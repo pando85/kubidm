@@ -47,7 +47,11 @@ release. Don't create tags or release branches by hand.
 - [ ] update `RELEASE_NOTES.md`, `README.md`, `ROADMAP.md` and the versions that the book names
 - [ ] stable release: follow the links of the book that name a version. The book is published as it is in the tag, and a
       later correction needs a patch release
-- [ ] CI is green, then merge
+- [ ] CI is green. The "Release checks" workflow saw the new version and also ran `rust_build_next` (beta and nightly)
+      and `run_release`. They are not required checks, so look at them: a failure of `run_release` stops the release,
+      one of a new toolchain only if our code causes it. If they didn't run:
+      `gh workflow run release_checks.yml --ref release/X.Y.Z`
+- [ ] merge
 
 ### After the merge
 
@@ -73,7 +77,7 @@ under `/stable/` and `/X.Y.Z/`. A release candidate changes neither of the last 
 ### Follow up
 
 - [ ] in a new pull request, set the version to the next one with `-dev` in the same files
-- [ ] set `OLD_VERSION` and `OLD_LEVEL` in `scripts/test-upgrade-from-release.sh` to the new release
+- [ ] set `OLD_VERSION` and `OLD_LEVEL` in `scripts/upgrade-test-lib.sh` to the new release
 - [ ] after a stable release that starts a new `MAJOR.MINOR` series on `master`: update `DOMAIN_*_LEVEL` in
       `server/lib/src/constants/mod.rs`, and add the new migrations
 

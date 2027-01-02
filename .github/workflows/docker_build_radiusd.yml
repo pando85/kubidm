@@ -3,26 +3,23 @@ name: Container - Radiusd
 
 # Builds linux/amd64 and linux/arm64 images on native runners (see reusable_container_build.yml)
 # and always uploads the multi-arch OCI image as a build artifact. It is only pushed, signed and
-# attested on trusted push events:
-# - master: ghcr.io/<owner>/radius:devel
-# - release tag vX.Y.Z: ghcr.io/<owner>/radius:X.Y.Z, :X.Y and :latest (prereleases: :X.Y.Z-pre)
-# Only pushes run this. For pull requests kanidm-image-swap.yml builds the same image and has the
-# check of the same name (scripts/test-container-builds.py keeps the two builds the same).
+# attested on a push of a release tag:
+# - vX.Y.Z: ghcr.io/<owner>/radius:X.Y.Z, :X.Y and :latest (prereleases: :X.Y.Z-pre)
+# Only release tags run this. For every other event kanidm-image-swap.yml builds the same image, has
+# the check of the same name and, on a push to master, publishes ghcr.io/<owner>/radius:devel
+# (scripts/test-container-builds.py keeps the two builds the same).
 "on":
   push:
-    branches:
-      - master
     tags:
       - "v*.*.*"
 
 permissions:
   contents: read
 
-# Tag runs cancel superseded runs. Master runs are queued, never cancelled in progress, so an
-# older run cannot publish after a newer one.
+# A newer run for the same tag cancels the older one.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  cancel-in-progress: true
 
 jobs:
   changes:
