@@ -263,7 +263,7 @@ impl TargetPage {
                 self.first_run_words("has the result")
             )),
             Did::Disabled if self.is_off() => Some(format!(
-                "{name} is switched off. What it already has stays there. A run that had started can still send changes for a while."
+                "{name} is switched off. What it already has stays there. A run that had started stops after the change that it is sending."
             )),
             Did::Ended if self.is_off() => Some(format!(
                 "The trial has ended, and {name} is switched off."

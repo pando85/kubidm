@@ -230,6 +230,12 @@ the time memberships are patched, whatever the nesting.
   snapshot, without listing the target again. The listing of a full reconcile is not part of the 10 minutes, as it would
   have to start over: it is bounded by the request timeout, 10 000 pages and 1 000 000 resources of each type. The other
   targets wait while a slow target is listed.
+- **Switching a target during a run.** Before it lists a target, and before each operation, the engine reads the target
+  entry again, in a read transaction that ends before the request. The run stops if the target was switched off, to a
+  trial, or off and on again, or was deleted. If the entry can't be read, the run fails. An operation that was started
+  is finished, so that the snapshot has it. A stopped run is no failure: it changes neither the status nor the metrics
+  of the target, and its audit event has a `reason`, if it changed something. A full reconcile that was stopped is still
+  due, and the next run starts as soon as the target is on.
 - **Removing a target.** Deleting a target entry, or disabling it, stops the pushes; it does not deprovision what was
   sent. The engine forgets the state of a deleted target.
 

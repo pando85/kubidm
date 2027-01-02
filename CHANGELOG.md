@@ -124,6 +124,10 @@ already has is still accepted.
 
 ### Changed
 
+- Outbound SCIM: switching a target off, or to a trial, also stops a run that has already started. Before, it went on
+  for 10 minutes or longer. Only the change that is being sent at that moment can still arrive, and the next run after
+  switching on does the rest. See
+  [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
 - The minimum password length can be configured in both directions. The value of
   `kubidm group account-policy password-minimum-length` now also counts below the defaults, for the account password and
   for the UNIX password. If several groups set one, the largest counts, and groups that set none don't take part.

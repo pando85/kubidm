@@ -15,12 +15,15 @@
 //! The desired state is computed in a read transaction on the blocking thread pool, and
 //! no transaction is held while the target is called. What each target holds is kept in
 //! `<db_path>.scim-provisioning.json`, so that resources pushed before a restart are still
-//! known as Kubidm's. See `book/src/developers/designs/outbound_scim.md`.
+//! known as Kubidm's. Before each operation, the engine reads again whether the target still
+//! sends, so switching it off, or to a trial, also ends a run that has started. See
+//! `book/src/developers/designs/outbound_scim.md`.
 
 mod client;
 pub(crate) mod metrics;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -147,6 +150,13 @@ impl TargetRuntime {
         full: bool,
         now: Duration,
     ) {
+        if outcome.stopped {
+            // The next pass is due as soon as the target is on again. The cursor of this one can
+            // have the switch in it already, so it would hide that. What was applied is in the
+            // snapshot; a full reconcile is still due, and so is a requested one.
+            self.cursor = None;
+            return;
+        }
         self.tried_request = target.reconcile_request;
         match &outcome.error {
             // Cut short, the target did not fail. The snapshot is complete: it was listed if
@@ -182,6 +192,9 @@ struct PassOutcome {
     error: Option<ScimClientError>,
     /// The error is only that there was no time left for the pending operations.
     cut_short: bool,
+    /// The target was switched or deleted during the pass, which ended there. There is no error,
+    /// but the target is not up to date either.
+    stopped: bool,
     /// The operations applied, by kind.
     applied_by_kind: BTreeMap<&'static str, usize>,
 }
@@ -197,7 +210,43 @@ impl PassOutcome {
             pending,
             error: Some(error),
             cut_short: false,
+            stopped: false,
             applied_by_kind,
+        }
+    }
+
+    /// Why a pass must not go on, by the answer whether its target still sends. Without an answer
+    /// it sends nothing more either.
+    fn of_check(
+        still_sends: Result<bool, OperationError>,
+        applied_by_kind: &BTreeMap<&'static str, usize>,
+        pending: usize,
+    ) -> Option<Self> {
+        match still_sends {
+            Ok(true) => None,
+            Ok(false) => Some(Self {
+                applied: applied_by_kind.values().sum(),
+                pending,
+                error: None,
+                cut_short: false,
+                stopped: true,
+                applied_by_kind: applied_by_kind.clone(),
+            }),
+            Err(err) => {
+                error!(
+                    ?err,
+                    "Unable to read whether a SCIM provisioning target is still on"
+                );
+                Some(Self::failed(
+                    applied_by_kind.clone(),
+                    pending,
+                    ScimClientError {
+                        status: None,
+                        retry_after: None,
+                        message: "unable to read whether the target is still on".to_string(),
+                    },
+                ))
+            }
         }
     }
 }
@@ -390,6 +439,7 @@ impl ScimProvisioningEngine {
                 pending: 0,
                 error: None,
                 cut_short: false,
+                stopped: false,
                 applied_by_kind: BTreeMap::new(),
             };
         };
@@ -397,6 +447,7 @@ impl ScimProvisioningEngine {
         runtime.cursor = Some(cursor.clone());
         runtime.next_boundary = desired.next_boundary;
 
+        let server_read = self.server_read;
         let outcome = run_pass(
             target,
             desired,
@@ -404,8 +455,17 @@ impl ScimProvisioningEngine {
             full,
             OPERATIONS_TIMEOUT,
             &self.metrics,
+            move || still_sends(server_read, target),
         )
         .await;
+        if outcome.stopped {
+            info!(
+                target = %target.name,
+                applied = outcome.applied,
+                pending = outcome.pending,
+                "Outbound SCIM provisioning stopped: the target was switched during the run"
+            );
+        }
         if let Some(err) = &outcome.error {
             warn!(
                 target = %target.name,
@@ -415,11 +475,14 @@ impl ScimProvisioningEngine {
             );
         }
         runtime.finished(target, &outcome, full, now);
-        self.metrics.pass(
-            &target.name,
-            outcome.error.is_none().then_some(now),
-            outcome.pending,
-        );
+        // Neither a success nor a failure of the target.
+        if !outcome.stopped {
+            self.metrics.pass(
+                &target.name,
+                outcome.error.is_none().then_some(now),
+                outcome.pending,
+            );
+        }
         if let Some(event) = audit_event(target, &outcome, full, now) {
             self.server_read.idms.audit().emit(event);
         }
@@ -430,6 +493,10 @@ impl ScimProvisioningEngine {
     /// scim-target status` shows it. The status write is itself a change that moves the
     /// cursor, so the time of the last success is only refreshed now and then.
     async fn record_status(&self, target: &ScimTargetConfig, outcome: &PassOutcome, now: Duration) {
+        // It is about the time before the switch.
+        if outcome.stopped {
+            return;
+        }
         let error = outcome.error.as_ref().map(ToString::to_string);
         let pending = u32::try_from(outcome.pending).unwrap_or(u32::MAX);
         // Also the first result since the target was switched, if it is the same as before: it is
@@ -502,6 +569,16 @@ impl ScimProvisioningEngine {
     }
 }
 
+/// Whether `target` still sends as it did when it was read. The transaction ends here, before the
+/// next request to the target.
+async fn still_sends(
+    server_read: &'static QueryServerReadV1,
+    target: &ScimTargetConfig,
+) -> Result<bool, OperationError> {
+    let mut read = server_read.idms.proxy_read().await?;
+    read.qs_read.scim_target_still_sends(target)
+}
+
 /// The audit event of a pass that changed the target or failed. A pass with nothing to do
 /// is not reported, nor is a dry run.
 fn audit_event(
@@ -514,6 +591,12 @@ fn audit_event(
         return None;
     }
     let mut event = match &outcome.error {
+        None if outcome.stopped => AuditEvent::new(
+            AuditEventType::ScimProvisioningCompleted,
+            AuditOutcome::Success,
+            now,
+        )
+        .with_reason("the target was switched during the run, which stopped".to_string()),
         None => AuditEvent::new(
             AuditEventType::ScimProvisioningCompleted,
             AuditOutcome::Success,
@@ -547,14 +630,21 @@ fn audit_event(
 /// for another request. The listing does not count: cut short, it would have to start over,
 /// and a slow target would never be reconciled. A request that was started is never cut
 /// short: what it did would go unrecorded.
-async fn run_pass(
+///
+/// `still_sends` is asked before the listing and before each operation, unless this is a dry run.
+/// The pass ends when the target does not send any more.
+async fn run_pass<Fut>(
     target: &ScimTargetConfig,
     desired: &ScimDesiredState,
     runtime: &mut TargetRuntime,
     full: bool,
     operations_timeout: Duration,
     metrics: &ScimProvisioningMetrics,
-) -> PassOutcome {
+    still_sends: impl Fn() -> Fut,
+) -> PassOutcome
+where
+    Fut: Future<Output = Result<bool, OperationError>>,
+{
     let failed = |error: ScimClientError, pending: usize| {
         PassOutcome::failed(BTreeMap::new(), pending, error)
     };
@@ -572,6 +662,14 @@ async fn run_pass(
         Ok(client) => client,
         Err(err) => return failed(err, 0),
     };
+
+    let mut applied_by_kind: BTreeMap<&'static str, usize> = BTreeMap::new();
+    // It can have waited for its turn for long.
+    if !target.dry_run {
+        if let Some(ended) = PassOutcome::of_check(still_sends().await, &applied_by_kind, 0) {
+            return ended;
+        }
+    }
 
     if full {
         let known: BTreeSet<Uuid> = runtime
@@ -605,19 +703,20 @@ async fn run_pass(
             pending: ops.len(),
             error: None,
             cut_short: false,
+            stopped: false,
             applied_by_kind: BTreeMap::new(),
         };
     }
 
-    let mut applied_by_kind: BTreeMap<&'static str, usize> = BTreeMap::new();
     let start = Instant::now();
     for (index, op) in ops.iter().enumerate() {
+        let pending = ops.len() - index;
         if start.elapsed() + TOTAL_TIMEOUT > operations_timeout {
             return PassOutcome {
                 cut_short: true,
                 ..PassOutcome::failed(
                     applied_by_kind,
-                    ops.len() - index,
+                    pending,
                     ScimClientError {
                         status: None,
                         retry_after: None,
@@ -625,6 +724,9 @@ async fn run_pass(
                     },
                 )
             };
+        }
+        if let Some(ended) = PassOutcome::of_check(still_sends().await, &applied_by_kind, pending) {
+            return ended;
         }
         match execute(&client, &mut runtime.snapshot, op).await {
             Ok(()) => {
@@ -634,7 +736,7 @@ async fn run_pass(
             }
             Err(err) => {
                 metrics.operation(&target.name, op.kind(), "failure");
-                return PassOutcome::failed(applied_by_kind, ops.len() - index, err);
+                return PassOutcome::failed(applied_by_kind, pending, err);
             }
         }
     }
@@ -643,6 +745,7 @@ async fn run_pass(
         pending: plan(desired, &runtime.snapshot, target.deprovision_delete).len(),
         error: None,
         cut_short: false,
+        stopped: false,
         applied_by_kind,
     }
 }
@@ -965,15 +1068,32 @@ mod tests {
             pending: 0,
             error: None,
             cut_short: false,
+            stopped: false,
             applied_by_kind: BTreeMap::new(),
         };
         assert!(audit_event(&target, &idle, true, now).is_none());
+        let stopped = PassOutcome {
+            stopped: true,
+            ..idle
+        };
+        assert!(audit_event(&target, &stopped, true, now).is_none());
+        let stopped = PassOutcome {
+            applied: 1,
+            pending: 2,
+            ..stopped
+        };
+        let event = audit_event(&target, &stopped, false, now).expect("event");
+        assert_eq!(event.outcome, AuditOutcome::Success);
+        assert!(event
+            .reason
+            .is_some_and(|reason| reason.contains("switched")));
 
         let changed = PassOutcome {
             applied: 3,
             pending: 0,
             error: None,
             cut_short: false,
+            stopped: false,
             applied_by_kind: BTreeMap::from([("create_user", 2), ("patch_group_members", 1)]),
         };
         let event = audit_event(&target, &changed, false, now).expect("event");
@@ -1076,10 +1196,7 @@ mod tests {
         (url, held)
     }
 
-    #[tokio::test]
-    async fn a_pass_cut_short_resumes_and_finishes() {
-        const USERS: usize = 6;
-        let (url, held) = slow_target().await;
+    fn target_with_users(url: url::Url, users: usize) -> (ScimTargetConfig, ScimDesiredState) {
         let target = ScimTargetConfig {
             url,
             bearer_token: Some(
@@ -1088,7 +1205,7 @@ mod tests {
             ..test_target()
         };
         let desired = ScimDesiredState {
-            users: (0..USERS)
+            users: (0..users)
                 .map(|index| {
                     let state = ScimUserState {
                         user_name: format!("user{index}"),
@@ -1102,6 +1219,86 @@ mod tests {
             groups: BTreeMap::new(),
             next_boundary: None,
         };
+        (target, desired)
+    }
+
+    /// The pass ends before the operation, keeps what it applied, and the next one does the rest.
+    #[tokio::test]
+    async fn a_pass_stops_when_the_target_does_not_send_any_more() {
+        const USERS: usize = 4;
+        let (url, held) = slow_target().await;
+        let (target, desired) = target_with_users(url, USERS);
+        let metrics = ScimProvisioningMetrics::default();
+        let mut runtime = TargetRuntime::new(ScimTargetSnapshot::default());
+        let cursor = ScimChangeCursor::new();
+        let now = Duration::from_secs(1000);
+
+        // The answers of each pass, until there are none left: then it still sends. The first one
+        // is before the listing.
+        let passes = [
+            (vec![Ok(false)], 0, 0, 0),
+            (vec![Ok(true), Ok(false)], 0, USERS, 1),
+            (vec![Ok(true), Ok(true), Ok(false)], 1, USERS - 1, 2),
+            (
+                vec![Ok(true), Ok(true), Err(OperationError::InvalidState)],
+                1,
+                USERS - 2,
+                3,
+            ),
+            (Vec::new(), USERS - 2, 0, 4),
+        ];
+        let mut applied = 0;
+        for (answers, expected, pending, listings) in passes {
+            let fails = answers.iter().any(Result::is_err);
+            let finishes = answers.is_empty();
+            let answers = std::sync::Mutex::new(answers.into_iter());
+            let full = runtime.full_reconcile_due(&target, now);
+            assert!(full, "nothing was reconciled yet");
+            runtime.cursor = Some(cursor.clone());
+            let outcome = run_pass(
+                &target,
+                &desired,
+                &mut runtime,
+                full,
+                OPERATIONS_TIMEOUT,
+                &metrics,
+                || {
+                    let answer = answers.lock().expect("lock").next();
+                    async move { answer.unwrap_or(Ok(true)) }
+                },
+            )
+            .await;
+            runtime.finished(&target, &outcome, full, now);
+
+            assert_eq!(outcome.applied, expected);
+            assert_eq!(outcome.pending, pending);
+            assert_eq!(outcome.stopped, !fails && !finishes);
+            assert_eq!(outcome.error.is_some(), fails);
+            applied += expected;
+            assert_eq!(runtime.snapshot.users.len(), applied);
+            {
+                let held = held.lock().expect("lock");
+                assert_eq!(held.users.len(), applied, "no user is created twice");
+                assert_eq!(held.user_listings, listings);
+            }
+            if outcome.stopped {
+                // Due at once when it is on again, also if nothing else changed.
+                assert_eq!(runtime.retry_at, None);
+                assert!(runtime.due(&target, &cursor, now));
+            } else if fails {
+                assert!(runtime.retry_at.is_some());
+            } else {
+                assert!(!runtime.due(&target, &cursor, now));
+            }
+        }
+        assert_eq!(applied, USERS);
+    }
+
+    #[tokio::test]
+    async fn a_pass_cut_short_resumes_and_finishes() {
+        const USERS: usize = 6;
+        let (url, held) = slow_target().await;
+        let (target, desired) = target_with_users(url, USERS);
         let metrics = ScimProvisioningMetrics::default();
         let mut runtime = TargetRuntime::new(ScimTargetSnapshot::default());
         // Time for some of the operations, and for less than the listing takes.
@@ -1114,7 +1311,16 @@ mod tests {
             passes += 1;
             let full = runtime.full_reconcile_due(&target, now);
             assert_eq!(full, passes == 1, "only the first pass lists the target");
-            let outcome = run_pass(&target, &desired, &mut runtime, full, timeout, &metrics).await;
+            let outcome = run_pass(
+                &target,
+                &desired,
+                &mut runtime,
+                full,
+                timeout,
+                &metrics,
+                || async { Ok(true) },
+            )
+            .await;
             runtime.finished(&target, &outcome, full, now);
             // Every pass makes progress, and records what it applied.
             assert!(outcome.applied > 0, "{:?}", outcome.error);

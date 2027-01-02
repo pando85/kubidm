@@ -146,8 +146,10 @@ If somebody changed the address, the groups or the deprovision mode after you op
 nothing and asks you to look again. In the same way, ending a trial does not stop a target that somebody switched on in
 the meantime.
 
-**Switch off** does not stop a run that has already started. It can still send changes for 10 minutes, or longer if
-several targets wait for their turn.
+**Switch off** also stops a run that has already started, and so does a trial that starts with the command line tool.
+Only the change that is being sent at that moment can still arrive. If you have several servers, this counts from when
+the one with the [provisioning engine](#running-the-provisioning-engine) has received the change. What was sent before
+is known, so after **Switch on** the next run does the rest.
 
 After a target was switched, the page says "No result yet" until the next run. After a failed run, that can take as long
 as the delay above.

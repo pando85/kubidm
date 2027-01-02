@@ -4,6 +4,7 @@
 //! Both use the change identifiers that every entry has. Replication keeps them, so the answer is
 //! the same on every server, and nothing more has to be stored.
 
+use super::ScimTargetConfig;
 use crate::prelude::*;
 use crate::repl::cid::Cid;
 use crypto_glue::{s256::Sha256, traits::Digest};
@@ -75,6 +76,26 @@ pub enum ScimTargetSwitched {
     IsSending,
     /// The page had other settings.
     HasOtherSettings,
+}
+
+impl QueryServerReadTransaction<'_> {
+    /// Whether `target` still is on and not in a trial, and nobody switched it since it was read.
+    /// Who switched it off and on again can have changed the settings between the two.
+    pub fn scim_target_still_sends(
+        &mut self,
+        target: &ScimTargetConfig,
+    ) -> Result<bool, OperationError> {
+        let entry = match self.internal_search_uuid(target.uuid) {
+            Ok(entry) => entry,
+            Err(OperationError::NoMatchingEntries) => return Ok(false),
+            Err(err) => return Err(err),
+        };
+        // The time alone is not enough: an older switch of another server can arrive later.
+        let is_on = |attr: Attribute| entry.get_ava_single_bool(attr).unwrap_or(false);
+        Ok(is_on(Attribute::ScimTargetEnabled)
+            && !is_on(Attribute::ScimTargetDryRun)
+            && switched_at(&entry) == target.switched_at)
+    }
 }
 
 impl QueryServerWriteTransaction<'_> {
@@ -264,6 +285,55 @@ mod tests {
             assert_eq!(target.pending, Some(pending));
             assert_eq!(target.no_result_since, None);
         }
+    }
+
+    async fn config(server: &QueryServer) -> ScimTargetConfig {
+        let mut txn = server.read().await.expect("txn");
+        let mut targets = txn.scim_provisioning_targets().expect("targets");
+        targets.pop().expect("target")
+    }
+
+    async fn still_sends(server: &QueryServer, target: &ScimTargetConfig) -> bool {
+        let mut txn = server.read().await.expect("txn");
+        txn.scim_target_still_sends(target).expect("still sends")
+    }
+
+    #[qs_test]
+    async fn test_scim_target_still_sends(server: &QueryServer) {
+        let mut ct = duration_from_epoch_now();
+        let mut next = || {
+            ct += SECOND;
+            ct
+        };
+        setup(server, next()).await;
+        assert!(!still_sends(server, &config(server).await).await);
+
+        for other in [ScimTargetSwitch::Off, ScimTargetSwitch::Trial] {
+            let on = ScimTargetSwitch::On {
+                settings_id: id_of_settings(server).await,
+            };
+            switch(server, next(), on.clone()).await;
+            let target = config(server).await;
+            assert!(still_sends(server, &target).await);
+            // Its own result does not stop it.
+            write(server, next(), |txn| {
+                txn.scim_target_record_status(TARGET, None, Some("HTTP 503"), 3)
+            })
+            .await;
+            assert!(still_sends(server, &target).await);
+
+            switch(server, next(), other).await;
+            assert!(!still_sends(server, &target).await);
+            assert!(!still_sends(server, &config(server).await).await);
+            // On again, the run from before does not go on. The next one does.
+            switch(server, next(), on).await;
+            assert!(!still_sends(server, &target).await);
+            assert!(still_sends(server, &config(server).await).await);
+        }
+
+        let target = config(server).await;
+        write(server, next(), |txn| txn.internal_delete_uuid(TARGET)).await;
+        assert!(!still_sends(server, &target).await);
     }
 
     #[qs_test]
