@@ -790,6 +790,7 @@ impl QueryServerWriteTransaction<'_> {
         // Preflight checks of the incoming RUV to ensure it's in a good state.
         let txn_cid = *self.get_cid();
         let curtime = self.get_curtime();
+        let trim_cid = *self.trim_cid();
         let ruv = self.be_txn.get_ruv_write();
 
         let change_count = ctx_schema_entries.len() + ctx_meta_entries.len() + ctx_entries.len();
@@ -804,7 +805,11 @@ impl QueryServerWriteTransaction<'_> {
 
         // Kubidm: keep this before the first change on an upstream sync, see "Trimmed Change
         // Identifiers" in replication_design_and_notes.md.
-        ruv.incremental_validate_expired(ctx_ranges)?;
+        ruv.incremental_validate_expired(
+            ctx_ranges,
+            self.replication_supplier_known.as_ref(),
+            &trim_cid,
+        )?;
 
         // Kubidm: keep this before the first change on an upstream sync, see "An Entry Is Created
         // Again" in replication_design_and_notes.md.

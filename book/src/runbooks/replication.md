@@ -23,6 +23,7 @@ curl -sk https://idm1.example.com:8443/readyz
 | `degraded`, `foreign` = 0                                          | A supplier had no successful sync for 4 × `task_poll_interval` (1 minute)          | Fix, step 1                                                        |
 | `degraded`, `message` says that peers refuse to send their changes | This node or the supplier was away for more than 7 days; never recovers on its own | [Away for more than 7 days](#a-node-was-away-for-more-than-7-days) |
 | `degraded`, `peers.refusing` = `peers.total`                       | Every supplier refuses; the node goes on signing people in with old data           | [Every supplier refuses](#every-supplier-refuses)                  |
+| `degraded`, `peers.rejected` > 0                                   | This node refuses the changes of a supplier; either of the two can be out of date  | [This node refuses a supplier](#this-node-refuses-a-supplier)      |
 | `degraded`, `foreign` > 0                                          | A supplier answered from another domain; never recovers on its own                 | Fix, steps 2-4                                                     |
 | `refresh_required`                                                 | Behind the supplier's changelog (offline > 7 days), or a domain mismatch           | Fix, steps 2-4                                                     |
 | `catching_up`                                                      | Fresh replica waiting for its first refresh from its `automatic_refresh` supplier  | Fix, step 1                                                        |
@@ -122,7 +123,9 @@ Unable to proceed with consumer incremental - the supplier sent a change of an e
 - The node is refreshed from that supplier without asking, if the supplier has `automatic_refresh = true` in the
   `server.toml` of this node.
 - The node still refuses all changes from that supplier, but the log line is now
-  `this server has missed changes of another server for too long`. Only a refresh by hand ends this.
+  `this server has missed changes of another server for too long`. Only a refresh by hand ends this. Then `/readyz` is
+  back to `degraded` with 200 although nothing was repaired, see
+  [This node refuses a supplier](#this-node-refuses-a-supplier).
 
 If the log line changed or stopped without a refresh by hand, refresh one of the two nodes all the same.
 
@@ -165,16 +168,10 @@ brings deleted accounts back.
   [Every supplier refuses](#every-supplier-refuses) if no supplier is left that sends them. Up to 1.13.0-rc.4 it showed
   `healthy`. Refresh the node that was away by hand, with steps 2 and 3 of [Fix](#fix). Both nodes can have these lines,
   so [find out which one is outdated](#which-node-is-outdated) first.
-- If the log of a node says `this server has missed changes of another server for too long`, the node refuses to pull
-  from that supplier. Only a node that was off can still repair itself, by a refresh from another supplier. In all other
-  cases the repair is by hand. Alert on this text. `/readyz` shows `degraded` if the node still gets changes from
-  another supplier. If this is its only supplier, it shows `failed` after 5 minutes and the node is not ready, also if
-  the node itself is the healthy one.
-  - If the node that has this log could not pull for more than 7 days, refresh this node. This also happens when only
-    one direction was broken: the supplier could still pull from this node.
-  - If the supplier was away, refresh the supplier. This is also needed when it was away for almost exactly 7 days, even
-    if nothing was missed: the node can't tell.
-  - Don't refresh from a third node that also has this log. It has missed the same changes.
+- If the log of a node says `this server has missed changes of another server for too long` or
+  `the supplier has missed changes of another server for too long`, the node refuses to pull from that supplier. Only a
+  node that was off can still repair itself, by a refresh from another supplier. In all other cases the repair is by
+  hand, see [This node refuses a supplier](#this-node-refuses-a-supplier).
 
 For up to 10 minutes after a node comes back from almost exactly 7 days, a healthy node that pulls from it can get
 `refresh_required`. With `automatic_refresh` the healthy node then loses the changes that only it has. To be safe, turn
@@ -198,6 +195,94 @@ Upgrade a node before you refresh it. An older node that was just refreshed can 
 
 A refresh loses the changes that only the refreshed node has. If other nodes can still pull from it, let them do that
 first. Otherwise repeat the changes afterwards.
+
+### This node refuses a supplier
+
+One of the two missed changes for too long, and **it can be either of them**. So the node changes nothing and goes on
+working without the changes of that supplier:
+
+- `/readyz` shows `degraded` with 200, also if this is the only supplier. There is no setting for 503, for the same
+  reason as if [every supplier refuses](#every-supplier-refuses).
+- `peers.rejected` in `/readyz` and `kubidm_replication_peers_rejected` on `/metrics` count such suppliers.
+  [The alert](health_and_metrics.md#fix) `KubidmSupplierRejected` fires after 5 minutes. They don't count in
+  `kubidm_replication_peers_refusing`, because this node refuses, and not the supplier.
+- It never starts an automatic refresh of this node.
+
+**Find out which node is outdated before you refresh one.** The outdated node still signs in people who were deleted.
+Refreshing the wrong node loses its newer changes and brings deleted accounts back.
+
+1. Read the log of this node. `peer_url` is the address of the supplier, and the line before it says why it is refused:
+   - `the supplier has missed changes of another server for too long`: most likely the supplier is outdated. Go on with
+     [The supplier has missed changes](#the-supplier-has-missed-changes). But it can be this node, if
+     [the supplier never gets its changes](#the-supplier-never-gets-the-changes-of-this-node).
+   - `this server has missed changes of another server for too long`: this doesn't tell which of the two it is. If the
+     line above was in the log before it, for the same supplier, it is most likely the supplier.
+2. If this node could not pull for more than 7 days, this node is the outdated one. This also happens when only one
+   direction was broken: the supplier could still pull from this node.
+3. If the supplier was away, the supplier is the outdated one. It must also be refreshed if it was away for almost
+   exactly 7 days and missed nothing: the node can't tell.
+4. If you are not sure, [compare the two nodes](#which-node-is-outdated).
+5. Follow [Before you refresh](#before-you-refresh), and refresh the outdated node with steps 2 and 3 of [Fix](#fix).
+   Don't refresh from a third node that also has one of these log lines. It can have missed the same changes.
+
+### The supplier has missed changes
+
+A node that was cut off but kept running can look complete to the others for up to 10 minutes, after exactly 7 days.
+Without this check it would bring deleted accounts and ended sessions back. So a node refuses all changes from such a
+supplier, and changes nothing. The log has these lines:
+
+```text
+Unable to proceed with consumer incremental - the supplier has missed changes of another server for too long.
+The supplier can still have entries and sessions that were deleted on this server. [...]
+Consumer was not able to apply changes.
+```
+
+- **Which supplier:** `peer_url` in the last line is its address.
+- **Which server it has missed:** `s_uuid` in the first line. It can be the node that has this log. `supplier_has_until`
+  is the last change of that server that the supplier has, or `None`, and `needed_from` is what it needs at least.
+
+At most 10 minutes later the log line changes to `this server has missed changes of another server for too long`. The
+state and the alert are the same for both lines, see [This node refuses a supplier](#this-node-refuses-a-supplier).
+
+What to do:
+
+1. If each `s_uuid` is a node that joined or was refreshed since the supplier was cut off, the supplier may be fine, and
+   only not know that node yet. Wait 15 minutes. If the supplier has pulled and the refusal has ended, there is nothing
+   else to do. If the log line changed to `this server has missed changes of another server for too long`, the purge of
+   the supplier came first: the supplier must be refreshed, go on with step 3.
+2. If the supplier never gets the changes of this node, or those of another node that this one knows, stop here and go
+   to [that case](#the-supplier-never-gets-the-changes-of-this-node). Then the supplier can be the good node.
+3. [Check that the supplier is the outdated node](#which-node-is-outdated). Take it out of the load balancer.
+4. Look at what was changed on the supplier since it was cut off, and write it down. Nodes that refuse it do not get
+   these changes.
+5. Refresh the supplier from this node, or from another good one, with steps 2 and 3 of [Fix](#fix). Don't refresh this
+   node from the supplier, except in [the case of step 2](#the-supplier-never-gets-the-changes-of-this-node): that
+   brings deleted accounts back.
+6. Repeat the changes that you wrote down.
+
+**If the refusal ended without a refresh, and not as in step 1, refresh the supplier all the same.** Another node can
+have taken the changes of the supplier and passed them on. Then this node accepts the supplier again, but the supplier
+still has the deleted accounts and ended sessions.
+
+The check only works on an upgraded node, and only if the supplier runs 1.13.0-rc.5 or later. **Upgrade every node.**
+One that is not upgraded still accepts such a supplier.
+
+#### The supplier never gets the changes of this node
+
+This is the case if this node only pulls, and no other node pulls from it. It is also the case for two replicas that
+pull from each other and from the same supplier, if the supplier pulls from neither of them. The supplier can't know
+these nodes, so each `s_uuid` in the log is one of them.
+
+Then the supplier can be the good node. Another server was away for almost exactly 7 days, the supplier took its
+changes, and this node can't tell that from a supplier that was cut off. This does not end by itself.
+
+1. [Check that the supplier was not cut off](#which-node-is-outdated). If it was, go on with step 3 of
+   [the list above](#the-supplier-has-missed-changes).
+2. Look at what was changed on this node, and write it down. A refresh deletes all changes that were made on this node
+   itself, such as logouts, and the supplier does not have them.
+3. Refresh this node from the supplier, with steps 2 and 3 of [Fix](#fix). If there are two such replicas, both refuse
+   the supplier. **Refresh both from the supplier.** That also deletes what they only had from each other.
+4. Repeat the changes that you wrote down.
 
 ### The server does not repair itself
 

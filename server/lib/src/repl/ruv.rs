@@ -696,11 +696,24 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
     ///
     /// This is an error, and never "refresh required". The ranges don't tell which of the two was
     /// away, and an automatic refresh could replace the right content with the old one.
+    /// It has its own error, because this server stays in service, see
+    /// `ReplicationStateTracker::notify_replication_not_applied`.
+    ///
+    /// If nothing is missing in that range, the supplier can still be outdated: it was cut off, but
+    /// kept running, and its purge dropped the range of a server that it missed. Then it sends
+    /// entries that we have deleted, and nothing in its ranges shows that. So `known`, the newest
+    /// change of each server that the supplier has, must reach the start of each of our ranges.
+    /// `trim_cid` is where our next purge trims. Ranges that it drops are not compared, because the
+    /// supplier can have dropped them already.
     pub(crate) fn incremental_validate_expired(
         &self,
         ctx_ranges: &BTreeMap<Uuid, ReplAnchoredCidRange>,
+        known: Option<&BTreeMap<Uuid, Duration>>,
+        trim_cid: &Cid,
     ) -> Result<(), OperationError> {
         let mut valid = true;
+        // The servers that we had trimmed, and that the supplier has newer changes of.
+        let mut returned = Vec::with_capacity(0);
 
         for (s_uuid, ctx_range) in ctx_ranges.iter() {
             // Otherwise the supplier has compared this range with ours.
@@ -723,14 +736,48 @@ impl ReplicationUpdateVectorWriteTransaction<'_> {
                 valid = false;
                 // The runbook tells operators to alert on this text.
                 error!(?s_uuid, ?last_known, ?oldest, "Unable to proceed with consumer incremental - this server has missed changes of another server for too long.");
+            } else if ctx_range.ts_max > *last_known {
+                returned.push(*s_uuid);
+            }
+        }
+
+        if valid {
+            self.incremental_validate_returned(&returned, known, trim_cid)
+        } else {
+            error!("Deletions, logouts and revocations may be missing, and the supplier no longer has them. Nothing was changed, and this server takes no more changes from this supplier until one of them is refreshed by hand with `kubidmd refresh-replication-consumer`. If this server could not pull for more than 7 days, refresh this server. If the supplier was away, refresh the supplier. A refresh loses all changes that only the refreshed server has. So first let the other servers pull from it, and check that they did.");
+            Err(OperationError::ReplChangesMissed)
+        }
+    }
+
+    /// Kubidm: the second part of `incremental_validate_expired`. A supplier that does not send
+    /// `known` is accepted, as before.
+    ///
+    /// The error is not that of the first part, as here the supplier is most likely the outdated one.
+    fn incremental_validate_returned(
+        &self,
+        returned: &[Uuid],
+        known: Option<&BTreeMap<Uuid, Duration>>,
+        trim_cid: &Cid,
+    ) -> Result<(), OperationError> {
+        let Some(known) = known.filter(|_| !returned.is_empty()) else {
+            return Ok(());
+        };
+
+        let mut valid = true;
+        for (s_uuid, range) in self.filter_ruv_range(trim_cid)? {
+            let supplier_has_until = known.get(&s_uuid);
+            if supplier_has_until.is_none_or(|newest| *newest < range.ts_min) {
+                valid = false;
+                // The runbook tells operators to alert on this text.
+                error!(?s_uuid, ?supplier_has_until, needed_from = ?range.ts_min, ?returned, "Unable to proceed with consumer incremental - the supplier has missed changes of another server for too long.");
             }
         }
 
         if valid {
             Ok(())
         } else {
-            error!("Deletions, logouts and revocations may be missing, and the supplier no longer has them. Nothing was changed, and this server takes no more changes from this supplier until one of them is refreshed by hand with `kubidmd refresh-replication-consumer`. If this server could not pull for more than 7 days, refresh this server. If the supplier was away, refresh the supplier. A refresh loses all changes that only the refreshed server has. So first let the other servers pull from it, and check that they did.");
-            Err(OperationError::ReplInvalidRUVState)
+            error!("The supplier can still have entries and sessions that were deleted on this server. Its address is in the next error. Nothing was changed, and this server takes no changes from this supplier for now. Most likely the supplier was cut off for too long. But it can also be the good one, if it never gets the changes of this server, or if another server joined or was refreshed since the supplier was cut off. So find out first which of the two is outdated: refreshing the wrong one loses its changes and can bring deleted entries back. See https://pando85.github.io/kubidm/master/runbooks/replication.html#the-supplier-has-missed-changes");
+            Err(OperationError::ReplSupplierOutdated)
         }
     }
 
@@ -1424,15 +1471,57 @@ mod tests {
 
             let mut txn = ruv.write();
             assert_eq!(
-                txn.incremental_validate_expired(&supply(a_last.ts + sec)),
-                Err(OperationError::ReplInvalidRUVState)
+                txn.incremental_validate_expired(&supply(a_last.ts + sec), None, &trim_cid),
+                Err(OperationError::ReplChangesMissed)
             );
             // Nothing is missing if the supplier still has the change.
             let complete = supply(a_last.ts);
-            assert_eq!(txn.incremental_validate_expired(&complete), Ok(()));
+            assert_eq!(
+                txn.incremental_validate_expired(&complete, None, &trim_cid),
+                Ok(())
+            );
+
+            // But the supplier must know the other servers that we know.
+            let next_trim = Cid::new(UUID_C, b_now.ts + sec);
+            for (known, trim_cid, accepted) in [
+                (btreemap!((UUID_B, b_now.ts)), trim_cid, true),
+                (btreemap!((UUID_B, b_now.ts + sec)), trim_cid, true),
+                (btreemap!((UUID_B, b_now.ts - sec)), trim_cid, false),
+                (btreemap!((UUID_A, b_now.ts)), trim_cid, false),
+                // Our next purge drops the range of B.
+                (btreemap!((UUID_A, b_now.ts)), next_trim, true),
+            ] {
+                let expect = if accepted {
+                    Ok(())
+                } else {
+                    Err(OperationError::ReplSupplierOutdated)
+                };
+                assert_eq!(
+                    txn.incremental_validate_expired(&complete, Some(&known), &trim_cid),
+                    expect,
+                    "{known:?} {trim_cid:?}"
+                );
+            }
+            // The supplier has nothing new of A, or it sends a server that we never knew.
+            let unaware = btreemap!((UUID_A, b_now.ts));
+            for (s_uuid, ts_max) in [(UUID_A, a_last.ts), (UUID_C, b_now.ts)] {
+                let ranges = btreemap!((
+                    s_uuid,
+                    ReplAnchoredCidRange {
+                        ts_min: Duration::ZERO,
+                        anchors: vec![a_last.ts],
+                        ts_max,
+                    }
+                ));
+                assert_eq!(
+                    txn.incremental_validate_expired(&ranges, Some(&unaware), &trim_cid),
+                    Ok(())
+                );
+            }
+
             txn.refresh_update_ruv(&complete).expect("Failed to update");
             assert_eq!(
-                txn.incremental_validate_expired(&supply(a_last.ts + sec)),
+                txn.incremental_validate_expired(&supply(a_last.ts + sec), None, &trim_cid),
                 Ok(())
             );
             assert!(txn.added().any(|cid| cid == a_last));
