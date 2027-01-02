@@ -307,8 +307,7 @@ Documentation examples for the following Linux distributions are available:
 ## Arch Linux
 
 The Unix integration is in the AUR, for x86_64 and aarch64, as `kubidm-unixd-clients-bin` (the binaries of the release)
-and `kubidm-unixd-clients` (built from its source). Both come with the next release of Kubidm: until then they are not
-in the AUR.
+and `kubidm-unixd-clients` (built from its source). They are published after each release, from 1.13.0-rc.7 on.
 
 They install the daemon, the PAM and NSS modules and the systemd units. They change no file in `/etc/pam.d` and not
 `/etc/nsswitch.conf`, and they start nothing. That is what you do here.

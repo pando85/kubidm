@@ -7,9 +7,22 @@ the [Kanidm release notes](https://github.com/kanidm/kanidm/blob/master/RELEASE_
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Kubidm `MAJOR.MINOR` follows the
 storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
-## [Unreleased]
+## [v1.13.0-rc.7] - 2027-01-02
 
-Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
+Seventh Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.7` (and `kubidm-tools`, `radius`). Stable 1.13.0 follows once the rc has soaked and
+upstream Kanidm finalises its 1.13 storage series.
+
+**Upgrading from 1.13.0-rc.6:** back up first, and **upgrade every server** in the same window. Update the Unix packages
+on each host too, and then restart `kubidm-unixd` and `kubidm-unixd-tasks`. There are two things to check before: the
+minimum password lengths that you set, and the dates of local accounts on hosts with `kubidm-unixd`, both below. Like
+every release candidate, this one adds the default members of built-in groups again at every start: see
+[Remove default members again](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#remove-default-members-again).
+The Kubidm extension level stays at 8. To go back, stop the server and restore the backup with 1.13.0-rc.6. If you set
+`password_minimum_strength`, remove it from `server.toml` first. See
+[Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back). If you come from an older
+release candidate, read the sections below too. To migrate from Kanidm 1.12, see
+[Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
 
 **Check before upgrading:** a password minimum length that you set earlier can take effect now, and be shorter than what
 was in force. Until now a value below 15 was silently ignored if a password alone is enough to sign in, and one below 10
@@ -87,7 +100,7 @@ already has is still accepted.
 ### Added
 
 - Arch Linux: the Unix integration (daemon, PAM and NSS modules) in the AUR as `kubidm-unixd-clients` and
-  `kubidm-unixd-clients-bin`, from the next release. See
+  `kubidm-unixd-clients-bin`, published after each release. See
   [PAM and nsswitch](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#arch-linux)
 - The Debian and Ubuntu package `kubidm-unixd` has shell completions for `kubidm-unix` and `kubidm_ssh_authorizedkeys`
 - Administrators can end the sessions of another person, with `kubidm person session status` and `destroy`. Before, the
