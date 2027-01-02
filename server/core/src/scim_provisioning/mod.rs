@@ -15,7 +15,7 @@
 //! The desired state is computed in a read transaction on the blocking thread pool, and
 //! no transaction is held while the target is called. What each target holds is kept in
 //! `<db_path>.scim-provisioning.json`, so that resources pushed before a restart are still
-//! known as Kubidm's. Before each operation, the engine reads again whether the target still
+//! known as Kubidm's. Before each request, the engine reads again whether the target still
 //! sends, so switching it off, or to a trial, also ends a run that has started. See
 //! `book/src/developers/designs/outbound_scim.md`.
 
@@ -47,8 +47,8 @@ use kubidmd_lib::audit::{
 };
 use kubidmd_lib::prelude::{duration_from_epoch_now, OperationError};
 use kubidmd_lib::server::scim_provisioning::{
-    plan, ScimChangeCursor, ScimDesiredState, ScimGroupState, ScimOperation, ScimProvisionedGroup,
-    ScimProvisionedUser, ScimTargetConfig, ScimTargetSnapshot, ScimUserState,
+    plan, ScimChangeCursor, ScimDesiredState, ScimDesiredStates, ScimGroupState, ScimOperation,
+    ScimProvisionedGroup, ScimProvisionedUser, ScimTargetConfig, ScimTargetSnapshot, ScimUserState,
 };
 
 /// How often the replication cursor is checked.
@@ -251,6 +251,13 @@ impl PassOutcome {
     }
 }
 
+/// A pass that failed before it applied anything.
+impl From<ScimClientError> for PassOutcome {
+    fn from(error: ScimClientError) -> Self {
+        Self::failed(BTreeMap::new(), 0, error)
+    }
+}
+
 pub(crate) struct ScimProvisioningEngine {
     server_read: &'static QueryServerReadV1,
     server_write: &'static QueryServerWriteV1,
@@ -364,7 +371,7 @@ impl ScimProvisioningEngine {
         let names: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
         self.metrics.retain(&names);
 
-        let due: Vec<ScimTargetConfig> = targets
+        let due: BTreeSet<Uuid> = targets
             .into_iter()
             .filter(|target| target.enabled)
             .filter(|target| {
@@ -376,6 +383,7 @@ impl ScimProvisioningEngine {
                     })
                     .due(target, &cursor, now)
             })
+            .map(|target| target.uuid)
             .collect();
         if due.is_empty() {
             if state_changed {
@@ -384,11 +392,8 @@ impl ScimProvisioningEngine {
             return Ok(());
         }
 
-        let (cursor, desired) = self.desired_states(&due, now).await?;
-        for target in &due {
-            let Some(desired) = desired.get(&target.uuid) else {
-                continue;
-            };
+        let (cursor, desired) = self.desired_states(due, now).await?;
+        for (target, desired) in &desired {
             let outcome = self.pass(target, desired, &cursor, now).await;
             state_changed |= outcome.applied > 0 || outcome.error.is_none();
             self.record_status(target, &outcome, now).await;
@@ -399,25 +404,16 @@ impl ScimProvisioningEngine {
         Ok(())
     }
 
-    /// The desired state of each target, computed on the blocking thread pool in one read
-    /// transaction, and the cursor it reflects.
+    /// The desired state of each of the `due` targets, computed on the blocking thread pool in
+    /// one read transaction, and the cursor it reflects.
     async fn desired_states(
         &self,
-        targets: &[ScimTargetConfig],
+        due: BTreeSet<Uuid>,
         now: Duration,
-    ) -> Result<(ScimChangeCursor, BTreeMap<Uuid, ScimDesiredState>), OperationError> {
+    ) -> Result<ScimDesiredStates, OperationError> {
         let mut read = self.server_read.idms.proxy_read().await?;
-        let targets = targets.to_vec();
         tokio::task::spawn_blocking(move || {
-            let cursor = read.qs_read.scim_provisioning_cursor()?;
-            let mut desired = BTreeMap::new();
-            for target in &targets {
-                desired.insert(
-                    target.uuid,
-                    read.qs_read.scim_provisioning_desired_state(target, now)?,
-                );
-            }
-            Ok((cursor, desired))
+            read.qs_read.scim_provisioning_desired_states(&due, now)
         })
         .await
         .map_err(|err| {
@@ -631,8 +627,8 @@ fn audit_event(
 /// and a slow target would never be reconciled. A request that was started is never cut
 /// short: what it did would go unrecorded.
 ///
-/// `still_sends` is asked before the listing and before each operation, unless this is a dry run.
-/// The pass ends when the target does not send any more.
+/// `still_sends` is asked before each page of the listing and before each operation, unless this
+/// is a dry run. The pass ends when the target does not send any more.
 async fn run_pass<Fut>(
     target: &ScimTargetConfig,
     desired: &ScimDesiredState,
@@ -663,14 +659,6 @@ where
         Err(err) => return failed(err, 0),
     };
 
-    let mut applied_by_kind: BTreeMap<&'static str, usize> = BTreeMap::new();
-    // It can have waited for its turn for long.
-    if !target.dry_run {
-        if let Some(ended) = PassOutcome::of_check(still_sends().await, &applied_by_kind, 0) {
-            return ended;
-        }
-    }
-
     if full {
         let known: BTreeSet<Uuid> = runtime
             .snapshot
@@ -681,9 +669,16 @@ where
             .chain(desired.groups.keys())
             .copied()
             .collect();
-        match fetch_snapshot(&client, &known).await {
+        let (still_sends, dry_run) = (&still_sends, target.dry_run);
+        let stop = move || async move {
+            if dry_run {
+                return None;
+            }
+            PassOutcome::of_check(still_sends().await, &BTreeMap::new(), 0)
+        };
+        match fetch_snapshot(&client, &known, &stop).await {
             Ok(snapshot) => runtime.snapshot = snapshot,
-            Err(err) => return failed(err, 0),
+            Err(ended) => return ended,
         }
     }
 
@@ -708,6 +703,7 @@ where
         };
     }
 
+    let mut applied_by_kind: BTreeMap<&'static str, usize> = BTreeMap::new();
     let start = Instant::now();
     for (index, op) in ops.iter().enumerate() {
         let pending = ops.len() - index;
@@ -751,18 +747,23 @@ where
 }
 
 /// The resources the target holds whose `externalId` is the UUID of an entry in `known`:
-/// pushed before, or to be pushed now. Other resources are never touched.
-async fn fetch_snapshot(
+/// pushed before, or to be pushed now. Other resources are never touched. `stop` is asked before
+/// each page, and what it returns ends the pass.
+async fn fetch_snapshot<Fut>(
     client: &ScimClient,
     known: &BTreeSet<Uuid>,
-) -> Result<ScimTargetSnapshot, ScimClientError> {
+    stop: &impl Fn() -> Fut,
+) -> Result<ScimTargetSnapshot, PassOutcome>
+where
+    Fut: Future<Output = Option<PassOutcome>>,
+{
     let owned = |external_id: Option<&String>| {
         external_id
             .and_then(|external_id| Uuid::parse_str(external_id).ok())
             .filter(|uuid| known.contains(uuid))
     };
-    let users = client.list_users().await?;
-    let groups = client.list_groups().await?;
+    let users = client.list_users(stop).await?;
+    let groups = client.list_groups(stop).await?;
 
     let mut snapshot = ScimTargetSnapshot::default();
     let mut by_id: BTreeMap<String, Uuid> = BTreeMap::new();
@@ -1233,19 +1234,30 @@ mod tests {
         let cursor = ScimChangeCursor::new();
         let now = Duration::from_secs(1000);
 
-        // The answers of each pass, until there are none left: then it still sends. The first one
-        // is before the listing.
+        // The answers of each pass, until there are none left: then it still sends. The first two
+        // are before the listing of the users and before that of the groups.
         let passes = [
             (vec![Ok(false)], 0, 0, 0),
-            (vec![Ok(true), Ok(false)], 0, USERS, 1),
-            (vec![Ok(true), Ok(true), Ok(false)], 1, USERS - 1, 2),
+            (vec![Ok(true), Ok(false)], 0, 0, 1),
+            (vec![Ok(true), Ok(true), Ok(false)], 0, USERS, 2),
             (
-                vec![Ok(true), Ok(true), Err(OperationError::InvalidState)],
+                vec![Ok(true), Ok(true), Ok(true), Ok(false)],
                 1,
-                USERS - 2,
+                USERS - 1,
                 3,
             ),
-            (Vec::new(), USERS - 2, 0, 4),
+            (
+                vec![
+                    Ok(true),
+                    Ok(true),
+                    Ok(true),
+                    Err(OperationError::InvalidState),
+                ],
+                1,
+                USERS - 2,
+                4,
+            ),
+            (Vec::new(), USERS - 2, 0, 5),
         ];
         let mut applied = 0;
         for (answers, expected, pending, listings) in passes {

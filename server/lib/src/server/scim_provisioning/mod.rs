@@ -15,8 +15,8 @@ mod plan;
 mod switch;
 
 pub use desired::{
-    ScimBearerToken, ScimChangeCursor, ScimDesiredState, ScimGroupState, ScimTargetConfig,
-    ScimUserState,
+    ScimBearerToken, ScimChangeCursor, ScimDesiredState, ScimDesiredStates, ScimGroupState,
+    ScimTargetConfig, ScimUserState,
 };
 pub use health::ScimTargetHealth;
 pub use plan::{

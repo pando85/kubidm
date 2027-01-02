@@ -165,6 +165,7 @@ impl QueryServerWriteTransaction<'_> {
 mod tests {
     use super::*;
     use crate::server::scim_provisioning::ScimTargetHealth;
+    use std::collections::BTreeSet;
 
     const TARGET: Uuid = Uuid::from_u128(0x2f32_0000_0000_4000_8000_0000_0000_0001);
     const STAFF: Uuid = Uuid::from_u128(0x2f32_0000_0000_4000_8000_0000_0000_0002);
@@ -296,6 +297,49 @@ mod tests {
     async fn still_sends(server: &QueryServer, target: &ScimTargetConfig) -> bool {
         let mut txn = server.read().await.expect("txn");
         txn.scim_target_still_sends(target).expect("still sends")
+    }
+
+    /// A switch after the engine found the target due.
+    #[qs_test]
+    async fn test_scim_desired_states_have_the_last_switch(server: &QueryServer) {
+        let mut ct = duration_from_epoch_now();
+        let mut next = || {
+            ct += SECOND;
+            ct
+        };
+        setup(server, next()).await;
+        switch(server, next(), ScimTargetSwitch::Trial).await;
+        let seen = config(server).await;
+        assert!(seen.dry_run);
+        let due = BTreeSet::from([seen.uuid]);
+
+        let on = ScimTargetSwitch::On {
+            settings_id: id_of_settings(server).await,
+        };
+        assert_eq!(switch(server, next(), on).await, ScimTargetSwitched::Done);
+        let now = next();
+        let mut txn = server.read().await.expect("txn");
+        let (cursor, desired) = txn
+            .scim_provisioning_desired_states(&due, now)
+            .expect("desired");
+        assert_eq!(cursor, txn.scim_provisioning_cursor().expect("cursor"));
+        assert_eq!(desired.len(), 1);
+        let (target, _) = &desired[0];
+        assert!(!target.dry_run);
+        assert!(txn.scim_target_still_sends(target).expect("still sends"));
+        // Only what is due.
+        let (_, desired) = txn
+            .scim_provisioning_desired_states(&BTreeSet::new(), now)
+            .expect("desired");
+        assert!(desired.is_empty());
+        drop(txn);
+
+        switch(server, next(), ScimTargetSwitch::Off).await;
+        let mut txn = server.read().await.expect("txn");
+        let (_, desired) = txn
+            .scim_provisioning_desired_states(&due, next())
+            .expect("desired");
+        assert!(desired.is_empty());
     }
 
     #[qs_test]
