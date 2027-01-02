@@ -1433,6 +1433,22 @@ fn test_pitr_recovers_across_two_key_rotations() {
         assert!(!workdir.path().join("recovered.db").exists());
         std::fs::write(&base, &stored).expect("Failed to put the base backup back");
 
+        let dry = boxed(|| {
+            pitr_recover_server_core(&recovered, &target, true, None, RecoveryAllow::NOTHING)
+        })
+        .await;
+        assert!(dry.is_ok(), "{dry:?}");
+        boxed(|| {
+            pitr_recover_server_core(&recovered, &target, false, None, RecoveryAllow::NOTHING)
+        })
+        .await
+        .expect("Recovery across two key rotations failed");
+        let mut env = boxed(|| assert_state_at_target(recovered)).await;
+        for name in [USER_FIRST_KEY, USER_SECOND_KEY] {
+            assert!(person_exists(&env.rsclient, name).await, "{name}");
+        }
+        env.core_handle.shutdown().await;
+
         // A manifest without the checksum of the base backup, as an older release writes it,
         // but without a seal. Each flag allows its own part only: the base that only a
         // previous key opens, or the manifest that is not authentic.
@@ -1450,6 +1466,7 @@ fn test_pitr_recovers_across_two_key_rotations() {
             assert!(base.remove("checksum_sha256").is_some());
         }
         std::fs::write(&manifest_path, older.to_string()).expect("Failed to write the manifest");
+        let config = with_keys("older.db", "third", &["first", "second"]);
         for (allow, expected) in [
             (
                 RecoveryAllow {
@@ -1467,26 +1484,37 @@ fn test_pitr_recovers_across_two_key_rotations() {
             ),
         ] {
             let refused =
-                boxed(|| pitr_recover_server_core(&recovered, &target, false, None, allow)).await;
+                boxed(|| pitr_recover_server_core(&config, &target, false, None, allow)).await;
             assert!(
                 matches!(&refused, Err(err) if err.to_string().contains(expected)),
                 "{allow:?}: {refused:?}"
             );
-            assert!(!workdir.path().join("recovered.db").exists());
+            assert!(!workdir.path().join("older.db").exists());
         }
-        std::fs::write(&manifest_path, &sealed).expect("Failed to put the manifest back");
-
-        let dry = boxed(|| {
-            pitr_recover_server_core(&recovered, &target, true, None, RecoveryAllow::NOTHING)
+        // With both flags it works, and seals the manifest. It still has no checksum, like one
+        // that a newer release took over from an older one: then the one flag is enough.
+        boxed(|| pitr_recover_server_core(&config, &target, false, None, everything))
+            .await
+            .expect("Recovery with both flags failed");
+        let refused = boxed(|| {
+            pitr_recover_server_core(&config, &target, false, None, RecoveryAllow::NOTHING)
         })
         .await;
-        assert!(dry.is_ok(), "{dry:?}");
-        boxed(|| {
-            pitr_recover_server_core(&recovered, &target, false, None, RecoveryAllow::NOTHING)
-        })
-        .await
-        .expect("Recovery across two key rotations failed");
-        let mut env = boxed(|| assert_state_at_target(recovered)).await;
+        assert!(
+            matches!(
+                &refused,
+                Err(PitrError::NotRecoverable(msg)) if msg.contains("--allow-previous-key-base")
+            ),
+            "{refused:?}"
+        );
+        let allow = RecoveryAllow {
+            previous_key_base: true,
+            ..RecoveryAllow::NOTHING
+        };
+        boxed(|| pitr_recover_server_core(&config, &target, false, None, allow))
+            .await
+            .expect("Recovery with --allow-previous-key-base failed");
+        let mut env = boxed(|| assert_state_at_target(config)).await;
         for name in [USER_FIRST_KEY, USER_SECOND_KEY] {
             assert!(person_exists(&env.rsclient, name).await, "{name}");
         }

@@ -105,13 +105,13 @@ database file with the backup directory and the WAL directory still in place. Fo
 
 4. Read the exit code before doing anything else:
 
-   | Exit code | Meaning                                                                                                     | Next step                                                                   |
-   | --------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-   | 0         | Restored or recovered, abandoned history recorded                                                           | Step 5                                                                      |
-   | 1         | Failed. Unless the error says the database WAS restored, nothing changed                                    | Read the error; it may ask for `--allow-unencrypted`, a reindex or a target |
-   | 2         | The command line could not be parsed (a missing target, a malformed CID); nothing changed                   | Fix the command                                                             |
-   | 3         | Restored, but the abandoned history could not be recorded in the archive nor handed to the server           | Step 5, then take a backup at once (step 6)                                 |
-   | 4         | Restored; the archive could not be updated (S3 down), the server records the abandoned history at its start | Step 5. Do not restore again                                                |
+   | Exit code | Meaning                                                                                                     | Next step                                                                                                |
+   | --------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+   | 0         | Restored or recovered, abandoned history recorded                                                           | Step 5                                                                                                   |
+   | 1         | Failed. Unless the error says the database WAS restored, nothing changed                                    | Read the error; it may ask for `--allow-unencrypted`, `--allow-previous-key-base`, a reindex or a target |
+   | 2         | The command line could not be parsed (a missing target, a malformed CID); nothing changed                   | Fix the command                                                                                          |
+   | 3         | Restored, but the abandoned history could not be recorded in the archive nor handed to the server           | Step 5, then take a backup at once (step 6)                                                              |
+   | 4         | Restored; the archive could not be updated (S3 down), the server records the abandoned history at its start | Step 5. Do not restore again                                                                             |
 
 5. In a replicated deployment, set the `[replication."repl://..."]` sections to `allow-pull` first if the restored
    content is more than 7 days old. This also goes for a copy or snapshot of the data volume. Otherwise the server can
