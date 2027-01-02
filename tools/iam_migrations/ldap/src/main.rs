@@ -15,9 +15,9 @@ use crate::{
     config::{Config, EntryConfig, GroupAttrSchema},
     error::SyncError,
 };
-use chrono::Utc;
 use clap::Parser;
 use cron::Schedule;
+use jiff::{tz::TimeZone, Timestamp};
 use kubidm_client::KubidmClientBuilder;
 use kubidm_lib_file_permissions::readonly as file_permissions_readonly;
 use kubidm_proto::{
@@ -149,8 +149,8 @@ async fn driver_main(opt: Opt) -> Result<(), ()> {
         // main driver loop
         let driver_handle = tokio::spawn(async move {
             loop {
-                let now = Utc::now();
-                let next_time = match schedule.after(&now).next() {
+                let now = Timestamp::now();
+                let next_time = match schedule.after(now.to_zoned_datetime(TimeZone::UTC)).next() {
                     Some(v) => v,
                     None => {
                         error!("Failed to access any future scheduled events, terminating.");
@@ -160,8 +160,12 @@ async fn driver_main(opt: Opt) -> Result<(), ()> {
 
                 // If we don't do 1 + here we can trigger the event multiple times
                 // rapidly since we are in the same second.
-                let wait_seconds = 1 + (next_time - now).num_seconds() as u64;
-                info!("next sync on {}, wait_time = {}s", next_time, wait_seconds);
+                let wait_seconds = 1 + next_time.timestamp().duration_since(now).as_secs() as u64;
+                info!(
+                    "next sync on {}, wait_time = {}s",
+                    next_time.strftime("%F %T UTC"),
+                    wait_seconds
+                );
 
                 tokio::select! {
                     _ = broadcast_rx.recv() => {

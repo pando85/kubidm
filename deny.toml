@@ -30,7 +30,7 @@ ignore = [
     # basic-toml: unmaintained. Build-time only (askama_derive template config parsing).
     # Review: 2027-03-31.
     { id = "RUSTSEC-2026-0374", reason = "build-time proc-macro dependency of askama; waiting for upstream switch to toml" },
-    # chrono: unmaintained. Used by cron, the sync tools and upstream-shared code; migrating to
+    # chrono: unmaintained. Used by the server, the sync tools and upstream-shared code; migrating to
     # `time`/`jiff` must be coordinated with upstream Kanidm. Review: 2027-03-31.
     { id = "RUSTSEC-2026-0543", reason = "shared with upstream Kanidm; migration tracked upstream" },
     # paste: unmaintained proc-macro used by libnss (NSS module). Compile-time only.

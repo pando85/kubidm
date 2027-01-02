@@ -20,9 +20,9 @@ doctest = false
 [dependencies]
 kubidm_legacy_env = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
-chrono = { workspace = true }
 cron = { workspace = true }
 hashbrown = { workspace = true }
+jiff = { workspace = true }
 kubidm_client = { workspace = true }
 kubidm_proto = { workspace = true }
 kubidm_lib_file_permissions = { workspace = true }
