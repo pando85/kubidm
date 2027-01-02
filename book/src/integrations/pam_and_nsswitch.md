@@ -401,11 +401,11 @@ On Arch Linux, `sshd`, `sudo`, the console and the display managers all use `/et
 change that file. This is the file of the package `pambase` with the lines for Kubidm. If you never changed yours, you
 can replace it. If you did, change it by hand:
 
-- Add the lines with `pam_localuser.so` and `pam_kubidm.so`.
+- Add the lines with `pam_localuser.so`, `pam_kubidm.so` and `pam_deny.so`, in the same places.
 - Raise these numbers after `success=`. They count the lines to skip, so they must be exact:
-  - `pam_systemd_home.so`: from 2 to 4 in its `auth` line, and from 1 to 3 in its `account` line. Its `password` line
+  - `pam_systemd_home.so`: from 2 to 5 in its `auth` line, and from 1 to 4 in its `account` line. Its `password` line
     stays at 1.
-  - `pam_unix.so`: from 1 to 3 in its `auth` line.
+  - `pam_unix.so`: from 1 to 4 in its `auth` line.
 - In the `auth` line of `pam_unix.so`, change `default=bad` to `default=ignore`.
 
 <!-- arch-test: system-auth -->
@@ -416,11 +416,13 @@ can replace it. If you did, change it by hand:
 auth       required                    pam_faillock.so      preauth
 # Optionally use requisite above if you do not want to prompt for the password
 # on locked accounts.
--auth      [success=4 default=ignore]  pam_systemd_home.so
-auth       [success=3 default=ignore]  pam_unix.so          try_first_pass nullok
+-auth      [success=5 default=ignore]  pam_systemd_home.so
+auth       [success=4 default=ignore]  pam_unix.so          try_first_pass nullok
 # A local account never signs in through Kubidm.
 auth       [success=1 default=ignore]  pam_localuser.so
-auth       [success=1 default=ignore]  pam_kubidm.so        ignore_unknown_user use_first_pass
+auth       [success=2 default=ignore]  pam_kubidm.so        ignore_unknown_user use_first_pass
+# Does nothing. It keeps the line above "pam_localuser" right if the pam_kubidm line is gone.
+auth       [default=ignore]            pam_deny.so
 auth       [default=die]               pam_faillock.so      authfail
 auth       optional                    pam_permit.so
 auth       required                    pam_env.so
@@ -428,10 +430,12 @@ auth       required                    pam_faillock.so      authsucc
 # If you drop the above call to pam_faillock.so the lock will be done also
 # on non-consecutive authentication failures.
 
--account   [success=3 default=ignore]  pam_systemd_home.so
+-account   [success=4 default=ignore]  pam_systemd_home.so
 # A local account is for pam_unix alone. Kubidm decides for its own accounts.
 account    [success=1 default=ignore]  pam_localuser.so
-account    [success=1 ignore=ignore module_unknown=ignore default=die]  pam_kubidm.so  ignore_unknown_user
+account    [success=2 ignore=ignore module_unknown=ignore default=die]  pam_kubidm.so  ignore_unknown_user
+# Does nothing, like the one above.
+account    [default=ignore]            pam_deny.so
 account    required                    pam_unix.so
 account    optional                    pam_permit.so
 account    required                    pam_time.so
@@ -446,6 +450,9 @@ session    required                    pam_unix.so
 session    optional                    pam_kubidm.so
 session    optional                    pam_permit.so
 ```
+
+**To take Kubidm out again, put the whole file back. Never delete or comment out single lines of it.** The lines skip
+each other by number, so a file with lines missing can allow what it should refuse.
 
 When an update of `pambase` changes this file, pacman keeps yours and writes the new one as
 `/etc/pam.d/system-auth.pacnew`. Merge them.
@@ -531,8 +538,8 @@ and nsswitch: [go back to the package of Kanidm](#go-back-to-the-package-of-kani
 
 PAM and nsswitch go back first, and the package goes last. Run the commands in a root shell (`sudo -i`). They put all of
 `/etc/pam.d` and `/etc/nsswitch.conf` back to how they were before steps 3 and 4, and each one runs only if the ones
-before it worked. If nothing changes at all, a backup is missing or already names the modules: then take the lines out
-by hand before you remove the package.
+before it worked. If nothing changes at all, a backup is missing or already names the modules: then
+[put the PAM file of pambase back](#put-the-pam-file-of-pambase-back) instead.
 
 <!-- arch-test: undo -->
 
@@ -543,7 +550,7 @@ sudo test -f /root/pam.d.backup/system-auth -a -f /root/nsswitch.conf.backup &&
 sudo cp -a /root/pam.d.backup/. /etc/pam.d/ &&
 sudo cp /root/nsswitch.conf.backup /etc/nsswitch.conf &&
 sudo rm -f /etc/ssh/sshd_config.d/10-kubidm.conf /etc/sudoers.d/kubidm &&
-sudo systemctl try-reload-or-restart sshd &&
+{ ! systemctl cat sshd >/dev/null 2>&1 || sudo systemctl try-reload-or-restart sshd; } &&
 sudo systemctl disable --now kubidm-unixd kubidm-unixd-tasks &&
 sudo pacman -R "$(pacman -Qq | grep -xE 'kubidm-unixd-clients(-bin)?')"
 ```
@@ -576,5 +583,23 @@ shell open.
 
 If you changed `/etc/kanidm` for the move, the old files are in `/root/kanidm.backup`.
 
-To use neither, first take the lines with `pam_kanidm.so` out of `/etc/pam.d` and `kanidm` out of `nsswitch.conf`, and
-only then remove the package.
+To use neither, [put the PAM file of pambase back](#put-the-pam-file-of-pambase-back) before you remove the package.
+
+### Put the PAM file of pambase back
+
+For a host without a usable backup. Don't take the lines of the modules out of `system-auth` by hand: put the whole file
+of the package `pambase` back. In a root shell (`sudo -i`):
+
+<!-- arch-test: pambase -->
+
+```bash
+sudo pacman -Sw --noconfirm pambase &&
+package="$(pacman -Sp pambase)" &&
+bsdtar -xOf "${package#file://}" etc/pam.d/system-auth | sudo tee /root/system-auth.pambase >/dev/null &&
+sudo test -s /root/system-auth.pambase &&
+sudo install -m 644 /root/system-auth.pambase /etc/pam.d/system-auth
+```
+
+If you changed other files in `/etc/pam.d` for these modules, put those back whole too. Then take `kubidm` and `kanidm`
+out of the `passwd` and `group` lines of `/etc/nsswitch.conf`, remove your `sshd` and `sudo` configuration for them, and
+remove the package.

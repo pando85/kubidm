@@ -31,6 +31,7 @@ post_remove() {
 }
 
 pre_remove() {
-    echo "==> If you remove this for good, take Kubidm out of /etc/pam.d and /etc/nsswitch.conf first:"
+    echo "==> If you remove this for good, put the whole PAM file and nsswitch.conf back first. Don't delete"
+    echo "    single lines of the PAM file:"
     echo "      $_book#undo-it-on-arch-linux"
 }

@@ -42,7 +42,7 @@ source scripts/host-sign-in-lib.sh
 HOST_IMAGE="${RUN_ID}-host-image"
 BOOK=book/src/integrations/pam_and_nsswitch.md
 # The blocks of the book that have "<!-- arch-test: NAME -->" above them.
-BLOCKS=(configure start nsswitch backup system-auth sshd sudo move-before move-after back-before back-after undo)
+BLOCKS=(configure start nsswitch backup system-auth sshd sudo move-before move-after back-before back-after undo pambase)
 # /etc/pam.d/system-auth of pambase 20260616, which the file in the book was made from.
 STOCK_SYSTEM_AUTH=2bb19ead55a7b9014d107eec63cc015426c39d93ddc8af3322649ff5f8b45d5b
 HOST_ENV+=(STOCK_SYSTEM_AUTH)
@@ -97,7 +97,7 @@ h_untouched() {
 }
 
 h_sshd() {
-    printf '%s\n' 'PasswordAuthentication yes' 'PerSourcePenalties no' >/etc/ssh/sshd_config.d/00-test.conf
+    printf '%s\n' 'PasswordAuthentication yes' 'PermitRootLogin yes' 'PerSourcePenalties no' >/etc/ssh/sshd_config.d/00-test.conf
     sshd -t
     systemctl enable sshd
     systemctl restart sshd
@@ -115,6 +115,7 @@ h_local_accounts() {
         ssh-keygen -y -f /c1/id >"${home}/.ssh/authorized_keys"
         chown "${user}:${user}" "${home}/.ssh/authorized_keys"
     done
+    printf 'root:%s\n' "${UNIX_PW}" | chpasswd
     echo 'c1_local ALL=(ALL:ALL) ALL' >/etc/sudoers.d/c1-local
     chmod 440 /etc/sudoers.d/c1-local
     h_retry h_ssh_key c1_expired true
@@ -122,15 +123,23 @@ h_local_accounts() {
     h_local
 }
 
+# Local accounts and root: a wrong password is never enough, and the right one still works.
 h_local() {
-    local out
-    out="$(h_retry h_ssh_password c1_local 'id -un')"
-    h_expect "local account: SSH with password" c1_local "${out}"
-    h_password_refused c1_local not-the-password "local account: a wrong password is refused"
+    local user out
+    for user in c1_local root; do
+        out="$(h_retry h_ssh_password "${user}" 'id -un')"
+        h_expect "${user}: SSH with password" "${user}" "${out}"
+        h_password_refused "${user}" not-the-password "${user}: a wrong password is refused"
+    done
     out="$(h_retry h_ssh_key c1_local 'id -un')"
     h_expect "local account: SSH with key" c1_local "${out}"
     out="$(h_retry h_sudo c1_local)"
     h_expect "local account: sudo" 0 "${out}"
+    if printf 'not-the-password\n' | h_ssh_key c1_local "sudo -S -k -p '' id -u"; then
+        echo "sudo took a wrong password of c1_local"
+        exit 1
+    fi
+    echo "ok local account: sudo refuses a wrong password"
     if h_ssh_key c1_expired true; then
         echo "c1_expired signed in with its key, but the account has expired"
         return 1
@@ -158,6 +167,32 @@ h_local_without_module() {
     trap "mv ${module}.away ${module}" EXIT
     mv "${module}" "${module}.away"
     h_local
+}
+
+# h_without_each_line <running|stopped>, the daemons: every line that the book adds to the file of
+# pambase, each one removed on its own.
+h_without_each_line() {
+    local file=/etc/pam.d/system-auth copy=/tmp/system-auth.book n lines
+    cp "${file}" "${copy}"
+    # shellcheck disable=SC2064 # the paths as they are now
+    trap "cp ${copy} ${file}; systemctl start kubidm-unixd kubidm-unixd-tasks" EXIT
+    if [[ "$1" == stopped ]]; then
+        systemctl stop kubidm-unixd-tasks kubidm-unixd
+    fi
+    lines="$(grep -nE '^-?(auth|account|password|session) .*pam_(kubidm|localuser|deny)\.so' "${copy}" | cut -d: -f1)"
+    if [[ "$(wc -w <<<"${lines}")" != 7 ]]; then
+        echo "expected 7 lines that the book adds, found these line numbers: ${lines}"
+        return 1
+    fi
+    for n in ${lines}; do
+        echo "ok without line ${n}: $(sed -n "${n}p" "${copy}")"
+        sed "${n}d" "${copy}" >"${file}"
+        h_local
+        h_password_refused "c1_user@${DOMAIN}" not-the-password "a wrong password of a Kubidm account is refused"
+        h_password_refused "c1_other@${DOMAIN}" "${UNIX_PW}" "an account outside of the login group is refused"
+        # Those refusals count, and would lock the accounts for the checks that follow.
+        faillock --reset
+    done
 }
 
 # The command line tool and the Unix integration, which have to install side by side.
@@ -276,6 +311,13 @@ h_undo_without_backup() {
     fi
     h_running kubidm-unixd kubidm-unixd-tasks
     pacman -Q kubidm-unixd-clients
+}
+
+# For a host without a backup that wants to use neither.
+h_pambase_back() {
+    h_book pambase
+    h_stock_pam
+    h_local
 }
 
 h_back_to_kanidm() {
@@ -419,6 +461,8 @@ check "local accounts with the server stopped" host h_local
 step "start the server" start_idm
 check "local accounts with the daemons stopped" host h_local_without_daemon
 check "local accounts without the PAM module" host h_local_without_module
+check "with any one line of the book removed" host h_without_each_line running
+check "with any one line of the book removed and the daemons stopped" host h_without_each_line stopped
 
 if compgen -G "${PACKAGES}/kubidm-unixd-clients-bin-*.pkg.tar.zst" >/dev/null; then
     phase "2. The binaries of the release"
@@ -439,6 +483,7 @@ step "copy the packages and the book to the host" s_files
 K="Kanidm's package"
 check "${K}: build and install it from the AUR (a failure here can be theirs)" host h_install_kanidm
 check "${K}: start sshd" host h_sshd
+check "${K}: local accounts before it is configured" host h_local_accounts
 check "${K}: configure the host" host h_configure_kanidm
 check "${K}: sign-in" host h_checks kanidm online
 step "stop the server" stop_idm
@@ -448,8 +493,11 @@ check "our package: sign-in right after the move, from the cache of Kanidm's dae
 step "start the server" start_idm
 check "our package: the daemon reaches the server again" host h_reconnect
 check "our package: sign-in after the move" host h_checks kubidm online
+check "our package: local accounts after the move" host h_local
 check "the block of the book that undoes the setup does nothing without backups" host h_undo_without_backup
 check "go back to Kanidm's package as the book says" host h_back_to_kanidm
 check "${K} again: sign-in" host h_checks kanidm online
+check "${K} again: local accounts" host h_local
+check "put the PAM file of pambase back as the book says" host h_pambase_back
 
 finish "Arch Linux packages on $(uname -m)"
