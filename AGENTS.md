@@ -192,6 +192,19 @@ make prep
 roadmap item updates that item's row (status and PR link) in the same PR. Change only the rows you own, to keep merges
 conflict-free. Product decisions recorded there (no SAML, no AuthZEN/general PDP) are not reopened without the owner.
 
+### Pull Requests
+
+Prefer few, larger pull requests. Each one costs a full CI round, and another one on master after the merge, and open
+pull requests that change the same files wait for each other.
+
+- Bundle related work of one area in one pull request, with at least one commit per topic, so that each topic can be
+  reviewed and reverted on its own.
+- Put small fixes, docs and follow-ups into the open pull request of the same area. Don't open one for each.
+- Push when the work is complete, not after each step.
+- Keep separate: release pull requests, urgent fixes, and risky changes (stored data, replication, sign-in) that would
+  hold up other work or be hard to spot in it.
+- If one part of a bundle gets stuck, take it out and merge the rest.
+
 ### Testing Strategy
 
 - **Unit tests**: In-module tests with `#[cfg(test)]`
