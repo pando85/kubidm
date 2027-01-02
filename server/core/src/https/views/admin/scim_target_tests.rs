@@ -1,5 +1,7 @@
 use super::*;
-use crate::https::views::admin::example::{navbar, now, reference, EVIL};
+use crate::https::views::admin::example::{
+    assert_read_only, navbar, now, read_only_navbar, reference, EVIL,
+};
 use kubidmd_lib::server::directory::DirectoryKind;
 use time::Duration;
 
@@ -589,4 +591,16 @@ fn the_list_has_the_states() {
     }
     let page = list(&[], false);
     assert!(page.contains("<b>no SCIM targets</b>") && !page.contains("scim-target create"));
+}
+
+/// Another system signed them in, and the session can't be unlocked.
+#[test]
+fn a_session_that_can_only_read_has_no_way_to_unlock() {
+    let page = TargetPage::new(managed(health("wiki")), false, None, now());
+    assert!(page.locked_words().is_some());
+    let view = TargetView {
+        navbar_ctx: read_only_navbar(Page::ScimTarget("wiki".to_string())),
+        page,
+    };
+    assert_read_only(&view.render().expect("render"));
 }

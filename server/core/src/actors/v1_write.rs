@@ -34,6 +34,10 @@ use kubidmd_lib::{
         serviceaccount::{DestroyApiTokenEvent, GenerateApiTokenEvent},
     },
     modify::{Modify, ModifyInvalid, ModifyList},
+    server::directory::{
+        access_rules::AccessRuleChanged,
+        sign_in_policies::{SignInPolicyChange, SignInPolicyChanged, SignInPolicySettings},
+    },
     server::scim_provisioning::{ScimTargetSwitch, ScimTargetSwitched},
     value::{OauthClaimMapJoin, PartialValue, Value},
 };
@@ -984,6 +988,88 @@ impl QueryServerWriteV1 {
             idms_prox_write.commit()?;
         }
         Ok(switched)
+    }
+
+    /// Change an access rule, if it still is as the page of the caller said. Otherwise nothing
+    /// changes.
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub(crate) async fn handle_access_rule_change(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        rule: Uuid,
+        seen: &str,
+        change: ModifyRequest,
+        eventid: Uuid,
+    ) -> Result<AccessRuleChanged, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let changed = idms_prox_write
+            .qs_write
+            .access_rule_change(&ident, rule, seen, &change)?;
+        if changed == AccessRuleChanged::Done {
+            idms_prox_write.commit()?;
+        }
+        Ok(changed)
+    }
+
+    /// Make a sign-in policy, which only reports.
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub(crate) async fn handle_sign_in_policy_create(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        settings: SignInPolicySettings,
+        eventid: Uuid,
+    ) -> Result<Uuid, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let uuid = idms_prox_write
+            .qs_write
+            .sign_in_policy_create(&ident, &settings)?;
+        idms_prox_write.commit()?;
+        Ok(uuid)
+    }
+
+    /// Change or delete a sign-in policy, if it still is as the page of the caller said. Otherwise
+    /// nothing changes.
+    #[instrument(
+        level = "info",
+        skip_all,
+        fields(uuid = ?eventid)
+    )]
+    pub(crate) async fn handle_sign_in_policy_change(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        policy: Uuid,
+        seen: &str,
+        change: SignInPolicyChange,
+        eventid: Uuid,
+    ) -> Result<SignInPolicyChanged, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_write = self.idms.proxy_write(ct).await?;
+        let ident = idms_prox_write
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let changed = idms_prox_write
+            .qs_write
+            .sign_in_policy_change(&ident, policy, seen, &change)?;
+        if changed == SignInPolicyChanged::Done {
+            idms_prox_write.commit()?;
+        }
+        Ok(changed)
     }
 
     #[instrument(

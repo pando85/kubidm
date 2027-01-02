@@ -466,6 +466,27 @@ fn parse_source_cidr(value: &str) -> Result<IpCidr, cidr::errors::NetworkParseEr
     Ok(mapped.map_or(cidr, IpCidr::V4))
 }
 
+/// A source network as an administrator writes it. What is wrong with one is said in the words with
+/// which the server refuses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceNetwork(IpCidr);
+
+impl SourceNetwork {
+    pub fn contains(&self, address: &IpAddr) -> bool {
+        self.0.contains(address)
+    }
+}
+
+impl FromStr for SourceNetwork {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        parse_source_cidr(value)
+            .map(SourceNetwork)
+            .map_err(|err| format!("invalid network '{value}': {err}"))
+    }
+}
+
 /// A sign-in policy, as loaded from its entry.
 struct SignInPolicy {
     uuid: Uuid,
@@ -900,7 +921,8 @@ fn check_authorise(
     Ok(Some(ExplainedAuthorisation { answer, cause }))
 }
 
-fn source_address(source: &Source) -> Option<IpAddr> {
+/// The address that the source networks of a policy are compared with.
+pub(crate) fn source_address(source: &Source) -> Option<IpAddr> {
     match source {
         Source::Https(ip) | Source::Ldaps(ip) => Some(*ip),
         Source::Internal => None,
@@ -1061,12 +1083,8 @@ pub(crate) fn validate_entry<VALID, STATE>(
         .into_iter()
         .flatten()
     {
-        parse_source_cidr(cidr).map_err(|err| {
-            invalid_attribute(
-                &Attribute::SignInPolicySourceCidr,
-                &format!("invalid network '{cidr}': {err}"),
-            )
-        })?;
+        SourceNetwork::from_str(cidr)
+            .map_err(|err| invalid_attribute(&Attribute::SignInPolicySourceCidr, &err))?;
     }
 
     for window in entry

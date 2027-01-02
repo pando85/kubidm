@@ -8,11 +8,13 @@ use axum_htmx::HxRequestGuardLayer;
 
 // Kubidm: the pages are our own, in place of upstream's `persons`, `groups` and `oauth2`. The
 // addresses of the lists are the same.
+pub(crate) mod access_rule;
 pub(crate) mod delegation;
 pub(crate) mod delegation_new;
 #[cfg(test)]
 mod example;
 pub(crate) mod group;
+mod length;
 mod membership;
 pub(crate) mod oauth2;
 pub(crate) mod oauth2_new;
@@ -23,6 +25,8 @@ pub(crate) mod rule_form;
 pub(crate) mod scim_target;
 pub(crate) mod server;
 mod shared;
+pub(crate) mod sign_in_policy;
+pub(crate) mod sign_in_policy_form;
 pub(super) use shared::{unlock_return_path, Pager};
 
 pub fn admin_router() -> Router<ServerState> {
@@ -42,6 +46,23 @@ pub fn admin_router() -> Router<ServerState> {
         .route("/delegations", get(delegation::list))
         .route("/delegation/new", get(delegation_new::new))
         .route("/delegation/{delegation_uuid}/view", get(delegation::view))
+        .route("/access_rules", get(access_rule::list))
+        .route("/access_rule/{rule_uuid}/view", get(access_rule::view))
+        .route("/sign_in_policies", get(sign_in_policy::list))
+        .route("/sign_in_policy/new", get(sign_in_policy_form::new))
+        // In the path and not in the query, which is lost when they unlock the session there.
+        .route(
+            "/sign_in_policy/for/{client_name}",
+            get(sign_in_policy_form::new_for_client),
+        )
+        .route(
+            "/sign_in_policy/{policy_uuid}/view",
+            get(sign_in_policy::view),
+        )
+        .route(
+            "/sign_in_policy/{policy_uuid}/edit",
+            get(sign_in_policy_form::edit),
+        )
         .route("/scim_targets", get(scim_target::list))
         .route("/scim_target/{target_uuid}/view", get(scim_target::view))
         .route("/server", get(server::view));
@@ -73,6 +94,27 @@ pub fn admin_api_router() -> Router<ServerState> {
         )
         .route("/delegation/create", post(delegation_new::create))
         .route("/delegation/{delegation_uuid}/end", post(delegation::end))
+        .route(
+            "/access_rule/{rule_uuid}/conditions",
+            post(access_rule::conditions),
+        )
+        .route("/sign_in_policy/create", post(sign_in_policy_form::create))
+        .route(
+            "/sign_in_policy/{policy_uuid}/edit",
+            post(sign_in_policy_form::save),
+        )
+        .route(
+            "/sign_in_policy/{policy_uuid}/enforce",
+            post(sign_in_policy::enforce),
+        )
+        .route(
+            "/sign_in_policy/{policy_uuid}/report",
+            post(sign_in_policy::report),
+        )
+        .route(
+            "/sign_in_policy/{policy_uuid}/delete",
+            post(sign_in_policy::delete),
+        )
         .route("/scim_target/{target_uuid}/trial", post(scim_target::trial))
         .route(
             "/scim_target/{target_uuid}/enable",

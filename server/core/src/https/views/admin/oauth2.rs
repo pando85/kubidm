@@ -7,6 +7,7 @@ use super::shared::{
     count, go_to, link_of, Done, ListQuery, ListView, Neighbours, Refusal, Results, ResultsView,
     Visit, RESULTS,
 };
+use super::sign_in_policy::{path_of_new_for, Row as PolicyRow};
 use crate::{
     actors::directory::DirectoryClient,
     https::views::{
@@ -311,6 +312,10 @@ struct ClientView {
     page: ClientPage,
     neighbours: Option<Neighbours>,
     done: Option<Done>,
+    /// The sign-in policies for it that the reader can see.
+    policies: Vec<PolicyRow>,
+    /// Where they can add one, if they may.
+    new_policy: Option<String>,
 }
 
 pub(crate) async fn view(
@@ -331,6 +336,15 @@ pub(crate) async fn view(
         Err(OperationError::NoMatchingEntries) => return Ok(visit.missing(KIND).await),
         loaded => loaded.map_err(|err| visit.error(err))?,
     };
+    let policies = visit
+        .state
+        .qe_r_ref
+        .handle_directory_sign_in_policies(visit.auth.clone(), visit.kopid.eventid, Some(uuid))
+        .await
+        .map_err(|err| visit.error(err))?;
+    let new_policy = policies
+        .may_create
+        .then(|| path_of_new_for(&record.row.name));
     let page = ClientPage::new(record, client, visit.privileged, &visit.state.origin);
     let navbar_ctx = visit
         .navbar(Page::Client(page.name().to_string()))
@@ -341,6 +355,8 @@ pub(crate) async fn view(
         page,
         neighbours: position.map(|at| Neighbours::new(KIND, at)),
         done: query.done,
+        policies: policies.policies.iter().map(PolicyRow::new).collect(),
+        new_policy,
     }
     .into_response())
 }

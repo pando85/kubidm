@@ -1,0 +1,19 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(% if let Some((name, _)) = &policy %)Change (( name ))(% else %)Add a sign-in policy(% endif %)(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack" hx-history="false">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/sign_in_policies">Sign-in policies</a></li>(% if let Some((name, path)) = &policy %)<li class="breadcrumb-item"><a href="(( path ))">(( name ))</a></li>(% endif %)<li class="breadcrumb-item active" aria-current="page">(( title ))</li></ol></nav>
+	(% if !is_allowed %)
+	<div class="k-note">
+		(% include "kit/icons/info.html" %)
+		<div class="k-min0"><p>Your account has no right to do this. The members of idm_oauth2_admins do.</p></div>
+	</div>
+	(% else if !can_write %)
+	(% include "admin/locked.html" %)
+	(% else %)
+	<div class="k-card k-pad k-narrow">(% include "admin/sign_in_policy_form.html" %)</div>
+	(% endif %)
+</main>
+(% endblock %)

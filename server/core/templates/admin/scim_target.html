@@ -38,12 +38,16 @@
 	</section>
 	(% endif %)
 	(% if let Some(words) = page.locked_words() %)
+	(% if navbar_ctx.can_unlock %)
 	<div class="k-note">
 		(% include "kit/icons/lock.html" %)
 		<div class="k-min0"><p>(( words ))</p></div>
 		/* See admin/locked.html for the referrer policy. */
 		<a class="btn btn-secondary btn-sm" href="/ui/unlock" referrerpolicy="same-origin">Unlock</a>
 	</div>
+	(% else %)
+	(% include "admin/read_only.html" %)
+	(% endif %)
 	(% endif %)
 	<div class="(% if page.has_aside() %)k-with-aside(% else %)k-stack(% endif %)">
 		<div class="k-stack">

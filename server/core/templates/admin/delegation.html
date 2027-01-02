@@ -33,7 +33,9 @@
 		</div>
 	</div>
 	(% endif %)
-	(% if !privileged %)
+	(% if !privileged && !navbar_ctx.can_unlock %)
+	(% include "admin/read_only.html" %)
+	(% else if !privileged %)
 	<div class="k-note">
 		(% include "kit/icons/lock.html" %)
 		<div class="k-min0"><p>To end this delegation, first confirm that it's you.</p></div>

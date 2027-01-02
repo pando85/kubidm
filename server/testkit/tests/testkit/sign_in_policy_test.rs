@@ -28,7 +28,10 @@ const PKCE_VERIFIER: &str = "a-code-verifier-that-only-these-tests-use";
 
 /// Request authorisation of the test client for the signed in user, optionally asking
 /// for `acr_values`.
-async fn authorise(rsclient: &KubidmClient, acr_values: Option<&str>) -> reqwest::Response {
+pub(super) async fn authorise(
+    rsclient: &KubidmClient,
+    acr_values: Option<&str>,
+) -> reqwest::Response {
     let token = rsclient
         .get_token()
         .await
@@ -64,7 +67,7 @@ async fn authorise_with(
     request.send().await.expect("Failed to send request.")
 }
 
-async fn assert_consent_requested(rsclient: &KubidmClient, acr_values: Option<&str>) {
+pub(super) async fn assert_consent_requested(rsclient: &KubidmClient, acr_values: Option<&str>) {
     let response = authorise(rsclient, acr_values).await;
     assert_eq!(response.status(), StatusCode::OK);
     let body: AuthorisationResponse = response.json().await.expect("Invalid response body");
@@ -74,14 +77,14 @@ async fn assert_consent_requested(rsclient: &KubidmClient, acr_values: Option<&s
     ));
 }
 
-async fn as_admin(rsclient: &KubidmClient) {
+pub(super) async fn as_admin(rsclient: &KubidmClient) {
     rsclient
         .auth_simple_password(IDM_ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD)
         .await
         .expect("Failed to authenticate as idm_admin");
 }
 
-async fn as_user(rsclient: &KubidmClient) {
+pub(super) async fn as_user(rsclient: &KubidmClient) {
     rsclient
         .auth_simple_password(NOT_ADMIN_TEST_USERNAME, NOT_ADMIN_TEST_PASSWORD)
         .await
@@ -96,7 +99,7 @@ async fn set(rsclient: &KubidmClient, attr: &str, values: &[&str]) {
 }
 
 /// Create the test client, confidential or public, and the test user.
-async fn setup(rsclient: &KubidmClient, public: bool) {
+pub(super) async fn setup(rsclient: &KubidmClient, public: bool) {
     as_admin(rsclient).await;
     let created = if public {
         rsclient

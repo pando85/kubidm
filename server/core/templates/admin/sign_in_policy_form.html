@@ -1,0 +1,24 @@
+/* A new policy is added from here. For a change, the next step takes the place of this form, see
+   admin/sign_in_policy_check.html. */
+<form hx-post="(( draft.target() ))" hx-swap="outerHTML" hx-sync="this:drop">
+	<input type="hidden" name="seen" value="(( draft.form.seen ))">
+	(% for field in draft.text_fields() %)(% include "admin/text_field.html" %)(% endfor %)
+	<h2 class="mt-4">Who it is for</h2>
+	(% for field in draft.who_fields() %)(% include "admin/list_field.html" %)(% endfor %)
+	<h2 class="mt-4">What a sign-in needs</h2>
+	<p class="k-small k-muted mb-0">All that you fill in here has to be met.</p>
+	<div class="k-field">
+		<label class="form-label" for="minimum">Credential</label>
+		<select class="form-select" id="minimum" name="minimum" aria-describedby="minimum-help">
+			(% for (value, label, is_chosen) in draft.minimums() %)
+			<option value="(( value ))"(% if is_chosen %) selected(% endif %)>(( label ))</option>
+			(% endfor %)
+		</select>
+		<p class="k-help" id="minimum-help">This or something stronger. Whoever signs in through another identity provider only meets the first two.</p>
+	</div>
+	(% let field = draft.length_field() %)
+	(% include "admin/length_field.html" %)
+	(% for field in draft.where_fields() %)(% include "admin/list_field.html" %)(% endfor %)
+	<div id="form-refusal" class="k-refusal" role="alert"></div>
+	<div class="k-actions mt-4">(% if draft.is_new() %)<button type="submit" class="btn btn-primary">Add sign-in policy</button>(% else %)<button type="submit" class="btn btn-primary" name="step" value="check">Show what it does</button>(% endif %)<a class="btn btn-secondary" href="(( draft.cancel() ))">Cancel</a></div>
+</form>

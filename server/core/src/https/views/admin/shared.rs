@@ -49,6 +49,8 @@ pub(crate) struct Visit {
     pub(super) domain_info: DomainInfoRead,
     /// The session may change something now. If not, the person confirms that it is them first.
     pub(super) privileged: bool,
+    /// They can confirm it. Another system signed them in if not, and the session can only read.
+    can_unlock: bool,
     /// The answer is for a script and not for a browser that opens a page.
     pub(super) is_htmx: bool,
 }
@@ -70,16 +72,17 @@ impl FromRequestParts<ServerState> for Visit {
             VerifiedClientInformation::from_request_parts(parts, state)
                 .await
                 .map_err(IntoResponse::into_response)?;
-        let privileged = auth
+        let (privileged, can_unlock) = auth
             .pre_validated_session_metadata()
-            .map_err(|err| HtmxError::new(&kopid, err, domain_info.clone()).into_response())?
-            .privileges_active();
+            .map(|session| (session.privileges_active(), session.privileges_possible()))
+            .map_err(|err| HtmxError::new(&kopid, err, domain_info.clone()).into_response())?;
         Ok(Visit {
             state: state.clone(),
             kopid,
             auth,
             domain_info,
             privileged,
+            can_unlock,
             is_htmx: parts.headers.contains_key(HX_REQUEST),
         })
     }
@@ -185,6 +188,7 @@ impl Visit {
 
     /// Why a change was refused, for the place with this id on the page.
     pub(super) fn refuse(&self, place: &str, refusal: Refusal) -> Response {
+        let refusal = refusal.for_session(self.can_unlock);
         (
             refusal.status,
             HxRetarget(format!("#{place}")),
@@ -282,6 +286,19 @@ impl Refusal {
     pub(super) fn reopen(mut self, path: String) -> Self {
         self.reopen = Some(path);
         self
+    }
+
+    /// A session that can only read has no right to change anything, whatever the account may do.
+    /// Advice to unlock it would end on an error.
+    fn for_session(self, can_unlock: bool) -> Self {
+        if can_unlock || self.status != StatusCode::FORBIDDEN {
+            return self;
+        }
+        Refusal::new(
+            StatusCode::FORBIDDEN,
+            "You can't make changes in this session.",
+        )
+        .next("If you need one, ask your administrator.")
     }
 
     /// The right may only be missing because the last confirmation is too old.
@@ -864,7 +881,8 @@ mod tests {
             let offered = html(true);
             assert!(offered.contains(OFFER) && offered.contains(UNLOCK));
             // It does not say that the page exists.
-            assert!(offered.contains("deleted, or "));
+            assert!(offered.contains("may have been deleted</h2>"));
+            assert!(offered.contains("Or your account has no right to see "));
             let plain = html(false);
             assert!(!plain.contains(OFFER) && !plain.contains(UNLOCK));
         }
@@ -904,6 +922,19 @@ mod tests {
         assert_eq!(count(0, "group", "groups"), "no groups");
         assert_eq!(count(1, "group", "groups"), "1 group");
         assert_eq!(count(2, "group", "groups"), "2 groups");
+    }
+
+    #[test]
+    fn a_session_that_can_only_read_gets_no_advice_to_unlock() {
+        let refused = || Refusal::from_error(&OperationError::AccessDenied);
+        assert_eq!(refused().for_session(true), refused());
+        let read_only = refused().for_session(false);
+        assert_eq!(read_only.status, StatusCode::FORBIDDEN);
+        assert_eq!(read_only.what, "You can't make changes in this session.");
+        assert!(!read_only.next.unwrap_or_default().contains("unlock"));
+        // What has another reason keeps its words.
+        let missing = || Refusal::from_error(&OperationError::NoMatchingEntries);
+        assert_eq!(missing().for_session(false), missing());
     }
 
     #[test]

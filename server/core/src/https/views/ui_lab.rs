@@ -48,6 +48,8 @@ pub(super) async fn view_band_slim_get(DomainInfo(domain_info): DomainInfo) -> E
         oauth2: true,
         delegations: true,
         scim_targets: true,
+        access_rules: true,
+        sign_in_policies: true,
         server: true,
     };
     let spn = "ines.varga@idm.example.com";

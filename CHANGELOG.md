@@ -13,6 +13,15 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 ### Added
 
+- Web interface: **Admin > Access rules** shows the members of `idm_access_control_admins` who may do what, and when
+  each rule applies. Its conditions can be changed there: a confirmation that it is you, how recent, and from when until
+  when. Before saving, the page says whether the rule gives more or less access than now, and whether you lose something
+  yourself. See
+  [Manage the Conditions in the Web Interface](https://pando85.github.io/kubidm/master/access_control/intro.html#manage-the-conditions-in-the-web-interface)
+- Web interface: **Admin > Sign-in policies** lets the members of `idm_oauth2_admins` add, change and delete sign-in
+  policies. The page of an OAuth2 client lists its policies. A new policy only reports until you enforce it, and before
+  that the page says who can't sign in any more, as far as the server can know. See
+  [Managing policies](https://pando85.github.io/kubidm/master/integrations/oauth2/sign_in_policies.html#managing-policies)
 - Backups: after a change of the encryption key, the old ones can stay in the configuration as
   `[[online_backup.encryption.previous_keys]]`. Restores, verifications and point-in-time recovery then open old backups
   with them, also if the key was changed several times between the base backup and the target. Before, `recover` refused
@@ -38,6 +47,9 @@ Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
 - Backups to S3: an `endpoint` that has a path but no `/` at the end, such as `https://example.com/storage/v1/s3`, now
   works. Before, the name of the bucket was added without a `/` in between. This comes with an update of the AWS SDK
+- Web interface: the admin pages no longer offer to unlock in a session that can never be unlocked, for example after
+  signing in with an external identity provider. The button led to an error. They now say that the session is read only
+- Web interface: the arrow of a list with choices no longer covers a long choice on a narrow screen
 
 ## [v1.13.0-rc.7] - 2027-01-02
 

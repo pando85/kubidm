@@ -1,5 +1,7 @@
 use super::*;
-use crate::https::views::admin::example::{day_at, navbar, now, record, reference, EVIL};
+use crate::https::views::admin::example::{
+    assert_read_only, day_at, navbar, now, read_only_navbar, record, reference, EVIL,
+};
 use kubidmd_lib::server::directory::{DirectoryRights, DirectoryTerm};
 use time::Month;
 
@@ -206,4 +208,17 @@ fn names_are_escaped() {
         assert!(!html.contains("<script>alert"), "{html}");
         assert!(html.contains("&#60;script&#62;alert(1)"), "{html}");
     }
+}
+
+/// Another system signed them in, and the session can't be unlocked.
+#[test]
+fn a_session_that_can_only_read_has_no_way_to_unlock() {
+    let page = page(person(all_rights()), false, true);
+    let view = PersonView {
+        navbar_ctx: read_only_navbar(Page::Person(page.name.clone())),
+        page,
+        neighbours: None,
+        done: None,
+    };
+    assert_read_only(&view.render().expect("render"));
 }

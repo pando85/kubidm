@@ -1,0 +1,28 @@
+/* The next step takes the place of this form, see admin/access_rule_check.html. */
+<form hx-post="/ui/api/admin/access_rule/(( draft.uuid ))/conditions" hx-swap="outerHTML" hx-sync="this:drop">
+	<input type="hidden" name="seen" value="(( draft.form.seen ))">
+	<fieldset class="k-field">
+		<legend class="form-label">Do people first confirm that it's them?</legend>
+		(% for (value, label, help, is_chosen) in draft.confirm_choices() %)
+		<div class="form-check mt-2">
+			<input class="form-check-input" type="radio" name="confirm" id="confirm-(( value ))" value="(( value ))" aria-describedby="confirm-(( value ))-help"(% if is_chosen %) checked(% endif %)>
+			<label class="form-check-label" for="confirm-(( value ))">(( label ))</label>
+			<p class="k-help mt-0" id="confirm-(( value ))-help">(( help ))</p>
+		</div>
+		(% endfor %)
+	</fieldset>
+	(% let field = draft.length_field() %)
+	(% include "admin/length_field.html" %)
+	(% for field in draft.time_fields() %)
+	<div class="k-field">
+		<label class="form-label" for="(( field.id ))">(( field.label ))</label>
+		<input class="form-control(% if field.error.is_some() %) is-invalid(% endif %)" id="(( field.id ))" name="(( field.id ))" type="datetime-local"(% if field.has_seconds() %) step="1"(% endif %) autocomplete="off"
+			aria-describedby="(% if field.error.is_some() %)(( field.id ))-err (% endif %)(( field.id ))-help"(% if field.error.is_some() %) aria-invalid="true" autofocus(% endif %)
+			value="(( field.value ))">
+		(% if let Some(error) = field.error %)<p class="k-err" id="(( field.id ))-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
+		<p class="k-help" id="(( field.id ))-help">(( field.help ))</p>
+	</div>
+	(% endfor %)
+	<div id="form-refusal" class="k-refusal" role="alert"></div>
+	<div class="k-actions mt-4"><button type="submit" class="btn btn-primary" name="step" value="check">Show what it does</button></div>
+</form>

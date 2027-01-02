@@ -410,6 +410,10 @@ legend.form-label {
 .form-select:focus-visible {
   outline-color: var(--k-focus) !important;
 }
+/* Room for the arrow: a long choice would run under it */
+.form-select {
+  padding-right: 2.25rem;
+}
 /* Bootstrap draws its own blue ring; ours is the outline in the colour of the brand */
 .form-check-input:focus {
   border-color: var(--k-focus);

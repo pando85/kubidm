@@ -1,0 +1,107 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)(( page.name() ))(% endblock %)
+
+(% block head %)
+<script
+	src="/pkg/admin.js?v=((crate::https::cache_buster::get_cache_buster_key()))"
+	defer></script>
+(% endblock %)
+
+(% block main %)
+(% let policy = page.policy() %)
+(% let settings = &policy.settings %)
+(% let actions = page.actions() %)
+<main id="main" class="k-stack" hx-history="false">
+	<nav aria-label="Breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="/ui/admin/sign_in_policies">Sign-in policies</a></li><li class="breadcrumb-item active" aria-current="page">(( page.name() ))</li></ol></nav>
+	(% if let Some(done_words) = page.done_words() %)(% include "admin/done.html" %)(% endif %)
+	(% if page.is_broken() %)
+	<div class="k-note bad" id="policy-broken">
+		(% include "kit/icons/alert.html" %)
+		<div class="k-min0"><p><b>The server can't read a value of this policy</b></p><p>When that happens, a policy refuses every sign-in that it is for. Change the policy, and correct the value.</p></div>
+	</div>
+	(% endif %)
+	<div class="(% if actions.is_empty() %)k-stack(% else %)k-with-aside(% endif %)">
+		<div class="k-stack">
+			<section>
+				<div class="k-head"><div><h2>What it does</h2><p id="policy-summary">(( page.summary() ))</p></div>(% if page.can_change() %)<a class="btn btn-secondary btn-sm" id="policy-change" href="/ui/admin/sign_in_policy/(( policy.uuid ))/edit">Change</a>(% endif %)</div>
+				<div class="k-card"><dl class="k-facts" id="policy-facts">
+					<div><dt>State</dt><dd>(% let label = page.state() %)(% include "kit/state.html" %)</dd></div>
+					<div><dt>Apps</dt><dd id="policy-apps">
+						(%- for group in &policy.clients -%)<div>(% include "admin/delegation_group.html" %)</div>(%- else -%)<span class="k-muted">None</span>(%- endfor -%)
+					</dd></div>
+					<div><dt>For</dt><dd id="policy-groups">
+						(%- for group in &policy.groups -%)<div>Members of (% include "admin/delegation_group.html" %)</div>(%- else -%)Everyone(%- endfor -%)
+					</dd></div>
+					<div><dt>Credential</dt><dd>(( page.credential() ))</dd></div>
+					<div><dt>Signed in</dt><dd>(( page.age() ))</dd></div>
+					<div><dt>From</dt><dd>(% for network in &settings.networks %)<div class="k-mono">(( network ))</div>(% else %)Any network(% endfor %)</dd></div>
+					<div><dt>At (UTC)</dt><dd>(% for window in &settings.windows %)<div>(( window ))</div>(% else %)Any time(% endfor %)</dd></div>
+				</dl></div>
+			</section>
+			(% if policy.report_only && !policy.clients.is_empty() %)
+			<div class="k-note wait" id="policy-trial">
+				(% include "kit/icons/clock.html" %)
+				<div class="k-min0">
+					<p><b>Look at what it reports before you enforce it</b></p>
+					<p>Let people sign in for some days. Then look in the log of the server for “sign-in policy decision” with <span class="k-mono">sign_in_policy</span> (( page.name() )). An <span class="k-mono">outcome</span> other than allow is a sign-in that it would have refused, or where it would have asked people to sign in again. If there is more than one server, each has its own log.</p>
+				</div>
+			</div>
+			(% endif %)
+			(% if page.is_locked() %)
+			(% include "admin/locked.html" %)
+			(% else if !page.can_change() %)
+			<div class="k-note">
+				(% include "kit/icons/info.html" %)
+				<div class="k-min0"><p>Your account has no right to change this policy. The members of idm_oauth2_admins do.</p></div>
+			</div>
+			(% endif %)
+			<section>
+				<div class="k-head"><div><h2>Details</h2></div></div>
+				<div class="k-card"><dl class="k-facts">
+					<div><dt>Name</dt><dd>(( page.name() ))</dd></div>
+					(% if let Some(description) = &settings.description %)<div><dt>Description</dt><dd>(( description ))</dd></div>(% endif %)
+					<div><dt>UUID</dt><dd><span class="k-mono k-id">(( policy.uuid ))</span></dd></div>
+				</dl></div>
+			</section>
+		</div>
+		(% if !actions.is_empty() %)
+		<aside class="k-stack" aria-label="Actions">
+			(% for action in &actions %)
+			<section class="k-card k-pad">
+				<h2>(( action.title ))</h2>
+				<p class="k-small k-muted mt-1">(( action.help ))</p>
+				<button type="button" class="btn (% if action.is_main %)btn-primary(% else %)btn-secondary(% if action.id == "delete" %) text-danger(% endif %)(% endif %) btn-sm" data-bs-toggle="modal" data-bs-target="#(( action.id ))Modal">(( action.button ))</button>
+			</section>
+			(% endfor %)
+		</aside>
+		(% endif %)
+	</div>
+	(% for action in &actions %)
+	<div class="modal fade" id="(( action.id ))Modal" tabindex="-1" role="alertdialog" aria-labelledby="(( action.id ))-title" aria-describedby="(( action.id ))-text" aria-hidden="true">
+		<div class="modal-dialog modal-dialog-centered">
+			<form class="modal-content" hx-post="/ui/api/admin/sign_in_policy/(( policy.uuid ))/(( action.id ))" hx-target="#(( action.id ))-refusal" hx-sync="this:drop">
+				<input type="hidden" name="seen" value="(( page.detail.seen ))">
+				<div class="modal-header"><h2 id="(( action.id ))-title">(( action.question ))</h2></div>
+				<div class="modal-body">
+					<div id="(( action.id ))-text">
+						(% for words in &action.words %)<p>(( words ))</p>(% endfor %)
+						(% if !action.warnings.is_empty() %)
+						<div class="k-note wait" id="(( action.id ))-warnings">
+							(% include "kit/icons/alert.html" %)
+							<div class="k-min0">(% for warning in &action.warnings %)<p>(( warning ))</p>(% endfor %)</div>
+						</div>
+						(% endif %)
+					</div>
+					<div id="(( action.id ))-refusal" class="k-refusal" role="alert"></div>
+				</div>
+				<div class="modal-footer">
+					<button type="button" class="btn btn-secondary" data-bs-dismiss="modal" autofocus>Cancel</button>
+					<button type="submit" class="btn btn-danger">(( action.button ))</button>
+				</div>
+			</form>
+		</div>
+	</div>
+	(% endfor %)
+</main>
+(% endblock %)

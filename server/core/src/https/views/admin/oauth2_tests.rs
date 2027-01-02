@@ -1,5 +1,7 @@
 use super::*;
-use crate::https::views::admin::example::{navbar, record, reference, EVIL};
+use crate::https::views::admin::example::{
+    assert_read_only, navbar, read_only_navbar, record, reference, EVIL,
+};
 use kubidmd_lib::server::directory::{oauth2::OAuth2ClientSettings, DirectoryRights};
 
 fn group_scopes(name: &str) -> OAuth2GroupScopes {
@@ -53,6 +55,8 @@ fn html((record, client): (DirectoryRecord, OAuth2ClientDetail), privileged: boo
         page,
         neighbours: None,
         done: None,
+        policies: Vec::new(),
+        new_policy: None,
     }
     .render()
     .expect("render")
@@ -207,4 +211,22 @@ fn durations() {
     ] {
         assert_eq!(duration_words(seconds), words);
     }
+}
+
+/// Another system signed them in, and the session can't be unlocked.
+#[test]
+fn a_session_that_can_only_read_has_no_way_to_unlock() {
+    let (record, client) = managed();
+    let origin = Url::parse("https://idm.example.com").expect("url");
+    let page = ClientPage::new(record, client, false, &origin);
+    assert!(page.locked_words().is_some());
+    let view = ClientView {
+        navbar_ctx: read_only_navbar(Page::Client("Team Wiki".to_string())),
+        page,
+        neighbours: None,
+        done: None,
+        policies: Vec::new(),
+        new_policy: None,
+    };
+    assert_read_only(&view.render().expect("render"));
 }

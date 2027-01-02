@@ -296,11 +296,13 @@ async fn test_web_navigation_counts_decisions(rsclient: &KubidmClient) {
     }
 }
 
-const ADMIN_LISTS: [&str; 6] = [
+const ADMIN_LISTS: [&str; 8] = [
     "/ui/admin/persons",
     "/ui/admin/groups",
     "/ui/admin/oauth2",
+    "/ui/admin/sign_in_policies",
     "/ui/admin/delegations",
+    "/ui/admin/access_rules",
     "/ui/admin/scim_targets",
     "/ui/admin/server",
 ];
@@ -320,18 +322,18 @@ fn admin_lists(html: &str) -> Vec<&'static str> {
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_web_administration_follows_the_rights(rsclient: &KubidmClient) {
     let sessions = setup(rsclient).await;
-    let [people, groups, oauth2, delegations, scim_targets, server] = ADMIN_LISTS;
+    let [people, groups, oauth2, policies, delegations, rules, scim_targets, server] = ADMIN_LISTS;
 
     // The same session, which knows nothing of the change.
     let plain = &sessions[PLAIN];
     let admin = session(rsclient, ADMIN_TEST_USER, ADMIN_TEST_PASSWORD).await;
     for (role, lists) in [
         ("idm_group_admins", &[groups][..]),
-        ("idm_oauth2_admins", &[oauth2]),
+        ("idm_oauth2_admins", &[oauth2, policies]),
         ("idm_service_desk", &[people]),
         ("domain_admins", &[server]),
         // They also set who manages a group.
-        ("idm_access_control_admins", &[groups, delegations]),
+        ("idm_access_control_admins", &[groups, delegations, rules]),
         ("idm_scim_provisioning_admins", &[scim_targets]),
         // Membership alone was enough once.
         ("idm_ui_enable_experimental_features", &[]),
@@ -480,6 +482,8 @@ async fn test_web_administration_checks_every_page(rsclient: &KubidmClient) {
         "/ui/admin/oauth2",
         "/ui/admin/oauth2?q=nav_clien",
         "/ui/admin/scim_targets",
+        "/ui/admin/access_rules",
+        "/ui/admin/sign_in_policies",
         "/ui/admin/person/new",
         "/ui/admin/group/new",
         "/ui/admin/oauth2/new",

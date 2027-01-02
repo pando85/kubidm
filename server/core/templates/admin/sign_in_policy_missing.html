@@ -1,0 +1,15 @@
+(% extends "base_htmx_with_nav.html" %)
+
+(% block title %)Sign-in policy not found(% endblock %)
+
+(% block main %)
+<main id="main" class="k-stack">
+	(% if may_see_more_unlocked %)(% include "admin/locked_reading.html" %)(% endif %)
+	<div class="k-card k-empty">
+		(% include "kit/icons/search.html" %)
+		<h2>It may have been deleted</h2>
+		<p>Or your account has no right to see it. Look at the address too: it could be wrong.</p>
+		<a class="btn btn-secondary" href="/ui/admin/sign_in_policies">Show the sign-in policies you can see</a>
+	</div>
+</main>
+(% endblock %)
