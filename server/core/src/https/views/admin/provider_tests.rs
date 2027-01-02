@@ -70,7 +70,7 @@ fn a_provider_with_people_cannot_be_deleted() {
     assert!(page.contains("Nobody signs in through"));
     assert!(page.contains("Nobody is linked to it, so nobody loses a way to sign in."));
     assert!(page.contains(
-        r#"hx-post="/ui/api/admin/provider/00000000-0000-0000-0000-000000000061/delete""#
+        r#"hx-post="/ui/api/admin/provider/00000000-0000-0000-0000-000000003a61/delete""#
     ));
     // The question and the new secret each have what the reader saw.
     assert_eq!(page.matches(r#"name="seen" value="5ee6""#).count(), 2);

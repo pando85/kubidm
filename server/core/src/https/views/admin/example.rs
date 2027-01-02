@@ -114,7 +114,7 @@ pub(super) fn identity_provider(linked: usize) -> DirectoryFederationDetail {
     let url = |path: &str| Url::parse(&format!("https://idp.example.com{path}")).ok();
     DirectoryFederationDetail {
         shown: DirectoryFederation {
-            uuid: Uuid::from_u128(0x61),
+            uuid: Uuid::from_u128(0x3a61),
             settings: FederationSettings {
                 name: "example_idp".to_string(),
                 display_name: Some("Example".to_string()),

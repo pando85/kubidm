@@ -155,7 +155,7 @@ fn a_change_has_no_secret() {
     let shown = page(Some(&detail), true).render().expect("render");
     assert!(!shown.contains("client_secret"));
     assert!(shown
-        .contains(r#"hx-post="/ui/api/admin/provider/00000000-0000-0000-0000-000000000061/edit""#));
+        .contains(r#"hx-post="/ui/api/admin/provider/00000000-0000-0000-0000-000000003a61/edit""#));
     assert!(shown.contains(r#"name="seen" value="5ee6""#));
     assert!(!shown.contains("Only add a provider that you trust"));
 

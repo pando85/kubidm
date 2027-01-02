@@ -234,7 +234,7 @@ fn with_link(link: Option<DirectoryLink>, rights: bool) -> DirectoryPersonLink {
         unlink_now: rights && is_linked,
         targets: if rights && !is_linked {
             vec![DirectoryLinkTarget {
-                uuid: Uuid::from_u128(0x61),
+                uuid: Uuid::from_u128(0x3a61),
                 name: "example_idp".to_string(),
             }]
         } else {
@@ -246,7 +246,7 @@ fn with_link(link: Option<DirectoryLink>, rights: bool) -> DirectoryPersonLink {
 fn a_link() -> DirectoryLink {
     DirectoryLink {
         id: Uuid::from_u128(0x71),
-        provider: Uuid::from_u128(0x61),
+        provider: Uuid::from_u128(0x3a61),
         provider_name: "example_idp".to_string(),
         opens: false,
         login_name: "jonas@example.com".to_string(),
@@ -269,7 +269,7 @@ fn a_person_without_a_link_can_be_linked() {
     assert!(shown
         .contains(r#"hx-post="/ui/api/admin/person/00000000-0000-0000-0000-000000000001/link""#));
     assert!(shown
-        .contains(r#"<option value="00000000-0000-0000-0000-000000000061">example_idp</option>"#));
+        .contains(r#"<option value="00000000-0000-0000-0000-000000003a61">example_idp</option>"#));
     assert!(!shown.contains("Choose one") && !shown.contains("unlinkModal"));
 
     // With more than one, nothing is chosen for them.
@@ -309,7 +309,7 @@ fn a_link_is_shown_and_can_be_taken_away() {
         ..a_link()
     };
     let shown = html(link_page(with_link(Some(opens), true), true), None);
-    assert!(shown.contains("/ui/admin/provider/00000000-0000-0000-0000-000000000061/view"));
+    assert!(shown.contains("/ui/admin/provider/00000000-0000-0000-0000-000000003a61/view"));
 }
 
 #[test]
@@ -350,7 +350,7 @@ fn a_high_privilege_account_has_no_link() {
 #[test]
 fn the_link_form_needs_all_of_it() {
     let form = || LinkForm {
-        provider: Uuid::from_u128(0x61).to_string(),
+        provider: Uuid::from_u128(0x3a61).to_string(),
         login_name: " jonas@example.com ".to_string(),
         subject: " 248289761001 ".to_string(),
     };
