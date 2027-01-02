@@ -168,6 +168,7 @@ fn test_previous_backup_key_that_is_missing_is_a_warning() {
         &format!(
             r#"[online_backup]
 path = '{}'
+schedule = "00 22 * * *"
 
 [online_backup.encryption]
 enabled = true
