@@ -1,15 +1,16 @@
 ---
 name: AUR publish
 
-# Publishes the AUR packages kubidm-clients (built from source) and kubidm-clients-bin (release
-# binary) after the Release workflow of a tag succeeded. Start it by hand to publish a release again.
+# Publishes the AUR packages kubidm-clients and kubidm-unixd-clients (built from source) and
+# kubidm-clients-bin and kubidm-unixd-clients-bin (release binaries) after the Release workflow of a
+# tag succeeded. Start it by hand to publish a release again.
 #
 # Release candidates are published only while there is no stable release, and an older release never
 # replaces a newer one (scripts/aur-package.py).
 #
 # Secrets of the environment "aur", which only lets in runs of the branch master: AUR_USERNAME and
 # AUR_EMAIL name the author of the commits in the AUR, and AUR_SSH_PRIVATE_KEY is the key of the AUR
-# account that maintains the two packages. Without them a run after a release only says so, and a run
+# account that maintains the packages. Without them a run after a release only says so, and a run
 # by hand fails. A run after a release is a run of master too, as every workflow_run is.
 #
 # scripts/aur-publish.sh trusts only the host keys of the AUR in scripts/aur-known-hosts.
@@ -63,6 +64,8 @@ jobs:
         package:
           - kubidm-clients
           - kubidm-clients-bin
+          - kubidm-unixd-clients
+          - kubidm-unixd-clients-bin
     env:
       TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
       PACKAGE: ${{ matrix.package }}
@@ -105,13 +108,17 @@ jobs:
 
       # Files of a release can be replaced later. Only publish what the Release workflow built.
       - name: Check where the binaries came from
-        if: steps.release.outputs.publish == 'true' && matrix.package == 'kubidm-clients-bin'
+        if: steps.release.outputs.publish == 'true' && endsWith(matrix.package, '-bin')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for archive in aur/*.tar.gz; do
-            gh attestation verify "${archive}" --repo "${GITHUB_REPOSITORY}" --source-ref "refs/tags/${TAG}" \
+          shopt -s nullglob
+          # Release archives, or the Debian packages.
+          files=(aur/*.tar.gz aur/*.deb)
+          [ "${#files[@]}" -gt 0 ]
+          for file in "${files[@]}"; do
+            gh attestation verify "${file}" --repo "${GITHUB_REPOSITORY}" --source-ref "refs/tags/${TAG}" \
               --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml"
           done
 

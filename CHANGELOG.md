@@ -85,6 +85,10 @@ already has is still accepted.
 
 ### Added
 
+- Arch Linux: the Unix integration (daemon, PAM and NSS modules) in the AUR as `kubidm-unixd-clients` and
+  `kubidm-unixd-clients-bin`, from the next release. See
+  [PAM and nsswitch](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#arch-linux)
+- The Debian and Ubuntu package `kubidm-unixd` has shell completions for `kubidm-unix` and `kubidm_ssh_authorizedkeys`
 - Administrators can end the sessions of another person, with `kubidm person session status` and `destroy`. Before, the
   server answered 404, because no built-in rule allowed it. The audit event `session.revoked` says who did it. See
   [Ending the Sessions of a Person](https://pando85.github.io/kubidm/master/accounts/authentication_and_credentials.html#ending-the-sessions-of-a-person)

@@ -17,9 +17,9 @@ The Kubidm UNIX Daemon:
 - Caches and resolves the content of `/etc/passwd` and `/etc/group` improving system performance.
 - Has a small set of hardened libraries to reduce attack surface.
 
-On Debian and Ubuntu, install the daemon with [our packages](../packaging/ppa_packages.md). Those of upstream Kanidm
-also work with a Kubidm server, but their files, services and commands have
-[other names](../migrating-from-kanidm.md#unix-clients) than on this page.
+On Debian and Ubuntu, install the daemon with [our packages](../packaging/ppa_packages.md). On Arch Linux, see
+[Arch Linux](#arch-linux). The packages of upstream Kanidm also work with a Kubidm server, but their files, services and
+commands have [other names](../migrating-from-kanidm.md#unix-clients) than on this page.
 
 You can check the daemon is running on your Linux system with:
 
@@ -302,3 +302,303 @@ Documentation examples for the following Linux distributions are available:
 - [SUSE / OpenSUSE](pam_and_nsswitch/suse.md)
 - [Fedora](pam_and_nsswitch/fedora.md)
 - Debian / Ubuntu - Configured by the [packages](../packaging/ppa_packages.md).
+- [Arch Linux](#arch-linux)
+
+## Arch Linux
+
+The Unix integration is in the AUR, for x86_64 and aarch64, as `kubidm-unixd-clients-bin` (the binaries of the release)
+and `kubidm-unixd-clients` (built from its source). Both come with the next release of Kubidm: until then they are not
+in the AUR.
+
+They install the daemon, the PAM and NSS modules and the systemd units. They change no file in `/etc/pam.d` and not
+`/etc/nsswitch.conf`, and they start nothing. That is what you do here.
+
+> [!WARNING]
+>
+> A mistake in the PAM configuration can lock you out of the host. Keep a root shell open (`sudo -i` in a second
+> terminal) until you have signed in with a Kubidm account and with a local one. Don't log out and don't reboot before
+> that.
+
+If the host uses the packages of upstream Kanidm, see
+[Move from the packages of upstream Kanidm](#move-from-the-packages-of-upstream-kanidm-on-arch-linux) instead of steps 1
+to 4.
+
+### 1. Install
+
+```bash
+git clone https://aur.archlinux.org/kubidm-unixd-clients-bin.git
+cd kubidm-unixd-clients-bin
+makepkg -si
+```
+
+The command line tool `kubidm` is in [other packages](../installing_client_tools.md#arch-linux). You don't need it on
+the host.
+
+### 2. Configure and start the daemon
+
+Write the address of your server, and the groups whose members may sign in. Put your own values in place of
+`https://idm.example.com` and `posix_group`. If the certificate of the server comes from your own CA, add
+`ca_path = "/etc/kubidm/ca.pem"` to `/etc/kubidm/config` and copy the CA there.
+
+<!-- arch-test: configure -->
+
+```bash
+sudo install -d -m 755 /etc/kubidm
+sudo tee /etc/kubidm/config >/dev/null <<'EOF'
+uri = "https://idm.example.com"
+EOF
+sudo tee /etc/kubidm/unixd >/dev/null <<'EOF'
+version = '2'
+
+[kubidm]
+pam_allowed_login_groups = ["posix_group"]
+EOF
+sudo chmod 644 /etc/kubidm/config /etc/kubidm/unixd
+```
+
+All options are in `/usr/share/kubidm-unixd/unixd`. Then start the daemon. The second command must say `Kubidm: online`.
+It also warns that `nsswitch.conf` is not set up yet: the next step does that.
+
+<!-- arch-test: start -->
+
+```bash
+sudo systemctl enable --now kubidm-unixd kubidm-unixd-tasks
+sudo kubidm-unix status
+```
+
+### 3. nsswitch
+
+Put `kubidm` first for `passwd` and `group`. Run this only once:
+
+<!-- arch-test: nsswitch -->
+
+```bash
+sudo cp /etc/nsswitch.conf /root/nsswitch.conf.backup
+sudo sed -i -E 's/^(passwd|group):[[:space:]]*/\1: kubidm /' /etc/nsswitch.conf
+grep -E '^(passwd|group):' /etc/nsswitch.conf
+```
+
+On a new Arch Linux the two lines are then:
+
+```text
+passwd: kubidm files systemd
+group: kubidm files [SUCCESS=merge] systemd
+```
+
+Check that `getent passwd <account name>` shows your account before you go on.
+
+### 4. PAM
+
+Back up the PAM configuration:
+
+<!-- arch-test: backup -->
+
+```bash
+sudo cp -a /etc/pam.d /root/pam.d.backup
+```
+
+On Arch Linux, `sshd`, `sudo`, the console and the display managers all use `/etc/pam.d/system-auth`. It is enough to
+change that file. This is the file of the package `pambase` with the lines for Kubidm. If you never changed yours, you
+can replace it. If you did, change it by hand:
+
+- Add the lines with `pam_localuser.so` and `pam_kubidm.so`, in the same places, and the line with `pam_deny.so` of the
+  `account` part.
+- Raise these numbers after `success=`. They count the lines to skip, so they must be exact:
+  - `pam_systemd_home.so`: from 2 to 4 in its `auth` line, and from 1 to 4 in its `account` line. Its `password` line
+    stays at 1.
+  - `pam_unix.so`: from 1 to 3 in its `auth` line.
+- In the `auth` line of `pam_unix.so`, change `default=bad` to `default=ignore`.
+
+<!-- arch-test: system-auth -->
+
+```text
+#%PAM-1.0
+
+auth       required                    pam_faillock.so      preauth
+# Optionally use requisite above if you do not want to prompt for the password
+# on locked accounts.
+-auth      [success=4 default=ignore]  pam_systemd_home.so
+auth       [success=3 default=ignore]  pam_unix.so          try_first_pass nullok
+# Refuses a local account whose password pam_unix has refused, whatever comes later.
+auth       [success=bad default=ignore] pam_localuser.so
+auth       [success=1 default=ignore]  pam_kubidm.so        ignore_unknown_user use_first_pass
+auth       [default=die]               pam_faillock.so      authfail
+auth       optional                    pam_permit.so
+auth       required                    pam_env.so
+auth       required                    pam_faillock.so      authsucc
+# If you drop the above call to pam_faillock.so the lock will be done also
+# on non-consecutive authentication failures.
+
+-account   [success=4 default=ignore]  pam_systemd_home.so
+# A local account is for pam_unix alone. Kubidm decides for its own accounts.
+account    [success=1 default=ignore]  pam_localuser.so
+account    [success=2 ignore=ignore module_unknown=ignore default=die]  pam_kubidm.so  ignore_unknown_user
+# Does nothing. It keeps the line above "pam_localuser" right if the pam_kubidm line is gone.
+account    [default=ignore]            pam_deny.so
+account    required                    pam_unix.so
+account    optional                    pam_permit.so
+account    required                    pam_time.so
+
+-password  [success=1 default=ignore]  pam_systemd_home.so
+password   required                    pam_unix.so          try_first_pass nullok shadow
+password   optional                    pam_permit.so
+
+-session   optional                    pam_systemd_home.so
+session    required                    pam_limits.so
+session    required                    pam_unix.so
+session    optional                    pam_kubidm.so
+session    optional                    pam_permit.so
+```
+
+**To take Kubidm out again, put the whole file back. Never delete or comment out single lines of it.** The lines skip
+each other by number, so a file with lines missing can allow what it should refuse.
+
+When an update of `pambase` changes this file, pacman keeps yours and writes the new one as
+`/etc/pam.d/system-auth.pacnew`. Merge them.
+
+The lines with `pam_faillock.so`, which the file of `pambase` has already, now count failed passwords of Kubidm accounts
+too. After 3 failures within 15 minutes, this host refuses the account for 10 minutes. `faillock --user <account name>`
+shows the failures, and `sudo faillock --user <account name> --reset` removes them.
+
+`su` has its own file, which does not use `system-auth`, so it does not take Kubidm accounts. `passwd` does not change
+the password of a Kubidm account: change it in Kubidm.
+
+Now, with your root shell still open, sign in with a Kubidm account and with a local account in another terminal.
+
+### 5. SSH keys and sudo
+
+To sign in with the SSH keys that are stored in Kubidm:
+
+<!-- arch-test: sshd -->
+
+```bash
+sudo tee /etc/ssh/sshd_config.d/10-kubidm.conf >/dev/null <<'EOF'
+PubkeyAuthentication yes
+UsePAM yes
+AuthorizedKeysCommand /usr/bin/kubidm_ssh_authorizedkeys %U
+AuthorizedKeysCommandUser nobody
+EOF
+sudo sshd -t && sudo systemctl try-reload-or-restart sshd
+```
+
+To let the members of a Kubidm group use `sudo`, put your group in place of `posix_group`:
+
+<!-- arch-test: sudo -->
+
+```bash
+gid="$(getent group posix_group | cut -d: -f3)"
+echo "%#${gid} ALL=(ALL:ALL) ALL" | sudo tee /etc/sudoers.d/kubidm
+sudo chmod 440 /etc/sudoers.d/kubidm
+sudo visudo -cf /etc/sudoers.d/kubidm
+```
+
+### Move from the packages of upstream Kanidm on Arch Linux
+
+Our packages replace `kanidm-unixd-clients` and `kanidm-unixd-clients-bin`. They have the files and names of Kanidm too,
+so `/etc/kanidm`, `pam_kanidm.so` in PAM, `kanidm` in `nsswitch.conf`, your `sshd` configuration and the offline cache
+stay in use. Keep a root shell open until you have tested a sign-in.
+
+1. Back up the configuration, and stop the daemon of Kanidm:
+
+   <!-- arch-test: move-before -->
+
+   ```bash
+   sudo cp -a /etc/kanidm /root/kanidm.backup
+   sudo systemctl disable --now kanidm-unixd kanidm-unixd-tasks
+   ```
+
+2. If the package `kanidm` or `kanidm-bin` is installed, remove it: `sudo pacman -R kanidm` or
+   `sudo pacman -R kanidm-bin`. It only pulls in the other packages of Kanidm, and pacman can't replace one of them
+   while it is there.
+3. [Install](#1-install) our package. pacman asks to remove the package of Kanidm: answer yes.
+4. pacman saves a configuration file that you changed, and that belonged to the removed package, with the ending
+   `.pacsave`. Move it back, and start the daemon:
+
+   <!-- arch-test: move-after -->
+
+   ```bash
+   for file in /etc/kanidm/unixd /etc/kanidm/config; do
+       if [ -e "${file}.pacsave" ] && [ ! -e "${file}" ]; then sudo mv "${file}.pacsave" "${file}"; fi
+   done
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now kubidm-unixd kubidm-unixd-tasks
+   sudo kubidm-unix status
+   ```
+
+Our packages do not use a TPM, and the packages of Kanidm may. If `/etc/kanidm/unixd` has `hsm_type = "tpm"`, change it
+to `"soft"`. If the log of `kubidm-unixd` says `Unable to load machine root key`, the old cache needs the TPM: remove
+the cache file that the log names, and start the daemon again. People can then sign in without the server again after
+one sign-in with it.
+
+### Undo it on Arch Linux
+
+For a host that was set up with the steps above. If yours moved from the packages of Kanidm, you have no backups of PAM
+and nsswitch: [go back to the package of Kanidm](#go-back-to-the-package-of-kanidm) instead.
+
+PAM and nsswitch go back first, and the package goes last. Run the commands in a root shell (`sudo -i`). They put all of
+`/etc/pam.d` and `/etc/nsswitch.conf` back to how they were before steps 3 and 4, and each one runs only if the ones
+before it worked. If nothing changes at all, a backup is missing or already names the modules: then
+[put the PAM file of pambase back](#put-the-pam-file-of-pambase-back) instead.
+
+<!-- arch-test: undo -->
+
+```bash
+sudo test -f /root/pam.d.backup/system-auth -a -f /root/nsswitch.conf.backup &&
+! sudo grep -rqE 'pam_(kubidm|kanidm)' /root/pam.d.backup &&
+! sudo grep -qE '^(passwd|group):.*(kubidm|kanidm)' /root/nsswitch.conf.backup &&
+sudo cp -a /root/pam.d.backup/. /etc/pam.d/ &&
+sudo cp /root/nsswitch.conf.backup /etc/nsswitch.conf &&
+sudo rm -f /etc/ssh/sshd_config.d/10-kubidm.conf /etc/sudoers.d/kubidm &&
+{ ! systemctl cat sshd >/dev/null 2>&1 || sudo systemctl try-reload-or-restart sshd; } &&
+sudo systemctl disable --now kubidm-unixd kubidm-unixd-tasks &&
+sudo pacman -R "$(pacman -Qq | grep -xE 'kubidm-unixd-clients(-bin)?')"
+```
+
+The last command removes the one of `kubidm-unixd-clients` and `kubidm-unixd-clients-bin` that is installed.
+
+### Go back to the package of Kanidm
+
+A host that moved still has the names of Kanidm everywhere, so the package of Kanidm can take over again. Keep a root
+shell open.
+
+1. Stop our daemons:
+
+   <!-- arch-test: back-before -->
+
+   ```bash
+   sudo systemctl disable --now kubidm-unixd kubidm-unixd-tasks
+   ```
+
+2. Install `kanidm-unixd-clients-bin` or `kanidm-unixd-clients` from the AUR. pacman asks to remove our package: answer
+   yes.
+3. Start the daemon of Kanidm:
+
+   <!-- arch-test: back-after -->
+
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now kanidm-unixd
+   ```
+
+If you changed `/etc/kanidm` for the move, the old files are in `/root/kanidm.backup`.
+
+To use neither, [put the PAM file of pambase back](#put-the-pam-file-of-pambase-back) before you remove the package.
+
+### Put the PAM file of pambase back
+
+For a host without a usable backup. Don't take the lines of the modules out of `system-auth` by hand: put the whole file
+of the package `pambase` back. In a root shell (`sudo -i`):
+
+<!-- arch-test: pambase -->
+
+```bash
+sudo pacman -Sw --noconfirm pambase &&
+package="$(pacman -Sp pambase)" &&
+bsdtar -xOf "${package#file://}" etc/pam.d/system-auth | sudo tee /root/system-auth.pambase >/dev/null &&
+sudo test -s /root/system-auth.pambase &&
+sudo install -m 644 /root/system-auth.pambase /etc/pam.d/system-auth
+```
+
+If you changed other files in `/etc/pam.d` for these modules, put those back whole too. Then take `kubidm` and `kanidm`
+out of the `passwd` and `group` lines of `/etc/nsswitch.conf`, remove your `sshd` and `sudo` configuration for them, and
+remove the package.

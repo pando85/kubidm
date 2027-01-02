@@ -1,10 +1,15 @@
 ---
 name: AUR packages
 
-# Builds and installs both AUR packages in Arch Linux on a pull request that changes them, and tests
-# the scripts that publish them. It has no secret and publishes nothing. It is not a required check.
-# Only x86_64: there is no official Arch Linux image for aarch64.
+# Builds and installs the AUR packages in Arch Linux on a pull request that changes them, signs in
+# to an Arch Linux host with the Unix integration (scripts/test-arch-unixd.sh), and tests the scripts
+# that publish them. Also every week, because Arch Linux changes under the packages. It has no secret
+# and publishes nothing. It is not a required check: one of the tests uses a package of the AUR that
+# is not ours. Only x86_64: there is no official Arch Linux image for aarch64.
 "on":
+  schedule:
+    - cron: "17 5 * * 2"
+  workflow_dispatch:
   pull_request:
     paths:
       - ".github/workflows/aur_check.yml"
@@ -18,6 +23,17 @@ name: AUR packages
       - "scripts/test-aur-publish.py"
       - "scripts/package-cli-archive.sh"
       - "libs/profiles/release_linux.toml"
+      # The Unix integration: its packages, the sign-in test and the steps of the book that it runs.
+      - "scripts/test-arch-unixd.sh"
+      - "scripts/host-sign-in-lib.sh"
+      - "book/src/integrations/pam_and_nsswitch.md"
+      - "unix_integration/*/Cargo.toml"
+      - "unix_integration/*/debian/**"
+      - "examples/unixd"
+      - "examples/unixd-safe-default"
+      - "examples/kanidm"
+      - "examples/kanidm-safe-default"
+      - "examples/sshd-config.conf"
 
 permissions:
   contents: read
@@ -44,13 +60,16 @@ jobs:
       - name: Write .SRCINFO as the publish workflow does
         run: |
           set -euo pipefail
-          for package in kubidm-clients kubidm-clients-bin; do
+          for package in kubidm-clients kubidm-clients-bin kubidm-unixd-clients kubidm-unixd-clients-bin; do
             dir="${RUNNER_TEMP}/${package}"
             mkdir -p "${dir}"
             # Stand-ins for the sources, so that nothing is downloaded.
             touch "${dir}/kubidm-0.0.0.tar.gz" \
               "${dir}/kubidm-0.0.0-x86_64-unknown-linux-gnu.tar.gz" \
               "${dir}/kubidm-0.0.0-aarch64-unknown-linux-gnu.tar.gz"
+            for deb in kubidm-unixd libpam-kubidm libnss-kubidm; do
+              touch "${dir}/${deb}_0.0.0-1_amd64.deb" "${dir}/${deb}_0.0.0-1_arm64.deb"
+            done
             python3 scripts/aur-package.py pkgbuild "${package}" v0.0.0 "${dir}"
             scripts/aur-srcinfo.sh "${dir}"
             cat "${dir}/.SRCINFO"
@@ -61,7 +80,7 @@ jobs:
   build:
     name: Build the AUR packages
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     # Not pinned: Arch Linux is a rolling release, and the users of the AUR have the newest packages.
     container: archlinux:base-devel
     env:
@@ -131,6 +150,55 @@ jobs:
             sed 's|licenses/kubidm-clients-bin/|licenses/kubidm-clients/|' | diff /tmp/installed -
           pacman -R --noconfirm kubidm-clients-bin
 
+      # Beside kubidm-clients: pacman refuses two packages that have a file of the same name.
+      - name: Build and install kubidm-unixd-clients
+        run: |
+          set -euo pipefail
+          dir=/tmp/head/kubidm-unixd-clients
+          mkdir -p "${dir}"
+          cp /tmp/head/kubidm-clients/kubidm-0.0.0.tar.gz "${dir}/"
+          python scripts/aur-package.py pkgbuild kubidm-unixd-clients v0.0.0 "${dir}"
+          chown -R builder "${dir}"
+          runuser -l builder -c "cd ${dir} && makepkg --syncdeps --noconfirm && makepkg --printsrcinfo"
+          namcap "${dir}/PKGBUILD" "${dir}"/kubidm-unixd-clients-[0-9]*.pkg.tar.zst
+          pacman -U --noconfirm /tmp/head/kubidm-clients/kubidm-clients-[0-9]*.pkg.tar.zst \
+            "${dir}"/kubidm-unixd-clients-[0-9]*.pkg.tar.zst
+          kubidm_unixd --help > /dev/null
+          kanidm_unixd --help > /dev/null
+          kubidm-unix version
+          pacman -Qlq kubidm-unixd-clients | grep -v '/$' | LC_ALL=C sort > /tmp/installed-unixd
+          diff - /tmp/installed-unixd <<'FILES'
+          /usr/bin/kanidm-unix
+          /usr/bin/kanidm_ssh_authorizedkeys
+          /usr/bin/kanidm_unixd
+          /usr/bin/kanidm_unixd_tasks
+          /usr/bin/kubidm-unix
+          /usr/bin/kubidm_ssh_authorizedkeys
+          /usr/bin/kubidm_unixd
+          /usr/bin/kubidm_unixd_tasks
+          /usr/lib/libnss_kanidm.so.2
+          /usr/lib/libnss_kubidm.so.2
+          /usr/lib/security/pam_kanidm.so
+          /usr/lib/security/pam_kubidm.so
+          /usr/lib/systemd/system/kubidm-unixd-tasks.service
+          /usr/lib/systemd/system/kubidm-unixd.service
+          /usr/lib/tmpfiles.d/kubidm-unixd.conf
+          /usr/share/bash-completion/completions/kubidm-unix
+          /usr/share/bash-completion/completions/kubidm_ssh_authorizedkeys
+          /usr/share/fish/vendor_completions.d/kubidm-unix.fish
+          /usr/share/fish/vendor_completions.d/kubidm_ssh_authorizedkeys.fish
+          /usr/share/kubidm-unixd/config
+          /usr/share/kubidm-unixd/config-safe-default
+          /usr/share/kubidm-unixd/sshd-config.conf
+          /usr/share/kubidm-unixd/unixd
+          /usr/share/kubidm-unixd/unixd-safe-default
+          /usr/share/licenses/kubidm-unixd-clients/LICENSE.md
+          /usr/share/zsh/site-functions/_kubidm-unix
+          /usr/share/zsh/site-functions/_kubidm_ssh_authorizedkeys
+          FILES
+          # The next step installs kubidm-clients-bin, which conflicts with it.
+          pacman -R --noconfirm kubidm-clients
+
       # What the publish workflow would send to the AUR for the newest release, without sending it.
       - name: Package the newest release
         env:
@@ -141,7 +209,7 @@ jobs:
             --json tagName --jq '.[0].tagName')"
           gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts --limit 1000 --json tagName,isPrerelease |
             python scripts/aur-package.py select "${tag}"
-          for package in kubidm-clients kubidm-clients-bin; do
+          for package in kubidm-clients kubidm-clients-bin kubidm-unixd-clients kubidm-unixd-clients-bin; do
             python scripts/aur-package.py pkgbuild "${package}" "${tag}" "/tmp/release/${package}"
           done
           chown -R builder /tmp/release
@@ -149,3 +217,68 @@ jobs:
           runuser -l builder -c "cd /tmp/release/kubidm-clients-bin && makepkg --noconfirm && makepkg --printsrcinfo"
           pacman -U --noconfirm /tmp/release/kubidm-clients-bin/kubidm-clients-bin-*.pkg.tar.zst
           kubidm --help > /dev/null
+
+          dir=/tmp/release/kubidm-unixd-clients
+          runuser -l builder -c "cd ${dir} && makepkg --verifysource && makepkg --printsrcinfo"
+          dir=/tmp/release/kubidm-unixd-clients-bin
+          runuser -l builder -c "cd ${dir} && makepkg --syncdeps --noconfirm && makepkg --printsrcinfo"
+          namcap "${dir}/PKGBUILD" "${dir}"/kubidm-unixd-clients-bin-*.pkg.tar.zst
+          pacman -R --noconfirm kubidm-unixd-clients
+          pacman -U --noconfirm "${dir}"/kubidm-unixd-clients-bin-*.pkg.tar.zst
+          kubidm_unixd --help > /dev/null
+          kubidm-unix version
+          for module in /usr/lib/security/pam_kubidm.so /usr/lib/libnss_kubidm.so.2; do
+            ldd "${module}"
+            if ldd "${module}" | grep -q 'not found'; then
+              exit 1
+            fi
+          done
+          # The same files as from source. Completions and licence depend on what the release has.
+          others='completion|site-functions|/licenses/'
+          pacman -Qlq kubidm-unixd-clients-bin | grep -v '/$' | grep -vE "${others}" | LC_ALL=C sort |
+            diff <(grep -vE "${others}" /tmp/installed-unixd) -
+
+      - name: Collect the packages for the sign-in test
+        run: |
+          set -euo pipefail
+          mkdir /tmp/packages
+          cp /tmp/head/kubidm-clients/kubidm-clients-[0-9]*.pkg.tar.zst \
+            /tmp/head/kubidm-unixd-clients/kubidm-unixd-clients-[0-9]*.pkg.tar.zst \
+            /tmp/release/kubidm-unixd-clients-bin/kubidm-unixd-clients-bin-*.pkg.tar.zst \
+            /tmp/packages/
+
+      - name: Upload the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: arch-packages
+          path: /tmp/packages/*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 3
+
+  sign-in:
+    name: Sign in on Arch Linux
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: arch-packages
+          path: ${{ runner.temp }}/packages
+      - name: Sign in with the packages, on a new host and on one that moves over
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/arch-unixd
+        run: ./scripts/test-arch-unixd.sh "${RUNNER_TEMP}/packages"
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: arch-unixd-logs
+          path: ${{ runner.temp }}/arch-unixd
+          if-no-files-found: warn
+          retention-days: 14

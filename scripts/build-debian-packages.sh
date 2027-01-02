@@ -45,6 +45,19 @@ kubidm (${deb_version}) unstable; urgency=medium
  -- Alexander Gil Casas <pando855@gmail.com>  $(date -R -u -d "@$(git log -1 --format=%ct)")
 EOF
 
+# The shell completions of the Unix tools, which the build script of their crate writes somewhere
+# below target/release/build.
+if [[ " ${crates[*]} " == *" kubidm_unix_int "* ]]; then
+    mkdir -p target/debian/completions
+    for program in kubidm-unix kubidm_ssh_authorizedkeys; do
+        for name in "${program}.bash" "_${program}" "${program}.fish"; do
+            file="$(find target/release/build -type f -path "*/completions/${name}" -print -quit)"
+            [ -n "${file}" ] || { echo "error: the build made no completion ${name}" >&2; exit 1; }
+            cp "${file}" "target/debian/completions/${name}"
+        done
+    done
+fi
+
 for crate in "${crates[@]}"; do
     deb="$(cargo deb --no-build --strip --multiarch=foreign --deb-version "${deb_version}" \
         -p "${crate}" -o "${out}/" | tail -n1)"

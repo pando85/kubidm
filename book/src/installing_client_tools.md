@@ -10,8 +10,8 @@
 >
 > Kubidm has no packages in Linux distributions, Homebrew, FreeBSD ports, crates.io or PyPI yet. Don't install a package
 > named `kubidm` from there: it doesn't come from this project. Our packages for Debian and Ubuntu come from
-> [our own repository](packaging/ppa_packages.md), and those for Arch Linux are
-> [`kubidm-clients` and `kubidm-clients-bin` in the AUR](#arch-linux).
+> [our own repository](packaging/ppa_packages.md), and those for Arch Linux are [in the AUR](#arch-linux): their names
+> start with `kubidm-clients` and `kubidm-unixd-clients`.
 
 ## Debian and Ubuntu
 
@@ -37,7 +37,9 @@ Both also install the command `kanidm`, so they replace `kanidm-clients`, and pa
 changed `/etc/kanidm/config`, pacman keeps it as `/etc/kanidm/config.pacsave`. Move it to `/etc/kubidm/config`. A sample
 configuration is in `/usr/share/kubidm/config`.
 
-The packages have no Unix integration (PAM and NSS).
+These two packages have the command line tool only. To sign in to the host with Kubidm accounts, install
+`kubidm-unixd-clients-bin` or `kubidm-unixd-clients` too, which come with the next release. They have the daemon and the
+PAM and NSS modules, see [PAM and nsswitch on Arch Linux](integrations/pam_and_nsswitch.md#arch-linux).
 
 ## From a release
 
@@ -57,7 +59,9 @@ sudo install -m 755 "${NAME}/kubidm" /usr/local/bin/kubidm
 ## Unix clients
 
 To sign in to Debian and Ubuntu hosts with Kubidm accounts, install the package `kubidm-unixd` from
-[our repository](packaging/ppa_packages.md). The packages of upstream Kanidm work with a Kubidm server too.
+[our repository](packaging/ppa_packages.md). For Arch Linux, see
+[PAM and nsswitch](integrations/pam_and_nsswitch.md#arch-linux). The packages of upstream Kanidm work with a Kubidm
+server too.
 
 ## Tools Container
 
