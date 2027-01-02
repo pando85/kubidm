@@ -343,7 +343,7 @@ async fn test_provider_sign_in_refused(
     }
 
     // High privilege accounts sign in here, not at a provider.
-    let member = Value::Refer(ANNA);
+    let member = Value::ReferN(ANNA);
     modify(
         idms,
         UUID_IDM_HIGH_PRIVILEGE,

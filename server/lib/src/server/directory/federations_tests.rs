@@ -4,7 +4,7 @@ const PROVIDER_ADMIN: Uuid = Uuid::from_u128(0x2f36_0000_0000_4000_8000_0000_000
 const LINK_ADMIN: Uuid = Uuid::from_u128(0x2f36_0000_0000_4000_8000_0000_0000_0002);
 const ADA: Uuid = Uuid::from_u128(0x2f36_0000_0000_4000_8000_0000_0000_0003);
 const BEN: Uuid = Uuid::from_u128(0x2f36_0000_0000_4000_8000_0000_0000_0004);
-const ROOT: Uuid = Uuid::from_u128(0x2f36_0000_0000_4000_8000_0000_0000_0005);
+const CHIEF: Uuid = Uuid::from_u128(0x2f36_0000_0000_4000_8000_0000_0000_0005);
 
 fn person(name: &str, uuid: Uuid) -> EntryInitNew {
     entry_init!(
@@ -34,12 +34,12 @@ async fn setup(server: &QueryServer) {
             person("link_admin", LINK_ADMIN),
             person("ada", ADA),
             person("ben", BEN),
-            person("root", ROOT),
+            person("chief", CHIEF),
         ])?;
         for (group, member) in [
             (UUID_IDM_OAUTH2_CLIENT_ADMINS, PROVIDER_ADMIN),
             (UUID_IDM_OAUTH2_ACCOUNT_ADMINS, LINK_ADMIN),
-            (UUID_IDM_HIGH_PRIVILEGE, ROOT),
+            (UUID_IDM_HIGH_PRIVILEGE, CHIEF),
         ] {
             txn.internal_modify_uuid(
                 group,
@@ -453,14 +453,14 @@ async fn test_federation_link_is_hidden_or_refused(server: &QueryServer) {
     // The role does not reach high privilege accounts.
     let admin = session(server, LINK_ADMIN, true).await;
     let mut txn = server.read().await.expect("txn");
-    let found = txn.directory_person_link(&admin, ROOT);
+    let found = txn.directory_person_link(&admin, CHIEF);
     drop(txn);
     assert!(
         !matches!(&found, Ok(Some(link)) if link.may_link),
         "{found:?}"
     );
     assert!(
-        change_link(server, &admin, ROOT, new_link(uuid, "sub-root"))
+        change_link(server, &admin, CHIEF, new_link(uuid, "sub-chief"))
             .await
             .is_err()
     );
