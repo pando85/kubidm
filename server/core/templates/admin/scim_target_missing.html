@@ -4,6 +4,7 @@
 
 (% block main %)
 <main id="main" class="k-stack">
+	(% if may_see_more_unlocked %)(% include "admin/locked_reading.html" %)(% endif %)
 	<div class="k-card k-empty">
 		(% include "kit/icons/search.html" %)
 		<h2>It may have been deleted</h2>

@@ -2,7 +2,7 @@ use crate::prelude::*;
 use std::collections::BTreeSet;
 
 use crate::filter::{Filter, FilterValid, FilterValidResolved};
-use crate::server::access::utils::check_time_restriction;
+use crate::server::access::utils::{check_reauth_max_age, check_time_restriction};
 use crate::server::delegation::{DelegationTemplate, DelegationTemplateGrant};
 
 use kubidm_proto::internal::Filter as ProtoFilter;
@@ -579,6 +579,24 @@ impl AccessControlProfile {
     /// Kubidm: is `now` in the time window of the profile? See `utils::check_time_restriction`.
     pub(crate) fn is_in_force(&self, now: time::OffsetDateTime) -> bool {
         check_time_restriction(self.time_restriction_start, self.time_restriction_end, now)
+    }
+
+    /// Kubidm: is this session unlocked as the profile asks for, and recently enough? The search
+    /// checks the same, see `search_filter_entry`.
+    pub(crate) fn is_unlocked_for(&self, ident: &Identity, now: time::OffsetDateTime) -> bool {
+        (!self.require_reauth || ident.access_scope() == AccessScope::ReadWrite)
+            && check_reauth_max_age(self.reauth_max_age, ident, now)
+    }
+
+    /// Kubidm: do both profiles have the same target? `false` does not say that they are about
+    /// different entries.
+    pub(crate) fn has_target_of(&self, other: &Self) -> bool {
+        match (&self.target, &other.target) {
+            (AccessControlTarget::Scope(ours), AccessControlTarget::Scope(theirs)) => {
+                ours == theirs
+            }
+            _ => false,
+        }
     }
 
     /// Kubidm: can this profile be about an entry with these classes that is not the reader? See

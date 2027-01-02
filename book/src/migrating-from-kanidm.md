@@ -51,9 +51,9 @@ own and is independent of upstream patch numbers.
 Release images are tagged `X.Y.Z`, `X.Y` and `latest`; `devel` follows the `master` branch. Pin `X.Y.Z` in production,
 and move it with each release: [only the newest release gets fixes](support.md#releases), also when you pin `X.Y`.
 
-Pre-releases are tagged only with their full version, such as `1.13.0-rc.6`, and do not move `X.Y` or `latest`. The
-current Kubidm release is the release candidate `1.13.0-rc.6`: `1.13` and `latest` are published with stable 1.13.0, so
-the examples below pin `1.13.0-rc.6`.
+Pre-releases are tagged only with their full version, such as `1.13.0-rc.7`, and do not move `X.Y` or `latest`. The
+current Kubidm release is the release candidate `1.13.0-rc.7`: `1.13` and `latest` are published with stable 1.13.0, so
+the examples below pin `1.13.0-rc.7`.
 
 Like the upstream images, every Kubidm image is published for `linux/amd64` and `linux/arm64` under the same tag, so the
 swap is the same on arm64 (aarch64) hosts: the container runtime pulls the image for its architecture.
@@ -96,6 +96,23 @@ begins with `A dynamic group has no members until this is corrected`, with the c
 back as soon as you do. See [Dynamic Groups Without Members](accounts/groups.md#dynamic-groups-without-members).
 
 Other dynamic groups can gain and lose members too, because Kubidm corrects those that did not follow their rule.
+
+### Default members of built-in groups
+
+Skip this if you never removed a member from a built-in group.
+
+The migration of a Kanidm 1.12 database adds the members that built-in groups ship with again, as the upgrade to Kanidm
+1.13 does. A member that you removed on purpose is back after the first start, with the rights of that group. An example
+is `idm_admins` in `idm_unix_admins`.
+
+Note them before you migrate. This command shows who is in a group now:
+
+```bash
+kanidm group list-members -D idm_admin idm_unix_admins
+```
+
+After the migration, [remove them again](#remove-default-members-again). The comparison of the memberships there also
+shows the ones that you did not note.
 
 ## The image swap
 
@@ -143,7 +160,7 @@ Docker:
 ```bash
 docker rm kanidmd
 docker run [your existing arguments] -v kanidmd:/data \
-    ghcr.io/pando85/kubidmd:1.13.0-rc.6
+    ghcr.io/pando85/kubidmd:1.13.0-rc.7
 ```
 
 Docker Compose:
@@ -152,7 +169,7 @@ Docker Compose:
  services:
    kanidmd:
 -    image: docker.io/kanidm/server:1.12.4
-+    image: ghcr.io/pando85/kubidmd:1.13.0-rc.6
++    image: ghcr.io/pando85/kubidmd:1.13.0-rc.7
      volumes:
        - kanidmd:/data
 ```
@@ -163,7 +180,7 @@ Kubernetes (Deployment or StatefulSet):
        containers:
          - name: kanidmd
 -          image: docker.io/kanidm/server:1.12.4
-+          image: ghcr.io/pando85/kubidmd:1.13.0-rc.6
++          image: ghcr.io/pando85/kubidmd:1.13.0-rc.7
 ```
 
 Everything else stays as it is: the volume and its mount at `/data`, `/data/server.toml` (including `db_path`, for
@@ -227,12 +244,31 @@ diff memberships-before.txt memberships-after.txt
   start. If a line `Corrected the access of an entry` names it with that group, Kanidm had left the membership wrong,
   and the person should not have had it. If not, a membership got lost: don't continue, keep the backup and
   [open an issue](https://github.com/pando85/kubidm/issues/new/choose).
+- A line `> <group> has member <member>` with a built-in group that you had before can be a default member that you had
+  removed, see [below](#remove-default-members-again).
 - Lines that start with `>` are new. Kubidm adds built-in groups, such as `idm_access_review_admins`,
   `idm_approval_admins`, `idm_dyngroup_admins` and `idm_scim_provisioning_admins`. Members of `idm_admins` and
   `system_admins` join them, and the new groups join `idm_high_privilege`. People join
   `idm_people_self_display_name_write`.
 - Look closely at a new line that names a person, or a group that you made. Only those built-in groups are expected
   there, and groups that the same log line says were gained.
+
+#### Remove default members again
+
+The migration adds the [default members of built-in groups](#default-members-of-built-in-groups) again. Remove each one
+that you don't want, and check the group:
+
+```bash
+kanidm group remove-members -D idm_admin idm_unix_admins idm_admins
+kanidm group list-members -D idm_admin idm_unix_admins
+```
+
+If `idm_admin` is refused, use `admin`.
+
+- A stable release adds them once, at its first start on the Kanidm database. Later starts don't add them again.
+- A release candidate adds them at every start. Remove them again after each restart. The stable release does not add
+  them to the database of a release candidate, so remove them once more after you moved to it.
+- `kubidmd domain remigrate` and an upgrade to a new `MAJOR.MINOR` add them again.
 
 For a deeper offline check, stop the server and run `kanidmd database verify -c /data/server.toml` with the Kubidm
 image.

@@ -23,7 +23,7 @@ pub(crate) mod rule_form;
 pub(crate) mod scim_target;
 pub(crate) mod server;
 mod shared;
-pub(super) use shared::Pager;
+pub(super) use shared::{unlock_return_path, Pager};
 
 pub fn admin_router() -> Router<ServerState> {
     let unguarded_router = Router::new()

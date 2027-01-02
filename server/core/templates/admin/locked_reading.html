@@ -1,0 +1,8 @@
+/* An access rule of the site only lets this account read some entries after the person confirms that it
+   is them. This must not say that there are any: it is the same if there are none. See admin/locked.html
+   for the referrer policy. */
+<div class="k-note">
+	(% include "kit/icons/lock.html" %)
+	<div class="k-min0"><p>You may see more here after you confirm that it's you.</p></div>
+	<a class="btn btn-secondary btn-sm" href="/ui/unlock" referrerpolicy="same-origin">Unlock</a>
+</div>

@@ -198,7 +198,7 @@ pub fn check_authorization_attributes_len(
 /// capable: a read-only one gains a privileged session, and a privileged one renews its
 /// last authentication (see `acp_reauth_max_age`). Read-only API tokens and other
 /// sessions can not.
-fn can_elevate(ident: &Identity) -> bool {
+pub(crate) fn can_elevate(ident: &Identity) -> bool {
     matches!(
         ident.access_scope(),
         AccessScope::ReadOnly | AccessScope::ReadWrite

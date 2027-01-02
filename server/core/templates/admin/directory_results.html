@@ -65,16 +65,8 @@
 (% when Rows::Nothing %)
 <div class="k-empty">
 	(% include "kit/icons/lock.html" %)
-	(% if results.is_groups() %)
-	<h2>There are no groups that you can see</h2>
-	<p>Your account has no right to read groups. Ask an administrator if you need it.</p>
-	(% else if results.is_clients() %)
-	<h2>There are no OAuth2 clients that you can see</h2>
-	<p>Either there are none, or your account has no right to read them.</p>
-	(% else %)
-	<h2>There is nobody that you can see</h2>
-	<p>Your account has no right to read other people. Ask an administrator if you need it.</p>
-	(% endif %)
+	<h2>(% if results.is_groups() %)There are no groups that you can see(% else if results.is_clients() %)There are no OAuth2 clients that you can see(% else %)There is nobody that you can see(% endif %)</h2>
+	<p>(% if results.may_see_more_unlocked %)Either there are none, your account has no right to see them, or an access rule hides them until you unlock.(% else if results.is_groups() %)Your account or this session has no right to read groups. Ask an administrator if you need it.(% else if results.is_clients() %)Either there are none, or your account or this session has no right to read them.(% else %)Your account or this session has no right to read other people. Ask an administrator if you need it.(% endif %)</p>
 </div>
 (% when Rows::TooMany %)
 <div class="k-empty">

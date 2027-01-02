@@ -21,13 +21,23 @@
 //! the answer is yes. Then the page may turn out to have nothing to change.
 //!
 //! The rights of an entry manager depend on the entries that they manage, so these are read.
+//!
+//! # Lists that need an unlocked session
+//!
+//! A site can set that an access control profile only lets somebody read in an unlocked session.
+//! Until then the lists leave out what it is about, and [`may_see_more_unlocked`] tells the pages to
+//! offer to unlock. It knows nothing but the profiles and the session of the reader. So the offer
+//! never says that there is an entry that the reader can't see, and is the same if there is none.
+//!
+//! [`may_see_more_unlocked`]: QueryServerReadTransaction::directory_may_see_more_unlocked
 
 use crate::prelude::*;
 use crate::schema::SchemaTransaction;
 use crate::server::access::profiles::{AccessControlProfile, AccessControlReceiver};
 use crate::server::access::{Access, AccessControlsTransaction, AccessEffectivePermission};
+use crate::server::authorization::can_elevate;
 use crate::server::delegation::may_administer_delegations;
-use crate::server::directory::allows;
+use crate::server::directory::{allows, DirectoryKind};
 use std::collections::BTreeSet;
 
 /// How many managed entries to check at once. One that counts is enough, and is mostly among the
@@ -54,6 +64,16 @@ enum AdminKind {
     Groups,
     OAuth2,
     ScimTargets,
+}
+
+impl From<DirectoryKind> for AdminKind {
+    fn from(kind: DirectoryKind) -> Self {
+        match kind {
+            DirectoryKind::People => AdminKind::People,
+            DirectoryKind::Groups => AdminKind::Groups,
+            DirectoryKind::Clients => AdminKind::OAuth2,
+        }
+    }
 }
 
 /// Classes that an entry of any of these kinds can have.
@@ -182,6 +202,66 @@ impl QueryServerReadTransaction<'_> {
         })
     }
 
+    /// May a list of this kind, or the page of one entry, show more after the reader confirms that
+    /// it is them? See the module documentation: this does not depend on what there is to see.
+    pub fn directory_may_see_more_unlocked(&self, ident: &Identity, kind: DirectoryKind) -> bool {
+        self.may_see_more_unlocked(ident, kind.into())
+    }
+
+    /// The same for the targets of SCIM provisioning.
+    pub fn scim_targets_may_see_more_unlocked(&self, ident: &Identity) -> bool {
+        self.may_see_more_unlocked(ident, AdminKind::ScimTargets)
+    }
+
+    fn may_see_more_unlocked(&self, ident: &Identity, kind: AdminKind) -> bool {
+        // Some sessions stay as they are: of an external identity provider, a token or a generated
+        // password.
+        if !can_elevate(ident) {
+            return false;
+        }
+        let access = self.get_accesscontrols();
+        let schema = self.get_schema();
+        let now = access.get_curtime();
+        let is_by_group = |acp: &AccessControlProfile| {
+            matches!(&acp.receiver, AccessControlReceiver::Group(groups)
+                if ident.get_memberof().is_some_and(|memberof| !memberof.is_disjoint(groups)))
+        };
+        // What the reader has now or gets by unlocking. Whether they manage an entry is not looked
+        // up, as the answer would tell that there is one.
+        let available: Vec<_> = access
+            .get_search()
+            .iter()
+            .filter(|search| {
+                let acp = &search.acp;
+                (is_by_group(acp) || matches!(acp.receiver, AccessControlReceiver::EntryManager))
+                    && acp.is_in_force(now)
+                    // Nobody is fast enough for this.
+                    && acp.reauth_max_age != Some(0)
+                    && kind.is_target_of(acp, schema)
+            })
+            .collect();
+
+        // Several profiles can add up to what the page needs.
+        let is_listed = kind
+            .listed_by()
+            .iter()
+            .all(|attr| available.iter().any(|search| search.attrs.contains(attr)));
+        // A profile that is locked gives nothing new if another one gives the same already.
+        let is_new = |attr: &Attribute| {
+            available.iter().any(|locked| {
+                locked.attrs.contains(attr)
+                    && !locked.acp.is_unlocked_for(ident, now)
+                    && !available.iter().any(|open| {
+                        open.attrs.contains(attr)
+                            && is_by_group(&open.acp)
+                            && open.acp.is_unlocked_for(ident, now)
+                            && open.acp.has_target_of(&locked.acp)
+                    })
+            })
+        };
+        is_listed && kind.listed_by().iter().any(is_new)
+    }
+
     /// Rights that come from the groups of the reader.
     fn admin_by_group(&self, ident: &Identity, kind: AdminKind) -> bool {
         let access = self.get_accesscontrols();
@@ -278,7 +358,9 @@ impl QueryServerReadTransaction<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::value::{AuthType, Session, SessionExtMetadata, SessionState};
     use kubidm_proto::internal::Filter as ProtoFilter;
+    use std::sync::Arc;
     use time::OffsetDateTime;
 
     const NOBODY: AdminPages = AdminPages {
@@ -677,6 +759,358 @@ mod tests {
         );
         txn.commit().expect("commit");
         assert_eq!(pages(server, READER).await, NOBODY);
+    }
+
+    /// Somebody with a session of this kind, which can only read now.
+    fn session(
+        txn: &mut QueryServerReadTransaction<'_>,
+        uuid: Uuid,
+        scope: SessionScope,
+    ) -> Identity {
+        let stored = txn.internal_search_uuid(uuid).expect("entry");
+        let mut entry = person("with_a_session", uuid);
+        for group in stored
+            .get_ava_refer(Attribute::MemberOf)
+            .into_iter()
+            .flatten()
+        {
+            entry.add_ava(Attribute::MemberOf, Value::ReferN(*group));
+        }
+        let session_id = Uuid::new_v4();
+        entry.add_ava(
+            Attribute::UserAuthTokenSession,
+            Value::Session(
+                session_id,
+                Session {
+                    label: "test".to_string(),
+                    state: SessionState::NeverExpires,
+                    issued_at: OffsetDateTime::UNIX_EPOCH,
+                    issued_by: IdentityId::User(uuid),
+                    cred_id: Uuid::new_v4(),
+                    scope,
+                    type_: AuthType::Passkey,
+                    ext_metadata: SessionExtMetadata::None,
+                },
+            ),
+        );
+        Identity::new(
+            IdentType::User(IdentUser {
+                entry: Arc::new(entry.into_sealed_committed()),
+            }),
+            Source::Internal,
+            session_id,
+            AccessScope::ReadOnly,
+            Limits::unlimited(),
+            None,
+        )
+    }
+
+    /// The reader after signing in, when nothing is unlocked.
+    fn locked(txn: &mut QueryServerReadTransaction<'_>) -> Identity {
+        session(txn, READER, SessionScope::PrivilegeCapable)
+    }
+
+    async fn offers(server: &QueryServer, kind: AdminKind) -> bool {
+        let mut txn = server.read().await.expect("txn");
+        let ident = locked(&mut txn);
+        txn.may_see_more_unlocked(&ident, kind)
+    }
+
+    /// Of what the list of people and the page of OTHER have for this reader.
+    fn sees_other(txn: &mut QueryServerReadTransaction<'_>, ident: &Identity) -> bool {
+        let people = DirectoryKind::People;
+        let list = txn.directory_list(ident, people, "", 1, 50).expect("list");
+        let is_listed = list.rows.iter().any(|row| row.uuid == OTHER);
+        let record = txn.directory_record(ident, people, OTHER);
+        assert_eq!(record.is_ok(), is_listed);
+        assert_eq!(list.total, if is_listed { 2 } else { 1 });
+        is_listed
+    }
+
+    /// READER may see all people, with this condition.
+    async fn setup_condition(server: &QueryServer, ct: Duration, attr: Attribute, value: Value) {
+        let mut txn = server.write(ct).await.expect("txn");
+        setup(&mut txn);
+        // The list needs all but the last, which the page of one person searches for.
+        let reads = [
+            Attribute::Class,
+            Attribute::Name,
+            Attribute::DisplayName,
+            Attribute::Uuid,
+        ];
+        let mut acp = profile(PROFILE, class_is(EntryClass::Person), &reads, None);
+        acp.add_ava(attr, value);
+        txn.internal_create(vec![acp]).expect("create");
+        txn.commit().expect("commit");
+    }
+
+    #[qs_test]
+    async fn test_unlocking_shows_more(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let people = DirectoryKind::People;
+        setup_condition(server, ct, Attribute::AcpRequireReauth, Value::Bool(true)).await;
+
+        let mut txn = server.read().await.expect("txn");
+        let ident = locked(&mut txn);
+        assert!(!sees_other(&mut txn, &ident));
+        assert!(txn.directory_may_see_more_unlocked(&ident, people));
+        // Only for what the profile is about.
+        assert!(!txn.directory_may_see_more_unlocked(&ident, DirectoryKind::Groups));
+        assert!(!txn.directory_may_see_more_unlocked(&ident, DirectoryKind::Clients));
+        assert!(!txn.scim_targets_may_see_more_unlocked(&ident));
+        // The list says the same, whatever is searched for and found.
+        for (query, total) in [("", 1), ("reader", 1), ("other", 0), ("nobody", 0)] {
+            let list = txn
+                .directory_list(&ident, people, query, 1, 50)
+                .expect("list");
+            assert_eq!(
+                (list.total, list.may_see_more_unlocked),
+                (total, true),
+                "{query}"
+            );
+        }
+
+        // Then there is nothing to offer.
+        let unlocked = ident.project_reauthenticated(txn.get_accesscontrols().get_curtime());
+        assert!(sees_other(&mut txn, &unlocked));
+        assert!(!txn.directory_may_see_more_unlocked(&unlocked, people));
+
+        // The profile is not for them.
+        let other = session(&mut txn, OTHER, SessionScope::PrivilegeCapable);
+        assert!(!txn.directory_may_see_more_unlocked(&other, people));
+        // Nobody who can confirm anything.
+        assert!(!txn.directory_may_see_more_unlocked(&Identity::from_internal(), people));
+    }
+
+    /// Unlocking would fail for these sessions.
+    #[qs_test]
+    async fn test_unlocking_is_not_possible(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let people = DirectoryKind::People;
+        setup_condition(server, ct, Attribute::AcpReauthMaxAge, Value::Uint32(300)).await;
+        let mut txn = server.read().await.expect("txn");
+        let now = txn.get_accesscontrols().get_curtime();
+        let too_old = now - time::Duration::seconds(301);
+
+        let ident = locked(&mut txn);
+        assert!(txn.directory_may_see_more_unlocked(&ident, people));
+
+        // A read-only API token. It is not one of the sessions, although there is one that can.
+        let mut token = ident.clone();
+        token.session_id = Uuid::new_v4();
+        // Signed in with an external identity provider.
+        let external = session(&mut txn, READER, SessionScope::ReadOnly);
+        // Signed in with a generated password: always unlocked, but too old for the profile.
+        let generated = session(&mut txn, READER, SessionScope::ReadWrite);
+        let generated_old = generated.project_reauthenticated(too_old);
+        for (what, ident) in [
+            ("token", token),
+            ("external", external),
+            ("generated password", generated_old),
+        ] {
+            assert!(!sees_other(&mut txn, &ident), "{what}");
+            assert!(
+                !txn.directory_may_see_more_unlocked(&ident, people),
+                "{what}"
+            );
+            let list = txn.directory_list(&ident, people, "", 1, 50).expect("list");
+            assert!(!list.may_see_more_unlocked, "{what}");
+        }
+        // While it is new, it sees all.
+        assert!(sees_other(
+            &mut txn,
+            &generated.project_reauthenticated(now)
+        ));
+    }
+
+    /// The offer must not tell that there is somebody else.
+    #[qs_test]
+    async fn test_unlocking_offer_does_not_depend_on_entries(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        setup_condition(server, ct, Attribute::AcpRequireReauth, Value::Bool(true)).await;
+        assert!(offers(server, AdminKind::People).await);
+
+        let mut txn = server.write(ct).await.expect("txn");
+        txn.internal_delete_uuid(OTHER).expect("delete");
+        txn.commit().expect("commit");
+        let mut txn = server.read().await.expect("txn");
+        let ident = locked(&mut txn);
+        let unlocked = ident.project_reauthenticated(txn.get_accesscontrols().get_curtime());
+        assert!(!sees_other(&mut txn, &unlocked));
+        assert!(txn.directory_may_see_more_unlocked(&ident, DirectoryKind::People));
+        drop(txn);
+
+        // Nor that the reader manages something: they don't.
+        let mut txn = server.write(ct).await.expect("txn");
+        let mut acp = profile(
+            Uuid::new_v4(),
+            class_is(EntryClass::Group),
+            &[Attribute::Class, Attribute::Name],
+            None,
+        );
+        acp.remove_ava(Attribute::AcpReceiverGroup);
+        acp.remove_ava(Attribute::Class);
+        for class in [
+            EntryClass::Object,
+            EntryClass::AccessControlProfile,
+            EntryClass::AccessControlTargetScope,
+            EntryClass::AccessControlReceiverEntryManager,
+            EntryClass::AccessControlSearch,
+        ] {
+            acp.add_ava(Attribute::Class, class.to_value());
+        }
+        acp.add_ava(Attribute::AcpRequireReauth, Value::Bool(true));
+        txn.internal_create(vec![acp]).expect("create");
+        txn.commit().expect("commit");
+        assert!(offers(server, AdminKind::Groups).await);
+    }
+
+    /// An unlocked session can be too old for a profile.
+    #[qs_test]
+    async fn test_unlocking_again_shows_more(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let people = DirectoryKind::People;
+        setup_condition(server, ct, Attribute::AcpReauthMaxAge, Value::Uint32(300)).await;
+
+        let mut txn = server.read().await.expect("txn");
+        let now = txn.get_accesscontrols().get_curtime();
+        let ident = locked(&mut txn);
+        for (session, sees, offer) in [
+            (ident.clone(), false, true),
+            (ident.project_reauthenticated(now), true, false),
+            (
+                ident.project_reauthenticated(now - time::Duration::seconds(299)),
+                true,
+                false,
+            ),
+            (
+                ident.project_reauthenticated(now - time::Duration::seconds(301)),
+                false,
+                true,
+            ),
+        ] {
+            assert_eq!(sees_other(&mut txn, &session), sees);
+            assert_eq!(txn.directory_may_see_more_unlocked(&session, people), offer);
+        }
+        drop(txn);
+
+        // No session is ever new enough.
+        let mut txn = server.write(ct).await.expect("txn");
+        txn.internal_modify_uuid(
+            PROFILE,
+            &ModifyList::new_purge_and_set(Attribute::AcpReauthMaxAge, Value::Uint32(0)),
+        )
+        .expect("modify");
+        txn.commit().expect("commit");
+        assert!(!offers(server, AdminKind::People).await);
+    }
+
+    #[qs_test]
+    async fn test_unlocking_shows_nothing_more(server: &QueryServer) {
+        let ct = duration_from_epoch_now();
+        let now = OffsetDateTime::UNIX_EPOCH + ct;
+        let hour = time::Duration::hours(1);
+        let list = [Attribute::Class, Attribute::Name, Attribute::DisplayName];
+        let mut txn = server.write(ct).await.expect("txn");
+        setup(&mut txn);
+        txn.commit().expect("commit");
+        for kind in [
+            AdminKind::People,
+            AdminKind::Groups,
+            AdminKind::OAuth2,
+            AdminKind::ScimTargets,
+        ] {
+            // No built-in profile asks for it.
+            assert!(!offers(server, kind).await, "{kind:?}");
+        }
+
+        let create =
+            |target: ProtoFilter, reads: &[Attribute], conditions: &[(Attribute, Value)]| {
+                let mut acp = profile(Uuid::new_v4(), target, reads, None);
+                for (attr, value) in conditions {
+                    acp.add_ava(attr.clone(), value.clone());
+                }
+                acp
+            };
+        let person = || class_is(EntryClass::Person);
+        let locked = (Attribute::AcpRequireReauth, Value::Bool(true));
+        let over = (
+            Attribute::AcpTimeRestrictionEnd,
+            Value::DateTime(now - hour),
+        );
+        let later = (
+            Attribute::AcpTimeRestrictionStart,
+            Value::DateTime(now + hour),
+        );
+        for (what, profiles, expected) in [
+            ("no condition", vec![create(person(), &list, &[])], false),
+            (
+                "locked",
+                vec![create(person(), &list, std::slice::from_ref(&locked))],
+                true,
+            ),
+            (
+                "its time is over",
+                vec![create(person(), &list, &[locked.clone(), over])],
+                false,
+            ),
+            (
+                "its time has not come",
+                vec![create(person(), &list, &[locked.clone(), later])],
+                false,
+            ),
+            (
+                "only the reader",
+                vec![create(
+                    ProtoFilter::SelfUuid,
+                    &list,
+                    std::slice::from_ref(&locked),
+                )],
+                false,
+            ),
+            (
+                "not enough for the list",
+                vec![create(person(), &list[..2], std::slice::from_ref(&locked))],
+                false,
+            ),
+            (
+                "enough together",
+                vec![
+                    create(person(), &list[..2], &[]),
+                    create(person(), &list[2..], std::slice::from_ref(&locked)),
+                ],
+                true,
+            ),
+            (
+                "the same without a condition",
+                vec![
+                    create(person(), &list, &[]),
+                    create(person(), &list, std::slice::from_ref(&locked)),
+                ],
+                false,
+            ),
+            (
+                "only more about them",
+                vec![
+                    create(person(), &list, &[]),
+                    create(person(), &[Attribute::Mail], &[locked]),
+                ],
+                false,
+            ),
+        ] {
+            let uuids: Vec<_> = profiles.iter().filter_map(|acp| acp.get_uuid()).collect();
+            assert_eq!(uuids.len(), profiles.len());
+            let mut txn = server.write(ct).await.expect("txn");
+            txn.internal_create(profiles).expect("create");
+            txn.commit().expect("commit");
+            assert_eq!(offers(server, AdminKind::People).await, expected, "{what}");
+
+            let mut txn = server.write(ct).await.expect("txn");
+            for uuid in uuids {
+                txn.internal_delete_uuid(uuid).expect("delete");
+            }
+            txn.commit().expect("commit");
+        }
     }
 
     /// Every class that an entry has must count as possible for its kind. This finds built-in

@@ -11,6 +11,51 @@ storage-compatible upstream Kanidm series and `PATCH` is Kubidm's own.
 
 Target: Kubidm 1.13.0 (Cargo version `1.13.0-dev`).
 
+### Added
+
+- Backups: after a change of the encryption key, the old ones can stay in the configuration as
+  `[[online_backup.encryption.previous_keys]]`. Restores, verifications and point-in-time recovery then open old backups
+  with them, also if the key was changed several times between the base backup and the target. Before, `recover` refused
+  that. New backups always use the current key. An old key that is missing only logs a warning until a restore needs it.
+  Keep each one as long as a backup or WAL segment that needs it. Older versions ignore the setting. `recover` refuses a
+  base backup of an older version that only a previous key opens, unless the new flag `--allow-previous-key-base` is
+  set. So take an online backup before the first change of the key after this upgrade: targets after it don't need the
+  flag. With base backups in S3, wait for the scheduled one. In the Helm chart it is
+  `config.onlineBackup.encryption.previousKeys`. See
+  [Previous Keys](https://pando85.github.io/kubidm/master/backup_and_restore.html#previous-keys)
+- Backups: the manifest of the WAL archive now lists the SHA-256 of every base backup. `recover` refuses a base backup
+  that was damaged or replaced. See
+  [The Sealed Manifest](https://pando85.github.io/kubidm/master/backup_and_restore.html#the-sealed-manifest)
+
+### Changed
+
+- Outbound SCIM: switching a target off, or to a trial, also stops a run that has already started. Before, it went on
+  for 10 minutes or longer. Only the change that is being sent at that moment can still arrive, and the next run after
+  switching on does the rest. See
+  [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
+
+### Fixed
+
+- Backups to S3: an `endpoint` that has a path but no `/` at the end, such as `https://example.com/storage/v1/s3`, now
+  works. Before, the name of the bucket was added without a `/` in between. This comes with an update of the AWS SDK
+
+## [v1.13.0-rc.7] - 2027-01-02
+
+Seventh Kubidm release candidate, a pre-release: the `1.13` and `latest` image tags are not moved; pin
+`ghcr.io/pando85/kubidmd:1.13.0-rc.7` (and `kubidm-tools`, `radius`). Stable 1.13.0 follows once the rc has soaked and
+upstream Kanidm finalises its 1.13 storage series.
+
+**Upgrading from 1.13.0-rc.6:** back up first, and **upgrade every server** in the same window. Update the Unix packages
+on each host too, and then restart `kubidm-unixd` and `kubidm-unixd-tasks`. There are two things to check before: the
+minimum password lengths that you set, and the dates of local accounts on hosts with `kubidm-unixd`, both below. Like
+every release candidate, this one adds the default members of built-in groups again at every start: see
+[Remove default members again](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html#remove-default-members-again).
+The Kubidm extension level stays at 8. To go back, stop every server and restore the backup with 1.13.0-rc.6. If you set
+`password_minimum_strength`, remove it from `server.toml` first. See
+[Roll back](https://pando85.github.io/kubidm/master/runbooks/upgrade_kubidm.html#roll-back). If you come from an older
+release candidate, read the sections below too. To migrate from Kanidm 1.12, see
+[Migrating from Kanidm](https://pando85.github.io/kubidm/master/migrating-from-kanidm.html).
+
 **Check before upgrading:** a password minimum length that you set earlier can take effect now, and be shorter than what
 was in force. Until now a value below 15 was silently ignored if a password alone is enough to sign in, and one below 10
 always. For example, with 12 set and password-only sign-in, new passwords needed 15 characters and will need 12. The
@@ -73,10 +118,10 @@ already has is still accepted.
   matters for a sign-in without a password, such as with an SSH key, for `cron` and for `su` as root:
   - It counts for accounts past their expiry date, and for accounts whose password has expired and was not changed
     within its inactivity period. Root is no exception
-  - **This includes accounts with a locked password that only use SSH keys.** If one of their dates has passed, they
-    could sign in until now, and can't after the upgrade
-  - **Before you upgrade**, run `chage -l <account>` for each local account that you need. If "Account expires" is in
-    the past, remove the date with `chage -E -1 <account>`. If "Password inactive" is in the past,
+  - **This includes accounts with a locked password that only use SSH keys.** If one of their dates is today or has
+    passed, they could sign in until now, and can't after the upgrade
+  - **Before you upgrade**, run `chage -l <account>` for each local account that you need. If "Account expires" is today
+    or in the past, remove the date with `chage -E -1 <account>`. If "Password inactive" is today or in the past,
     `chage -M -1 <account>` switches the password age off. To keep it, use `chage -I -1 <account>`, which removes only
     the inactivity period: then the person is asked for a new password, which doesn't work for a locked one
   - In programs that run as root, `pam_kubidm` reads the dates itself, so a change counts at once. In others they come
@@ -87,7 +132,7 @@ already has is still accepted.
 ### Added
 
 - Arch Linux: the Unix integration (daemon, PAM and NSS modules) in the AUR as `kubidm-unixd-clients` and
-  `kubidm-unixd-clients-bin`, from the next release. See
+  `kubidm-unixd-clients-bin`, published after each release. See
   [PAM and nsswitch](https://pando85.github.io/kubidm/master/integrations/pam_and_nsswitch.html#arch-linux)
 - The Debian and Ubuntu package `kubidm-unixd` has shell completions for `kubidm-unix` and `kubidm_ssh_authorizedkeys`
 - Administrators can end the sessions of another person, with `kubidm person session status` and `destroy`. Before, the
@@ -107,27 +152,13 @@ already has is still accepted.
   anything, and compared with Kubidm at once. Before it is switched on, the page says what is deactivated or deleted
   there. **Admin > This server** links to the targets that need a look. See
   [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
-
-- Backups: after a change of the encryption key, the old ones can stay in the configuration as
-  `[[online_backup.encryption.previous_keys]]`. Restores, verifications and point-in-time recovery then open old backups
-  with them, also if the key was changed several times between the base backup and the target. Before, `recover` refused
-  that. New backups always use the current key. An old key that is missing only logs a warning until a restore needs it.
-  Keep each one as long as a backup or WAL segment that needs it. Older versions ignore the setting. `recover` refuses a
-  base backup of an older version that only a previous key opens, unless the new flag `--allow-previous-key-base` is
-  set. So take an online backup before the first change of the key after this upgrade: targets after it don't need the
-  flag. With base backups in S3, wait for the scheduled one. In the Helm chart it is
-  `config.onlineBackup.encryption.previousKeys`. See
-  [Previous Keys](https://pando85.github.io/kubidm/master/backup_and_restore.html#previous-keys)
-- Backups: the manifest of the WAL archive now lists the SHA-256 of every base backup. `recover` refuses a base backup
-  that was damaged or replaced. See
-  [The Sealed Manifest](https://pando85.github.io/kubidm/master/backup_and_restore.html#the-sealed-manifest)
+- Web interface: if an access rule lets somebody read only after they confirmed that it is them, the admin pages now
+  offer to unlock. Before, the lists were empty and said to ask an administrator. The offer doesn't say whether there is
+  more to see. No built-in rule is like this, unless you
+  [set a condition](https://pando85.github.io/kubidm/master/access_control/intro.html#step-up-and-time-restrictions-on-access-control-profiles)
 
 ### Changed
 
-- Outbound SCIM: switching a target off, or to a trial, also stops a run that has already started. Before, it went on
-  for 10 minutes or longer. Only the change that is being sent at that moment can still arrive, and the next run after
-  switching on does the rest. See
-  [Outbound SCIM Provisioning](https://pando85.github.io/kubidm/master/integrations/scim_provisioning.html#in-the-web-interface)
 - The minimum password length can be configured in both directions. The value of
   `kubidm group account-policy password-minimum-length` now also counts below the defaults, for the account password and
   for the UNIX password. If several groups set one, the largest counts, and groups that set none don't take part.
@@ -171,8 +202,6 @@ already has is still accepted.
 
 ### Fixed
 
-- Backups to S3: an `endpoint` that has a path but no `/` at the end, such as `https://example.com/storage/v1/s3`, now
-  works. Before, the name of the bucket was added without a `/` in between. This comes with an update of the AWS SDK
 - Hosts with `kubidm-unixd`: the PAM module wrote its error messages to the standard output of the program that loaded
   it. While `kubidm-unixd` was stopped, a script that read the output of `sudo` got error lines in it, also for local
   accounts. The messages now go to the standard error output
@@ -203,6 +232,9 @@ already has is still accepted.
   an alert on 503 no longer covers this. The new metric `kubidm_replication_peers_rejected` counts such suppliers: **add
   the alert `KubidmSupplierRejected`**, and find out which server is outdated before you refresh one, see
   [This Node Refuses a Supplier](https://pando85.github.io/kubidm/master/runbooks/replication.html#this-node-refuses-a-supplier)
+- Web interface: after unlocking, you only get back to a page of this server that offers to unlock. With a prepared
+  link, another site could send you to an address of its own after you confirmed that it is you, or sign you out. It got
+  no credentials and no session. If you come from a list, it now keeps your search
 
 ## [v1.13.0-rc.6] - 2026-12-31
 
