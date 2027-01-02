@@ -46,7 +46,7 @@ enum Source {
 }
 
 impl RequestOptions {
-    fn connect_to_daemon(self) -> Source {
+    fn connect_to_daemon(&mut self) -> Source {
         let maybe_blocking_client = CLIENT.with_borrow(|tls_value| tls_value.clone());
 
         if let Some(client) = maybe_blocking_client {
@@ -57,7 +57,7 @@ impl RequestOptions {
         match self {
             RequestOptions::Main { config_path } => {
                 let maybe_client = PamNssConfig::new()
-                    .read_options_from_optional_config(config_path)
+                    .read_options_from_optional_config(*config_path)
                     .ok()
                     .and_then(|cfg| {
                         DaemonClientBlocking::new(cfg.sock_path.as_str(), cfg.unix_sock_timeout)
@@ -69,9 +69,7 @@ impl RequestOptions {
                     let _ = CLIENT.replace(Some(client.clone()));
                     Source::Daemon(client)
                 } else {
-                    let users = read_etc_passwd_file(SYSTEM_PASSWD_PATH).unwrap_or_default();
-                    // let groups = read_etc_group_file(SYSTEM_GROUP_PATH).unwrap_or_default();
-                    let shadow = read_etc_shadow_file(SYSTEM_SHADOW_PATH).unwrap_or_default();
+                    let (users, shadow) = self.local_files();
                     Source::Fallback {
                         users,
                         // groups,
@@ -80,22 +78,45 @@ impl RequestOptions {
                 }
             }
             #[cfg(test)]
-            RequestOptions::Test {
-                socket,
-                users,
-                // groups,
-                shadow,
-            } => {
-                if let Some(socket) = socket {
+            RequestOptions::Test { socket, .. } => {
+                if let Some(socket) = socket.take() {
                     let client = DaemonClientBlocking::from(socket);
                     let _ = CLIENT.replace(Some(client.clone()));
                     Source::Daemon(client)
                 } else {
+                    let (users, shadow) = self.local_files();
                     Source::Fallback { users, shadow }
                 }
             }
         }
     }
+
+    /// The local accounts as they are now. Only root can read their passwords, so for others the
+    /// second list is empty.
+    fn local_files(&self) -> (Vec<EtcUser>, Vec<EtcShadow>) {
+        match self {
+            RequestOptions::Main { .. } => (
+                read_etc_passwd_file(SYSTEM_PASSWD_PATH).unwrap_or_default(),
+                // read_etc_group_file(SYSTEM_GROUP_PATH).unwrap_or_default(),
+                read_etc_shadow_file(SYSTEM_SHADOW_PATH).unwrap_or_default(),
+            ),
+            #[cfg(test)]
+            RequestOptions::Test { users, shadow, .. } => (users.clone(), shadow.clone()),
+        }
+    }
+}
+
+fn find_local_account(
+    account_id: &str,
+    (users, shadow): (Vec<EtcUser>, Vec<EtcShadow>),
+) -> Option<EtcShadow> {
+    if !users.iter().any(|etcuser| etcuser.name == account_id) {
+        return None;
+    }
+
+    shadow
+        .into_iter()
+        .find(|etcshadow| etcshadow.name == account_id)
 }
 
 pub trait PamHandler {
@@ -124,10 +145,11 @@ pub trait PamHandler {
     fn prompt_for_mfacode(&self) -> PamResult<Option<String>>;
 }
 
-pub fn sm_authenticate_connected<P: PamHandler>(
+fn sm_authenticate_connected<P: PamHandler>(
     pamh: &P,
     opts: &ModuleOptions,
-    _current_time: OffsetDateTime,
+    req_opt: &RequestOptions,
+    current_time: OffsetDateTime,
     daemon_client: &DaemonClientBlocking,
 ) -> PamResultCode {
     let info = match pamh.service_info() {
@@ -160,15 +182,36 @@ pub fn sm_authenticate_connected<P: PamHandler>(
         None
     };
 
-    let mut req = ClientRequest::PamAuthenticateInit { account_id, info };
+    // What was entered, in case that we have to check it ourselves.
+    let mut entered: Option<String> = None;
+
+    // The daemon can't check the password of a local account if it does not know it, or not as it is
+    // now, and it can be stopped or busy. Our module can be the only one in the stack, so check it
+    // here if we can. If not, this changes nothing, and nobody is asked for a password in vain.
+    let without_daemon =
+        |password: Option<String>, otherwise: PamResultCode| match find_local_account(
+            &account_id,
+            req_opt.local_files(),
+        ) {
+            Some(shadow) if shadow.password.is_valid() => {
+                debug!("Checking the password of a local account without the daemon");
+                check_local_password(pamh, current_time, &shadow, password)
+            }
+            _ => otherwise,
+        };
+
+    let mut req = ClientRequest::PamAuthenticateInit {
+        account_id: account_id.clone(),
+        info,
+    };
 
     loop {
         let client_response = match daemon_client.call_and_wait(req, timeout) {
             Ok(r) => r,
             Err(err) => {
-                // Something unrecoverable occurred, bail and stop everything
-                error!(?err, "PAM_AUTH_ERR");
-                return PamResultCode::PAM_AUTH_ERR;
+                // Something unrecoverable occurred, the daemon won't answer.
+                error!(?err, "No answer from the daemon");
+                return without_daemon(stacked_authtok.or(entered), PamResultCode::PAM_AUTH_ERR);
             }
         };
 
@@ -189,11 +232,12 @@ pub fn sm_authenticate_connected<P: PamHandler>(
                 response: PamAuthResponse::Unknown,
                 session_id: _,
             } => {
-                if opts.ignore_unknown_user {
-                    return PamResultCode::PAM_IGNORE;
+                let unknown = if opts.ignore_unknown_user {
+                    PamResultCode::PAM_IGNORE
                 } else {
-                    return PamResultCode::PAM_USER_UNKNOWN;
-                }
+                    PamResultCode::PAM_USER_UNKNOWN
+                };
+                return without_daemon(stacked_authtok.or(entered), unknown);
             }
             ClientResponse::PamAuthenticateStepResponse {
                 response: PamAuthResponse::Password,
@@ -211,6 +255,8 @@ pub fn sm_authenticate_connected<P: PamHandler>(
                         Err(err) => return err,
                     }
                 };
+
+                entered = Some(cred.clone());
 
                 // Now setup the request for the next loop.
                 timeout = None;
@@ -374,7 +420,7 @@ pub fn sm_authenticate_connected<P: PamHandler>(
 
             ClientResponse::Error(err) => {
                 error!("Error from kubidm-unixd: {}", err);
-                return PamResultCode::PAM_AUTH_ERR;
+                return without_daemon(stacked_authtok.or(entered), PamResultCode::PAM_AUTH_ERR);
             }
             ClientResponse::Ok
             | ClientResponse::SshKeys(_)
@@ -391,7 +437,7 @@ pub fn sm_authenticate_connected<P: PamHandler>(
     } // while true, continue calling PamAuthenticateStep until we get a decision.
 }
 
-pub fn sm_authenticate_fallback<P: PamHandler>(
+fn sm_authenticate_fallback<P: PamHandler>(
     pamh: &P,
     opts: &ModuleOptions,
     current_time: OffsetDateTime,
@@ -403,32 +449,17 @@ pub fn sm_authenticate_fallback<P: PamHandler>(
         Err(err) => return err,
     };
 
-    let user = users.into_iter().find(|etcuser| etcuser.name == account_id);
-
-    let shadow = shadow
-        .into_iter()
-        .find(|etcshadow| etcshadow.name == account_id);
-
-    let (_user, shadow) = match (user, shadow) {
-        (Some(user), Some(shadow)) => (user, shadow),
-        _ => {
-            if opts.ignore_unknown_user {
-                debug!("PamResultCode::PAM_IGNORE");
-                return PamResultCode::PAM_IGNORE;
-            } else {
-                debug!("PamResultCode::PAM_USER_UNKNOWN");
-                return PamResultCode::PAM_USER_UNKNOWN;
-            }
+    let Some(shadow) = find_local_account(&account_id, (users, shadow)) else {
+        if opts.ignore_unknown_user {
+            debug!("PamResultCode::PAM_IGNORE");
+            return PamResultCode::PAM_IGNORE;
+        } else {
+            debug!("PamResultCode::PAM_USER_UNKNOWN");
+            return PamResultCode::PAM_USER_UNKNOWN;
         }
     };
 
-    if AccountAging::from(&shadow).is_expired(current_time) {
-        debug!("PamResultCode::PAM_ACCT_EXPIRED");
-        return PamResultCode::PAM_ACCT_EXPIRED;
-    };
-
-    // All checks passed! We can now proceed to authenticate the account.
-    let mut stacked_authtok = if opts.use_first_pass {
+    let stacked_authtok = if opts.use_first_pass {
         match pamh.authtok() {
             Ok(authtok) => authtok,
             Err(err) => return err,
@@ -437,10 +468,23 @@ pub fn sm_authenticate_fallback<P: PamHandler>(
         None
     };
 
-    let mut authtok = None;
-    std::mem::swap(&mut authtok, &mut stacked_authtok);
+    check_local_password(pamh, current_time, &shadow, stacked_authtok)
+}
 
-    let cred = if let Some(cred) = authtok {
+/// Check the password of a local account, and ask for it if there is none yet.
+fn check_local_password<P: PamHandler>(
+    pamh: &P,
+    current_time: OffsetDateTime,
+    shadow: &EtcShadow,
+    password: Option<String>,
+) -> PamResultCode {
+    if AccountAging::from(shadow).is_expired(current_time) {
+        debug!("PamResultCode::PAM_ACCT_EXPIRED");
+        return PamResultCode::PAM_ACCT_EXPIRED;
+    };
+
+    // All checks passed! We can now proceed to authenticate the account.
+    let cred = if let Some(cred) = password {
         cred
     } else {
         match pamh.prompt_for_password() {
@@ -460,12 +504,12 @@ pub fn sm_authenticate_fallback<P: PamHandler>(
 pub fn sm_authenticate<P: PamHandler>(
     pamh: &P,
     opts: &ModuleOptions,
-    req_opt: RequestOptions,
+    mut req_opt: RequestOptions,
     current_time: OffsetDateTime,
 ) -> PamResultCode {
     match req_opt.connect_to_daemon() {
         Source::Daemon(daemon_client) => {
-            sm_authenticate_connected(pamh, opts, current_time, &daemon_client)
+            sm_authenticate_connected(pamh, opts, &req_opt, current_time, &daemon_client)
         }
         Source::Fallback { users, shadow } => {
             sm_authenticate_fallback(pamh, opts, current_time, users, shadow)
@@ -476,7 +520,7 @@ pub fn sm_authenticate<P: PamHandler>(
 pub fn acct_mgmt<P: PamHandler>(
     pamh: &P,
     opts: &ModuleOptions,
-    req_opt: RequestOptions,
+    mut req_opt: RequestOptions,
     current_time: OffsetDateTime,
 ) -> PamResultCode {
     let info = match pamh.service_info() {
@@ -501,6 +545,13 @@ pub fn acct_mgmt<P: PamHandler>(
 
     match req_opt.connect_to_daemon() {
         Source::Daemon(daemon_client) => {
+            // For a local account, the dates as they are now count. The daemon can have old ones, it
+            // can be stopped or busy, and our module can be the only one in the stack.
+            if let Some(shadow) = find_local_account(&account_id, req_opt.local_files()) {
+                debug!("Checking the dates of a local account without the daemon");
+                return check_local_dates(current_time, &shadow);
+            }
+
             let req = ClientRequest::PamAccountAllowed { account_id, info };
             match daemon_client.call_and_wait(req, None) {
                 Ok(r) => match r {
@@ -534,41 +585,37 @@ pub fn acct_mgmt<P: PamHandler>(
             }
         }
         Source::Fallback { users, shadow } => {
-            let user = users.into_iter().find(|etcuser| etcuser.name == account_id);
-
-            let shadow = shadow
-                .into_iter()
-                .find(|etcshadow| etcshadow.name == account_id);
-
-            let (_user, shadow) = match (user, shadow) {
-                (Some(user), Some(shadow)) => (user, shadow),
-                _ => {
-                    if opts.ignore_unknown_user {
-                        debug!("PamResultCode::PAM_IGNORE");
-                        return PamResultCode::PAM_IGNORE;
-                    } else {
-                        debug!("PamResultCode::PAM_USER_UNKNOWN");
-                        return PamResultCode::PAM_USER_UNKNOWN;
-                    }
+            let Some(shadow) = find_local_account(&account_id, (users, shadow)) else {
+                if opts.ignore_unknown_user {
+                    debug!("PamResultCode::PAM_IGNORE");
+                    return PamResultCode::PAM_IGNORE;
+                } else {
+                    debug!("PamResultCode::PAM_USER_UNKNOWN");
+                    return PamResultCode::PAM_USER_UNKNOWN;
                 }
             };
 
-            match AccountAging::from(&shadow).validity(current_time) {
-                AccountValidity::Expired => {
-                    debug!("PamResultCode::PAM_ACCT_EXPIRED");
-                    PamResultCode::PAM_ACCT_EXPIRED
-                }
-                AccountValidity::PasswordInactive => {
-                    debug!("PamResultCode::PAM_AUTHTOK_EXPIRED");
-                    PamResultCode::PAM_AUTHTOK_EXPIRED
-                }
-                // As the daemon answers. We can't change a password, so asking for a new one would
-                // lock the account out if no other module can.
-                AccountValidity::PasswordChangeRequired | AccountValidity::Valid => {
-                    debug!("PAM_SUCCESS");
-                    PamResultCode::PAM_SUCCESS
-                }
-            }
+            check_local_dates(current_time, &shadow)
+        }
+    }
+}
+
+/// Whether a local account may be used, apart from its password.
+fn check_local_dates(current_time: OffsetDateTime, shadow: &EtcShadow) -> PamResultCode {
+    match AccountAging::from(shadow).validity(current_time) {
+        AccountValidity::Expired => {
+            debug!("PamResultCode::PAM_ACCT_EXPIRED");
+            PamResultCode::PAM_ACCT_EXPIRED
+        }
+        AccountValidity::PasswordInactive => {
+            debug!("PamResultCode::PAM_AUTHTOK_EXPIRED");
+            PamResultCode::PAM_AUTHTOK_EXPIRED
+        }
+        // As the daemon answers. We can't change a password, so asking for a new one would
+        // lock the account out if no other module can.
+        AccountValidity::PasswordChangeRequired | AccountValidity::Valid => {
+            debug!("PAM_SUCCESS");
+            PamResultCode::PAM_SUCCESS
         }
     }
 }
@@ -576,7 +623,7 @@ pub fn acct_mgmt<P: PamHandler>(
 pub fn sm_open_session<P: PamHandler>(
     pamh: &P,
     _opts: &ModuleOptions,
-    req_opt: RequestOptions,
+    mut req_opt: RequestOptions,
 ) -> PamResultCode {
     let info = match pamh.service_info() {
         Ok(info) => info,

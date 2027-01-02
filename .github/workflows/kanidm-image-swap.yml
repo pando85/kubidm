@@ -394,6 +394,11 @@ jobs:
           tool: cargo-deb
       - name: Run unix drop-in test
         run: ./scripts/test-unix-drop-in.sh debian:trixie
+      - name: Run unix drop-in test on Ubuntu
+        # The release of the runner, which has built the packages.
+        run: |
+          . /etc/os-release
+          ./scripts/test-unix-drop-in.sh --no-build "ubuntu:${VERSION_ID}"
       - name: Test the apt repository with these packages
         run: |
           sudo apt-get install -y apt-utils dpkg-dev

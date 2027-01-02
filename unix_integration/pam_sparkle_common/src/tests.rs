@@ -5,10 +5,16 @@ use crate::{
     pam::ModuleOptions,
 };
 use sparkle_unix_common::{
+    client_sync::UnixStream,
     unix_passwd::{CryptPw, EtcShadow, EtcUser},
-    unix_proto::{DeviceAuthorizationResponse, PamServiceInfo},
+    unix_proto::{ClientResponse, DeviceAuthorizationResponse, PamAuthResponse, PamServiceInfo},
 };
-use std::{collections::VecDeque, str::FromStr, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    io::{Read, Write},
+    str::FromStr,
+    sync::Mutex,
+};
 use time::OffsetDateTime;
 
 impl RequestOptions {
@@ -531,5 +537,317 @@ fn pam_fallback_sm_setcred() {
     assert_eq!(
         core::sm_setcred(&pamh, &mod_opts),
         PamResultCode::PAM_SUCCESS
+    );
+}
+
+/// A daemon that gives these answers, one for each request, and then none. The files are the ones of
+/// the fallback fixture.
+fn daemon_fixture(answers: Vec<ClientResponse>) -> RequestOptions {
+    // The module keeps its connection for the next call in the same thread.
+    core::CLIENT.set(None);
+
+    let (socket, mut daemon) = UnixStream::pair().expect("socket pair");
+
+    std::thread::spawn(move || {
+        // Each message has its length in front.
+        for answer in answers {
+            let mut len = [0u8; 4];
+            daemon.read_exact(&mut len).expect("request length");
+            let mut request = vec![0; u32::from_be_bytes(len) as usize];
+            daemon.read_exact(&mut request).expect("request");
+
+            let answer = serde_json::to_vec(&answer).expect("serialise");
+            let len = u32::try_from(answer.len()).expect("answer length");
+            daemon
+                .write_all(&[len.to_be_bytes().as_slice(), &answer].concat())
+                .expect("answer");
+        }
+    });
+
+    match RequestOptions::fallback_fixture() {
+        RequestOptions::Test { users, shadow, .. } => RequestOptions::Test {
+            socket: Some(socket),
+            users,
+            shadow,
+        },
+        other => other,
+    }
+}
+
+fn step(response: PamAuthResponse) -> ClientResponse {
+    ClientResponse::PamAuthenticateStepResponse {
+        response,
+        session_id: 1,
+    }
+}
+
+fn authenticate(
+    answers: Vec<ClientResponse>,
+    mod_opts: &ModuleOptions,
+    test_time: OffsetDateTime,
+    events: Vec<Event>,
+) -> PamResultCode {
+    let pamh = TestHandler::from(
+        [Event::ServiceInfo(PamServiceInfo::default())]
+            .into_iter()
+            .chain(events)
+            .collect::<Vec<_>>(),
+    );
+    core::sm_authenticate(&pamh, mod_opts, daemon_fixture(answers), test_time)
+}
+
+/// The daemon doesn't know the current password of a local account, so the file decides. There is
+/// one prompt.
+#[test]
+fn pam_connected_sm_authenticate_unknown_reads_the_file() {
+    for account in ["root", "tobias"] {
+        for (password, expected) in [
+            ("a", PamResultCode::PAM_SUCCESS),
+            ("wrong", PamResultCode::PAM_AUTH_ERR),
+        ] {
+            assert_eq!(
+                authenticate(
+                    vec![step(PamAuthResponse::Unknown)],
+                    &ModuleOptions::default(),
+                    OffsetDateTime::UNIX_EPOCH,
+                    vec![Event::Account(account), Event::PromptPassword(password)],
+                ),
+                expected
+            );
+        }
+    }
+}
+
+/// The password that another module has asked for is used.
+#[test]
+fn pam_connected_sm_authenticate_unknown_stacked_cred() {
+    assert_eq!(
+        authenticate(
+            vec![step(PamAuthResponse::Unknown)],
+            &ModuleOptions {
+                use_first_pass: true,
+                ignore_unknown_user: true,
+                ..Default::default()
+            },
+            OffsetDateTime::UNIX_EPOCH,
+            vec![Event::Account("tobias"), Event::StackedAuthtok(Some("a"))],
+        ),
+        PamResultCode::PAM_SUCCESS
+    );
+}
+
+/// The file changes between the prompt and the check of the password. There is no second prompt.
+#[test]
+fn pam_connected_sm_authenticate_unknown_after_the_prompt() {
+    for (password, expected) in [
+        ("a", PamResultCode::PAM_SUCCESS),
+        ("wrong", PamResultCode::PAM_AUTH_ERR),
+    ] {
+        assert_eq!(
+            authenticate(
+                vec![
+                    step(PamAuthResponse::Password),
+                    step(PamAuthResponse::Unknown)
+                ],
+                &ModuleOptions::default(),
+                OffsetDateTime::UNIX_EPOCH,
+                vec![Event::Account("tobias"), Event::PromptPassword(password)],
+            ),
+            expected
+        );
+    }
+}
+
+/// What the daemon decides is not checked again.
+#[test]
+fn pam_connected_sm_authenticate_denied() {
+    assert_eq!(
+        authenticate(
+            vec![
+                step(PamAuthResponse::Password),
+                step(PamAuthResponse::Denied)
+            ],
+            &ModuleOptions::default(),
+            OffsetDateTime::UNIX_EPOCH,
+            vec![Event::Account("tobias"), Event::PromptPassword("a")],
+        ),
+        PamResultCode::PAM_AUTH_ERR
+    );
+}
+
+#[test]
+fn pam_connected_sm_authenticate_unknown_expired() {
+    assert_eq!(
+        authenticate(
+            vec![step(PamAuthResponse::Unknown)],
+            &ModuleOptions::default(),
+            OffsetDateTime::UNIX_EPOCH + time::Duration::days(16),
+            vec![Event::Account("tobias")],
+        ),
+        PamResultCode::PAM_ACCT_EXPIRED
+    );
+}
+
+/// Accounts that we can't check are left to others, without a prompt.
+#[test]
+fn pam_connected_sm_authenticate_unknown_to_all() {
+    for (ignore_unknown_user, expected) in [
+        (true, PamResultCode::PAM_IGNORE),
+        (false, PamResultCode::PAM_USER_UNKNOWN),
+    ] {
+        assert_eq!(
+            authenticate(
+                vec![step(PamAuthResponse::Unknown)],
+                &ModuleOptions {
+                    ignore_unknown_user,
+                    ..Default::default()
+                },
+                OffsetDateTime::UNIX_EPOCH,
+                vec![Event::Account("nonexist")],
+            ),
+            expected
+        );
+    }
+}
+
+/// The password is locked, or we may not read the file. Other modules can still know better.
+#[test]
+fn pam_connected_sm_authenticate_unknown_without_password() {
+    for shadow in [
+        vec![EtcShadow {
+            name: "tobias".to_string(),
+            password: CryptPw::Invalid,
+            ..Default::default()
+        }],
+        vec![],
+    ] {
+        let mut req_opt = daemon_fixture(vec![step(PamAuthResponse::Unknown)]);
+        if let RequestOptions::Test {
+            shadow: entries, ..
+        } = &mut req_opt
+        {
+            *entries = shadow;
+        }
+        let pamh = TestHandler::from(vec![
+            Event::ServiceInfo(PamServiceInfo::default()),
+            Event::Account("tobias"),
+        ]);
+        assert_eq!(
+            core::sm_authenticate(
+                &pamh,
+                &ModuleOptions::default(),
+                req_opt,
+                OffsetDateTime::UNIX_EPOCH
+            ),
+            PamResultCode::PAM_USER_UNKNOWN
+        );
+    }
+}
+
+/// The daemon stops before it has answered.
+#[test]
+fn pam_connected_daemon_gone() {
+    let daemon_gone = |answers| {
+        authenticate(
+            answers,
+            &ModuleOptions::default(),
+            OffsetDateTime::UNIX_EPOCH,
+            vec![Event::Account("root"), Event::PromptPassword("a")],
+        )
+    };
+    assert_eq!(daemon_gone(vec![]), PamResultCode::PAM_SUCCESS);
+    assert_eq!(
+        daemon_gone(vec![step(PamAuthResponse::Password)]),
+        PamResultCode::PAM_SUCCESS
+    );
+
+    // Nobody else can sign in without it.
+    assert_eq!(
+        authenticate(
+            vec![],
+            &ModuleOptions::default(),
+            OffsetDateTime::UNIX_EPOCH,
+            vec![Event::Account("nonexist")],
+        ),
+        PamResultCode::PAM_AUTH_ERR
+    );
+}
+
+/// The file decides about a local account. The daemon can have old dates or hang, so it is not asked.
+#[test]
+fn pam_connected_acct_mgmt_local_dates() {
+    let after = |days| OffsetDateTime::UNIX_EPOCH + time::Duration::days(days);
+    for (account, test_time, expected) in [
+        ("root", after(16), PamResultCode::PAM_SUCCESS),
+        ("tobias", after(1), PamResultCode::PAM_SUCCESS),
+        ("tobias", after(16), PamResultCode::PAM_ACCT_EXPIRED),
+    ] {
+        let mut req_opt = daemon_fixture(vec![]);
+        let (client, mut daemon) = UnixStream::pair().expect("socket pair");
+        if let RequestOptions::Test { socket, .. } = &mut req_opt {
+            *socket = Some(client);
+        }
+        assert_eq!(
+            acct_mgmt(req_opt, account, test_time),
+            expected,
+            "{account}"
+        );
+
+        daemon.set_nonblocking(true).expect("nonblocking");
+        assert_eq!(
+            daemon.read(&mut [0]).map_err(|err| err.kind()),
+            Err(std::io::ErrorKind::WouldBlock),
+            "the daemon was asked about {account}"
+        );
+    }
+}
+
+fn acct_mgmt(
+    req_opt: RequestOptions,
+    account: &'static str,
+    test_time: OffsetDateTime,
+) -> PamResultCode {
+    let pamh = TestHandler::from(vec![
+        Event::ServiceInfo(PamServiceInfo::default()),
+        Event::Account(account),
+    ]);
+    core::acct_mgmt(&pamh, &ModuleOptions::default(), req_opt, test_time)
+}
+
+/// The daemon decides about all others, and about local accounts if we may not read the file.
+#[test]
+fn pam_connected_acct_mgmt_daemon_decides() {
+    for (status, expected) in [
+        (Some(true), PamResultCode::PAM_SUCCESS),
+        (Some(false), PamResultCode::PAM_AUTH_ERR),
+        (None, PamResultCode::PAM_USER_UNKNOWN),
+    ] {
+        for account in ["nonexist", "tobias"] {
+            let mut req_opt = daemon_fixture(vec![ClientResponse::PamStatus(status)]);
+            if let RequestOptions::Test { shadow, .. } = &mut req_opt {
+                shadow.retain(|entry| entry.name != account);
+            }
+            assert_eq!(
+                acct_mgmt(
+                    req_opt,
+                    account,
+                    OffsetDateTime::UNIX_EPOCH + time::Duration::days(16)
+                ),
+                expected,
+                "{account}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pam_connected_acct_mgmt_daemon_gone() {
+    assert_eq!(
+        acct_mgmt(
+            daemon_fixture(vec![]),
+            "nonexist",
+            OffsetDateTime::UNIX_EPOCH
+        ),
+        PamResultCode::PAM_IGNORE
     );
 }
