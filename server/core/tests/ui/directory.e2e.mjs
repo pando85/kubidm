@@ -296,6 +296,82 @@ test("OAuth2 clients", async ({ page, request }) => {
     });
 });
 
+test("Lists that need an unlocked session", async ({ page, request }) => {
+    test.setTimeout(300_000);
+    const { idmAdmin, admin } = await administrators(request);
+    for (const [name, displayname] of [
+        ["nadia.fischer", "Nadia Fischer"],
+        ["ivo.petrov", "Ivo Petrov"],
+    ]) {
+        await createPerson(idmAdmin, name, displayname);
+    }
+    const secret = await setCredentials(idmAdmin, "nadia.fischer");
+    await idmAdmin.addMembers("idm_people_pii_read", ["nadia.fischer"]);
+    await admin.addMembers("idm_access_control_admins", ["nadia.fischer"]);
+    const person = `/ui/admin/person/${await idmAdmin.uuid("person", "ivo.petrov")}/view`;
+    const offer = page.getByText("You may see more here after you confirm that it's you.");
+    const lists = [
+        ["people", "/ui/admin/persons"],
+        ["groups", "/ui/admin/groups"],
+    ];
+
+    // What lets her read people and groups. No built-in rule has a condition, so a site sets it.
+    const rules = [
+        "idm_acp_people_read",
+        "idm_acp_people_pii_read",
+        "idm_acp_group_read",
+        "idm_acp_group_entry_managed_by_modify",
+    ];
+    const setCondition = (...condition) =>
+        admin.post("/v1/raw/modify", {
+            filter: { or: rules.map((name) => ({ eq: ["name", name] })) },
+            modlist: { mods: [{ purged: "acp_require_reauth" }, ...condition] },
+        });
+    await setCondition({ present: ["acp_require_reauth", "true"] });
+    try {
+        await signIn(page, "nadia.fischer", PASSWORD, secret);
+
+        await test.step("Before unlocking", async () => {
+            // Until the server has written the new session, it can't be unlocked.
+            await expect(async () => {
+                await page.goto("/ui/admin/persons");
+                await expect(offer).toBeVisible({ timeout: 1000 });
+            }).toPass({ timeout: 30_000 });
+            for (const [name, path] of lists) {
+                await page.goto(path);
+                await expect(offer).toBeVisible();
+                await expect(page.locator("main")).not.toContainText("Ivo Petrov");
+                await picture(page, `${name}-list-locked`);
+            }
+            await page.goto("/ui/admin/persons?q=ivo");
+            await expect(page.getByText("Nobody matches")).toBeVisible();
+            await expect(offer).toBeVisible();
+            await picture(page, "people-list-locked-none");
+            await page.goto(person);
+            await expect(heading(page)).not.toContainText("Ivo Petrov");
+            await expect(offer).toBeVisible();
+            await picture(page, "person-missing-locked");
+        });
+
+        await test.step("After unlocking", async () => {
+            await unlock(page, PASSWORD, secret, { path: "/ui/admin/persons?q=ivo", link: "Unlock" });
+            await expect(page).toHaveURL(/\/ui\/admin\/persons\?q=ivo$/);
+            await expect(page.locator("#persons")).toContainText("Ivo Petrov");
+            for (const [name, path] of lists) {
+                await page.goto(path);
+                await expect(page.locator("main table")).toBeVisible();
+                await expect(offer).toHaveCount(0);
+                await picture(page, `${name}-list-unlocked`);
+            }
+            await page.goto(person);
+            await expect(heading(page)).toContainText("Ivo Petrov");
+        });
+    } finally {
+        // The other tests use the same server.
+        await setCondition();
+    }
+});
+
 test("SCIM targets", async ({ page, request }) => {
     test.setTimeout(420_000);
     const { idmAdmin, admin } = await administrators(request);

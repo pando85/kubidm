@@ -5,12 +5,13 @@
 (% block main %)
 <main id="main" class="k-stack">
 	<p class="k-muted mb-0">A SCIM target is another system that gets people and groups from here, and learns when someone leaves. One of your servers sends the changes.</p>
+	(% if may_see_more_unlocked %)(% include "admin/locked_reading.html" %)(% endif %)
 	<div class="k-card">
 		(% if rows.is_empty() %)
 		<div class="k-empty">
 			(% include "kit/icons/send.html" %)
 			<h2>There are no SCIM targets that you can see</h2>
-			<p>Either there are none, or your account has no right to read them.</p>
+			<p>(% if may_see_more_unlocked %)Either there are none, your account has no right to see them, or an access rule hides them until you unlock.(% else %)Either there are none, or your account or this session has no right to read them.(% endif %)</p>
 		</div>
 		(% else %)
 		<table class="table k-table-stack">

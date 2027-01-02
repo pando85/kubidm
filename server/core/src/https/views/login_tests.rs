@@ -449,3 +449,109 @@ fn the_cookie_has_no_new_fields() {
         r#"{"u":"","r":false}"#
     );
 }
+
+/// Any site can link to the page that unlocks, with any address in the `Referer` header.
+#[test]
+fn unlocking_only_returns_to_a_page_of_this_server() {
+    let back = |referer: Option<&str>| {
+        let mut headers = HeaderMap::new();
+        if let Some(referer) = referer {
+            headers.insert("Referer", referer.parse().expect("Not a header value"));
+        }
+        return_path_after_unlocking(&headers)
+    };
+    for (from, path) in [
+        ("/ui/admin/persons", "/ui/admin/persons"),
+        ("/ui/profile", "/ui/profile"),
+        (
+            "/ui/admin/person/1/view?done=added",
+            "/ui/admin/person/1/view",
+        ),
+        // A list keeps the search and the page, and nothing else.
+        ("/ui/admin/persons?q=ivo", "/ui/admin/persons?q=ivo"),
+        (
+            "/ui/admin/groups?page=2&done=deleted&x=1&q=it#top",
+            "/ui/admin/groups?q=it&page=2",
+        ),
+        ("/ui/admin/oauth2?q=&page=3", "/ui/admin/oauth2?page=3"),
+        ("/ui/admin/oauth2?q=&page=-1", "/ui/admin/oauth2"),
+        ("/ui/admin/groups?q=a&q=b", "/ui/admin/groups?q=a"),
+        // What was searched for stays one value.
+        (
+            "/ui/admin/persons?q=a%26done%3Dadded%0D%0A%23%22%3Cb%3E+%C3%B1",
+            "/ui/admin/persons?q=a%26done%3Dadded%0D%0A%23%22%3Cb%3E+%C3%B1",
+        ),
+        // Other pages have no search.
+        (
+            "/ui/admin/scim_targets?q=ivo&page=2",
+            "/ui/admin/scim_targets",
+        ),
+        ("/ui/profile?q=ivo", "/ui/profile"),
+        ("/ui/profile/diff", "/ui/profile"),
+        ("/ui/profile/diff?q=ivo", "/ui/profile"),
+    ] {
+        // The path alone, and it is one of ours, whoever sends it.
+        for origin in ["https://idm.example.com:8443", "https://evil.example.com"] {
+            assert_eq!(back(Some(&format!("{origin}{from}"))), path, "{from}");
+        }
+    }
+    // Every page with a link to unlock.
+    for path in [
+        "/ui/profile",
+        "/ui/admin/persons",
+        "/ui/admin/person/new",
+        "/ui/admin/person/1/view",
+        "/ui/admin/groups",
+        "/ui/admin/group/new",
+        "/ui/admin/group/new/rule",
+        "/ui/admin/group/1/rule",
+        "/ui/admin/group/1/view",
+        "/ui/admin/group/1/edit",
+        "/ui/admin/oauth2",
+        "/ui/admin/oauth2/new",
+        "/ui/admin/oauth2/1/view",
+        "/ui/admin/delegation/new",
+        "/ui/admin/delegation/1/view",
+        "/ui/admin/scim_targets",
+        "/ui/admin/scim_target/1/view",
+    ] {
+        let referer = format!("https://idm.example.com{path}");
+        assert_eq!(back(Some(&referer)), path);
+    }
+    // It has to fit into a cookie.
+    let long = "a".repeat(5000);
+    let list = "https://idm.example.com/ui/admin/persons";
+    assert_eq!(back(Some(&format!("{list}?q={long}"))), "/ui/admin/persons");
+    assert_eq!(back(Some(&format!("{list}/{long}"))), "/ui/apps");
+
+    for referer in [
+        // A browser takes what follows as the name of a server.
+        "https://evil.example.com//evil.example.com/ui/admin/",
+        "https://evil.example.com///evil.example.com",
+        "https://evil.example.com/\\evil.example.com/",
+        "//evil.example.com/ui/admin/",
+        "/\\evil.example.com",
+        "https://evil.example.com",
+        // These have no link to unlock, and some do something when they are opened.
+        "https://idm.example.com/ui/logout",
+        "https://idm.example.com/ui/admin/../logout",
+        "https://idm.example.com/ui/admin/%2e%2e/logout",
+        "https://idm.example.com/ui/login",
+        "https://idm.example.com/ui/unlock",
+        "https://idm.example.com/ui/oauth2?client_id=x",
+        "https://idm.example.com/ui/oauth2/resume",
+        "https://idm.example.com/ui/reset?token=x",
+        "https://idm.example.com/ui/profile/",
+        "https://idm.example.com/ui/profile/diff/x",
+        "https://idm.example.com/ui/administrator",
+        "https://idm.example.com/",
+        "https://idm.example.com/v1/auth",
+        "javascript:alert(1)",
+        "data:text/html,/ui/admin/",
+        "ui/admin/persons",
+        "",
+    ] {
+        assert_eq!(back(Some(referer)), "/ui/apps", "{referer}");
+    }
+    assert_eq!(back(None), "/ui/apps");
+}

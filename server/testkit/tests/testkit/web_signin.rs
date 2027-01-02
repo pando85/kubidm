@@ -17,7 +17,7 @@ use kubidmd_testkit::{
     setup_async_test, ADMIN_TEST_PASSWORD, ADMIN_TEST_USER, IDM_ADMIN_TEST_PASSWORD,
     IDM_ADMIN_TEST_USER,
 };
-use reqwest::header::{HeaderMap, LOCATION, SET_COOKIE};
+use reqwest::header::{HeaderMap, LOCATION, REFERER, SET_COOKIE};
 use serde_json::{json, Value};
 use std::{path::Path, time::SystemTime};
 use webauthn_authenticator_rs::{softpasskey::SoftPasskey, WebauthnAuthenticator};
@@ -309,6 +309,60 @@ async fn test_web_signin_methods(rsclient: &KubidmClient) {
     assert!(page.has(&format!("{USER}</span></h1>")));
     assert!(page.has("You can make changes for a while. After that we ask again."));
     assert!(!page.has("Change account"));
+}
+
+/// Unlocking is a new authentication, and leads back to a page of this server and nowhere else.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_web_signin_unlock(rsclient: &KubidmClient) {
+    const LOCKED: &str = "Unlock to edit";
+    let (_, _, mut passkey) = create_user(rsclient).await;
+    let browser = Browser::new(rsclient);
+    browser.begin(USER).await;
+    let page = browser.choose("passkey").await;
+    let mut confirm = async |page: &Page| {
+        let assertion = passkey
+            .do_authentication(browser.origin.clone(), page.challenge())
+            .expect("Failed to use the passkey");
+        browser
+            .post("/ui/login/passkey", &[("cred", &as_posted(&assertion))])
+            .await
+    };
+    assert_eq!(confirm(&page).await.location(), Some("/ui/apps"));
+    // Until the session is recorded, it can't be unlocked.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert!(browser.get("/ui/profile").await.has(LOCKED));
+
+    let unlock = async |referer: &str| {
+        let url = browser.origin.join("/ui/unlock").expect("Invalid url");
+        let request = browser.client.get(url).header(REFERER, referer);
+        let page = browser.page(request).await;
+        assert!(page.has("Confirm that you are still "), "{}", page.html);
+        assert_eq!(page.location(), None);
+        page
+    };
+    let own = |path: &str| browser.origin.join(path).expect("Invalid url").to_string();
+
+    // The link alone unlocks nothing.
+    let page = unlock(&own("/ui/admin/persons?done=deleted&q=ivo")).await;
+    assert!(browser.get("/ui/profile").await.has(LOCKED));
+    let page = confirm(&page).await;
+    assert_eq!(page.location(), Some("/ui/admin/persons?q=ivo"));
+    assert!(page.sets_cookie(COOKIE_BEARER_TOKEN));
+    assert!(!browser.get("/ui/profile").await.has(LOCKED));
+
+    for referer in [
+        "https://evil.example.com//evil.example.com/ui/",
+        "https://evil.example.com/",
+        "//evil.example.com/ui/",
+        "https://evil.example.com/ui/logout",
+    ] {
+        let page = unlock(referer).await;
+        assert_eq!(
+            confirm(&page).await.location(),
+            Some("/ui/apps"),
+            "{referer}"
+        );
+    }
 }
 
 /// Turn the passkey of the test user into a security key of the password. Security keys can't be

@@ -282,7 +282,7 @@ viewed, created and deleted there, and are changed with the command line tool.
 | Item                                                  | Backend                                         | Status | PR                                                 |
 | ----------------------------------------------------- | ----------------------------------------------- | ------ | -------------------------------------------------- |
 | Remove the experimental-features gate                 | ✅                                              | ✅     | [#778](https://github.com/pando85/kubidm/pull/778) |
-| Offer to unlock when reading a list needs it          | ✅                                              | ⏳     |                                                    |
+| Offer to unlock when reading a list needs it          | ✅                                              | ✅     | [#843](https://github.com/pando85/kubidm/pull/843) |
 | OAuth2 client page: view, secret on request, delete   | ✅ upstream OAuth2 API                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | Create an OAuth2 client                               | ✅ upstream OAuth2 API                          | ✅     | [#791](https://github.com/pando85/kubidm/pull/791) |
 | Group view: expiry and temporary grants               | ✅                                              | ✅     | [#736](https://github.com/pando85/kubidm/pull/736) |
@@ -294,9 +294,9 @@ viewed, created and deleted there, and are changed with the command line tool.
 The command line tool and the SDK for federation providers and account linking are done
 ([#764](https://github.com/pando85/kubidm/pull/764)), so the federation pages can start.
 
-An access control profile can need an unlocked session also to read (`acp_require_reauth`). Until then the lists of
-people and groups are empty and say to ask an administrator. They should offer to unlock. No built-in profile is like
-this.
+An access control profile can need an unlocked session also to read (`acp_require_reauth`, `acp_reauth_max_age`). Then
+the lists and the pages for a record that isn't there offer to unlock. They don't say whether that shows more. No
+built-in profile is like this.
 
 ### U4: operations dashboard (read-only)
 
