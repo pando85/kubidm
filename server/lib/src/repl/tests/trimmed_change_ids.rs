@@ -821,7 +821,8 @@ async fn test_repl_trimmed_ids_range_of_a_server_trimmed_before(a: &QueryServer,
     world.outage(&[t, a]).await;
 
     let t_uuid = repl_server_uuid(t.qs, world.ct).await;
-    let t_last = cut_off_until_trimmed(&mut world, a, t, &[]).await;
+    let t_last = last_contact(&mut world, a, t, &[]).await;
+    cut_off_until_trimmed(&mut world, a, t, &[], t_last).await;
 
     // T is back in time.
     assert_eq!(world.pull(t, a).await, Pull::Applied);
