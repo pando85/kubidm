@@ -84,7 +84,11 @@ auth sufficient pam_kubidm.so debug
 `is left to pam_kubidm or pam_unix`:
 
 - In programs that run as root, such as `login`, `sshd` and `sudo`, `pam_kubidm` reads the file itself.
-- In others, such as some screen lockers, only `pam_unix` can check the password. Keep it in their PAM stack.
+- In others, such as some screen lockers, only `pam_unix` can check the password. If it is not in their PAM stack, as in
+  the one for [SUSE](suse.md), they refuse local passwords until `kubidm-unixd` has the change.
+
+The expiry dates of local accounts work in the same way, but programs that don't run as root use the dates that
+`kubidm-unixd` has until it gets the new ones.
 
 If the message stays, check that `kubidm-unixd-tasks` is running and has the same version as `kubidm-unixd`.
 

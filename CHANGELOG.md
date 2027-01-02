@@ -79,9 +79,10 @@ already has is still accepted.
     the past, remove the date with `chage -E -1 <account>`. If "Password inactive" is in the past,
     `chage -M -1 <account>` switches the password age off. To keep it, use `chage -I -1 <account>`, which removes only
     the inactivity period: then the person is asked for a new password, which doesn't work for a locked one
-  - The dates come from `kubidm-unixd-tasks`. If it does not run, a change of the dates has no effect until it runs
-    again, and if it has not sent any since `kubidm-unixd` started, every local account passes. `kubidm-unixd` logs a
-    warning in both cases
+  - In programs that run as root, `pam_kubidm` reads the dates itself, so a change counts at once. In others they come
+    from `kubidm-unixd-tasks`. If it does not run, a change of the dates has no effect there until it runs again, and if
+    it has not sent any since `kubidm-unixd` started, every local account passes. `kubidm-unixd` logs a warning in both
+    cases
 
 ### Added
 
@@ -155,6 +156,9 @@ already has is still accepted.
   one. Until now it took some seconds, and with `kubidm-unixd-tasks` stopped it had no effect on `pam_kubidm` until that
   ran again. Until `kubidm-unixd` has the change, `pam_kubidm` reads the file itself if the program runs as root, and
   otherwise leaves the password to `pam_unix`. It does the same if `kubidm-unixd` doesn't answer
+- Hosts with `kubidm-unixd`: `kubidm-unixd-tasks` could stop sending changes of local accounts until its next start,
+  after many changes in a short time. It now goes on, and also looks at `/etc/shadow` every 30 seconds. And if
+  `kubidm-unixd` stops during a sign-in, `pam_kubidm` notices it at once instead of after the timeout
 - An OAuth2 client with the same group in two custom claims: after the group was removed from one of them, a search for
   the clients of that group missed this one. If the group was then deleted, the client still referred to it. A pull from
   another server repaired the index, so this mostly affects single servers. The upgrade repairs the index. Kanidm has

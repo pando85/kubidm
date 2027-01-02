@@ -218,27 +218,38 @@ printf '%s\n' "version = '2'" 'hsm_type = "soft"' > /tmp/unixd-local
 kubidm_unixd --skip-root-check --unixd-config /tmp/unixd-local </dev/null >>/tmp/unixd.log 2>&1 &
 unixd=$!
 retry test -S /run/kubidm-unixd/sock || { cat /tmp/unixd.log; fail "kubidm_unixd did not start"; }
-# Nobody is locked out as long as the daemon does not know the dates.
+# Nobody is locked out as long as the daemon does not know the dates. A program that runs as root can
+# read them itself, one that runs as the account gets the answer of the daemon.
+allowed_own() {
+    setpriv --reuid="$1" --regid="$1" --clear-groups \
+        pamtester local-alone "$1" acct_mgmt </dev/null >/tmp/pamtester.log 2>&1
+}
+refused_own() { ! allowed_own "$1"; }
 for user in root local-valid local-late; do
     passes local-alone "$user" || { cat /tmp/unixd.log; fail "$user was refused without kubidm_unixd_tasks"; }
+    allowed_own "$user" || { cat /tmp/unixd.log; fail "$user was refused without kubidm_unixd_tasks and root"; }
 done
 retry grep -q 'has not sent its shadow entry' /tmp/unixd.log || { cat /tmp/unixd.log; fail "the daemon was not asked"; }
 
 kubidm_unixd_tasks </dev/null >/tmp/tasks.log 2>&1 &
 tasks=$!
-refused() { ! passes local-alone "$1"; }
-retry refused local-expired || { cat /tmp/unixd.log /tmp/tasks.log; fail "the daemon accepted local-expired"; }
+retry refused_own local-expired || { cat /tmp/unixd.log /tmp/tasks.log; fail "the daemon accepted local-expired"; }
 check_local_accounts "with the daemons"
-# It was the daemon that refused, not the module without it.
 retry grep -q 'Refusing a local account that has expired' /tmp/unixd.log || { cat /tmp/unixd.log; fail "the daemon did not refuse local-expired"; }
 
-# The daemon learns about a change.
+# A change of the dates counts at once, and the daemon learns about it.
 usermod --expiredate '' local-expired
-retry passes local-alone local-expired || { cat /tmp/unixd.log /tmp/tasks.log; fail "local-expired is still refused"; }
+passes local-alone local-expired || { cat /tmp/unixd.log; fail "local-expired is still refused"; }
+usermod --expiredate 1970-01-02 local-valid
+! passes local-alone local-valid || fail "local-valid is still accepted"
+usermod --expiredate '' local-valid
+passes local-alone local-valid || { cat /tmp/unixd.log; fail "local-valid is still refused"; }
+retry allowed_own local-expired || { cat /tmp/unixd.log /tmp/tasks.log; fail "the daemon still refuses local-expired"; }
+echo "ok local dates, right after a change"
 
 check_local_passwords "right after a change"
 
-# Without kubidm_unixd_tasks it can't, but it says so.
+# Without kubidm_unixd_tasks the daemon doesn't learn about a change, but it says so.
 set_old_password root
 set_old_password local-valid
 kill "$tasks"
@@ -249,8 +260,16 @@ check_local_passwords "without kubidm_unixd_tasks"
 retry grep -q "$left_to_others" /tmp/unixd.log || { cat /tmp/unixd.log; fail "no warning about old passwords"; }
 : > /tmp/unixd.log
 usermod --expiredate 1970-01-02 local-valid
-passes local-alone local-valid || { cat /tmp/unixd.log; fail "local-valid was refused"; }
+! passes local-alone local-valid || fail "local-valid was accepted without kubidm_unixd_tasks"
+allowed_own local-valid || { cat /tmp/unixd.log; fail "the daemon does not use the dates that it has"; }
 retry grep -q 'has not sent the last change' /tmp/unixd.log || { cat /tmp/unixd.log; fail "no warning about old dates"; }
+# Its password was not changed in time. With a new one, the account can be used again.
+! passes local-alone local-inactive || fail "local-inactive was accepted without kubidm_unixd_tasks"
+set_password local-inactive new-password
+accepts local-alone local-inactive new-password ||
+    { cat /tmp/pamtester.log /tmp/unixd.log; fail "the new password of local-inactive was refused"; }
+passes local-alone local-inactive || { cat /tmp/unixd.log; fail "local-inactive is still refused"; }
+echo "ok local dates, without kubidm_unixd_tasks"
 
 kill "$unixd"
 wait "$unixd" || true

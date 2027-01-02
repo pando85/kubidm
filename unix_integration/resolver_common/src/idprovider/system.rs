@@ -523,8 +523,9 @@ impl SystemProvider {
         };
 
         if self.shadow_has_changed(&inner) {
-            // The old dates still count: most changes are of other accounts.
-            warn!(%name, "Checking a local account with old dates, because kubidm-unixd-tasks has not sent the last change of the shadow file yet. If this stays, check that it is running.");
+            // The old dates still count: most changes are of other accounts. If pam_kubidm can read
+            // the file, it doesn't use this answer.
+            warn!(%name, "Checking a local account with old dates, because kubidm-unixd-tasks has not sent the last change of the shadow file yet. This only matters for programs that don't run as root. If this stays, check that it is running.");
         }
 
         match shadow.aging.validity(current_time) {

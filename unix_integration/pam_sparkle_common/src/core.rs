@@ -549,7 +549,19 @@ pub fn acct_mgmt<P: PamHandler>(
                 account_id: account_id.clone(),
                 info,
             };
-            match daemon_client.call_and_wait(req, None) {
+            let response = daemon_client.call_and_wait(req, None);
+
+            // For a local account, the dates as they are now count. The daemon can have old ones, it
+            // can be stopped or busy, and our module can be the only one in the stack.
+            if let Some(shadow) = find_local_account(&account_id, req_opt.local_files()) {
+                debug!(
+                    ?response,
+                    "Checking the dates of a local account without the daemon"
+                );
+                return check_local_dates(current_time, &shadow);
+            }
+
+            match response {
                 Ok(r) => match r {
                     ClientResponse::PamStatus(Some(true)) => {
                         debug!("PamResultCode::PAM_SUCCESS");
@@ -575,15 +587,8 @@ pub fn acct_mgmt<P: PamHandler>(
                     }
                 },
                 Err(e) => {
-                    error!(err = ?e, "No answer from the daemon");
-                    // A local account must not depend on it.
-                    match find_local_account(&account_id, req_opt.local_files()) {
-                        Some(shadow) => check_local_dates(current_time, &shadow),
-                        None => {
-                            debug!("PamResultCode::PAM_IGNORE");
-                            PamResultCode::PAM_IGNORE
-                        }
-                    }
+                    error!(err = ?e, "PamResultCode::PAM_IGNORE");
+                    PamResultCode::PAM_IGNORE
                 }
             }
         }

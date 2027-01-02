@@ -773,28 +773,73 @@ fn pam_connected_daemon_gone() {
     );
 }
 
+/// The daemon can have old dates, so the file decides about a local account in both directions.
+#[test]
+fn pam_connected_acct_mgmt_local_dates() {
+    let after = |days| OffsetDateTime::UNIX_EPOCH + time::Duration::days(days);
+    // With None at the end, the daemon is gone.
+    for answer in [Some(Some(true)), Some(Some(false)), Some(None), None] {
+        for (account, test_time, expected) in [
+            ("root", after(16), PamResultCode::PAM_SUCCESS),
+            ("tobias", after(1), PamResultCode::PAM_SUCCESS),
+            ("tobias", after(16), PamResultCode::PAM_ACCT_EXPIRED),
+        ] {
+            let answers = answer.map(ClientResponse::PamStatus).into_iter().collect();
+            assert_eq!(
+                acct_mgmt(daemon_fixture(answers), account, test_time),
+                expected,
+                "{account}, the daemon says {answer:?}"
+            );
+        }
+    }
+}
+
+fn acct_mgmt(
+    req_opt: RequestOptions,
+    account: &'static str,
+    test_time: OffsetDateTime,
+) -> PamResultCode {
+    let pamh = TestHandler::from(vec![
+        Event::ServiceInfo(PamServiceInfo::default()),
+        Event::Account(account),
+    ]);
+    core::acct_mgmt(&pamh, &ModuleOptions::default(), req_opt, test_time)
+}
+
+/// The daemon decides about all others, and about local accounts if we may not read the file.
+#[test]
+fn pam_connected_acct_mgmt_daemon_decides() {
+    for (status, expected) in [
+        (Some(true), PamResultCode::PAM_SUCCESS),
+        (Some(false), PamResultCode::PAM_AUTH_ERR),
+        (None, PamResultCode::PAM_USER_UNKNOWN),
+    ] {
+        for account in ["nonexist", "tobias"] {
+            let mut req_opt = daemon_fixture(vec![ClientResponse::PamStatus(status)]);
+            if let RequestOptions::Test { shadow, .. } = &mut req_opt {
+                shadow.retain(|entry| entry.name != account);
+            }
+            assert_eq!(
+                acct_mgmt(
+                    req_opt,
+                    account,
+                    OffsetDateTime::UNIX_EPOCH + time::Duration::days(16)
+                ),
+                expected,
+                "{account}"
+            );
+        }
+    }
+}
+
 #[test]
 fn pam_connected_acct_mgmt_daemon_gone() {
-    let after = |days| OffsetDateTime::UNIX_EPOCH + time::Duration::days(days);
-    for (account, test_time, expected) in [
-        ("root", after(16), PamResultCode::PAM_SUCCESS),
-        ("tobias", after(1), PamResultCode::PAM_SUCCESS),
-        ("tobias", after(16), PamResultCode::PAM_ACCT_EXPIRED),
-        ("nonexist", after(1), PamResultCode::PAM_IGNORE),
-    ] {
-        let pamh = TestHandler::from(vec![
-            Event::ServiceInfo(PamServiceInfo::default()),
-            Event::Account(account),
-        ]);
-        assert_eq!(
-            core::acct_mgmt(
-                &pamh,
-                &ModuleOptions::default(),
-                daemon_fixture(vec![]),
-                test_time
-            ),
-            expected,
-            "{account}"
-        );
-    }
+    assert_eq!(
+        acct_mgmt(
+            daemon_fixture(vec![]),
+            "nonexist",
+            OffsetDateTime::UNIX_EPOCH
+        ),
+        PamResultCode::PAM_IGNORE
+    );
 }
