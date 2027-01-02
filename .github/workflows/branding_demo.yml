@@ -1,0 +1,63 @@
+---
+name: Branding example
+
+# Only for the temporary branch of this example.
+"on":
+  push:
+    branches:
+      - demo/branding-example
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branding-example
+  cancel-in-progress: true
+
+jobs:
+  pictures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      IMAGE: ghcr.io/pando85/kubidmd:devel
+      # The pictures need this commit in the image.
+      WANTED: 47b04a1369bc1295ecd34230bd723a80b4101eb2
+      KUBIDM_UI_BASE_URL: https://id.quillmoor.example
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Pull the image
+        run: |
+          source scripts/container-pull-lib.sh
+          pull_image "$IMAGE"
+          revision="$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+          echo "devel is built from ${revision}"
+          if [[ "$revision" != "$WANTED" ]]; then
+            echo "::warning::devel is ${revision}, not ${WANTED}. Using 1.13.0-rc.7."
+            pull_image ghcr.io/pando85/kubidmd:1.13.0-rc.7
+            echo "IMAGE=ghcr.io/pando85/kubidmd:1.13.0-rc.7" >> "$GITHUB_ENV"
+          fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 12
+      - name: Install Playwright
+        working-directory: server/core
+        run: |
+          pnpm install --frozen-lockfile
+          for attempt in 1 2 3; do
+            pnpm exec playwright install --with-deps chromium && exit 0
+            sleep $((attempt * 15))
+          done
+          exit 1
+      - name: Take the pictures
+        run: bash demo/run.sh
+      - name: Server log
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP"/server-*.log || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: pictures
+          path: server/core/artifacts/demo/
+          retention-days: 1

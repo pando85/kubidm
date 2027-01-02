@@ -1,0 +1,30 @@
+# Kubidm server of the invented company Quillmoor Works.
+version = "2"
+bindaddress = "0.0.0.0:8443"
+db_path = "/data/kubidm.db"
+tls_chain = "/data/chain.pem"
+tls_key = "/data/key.pem"
+domain = "quillmoor.example"
+origin = "https://id.quillmoor.example"
+
+[branding]
+display_name = "Quillmoor Works"
+logo = "/branding/logo.svg"
+logo_dark = "/branding/logo-dark.svg"
+favicon = "/branding/favicon.svg"
+
+# Buttons: bracken. The band behind the logo: heather. Links: a lighter heather.
+primary_color = "#b04f12"
+primary_color_dark = "#f2a65e"
+navbar_color = "#4a1f3d"
+navbar_color_dark = "#33152a"
+link_color = "#8a2f6b"
+link_color_dark = "#eba9d3"
+color_mode = "auto"
+
+login_heading = "Sign in to work at the mill"
+login_notice = "The paper store is closed for stocktaking on Friday 15 January. Please order before Thursday noon. The help desk never asks for your password or your code."
+
+support_url = "https://help.example.com"
+privacy_url = "https://www.example.com/privacy"
+terms_url = "https://www.example.com/terms"

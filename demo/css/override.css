@@ -1,0 +1,83 @@
+/* Quillmoor Works: what the branding settings cannot do. Mounted over /hpkg/override.css. */
+
+/* 1 A font for the sentences. The files are on this server: other sites are not allowed. */
+@font-face {
+  font-family: "Quillmoor Display";
+  src: url("/pkg/fonts/quillmoor-display-500.woff2") format("woff2");
+  font-weight: 400 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Quillmoor Display";
+  src: url("/pkg/fonts/quillmoor-display-700.woff2") format("woff2");
+  font-weight: 600 700;
+  font-display: swap;
+}
+.k-say h1,
+.k-saying {
+  font-family: "Quillmoor Display", Georgia, serif;
+  letter-spacing: 0;
+}
+
+/* 2 Corners like cut paper */
+:root,
+[data-bs-theme] {
+  --k-r1: 1px;
+  --k-r2: 2px;
+  --k-r3: 3px;
+}
+.k-app-icon {
+  border-radius: 3px;
+}
+
+/* 3 Paper instead of grey, and a warm dark */
+:root,
+[data-bs-theme="light"] {
+  --k-page: #f6f0e6;
+  --k-surface: #fffdf9;
+  --k-sunken: #ede4d6;
+  --k-line: #e0d5c4;
+  --k-control: #8a7a6c;
+  --k-text: #241a20;
+  --k-muted: #65555d;
+}
+[data-bs-theme="dark"] {
+  --k-page: #151013;
+  --k-surface: #1e171b;
+  --k-sunken: #2b2127;
+  --k-line: #3b2e35;
+  --k-control: #8f7f88;
+  --k-text: #f3ebee;
+  --k-muted: #b9a9b1;
+}
+
+/* 4 The logo stands on the band itself, without a plate. The band is dark in both modes. */
+.k-band .k-plate {
+  background: none;
+  padding-inline: 0;
+}
+.k-solo .k-band .k-plate {
+  height: 3.5rem;
+}
+.k-band .k-logo-light {
+  display: none;
+}
+.k-band .k-logo-dark {
+  display: block !important;
+}
+
+/* 5 The moor: two slopes at the foot of the sign-in band */
+.k-solo .k-band {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 150' preserveAspectRatio='none'%3E%3Cpath fill='%23b04f12' fill-opacity='.55' d='M0 62c90-44 180-38 270-4s200 46 330-30v122H0z'/%3E%3Cpath fill='%2326101f' d='M0 104c110-34 200-20 290 4s190 22 310-24v66H0z'/%3E%3C/svg%3E")
+      bottom / 100% 9rem no-repeat,
+    linear-gradient(200deg, var(--k-navbar), var(--k-navbar-deep));
+}
+@media (max-width: 59.99rem) {
+  .k-solo .k-band {
+    padding-bottom: 5rem;
+    background-size:
+      100% 4.25rem,
+      auto;
+  }
+}
