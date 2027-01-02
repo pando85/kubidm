@@ -148,6 +148,9 @@ already has is still accepted.
 
 ### Fixed
 
+- Hosts with `kubidm-unixd`: the PAM module wrote its error messages to the standard output of the program that loaded
+  it. While `kubidm-unixd` was stopped, a script that read the output of `sudo` got error lines in it, also for local
+  accounts. The messages now go to the standard error output
 - An OAuth2 client with the same group in two custom claims: after the group was removed from one of them, a search for
   the clients of that group missed this one. If the group was then deleted, the client still referred to it. A pull from
   another server repaired the index, so this mostly affects single servers. The upgrade repairs the index. Kanidm has

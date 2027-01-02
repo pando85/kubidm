@@ -10,6 +10,7 @@
 #   - checks the upstream config is used (not shadowed by a new /etc/kubidm),
 #     the upstream binary, PAM and NSS names resolve, and glibc binds the
 #     `_nss_kanidm_*` symbols for `passwd: kanidm`,
+#   - checks that the PAM module writes nothing to the standard output of sudo,
 #   - checks which local accounts pass the account phase of PAM, without and with the daemons,
 #   - purges kanidm-unixd, which must not delete the configuration in use,
 #   - installs kanidm-unixd again, which must find its unit names free,
@@ -76,6 +77,9 @@ dpkg -i /tmp/kanidm-unixd.deb >/dev/null
 config_sums=$(md5sum $configs)
 sed -i -E 's/^(passwd|group):(.*)$/\1:\2 kanidm/' /etc/nsswitch.conf
 
+# For a check below. apt refuses once the packages are in without tpm-udev.
+apt-get install -y -qq sudo >/dev/null
+
 # tpm-udev is not available in every release; it is only needed for TPM use.
 dpkg -i --force-depends /debs/*.deb >/dev/null
 
@@ -98,6 +102,12 @@ nm -D --defined-only "$nss" | grep -q ' _nss_kanidm_getpwnam_r$' || fail "_nss_k
 lookups=$(LD_DEBUG=symbols getent passwd testaccount1 2>&1 || true)
 grep -q 'symbol=_nss_kanidm_getpwnam_r;.*libnss_kanidm\.so\.2' <<<"$lookups" \
     || fail "glibc did not look up _nss_kanidm_getpwnam_r in libnss_kanidm.so.2"
+
+# sudo opens a PAM session, and scripts read what it writes. With no daemon the module has an error
+# to report, which must not be in there.
+sudo -n echo the-output </dev/null >/tmp/sudo.out 2>/tmp/sudo.err || { cat /tmp/sudo.err; fail "sudo failed"; }
+[ "$(cat /tmp/sudo.out)" = the-output ] || { cat /tmp/sudo.out; fail "sudo wrote more than the command"; }
+grep -q 'Unix socket stream setup error' /tmp/sudo.err || { cat /tmp/sudo.err; fail "sudo did not run our module"; }
 
 [ "$(cat /usr/lib/tmpfiles.d/kubidm-*.conf | grep -c '^L /run/kanidm-unixd ')" = 1 ] \
     || fail "expected exactly one tmpfiles entry for /run/kanidm-unixd"

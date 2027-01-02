@@ -61,7 +61,8 @@ pub fn get_cfg() -> Result<PamNssConfig, PamResultCode> {
 }
 
 fn install_subscriber(debug: bool) {
-    let fmt_layer = fmt::layer().with_target(false);
+    // A module runs inside sudo, sshd and others: their stdout is not ours to write to.
+    let fmt_layer = fmt::layer().with_target(false).with_writer(std::io::stderr);
 
     let filter_layer = if debug {
         LevelFilter::DEBUG
@@ -90,7 +91,7 @@ impl TryFrom<&Vec<&CStr>> for ModuleOptions {
         let gopts = match opts {
             Ok(o) => o,
             Err(e) => {
-                println!("Error in module args -> {e:?}");
+                eprintln!("Error in module args -> {e:?}");
                 return Err(());
             }
         };
