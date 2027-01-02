@@ -1354,11 +1354,18 @@ async fn test_repl_trimmed_ids_removed_server(a: &QueryServer, b: &QueryServer) 
     assert!(!ranges(a.qs).await.contains_key(&n_uuid));
     assert!(ranges(b.qs).await.contains_key(&n_uuid));
 
-    // The other way first: B has more than A.
-    assert_eq!(world.pull(a, b).await, Pull::Applied, "{}", world.report());
-    world.change_busy(b).await;
+    // Before B writes anything: after that it would leave out the range of N, as its next purge drops it.
     assert_eq!(world.pull(b, a).await, Pull::Applied, "{}", world.report());
     assert!(ranges(a.qs).await.contains_key(&n_uuid));
+    for (from, to) in [(a, b), (b, a)] {
+        world.change_busy(from).await;
+        assert_eq!(
+            world.pull(from, to).await,
+            Pull::Applied,
+            "{}",
+            world.report()
+        );
+    }
     assert_keep_running(&mut world, &[a, b]).await;
     world.purge_at_end(&[a, b]).await;
 }
