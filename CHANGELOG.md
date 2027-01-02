@@ -151,6 +151,10 @@ already has is still accepted.
 - Hosts with `kubidm-unixd`: the PAM module wrote its error messages to the standard output of the program that loaded
   it. While `kubidm-unixd` was stopped, a script that read the output of `sudo` got error lines in it, also for local
   accounts. The messages now go to the standard error output
+- Hosts with `kubidm-unixd`: a changed or locked local password counts at once, for the old password and for the new
+  one. Until now it took some seconds, and with `kubidm-unixd-tasks` stopped it had no effect on `pam_kubidm` until that
+  ran again. Until `kubidm-unixd` has the change, `pam_kubidm` reads the file itself if the program runs as root, and
+  otherwise leaves the password to `pam_unix`. It does the same if `kubidm-unixd` doesn't answer
 - An OAuth2 client with the same group in two custom claims: after the group was removed from one of them, a search for
   the clients of that group missed this one. If the group was then deleted, the client still referred to it. A pull from
   another server repaired the index, so this mostly affects single servers. The upgrade repairs the index. Kanidm has

@@ -16,3 +16,6 @@ tracing-subscriber = { workspace = true }
 tracing = { workspace = true }
 time = { workspace = true }
 
+
+[dev-dependencies]
+serde_json = { workspace = true }

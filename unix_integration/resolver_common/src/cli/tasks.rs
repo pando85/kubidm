@@ -16,7 +16,7 @@ use sparkle_unix_common::{
     constants::{DEFAULT_CONFIG_PATH, SYSTEM_GROUP_PATH, SYSTEM_PASSWD_PATH, SYSTEM_SHADOW_PATH},
     json_codec::JsonCodec,
     unix_config::{HomeStrategy, UnixdConfig},
-    unix_passwd::{parse_etc_group, parse_etc_passwd, parse_etc_shadow, EtcDb},
+    unix_passwd::{parse_etc_group, parse_etc_passwd, parse_etc_shadow, EtcDb, FileStamp},
     unix_proto::{HomeDirectoryInfo, TaskRequest, TaskRequestFrame, TaskResponse},
 };
 use std::{
@@ -533,6 +533,15 @@ async fn process_etc_passwd_group() -> Result<EtcDb, ()> {
     let mut file = File::open(SYSTEM_SHADOW_PATH).await.map_err(|err| {
         error!(?err);
     })?;
+    // Of the open file and before it is read, so that a change in the meantime never looks like
+    // something that the resolver already has.
+    let shadow_stamp = file
+        .metadata()
+        .await
+        .map(|meta| FileStamp::from(&meta))
+        .map_err(|err| {
+            error!(?err);
+        })?;
     let mut contents = vec![];
     file.read_to_end(&mut contents).await.map_err(|err| {
         error!(?err);
@@ -562,6 +571,7 @@ async fn process_etc_passwd_group() -> Result<EtcDb, ()> {
         users,
         shadow,
         groups,
+        shadow_stamp: Some(shadow_stamp),
     })
 }
 

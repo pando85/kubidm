@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Smoke test: Kubidm's unix integration packages are a drop-in replacement for
-# upstream Kanidm's on a Debian host.
+# upstream Kanidm's on a Debian or Ubuntu host.
 #
-# Builds the Debian packages with cargo-deb, then in a clean Debian container:
+# Builds the Debian packages with cargo-deb, then in a clean container:
 #   - prepares the state an upstream Kanidm host has: `kanidm` in nsswitch.conf and
 #     a stand-in for the kanidm-unixd package, with its configuration files
 #     (/etc/kanidm/{unixd,config} from upstream's v1.12.4 examples) and unit names,
@@ -12,6 +12,8 @@
 #     `_nss_kanidm_*` symbols for `passwd: kanidm`,
 #   - checks that the PAM module writes nothing to the standard output of sudo,
 #   - checks which local accounts pass the account phase of PAM, without and with the daemons,
+#   - checks that a changed or locked local password counts at once, without the daemons, with them
+#     and with kubidm-unixd-tasks stopped,
 #   - purges kanidm-unixd, which must not delete the configuration in use,
 #   - installs kanidm-unixd again, which must find its unit names free,
 #   - switches once more on a host where the administrator diverted one of the files.
@@ -22,7 +24,8 @@
 # Usage: scripts/test-unix-drop-in.sh [--no-build] [image]
 #   --no-build  reuse target/release artifacts (built with
 #               KUBIDM_BUILD_PROFILE=release_debian)
-#   image       container image, default debian:bookworm
+#   image       container image, default debian:bookworm. It needs the glibc of this machine or
+#               a newer one
 # Requires: cargo-deb, docker (or CONTAINER_ENGINE=podman).
 set -euo pipefail
 
@@ -121,8 +124,10 @@ grep -q 'posix_group' <<<"$cfg" || { echo "$cfg"; fail "pam_allowed_login_groups
 # a sign-in with an SSH key has. All others pass, whatever their password is. In the stack of
 # Debian pam_unix comes first. In the other one our module decides alone.
 grep -q pam_kubidm /etc/pam.d/common-account || fail "common-account does not use pam_kubidm"
-echo '@include common-account' > /etc/pam.d/local-debian
-printf '%s\n' 'account sufficient pam_kubidm.so ignore_unknown_user' 'account required pam_deny.so' \
+grep -q pam_kubidm /etc/pam.d/common-auth || fail "common-auth does not use pam_kubidm"
+printf '%s\n' '@include common-auth' '@include common-account' > /etc/pam.d/local-debian
+printf '%s\n' 'auth sufficient pam_kubidm.so ignore_unknown_user' 'auth required pam_deny.so' \
+    'account sufficient pam_kubidm.so ignore_unknown_user' 'account required pam_deny.so' \
     > /etc/pam.d/local-alone
 # The password of a new account is locked.
 for user in local-valid local-expired local-inactive local-late; do
@@ -155,6 +160,59 @@ check_local_accounts() {
 }
 check_local_accounts "without the daemons"
 
+# Local passwords: a change counts at once, for the old password and for the new one. There is one
+# line of input, so a second prompt fails.
+accepts() { printf '%s\n' "$3" | pamtester "$1" "$2" authenticate >/tmp/pamtester.log 2>&1; }
+# As a screen locker does it, which can't read /etc/shadow.
+accepts_own() {
+    printf '%s\n' "$2" | setpriv --reuid="$1" --regid="$1" --clear-groups \
+        pamtester local-debian "$1" authenticate >/tmp/pamtester.log 2>&1
+}
+# Not through PAM, which can refuse a simple password.
+set_password() { printf '%s:%s\n' "$1" "$2" | chpasswd -c SHA512; }
+# The daemon says it if it does not have the current file.
+left_to_others='is left to pam_kubidm or pam_unix'
+daemon_checks() {
+    : > /tmp/unixd.log
+    accepts local-alone "$1" "$2" || return 1
+    sleep 1
+    ! grep -q "$left_to_others" /tmp/unixd.log
+}
+tasks=
+# What the daemon has is this password, also if kubidm_unixd_tasks does not run any more.
+set_old_password() {
+    set_password "$1" old-password
+    [ -z "$tasks" ] || retry daemon_checks "$1" old-password ||
+        { cat /tmp/unixd.log /tmp/tasks.log; fail "the daemon does not check the password of $1"; }
+}
+check_local_passwords() {
+    local user service
+    for user in root local-valid; do
+        for service in local-debian local-alone; do
+            set_old_password "$user"
+            set_password "$user" new-password
+            ! accepts "$service" "$user" old-password || fail "$1: $service accepted the old password of $user"
+            accepts "$service" "$user" new-password ||
+                { cat /tmp/pamtester.log; fail "$1: $service refused the new password of $user"; }
+
+            set_old_password "$user"
+            passwd -l "$user" >/dev/null
+            ! accepts "$service" "$user" old-password || fail "$1: $service accepted the locked password of $user"
+            passwd -u "$user" >/dev/null
+            accepts "$service" "$user" old-password ||
+                { cat /tmp/pamtester.log; fail "$1: $service refused the unlocked password of $user"; }
+        done
+    done
+
+    set_old_password local-valid
+    set_password local-valid new-password
+    ! accepts_own local-valid old-password || fail "$1: the old password was accepted without root"
+    accepts_own local-valid new-password ||
+        { cat /tmp/pamtester.log; fail "$1: the new password was refused without root"; }
+    echo "ok local passwords, $1"
+}
+check_local_passwords "without the daemons"
+
 mkdir -p /run/kubidm-unixd /var/cache/kubidm-unixd /var/lib/kubidm-unixd
 printf '%s\n' "version = '2'" 'hsm_type = "soft"' > /tmp/unixd-local
 kubidm_unixd --skip-root-check --unixd-config /tmp/unixd-local </dev/null >>/tmp/unixd.log 2>&1 &
@@ -178,9 +236,17 @@ retry grep -q 'Refusing a local account that has expired' /tmp/unixd.log || { ca
 usermod --expiredate '' local-expired
 retry passes local-alone local-expired || { cat /tmp/unixd.log /tmp/tasks.log; fail "local-expired is still refused"; }
 
+check_local_passwords "right after a change"
+
 # Without kubidm_unixd_tasks it can't, but it says so.
+set_old_password root
+set_old_password local-valid
 kill "$tasks"
 wait "$tasks" || true
+tasks=
+: > /tmp/unixd.log
+check_local_passwords "without kubidm_unixd_tasks"
+retry grep -q "$left_to_others" /tmp/unixd.log || { cat /tmp/unixd.log; fail "no warning about old passwords"; }
 : > /tmp/unixd.log
 usermod --expiredate 1970-01-02 local-valid
 passes local-alone local-valid || { cat /tmp/unixd.log; fail "local-valid was refused"; }

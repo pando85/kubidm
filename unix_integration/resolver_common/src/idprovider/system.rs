@@ -2,7 +2,7 @@ use super::interface::{
     unix_common::{
         unix_passwd::{
             read_etc_group_file, read_etc_passwd_file, AccountAging, AccountValidity, CryptPw,
-            EtcGroup, EtcShadow, EtcUser,
+            EtcDb, EtcGroup, EtcShadow, EtcUser, FileStamp,
         },
         unix_proto::{NssGroup, NssUser, PamAuthRequest},
     },
@@ -12,7 +12,6 @@ use hashbrown::HashMap;
 use kubidm_lib_file_permissions::diagnose_path;
 use std::{
     collections::BTreeMap,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -39,7 +38,7 @@ pub struct SystemProviderInternal {
     shadow_enabled: bool,
     /// The accounts are newer than the passwords, which only the tasks daemon can read.
     shadow_outdated: bool,
-    /// What the file with the passwords was like when the tasks daemon last sent it.
+    /// What the file with the passwords was like when the tasks daemon read what it last sent.
     shadow_stamp: Option<FileStamp>,
     shadow: HashMap<String, Arc<Shadow>>,
 }
@@ -78,8 +77,8 @@ pub enum SystemProviderAuthInit {
     Begin {
         next_request: AuthRequest,
         cred_handler: AuthCredHandler,
-        shadow: Arc<Shadow>,
     },
+    /// The passwords are not known, or not as they are in the file now.
     ShadowMissing,
     CredentialsUnavailable,
     Expired,
@@ -96,17 +95,27 @@ pub enum SystemProviderSession {
 pub enum SystemAuthResult {
     Denied,
     Success,
+    /// As in [`SystemProviderAuthInit`].
+    ShadowMissing,
     Next(AuthRequest),
 }
 
-pub struct Shadow {
+enum PasswordEntry {
+    Found(Arc<Shadow>),
+    /// We can't tell. Somebody who can read the file has to check the password.
+    NotKnown,
+    /// The account has no password that we can check.
+    Missing,
+}
+
+struct Shadow {
     /// Invalid if the password is locked, or of a kind that we can't check.
     crypt_pw: CryptPw,
     aging: AccountAging,
 }
 
 impl Shadow {
-    pub fn auth_step(
+    fn auth_step(
         &self,
         cred_handler: &mut AuthCredHandler,
         pam_next_req: PamAuthRequest,
@@ -281,29 +290,6 @@ impl SystemProviderInternal {
     }
 }
 
-/// What shows that a file was changed or replaced.
-#[derive(PartialEq)]
-struct FileStamp {
-    dev: u64,
-    ino: u64,
-    size: u64,
-    mtime: (i64, i64),
-    ctime: (i64, i64),
-}
-
-impl FileStamp {
-    fn new(path: &Path) -> Option<Self> {
-        let meta = std::fs::metadata(path).ok()?;
-        Some(FileStamp {
-            dev: meta.dev(),
-            ino: meta.ino(),
-            size: meta.size(),
-            mtime: (meta.mtime(), meta.mtime_nsec()),
-            ctime: (meta.ctime(), meta.ctime_nsec()),
-        })
-    }
-}
-
 struct LocalFiles {
     passwd: PathBuf,
     group: PathBuf,
@@ -387,7 +373,14 @@ impl SystemProvider {
     }
 
     /// Load what the tasks daemon has sent.
-    pub async fn reload(&self, users: Vec<EtcUser>, shadow: Vec<EtcShadow>, groups: Vec<EtcGroup>) {
+    pub async fn reload(&self, etc_db: EtcDb) {
+        let EtcDb {
+            users,
+            shadow,
+            groups,
+            shadow_stamp,
+        } = etc_db;
+
         if users.is_empty() {
             error!("Received an empty list of local accounts, keeping the previous one.");
             return;
@@ -399,7 +392,6 @@ impl SystemProvider {
         let (users, groups) = match &self.files {
             Some(files) => {
                 inner.files_stamp = Some(files.stamp());
-                inner.shadow_stamp = FileStamp::new(&files.shadow);
                 let (own_users, own_groups) = files.read();
                 (
                     if own_users.is_empty() {
@@ -419,6 +411,22 @@ impl SystemProvider {
 
         inner.load_accounts(users, groups);
         inner.load_shadow(shadow);
+        inner.shadow_stamp = shadow_stamp;
+    }
+
+    /// The entry to check the password of a local account with. An old password must not be accepted,
+    /// so this needs the file as it is now.
+    fn password_entry(&self, inner: &SystemProviderInternal, user: &EtcUser) -> PasswordEntry {
+        if !inner.shadow_enabled || self.shadow_has_changed(inner) {
+            return PasswordEntry::NotKnown;
+        }
+
+        match inner.shadow.get(user.name.as_str()) {
+            Some(shadow) if shadow.crypt_pw.is_valid() => PasswordEntry::Found(shadow.clone()),
+            // This may be a new account.
+            _ if inner.shadow_outdated => PasswordEntry::NotKnown,
+            _ => PasswordEntry::Missing,
+        }
     }
 
     pub async fn auth_init(
@@ -433,23 +441,11 @@ impl SystemProvider {
             return SystemProviderAuthInit::Ignore;
         };
 
-        if !inner.shadow_enabled {
-            // We were unable to read shadow, so we can't proceed. Return that we don't know
-            // the user.
-            return SystemProviderAuthInit::ShadowMissing;
-        }
-
         // Does the user have a related shadow entry, with a password?
-        let Some(shadow) = inner
-            .shadow
-            .get(user.name.as_str())
-            .filter(|shadow| shadow.crypt_pw.is_valid())
-        else {
-            if inner.shadow_outdated {
-                // This may be a new account.
-                return SystemProviderAuthInit::ShadowMissing;
-            }
-            return SystemProviderAuthInit::CredentialsUnavailable;
+        let shadow = match self.password_entry(&inner, user) {
+            PasswordEntry::Found(shadow) => shadow,
+            PasswordEntry::NotKnown => return SystemProviderAuthInit::ShadowMissing,
+            PasswordEntry::Missing => return SystemProviderAuthInit::CredentialsUnavailable,
         };
 
         // If they do, is there a unix style auth policy attached?
@@ -466,16 +462,43 @@ impl SystemProvider {
         SystemProviderAuthInit::Begin {
             next_request,
             cred_handler,
-            shadow: shadow.clone(),
         }
     }
 
-    /// The tasks daemon has not sent the last change of the passwords and dates. It needs some seconds
-    /// for it, so if this stays true then it is not running.
+    /// Check what the person has entered. That can take a while, so the entry is looked up again.
+    pub async fn auth_step(
+        &self,
+        account_id: &Id,
+        cred_handler: &mut AuthCredHandler,
+        pam_next_req: PamAuthRequest,
+    ) -> SystemAuthResult {
+        let entry = {
+            let inner = self.current().await;
+            match inner.users.get(account_id) {
+                Some(user) => self.password_entry(&inner, user),
+                None => PasswordEntry::Missing,
+            }
+        };
+
+        match entry {
+            PasswordEntry::Found(shadow) => shadow.auth_step(cred_handler, pam_next_req),
+            PasswordEntry::NotKnown => SystemAuthResult::ShadowMissing,
+            PasswordEntry::Missing => SystemAuthResult::Denied,
+        }
+    }
+
+    /// The tasks daemon has not sent the passwords and dates as they are in the file now. It needs some
+    /// seconds for a change, so if this stays true then it is not running, or an older version.
     fn shadow_has_changed(&self, inner: &SystemProviderInternal) -> bool {
-        self.files
-            .as_ref()
-            .is_some_and(|files| inner.shadow_stamp != FileStamp::new(&files.shadow))
+        let Some(files) = &self.files else {
+            return false;
+        };
+
+        // If one of them is not known, then nothing shows that we have the current file.
+        match (&inner.shadow_stamp, FileStamp::new(&files.shadow)) {
+            (Some(sent), Some(now)) => *sent != now,
+            _ => true,
+        }
     }
 
     /// Whether a local account may be used now, or None if it is not a local account.
@@ -610,10 +633,15 @@ impl SystemProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::idprovider::interface::unix_common::unix_passwd::read_etc_shadow_file;
     use std::fs;
 
     const PASSWD: &str = "root:x:0:0:root:/root:/bin/sh\n";
     const GROUP: &str = "root:x:0:\n";
+    const DAY: time::Duration = time::Duration::DAY;
+    /// The very secure passwords "a" and "b".
+    const HASH_A: &str = "$6$5.bXZTIXuVv.xI3.$sAubscCJPwnBWwaLt2JR33lo539UyiDku.aH5WVSX0Tct9nGL2ePMEmrqT3POEdBlgNQ12HJBwskewGu2dpF//";
+    const HASH_B: &str = "$6$5.bXZTIXuVv.xI3.$UZSu4OXJ5bqiuyqGJc66ZTSpdPtaKdpdBxnIF6MkHgQ66DUn0XXQ.I42ugjf8XUMAj4Dm.WSWk3sTk9I080.c/";
 
     fn user(name: &str, uid: u32) -> EtcUser {
         EtcUser {
@@ -624,6 +652,16 @@ mod tests {
             gecos: String::new(),
             homedir: String::new(),
             shell: String::new(),
+        }
+    }
+
+    /// What the tasks daemon sends if it reads this shadow file now.
+    fn etc_db(users: Vec<EtcUser>, shadow: Vec<EtcShadow>, shadow_file: &Path) -> EtcDb {
+        EtcDb {
+            users,
+            shadow,
+            groups: vec![],
+            shadow_stamp: FileStamp::new(shadow_file),
         }
     }
 
@@ -670,7 +708,11 @@ mod tests {
 
         // The tasks daemon sends what it has read before the last change.
         provider
-            .reload(vec![user("root", 0), user("old", 1501)], vec![], vec![])
+            .reload(etc_db(
+                vec![user("root", 0), user("old", 1501)],
+                vec![],
+                &shadow_file,
+            ))
             .await;
         assert_eq!(names(&provider, 1500).await, Some(vec!["bob".to_string()]));
         assert_eq!(names(&provider, 1501).await, Some(vec![]));
@@ -683,7 +725,11 @@ mod tests {
 
         // Then the tasks daemon is the only one who knows.
         provider
-            .reload(vec![user("root", 0), user("erin", 1502)], vec![], vec![])
+            .reload(etc_db(
+                vec![user("root", 0), user("erin", 1502)],
+                vec![],
+                &shadow_file,
+            ))
             .await;
         assert_eq!(names(&provider, 1500).await, Some(vec![]));
         assert_eq!(names(&provider, 1502).await, Some(vec!["erin".to_string()]));
@@ -701,6 +747,7 @@ mod tests {
         fs::write(&passwd, PASSWD).expect("write");
         fs::write(&group, GROUP).expect("write");
         let shadow_file = dir.path().join("shadow");
+        fs::write(&shadow_file, "root:$6$:20000::::::\n").expect("write");
         let provider =
             SystemProvider::new()
                 .expect("provider")
@@ -712,7 +759,11 @@ mod tests {
             ..Default::default()
         };
         provider
-            .reload(vec![user("root", 0)], vec![shadow("root")], vec![])
+            .reload(etc_db(
+                vec![user("root", 0)],
+                vec![shadow("root")],
+                &shadow_file,
+            ))
             .await;
 
         fs::write(&passwd, format!("{PASSWD}bob:x:1500:1500:::\n")).expect("write");
@@ -732,7 +783,11 @@ mod tests {
 
         // The tasks daemon has sent the passwords: this account has none.
         provider
-            .reload(vec![user("root", 0)], vec![shadow("root")], vec![])
+            .reload(etc_db(
+                vec![user("root", 0)],
+                vec![shadow("root")],
+                &shadow_file,
+            ))
             .await;
         assert!(matches!(
             provider.auth_init(&bob, now).await,
@@ -769,7 +824,11 @@ mod tests {
         };
 
         provider
-            .reload(vec![user("root", 0)], vec![shadow(None)], vec![])
+            .reload(etc_db(
+                vec![user("root", 0)],
+                vec![shadow(None)],
+                &shadow_file,
+            ))
             .await;
         assert!(!shadow_has_changed(&provider).await);
         assert_eq!(provider.authorise(&root, now).await, Some(true));
@@ -783,7 +842,11 @@ mod tests {
 
         // The tasks daemon sends the change.
         provider
-            .reload(vec![user("root", 0)], vec![shadow(Some(now))], vec![])
+            .reload(etc_db(
+                vec![user("root", 0)],
+                vec![shadow(Some(now))],
+                &shadow_file,
+            ))
             .await;
         assert!(!shadow_has_changed(&provider).await);
         assert_eq!(provider.authorise(&root, now).await, Some(false));
@@ -791,7 +854,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_authorise_local_accounts() {
-        const DAY: time::Duration = time::Duration::DAY;
         let now = OffsetDateTime::UNIX_EPOCH + DAY * 20000;
         let id = |name: &str| Id::Name(name.to_string());
 
@@ -832,7 +894,9 @@ mod tests {
 
         // Nothing is known about the dates until the tasks daemon has sent them.
         let provider = SystemProvider::new().expect("provider");
-        provider.reload(users.clone(), vec![], vec![]).await;
+        provider
+            .reload(etc_db(users.clone(), vec![], Path::new("")))
+            .await;
         for name in names {
             assert_eq!(
                 provider.authorise(&id(name), now).await,
@@ -841,7 +905,7 @@ mod tests {
             );
         }
 
-        provider.reload(users, shadow, vec![]).await;
+        provider.reload(etc_db(users, shadow, Path::new(""))).await;
         for (name, expected) in [
             // A locked password says nothing about other ways to sign in.
             ("root", Some(true)),
@@ -873,5 +937,184 @@ mod tests {
                 SystemProviderAuthInit::CredentialsUnavailable
             ));
         }
+    }
+
+    /// A host with a tasks daemon that sends the files when a test says so.
+    struct Host {
+        dir: tempfile::TempDir,
+        provider: SystemProvider,
+    }
+
+    impl Host {
+        fn new(shadow: &str) -> Self {
+            let dir = tempfile::tempdir().expect("tempdir");
+            fs::write(dir.path().join("passwd"), PASSWD).expect("write");
+            fs::write(dir.path().join("group"), GROUP).expect("write");
+            fs::write(dir.path().join("shadow"), shadow).expect("write");
+            let provider = SystemProvider::new().expect("provider").with_files(
+                &dir.path().join("passwd"),
+                &dir.path().join("group"),
+                &dir.path().join("shadow"),
+            );
+            Host { dir, provider }
+        }
+
+        /// As passwd and usermod do it.
+        fn replace_shadow(&self, shadow: &str) {
+            let new = self.dir.path().join("shadow+");
+            fs::write(&new, shadow).expect("write");
+            fs::rename(&new, self.dir.path().join("shadow")).expect("rename");
+        }
+
+        fn read(&self) -> EtcDb {
+            let file = self.dir.path().join("shadow");
+            let shadow = read_etc_shadow_file(&file).expect("shadow");
+            etc_db(vec![user("root", 0)], shadow, &file)
+        }
+
+        async fn send(&self) {
+            self.provider.reload(self.read()).await;
+        }
+
+        async fn init(&self) -> SystemProviderAuthInit {
+            self.provider.auth_init(&root(), now()).await
+        }
+
+        async fn step(&self, password: &str) -> SystemAuthResult {
+            let req = PamAuthRequest::Password {
+                cred: password.to_string(),
+            };
+            self.provider
+                .auth_step(&root(), &mut AuthCredHandler::Password, req)
+                .await
+        }
+
+        /// Neither the start nor the check of a password uses what we have.
+        async fn assert_left_to_others(&self, when: &str) {
+            assert!(
+                matches!(self.init().await, SystemProviderAuthInit::ShadowMissing),
+                "{when}"
+            );
+            for password in ["a", "b"] {
+                assert!(
+                    matches!(self.step(password).await, SystemAuthResult::ShadowMissing),
+                    "{when}: {password}"
+                );
+            }
+        }
+
+        async fn assert_password(&self, right: &str, wrong: &str) {
+            assert!(matches!(
+                self.init().await,
+                SystemProviderAuthInit::Begin { .. }
+            ));
+            assert!(matches!(self.step(right).await, SystemAuthResult::Success));
+            assert!(matches!(self.step(wrong).await, SystemAuthResult::Denied));
+        }
+    }
+
+    fn root() -> Id {
+        Id::Name("root".to_string())
+    }
+
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::UNIX_EPOCH + DAY * 20000
+    }
+
+    fn line(password: &str) -> String {
+        format!("root:{password}:20000::::::\n")
+    }
+
+    #[tokio::test]
+    async fn test_changed_password_counts_at_once() {
+        let host = Host::new(&line(HASH_A));
+        host.assert_left_to_others("before the tasks daemon has sent anything")
+            .await;
+        host.send().await;
+        host.assert_password("a", "b").await;
+
+        host.replace_shadow(&line(HASH_B));
+        host.assert_left_to_others("another password").await;
+        host.send().await;
+        host.assert_password("b", "a").await;
+
+        // Edited in place, with the same size. The clock of the file system can be too coarse for a
+        // test, so set the time.
+        let file = host.dir.path().join("shadow");
+        fs::write(&file, line(HASH_A)).expect("write");
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .and_then(|file| file.set_modified(std::time::SystemTime::UNIX_EPOCH))
+            .expect("set the time");
+        host.assert_left_to_others("edited in place").await;
+        host.send().await;
+        host.assert_password("a", "b").await;
+    }
+
+    #[tokio::test]
+    async fn test_locked_password_counts_at_once() {
+        let host = Host::new(&line(HASH_A));
+        host.send().await;
+
+        let locked = line(&format!("!{HASH_A}"));
+        host.replace_shadow(&locked);
+        host.assert_left_to_others("locked").await;
+        host.send().await;
+        assert!(matches!(
+            host.init().await,
+            SystemProviderAuthInit::CredentialsUnavailable
+        ));
+        assert!(matches!(host.step("a").await, SystemAuthResult::Denied));
+
+        // Unlocked again: nobody is refused because of what was true before.
+        host.replace_shadow(&line(HASH_A));
+        host.assert_left_to_others("unlocked").await;
+        host.send().await;
+        host.assert_password("a", "b").await;
+    }
+
+    #[tokio::test]
+    async fn test_extended_account_is_not_refused() {
+        let host = Host::new(&format!("root:{HASH_A}:20000:::::1:\n"));
+        host.send().await;
+        assert!(matches!(host.init().await, SystemProviderAuthInit::Expired));
+
+        host.replace_shadow(&line(HASH_A));
+        host.assert_left_to_others("extended").await;
+    }
+
+    /// The tasks daemon has read the file before the change, and what it has read arrives later. It
+    /// also sends it again when this daemon has started again.
+    #[tokio::test]
+    async fn test_old_shadow_that_arrives_late() {
+        let host = Host::new(&line(HASH_A));
+        let old = host.read();
+        host.replace_shadow(&line(HASH_B));
+        host.provider.reload(old).await;
+        host.assert_left_to_others("old content").await;
+        host.send().await;
+        host.assert_password("b", "a").await;
+    }
+
+    #[tokio::test]
+    async fn test_shadow_that_can_not_be_compared() {
+        // A tasks daemon of an older version.
+        let host = Host::new(&line(HASH_A));
+        let older = EtcDb {
+            shadow_stamp: None,
+            ..host.read()
+        };
+        host.provider.reload(older.clone()).await;
+        host.assert_left_to_others("no stamp").await;
+
+        host.send().await;
+        host.assert_password("a", "b").await;
+
+        // We can't see the file.
+        fs::remove_file(host.dir.path().join("shadow")).expect("remove");
+        host.assert_left_to_others("no file").await;
+        host.provider.reload(older).await;
+        host.assert_left_to_others("neither").await;
     }
 }

@@ -5875,6 +5875,7 @@ name = "pam_sparkle_common"
 version = "1.13.0-dev"
 dependencies = [
  "libc",
+ "serde_json",
  "sparkle_unix_common",
  "time",
  "tracing",
