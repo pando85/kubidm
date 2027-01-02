@@ -16,6 +16,7 @@ use crate::{
         failure::Explained,
         navbar::{NavbarCtx, Page},
         requests::{at, Label},
+        Urls,
     },
 };
 use askama::Template;

@@ -13,7 +13,10 @@ use super::{
         warnings_of, LIST,
     },
 };
-use crate::https::views::navbar::{NavbarCtx, Page};
+use crate::https::views::{
+    navbar::{NavbarCtx, Page},
+    Urls,
+};
 use askama::Template;
 use askama_web::WebTemplate;
 use axum::{
