@@ -7,7 +7,9 @@ export DEMO_STATE="$RUNNER_TEMP/demo-state.json"
 mkdir -p "$data" "$RUNNER_TEMP/plain"
 # The same file without its [branding] part.
 sed '/^\[branding\]/,$d' "$here/server.toml" > "$RUNNER_TEMP/plain/server.toml"
-echo "127.0.0.1 id.quillmoor.example" | sudo tee -a /etc/hosts >/dev/null
+# The browser talks to the container itself: port 443 of the runner is sometimes taken.
+docker network create --subnet 172.30.44.0/24 demo >/dev/null
+echo "172.30.44.10 id.quillmoor.example" | sudo tee -a /etc/hosts >/dev/null
 
 docker run --rm -v "$data:/data" -v "$RUNNER_TEMP/plain/server.toml:/data/server.toml:ro" \
   "$IMAGE" /sbin/kubidmd cert-generate
@@ -18,7 +20,7 @@ start() { # start <name> <server.toml> [more arguments]
   docker rm -f kubidmd >/dev/null 2>&1 || true
   docker run --rm -v "$data:/data" -v "$here/branding:/branding:ro" -v "$config:/data/server.toml:ro" "$@" \
     "$IMAGE" /sbin/kubidmd configtest 2>&1 | grep -iE "brand|warn|error|contrast" || true
-  docker run -d --name kubidmd -p 443:8443 -v "$data:/data" -v "$here/branding:/branding:ro" \
+  docker run -d --name kubidmd --network demo --ip 172.30.44.10 -e KUBIDM_BINDADDRESS=0.0.0.0:443 -v "$data:/data" -v "$here/branding:/branding:ro" \
     -v "$config:/data/server.toml:ro" "$@" "$IMAGE" >/dev/null
   docker logs -f kubidmd > "$RUNNER_TEMP/server-$name.log" 2>&1 &
   for _ in $(seq 60); do
