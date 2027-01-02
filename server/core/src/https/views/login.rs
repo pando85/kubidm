@@ -275,6 +275,19 @@ pub async fn view_logout_get(
     (jar, response).into_response()
 }
 
+/// Kubidm: where to go after unlocking: to the page that had the link, without its query. Any site
+/// can link to `/ui/unlock`, and a path like `//example.com` is an address on another server. So this
+/// is always a path below `/ui/`.
+fn unlock_return_path(headers: &HeaderMap) -> String {
+    headers
+        .get("Referer")
+        .and_then(|hv| hv.to_str().ok())
+        .and_then(|referer| Uri::from_str(referer).ok())
+        .map(|uri| uri.path().to_string())
+        .filter(|path| path.starts_with("/ui/"))
+        .unwrap_or_else(|| Urls::Apps.to_string())
+}
+
 pub async fn view_reauth_to_referer_get(
     State(state): State<ServerState>,
     VerifiedClientInformation(client_auth_info): VerifiedClientInformation,
@@ -287,13 +300,7 @@ pub async fn view_reauth_to_referer_get(
         .pre_validated_session_metadata()
         .map_err(|op_err| HtmxError::new(&kopid, op_err, domain_info.clone()))?;
 
-    let referer = headers.get("Referer").and_then(|hv| hv.to_str().ok());
-
-    let redirect = referer.and_then(|some_referer| Uri::from_str(some_referer).ok());
-    let redirect = redirect
-        .as_ref()
-        .map(|uri| uri.path())
-        .unwrap_or(Urls::Apps.as_ref());
+    let redirect = unlock_return_path(&headers);
 
     let display_ctx = LoginDisplayCtx {
         domain_info,
@@ -310,7 +317,7 @@ pub async fn view_reauth_to_referer_get(
         client_auth_info,
         kopid,
         jar,
-        redirect,
+        &redirect,
         display_ctx,
         ReauthRequest::GrantReadWrite,
     )

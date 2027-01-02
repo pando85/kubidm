@@ -449,3 +449,48 @@ fn the_cookie_has_no_new_fields() {
         r#"{"u":"","r":false}"#
     );
 }
+
+/// Any site can link to the page that unlocks, with any address in the `Referer` header.
+#[test]
+fn unlocking_only_returns_to_a_page_of_this_server() {
+    let back = |referer: Option<&str>| {
+        let mut headers = HeaderMap::new();
+        if let Some(referer) = referer {
+            headers.insert("Referer", referer.parse().expect("Not a header value"));
+        }
+        unlock_return_path(&headers)
+    };
+    for (referer, path) in [
+        (
+            "https://idm.example.com/ui/admin/persons",
+            "/ui/admin/persons",
+        ),
+        (
+            "https://idm.example.com:8443/ui/admin/groups?q=it&page=2#top",
+            "/ui/admin/groups",
+        ),
+        // The path alone, and it is one of ours.
+        ("https://evil.example.com/ui/profile", "/ui/profile"),
+    ] {
+        assert_eq!(back(Some(referer)), path, "{referer}");
+    }
+    for referer in [
+        // A browser takes what follows as the name of a server.
+        "https://evil.example.com//evil.example.com/ui/",
+        "https://evil.example.com///evil.example.com",
+        "https://evil.example.com/\\evil.example.com/",
+        "//evil.example.com/ui/",
+        "/\\evil.example.com",
+        "https://evil.example.com",
+        "https://idm.example.com/",
+        "https://idm.example.com/uix/",
+        "https://idm.example.com/v1/auth",
+        "javascript:alert(1)",
+        "data:text/html,/ui/",
+        "ui/admin/persons",
+        "",
+    ] {
+        assert_eq!(back(Some(referer)), "/ui/apps", "{referer}");
+    }
+    assert_eq!(back(None), "/ui/apps");
+}
