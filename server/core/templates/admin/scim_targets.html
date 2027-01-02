@@ -11,7 +11,7 @@
 		<div class="k-empty">
 			(% include "kit/icons/send.html" %)
 			<h2>There are no SCIM targets that you can see</h2>
-			<p>(% if may_see_more_unlocked %)Either there are none, or an access rule hides them until you unlock.(% else %)Either there are none, or your account has no right to read them.(% endif %)</p>
+			<p>(% if may_see_more_unlocked %)Either there are none, your account has no right to see them, or an access rule hides them until you unlock.(% else %)Either there are none, or your account has no right to read them.(% endif %)</p>
 		</div>
 		(% else %)
 		<table class="table k-table-stack">

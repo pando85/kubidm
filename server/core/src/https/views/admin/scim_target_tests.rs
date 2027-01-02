@@ -533,7 +533,9 @@ fn the_list_and_a_missing_page_offer_to_unlock_only_if_that_may_show_more() {
             assert_eq!(page.contains("href=\"/ui/unlock\""), is_offered);
         }
         let [empty, _, missing] = pages;
-        assert_eq!(empty.contains("your account has no right"), !is_offered);
+        // Both can be the reason.
+        assert!(empty.contains("your account has no right"));
+        assert_eq!(empty.contains("hides them until you unlock"), is_offered);
         // It does not say that the target exists.
         assert!(missing.contains("It may have been deleted"));
     }
