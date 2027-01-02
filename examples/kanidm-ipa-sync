@@ -3,6 +3,7 @@ sync_token = "eyJhb..."
 
 # A cron-like expression of when to run when in scheduled mode. The format is:
 #   sec  min   hour   day of month   month   day of week   year
+# Write days of the week as names, such as Sun or Mon-Fri. Numbers differ from crontab: 1 is Sunday.
 #
 # The default of this value is "0 */5 * * * * *" which means "run every 5 minutes".
 # schedule = ""

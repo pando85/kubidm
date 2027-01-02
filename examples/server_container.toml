@@ -150,11 +150,16 @@ origin = "https://idm.example.com"
 [online_backup]
 #   The path to the output folder for online backups
 path = "/data/kubidm/backups/"
-#   The schedule to run online backups (see https://crontab.guru/)
+#   The schedule to run online backups, in UTC: min hour day-of-month month day-of-week
+#   Write days of the week as names, such as Sun or Mon-Fri. Numbers differ from crontab and
+#   https://crontab.guru/: 1 is Sunday, 7 is Saturday, and 0 is refused. With a day of the month
+#   and a day of the week, both must match.
 #   every day at 22:00 UTC (default)
 schedule = "00 22 * * *"
 #    four times a day at 3 minutes past the hour, every 6th hours
 # schedule = "03 */6 * * *"
+#    every Sunday at 03:30 UTC
+# schedule = "30 3 * * Sun"
 #   We also support non standard cron syntax, with the following format:
 #   sec  min   hour   day of month   month   day of week   year
 #   (it's very similar to the standard cron syntax, it just allows to specify the seconds

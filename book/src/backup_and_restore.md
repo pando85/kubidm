@@ -62,6 +62,24 @@ the `server.toml`. This allows you to run regular backups, defined by a cron sch
 versions to keep. An example is located in
 [examples/server.toml](https://github.com/pando85/kubidm/blob/master/examples/server.toml).
 
+### Schedule
+
+`schedule` has the five fields of crontab: minute, hour, day of the month, month and day of the week. Times are in UTC.
+`@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` work too. Two things differ from crontab, and from websites
+that explain it:
+
+- **Write days of the week as names**, such as `Sun`, `Mon-Fri` or `Sat,Sun`. Numbers count from `1`, which is Sunday,
+  to `7`, which is Saturday, and `0` is refused. In crontab `1` is Monday.
+- If you set a day of the month and a day of the week, both must match. In crontab one of them is enough.
+
+```toml
+[online_backup]
+# Every Sunday at 03:30 UTC
+schedule = "30 3 * * Sun"
+```
+
+`verify_schedule` has the same syntax.
+
 ### S3-Compatible Storage Backup
 
 Kubidm supports backing up to S3-compatible object storage services (AWS S3, MinIO, Ceph, GCS, Azure Blob via S3 API).
@@ -1116,7 +1134,7 @@ received, failed and verified a backup, so that both can be alerted on.
 ### Scheduled Full Verification
 
 With `verify_schedule` set, the server runs the [full verification](#full-verification) of its newest backup on that
-schedule, using the same cron syntax as `schedule`. It is off by default and requires `enabled = true`.
+schedule, using the same [syntax](#schedule) as `schedule`. It is off by default and requires `enabled = true`.
 
 ```toml
 [online_backup]

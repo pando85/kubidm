@@ -1,7 +1,4 @@
-// Where the crab stands, with its bubble, and where it rests.
-//
-// On a wide screen it lives on the cards: a message comes at the thing that it is about, never at the
-// edge of the window. On a phone everything is a sheet at the bottom, at most a third of the screen.
+// Where the crab stands, with its bubble, and where it rests. The rules are in mascot_animation.md.
 
 import { clamp } from "./guide_crab_figure.mjs";
 
@@ -94,6 +91,15 @@ export class Place {
             }
         }
         return list;
+    }
+
+    /** All that can be used. */
+    controls() {
+        const all = [...document.querySelectorAll(CONTROLS)];
+        return all
+            .filter((one) => !one.closest(OURS))
+            .map(box)
+            .filter(inView);
     }
 
     /** All that can be read or used. On a phone the crab stands on none of it. */
@@ -415,10 +421,20 @@ export class Place {
         return true;
     }
 
-    /**
-     * The resting place. On a wide screen it sits beside the last card, or below it, and scrolls with the
-     * page. If that is further down, it looks over the edge of the window, at the column of the page.
-     */
+    /** A place at the floor, or else on top of a control, with nothing under it that can be used. */
+    freeEdge(home, end, floor) {
+        const controls = this.controls();
+        const edges = controls.map((other) => other.top).filter((top) => top < floor && top > 48 + ROOF);
+        for (const feet of [floor, ...edges.sort((a, b) => b - a)]) {
+            for (let left = home; left >= end; left -= 12) {
+                const crab = rect(left, feet - 48, this.seat.offsetWidth, 48);
+                if (controls.every((other) => overlap(crab, other) === 0)) return [left, feet];
+            }
+        }
+        return [home, floor];
+    }
+
+    /** The resting place: beside the last card or below it. If that is out of view, and on a phone, at the edge. */
     putRest() {
         const { rest, seat } = this;
         if (rest.hidden) return;
@@ -427,23 +443,17 @@ export class Place {
         const last = card && box(card);
         const width = seat.offsetWidth;
         const height = width * 0.646;
-        // The bar with Save is at the bottom of the window for as long as it can: it looks over that.
         const isBeside = !card?.matches(".k-savebar") && last?.right + 14 + width <= pageWidth() - 8;
         const feet = isBeside ? last.bottom : last?.bottom + 10 + height;
-        const left = isBeside ? last.right + 14 : (last?.right ?? 0) - width;
+        let left = isBeside ? last.right + 14 : (last?.right ?? pageWidth() - 10) - width;
         const isFree = feet < innerHeight - 6 && feet - height > ROOF;
-        let bottom = Math.max(0, innerHeight - this.floor() - 10);
-        // Where a main button is in the way, it looks over that.
-        const corner = rect(last ? left : pageWidth() - 10 - width, innerHeight - bottom - 46, width, 46);
-        const buttons = [...document.querySelectorAll("main .btn-primary")].map(box);
-        const inTheWay = buttons.find((button) => overlap(corner, button) > 0);
-        if (inTheWay) bottom = innerHeight - inTheWay.top;
-        // On every step of a scroll. Mostly it is where it should be, and nothing is written.
-        const spot = () => [left, isFree ? feet + scrollY : -bottom, rest.offsetWidth, rest.offsetHeight];
+        let edge = Math.min(innerHeight, this.floor() + 10);
+        if (!isFree) [left, edge] = this.freeEdge(left, last?.left ?? 10, edge);
+        // Mostly it is where it should be, and nothing is written.
+        const spot = () => [left, isFree ? feet + scrollY : edge - innerHeight, rest.offsetWidth, rest.offsetHeight];
         if (spot().every((value, at) => Math.abs(value - this.spot[at]) < 1)) return;
         rest.classList.toggle("is-free", isFree);
         for (const side of ["left", "top", "right", "bottom"]) rest.style[side] = "";
-        if (last) rest.style.right = "auto";
         if (isFree) {
             // In the coordinates of what it scrolls with.
             rest.style.top = "0";
@@ -452,8 +462,8 @@ export class Place {
             rest.style.top = `${feet - rest.offsetHeight - zero.top}px`;
             rest.style.left = `${left + width - rest.offsetWidth - zero.left}px`;
         } else {
-            if (last) rest.style.left = `${left}px`;
-            rest.style.bottom = `${bottom}px`;
+            rest.style.right = `${pageWidth() - left - width}px`;
+            rest.style.bottom = `${innerHeight - edge}px`;
         }
         this.spot = spot();
     }
@@ -461,9 +471,9 @@ export class Place {
     /** The title at the resting crab. False if it would lie on something that is needed on every side. */
     putLabel() {
         const keep = this.untouchable();
-        const words = phone.matches ? [] : this.others();
+        const words = phone.matches ? this.controls().map((line) => ({ line, weight: 6 })) : this.others();
         const ways = phone.matches
-            ? ["", "is-above", "is-above is-narrow"]
+            ? ["", "is-right", "is-above", "is-above is-narrow"]
             : ["is-right", "", "is-below", "is-above", "is-above is-narrow"];
         let best = null;
         let low = Infinity;

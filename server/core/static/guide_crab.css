@@ -316,12 +316,10 @@
   --w: 76px;
   position: fixed;
   z-index: 29;
-  right: 1rem;
   display: flex;
   align-items: flex-end;
   gap: 0.5rem;
-  min-width: 3.5rem;
-  min-height: 3rem;
+  min-height: 48px;
   padding: 0;
   border: 0;
   border-radius: var(--k-r3);
@@ -403,9 +401,10 @@
     height: 46px;
   }
 }
+/* the page ends above it */
 @media (max-width: 40rem) {
-  .crab-rest {
-    right: 0.625rem;
+  [data-crab="on"] .k-foot .k-wrap {
+    padding-bottom: max(1.5rem, 56px);
   }
 }
 

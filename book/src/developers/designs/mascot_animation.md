@@ -61,6 +61,10 @@ The situation chooses the entrance. If there is no free place for it, the next o
   buttons.
 - It never covers what the message is about, the field in use or a main button, and on a wide screen no other field
   either. If there is no such place, it only shows the title.
+- At rest on a wide screen it sits beside the last card, or below it, and scrolls with the page. If that is further
+  down, it looks over the lower edge of the window, at the column of the page.
+- At rest on a phone it looks over the lower edge of the screen and covers nothing that can be used. If a button, link
+  or field comes to its corner, it moves along the edge, or looks over what is there. The page ends above it.
 - It never comes while somebody types, or while a field with text has the focus. There is one message at a time.
 - It never takes the focus by itself. A screen reader hears the message once. Escape sends the crab away.
 - Every movement ends, and only `transform` and `opacity` change.

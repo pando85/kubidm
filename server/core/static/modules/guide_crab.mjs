@@ -1,8 +1,6 @@
 // The crab that moves about on the pages of "My account" and says the message of the page in a bubble.
 // The server writes the message into the page (see views/guide_texts.rs), and guide_crab.js starts this.
-//
-// The director decides which entrance, Place where it stands, and Crab moves. htmx replaces parts of
-// the page at any time: `sync` looks again what the page says after each of its answers.
+// htmx replaces parts of the page at any time: `sync` looks again what it says after each answer.
 // More in book/src/developers/designs/mascot_animation.md.
 
 import { Director, ORDER } from "./guide_crab_director.mjs";
@@ -1214,7 +1212,10 @@ class Companion {
         );
         addEventListener("resize", () => {
             // The address bar of a phone comes and goes.
-            if (this.width === pageWidth()) return;
+            if (this.width === pageWidth()) {
+                this.place.putRest();
+                return;
+            }
             this.width = pageWidth();
             if (this.isTalking) {
                 const hadFocus = this.wantsFocus || this.mate.contains(document.activeElement);
