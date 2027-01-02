@@ -41,7 +41,7 @@ pub(super) fn in_units(seconds: u32) -> (String, Unit) {
     let unit = UNITS
         .into_iter()
         .rev()
-        .find(|unit| seconds >= unit.seconds() && seconds % unit.seconds() == 0)
+        .find(|unit| seconds >= unit.seconds() && seconds.is_multiple_of(unit.seconds()))
         .unwrap_or(Unit::Seconds);
     ((seconds / unit.seconds()).to_string(), unit)
 }
