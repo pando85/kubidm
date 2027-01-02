@@ -17,7 +17,7 @@ use crate::{
     db::{Cache, CacheReadTxn, CacheWriteTxn, Db},
     errors::Error,
     idprovider::system::{
-        LocalGid, LocalNames, Shadow, SystemAuthResult, SystemProvider, SystemProviderAuthInit,
+        LocalGid, LocalNames, SystemAuthResult, SystemProvider, SystemProviderAuthInit,
         SystemProviderSession,
     },
     offline_limit::OfflineLimit,
@@ -32,7 +32,7 @@ use sparkle_unix_common::{
         DEFAULT_CACHE_TIMEOUT_MINIMUM, DEFAULT_SHELL_SEARCH_PATHS, SYSTEM_SHADOW_PATH,
     },
     unix_config::{HomeAttr, UidAttr},
-    unix_passwd::{EtcGroup, EtcShadow, EtcUser},
+    unix_passwd::{EtcDb, EtcGroup, EtcShadow, EtcUser},
     unix_proto::{
         HomeDirectoryInfo, NssGroup, NssUser, PamAuthRequest, PamAuthResponse, PamServiceInfo,
         ProviderStatus,
@@ -91,7 +91,6 @@ pub enum AuthSession {
         account_id: String,
         id: Id,
         cred_handler: AuthCredHandler,
-        shadow: Arc<Shadow>,
     },
     Success,
     Denied,
@@ -104,6 +103,10 @@ impl AuthSession {
             Self::Online { .. } | Self::Offline { .. } | Self::System { .. } => false,
         }
     }
+}
+
+fn warn_shadow_missing(account_id: &str) {
+    warn!(?account_id, "The password of this local account is left to pam_kubidm or pam_unix, because kubidm-unixd-tasks has not sent the current {SYSTEM_SHADOW_PATH}, or it can't be examined. If this stays, check that kubidm-unixd-tasks is running.");
 }
 
 #[derive(Debug, PartialEq)]
@@ -289,14 +292,26 @@ impl Resolver {
         nxcache_txn.get(id).copied()
     }
 
+    /// Load what the tasks daemon has read from the files of this host.
     #[instrument(level = "info", skip_all)]
+    pub async fn reload_etc_db(&self, etc_db: EtcDb) {
+        self.system_provider.reload(etc_db).await
+    }
+
+    /// Load local accounts that come from no file.
     pub async fn reload_system_identities(
         &self,
         users: Vec<EtcUser>,
         shadow: Vec<EtcShadow>,
         groups: Vec<EtcGroup>,
     ) {
-        self.system_provider.reload(users, shadow, groups).await
+        self.reload_etc_db(EtcDb {
+            users,
+            shadow,
+            groups,
+            shadow_stamp: None,
+        })
+        .await
     }
 
     #[instrument(level = "debug", skip_all)]
@@ -1396,13 +1411,10 @@ impl Resolver {
                 debug!(?account_id, "account unknown to system provider, continue.");
             }
             // The provider knows the account, and is unable to proceed,
-            // We return unknown here so that pam_kubidm can be skipped and fall back
-            // to pam_unix.so.
+            // We return unknown here so that pam_kubidm reads the file itself, or leaves the
+            // account to pam_unix.so.
             SystemProviderAuthInit::ShadowMissing => {
-                warn!(
-                    ?account_id,
-                    "Resolver unable to proceed, {SYSTEM_SHADOW_PATH} was not accessible."
-                );
+                warn_shadow_missing(account_id);
                 return Ok((AuthSession::Denied, PamAuthResponse::Unknown));
             }
             // There are no credentials for this account
@@ -1425,12 +1437,10 @@ impl Resolver {
             SystemProviderAuthInit::Begin {
                 next_request,
                 cred_handler,
-                shadow,
             } => {
                 let auth_session = AuthSession::System {
                     account_id: account_id.to_string(),
                     id,
-                    shadow,
                     cred_handler,
                 };
 
@@ -1799,14 +1809,16 @@ impl Resolver {
             }
             &mut AuthSession::System {
                 ref account_id,
-                id: _,
+                ref id,
                 ref mut cred_handler,
-                ref shadow,
             } => {
                 // I had a lot of thoughts here, but I think system auth is
                 // not the same as provider, so I think we special case here and have a separate
                 // return type.
-                let system_auth_result = shadow.auth_step(cred_handler, pam_next_req);
+                let system_auth_result = self
+                    .system_provider
+                    .auth_step(id, cred_handler, pam_next_req)
+                    .await;
 
                 let next = match system_auth_result {
                     SystemAuthResult::Denied => {
@@ -1822,6 +1834,14 @@ impl Resolver {
                         *auth_session = AuthSession::Success;
 
                         Ok(PamAuthResponse::Success)
+                    }
+                    // The file has changed since the authentication started.
+                    SystemAuthResult::ShadowMissing => {
+                        warn_shadow_missing(account_id);
+
+                        *auth_session = AuthSession::Denied;
+
+                        Ok(PamAuthResponse::Unknown)
                     }
                     SystemAuthResult::Next(req) => Ok(req.into()),
                 };

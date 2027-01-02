@@ -1,6 +1,13 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_with::{formats::CommaSeparator, serde_as, DefaultOnNull, StringWithSeparator};
-use std::{fmt, fs::File, io::Read, path::Path, str::FromStr};
+use std::{
+    fmt,
+    fs::{File, Metadata},
+    io::Read,
+    os::unix::fs::MetadataExt,
+    path::Path,
+    str::FromStr,
+};
 use time::OffsetDateTime;
 
 #[derive(Serialize, Deserialize, Debug, Default, Clone)]
@@ -8,6 +15,38 @@ pub struct EtcDb {
     pub users: Vec<EtcUser>,
     pub shadow: Vec<EtcShadow>,
     pub groups: Vec<EtcGroup>,
+    /// What the shadow file was like before it was read. None if the sender is an older version.
+    #[serde(default)]
+    pub shadow_stamp: Option<FileStamp>,
+}
+
+/// What shows that a file was changed or replaced.
+#[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
+pub struct FileStamp {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+impl FileStamp {
+    /// None if the file is missing or can't be examined.
+    pub fn new(path: &Path) -> Option<Self> {
+        std::fs::metadata(path).ok().as_ref().map(FileStamp::from)
+    }
+}
+
+impl From<&Metadata> for FileStamp {
+    fn from(meta: &Metadata) -> Self {
+        FileStamp {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            size: meta.size(),
+            mtime: (meta.mtime(), meta.mtime_nsec()),
+            ctime: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone)]
@@ -901,5 +940,75 @@ tty:*:4:65533::0:0:Tty Sandbox:/:/usr/sbin/nologin
                 flag_reserved: None
             }
         );
+    }
+
+    /// The daemon and the tasks daemon can have different versions for a moment during an upgrade.
+    #[test]
+    fn test_etc_db_between_versions() {
+        #[derive(Serialize, Deserialize)]
+        struct OlderEtcDb {
+            users: Vec<EtcUser>,
+            shadow: Vec<EtcShadow>,
+            groups: Vec<EtcGroup>,
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("shadow");
+        std::fs::write(&file, "root:!:20000::::::\n").expect("write");
+        let stamp = FileStamp::new(&file);
+        assert!(stamp.is_some());
+
+        let shadow = read_etc_shadow_file(&file).expect("shadow");
+        let etc_db = EtcDb {
+            shadow: shadow.clone(),
+            shadow_stamp: stamp.clone(),
+            ..Default::default()
+        };
+        let sent = serde_json::to_string(&etc_db).expect("serialise");
+
+        let received: EtcDb = serde_json::from_str(&sent).expect("the same version");
+        assert_eq!(received.shadow, shadow);
+        assert_eq!(received.shadow_stamp, stamp);
+
+        let older: OlderEtcDb = serde_json::from_str(&sent).expect("an older daemon");
+        assert_eq!(older.shadow, shadow);
+
+        let sent = serde_json::to_string(&older).expect("serialise");
+        let received: EtcDb = serde_json::from_str(&sent).expect("an older tasks daemon");
+        assert_eq!(received.shadow, shadow);
+        assert_eq!(received.shadow_stamp, None);
+    }
+
+    #[test]
+    fn test_file_stamp() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("shadow");
+        assert_eq!(FileStamp::new(&file), None);
+
+        std::fs::write(&file, "one").expect("write");
+        let one = FileStamp::new(&file);
+        assert_eq!(FileStamp::new(&file), one);
+        let open = std::fs::File::open(&file).expect("open");
+        assert_eq!(
+            open.metadata().ok().as_ref().map(FileStamp::from),
+            one,
+            "the open file has the same stamp"
+        );
+
+        // Another file with the same size and times.
+        let times = std::fs::FileTimes::new().set_modified(
+            open.metadata()
+                .and_then(|meta| meta.modified())
+                .expect("mtime"),
+        );
+        let new = dir.path().join("shadow+");
+        std::fs::write(&new, "two").expect("write");
+        std::fs::File::options()
+            .write(true)
+            .open(&new)
+            .and_then(|file| file.set_times(times))
+            .expect("set times");
+        std::fs::rename(&new, &file).expect("rename");
+        assert_ne!(FileStamp::new(&file), one);
     }
 }

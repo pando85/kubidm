@@ -16,7 +16,7 @@ use sparkle_unix_common::{
     constants::{DEFAULT_CONFIG_PATH, SYSTEM_GROUP_PATH, SYSTEM_PASSWD_PATH, SYSTEM_SHADOW_PATH},
     json_codec::JsonCodec,
     unix_config::{HomeStrategy, UnixdConfig},
-    unix_passwd::{parse_etc_group, parse_etc_passwd, parse_etc_shadow, EtcDb},
+    unix_passwd::{parse_etc_group, parse_etc_passwd, parse_etc_shadow, EtcDb, FileStamp},
     unix_proto::{HomeDirectoryInfo, TaskRequest, TaskRequestFrame, TaskResponse},
 };
 use std::{
@@ -31,7 +31,10 @@ use tokio::{
     fs::File,
     io::AsyncReadExt,
     net::UnixStream,
-    sync::{broadcast, watch},
+    sync::{
+        broadcast::{self, error::RecvError},
+        watch,
+    },
     time,
 };
 use tokio_util::codec::Framed;
@@ -49,6 +52,8 @@ use std::fs::{create_dir, remove_file};
 use sparkle_unix_common::selinux_util;
 
 static KUBIDM_UNIX_RETRY_SECS: u64 = 5;
+/// How often to look for a change of the shadow file that inotify has not told us about.
+const SHADOW_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 fn chown(path: &Path, gid: u32) -> Result<(), String> {
     let path_os = CString::new(path.as_os_str().as_bytes())
@@ -404,13 +409,51 @@ fn home_alias_update_symlink(alias_path: &Path, hd_mount_path: &Path) -> Result<
     Ok(())
 }
 
+/// Wait until the files have to be read again. False if there is nobody left who tells us.
+async fn shadow_change(
+    shadow_broadcast_rx: &mut broadcast::Receiver<bool>,
+    shadow_path: &Path,
+    sent: Option<&FileStamp>,
+    check_interval: Duration,
+) -> bool {
+    loop {
+        match time::timeout(check_interval, shadow_broadcast_rx.recv()).await {
+            // If we were too slow for some of them, then there was a change as well.
+            Ok(Ok(_) | Err(RecvError::Lagged(_))) => return true,
+            Ok(Err(RecvError::Closed)) => return false,
+            Err(_) => {
+                let now = tokio::fs::metadata(shadow_path)
+                    .await
+                    .ok()
+                    .as_ref()
+                    .map(FileStamp::from);
+                if now.is_some() && now.as_ref() != sent {
+                    return true;
+                }
+            }
+        }
+    }
+}
+
 async fn shadow_reload_task(
     shadow_data_watch_tx: watch::Sender<EtcDb>,
     mut shadow_broadcast_rx: broadcast::Receiver<bool>,
 ) {
     debug!("shadow reload task has started ...");
 
-    while shadow_broadcast_rx.recv().await.is_ok() {
+    loop {
+        let sent = shadow_data_watch_tx.borrow().shadow_stamp.clone();
+        if !shadow_change(
+            &mut shadow_broadcast_rx,
+            Path::new(SYSTEM_SHADOW_PATH),
+            sent.as_ref(),
+            SHADOW_CHECK_INTERVAL,
+        )
+        .await
+        {
+            break;
+        }
+
         match process_etc_passwd_group().await {
             Ok(etc_db) => {
                 shadow_data_watch_tx.send_replace(etc_db);
@@ -533,6 +576,15 @@ async fn process_etc_passwd_group() -> Result<EtcDb, ()> {
     let mut file = File::open(SYSTEM_SHADOW_PATH).await.map_err(|err| {
         error!(?err);
     })?;
+    // Of the open file and before it is read, so that a change in the meantime never looks like
+    // something that the resolver already has.
+    let shadow_stamp = file
+        .metadata()
+        .await
+        .map(|meta| FileStamp::from(&meta))
+        .map_err(|err| {
+            error!(?err);
+        })?;
     let mut contents = vec![];
     file.read_to_end(&mut contents).await.map_err(|err| {
         error!(?err);
@@ -562,6 +614,7 @@ async fn process_etc_passwd_group() -> Result<EtcDb, ()> {
         users,
         shadow,
         groups,
+        shadow_stamp: Some(shadow_stamp),
     })
 }
 
@@ -808,4 +861,57 @@ pub async fn main<F: SparkleFlavour>(_flavour: F) -> ExitCode {
             ExitCode::SUCCESS
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NEVER: Duration = Duration::from_secs(600);
+    const OFTEN: Duration = Duration::from_millis(5);
+
+    #[tokio::test]
+    async fn test_shadow_change_events() {
+        let path = Path::new("/nonexistent/shadow");
+        let (tx, mut rx) = broadcast::channel(4);
+
+        tx.send(true).expect("send");
+        assert!(shadow_change(&mut rx, path, None, NEVER).await);
+
+        // More events than the channel holds must not end the task.
+        for _ in 0..10 {
+            tx.send(true).expect("send");
+        }
+        for _ in 0..5 {
+            assert!(shadow_change(&mut rx, path, None, NEVER).await);
+        }
+        tx.send(true).expect("send");
+        assert!(shadow_change(&mut rx, path, None, NEVER).await);
+
+        drop(tx);
+        assert!(!shadow_change(&mut rx, path, None, NEVER).await);
+    }
+
+    #[tokio::test]
+    async fn test_shadow_change_without_event() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("shadow");
+        fs::write(&file, "one").expect("write");
+        let sent = FileStamp::new(&file);
+        let (_tx, mut rx) = broadcast::channel(4);
+
+        // Nothing has changed.
+        assert!(time::timeout(
+            OFTEN * 20,
+            shadow_change(&mut rx, &file, sent.as_ref(), OFTEN)
+        )
+        .await
+        .is_err());
+
+        fs::write(&file, "changed").expect("write");
+        assert!(shadow_change(&mut rx, &file, sent.as_ref(), OFTEN).await);
+
+        // We could not read it before.
+        assert!(shadow_change(&mut rx, &file, None, OFTEN).await);
+    }
 }

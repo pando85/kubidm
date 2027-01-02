@@ -181,7 +181,6 @@ impl DaemonClientBlockingInner {
         // Now wait on the response.
         data.clear();
         let start = Instant::now();
-        let mut read_started = false;
 
         loop {
             trace!("read loop");
@@ -196,28 +195,14 @@ impl DaemonClientBlockingInner {
 
             // Would be a lot easier if we had peek ...
             // https://github.com/rust-lang/rust/issues/76923
-            match self.stream.read(&mut buffer) {
-                Ok(0) => {
-                    if read_started {
-                        trace!("read_started true, no bytes read");
-                        // We're done, no more bytes. This will now
-                        // fall through to the codec decode to double
-                        // check this assertion.
-                    } else {
-                        trace!("Waiting ...");
-                        // Still can wait ...
-                        continue;
-                    }
-                }
+            let closed = match self.stream.read(&mut buffer) {
+                // The daemon has closed the connection, so there won't be more. What we have can
+                // still be a whole answer.
+                Ok(0) => true,
                 Ok(count) => {
-                    read_started = true;
                     trace!("read {count} bytes");
                     data.extend_from_slice(&buffer[..count]);
-                    if count == buffer.len() {
-                        // Whole buffer, read again
-                        continue;
-                    }
-                    // Not a whole buffer, probably complete.
+                    false
                 }
 
                 Err(err) if err.kind() == ErrorKind::Interrupted => {
@@ -237,13 +222,17 @@ impl DaemonClientBlockingInner {
                     // Failure!
                     return Err(Box::new(err));
                 }
-            }
+            };
 
             match self.codec.decode(&mut data) {
                 // A whole frame is ready and present.
                 Ok(Some(cr)) => {
                     trace!("read loop - ok");
                     return Ok(cr);
+                }
+                Ok(None) if closed => {
+                    error!("The daemon closed the connection without an answer");
+                    return Err(Box::new(io::Error::from(ErrorKind::UnexpectedEof)));
                 }
                 // Need more data
                 Ok(None) => {
@@ -257,5 +246,69 @@ impl DaemonClientBlockingInner {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Send a request to a daemon that writes this and then closes the connection.
+    fn call(answer: &'static [u8]) -> Option<ClientResponse> {
+        let (socket, mut daemon) = UnixStream::pair().expect("socket pair");
+        let daemon = std::thread::spawn(move || {
+            let mut len = [0u8; 4];
+            daemon.read_exact(&mut len).expect("request length");
+            let mut request = vec![0; u32::from_be_bytes(len) as usize];
+            daemon.read_exact(&mut request).expect("request");
+            daemon.write_all(answer).expect("answer");
+        });
+
+        let start = Instant::now();
+        let response = DaemonClientBlocking::from(socket)
+            .call_and_wait(ClientRequest::Status, Some(120))
+            .ok();
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "waited for an answer that can't come"
+        );
+        daemon.join().expect("daemon");
+        response
+    }
+
+    /// An answer that fills the read buffer is complete, although the connection stays open.
+    #[test]
+    fn test_answer_fills_the_buffer() {
+        let empty = serde_json::to_vec(&ClientResponse::SshKeys(vec![String::new()]))
+            .expect("serialise")
+            .len();
+        let key = "k".repeat(16 * 1024 - 4 - empty);
+        let answer =
+            serde_json::to_vec(&ClientResponse::SshKeys(vec![key.clone()])).expect("serialise");
+        let len = u32::try_from(answer.len()).expect("answer length");
+
+        let (socket, mut daemon) = UnixStream::pair().expect("socket pair");
+        daemon
+            .write_all(&[len.to_be_bytes().as_slice(), &answer].concat())
+            .expect("answer");
+
+        let start = Instant::now();
+        let response = DaemonClientBlocking::from(socket)
+            .call_and_wait(ClientRequest::Status, Some(120))
+            .expect("response");
+        assert!(start.elapsed() < Duration::from_secs(60));
+        assert!(matches!(response, ClientResponse::SshKeys(keys) if keys == [key.as_str()]));
+        drop(daemon);
+    }
+
+    #[test]
+    fn test_daemon_closes_the_connection() {
+        assert!(call(b"").is_none());
+        assert!(call(b"\0\0").is_none());
+        assert!(call(b"\0\0\0\x04\"O").is_none());
+        assert!(matches!(
+            call(b"\0\0\0\x04\"Ok\""),
+            Some(ClientResponse::Ok)
+        ));
     }
 }

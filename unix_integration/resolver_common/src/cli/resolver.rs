@@ -1042,12 +1042,8 @@ async fn main_inner<F: SparkleFlavour>(clap_args: clap::ArgMatches, flavour: F) 
                 _ = c_broadcast_rx.recv() => {
                     break;
                 }
-                Some(EtcDb {
-                    users, shadow, groups
-                }) = notify_shadow_channel_rx.recv() => {
-                    shadow_notify_cachelayer
-                        .reload_system_identities(users, shadow, groups)
-                        .await;
+                Some(etc_db) = notify_shadow_channel_rx.recv() => {
+                    shadow_notify_cachelayer.reload_etc_db(etc_db).await;
                 }
             }
         }
