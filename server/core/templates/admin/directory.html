@@ -24,6 +24,7 @@
 		<div class="k-end"><a class="btn btn-primary btn-sm" href="(% if results.is_groups() %)/ui/admin/group/new(% else if results.is_clients() %)/ui/admin/oauth2/new(% else %)/ui/admin/person/new(% endif %)">(% include "kit/icons/plus.html" %)(% if results.is_groups() %)Add group(% else if results.is_clients() %)Add OAuth2 client(% else %)Add person(% endif %)</a></div>
 		(% endif %)
 	</div>
+	(% if results.may_see_more_unlocked %)(% include "admin/locked_reading.html" %)(% endif %)
 	<div id="directory-status" class="visually-hidden" role="status"></div>
 	<div id="directory-results" class="k-card">
 		(% include "admin/directory_results.html" %)

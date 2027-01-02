@@ -114,6 +114,18 @@ impl Visit {
             .map_err(|err| self.error(err))
     }
 
+    /// A page that is not there may be there after unlocking. `None` is for SCIM targets.
+    pub(super) async fn may_see_more_unlocked(
+        &self,
+        kind: Option<DirectoryKind>,
+    ) -> Result<bool, Response> {
+        self.state
+            .qe_r_ref
+            .handle_directory_may_see_more_unlocked(self.auth.clone(), self.kopid.eventid, kind)
+            .await
+            .map_err(|err| self.error(err))
+    }
+
     /// The entry with this name or UUID, for a change.
     pub(super) async fn uuid_of(&self, name: &str) -> Result<Uuid, OperationError> {
         self.state
@@ -128,6 +140,10 @@ impl Visit {
         if self.is_htmx {
             return self.error(OperationError::NoMatchingEntries);
         }
+        let may_see_more_unlocked = match self.may_see_more_unlocked(Some(kind)).await {
+            Ok(may) => may,
+            Err(response) => return response,
+        };
         let list = match kind {
             DirectoryKind::People => Page::People,
             DirectoryKind::Groups => Page::Groups,
@@ -141,7 +157,11 @@ impl Visit {
             })
             .strong("you can see")
         });
-        let view = MissingView { navbar_ctx, kind };
+        let view = MissingView {
+            navbar_ctx,
+            kind,
+            may_see_more_unlocked,
+        };
         (StatusCode::NOT_FOUND, Extension(Explained), view).into_response()
     }
 
@@ -193,6 +213,7 @@ pub(super) fn path_of(kind: DirectoryKind, uuid: &Uuid) -> String {
 struct MissingView {
     navbar_ctx: NavbarCtx,
     kind: DirectoryKind,
+    may_see_more_unlocked: bool,
 }
 
 /// What was done on the page before this one, in the query of the address.
@@ -493,6 +514,8 @@ pub(super) struct Results {
     pub(super) pager: Option<Pager>,
     /// See [`DirectoryPage::partial`].
     pub(super) partial: bool,
+    /// See [`DirectoryPage::may_see_more_unlocked`].
+    pub(super) may_see_more_unlocked: bool,
 }
 
 impl Results {
@@ -524,6 +547,8 @@ impl Results {
                 total: 0,
                 pager: None,
                 partial: false,
+                // They see more than enough.
+                may_see_more_unlocked: false,
             }),
             Err(err) => Err(visit.error(err)),
         }
@@ -535,6 +560,7 @@ impl Results {
             pager: Pager::of(&list, path_of_list(kind), &query),
             total: list.total,
             partial: list.partial,
+            may_see_more_unlocked: list.may_see_more_unlocked,
             rows: match (list.rows.is_empty(), query.is_empty()) {
                 (false, _) => Rows::Some(list.rows),
                 (true, false) => Rows::NoMatch,
@@ -689,28 +715,19 @@ mod tests {
             page,
             pages,
             partial: false,
+            may_see_more_unlocked: false,
         }
     }
 
     #[test]
     fn names_and_queries_are_escaped() {
-        for kind in [
-            DirectoryKind::People,
-            DirectoryKind::Groups,
-            DirectoryKind::Clients,
-        ] {
+        for kind in KINDS {
             for results in [
                 Results::of(kind, EVIL.to_string(), page(vec![row(EVIL)], 2, 3)),
                 Results::of(kind, EVIL.to_string(), page(vec![], 1, 1)),
             ] {
                 let html = ListView {
-                    navbar_ctx: NavbarCtx::from_parts(
-                        &kubidmd_lib::server::DomainInfo::new_test().read(),
-                        Default::default(),
-                        "admin",
-                        Page::People,
-                        0,
-                    ),
+                    navbar_ctx: navbar(),
                     results,
                     may_create: true,
                     done: None,
@@ -721,6 +738,81 @@ mod tests {
                 assert!(!html.contains(r#"value="">"#), "{html}");
                 assert!(html.contains("&#34;&#62;&#60;script&#62;"), "{html}");
             }
+        }
+    }
+
+    fn navbar() -> NavbarCtx {
+        NavbarCtx::from_parts(
+            &kubidmd_lib::server::DomainInfo::new_test().read(),
+            Default::default(),
+            "admin",
+            Page::People,
+            0,
+        )
+    }
+
+    const KINDS: [DirectoryKind; 3] = [
+        DirectoryKind::People,
+        DirectoryKind::Groups,
+        DirectoryKind::Clients,
+    ];
+    const OFFER: &str = "You may see more here after you confirm that it's you.";
+    const UNLOCK: &str = "href=\"/ui/unlock\" referrerpolicy=\"same-origin\"";
+
+    #[test]
+    fn a_list_offers_to_unlock_only_if_that_may_show_more() {
+        for kind in KINDS {
+            for (rows, query) in [
+                (vec![row("ines")], ""),
+                (vec![row("ines")], "ines"),
+                (vec![], "ines"),
+                (vec![], ""),
+            ] {
+                let html = |may_see_more_unlocked| {
+                    let list = DirectoryPage {
+                        may_see_more_unlocked,
+                        ..page(rows.clone(), 1, 1)
+                    };
+                    ListView {
+                        navbar_ctx: navbar(),
+                        results: Results::of(kind, query.to_string(), list),
+                        may_create: false,
+                        done: None,
+                    }
+                    .render()
+                    .expect("Failed to render")
+                };
+                let offered = html(true);
+                assert_eq!(offered.matches(OFFER).count(), 1, "{kind:?} {query}");
+                assert_eq!(offered.matches(UNLOCK).count(), 1, "{kind:?} {query}");
+                // What is missing may be only the confirmation.
+                assert!(!offered.contains("Your account has no right"), "{kind:?}");
+                assert_eq!(offered.contains("/view\""), !rows.is_empty());
+
+                let plain = html(false);
+                assert!(!plain.contains(OFFER) && !plain.contains(UNLOCK));
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_page_offers_to_unlock_only_if_that_may_show_more() {
+        for kind in KINDS {
+            let html = |may_see_more_unlocked| {
+                MissingView {
+                    navbar_ctx: navbar(),
+                    kind,
+                    may_see_more_unlocked,
+                }
+                .render()
+                .expect("Failed to render")
+            };
+            let offered = html(true);
+            assert!(offered.contains(OFFER) && offered.contains(UNLOCK));
+            // It does not say that the page exists.
+            assert!(offered.contains("deleted, or "));
+            let plain = html(false);
+            assert!(!plain.contains(OFFER) && !plain.contains(UNLOCK));
         }
     }
 

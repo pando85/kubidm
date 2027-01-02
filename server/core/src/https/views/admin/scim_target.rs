@@ -87,12 +87,14 @@ struct TargetsView {
     navbar_ctx: NavbarCtx,
     rows: Vec<Row>,
     may_create: bool,
+    may_see_more_unlocked: bool,
 }
 
 pub(crate) async fn list(visit: Visit) -> Result<Response, Response> {
     let DirectoryScimTargets {
         targets,
         may_create,
+        may_see_more_unlocked,
         now,
     } = visit
         .state
@@ -109,6 +111,7 @@ pub(crate) async fn list(visit: Visit) -> Result<Response, Response> {
         navbar_ctx,
         rows,
         may_create,
+        may_see_more_unlocked,
     }
     .into_response())
 }
@@ -428,6 +431,7 @@ struct TargetView {
 #[template(path = "admin/scim_target_missing.html")]
 struct MissingView {
     navbar_ctx: NavbarCtx,
+    may_see_more_unlocked: bool,
 }
 
 async fn load(
@@ -449,11 +453,15 @@ pub(crate) async fn view(
     let (target, now) = match load(&visit, uuid).await {
         // The same answer for one that is not there and one that they can't see.
         Err(OperationError::NoMatchingEntries) if !visit.is_htmx => {
+            let may_see_more_unlocked = visit.may_see_more_unlocked(None).await?;
             let navbar_ctx = visit.navbar(Page::ScimTargets).await.say(|band| {
                 band.text("There is no SCIM target here that ")
                     .strong("you can see")
             });
-            let view = MissingView { navbar_ctx };
+            let view = MissingView {
+                navbar_ctx,
+                may_see_more_unlocked,
+            };
             return Ok((StatusCode::NOT_FOUND, Extension(Explained), view).into_response());
         }
         loaded => loaded.map_err(|err| visit.error(err))?,

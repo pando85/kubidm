@@ -504,8 +504,39 @@ fn text_of_others_is_escaped() {
         navbar_ctx: navbar(Page::ScimTargets).say(|band| list_sentence(band, &rows)),
         rows,
         may_create: true,
+        may_see_more_unlocked: false,
     };
     assert!(!list.render().expect("render").contains(EVIL));
+}
+
+#[test]
+fn the_list_and_a_missing_page_offer_to_unlock_only_if_that_may_show_more() {
+    for is_offered in [true, false] {
+        let list = |rows: Vec<Row>| TargetsView {
+            navbar_ctx: navbar(Page::ScimTargets).say(|band| list_sentence(band, &rows)),
+            rows,
+            may_create: false,
+            may_see_more_unlocked: is_offered,
+        };
+        let missing = MissingView {
+            navbar_ctx: navbar(Page::ScimTargets),
+            may_see_more_unlocked: is_offered,
+        };
+        let pages = [
+            list(Vec::new()).render(),
+            list(vec![Row::new(&health("wiki"), now())]).render(),
+            missing.render(),
+        ]
+        .map(|page| page.expect("render"));
+        for page in &pages {
+            assert_eq!(page.contains("You may see more here after"), is_offered);
+            assert_eq!(page.contains("href=\"/ui/unlock\""), is_offered);
+        }
+        let [empty, _, missing] = pages;
+        assert_eq!(empty.contains("your account has no right"), !is_offered);
+        // It does not say that the target exists.
+        assert!(missing.contains("It may have been deleted"));
+    }
 }
 
 #[test]
@@ -519,6 +550,7 @@ fn the_list_has_the_states() {
             navbar_ctx: navbar(Page::ScimTargets).say(|band| list_sentence(band, &rows)),
             rows,
             may_create,
+            may_see_more_unlocked: false,
         }
         .render()
         .expect("render")

@@ -41,6 +41,8 @@ pub(crate) struct DirectoryScimTargets {
     /// Those that the reader may see, by name.
     pub(crate) targets: Vec<ScimTargetHealth>,
     pub(crate) may_create: bool,
+    /// See [`DirectoryPage::may_see_more_unlocked`].
+    pub(crate) may_see_more_unlocked: bool,
     pub(crate) now: OffsetDateTime,
 }
 
@@ -78,6 +80,27 @@ impl QueryServerReadV1 {
             .validate_client_auth_info_to_ident(client_auth_info, ct)
             .inspect_err(|err| error!(?err, "Invalid identity"))?;
         Ok(idms_prox_read.qs_read.directory_may_create(&ident, kind))
+    }
+
+    /// For the page of an entry that is not there, or that this account can't see: see
+    /// [`DirectoryPage::may_see_more_unlocked`]. `None` is for SCIM targets.
+    #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
+    pub(crate) async fn handle_directory_may_see_more_unlocked(
+        &self,
+        client_auth_info: ClientAuthInfo,
+        eventid: Uuid,
+        kind: Option<DirectoryKind>,
+    ) -> Result<bool, OperationError> {
+        let ct = duration_from_epoch_now();
+        let mut idms_prox_read = self.idms.proxy_read().await?;
+        let ident = idms_prox_read
+            .validate_client_auth_info_to_ident(client_auth_info, ct)
+            .inspect_err(|err| error!(?err, "Invalid identity"))?;
+        let qs = &idms_prox_read.qs_read;
+        Ok(match kind {
+            Some(kind) => qs.directory_may_see_more_unlocked(&ident, kind),
+            None => qs.scim_targets_may_see_more_unlocked(&ident),
+        })
     }
 
     #[instrument(level = "info", skip_all, fields(uuid = ?eventid))]
@@ -228,6 +251,7 @@ impl QueryServerReadV1 {
         Ok(DirectoryScimTargets {
             targets: qs.scim_target_health(&ident)?,
             may_create: qs.directory_may_create_scim_target(&ident),
+            may_see_more_unlocked: qs.scim_targets_may_see_more_unlocked(&ident),
             now: OffsetDateTime::UNIX_EPOCH + ct,
         })
     }
