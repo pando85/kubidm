@@ -28,7 +28,7 @@ goal.
 3. **v1.13.0-rc.6:** released on 2026-12-31 ([#818](https://github.com/pando85/kubidm/pull/818)). It brings delegations
    in the web interface ([#802](https://github.com/pando85/kubidm/pull/802)) and the Arch Linux packages
    ([#815](https://github.com/pando85/kubidm/pull/815)).
-4. **v1.13.0-rc.7:** released on 2027-01-02 ([#PR](https://github.com/pando85/kubidm/pull/PR)). It brings fixes for
+4. **v1.13.0-rc.7:** released on 2027-01-02 ([#849](https://github.com/pando85/kubidm/pull/849)). It brings fixes for
    local accounts on Unix hosts and for replication, the AUR packages of the Unix integration
    ([#838](https://github.com/pando85/kubidm/pull/838)), and a password length and strength that can be configured
    ([#826](https://github.com/pando85/kubidm/pull/826), [#828](https://github.com/pando85/kubidm/pull/828)).
@@ -97,7 +97,7 @@ on 2026-12-23 ([#738](https://github.com/pando85/kubidm/pull/738)), v1.13.0-rc.3
 ([#776](https://github.com/pando85/kubidm/pull/776)), v1.13.0-rc.5 on 2026-12-26
 ([#798](https://github.com/pando85/kubidm/pull/798)), v1.13.0-rc.6 on 2026-12-31
 ([#818](https://github.com/pando85/kubidm/pull/818)) and v1.13.0-rc.7 on 2027-01-02
-([#PR](https://github.com/pando85/kubidm/pull/PR)), the last five with extension level 8. They are pre-releases: the
+([#849](https://github.com/pando85/kubidm/pull/849)), the last five with extension level 8. They are pre-releases: the
 `1.13` and `latest` tags are not moved. Next, soak rc.7 and finish the rows marked "Before stable 1.13.0" in the
 [operations backlog](#operations-backlog-). Then cut stable 1.13.0, which publishes `1.13` and `latest`, once upstream
 Kanidm finalises its 1.13 storage series.
@@ -361,7 +361,7 @@ built-in profile is like this.
 | Release v1.13.0-rc.4: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.4`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#776](https://github.com/pando85/kubidm/pull/776) |
 | Release v1.13.0-rc.5: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.5`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#798](https://github.com/pando85/kubidm/pull/798) |
 | Release v1.13.0-rc.6: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.6`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | ✅     | [#818](https://github.com/pando85/kubidm/pull/818) |
-| Release v1.13.0-rc.7: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.7`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | 🔄     | [#PR](https://github.com/pando85/kubidm/pull/PR)   |
+| Release v1.13.0-rc.7: tag, GitHub pre-release with notes, and the same images `:1.13.0-rc.7`; `1.13` and `latest` not moved                                                                                                                                                                                                                                                       | 🔄     | [#849](https://github.com/pando85/kubidm/pull/849) |
 | Stable v1.13.0 (publishes `1.13` and `latest`): after the rc has soaked and upstream Kanidm finalises its 1.13 storage series. Then check that the book has its "stable" version                                                                                                                                                                                                  | ⏳     |                                                    |
 | Before stable 1.13.0: `qs_test_access_reload_strict_for_builtin_acp` and `qs_test_migrations_builtin_acp_rewrite_strict` pass in release builds too. There a broken built-in rule is repaired by `domain remigrate`, as operators do it. CI runs both in a release-shaped build of the compatibility matrix, so that neither fails unnoticed.                                     | ✅     | [#746](https://github.com/pando85/kubidm/pull/746) |
 | Before stable 1.13.0: run the compatibility matrix and image swap with a non-pre-release version. The matrix migrates Kanidm 1.12.4 and 1.11.x with a stable-version build on every pull request; the 1.13.0 release PR adds the image swap                                                                                                                                       | ⏳     |                                                    |
