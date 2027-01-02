@@ -277,9 +277,9 @@ it), and `scripts/check-builtin-acp-list.py` compares them with the stable relea
   `*.md`. Anything else, and every push, tag, merge group and manual run, runs everything. Never make a required check
   job depend on the `changes` job: a skipped job counts as passed
 - **Release checks** (`release_checks.yml`): the workspace with beta and nightly Rust (`rust_build_next`) and a start of
-  the release build (`run_release`). They run every week on master, by hand, and on the pull request of a release, not on
-  other pull requests and pushes. `scripts/ci-release-checks.py` recognizes a release by the version in `Cargo.toml`: not
-  `-dev`, and without a tag. They are not required checks: look at them before you merge a release
+  the release build (`run_release`). They run every week on master, by hand, and on the pull request of a release, not
+  on other pull requests and pushes. `scripts/ci-release-checks.py` recognizes a release by the version in `Cargo.toml`:
+  not `-dev`, and without a tag. They are not required checks: look at them before you merge a release
 
 Required (merge-blocking) checks, do not rename: `rust_build`, `clippy`, `python_tests`, `cargo-deny`, `helm-lint`,
 `Build kubidmd Docker image`, `Build kubidm Docker image`, `Build radius Docker image`, `compatibility-required`
