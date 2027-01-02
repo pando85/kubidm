@@ -90,6 +90,20 @@
 					(% endmatch %)
 				</div>
 			</section>
+			(% if !policies.is_empty() || new_policy.is_some() %)
+			<section id="client-policies">
+				<div class="k-head"><div><h2>Sign-in policies</h2><p>(% if policies.is_empty() %)There is none for this app that you can see.(% else %)What a sign-in to this app needs too. All of them have to be met.(% endif %)</p></div>(% if let Some(new_policy) = &new_policy %)<a class="btn btn-secondary btn-sm" href="(( new_policy ))">(% include "kit/icons/plus.html" %)Add sign-in policy</a>(% endif %)</div>
+				(% if !policies.is_empty() %)
+				<div class="k-card">
+					<table class="table k-table-stack">
+						<caption class="visually-hidden">Sign-in policies for this client</caption>
+						<thead><tr><th scope="col">Name</th><th scope="col">For</th><th scope="col">What they need</th><th scope="col">State</th></tr></thead>
+						<tbody>(% for row in &policies %)(% let label = &row.state %)<tr><td><a href="(( row.path ))">(( row.name ))</a></td><td><span class="k-only-stacked">For: </span>(( row.who ))</td><td>(% for need in &row.needs %)<div class="k-small">(( need ))</div>(% endfor %)</td><td>(% include "kit/state.html" %)</td></tr>(% endfor %)</tbody>
+					</table>
+				</div>
+				(% endif %)
+			</section>
+			(% endif %)
 			(% if let Some(groups) = page.extra_scopes() %)
 			<section>
 				<div class="k-head"><div><h2>Extra scopes</h2><p>The app gets these for members of these groups, also without asking. They don't let anyone in who isn't in a group above.</p></div></div>

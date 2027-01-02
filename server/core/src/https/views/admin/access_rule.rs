@@ -460,10 +460,10 @@ pub(crate) async fn list(
     .into_response())
 }
 
-/// What the button of the form asks for.
+/// What the button of a form with a preview asks for.
 #[derive(Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-enum Step {
+pub(super) enum Step {
     /// Say what it would do. Nothing is saved.
     #[default]
     Check,

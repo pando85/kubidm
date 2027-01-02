@@ -390,6 +390,10 @@ async fn test_sign_in_policies_for_others(server: &QueryServer) {
     let found = detail(server, &reader, uuid).await.expect("policy");
     assert!(!found.may_change && !found.change_now);
     assert!(!found.may_delete && !found.delete_now);
+    // The policy is for them too.
+    assert!(!found
+        .reader_groups
+        .is_disjoint(&found.shown.settings.groups));
     for refused in [
         SignInPolicyChange::Settings(Box::new(SignInPolicySettings {
             max_auth_age: None,

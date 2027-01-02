@@ -55,6 +55,8 @@ fn html((record, client): (DirectoryRecord, OAuth2ClientDetail), privileged: boo
         page,
         neighbours: None,
         done: None,
+        policies: Vec::new(),
+        new_policy: None,
     }
     .render()
     .expect("render")
@@ -223,6 +225,8 @@ fn a_session_that_can_only_read_has_no_way_to_unlock() {
         page,
         neighbours: None,
         done: None,
+        policies: Vec::new(),
+        new_policy: None,
     };
     assert_read_only(&view.render().expect("render"));
 }

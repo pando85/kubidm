@@ -1,0 +1,10 @@
+/* A `field` that takes more than one value, one on each line. */
+	<div class="k-field">
+		<label class="form-label" for="(( field.id ))">(( field.label ))</label>
+		<textarea class="form-control(% if field.error.is_some() %) is-invalid(% endif %)" id="(( field.id ))" name="(( field.id ))" rows="3"
+			autocomplete="off" autocapitalize="none" spellcheck="false"
+			aria-describedby="(% if field.error.is_some() %)(( field.id ))-err (% endif %)(( field.id ))-help"(% if field.error.is_some() %) aria-invalid="true" autofocus(% endif %)>
+(( field.value ))</textarea>
+		(% if let Some(error) = field.error %)<p class="k-err" id="(( field.id ))-err">(% include "kit/icons/alert.html" %)<span class="k-min0">(( error ))</span></p>(% endif %)
+		<p class="k-help" id="(( field.id ))-help">(( field.help ))</p>
+	</div>

@@ -74,6 +74,8 @@ pub struct DirectorySignInPolicyDetail {
     /// From where the server gets the requests of the reader. This is what the networks of a policy
     /// are compared with.
     pub reader_address: Option<IpAddr>,
+    /// The groups that the reader is in, to tell them that a policy is for them too.
+    pub reader_groups: BTreeSet<Uuid>,
 }
 
 /// The entries behind the names of a form.
@@ -274,6 +276,7 @@ impl QueryServerReadTransaction<'_> {
             may_delete: may.delete,
             delete_now: now.delete,
             reader_address: source_address(ident.source()),
+            reader_groups: ident.get_memberof().cloned().unwrap_or_default(),
         })
     }
 

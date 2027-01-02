@@ -4,11 +4,17 @@ use crate::https::views::navbar::{NavbarCtx, Page};
 use kubidmd_lib::{
     prelude::Uuid,
     server::{
-        directory::{DirectoryKind, DirectoryRecord, DirectoryRef, DirectoryRights, DirectoryRow},
+        directory::{
+            sign_in_policies::{
+                DirectorySignInPolicy, DirectorySignInPolicyDetail, SignInPolicySettings,
+            },
+            DirectoryKind, DirectoryRecord, DirectoryRef, DirectoryRights, DirectoryRow,
+        },
         DomainInfo,
     },
+    value::CredentialType,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use time::{Date, Month, OffsetDateTime, Time};
 
 pub(super) const EVIL: &str = r#""><script>alert(1)</script>"#;
@@ -62,6 +68,42 @@ pub(super) fn record(uuid: u128, name: &str) -> DirectoryRecord {
         builtin: false,
         dynamic: false,
         high_privilege: false,
+    }
+}
+
+pub(super) fn texts(values: &[&str]) -> BTreeSet<String> {
+    values.iter().map(|value| value.to_string()).collect()
+}
+
+/// A policy for the app `wiki` and the group `team`, for somebody who may change it, in an unlocked
+/// session from 10.1.2.3. It asks for everything there is, and [`now`] is in its times.
+pub(super) fn sign_in_policy(report_only: bool) -> DirectorySignInPolicyDetail {
+    let clients = vec![reference(DirectoryKind::Clients, 0xa1, "wiki")];
+    let groups = vec![reference(DirectoryKind::Groups, 0xb1, "team")];
+    DirectorySignInPolicyDetail {
+        shown: DirectorySignInPolicy {
+            uuid: Uuid::from_u128(0x51),
+            settings: SignInPolicySettings {
+                name: "wiki_from_the_office".to_string(),
+                description: Some("Only from the office".to_string()),
+                clients: clients.iter().map(|client| client.uuid).collect(),
+                groups: groups.iter().map(|group| group.uuid).collect(),
+                minimum: Some(CredentialType::Passkey),
+                max_auth_age: Some(3600),
+                networks: texts(&["10.0.0.0/8", "2001:db8::/32"]),
+                windows: texts(&["mon-fri 08:00-18:00"]),
+            },
+            clients,
+            groups,
+            report_only,
+        },
+        seen: "5ee4".to_string(),
+        may_change: true,
+        change_now: true,
+        may_delete: true,
+        delete_now: true,
+        reader_address: Some([10, 1, 2, 3].into()),
+        reader_groups: BTreeSet::new(),
     }
 }
 
