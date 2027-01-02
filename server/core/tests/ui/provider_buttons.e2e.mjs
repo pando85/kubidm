@@ -78,6 +78,11 @@ test("Sign in with another service", async ({ page, request }) => {
             await picture(page, "login-providers-several");
         });
 
+        // The browser may stay busy with the page of the provider, which it can't load. What comes after
+        // it is in another tab, so that nothing interrupts it: an answer of the provider works once.
+        const back = await page.context().newPage();
+        back.on("pageerror", (error) => pageErrors.push(error.message));
+
         await test.step("The button leads to the provider, which refuses", async () => {
             // This fails as well if the content security policy of the page stops the redirect.
             const leaves = page.waitForRequest((sent) => sent.url().startsWith(`${SITE}/authorize?`));
@@ -86,19 +91,16 @@ test("Sign in with another service", async ({ page, request }) => {
             expect(asked.get("code_challenge_method")).toBe("S256");
             expect(asked.has("login_hint")).toBe(false);
 
-            // The browser may still be busy with the page that it can't load.
             const answer = new URLSearchParams({ error: "access_denied", state: asked.get("state") });
-            await expect(async () => {
-                await page.goto(`/ui/login/oauth2_landing?${answer}`);
-            }).toPass({ timeout: 30_000 });
-            await expect(page.getByRole("alert")).toContainText("The other service did not sign you in.");
-            await picture(page, "login-provider-error");
+            await back.goto(`/ui/login/oauth2_landing?${answer}`);
+            await expect(back.getByRole("alert")).toContainText("The other service did not sign you in.");
+            await picture(back, "login-provider-error");
         });
 
         await test.step("The provider knows them, but nobody here is linked", async () => {
-            await page.goto("/ui/_lab/provider_refused");
-            await expect(page.getByRole("alert")).toContainText("You can't sign in with that service here.");
-            await picture(page, "login-provider-refused");
+            await back.goto("/ui/_lab/provider_refused");
+            await expect(back.getByRole("alert")).toContainText("You can't sign in with that service here.");
+            await picture(back, "login-provider-refused");
         });
     } finally {
         for (const name of added) await admin.delete(`/v1/federation/oauth2/${name}`);

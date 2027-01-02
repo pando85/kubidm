@@ -1011,6 +1011,8 @@ impl From<Oauth2AuthorisationResponse> for AuthCredential {
             error,
             iss,
         } = response;
+        // Some providers send every field, also the empty ones.
+        let error = error.filter(|error| !error.is_empty());
         match (error, code) {
             (None, Some(code)) => Self::OAuth2AuthorisationResponse { code, state, iss },
             // An answer with neither of them is as good as an error.

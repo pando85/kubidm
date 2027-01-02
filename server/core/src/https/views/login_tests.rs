@@ -187,13 +187,19 @@ fn answers_of_a_provider() {
         AuthCredential::OAuth2AuthorisationResponse { code, state: Some(state), iss: Some(iss) }
             if code == "c" && state == "s" && iss == "https://idp.example.com"
     ));
+    // An empty error is none.
+    assert!(matches!(
+        answer("error=&code=c&state=s"),
+        AuthCredential::OAuth2AuthorisationResponse { code, state: Some(state), iss: None }
+            if code == "c" && state == "s"
+    ));
     assert!(matches!(
         answer("error=access_denied&error_description=No&state=s"),
         AuthCredential::OAuth2AuthorisationRefused { error, state: Some(state) }
             if error == "access_denied" && state == "s"
     ));
     // An error is never taken for a success.
-    for query in ["error=x&code=c&state=s", "state=s", ""] {
+    for query in ["error=x&code=c&state=s", "error=&state=s", "state=s", ""] {
         assert!(matches!(
             answer(query),
             AuthCredential::OAuth2AuthorisationRefused { .. }

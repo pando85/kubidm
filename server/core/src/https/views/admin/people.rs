@@ -470,7 +470,7 @@ async fn change_link(visit: Visit, uuid: Uuid, change: LinkChange, place: &str) 
             StatusCode::CONFLICT,
             "Somebody else is already linked to this ID.",
         )
-        .next("Each account at a provider can only sign in as one person. Check the ID."),
+        .next("Check the ID. If two people are linked to the same account, the sign-in button refuses both."),
         Err(err) => link_refusal(&err),
     };
     visit.refuse(place, refusal)

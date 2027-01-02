@@ -1669,6 +1669,51 @@ async fn test_oauth2_federation_button_sign_in(rsclient: &KubidmClient) {
     .await;
 }
 
+/// Kubidm: a page of another site can't begin a sign-in, neither with a button nor with a username.
+#[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
+async fn test_oauth2_federation_begun_by_another_site(rsclient: &KubidmClient) {
+    let verifier = SelfIdpVerifier::IdToken;
+    let idp_user_uuid = setup_self_federation(rsclient, verifier).await;
+    create_linked_account(rsclient, "fed_site_user", &idp_user_uuid).await;
+    let provider = add_button(rsclient).await;
+
+    for (path, field, value) in [
+        ("/ui/login/provider", "provider", provider.as_str()),
+        ("/ui/login/begin", "username", "fed_site_user"),
+    ] {
+        let post = async |site: Option<&str>| {
+            let mut request = new_browser()
+                .post(rsclient.make_url(path))
+                .form(&[(field, value)]);
+            if let Some(site) = site {
+                request = request.header("sec-fetch-site", site);
+            }
+            request.send().await.expect("Failed to send the form")
+        };
+        for site in ["cross-site", "same-site"] {
+            let response = post(Some(site)).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path} {site}");
+            assert!(response.headers().get("set-cookie").is_none(), "{path}");
+        }
+        // Old browsers don't send the header. Both lead to the provider.
+        for site in [Some("same-origin"), Some("none"), None] {
+            let response = post(site).await;
+            assert!(response.status().is_redirection(), "{path} {site:?}");
+            let to = Url::parse(&location(&response)).expect("Invalid authorise url");
+            assert!(to.query_pairs().any(|(k, _)| k == "state"), "{path}");
+        }
+
+        // Whoever follows a link to the address, or reloads it, still gets to the login page.
+        let response = new_browser()
+            .get(rsclient.make_url(path))
+            .header("sec-fetch-site", "cross-site")
+            .send()
+            .await
+            .expect("Failed to open the address");
+        assert!(response.status().is_redirection(), "{path}");
+    }
+}
+
 /// Kubidm: everybody who is not let in sees the same page, whatever the reason is.
 #[kubidmd_testkit::test(role = ServerRole::WriteReplica)]
 async fn test_oauth2_federation_button_refusals(rsclient: &KubidmClient) {

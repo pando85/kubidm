@@ -28,9 +28,44 @@ pub(super) async fn own_pages_only(request: Request, next: Next) -> Response {
     }
 }
 
+/// Did a page of another site send this, as far as the browser says? Another host below our domain
+/// counts as another site.
+fn is_from_another_site(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .is_some_and(|site| site == "cross-site" || site == "same-site")
+}
+
+/// Refuses to begin a sign-in that another site started in the browser of somebody. That person could
+/// end up in an account, or at a provider, that they didn't choose. Unlike [`own_pages_only`] it
+/// allows a browser that doesn't say where the request comes from: nobody is signed in yet, and old
+/// browsers must be able to.
+pub(super) async fn not_from_another_site(request: Request, next: Next) -> Response {
+    if is_from_another_site(request.headers()) {
+        StatusCode::FORBIDDEN.into_response()
+    } else {
+        next.run(request).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_that_another_site_begins() {
+        for (site, refused) in [
+            ("cross-site", true),
+            ("same-site", true),
+            ("same-origin", false),
+            ("none", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("sec-fetch-site", site.parse().expect("a header"));
+            assert_eq!(is_from_another_site(&headers), refused, "{site}");
+        }
+        assert!(!is_from_another_site(&HeaderMap::new()));
+    }
 
     #[test]
     fn only_our_own_pages() {
