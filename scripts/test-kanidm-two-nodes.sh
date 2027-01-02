@@ -857,10 +857,12 @@ def change(name, attributes):
 def rule(attrs):
     ((syntax, classes),) = attrs["class"].items()
     target = {"and": [{"eq": ["class", "group"]}, {"eq": ["memberof", scope]}]}
+    # As the server writes them, sorted and without spaces: a server that gets the entry from
+    # another one stores it so, and both are compared.
     return {
-        "class": {syntax: classes + ["access_control_receiver_group", "access_control_target_scope"]},
+        "class": {syntax: sorted(classes + ["access_control_receiver_group", "access_control_target_scope"])},
         "acp_receiver_group": {"RF": [receiver]},
-        "acp_targetscope": {"JF": [json.dumps(target)]},
+        "acp_targetscope": {"JF": [json.dumps(target, separators=(",", ":"))]},
     }
 
 
