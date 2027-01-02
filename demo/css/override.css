@@ -6,17 +6,26 @@
   src: url("/pkg/fonts/quillmoor-display-500.woff2") format("woff2");
   font-weight: 400 500;
   font-display: swap;
+  /* the same line as the font of Kubidm: letters and icons stay in step */
+  ascent-override: 98.4%;
+  descent-override: 31.6%;
 }
 @font-face {
   font-family: "Quillmoor Display";
   src: url("/pkg/fonts/quillmoor-display-700.woff2") format("woff2");
   font-weight: 600 700;
   font-display: swap;
+  /* the same line as the font of Kubidm: letters and icons stay in step */
+  ascent-override: 98.4%;
+  descent-override: 31.6%;
 }
 .k-say h1,
 .k-saying {
   font-family: "Quillmoor Display", Georgia, serif;
   letter-spacing: 0;
+}
+.k-say h1 .k-mark {
+  font-family: var(--k-font);
 }
 
 /* 2 Corners like cut paper */
@@ -26,7 +35,9 @@
   --k-r2: 2px;
   --k-r3: 3px;
 }
-.k-app-icon {
+.k-app-icon,
+.k-mark.is-app,
+.k-mark.is-group {
   border-radius: 3px;
 }
 
@@ -55,6 +66,8 @@
 .k-band .k-plate {
   background: none;
   padding-inline: 0;
+  /* the picture has its own margin */
+  margin-inline-start: -0.3rem;
 }
 .k-solo .k-band .k-plate {
   height: 3.5rem;
