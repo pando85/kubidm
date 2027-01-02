@@ -2280,7 +2280,7 @@ mod wal_tests {
             .contains("segment_size_bytes must be at most"));
     }
 
-    /// Releases up to 1.13.0-rc.6 wrote no checksum of a base, and have to read one.
+    /// Releases up to 1.13.0-rc.7 wrote no checksum of a base, and have to read one.
     #[test]
     fn test_pitr_base_backup_checksum_is_optional() {
         let older = base("backup-1", 10);

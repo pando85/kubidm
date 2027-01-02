@@ -157,7 +157,7 @@ struct PitrRecoverOpt {
     allow_unencrypted: bool,
 
     /// Use a base backup that only a key of previous_keys opens and that the archive manifest
-    /// has no checksum of, such as one indexed by a release up to 1.13.0-rc.6. Whoever has
+    /// has no checksum of, such as one indexed by a release up to 1.13.0-rc.7. Whoever has
     /// that key could have replaced it. The manifest and the other artifacts are still checked.
     #[clap(long)]
     allow_previous_key_base: bool,

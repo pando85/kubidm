@@ -29,7 +29,7 @@ called `passphrase` in the listings.
 
 ## Fix
 
-1. If you upgraded from 1.13.0-rc.6 or older and made no online backup since, make one before you change the key. Older
+1. If you upgraded from 1.13.0-rc.7 or older and made no online backup since, make one before you change the key. Older
    versions didn't record the checksum of a base backup, and `recover` refuses such a base backup if only a previous key
    opens it, unless you add `--allow-previous-key-base`. The new backup only helps for targets after it: earlier ones
    still need the flag. With base backups in S3, wait for the scheduled online backup: a manual one is never a base

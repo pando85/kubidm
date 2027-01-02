@@ -18,7 +18,7 @@
 //! and segments made with them, and the server seals the manifest again with the current key
 //! each time it changes the archive. The manifest holds the SHA-256 of every segment and base
 //! backup, and recovery refuses another content. So a key that was replaced because it leaked
-//! does not decide what a recovery restores. Releases up to 1.13.0-rc.6 recorded no checksum
+//! does not decide what a recovery restores. Releases up to 1.13.0-rc.7 recorded no checksum
 //! of a base backup: one that only a previous key opens is then refused, unless the operator
 //! trusts it.
 

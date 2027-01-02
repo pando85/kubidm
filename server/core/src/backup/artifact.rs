@@ -138,7 +138,7 @@ impl fmt::Display for BackupOpenError {
             BackupOpenError::PreviousKeyWithoutChecksum { key_identifier } => write!(
                 f,
                 "the backup is encrypted with the previous key '{key_identifier}' and the PITR \
-                 manifest has no checksum of it, as releases up to 1.13.0-rc.6 recorded none; \
+                 manifest has no checksum of it, as releases up to 1.13.0-rc.7 recorded none; \
                  whoever has that key could have replaced the backup"
             ),
             BackupOpenError::Decrypt(err) => write!(f, "{err}"),

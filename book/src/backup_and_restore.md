@@ -933,7 +933,7 @@ after a key rotation, and notices a manifest that lost its seal.
   With `--allow-unencrypted` its seal is not checked, and whoever changed a backup can have changed its SHA-256 in the
   manifest too. `--dry-run` checks the segments and a local base backup. A base backup in S3 is only checked when it is
   downloaded for the recovery.
-- **Base backups of older versions.** Up to 1.13.0-rc.6 the manifest had no SHA-256 of base backups. Such a base backup
+- **Base backups of older versions.** Up to 1.13.0-rc.7 the manifest had no SHA-256 of base backups. Such a base backup
   works as before if the current key opens it. If only a previous key opens it, `recover` refuses it, because somebody
   with that key could have replaced it. If you know that nobody did, use `--allow-previous-key-base`. The seal of the
   manifest is still checked, and plain backups and segments are still refused. `pitr-list` shows `no checksum` for such
