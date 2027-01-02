@@ -209,28 +209,41 @@ h_old_password_refused() {
     echo "ok the daemon still had the old password"
 }
 
+# kubidm-unixd has "Upholds=" for kubidm-unixd-tasks: a stop alone is undone at once while the
+# daemon runs. Masked, it stays stopped.
+h_tasks_stop() {
+    systemctl mask --runtime kubidm-unixd-tasks
+    systemctl stop kubidm-unixd-tasks
+    h_expect "kubidm-unixd-tasks is stopped" inactive "$(systemctl is-active kubidm-unixd-tasks)"
+}
+
+h_tasks_start() {
+    systemctl unmask --runtime kubidm-unixd-tasks
+    systemctl start kubidm-unixd-tasks
+}
+
 # The old password of a local account stays refused, also when kubidm-unixd-tasks is not running.
 h_old_password() {
     local user=c1_old out
-    trap 'systemctl start kubidm-unixd kubidm-unixd-tasks; faillock --reset' EXIT
+    trap 'h_tasks_start; systemctl start kubidm-unixd; faillock --reset' EXIT
     useradd --create-home "${user}"
     printf '%s:%s\n' "${user}" "${UNIX_PW}" | chpasswd
     systemctl restart kubidm-unixd-tasks
     h_retry h_daemon_is_current "${user}"
     h_retry h_ssh_password "${user}" true
 
-    systemctl stop kubidm-unixd-tasks
+    h_tasks_stop
     h_expect "kubidm-unixd runs on" active "$(systemctl is-active kubidm-unixd)"
     passwd -l "${user}"
     h_old_password_refused "${user}" "${UNIX_PW}" "after passwd -l, the old password is refused"
 
     passwd -u "${user}"
-    systemctl start kubidm-unixd-tasks
+    h_tasks_start
     h_retry h_daemon_is_current "${user}"
     out="$(h_retry h_ssh_password "${user}" 'id -un')"
     h_expect "${user}: SSH after passwd -u" "${user}" "${out}"
 
-    systemctl stop kubidm-unixd-tasks
+    h_tasks_stop
     printf '%s:new-%s\n' "${user}" "${UNIX_PW}" | chpasswd
     h_old_password_refused "${user}" "${UNIX_PW}" "after a password change, the old password is refused"
     out="$(UNIX_PW="new-${UNIX_PW}" h_retry h_ssh_password "${user}" 'id -un')"
