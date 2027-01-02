@@ -8,6 +8,7 @@
 
 use super::oauth2::duration_words;
 use super::shared::{capitalized, go_to, link_of, Done, ListQuery, Refusal, Visit};
+use super::sign_in_policy_form::{signed_in_words, GROUPS_DELETED};
 use crate::{
     actors::directory::DirectorySignInPolicies,
     https::views::{
@@ -72,7 +73,7 @@ fn names(entries: &[DirectoryRef]) -> Vec<&str> {
 }
 
 /// What a sign-in needs, each as the end of "they need". Empty if the policy asks for nothing.
-fn needs(settings: &SignInPolicySettings) -> Vec<String> {
+pub(super) fn needs(settings: &SignInPolicySettings) -> Vec<String> {
     let list = |values: &BTreeSet<String>| joined(&values.iter().collect::<Vec<_>>(), "or");
     let credential = settings.minimum.map(|minimum| {
         match minimum {
@@ -406,9 +407,42 @@ impl PolicyPage {
             || (self.detail.may_delete && !self.can_delete())
     }
 
+    fn words_before_enforcing(&self) -> Vec<String> {
+        let settings = self.settings();
+        let mut words = Vec::new();
+        if settings.clients.is_empty() {
+            words.push(
+                "It is for no app yet, so this changes nothing until you add one.".to_string(),
+            );
+        } else if needs(settings).is_empty() {
+            words.push(
+                "It asks for nothing yet, so this changes nothing until you add something that a sign-in needs."
+                    .to_string(),
+            );
+        } else {
+            words.push(format!(
+                "Whoever doesn't meet it can't sign in to {} any more.",
+                self.apps()
+            ));
+            // Until now it refuses nobody, like a policy without an app.
+            let before = SignInPolicySettings::default();
+            words.extend(signed_in_words(&before, settings).map(str::to_string));
+            if !settings.groups.is_empty() {
+                words.push(format!(
+                    "It is for members of {}. {GROUPS_DELETED}",
+                    joined(&names(&self.policy().groups), "or")
+                ));
+            }
+        }
+        words.push("You can take this back here at any time: a policy is never about signing in to this server itself.".to_string());
+        words
+    }
+
     fn actions(&self) -> Vec<Action> {
         let name = self.name();
-        let has_apps = !self.policy().clients.is_empty();
+        let settings = self.settings();
+        let has_apps = !settings.clients.is_empty();
+        let refuses_some = has_apps && !needs(settings).is_empty();
         let mut actions = Vec::new();
         if self.can_change() && self.policy().report_only {
             actions.push(Action {
@@ -418,21 +452,11 @@ impl PolicyPage {
                 button: "Enforce",
                 is_main: true,
                 question: format!("Enforce {name}?"),
-                words: vec![
-                    if has_apps {
-                        format!(
-                            "Whoever doesn't meet it can't sign in to {} any more. People who are signed in there already can lose access too, within about 15 minutes.",
-                            self.apps()
-                        )
-                    } else {
-                        "It is for no app yet, so this changes nothing until you add one.".to_string()
-                    },
-                    "You can take this back here at any time: a policy is never about signing in to this server itself.".to_string(),
-                ],
+                words: self.words_before_enforcing(),
                 warnings: if self.is_broken() {
                     vec!["The server can't read a value of this policy, so nobody that it is for could sign in.".to_string()]
                 } else {
-                    warnings_of(self.settings(), &self.detail, self.now)
+                    warnings_of(settings, &self.detail, self.now)
                 },
             });
         } else if self.can_change() {
@@ -458,7 +482,7 @@ impl PolicyPage {
                 is_main: false,
                 question: format!("Delete {name}?"),
                 words: vec![
-                    if has_apps && !self.policy().report_only {
+                    if refuses_some && !self.policy().report_only {
                         format!(
                             "Sign-ins to {} that it refuses now get through, unless another policy refuses them.",
                             self.apps()

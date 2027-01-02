@@ -96,6 +96,41 @@ fn a_policy_that_reports_says_where_to_look_first() {
 }
 
 #[test]
+fn the_question_before_enforcing_says_what_follows() {
+    const DELETED: &str = "If all these groups are deleted, the policy is for everyone.";
+    let question = |detail: DirectorySignInPolicyDetail| {
+        let page = view(detail, true, None).page;
+        let enforce = page.actions().into_iter().next().expect("an action");
+        assert_eq!(enforce.id, "enforce");
+        enforce.words.join("\n")
+    };
+    let words = question(sign_in_policy(true));
+    assert!(words.contains("can't sign in to wiki any more."), "{words}");
+    assert!(words.contains("signed in to these apps already"), "{words}");
+    assert!(words.contains(&format!("It is for members of team. {DELETED}")));
+
+    let mut detail = sign_in_policy(true);
+    detail.shown.groups.clear();
+    detail.shown.settings = SignInPolicySettings {
+        groups: BTreeSet::new(),
+        minimum: None,
+        networks: BTreeSet::new(),
+        windows: BTreeSet::new(),
+        ..detail.shown.settings
+    };
+    // Only how long ago they signed in.
+    let words = question(detail.clone());
+    assert!(words.contains("can't sign in to wiki any more."), "{words}");
+    assert!(!words.contains("signed in"), "{words}");
+    assert!(!words.contains(DELETED), "{words}");
+
+    detail.shown.settings.max_auth_age = None;
+    let words = question(detail);
+    assert!(words.contains("It asks for nothing yet"), "{words}");
+    assert!(!words.contains("any more"), "{words}");
+}
+
+#[test]
 fn who_could_not_sign_in_is_said_before() {
     let warnings = |detail: &DirectorySignInPolicyDetail| {
         warnings_of(&detail.shown.settings, detail, now()).join("\n")

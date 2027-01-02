@@ -1,5 +1,13 @@
 import { expect, test } from "../guide/playwright.mjs";
-import { administrators, appWithPolicy, createGroup, createPerson, PASSWORD, setCredentials } from "./seed.mjs";
+import {
+    administrators,
+    appWithPolicy,
+    createGroup,
+    createPerson,
+    PASSWORD,
+    readOnlyToken,
+    setCredentials,
+} from "./seed.mjs";
 import { picture, ready, signIn, unlock } from "./steps.mjs";
 
 // The pages for access rules and sign-in policies: as pictures, and the step between a form and
@@ -56,6 +64,7 @@ test("Access rules", async ({ page, request }) => {
 
     await check(page);
     await expect(page.locator("#check-effect")).toContainText("gives less access than now");
+    await expect(page.locator("#check-warnings")).toContainText("another identity provider never meet this");
     await picture(page, "access-rule-check");
     // Going back loses nothing.
     await button(page, "Back").click();
@@ -74,6 +83,23 @@ test("Access rules", async ({ page, request }) => {
     await picture(page, "access-rule-protected");
     await page.goto("/ui/admin/access_rule/11111111-1111-4111-8111-111111111111/view");
     await picture(page, "access-rule-missing");
+});
+
+// The server of this test has no other identity provider, and an anonymous session is as limited. Only
+// here does it get rights.
+test("A session that can only read", async ({ page, context, request }) => {
+    const { admin } = await administrators(request);
+    await admin.addMembers("idm_access_control_admins", ["anonymous"]);
+    const value = await readOnlyToken(request);
+    await context.addCookies([
+        { name: "bearer", value, domain: "localhost", path: "/", secure: true, httpOnly: true, sameSite: "Lax" },
+    ]);
+    await page.goto("/ui/admin/access_rules?q=idm_acp_application_manage");
+    await page.getByRole("link", { name: "idm_acp_application_manage", exact: true }).click();
+    await expect(page.getByText("Read only.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Unlock" })).toHaveCount(0);
+    await expect(button(page, "Show what it does")).toHaveCount(0);
+    await picture(page, "access-rule-read-only");
 });
 
 test("Sign-in policies", async ({ page, request }) => {
@@ -126,6 +152,7 @@ test("Sign-in policies", async ({ page, request }) => {
         await expect(button(dialog, "Cancel")).toBeFocused();
         await expect(dialog).toContainText("You are in one of these groups");
         await expect(dialog).toContainText("which is in none of these networks");
+        await expect(dialog).toContainText("If all these groups are deleted, the policy is for everyone.");
         await picture(page, "sign-in-policy-enforce", { wholePage: false });
         await button(dialog, "Cancel").click();
         await expect(dialog).toBeHidden();

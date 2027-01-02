@@ -63,7 +63,7 @@ pub struct DirectorySignInPolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectorySignInPolicyDetail {
     pub shown: DirectorySignInPolicy,
-    /// Another value after every change of the policy, see [`changes_id`].
+    /// Another value after every change of the policy.
     pub seen: String,
     /// The reader may change every setting, now or after confirming that it is them.
     pub may_change: bool,
@@ -281,7 +281,8 @@ impl QueryServerReadTransaction<'_> {
     }
 
     /// Whether some access control profile lets the reader make a policy, for some values of its
-    /// attributes. Creating it checks the values too.
+    /// attributes. This only looks at the right, also if the session is locked. Creating a policy takes
+    /// an unlocked session, and checks the values too.
     pub fn directory_may_create_sign_in_policy(&self, ident: &Identity) -> bool {
         self.get_accesscontrols()
             .create_class_permission_check(ident, &EntryClass::SignInPolicy)
@@ -300,7 +301,10 @@ impl QueryServerReadTransaction<'_> {
     ) -> Result<SignInPolicyNames, OperationError> {
         let may_name = match policy {
             Some(uuid) => self.directory_sign_in_policy(ident, uuid)?.change_now,
-            None => self.directory_may_create_sign_in_policy(ident),
+            None => {
+                ident.access_scope() == AccessScope::ReadWrite
+                    && self.directory_may_create_sign_in_policy(ident)
+            }
         };
         if !may_name {
             return Err(OperationError::AccessDenied);

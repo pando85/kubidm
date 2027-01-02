@@ -438,6 +438,18 @@ async fn test_directory_sign_in_policy_names(server: &QueryServer) {
     }
     drop(txn);
 
+    // They can see the policy, but can't change it or make one before they unlock.
+    let locked = session(server, ADMIN, false).await;
+    let mut txn = server.read().await.expect("txn");
+    assert!(txn.directory_may_create_sign_in_policy(&locked));
+    for policy in [None, Some(uuid)] {
+        assert_eq!(
+            txn.directory_sign_in_policy_names(&locked, policy, &clients, &groups),
+            Err(OperationError::AccessDenied)
+        );
+    }
+    drop(txn);
+
     let reader = session(server, READER, true).await;
     let mut txn = server.read().await.expect("txn");
     for (policy, refused) in [
@@ -449,6 +461,47 @@ async fn test_directory_sign_in_policy_names(server: &QueryServer) {
             Err(refused)
         );
     }
+}
+
+/// The administrators of clients may change and delete clients too. Here, only policies.
+#[qs_test]
+async fn test_sign_in_policy_change_is_only_for_policies(server: &QueryServer) {
+    async fn ids(server: &QueryServer) -> [String; 2] {
+        let mut txn = server.read().await.expect("txn");
+        [TEAM, WIKI].map(|uuid| {
+            let entry = txn.internal_search_uuid(uuid).expect("entry");
+            let attrs: Vec<_> = SHOWN
+                .iter()
+                .cloned()
+                .chain([Attribute::DisplayName, Attribute::Member])
+                .collect();
+            changes_id(&entry, &attrs)
+        })
+    }
+
+    setup(server).await;
+    let admin = session(server, ADMIN, true).await;
+    let policy = write(server, |txn| txn.sign_in_policy_create(&admin, &settings()))
+        .await
+        .expect("create");
+    let of_policy = detail(server, &admin, policy).await.expect("policy").seen;
+
+    let before = ids(server).await;
+    for (uuid, seen) in [(TEAM, &before[0]), (WIKI, &before[1])] {
+        for seen in [seen, &of_policy] {
+            for refused in [
+                SignInPolicyChange::Settings(Box::new(settings())),
+                SignInPolicyChange::ReportOnly(false),
+                SignInPolicyChange::Delete,
+            ] {
+                assert_eq!(
+                    change(server, &admin, uuid, seen, refused).await,
+                    Err(OperationError::NoMatchingEntries)
+                );
+            }
+        }
+    }
+    assert_eq!(ids(server).await, before);
 }
 
 /// What the form says about a network or a time is what the server says when it refuses it.

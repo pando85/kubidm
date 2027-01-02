@@ -120,7 +120,7 @@ async fn test_web_access_rule_conditions(rsclient: &KubidmClient) {
     assert_eq!(check.status, StatusCode::OK, "{}", check.html);
     for words in [
         "gives less access than now",
-        "API tokens never meet this",
+        "API tokens, LDAP and people who signed in through another identity provider never meet this",
         "At most 5 minutes ago",
         "value=\"save\"",
     ] {
@@ -216,7 +216,8 @@ async fn test_web_access_rule_conditions(rsclient: &KubidmClient) {
     assert!(page.contains("have conditions") && !page.contains("hx-post"));
     let action = format!("/access_rule/{}/conditions", protected.uuid);
     let refused = boss.post(&action, &[("confirm", "session")]).await;
-    assert!(refused.status.is_client_error());
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert!(refused.html.contains("This rule can&#39;t have conditions"));
     assert_eq!(get(&admin, PROTECTED).await, protected);
 
     let unknown = "11111111-1111-4111-8111-111111111111";

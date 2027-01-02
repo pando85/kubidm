@@ -203,7 +203,7 @@ fn every_right_has_a_line() {
         [
             line("Read", "class, name"),
             line("Add values", "class"),
-            line("Change the kind", "posixaccount"),
+            line("Add or remove classes", "posixaccount"),
             line("Create entries of", "person"),
             line("Create them with", "name"),
             line("Delete", ""),
@@ -216,7 +216,7 @@ fn every_right_has_a_line() {
     }
     let hidden = rights_of(&rule)
         .into_iter()
-        .find(|right| right.label == "Change the kind")
+        .find(|right| right.label == "Add or remove classes")
         .expect("a line");
     assert!(hidden.note.is_some());
 
@@ -243,7 +243,10 @@ fn the_list_has_rules_with_conditions_first() {
         },
         ..shown()
     };
-    let rules = [shown(), limited];
+    let rules = DirectoryAccessRuleList {
+        rules: vec![shown(), limited],
+        unreadable: Vec::new(),
+    };
     let found = |query: &str| -> Vec<_> {
         rows_of(&rules, query, now())
             .into_iter()
@@ -286,10 +289,46 @@ fn the_list_has_rules_with_conditions_first() {
 }
 
 #[test]
+fn a_rule_that_the_server_cannot_read_does_not_hide_the_others() {
+    let list = DirectoryAccessRuleList {
+        rules: vec![shown()],
+        unreadable: vec![format!("broken_{EVIL}")],
+    };
+    let page = |query: &str| {
+        RulesView {
+            navbar_ctx: navbar(Page::AccessRules).say(|band| list_sentence(band, &list)),
+            rows: rows_of(&list, query, now()),
+            query: query.to_string(),
+            may_see_more_unlocked: false,
+        }
+        .render()
+        .expect("render")
+    };
+    let all = page("");
+    for expected in [
+        "<b>2 access rules</b> say who may do what",
+        "The server can&#39;t read one of them.",
+        "helpdesk_names",
+        "broken_",
+        "Not readable",
+        "Its log says which one.",
+    ] {
+        assert!(all.contains(expected), "{expected} {all}");
+    }
+    assert!(!all.contains("<script>alert"), "{all}");
+    // There is no page to open for it.
+    assert_eq!(all.matches(r#"class="k-cover""#).count(), 1);
+
+    assert!(page("BROKEN").contains("Not readable"));
+    assert!(!page("helpdesk").contains("Not readable"));
+}
+
+#[test]
 fn a_list_without_rules_says_why() {
     let list = |query: &str, may_see_more_unlocked| {
         RulesView {
-            navbar_ctx: navbar(Page::AccessRules).say(|band| list_sentence(band, &[])),
+            navbar_ctx: navbar(Page::AccessRules)
+                .say(|band| list_sentence(band, &DirectoryAccessRuleList::default())),
             rows: Vec::new(),
             query: query.to_string(),
             may_see_more_unlocked,
@@ -593,7 +632,7 @@ fn a_change_says_what_it_does_before_it_is_saved() {
     let narrower = check(plain(), &limited());
     for expected in [
         "gives less access than now",
-        "API tokens never meet this",
+        "API tokens, LDAP and people who signed in through another identity provider never meet this",
         "At most 5 minutes ago",
         "Now: Not needed",
         "Now: No end",
@@ -643,6 +682,7 @@ fn a_change_that_can_lock_people_out_has_a_check() {
     };
     let page = check(plain(), &session);
     assert!(page.contains("Sessions that can only read never meet this"));
+    assert!(page.contains("people who signed in through another identity provider"));
     assert!(!page.contains("for everyone"), "{page}");
     assert!(!page.contains("for you too"), "{page}");
 

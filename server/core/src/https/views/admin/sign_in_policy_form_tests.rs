@@ -233,6 +233,33 @@ fn each_change_is_stricter_or_looser() {
     };
     assert_eq!(effect_of(&unused, &stricter), Effect::default());
 
+    // The same if it asks for nothing.
+    let nothing = SignInPolicySettings {
+        clients: before.clients.clone(),
+        ..SignInPolicySettings::default()
+    };
+    let for_more = SignInPolicySettings {
+        clients: BTreeSet::from([other]),
+        groups: BTreeSet::from([other]),
+        ..nothing.clone()
+    };
+    assert_eq!(effect_of(&nothing, &for_more), Effect::default());
+    assert_eq!(effect_of(&nothing, &unused), Effect::default());
+    assert_eq!(
+        effect_of(&nothing, &before),
+        Effect {
+            stricter: true,
+            looser: false
+        }
+    );
+    assert_eq!(
+        effect_of(&before, &nothing),
+        Effect {
+            stricter: false,
+            looser: true
+        }
+    );
+
     // Now it refuses everyone that it is for.
     let broken = SignInPolicySettings {
         networks: texts(&["the office"]),
@@ -244,6 +271,112 @@ fn each_change_is_stricter_or_looser() {
             stricter: false,
             looser: true
         }
+    );
+}
+
+/// What the server checks again for who is signed in already.
+#[test]
+fn who_is_signed_in_is_only_named_if_it_is_true() {
+    const EVERY_APP: &str = "People who are signed in to these apps already";
+    const PUBLIC_APPS: &str = "In apps that are public clients";
+    let nothing = SignInPolicySettings {
+        clients: BTreeSet::from([Uuid::from_u128(0xa1)]),
+        ..SignInPolicySettings::default()
+    };
+    let asks = |change: &dyn Fn(&mut SignInPolicySettings)| {
+        let mut after = nothing.clone();
+        change(&mut after);
+        after
+    };
+    let said =
+        |before: &SignInPolicySettings, after: &SignInPolicySettings, expected: Option<&str>| {
+            let words = signed_in_words(before, after);
+            assert_eq!(words.is_some(), expected.is_some(), "{words:?}");
+            assert!(words
+                .unwrap_or_default()
+                .starts_with(expected.unwrap_or_default()));
+        };
+
+    let age = asks(&|new| new.max_auth_age = Some(60));
+    let network = asks(&|new| new.networks = texts(&["10.0.0.0/8"]));
+    let time = asks(&|new| new.windows = texts(&["sat 08:00-18:00"]));
+    let passkey = asks(&|new| new.minimum = Some(CredentialType::Passkey));
+    let all = asks(&|new| {
+        new.max_auth_age = Some(60);
+        new.networks = texts(&["10.0.0.0/8"]);
+        new.windows = texts(&["sat 08:00-18:00"]);
+    });
+    // Like a policy that only reported before.
+    for before in [&nothing, &SignInPolicySettings::default()] {
+        said(before, &age, None);
+        said(before, &network, Some(PUBLIC_APPS));
+        said(before, &time, Some(EVERY_APP));
+        said(before, &passkey, Some(EVERY_APP));
+        said(before, &all, Some(EVERY_APP));
+    }
+    // Only what changes counts.
+    said(&time, &all, Some(PUBLIC_APPS));
+    said(&network, &all, Some(EVERY_APP));
+    said(&all, &time, None);
+
+    // A value that the server can't read refuses them too, but it never looks at the age.
+    let broken = asks(&|new| new.networks = texts(&["the office"]));
+    said(&nothing, &broken, Some(EVERY_APP));
+    let never = asks(&|new| new.max_auth_age = Some(0));
+    said(&nothing, &never, None);
+}
+
+#[test]
+fn a_list_has_a_limit() {
+    let lines = |count: usize| -> String {
+        (0..count)
+            .map(|n| format!("10.{}.{}.0/24", n / 256, n % 256))
+            .collect::<Vec<_>>()
+            .join("\r\n")
+    };
+    let filled = |field: Field, text: String| {
+        let mut form = PolicyForm {
+            name: "wiki".to_string(),
+            clients: "wiki".to_string(),
+            ..PolicyForm::default()
+        };
+        match field {
+            Field::Clients => form.clients = text,
+            Field::Groups => form.groups = text,
+            Field::Networks => form.networks = text,
+            Field::Windows => form.windows = text,
+            other => panic!("{other:?}"),
+        }
+        form
+    };
+    for field in [
+        Field::Clients,
+        Field::Groups,
+        Field::Networks,
+        Field::Windows,
+    ] {
+        let form = filled(field, lines(MOST_LINES + 1));
+        assert_eq!(
+            form.entered(None),
+            Err(Problem::new(field, "Enter at most 100 lines."))
+        );
+    }
+    assert!(filled(Field::Networks, lines(MOST_LINES))
+        .entered(None)
+        .is_ok());
+
+    // What the policy has already can stay.
+    let mut detail = sign_in_policy(false);
+    detail.shown.settings.networks = entries(&lines(MOST_LINES + 5));
+    let form = PolicyForm::of(&detail);
+    assert_eq!(settings(&form, &detail), detail.shown.settings);
+    let more = PolicyForm {
+        networks: lines(MOST_LINES + 6),
+        ..form
+    };
+    assert_eq!(
+        more.entered(Some(&detail)),
+        Err(Problem::new(Field::Networks, "Enter at most 105 lines."))
     );
 }
 
@@ -265,6 +398,28 @@ fn the_effect_is_shown_before_saving() {
     let page = check_html(looser);
     assert!(page.contains("The policy refuses fewer sign-ins than now."));
     assert!(!page.contains(r#"id="check-warnings""#));
+
+    // The server doesn't look at the age again, so nobody loses a session.
+    let age = check(&detail, |form| {
+        form.max_age = "1".to_string();
+        form.max_age_unit = Unit::Minutes;
+    })
+    .expect("a change");
+    let page = check_html(age);
+    assert!(page.contains("The policy refuses more sign-ins than now."));
+    assert!(!page.contains("15 minutes"), "{page}");
+
+    let nothing = check(&detail, |form| {
+        *form = PolicyForm {
+            name: form.name.clone(),
+            clients: form.clients.clone(),
+            ..PolicyForm::default()
+        }
+    })
+    .expect("a change");
+    let page = check_html(nothing);
+    assert!(page.contains("The policy refuses fewer sign-ins than now."));
+    assert!(page.contains("The policy asks for nothing, so it does nothing."));
 
     // Nobody is refused as long as it only reports.
     let page = check_html(
@@ -310,6 +465,7 @@ fn a_new_policy_is_added_in_one_step() {
     assert!(page.contains(r#"hx-post="/ui/api/admin/sign_in_policy/create""#));
     assert!(page.contains("Add sign-in policy") && !page.contains("Show what it does"));
     assert!(page.contains(">\nwiki</textarea>"));
+    assert!(page.contains("If all these groups are deleted, the policy is for everyone."));
 
     let page = draft_html(Draft {
         policy: Some(Uuid::from_u128(0x51)),

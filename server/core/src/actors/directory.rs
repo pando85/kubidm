@@ -8,7 +8,7 @@ use kubidmd_lib::{
     prelude::*,
     server::{
         directory::{
-            access_rules::{DirectoryAccessRule, DirectoryAccessRuleDetail},
+            access_rules::{DirectoryAccessRuleDetail, DirectoryAccessRuleList},
             oauth2::OAuth2ClientDetail,
             rules::DirectoryRule,
             scim_targets::DirectoryScimTarget,
@@ -56,8 +56,8 @@ pub(crate) struct DirectoryScimTargets {
 
 /// Who may do what, and when.
 pub(crate) struct DirectoryAccessRules {
-    /// Those that the reader may see, by name.
-    pub(crate) rules: Vec<DirectoryAccessRule>,
+    /// Those that the reader may see.
+    pub(crate) list: DirectoryAccessRuleList,
     /// See [`DirectoryPage::may_see_more_unlocked`].
     pub(crate) may_see_more_unlocked: bool,
     pub(crate) now: OffsetDateTime,
@@ -312,7 +312,7 @@ impl QueryServerReadV1 {
             .inspect_err(|err| error!(?err, "Invalid identity"))?;
         let qs = &mut idms_prox_read.qs_read;
         Ok(DirectoryAccessRules {
-            rules: qs.directory_access_rules(&ident)?,
+            list: qs.directory_access_rules(&ident)?,
             may_see_more_unlocked: qs.access_rules_may_see_more_unlocked(&ident),
             now: OffsetDateTime::UNIX_EPOCH + ct,
         })

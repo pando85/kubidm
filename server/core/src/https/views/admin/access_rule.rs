@@ -39,7 +39,10 @@ use kubidmd_lib::{
     },
     prelude::Uuid,
     server::directory::{
-        access_rules::{DirectoryAccessRule, DirectoryAccessRuleDetail},
+        access_rules::{
+            AccessRuleChanged, DirectoryAccessRule, DirectoryAccessRuleDetail,
+            DirectoryAccessRuleList,
+        },
         DirectoryRef,
     },
 };
@@ -85,7 +88,7 @@ fn state_label(rule: &AccessRule, now: OffsetDateTime) -> Label {
 fn confirm_words(conditions: &AccessRuleConditions) -> Option<String> {
     match (conditions.require_reauth, conditions.reauth_max_age) {
         (_, Some(age)) => Some(format!("At most {} ago", duration_words(age))),
-        (true, None) => Some("In the same session".to_string()),
+        (true, None) => Some("Session must be unlocked".to_string()),
         (false, None) => None,
     }
 }
@@ -315,12 +318,12 @@ fn rights_of(rule: &AccessRule) -> Vec<Right> {
             .chain(&modify.remove_attributes)
             .any(|attr| attr == Attribute::Class.as_str());
         if !modify.classes.is_empty() {
-            rights.push(Right::classes("Change the kind", &modify.classes));
+            rights.push(Right::classes("Add or remove classes", &modify.classes));
         } else if has_class {
             // It has separate lists, which the administrators of access rules can't read.
             rights.push(Right {
                 note: Some("Which classes is not shown to you."),
-                ..Right::classes("Change the kind", &[])
+                ..Right::classes("Add or remove classes", &[])
             });
         }
     }
@@ -341,7 +344,8 @@ fn rights_of(rule: &AccessRule) -> Vec<Right> {
 
 /// A rule in the list.
 struct Row {
-    path: String,
+    /// Missing if the page can't show the rule.
+    path: Option<String>,
     name: String,
     who: String,
     state: Label,
@@ -379,11 +383,23 @@ impl Row {
                 .map(|until| format!("Until {}", moment(until))),
         ];
         Row {
-            path: path_of(&rule.uuid),
+            path: Some(path_of(&rule.uuid)),
             name: rule.name.clone(),
             who: who.join(", "),
             state: state_label(rule, now),
             conditions: words.into_iter().flatten().collect(),
+        }
+    }
+
+    fn unreadable(name: &str) -> Self {
+        Row {
+            path: None,
+            name: name.to_string(),
+            who: "not shown".to_string(),
+            state: Label::new("unknown", "Not readable"),
+            conditions: vec![
+                "The server can't read a value of this rule. Its log says which one.".to_string(),
+            ],
         }
     }
 }
@@ -397,22 +413,25 @@ fn matches(shown: &DirectoryAccessRule, query: &str) -> bool {
         || shown.receivers.iter().any(|group| has(&group.name))
 }
 
-fn list_sentence(band: Band, all: &[DirectoryAccessRule]) -> Band {
+fn list_sentence(band: Band, all: &DirectoryAccessRuleList) -> Band {
     let limited = all
+        .rules
         .iter()
         .filter(|shown| !shown.rule.conditions.is_empty())
         .count();
-    let band = match all.len() {
+    let band = match all.rules.len() + all.unreadable.len() {
         0 => return band.text("You can see ").strong("no access rules"),
         1 => band.strong("1 access rule").text(" says who may do what"),
         rules => band
             .strong(format!("{rules} access rules"))
             .text(" say who may do what"),
     };
-    match limited {
-        0 => band.note("None of them has conditions."),
-        1 => band.note("One of them has conditions."),
-        some => band.note(format!("{some} of them have conditions.")),
+    match (all.unreadable.len(), limited) {
+        (0, 0) => band.note("None of them has conditions."),
+        (0, 1) => band.note("One of them has conditions."),
+        (0, some) => band.note(format!("{some} of them have conditions.")),
+        (1, _) => band.note("The server can't read one of them."),
+        (some, _) => band.note(format!("The server can't read {some} of them.")),
     }
 }
 
@@ -425,11 +444,22 @@ struct RulesView {
     may_see_more_unlocked: bool,
 }
 
-/// The rows for a search. Those with conditions are first: nobody set the others up here.
-fn rows_of(rules: &[DirectoryAccessRule], query: &str, now: OffsetDateTime) -> Vec<Row> {
-    let mut found: Vec<_> = rules.iter().filter(|rule| matches(rule, query)).collect();
+/// The rows for a search. Those that can't be read are first, as someone has to look at them. Then
+/// those with conditions: nobody set the others up here.
+fn rows_of(all: &DirectoryAccessRuleList, query: &str, now: OffsetDateTime) -> Vec<Row> {
+    let mut found: Vec<_> = all
+        .rules
+        .iter()
+        .filter(|rule| matches(rule, query))
+        .collect();
     found.sort_by_key(|shown| shown.rule.conditions.is_empty());
-    found.into_iter().map(|rule| Row::new(rule, now)).collect()
+    let query = query.to_lowercase();
+    all.unreadable
+        .iter()
+        .filter(|name| name.to_lowercase().contains(&query))
+        .map(|name| Row::unreadable(name))
+        .chain(found.into_iter().map(|rule| Row::new(rule, now)))
+        .collect()
 }
 
 pub(crate) async fn list(
@@ -437,7 +467,7 @@ pub(crate) async fn list(
     Query(query): Query<ListQuery>,
 ) -> Result<Response, Response> {
     let DirectoryAccessRules {
-        rules,
+        list,
         may_see_more_unlocked,
         now,
     } = visit
@@ -450,10 +480,10 @@ pub(crate) async fn list(
     let navbar_ctx = visit
         .navbar(Page::AccessRules)
         .await
-        .say(|band| list_sentence(band, &rules));
+        .say(|band| list_sentence(band, &list));
     Ok(RulesView {
         navbar_ctx,
-        rows: rows_of(&rules, &query, now),
+        rows: rows_of(&list, &query, now),
         query,
         may_see_more_unlocked,
     }
@@ -677,13 +707,13 @@ impl Draft {
             ),
             (
                 Confirm::Session,
-                "Yes, in the same session",
+                "Yes, the session must be unlocked",
                 "As for most changes. The rule applies while the session is unlocked.",
             ),
             (
                 Confirm::Recent,
                 "Yes, and not long ago",
-                "They confirm again after the time below. API tokens can't, so the rule never applies to them.",
+                "They confirm again after the time below. API tokens, LDAP and people who signed in through another identity provider can't, so the rule never applies to them.",
             ),
         ]
         .into_iter()
@@ -797,11 +827,11 @@ impl Check {
             }
             if after.reauth_max_age.is_some() && before.reauth_max_age.is_none() {
                 warnings.push(
-                    "API tokens never meet this. Scripts and servers that need the rule stop working.".to_string(),
+                    "API tokens, LDAP and people who signed in through another identity provider never meet this. Scripts and servers that need the rule stop working.".to_string(),
                 );
             } else if after.needs_privileged_session() && !before.needs_privileged_session() {
                 warnings.push(
-                    "Sessions that can only read never meet this. That includes LDAP, and API tokens that can only read.".to_string(),
+                    "Sessions that can only read never meet this. That includes LDAP, API tokens that can only read, and people who signed in through another identity provider.".to_string(),
                 );
             }
             let starts = after.from.filter(|from| *from > now);
@@ -1025,6 +1055,12 @@ fn changed(uuid: &Uuid) -> Refusal {
     .reopen(path_of(uuid))
 }
 
+/// The server refuses any condition on the rule that lets administrators change access rules.
+fn protected() -> Refusal {
+    Refusal::new(StatusCode::BAD_REQUEST, "This rule can't have conditions.")
+        .next("It lets administrators change access rules. With a condition, nobody may be able to take it off again.")
+}
+
 /// Check the conditions of the form, and save them if that is the step.
 pub(crate) async fn conditions(
     visit: Visit,
@@ -1040,6 +1076,10 @@ pub(crate) async fn conditions(
         Ok(loaded) => loaded,
         Err(err) => return visit.refuse(PLACE, Refusal::from_error(&err)),
     };
+    // Its page has no form, so this says more than that the page is old.
+    if detail.shown.rule.is_protected() {
+        return visit.refuse(PLACE, protected());
+    }
     if detail.seen != form.seen {
         return visit.refuse(PLACE, changed(&uuid));
     }
@@ -1061,7 +1101,6 @@ pub(crate) async fn conditions(
         Ok(new) => new,
         Err(problem) => return again(form, Some(problem)),
     };
-    // The change only applies to a rule that still has the conditions that were read above.
     let change = match rule.set_conditions(&new, now) {
         Ok(Some(change)) => change,
         Ok(None) => {
@@ -1074,11 +1113,7 @@ pub(crate) async fn conditions(
         Err(err) => {
             return match Problem::of(err) {
                 Some(problem) => again(form, Some(problem)),
-                None => visit.refuse(
-                    PLACE,
-                    Refusal::new(StatusCode::BAD_REQUEST, "This rule can't have conditions.")
-                        .next("It lets administrators change access rules. With a condition, nobody may be able to take it off again."),
-                ),
+                None => visit.refuse(PLACE, protected()),
             }
         }
     };
@@ -1092,15 +1127,19 @@ pub(crate) async fn conditions(
     let saved = visit
         .state
         .qe_w_ref
-        .handle_modify(
+        .handle_access_rule_change(
             visit.auth.clone(),
+            uuid,
+            &detail.seen,
             ModifyRequest::new(filter, changes),
             visit.kopid.eventid,
         )
         .await;
     match saved {
-        Ok(()) => go_to(format!("{}?done=saved", path_of(&uuid))),
-        Err(OperationError::NoMatchingEntries) => visit.refuse(PLACE, changed(&uuid)),
+        Ok(AccessRuleChanged::Done) => go_to(format!("{}?done=saved", path_of(&uuid))),
+        Ok(AccessRuleChanged::Conflict) | Err(OperationError::NoMatchingEntries) => {
+            visit.refuse(PLACE, changed(&uuid))
+        }
         Err(err) => visit.refuse(PLACE, Refusal::from_error(&err)),
     }
 }

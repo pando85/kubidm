@@ -9,7 +9,7 @@ use super::{
     length::{in_seconds, in_units, LengthField, Unit},
     shared::{capitalized, go_to, Refusal, TextField, Visit},
     sign_in_policy::{
-        age_words, changed, credential_words, is_broken, load, missing, path_of, refusal,
+        age_words, changed, credential_words, is_broken, load, missing, needs, path_of, refusal,
         warnings_of, LIST,
     },
 };
@@ -42,6 +42,13 @@ use std::{collections::BTreeSet, str::FromStr};
 use time::OffsetDateTime;
 
 const PLACE: &str = "form-refusal";
+
+/// For each field with a value on each line. Each sign-in to an app compares all of them.
+const MOST_LINES: usize = 100;
+
+/// The server takes a deleted group out of the policies that have it.
+pub(super) const GROUPS_DELETED: &str =
+    "If all these groups are deleted, the policy is for everyone.";
 
 /// The weakest credential that is good enough.
 #[derive(Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +183,17 @@ fn entries(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The same for a field of a form. `had` is how many of them the policy has now: what is there
+/// already, maybe from the command line, can always be sent back.
+fn entries_of(field: Field, text: &str, had: usize) -> Result<BTreeSet<String>, Problem> {
+    let entries = entries(text);
+    let most = MOST_LINES.max(had);
+    if entries.len() > most {
+        return Err(Problem::new(field, format!("Enter at most {most} lines.")));
+    }
+    Ok(entries)
+}
+
 fn on_lines<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
     values.into_iter().collect::<Vec<_>>().join("\n")
 }
@@ -249,7 +267,14 @@ impl PolicyForm {
             .filter(|old| description.as_ref() == Some(&one_line(old)))
             .or(description);
 
-        let clients = entries(&self.clients);
+        let had = |list: fn(&SignInPolicySettings) -> usize| {
+            current.map_or(0, |policy| list(&policy.settings))
+        };
+        let clients = entries_of(
+            Field::Clients,
+            &self.clients,
+            had(|settings| settings.clients.len()),
+        )?;
         if clients.is_empty() && current.is_none() {
             return Err(Problem::new(
                 Field::Clients,
@@ -263,7 +288,11 @@ impl PolicyForm {
                 .unwrap_or_default(),
         );
         let (group_uuids, groups) = known(
-            entries(&self.groups),
+            entries_of(
+                Field::Groups,
+                &self.groups,
+                had(|settings| settings.groups.len()),
+            )?,
             current
                 .map(|policy| policy.groups.as_slice())
                 .unwrap_or_default(),
@@ -276,12 +305,20 @@ impl PolicyForm {
                     .map_err(|words| Problem::new(Field::MaxAge, words))?,
             ),
         };
-        let networks = entries(&self.networks);
+        let networks = entries_of(
+            Field::Networks,
+            &self.networks,
+            had(|settings| settings.networks.len()),
+        )?;
         for network in &networks {
             SourceNetwork::from_str(network)
                 .map_err(|words| Problem::new(Field::Networks, capitalized(&words)))?;
         }
-        let windows = entries(&self.windows);
+        let windows = entries_of(
+            Field::Windows,
+            &self.windows,
+            had(|settings| settings.windows.len()),
+        )?;
         for window in &windows {
             TimeWindow::from_str(window)
                 .map_err(|words| Problem::new(Field::Windows, capitalized(&words)))?;
@@ -307,7 +344,7 @@ impl PolicyForm {
 struct ListField<'a> {
     id: &'static str,
     label: &'static str,
-    help: &'static str,
+    help: String,
     value: &'a str,
     error: Option<&'a str>,
 }
@@ -378,14 +415,14 @@ impl Draft {
             ListField {
                 id: "clients",
                 label: "Apps",
-                help: "The client IDs of the OAuth2 clients, one on each line.",
+                help: "The client IDs of the OAuth2 clients, one on each line.".to_string(),
                 value: &self.form.clients,
                 error: self.error(Field::Clients),
             },
             ListField {
                 id: "groups",
                 label: "Groups (optional)",
-                help: "One on each line. The policy is for their members, also for those of groups in them. Without a group, it is for everyone.",
+                help: format!("One on each line. The policy is for their members, also for those of groups in them. Without a group, it is for everyone. {GROUPS_DELETED}"),
                 value: &self.form.groups,
                 error: self.error(Field::Groups),
             },
@@ -422,14 +459,14 @@ impl Draft {
             ListField {
                 id: "networks",
                 label: "Networks (optional)",
-                help: "One on each line, such as 10.0.0.0/8 or 2001:db8::/32. The server compares them with the address that it sees. Behind a proxy, that is the address of the proxy, unless http_client_address_info is set in the configuration of the server.",
+                help: "One on each line, such as 10.0.0.0/8 or 2001:db8::/32. The server compares them with the address that it sees. Behind a proxy, that is the address of the proxy, unless http_client_address_info is set in the configuration of the server.".to_string(),
                 value: &self.form.networks,
                 error: self.error(Field::Networks),
             },
             ListField {
                 id: "windows",
                 label: "Times (optional)",
-                help: "In UTC, one on each line, such as mon-fri 08:00-18:00. Without days, it is for every day. One of them is enough.",
+                help: "In UTC, one on each line, such as mon-fri 08:00-18:00. Without days, it is for every day. One of them is enough.".to_string(),
                 value: &self.form.windows,
                 error: self.error(Field::Windows),
             },
@@ -453,11 +490,14 @@ struct Effect {
 }
 
 fn effect_of(before: &SignInPolicySettings, after: &SignInPolicySettings) -> Effect {
-    // Without an app it does nothing, whatever it asks for.
-    if before.clients.is_empty() || after.clients.is_empty() {
+    // Without an app it does nothing, whatever it asks for. The same if it asks for nothing.
+    let refuses_some = |settings: &SignInPolicySettings| {
+        !settings.clients.is_empty() && !needs(settings).is_empty()
+    };
+    if !refuses_some(before) || !refuses_some(after) {
         return Effect {
-            stricter: !after.clients.is_empty(),
-            looser: !before.clients.is_empty(),
+            stricter: refuses_some(after),
+            looser: refuses_some(before),
         };
     }
     // Without a group, it is for everyone.
@@ -485,6 +525,32 @@ fn effect_of(before: &SignInPolicySettings, after: &SignInPolicySettings) -> Eff
             || age(after) > age(before)
             || !allows(&before.networks, &after.networks)
             || !allows(&before.windows, &after.windows),
+    }
+}
+
+/// Whether a stricter policy is also for people who are signed in to its apps already. An app asks the
+/// server again when a token ends. The server then checks the policies again, but it never looks at how
+/// long ago they signed in, and at their network only if the app is a public client.
+pub(super) fn signed_in_words(
+    before: &SignInPolicySettings,
+    after: &SignInPolicySettings,
+) -> Option<&'static str> {
+    let asked_again = |settings: &SignInPolicySettings| SignInPolicySettings {
+        max_auth_age: None,
+        ..settings.clone()
+    };
+    let (before, after) = (asked_again(before), asked_again(after));
+    let in_every_app = |settings: &SignInPolicySettings| SignInPolicySettings {
+        networks: BTreeSet::new(),
+        ..settings.clone()
+    };
+    // A value that the server can't read refuses everyone, in every app.
+    if is_broken(&after) || effect_of(&in_every_app(&before), &in_every_app(&after)).stricter {
+        Some("People who are signed in to these apps already can lose access too, within about 15 minutes.")
+    } else if effect_of(&before, &after).stricter {
+        Some("In apps that are public clients (without a secret), people who are signed in already can lose access too, within about 15 minutes.")
+    } else {
+        None
     }
 }
 
@@ -597,7 +663,7 @@ impl Check {
         } else {
             if stricter {
                 warnings = warnings_of(after, detail, now);
-                notes.push("People who are signed in to these apps already can lose access too, within about 15 minutes.");
+                notes.extend(signed_in_words(&policy.settings, after));
                 notes.push("You can take this back here at any time: a policy is never about signing in to this server itself.");
             }
             match (stricter, looser) {
@@ -613,6 +679,8 @@ impl Check {
         };
         if after.clients.is_empty() {
             notes.push("Without an app, the policy does nothing.");
+        } else if needs(after).is_empty() {
+            notes.push("The policy asks for nothing, so it does nothing.");
         }
         Some(Check {
             uuid: policy.uuid,

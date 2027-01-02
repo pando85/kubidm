@@ -22,7 +22,7 @@
 				(% for row in rows %)
 				(% let label = &row.state %)
 				<tr>
-					<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/list.html" %)</span><div class="k-min0"><a class="k-cover" href="(( row.path ))">(( row.name ))</a></div></div></td>
+					<td><div class="k-who"><span class="k-face is-group" aria-hidden="true">(% include "kit/icons/list.html" %)</span><div class="k-min0">(% if let Some(path) = &row.path %)<a class="k-cover" href="(( path ))">(( row.name ))</a>(% else %)(( row.name ))(% endif %)</div></div></td>
 					<td><span class="k-only-stacked">For: </span>(( row.who ))</td>
 					<td>(% include "kit/state.html" %)(% for condition in &row.conditions %)<div class="k-small">(( condition ))</div>(% endfor %)</td>
 				</tr>

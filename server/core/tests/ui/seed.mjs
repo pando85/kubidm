@@ -33,6 +33,20 @@ async function signIn(request, name, password, secret) {
     return done.state.success;
 }
 
+/**
+ * The token of a session that can only read and can't be unlocked, like those of people who sign in
+ * through another identity provider.
+ */
+export async function readOnlyToken(request) {
+    const begun = await send(request, "POST", "/v1/auth", {
+        data: { step: { init2: { username: "anonymous", issue: "token", privileged: false } } },
+    });
+    const headers = { "x-kubidm-auth-session-id": begun.headers["x-kubidm-auth-session-id"] };
+    const step = async (data) => (await send(request, "POST", "/v1/auth", { headers, data: { step: data } })).body;
+    await step({ begin: "anonymous" });
+    return (await step({ cred: "anonymous" })).state.success;
+}
+
 /** What one person can do with the API. */
 class Session {
     constructor(request, token) {

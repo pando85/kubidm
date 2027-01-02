@@ -8,10 +8,11 @@
 //! [`super::delegations`].
 
 use super::{changes_id, replaces, DirectoryRef};
+use crate::event::ModifyEvent;
 use crate::prelude::*;
 use crate::server::access::AccessControlsTransaction;
-use kubidm_proto::access_rule::AccessRule;
-use kubidm_proto::internal::Filter as ProtoFilter;
+use kubidm_proto::access_rule::{AccessRule, AccessRuleUnreadable};
+use kubidm_proto::internal::{Filter as ProtoFilter, ModifyRequest};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -48,11 +49,20 @@ pub struct DirectoryAccessRule {
     pub receivers: Vec<DirectoryRef>,
 }
 
+/// The rules that a reader can see.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DirectoryAccessRuleList {
+    /// By name.
+    pub rules: Vec<DirectoryAccessRule>,
+    /// The names of those with a value that can't be shown. One of these must not hide the others.
+    pub unreadable: Vec<String>,
+}
+
 /// A rule with what the reader may do to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectoryAccessRuleDetail {
     pub shown: DirectoryAccessRule,
-    /// Another value after every change of the rule, see [`changes_id`].
+    /// Another value after every change of the rule.
     pub seen: String,
     /// The reader is in one of the groups that the rule is for.
     pub is_for_reader: bool,
@@ -62,19 +72,89 @@ pub struct DirectoryAccessRuleDetail {
     pub change_now: bool,
 }
 
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessRuleChanged {
+    Done,
+    /// Someone changed the rule since the caller looked at it, so nothing was done.
+    Conflict,
+}
+
+/// The rules that their reader can read all of.
+fn whole_rule(uuid: Option<Uuid>) -> ProtoFilter {
+    let mut terms = AccessRule::readable();
+    terms.push(ProtoFilter::Pres(Attribute::Name.to_string()));
+    terms.extend(uuid.map(|uuid| {
+        ProtoFilter::Eq(
+            Attribute::Uuid.to_string(),
+            uuid.as_hyphenated().to_string(),
+        )
+    }));
+    ProtoFilter::And(terms)
+}
+
+/// Whoever can see a rule can read its classes.
+fn is_of_delegation(entry: &EntrySealedCommitted) -> bool {
+    [
+        EntryClass::AccessControlReceiverDelegated,
+        EntryClass::AccessControlTargetDelegatedScope,
+    ]
+    .into_iter()
+    .any(|class| entry.attribute_equality(Attribute::Class, &class.into()))
+}
+
+/// Another value after every change of the rule. The server has two lists of classes that the reader
+/// can't see. A change of these counts too.
+fn seen_id(entry: &EntrySealedCommitted) -> String {
+    let whole: Vec<Attribute> = SHOWN
+        .iter()
+        .cloned()
+        .chain([
+            Attribute::Description,
+            Attribute::AcpModifyPresentClass,
+            Attribute::AcpModifyRemoveClass,
+        ])
+        .collect();
+    changes_id(entry, &whole)
+}
+
+/// The rules by name, and the names of those that can't be shown.
+fn sort_out(
+    read: Vec<Result<DirectoryAccessRule, AccessRuleUnreadable>>,
+) -> DirectoryAccessRuleList {
+    let mut list = DirectoryAccessRuleList::default();
+    for rule in read {
+        match rule {
+            Ok(rule) => list.rules.push(rule),
+            Err(unreadable) => {
+                error!(
+                    rule = %unreadable.rule,
+                    attribute = %unreadable.attribute,
+                    "An access rule has a value that can't be shown"
+                );
+                list.unreadable.push(unreadable.rule);
+            }
+        }
+    }
+    list.rules.sort_by(|a, b| a.rule.name.cmp(&b.rule.name));
+    list.unreadable.sort();
+    list
+}
+
 impl QueryServerReadTransaction<'_> {
-    /// The access rules that the reader can see, by name.
+    /// The access rules that the reader can see.
     #[instrument(level = "debug", skip_all)]
     pub fn directory_access_rules(
         &mut self,
         ident: &Identity,
-    ) -> Result<Vec<DirectoryAccessRule>, OperationError> {
+    ) -> Result<DirectoryAccessRuleList, OperationError> {
         let found = self.access_rule_entries(ident, None)?;
         self.access_rules_of(ident, found)
     }
 
     /// One access rule. One that the reader can't see is reported like one that does not exist, with
-    /// [`OperationError::NoMatchingEntries`].
+    /// [`OperationError::NoMatchingEntries`], and one with a value that can't be shown with
+    /// [`OperationError::InvalidEntryState`].
     #[instrument(level = "debug", skip_all)]
     pub fn directory_access_rule(
         &mut self,
@@ -92,26 +172,17 @@ impl QueryServerReadTransaction<'_> {
             .effective_permission_check(&unlocked, None, &found)?
             .pop()
             .ok_or(OperationError::NoMatchingEntries)?;
-        let stored = found
+        let seen = found
             .first()
-            .cloned()
+            .map(|stored| seen_id(stored))
             .ok_or(OperationError::NoMatchingEntries)?;
-        // The server has two lists of classes that the reader can't see. A change of these counts too.
-        let whole: Vec<Attribute> = SHOWN
-            .iter()
-            .cloned()
-            .chain([
-                Attribute::Description,
-                Attribute::AcpModifyPresentClass,
-                Attribute::AcpModifyRemoveClass,
-            ])
-            .collect();
-        let shown = self
-            .access_rules_of(ident, found)?
-            .pop()
-            .ok_or(OperationError::NoMatchingEntries)?;
+        let mut list = self.access_rules_of(ident, found)?;
+        if !list.unreadable.is_empty() {
+            return Err(OperationError::InvalidEntryState);
+        }
+        let shown = list.rules.pop().ok_or(OperationError::NoMatchingEntries)?;
         Ok(DirectoryAccessRuleDetail {
-            seen: changes_id(&stored, &whole),
+            seen,
             is_for_reader: shown
                 .receivers
                 .iter()
@@ -127,25 +198,8 @@ impl QueryServerReadTransaction<'_> {
         ident: &Identity,
         uuid: Option<Uuid>,
     ) -> Result<Vec<Arc<EntrySealedCommitted>>, OperationError> {
-        let mut terms = AccessRule::readable();
-        terms.push(ProtoFilter::Pres(Attribute::Name.to_string()));
-        terms.extend(uuid.map(|uuid| {
-            ProtoFilter::Eq(
-                Attribute::Uuid.to_string(),
-                uuid.as_hyphenated().to_string(),
-            )
-        }));
-        let filter = Filter::from_ro(ident, &ProtoFilter::And(terms), self)?;
+        let filter = Filter::from_ro(ident, &whole_rule(uuid), self)?;
         let mut found = self.ident_search(ident, filter)?;
-        // The reader can read the classes of all that were found.
-        let is_of_delegation = |entry: &EntrySealedCommitted| {
-            [
-                EntryClass::AccessControlReceiverDelegated,
-                EntryClass::AccessControlTargetDelegatedScope,
-            ]
-            .into_iter()
-            .any(|class| entry.attribute_equality(Attribute::Class, &class.into()))
-        };
         found.retain(|entry| !is_of_delegation(entry));
         Ok(found)
     }
@@ -154,7 +208,7 @@ impl QueryServerReadTransaction<'_> {
         &mut self,
         ident: &Identity,
         found: Vec<Arc<EntrySealedCommitted>>,
-    ) -> Result<Vec<DirectoryAccessRule>, OperationError> {
+    ) -> Result<DirectoryAccessRuleList, OperationError> {
         let attrs: Vec<Attribute> = SHOWN
             .iter()
             .cloned()
@@ -174,27 +228,48 @@ impl QueryServerReadTransaction<'_> {
             .map(|group| (group.uuid, group))
             .collect();
 
-        let mut rules = entries
+        let read = entries
             .iter()
             .map(|entry| {
-                let rule = AccessRule::try_from(&entry.to_pe(self)?).map_err(|unreadable| {
-                    error!(
-                        rule = %unreadable.rule,
-                        attribute = %unreadable.attribute,
-                        "An access rule has a value that can't be shown"
-                    );
-                    OperationError::InvalidEntryState
-                })?;
+                let rule = AccessRule::try_from(&entry.to_pe(self)?);
                 let mut receivers: Vec<_> = receivers_of(entry)
                     .iter()
                     .filter_map(|uuid| groups.get(uuid).cloned())
                     .collect();
                 receivers.sort_by(|a, b| a.name.cmp(&b.name));
-                Ok(DirectoryAccessRule { rule, receivers })
+                Ok(rule.map(|rule| DirectoryAccessRule { rule, receivers }))
             })
             .collect::<Result<Vec<_>, OperationError>>()?;
-        rules.sort_by(|a, b| a.rule.name.cmp(&b.rule.name));
-        Ok(rules)
+        Ok(sort_out(read))
+    }
+}
+
+impl QueryServerWriteTransaction<'_> {
+    /// Change a rule as `ident`, if all of it still is as their page said. `seen` is the
+    /// [id](DirectoryAccessRuleDetail::seen) that it had there.
+    ///
+    /// The caller must only commit after [`AccessRuleChanged::Done`].
+    #[instrument(level = "debug", skip_all)]
+    pub fn access_rule_change(
+        &mut self,
+        ident: &Identity,
+        uuid: Uuid,
+        seen: &str,
+        change: &ModifyRequest,
+    ) -> Result<AccessRuleChanged, OperationError> {
+        // So only who can see the rule learns that it is there, or that it changed.
+        let filter = Filter::from_rw(ident, &whole_rule(Some(uuid)), self)?;
+        let before = self
+            .ident_search(ident, filter)?
+            .pop()
+            .filter(|entry| !is_of_delegation(entry))
+            .ok_or(OperationError::NoMatchingEntries)?;
+        if seen_id(&before) != seen {
+            return Ok(AccessRuleChanged::Conflict);
+        }
+        let event = ModifyEvent::from_message(ident.clone(), change, self)?;
+        self.modify(&event)?;
+        Ok(AccessRuleChanged::Done)
     }
 }
 
@@ -327,7 +402,9 @@ mod tests {
         let unlocked = session(server, ADMIN, true).await;
         let mut txn = server.read().await.expect("txn");
 
-        let rules = txn.directory_access_rules(&locked).expect("rules");
+        let list = txn.directory_access_rules(&locked).expect("rules");
+        assert_eq!(list.unreadable, Vec::<String>::new());
+        let rules = list.rules;
         assert!(rules.len() > 50);
         assert!(rules.is_sorted_by(|a, b| a.rule.name <= b.rule.name));
 
@@ -375,7 +452,10 @@ mod tests {
         setup(server).await;
         let reader = session(server, READER, true).await;
         let mut txn = server.read().await.expect("txn");
-        assert_eq!(txn.directory_access_rules(&reader), Ok(Vec::new()));
+        assert_eq!(
+            txn.directory_access_rules(&reader),
+            Ok(DirectoryAccessRuleList::default())
+        );
         assert_eq!(
             txn.directory_access_rule(&reader, RULE).err(),
             Some(OperationError::NoMatchingEntries)
@@ -400,7 +480,10 @@ mod tests {
         .expect("create");
         txn.commit().expect("commit");
         let mut txn = server.read().await.expect("txn");
-        assert_eq!(txn.directory_access_rules(&reader), Ok(Vec::new()));
+        assert_eq!(
+            txn.directory_access_rules(&reader),
+            Ok(DirectoryAccessRuleList::default())
+        );
         drop(txn);
 
         // With that too, they can look, and change nothing.
@@ -486,7 +569,105 @@ mod tests {
             })
             .count();
         assert!(of_delegations > 0);
-        let rules = txn.directory_access_rules(&admin).expect("rules");
+        let rules = txn.directory_access_rules(&admin).expect("rules").rules;
         assert_eq!(rules.len(), all.len() - of_delegations);
+    }
+
+    #[qs_test]
+    async fn test_directory_access_rule_that_cant_be_shown(server: &QueryServer) {
+        setup(server).await;
+        let admin = session(server, ADMIN, false).await;
+        let mut txn = server.read().await.expect("txn");
+        let shown = txn.directory_access_rule(&admin, RULE).expect("rule").shown;
+        let broken = |rule: &str| {
+            Err(AccessRuleUnreadable {
+                rule: rule.to_string(),
+                attribute: "acp_enable",
+            })
+        };
+        // The others stay in the list.
+        assert_eq!(
+            sort_out(vec![broken("b"), Ok(shown.clone()), broken("a")]),
+            DirectoryAccessRuleList {
+                rules: vec![shown],
+                unreadable: vec!["a".to_string(), "b".to_string()],
+            }
+        );
+    }
+
+    #[qs_test]
+    async fn test_access_rule_change(server: &QueryServer) {
+        async fn change(
+            server: &QueryServer,
+            ident: &Identity,
+            uuid: Uuid,
+            seen: &str,
+            request: &ModifyRequest,
+        ) -> Result<AccessRuleChanged, OperationError> {
+            let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+            let changed = txn.access_rule_change(ident, uuid, seen, request)?;
+            if changed == AccessRuleChanged::Done {
+                txn.commit().expect("commit");
+            }
+            Ok(changed)
+        }
+
+        setup(server).await;
+        let locked = session(server, ADMIN, false).await;
+        let unlocked = session(server, ADMIN, true).await;
+        let reader = session(server, READER, true).await;
+        let conditions = AccessRuleConditions {
+            require_reauth: true,
+            ..Default::default()
+        };
+        let mut txn = server.read().await.expect("txn");
+        let old = txn.directory_access_rule(&locked, RULE).expect("rule");
+        drop(txn);
+        let (filter, modlist) = old
+            .shown
+            .rule
+            .set_conditions(&conditions, OffsetDateTime::UNIX_EPOCH)
+            .expect("valid")
+            .expect("a change");
+        let request = ModifyRequest::new(filter, modlist);
+
+        // Someone lets the rule read more. Its conditions are still the same.
+        let mut txn = server.write(duration_from_epoch_now()).await.expect("txn");
+        txn.internal_modify_uuid(
+            RULE,
+            &ModifyList::new_append(
+                Attribute::AcpSearchAttr,
+                Value::new_iutf8(Attribute::Description.as_str()),
+            ),
+        )
+        .expect("modify");
+        txn.commit().expect("commit");
+        assert_eq!(
+            change(server, &unlocked, RULE, &old.seen, &request).await,
+            Ok(AccessRuleChanged::Conflict)
+        );
+
+        let now = seen(server).await;
+        assert_ne!(now, old.seen);
+        assert_eq!(
+            change(server, &locked, RULE, &now, &request).await,
+            Err(OperationError::AccessDenied)
+        );
+        // To who can't see the rule, it isn't there. A group is not a rule.
+        for (ident, uuid) in [(&reader, RULE), (&unlocked, TEAM)] {
+            assert_eq!(
+                change(server, ident, uuid, &now, &request).await,
+                Err(OperationError::NoMatchingEntries)
+            );
+        }
+        assert_eq!(seen(server).await, now);
+
+        assert_eq!(
+            change(server, &unlocked, RULE, &now, &request).await,
+            Ok(AccessRuleChanged::Done)
+        );
+        let mut txn = server.read().await.expect("txn");
+        let new = txn.directory_access_rule(&locked, RULE).expect("rule");
+        assert_eq!(new.shown.rule.conditions, conditions);
     }
 }
