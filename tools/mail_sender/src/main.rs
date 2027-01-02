@@ -12,10 +12,10 @@
 #![allow(clippy::expect_used)]
 
 use crate::config::Config;
-use chrono::Utc;
 use clap::Parser;
 use cron::Schedule;
 use hashbrown::HashSet;
+use jiff::{tz::TimeZone, Timestamp};
 use kubidm_client::{KubidmClient, KubidmClientBuilder};
 use kubidm_lib_file_permissions::readonly as file_permissions_readonly;
 use kubidm_proto::v1::OutboundMessage;
@@ -277,8 +277,8 @@ async fn mail_checker(
     let mut message_seen: HashSet<Uuid> = HashSet::new();
 
     'outer: loop {
-        let now = Utc::now();
-        let next_time = match schedule.after(&now).next() {
+        let now = Timestamp::now();
+        let next_time = match schedule.after(now.to_zoned_datetime(TimeZone::UTC)).next() {
             Some(v) => v,
             None => {
                 error!("Failed to access any future scheduled events, terminating.");
@@ -288,10 +288,11 @@ async fn mail_checker(
 
         // If we don't do 1 + here we can trigger the event multiple times
         // rapidly since we are in the same second.
-        let wait_seconds = 1 + (next_time - now).num_seconds() as u64;
+        let wait_seconds = 1 + next_time.timestamp().duration_since(now).as_secs() as u64;
         info!(
             "next mail check on {}, wait_time = {}s",
-            next_time, wait_seconds
+            next_time.strftime("%F %T UTC"),
+            wait_seconds
         );
 
         tokio::select! {
